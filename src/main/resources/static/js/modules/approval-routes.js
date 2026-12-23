@@ -113,9 +113,42 @@ function renderApprovalRoutes(routes) {
     (routes || []).forEach(function (r) {
         const period = (r.validFrom || '-') + '〜' + (r.validTo || SES.i18n.t('approval.routes.openEnded', '無期限'));
         const steps = (r.steps || []).map(function (s) { return SES.escapeHtml(SES.i18n.t('approval.routes.stepLabel', [s.stepNo], 'ステップ{0}')) + ': ' + SES.escapeHtml(routeApproverTypeLabel(s.approverType)) + (s.approverValue ? ' ' + SES.escapeHtml(routeApproverValueLabel(s)) : ''); }).join('<br>');
-        body.append('<tr><td class="text-nowrap">' + SES.escapeHtml(r.id) + '</td><td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">v' + SES.escapeHtml(r.versionNo) + '</span></td><td class="text-nowrap"><span title="' + SES.escapeHtml(r.requestType || '') + '">' + SES.escapeHtml(approvalRequestTypeLabel(r.requestType)) + '</span><div class="small text-muted">' + SES.escapeHtml(SES.i18n.t('approval.routes.applicantRoleCondition', '申請者ロール条件')) + ': ' + SES.escapeHtml(r.applicantRoleCondition ? approvalRoleLabel(r.applicantRoleCondition) : SES.i18n.t('approval.routes.allRoles', '全ロール')) + '</div></td><td class="text-nowrap">' + SES.escapeHtml(period) + '</td><td>' + steps + '</td></tr>');
+        const action = r.activeFlag === 1
+            ? '<button type="button" class="btn btn-outline-danger btn-sm" data-deactivate-route-id="' + SES.escapeHtml(r.id) + '">' + SES.escapeHtml(SES.i18n.t('approval.routes.deactivate', '無効化')) + '</button>'
+            : '<span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('approval.routes.inactive', '無効')) + '</span>';
+        body.append('<tr><td class="text-nowrap">' + SES.escapeHtml(r.id) + '</td><td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">v' + SES.escapeHtml(r.versionNo) + '</span></td><td class="text-nowrap"><span title="' + SES.escapeHtml(r.requestType || '') + '">' + SES.escapeHtml(approvalRequestTypeLabel(r.requestType)) + '</span><div class="small text-muted">' + SES.escapeHtml(SES.i18n.t('approval.routes.applicantRoleCondition', '申請者ロール条件')) + ': ' + SES.escapeHtml(r.applicantRoleCondition ? approvalRoleLabel(r.applicantRoleCondition) : SES.i18n.t('approval.routes.allRoles', '全ロール')) + '</div></td><td class="text-nowrap">' + SES.escapeHtml(period) + '</td><td>' + steps + '</td><td class="text-nowrap">' + action + '</td></tr>');
     });
-    if (!routes || !routes.length) body.append('<tr><td colspan="5" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.routes.empty', '承認ルートがありません')) + '</td></tr>');
+    if (!routes || !routes.length) body.append('<tr><td colspan="6" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.routes.empty', '承認ルートがありません')) + '</td></tr>');
+    const byId = {};
+    (routes || []).forEach(function (r) { byId[r.id] = r; });
+    body.find('button[data-deactivate-route-id]').on('click', function () {
+        const id = $(this).data('deactivate-route-id');
+        deactivateApprovalRoute(id, byId[id]);
+    });
+}
+/** ルートを止める（#1070）。無効化すると今後の申請には使われず、履歴は一覧に残る。 */
+async function deactivateApprovalRoute(id, route) {
+    const r = route || {};
+    const text = SES.i18n.t('approval.routes.deactivateConfirm',
+        [approvalRequestTypeLabel(r.requestType), r.versionNo],
+        '承認ルート（' + approvalRequestTypeLabel(r.requestType) + ' v' + r.versionNo + '）を無効化しますか？今後の申請には使われなくなります。');
+    const confirmed = await Swal.fire({
+        title: SES.i18n.t('approval.routes.deactivate', '無効化'),
+        text: text,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: SES.i18n.t('approval.routes.deactivate', '無効化'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+        ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+    }).then(function (result) { return result.isConfirmed; });
+    if (!confirmed) return;
+    try {
+        await SES.api.post('/api/approval/routes/' + encodeURIComponent(id) + '/deactivate', {});
+        SES.toast.success(SES.i18n.t('approval.routes.deactivated', '承認ルートを無効化しました'));
+        loadApprovalRoutes();
+    } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '承認ルートの無効化に失敗しました')); }
 }
 async function saveApprovalRoute() {
     const f = $('#approvalRouteForm'); const steps = routeJson(f.find('[name=steps]').val()); if (!steps) return;
@@ -124,7 +157,18 @@ async function saveApprovalRoute() {
 }
 async function previewApprovalRoute() {
     const f = $('#approvalPreviewForm'); const body = { requestType: f.find('[name=requestType]').val(), organizationId: routeNumber(f.find('[name=organizationId]').val()), amountSnapshot: routeNumber(f.find('[name=amountSnapshot]').val()), applicantId: routeNumber(f.find('[name=applicantId]').val()), asOf: routeDate(f.find('[name=asOf]').val()) };
-    try { const result = await SES.api.post('/api/approval/routes/preview', body); $('#approvalRoutePreview').text(JSON.stringify(result, null, 2)); } catch (e) { $('#approvalRoutePreview').text(SES.i18n.t('approval.routes.previewFailed', '承認者を解決できません')); }
+    try {
+        const result = await SES.api.post('/api/approval/routes/preview', body);
+        // #1064: 利用者番号のJSONでは誰が承認者か読めない。申請者の選択肢（全利用者）から氏名へ写す。
+        const userLabels = {};
+        f.find('[name=applicantId] option').each(function () { if (this.value) userLabels[this.value] = this.textContent; });
+        const lines = (result && result.steps ? result.steps : []).map(function (step) {
+            const names = (step.resolvedApproverUserIds || []).map(function (id) { return userLabels[id] || ('#' + id); });
+            return SES.i18n.t('approval.routes.stepLabel', [step.stepNo], 'ステップ{0}') + ': '
+                + (names.length ? names.join(', ') : SES.i18n.t('approval.routes.previewNoApprover', '承認者がいません'));
+        });
+        $('#approvalRoutePreview').text(lines.join('\n') || SES.i18n.t('approval.routes.previewNoApprover', '承認者がいません'));
+    } catch (e) { $('#approvalRoutePreview').text(SES.i18n.t('approval.routes.previewFailed', '承認者を解決できません')); }
 }
 async function saveApprovalDelegation() {
     const f = $('#approvalDelegationForm'); const raw = f.find('[name=requestTypes]').val().split(',').map(function (v) { return v.trim(); }).filter(Boolean);

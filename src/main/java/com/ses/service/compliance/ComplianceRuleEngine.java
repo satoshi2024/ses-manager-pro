@@ -271,6 +271,8 @@ public class ComplianceRuleEngine {
                 new MissingResponsibleRule(systemConfigService, messageSource),
                 new MissingInsuranceRule(systemConfigService, messageSource),
                 new MissingWorkerEmploymentRule(systemConfigService, messageSource),
+                new BpWorkerDispatchRule(systemConfigService, messageSource),
+                new MissingWorkplaceRule(systemConfigService, messageSource),
                 new MissingDocumentDeliveryRule(systemConfigService, messageSource),
                 new MissingInstructionRouteRule(systemConfigService, messageSource),
                 new WorkOutsidePeriodRule(systemConfigService, messageSource),

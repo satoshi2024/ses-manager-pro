@@ -657,6 +657,30 @@
     </div>
 
     <!-- 待遇の説明の記録 Modal（#1026。管理者・HRだけ） -->
+    <!-- 受領確認（#1092。受け取った日とメモを入れてから記録する） -->
+    <div class="modal fade" id="hiring-treatment-confirm-modal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-card border-dark">
+                <div class="modal-header border-dark">
+                    <h6 class="modal-title text-white fw-bold" th:text="#{cpp.document.confirm}">受領確認</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small" th:text="#{cpp.document.confirmHint}">実際に受け取った日とメモを入れて記録します。記録後は変更できません</p>
+                    <input type="hidden" id="hiring-treatment-confirm-delivery-id">
+                    <label class="form-label text-muted small" for="hiring-treatment-confirm-received-date" th:text="#{cpp.document.receivedDate}">受け取った日</label>
+                    <input type="date" id="hiring-treatment-confirm-received-date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark mb-3">
+                    <label class="form-label text-muted small" for="hiring-treatment-confirm-note" th:text="#{cpp.document.confirmationNote}">メモ</label>
+                    <textarea id="hiring-treatment-confirm-note" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-success btn-sm" onclick="submitConfirmHiringTreatmentStatement()" th:text="#{cpp.document.confirm}">受領確認</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="treatmentExplanationModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">

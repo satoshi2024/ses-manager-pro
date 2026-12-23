@@ -134,6 +134,31 @@ public class EngineerBpAffiliationServiceImpl extends ServiceImpl<EngineerBpAffi
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void closeAffiliationsFrom(Long engineerId, LocalDate endDate) {
+        if (engineerId == null || endDate == null) {
+            return;
+        }
+        // assignBpAffiliation と同じく要員行をlockして所属変更を直列化する（#1002）。
+        if (engineerMapper.selectByIdForUpdate(engineerId) == null) {
+            return;
+        }
+        LambdaQueryWrapper<EngineerBpAffiliation> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(EngineerBpAffiliation::getEngineerId, engineerId)
+                .and(w -> w.isNull(EngineerBpAffiliation::getValidTo)
+                        .or().ge(EngineerBpAffiliation::getValidTo, endDate));
+        for (EngineerBpAffiliation affiliation : this.list(wrapper)) {
+            if (affiliation.getValidFrom() != null && affiliation.getValidFrom().isBefore(endDate)) {
+                affiliation.setValidTo(endDate.minusDays(1));
+                this.updateById(affiliation);
+            } else {
+                // 当日開始・未来開始の行は valid_to < valid_from を作らずに取り消す。
+                this.removeById(affiliation.getId());
+            }
+        }
+    }
+
+    @Override
     public EngineerBpAffiliation getActiveAffiliationAsOf(Long engineerId, LocalDate targetDate) {
         if (engineerId == null || targetDate == null) {
             return null;

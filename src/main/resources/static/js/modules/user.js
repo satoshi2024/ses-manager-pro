@@ -439,7 +439,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'myExpenses': 'menu.myExpenses', 'myLeave': 'menu.myLeave',
     'myLifecycle': 'menu.myLifecycle', 'myOneOnOnes': 'menu.myOneOnOnes',
     'myPayroll': 'menu.myPayroll', 'myProfile': 'menu.myProfile',
-    'mySurveys': 'menu.mySurveys', 'oneOnOneManagement': 'menu.oneOnOneManagement',
+    'mySurveys': 'menu.mySurveys', 'myTreatmentStatements': 'menu.myTreatmentStatements', 'oneOnOneManagement': 'menu.oneOnOneManagement',
     'organization': 'menu.organization', 'payroll': 'menu.payroll',
     'portal-admin': 'portalAdmin.title',
     'privacy-retention': 'menu.privacyHolds', 'project': 'menu.project',

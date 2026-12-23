@@ -100,6 +100,21 @@ public class EngineerSaveDto {
         return Collections.unmodifiableSet(presentAlwaysFields);
     }
 
+    public void setGender(String gender) {
+        this.gender = gender;
+        presentAlwaysFields.add("gender");
+    }
+
+    public void setBirthDate(LocalDate birthDate) {
+        this.birthDate = birthDate;
+        presentAlwaysFields.add("birthDate");
+    }
+
+    public void setNationality(String nationality) {
+        this.nationality = nationality;
+        presentAlwaysFields.add("nationality");
+    }
+
     public void setPrefecture(String prefecture) {
         this.prefecture = prefecture;
         presentAlwaysFields.add("prefecture");

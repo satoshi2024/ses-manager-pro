@@ -290,6 +290,49 @@ class EngineerBpAffiliationServiceImplTest {
     }
 
     @Test
+    @DisplayName("BPから外れると現所属は前日で終わり未来予約は取り消され過去履歴は残る（#1071）")
+    void closeAffiliationsFromEndsCurrentAndCancelsFuture() {
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
+        Long companyC = createCompany("ACTIVE");
+        LocalDate today = LocalDate.now();
+        // 過去の所属（終了済み）
+        affiliationService.assignBpAffiliation(engineerId, companyA, today.minusMonths(12), today.minusMonths(7));
+        // 現在の所属と未来の乗換予約
+        affiliationService.assignBpAffiliation(engineerId, companyB, today.minusMonths(6), null);
+        affiliationService.assignBpAffiliation(engineerId, companyC, today.plusMonths(1), null);
+
+        affiliationService.closeAffiliationsFrom(engineerId, today);
+
+        List<EngineerBpAffiliation> history = affiliationService.getAffiliationHistory(engineerId);
+        assertEquals(2, history.size(), "未来予約は取り消され、過去と現在の2行だけが残る");
+        EngineerBpAffiliation past = history.stream()
+                .filter(a -> a.getBpCompanyId().equals(companyA)).findFirst().orElseThrow();
+        assertEquals(today.minusMonths(7), past.getValidTo(), "過去履歴は変えない");
+        EngineerBpAffiliation current = history.stream()
+                .filter(a -> a.getBpCompanyId().equals(companyB)).findFirst().orElseThrow();
+        assertEquals(today.minusDays(1), current.getValidTo(), "現所属は変更日の前日で終わる");
+        assertNull(affiliationService.getActiveAffiliationAsOf(engineerId, today));
+        assertNull(affiliationService.getActiveAffiliationAsOf(engineerId, today.plusMonths(1)),
+                "未来予約が復活しない");
+    }
+
+    @Test
+    @DisplayName("当日開始の所属は期間を反転させずに取り消す（#1071）")
+    void closeAffiliationsFromRemovesSameDayStart() {
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        LocalDate today = LocalDate.now();
+        affiliationService.assignBpAffiliation(engineerId, companyA, today, null);
+
+        affiliationService.closeAffiliationsFrom(engineerId, today);
+
+        assertTrue(affiliationService.getAffiliationHistory(engineerId).isEmpty());
+        assertNull(affiliationService.getActiveAffiliationAsOf(engineerId, today));
+    }
+
+    @Test
     @DisplayName("所属の変更後、会社名付きの履歴は新しい順の2行で、前の期間は前日で終わる（#984）")
     void historyWithCompanyNameAfterChange() {
         Long engineerId = createEngineer();

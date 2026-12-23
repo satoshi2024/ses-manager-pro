@@ -39,8 +39,12 @@ public class Engineer extends BaseEntity {
     private String fullName;
     private String fullNameKana;
     private String initialName;
+    // 生年月日・性別・国籍（#1067）。編集で空にしたらNULL保存できるようALWAYS＋出現記録（#268方式）。
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String gender;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate birthDate;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String nationality;
     private String nearestStation;
     private String phone;
@@ -166,6 +170,21 @@ public class Engineer extends BaseEntity {
      */
     public void resetPresentAlwaysFields(Collection<String> fields) {
         presentAlwaysFields = fields == null ? new HashSet<>() : new HashSet<>(fields);
+    }
+
+    public void setGender(String gender) {
+        this.gender = gender;
+        markPresent("gender");
+    }
+
+    public void setBirthDate(LocalDate birthDate) {
+        this.birthDate = birthDate;
+        markPresent("birthDate");
+    }
+
+    public void setNationality(String nationality) {
+        this.nationality = nationality;
+        markPresent("nationality");
     }
 
     public void setPrefecture(String prefecture) {

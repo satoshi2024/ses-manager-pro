@@ -574,6 +574,7 @@ CREATE TABLE t_compliance_complaint_history (
   action                CLOB,
   resolution            CLOB,
   notified_at           DATE,
+  processed_on          DATE,
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,

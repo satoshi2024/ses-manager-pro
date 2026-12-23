@@ -58,25 +58,25 @@
                                 <label class="form-label text-muted small" th:text="#{cpp.contractTypeDetail}">契約形態詳細</label>
                                 <input type="text" id="cpp-contractTypeDetail" data-key="contractTypeDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
-                            <div class="col-md-6">
+                            <div class="cpp-dispatch-only col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.workplace}">就業事業所</label>
                                 <select id="cpp-workplaceId" data-key="workplaceId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
-                            <div class="col-md-6">
+                            <div class="cpp-dispatch-only col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.workplaceUnit}">組織単位</label>
                                 <select id="cpp-workplaceUnitId" data-key="workplaceUnitId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
-                            <div class="col-md-6">
+                            <div class="cpp-dispatch-only col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.dispatchOffice}">派遣元事業所</label>
                                 <select id="cpp-dispatchOfficeId" data-key="dispatchOfficeId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
-                            <div class="col-md-6">
+                            <div class="cpp-dispatch-only col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.businessClassification}">事業報告の業務の分類</label>
                                 <select id="cpp-businessClassificationCode" data-key="businessClassificationCode" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
@@ -86,13 +86,13 @@
                                 <label class="form-label text-muted small" th:text="#{cpp.workDescription}">業務内容</label>
                                 <textarea id="cpp-workDescription" data-key="workDescription" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="2000"></textarea>
                             </div>
-                            <div class="col-md-4">
+                            <div class="cpp-dispatch-only col-md-4">
                                 <div class="form-check mt-3">
                                     <input type="checkbox" id="cpp-statutoryJobFlag" data-key="statutoryJobFlag" class="form-check-input">
                                     <label class="form-check-label text-muted small" for="cpp-statutoryJobFlag" th:text="#{cpp.statutoryJobFlag}">政令業務該当</label>
                                 </div>
                             </div>
-                            <div class="col-md-8">
+                            <div class="cpp-dispatch-only col-md-8">
                                 <label class="form-label text-muted small" th:text="#{cpp.statutoryJobReference}">政令業務根拠</label>
                                 <input type="text" id="cpp-statutoryJobReference" data-key="statutoryJobReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
@@ -161,15 +161,15 @@
                                 <label class="form-label text-muted small" th:text="#{cpp.agreementReferenceId}">36協定</label>
                                 <select id="cpp-agreementReferenceId" data-key="agreementReferenceId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
-                            <div class="col-md-2">
+                            <div class="cpp-dispatch-only col-md-2">
                                 <label class="form-label text-muted small" th:text="#{cpp.overtimeDailyLimit}">日限度(h)</label>
                                 <input type="number" id="cpp-overtimeDailyLimit" data-key="overtimeDailyLimit" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
-                            <div class="col-md-2">
+                            <div class="cpp-dispatch-only col-md-2">
                                 <label class="form-label text-muted small" th:text="#{cpp.overtimeMonthlyLimit}">月限度(h)</label>
                                 <input type="number" id="cpp-overtimeMonthlyLimit" data-key="overtimeMonthlyLimit" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
-                            <div class="col-md-2">
+                            <div class="cpp-dispatch-only col-md-2">
                                 <label class="form-label text-muted small" th:text="#{cpp.overtimeYearlyLimit}">年限度(h)</label>
                                 <input type="number" id="cpp-overtimeYearlyLimit" data-key="overtimeYearlyLimit" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
@@ -181,15 +181,15 @@
                                 <label class="form-label text-muted small" th:text="#{cpp.overtimePeriodTo}">適用期間（終了）</label>
                                 <input type="date" id="cpp-overtimePeriodTo" data-key="overtimePeriodTo" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                             </div>
-                            <div class="col-12">
+                            <div class="cpp-dispatch-only col-12">
                                 <label class="form-label text-muted small" th:text="#{cpp.holidayWorkDetail}">就業日以外の日の就業の定め</label>
                                 <textarea id="cpp-holidayWorkDetail" data-key="holidayWorkDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="10000"></textarea>
                             </div>
                         </div>
 
                         <!-- 責任者 -->
-                        <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-people me-1"></i><th:block th:text="#{cpp.section.responsible}">責任者</th:block></h6>
-                        <div class="row g-3 mb-3">
+                        <h6 class="cpp-dispatch-only text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-people me-1"></i><th:block th:text="#{cpp.section.responsible}">責任者</th:block></h6>
+                        <div class="row g-3 mb-3 cpp-dispatch-only">
                             <div class="col-md-3">
                                 <label class="form-label text-muted small" th:text="#{cpp.commandPersonName}">指揮命令者氏名</label>
                                 <input type="text" id="cpp-commandPersonName" data-key="commandPersonName" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
@@ -659,6 +659,7 @@
                                         <th class="px-3 py-2 text-muted small" th:text="#{cpp.document.type}">帳票種別</th>
                                         <th class="py-2 text-muted small" th:text="#{cpp.document.templateVersion}">版</th>
                                         <th class="py-2 text-muted small" th:text="#{cpp.document.status}">交付状態</th>
+                                        <th class="py-2 text-muted small" th:text="#{cpp.document.method}">交付方法</th>
                                         <th class="py-2 text-muted small" th:text="#{cpp.document.deliveredAt}">交付日時</th>
                                         <th class="py-2 text-muted small" th:text="#{cpp.document.confirmedAt}">受領確認</th>
                                         <th class="px-3 py-2 text-end text-muted small" th:text="#{common.actions}">操作</th>
@@ -671,6 +672,30 @@
                 </div>
             </div>
         </div>
+
+    <!-- 受領確認（#1092。受け取った日とメモを入れてから記録する） -->
+    <div class="modal fade" id="cd-doc-confirm-modal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-card border-dark">
+                <div class="modal-header border-dark">
+                    <h6 class="modal-title text-white fw-bold" th:text="#{cpp.document.confirm}">受領確認</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small" th:text="#{cpp.document.confirmHint}">実際に受け取った日とメモを入れて記録します。記録後は変更できません</p>
+                    <input type="hidden" id="cd-doc-confirm-delivery-id">
+                    <label class="form-label text-muted small" for="cd-doc-confirm-received-date" th:text="#{cpp.document.receivedDate}">受け取った日</label>
+                    <input type="date" id="cd-doc-confirm-received-date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark mb-3">
+                    <label class="form-label text-muted small" for="cd-doc-confirm-note" th:text="#{cpp.document.confirmationNote}">メモ</label>
+                    <textarea id="cd-doc-confirm-note" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-success btn-sm" onclick="ContractCompliance.submitConfirmDelivery()" th:text="#{cpp.document.confirm}">受領確認</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
         <!-- 派遣先待遇情報（#1026。管理者・HRだけ。変更は新しい行の追加） -->
         <div class="card bg-card border-dark shadow-sm mt-4 d-none" id="cd-client-treatment-card">

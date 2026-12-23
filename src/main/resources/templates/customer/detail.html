@@ -84,7 +84,7 @@
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header border-dark bg-dark d-flex justify-content-between align-items-center">
                     <h5 class="mb-0 text-light"><i class="bi bi-person-lines-fill me-2"></i><th:block th:text="#{customer.contacts.title}">顧客担当者</th:block></h5>
-                    <div><button class="btn btn-sm btn-info me-1" type="button" onclick="openContactModal()"><i class="bi bi-plus-lg me-1"></i><th:block th:text="#{customer.contacts.add}">担当者追加</th:block></button><a class="btn btn-sm btn-outline-info" id="contact-export" href="#"><i class="bi bi-download me-1"></i><th:block th:text="#{customer.contacts.export}">CSV出力</th:block></a></div>
+                    <div class="crm-write-controls"><button class="btn btn-sm btn-info me-1" type="button" onclick="openContactModal()"><i class="bi bi-plus-lg me-1"></i><th:block th:text="#{customer.contacts.add}">担当者追加</th:block></button><a class="btn btn-sm btn-outline-info" id="contact-export" href="#"><i class="bi bi-download me-1"></i><th:block th:text="#{customer.contacts.export}">CSV出力</th:block></a></div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-dark table-sm table-hover mb-0" id="customer-contact-table">

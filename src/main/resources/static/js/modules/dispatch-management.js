@@ -346,13 +346,17 @@ function renderLaborAgreements(list) {
                 + (agreement.generalWageYearStale
                     ? '<div class="text-warning small">' + SES.i18n.t('laborAgreement.hint.wageYearStale') + '</div>' : '')
             : '-';
-        const fileCell = agreement.agreementFileName
+        // #1094: 保存名が空の既存行でも文書が登録されていれば開けるようにする。
+        const fileCell = agreement.documentId
             ? '<button class="btn btn-sm btn-outline-secondary" onclick="downloadLaborAgreementFile(' + agreement.id + ')">'
-                + '<i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> ' + SES.escapeHtml(agreement.agreementFileName) + '</button>'
+                + '<i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> '
+                + SES.escapeHtml(agreement.agreementFileName || SES.i18n.t('laborAgreement.col.file', '協定書PDF')) + '</button>'
             : '<span class="text-muted">-</span>';
-        const statusBadge = agreement.status === 'INACTIVE'
+        const statusBadge = (agreement.status === 'INACTIVE'
             ? '<span class="status-badge status-secondary">' + SES.i18n.t('laborAgreement.status.inactive') + '</span>'
-            : '<span class="status-badge status-success">' + SES.i18n.t('laborAgreement.status.active') + '</span>';
+            : '<span class="status-badge status-success">' + SES.i18n.t('laborAgreement.status.active') + '</span>')
+            + (agreement.complete === false
+                ? '<div class="text-warning small">' + SES.i18n.t('laborAgreement.badge.incomplete', '未完成（必須項目が不足）') + '</div>' : '');
         const deleteButton = agreement.deletable
             ? '<button class="btn btn-sm btn-outline-danger" title="' + SES.i18n.t('common.delete') + '" aria-label="' + SES.i18n.t('common.delete') + '" onclick="deleteLaborAgreement(' + agreement.id + ')"><i class="bi bi-trash" aria-hidden="true"></i></button>'
             : '';

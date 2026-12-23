@@ -45,6 +45,8 @@ public class DispatchRecordDto {
     private String action;
     private String resolution;
     private LocalDate notifiedAt;
+    /** 処理を行った日（#1102）。 */
+    private LocalDate processedOn;
 
     // 教育訓練
     private LocalDateTime startedAt;

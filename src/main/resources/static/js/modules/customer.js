@@ -181,6 +181,8 @@ function editCustomer(id) {
             $('#cust-id').val(cust.id);
             $('#cust-version').val(cust.version != null ? cust.version : '');
             $('#cust-companyName').val(cust.companyName);
+            $('#cust-companyNameKana').val(cust.companyNameKana || '');
+            $('#cust-address').val(cust.address || '');
             $('#cust-commercialFlow').val(cust.commercialFlow);
             $('#cust-trustLevel').val(cust.trustLevel);
             $('#cust-deliveryPreference').val(cust.deliveryPreference || 'PDF');
@@ -209,6 +211,8 @@ function editCustomer(id) {
         $('#cust-id').val('');
         $('#cust-version').val('');
         $('#cust-companyName').val('');
+        $('#cust-companyNameKana').val('');
+        $('#cust-address').val('');
         $('#cust-commercialFlow').val('エンド直');
         $('#cust-trustLevel').val('B');
         $('#cust-deliveryPreference').val('PDF');
@@ -241,6 +245,8 @@ function saveCustomer() {
     const id = $('#cust-id').val();
     const data = {
         companyName: companyName,
+        companyNameKana: $('#cust-companyNameKana').val() || null,
+        address: $('#cust-address').val() || null,
         commercialFlow: $('#cust-commercialFlow').val(),
         trustLevel: $('#cust-trustLevel').val(),
         deliveryPreference: $('#cust-deliveryPreference').val(),

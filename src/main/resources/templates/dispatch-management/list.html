@@ -643,9 +643,8 @@
             </div>
         </div>
     </div>
-</div>
 
-    <!-- 賃金月次の追加・編集モーダル（#1027） -->
+    <!-- 賃金月次の追加・編集モーダル（#1027。layout:fragment="content" の中に入れる。外だと画面に取り込まれない #1061） -->
     <div class="modal fade" id="dispatchMarginWageModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content bg-card border-theme shadow-lg">
@@ -726,6 +725,7 @@
             </div>
         </div>
     </div>
+</div>
 
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/dispatch-management.js}"></script>

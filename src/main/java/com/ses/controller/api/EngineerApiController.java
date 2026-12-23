@@ -202,6 +202,12 @@ public class EngineerApiController {
             return ApiResult.success(engineerBpRegistrationService.update(
                     engineer, existing.getEmploymentType(), engineerDto.getBpCompanyId()));
         }
+        if (com.ses.service.EngineerBpRegistrationService.EMPLOYMENT_TYPE_BP.equals(existing.getEmploymentType())
+                && engineer.getEmploymentType() != null && !engineer.getEmploymentType().isBlank()) {
+            // BPから外れる編集では所属も同じトランザクションで終わらせる（#1071）。
+            // 雇用形態が未送信の部分更新では現値が残るため、所属には触れない。
+            return ApiResult.success(engineerBpRegistrationService.updateLeavingBp(engineer));
+        }
         return ApiResult.success(engineerService.updateWithStatusGuard(engineer));
     }
 

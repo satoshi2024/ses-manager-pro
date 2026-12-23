@@ -734,6 +734,81 @@ class ContractComplianceProfileApiTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 勤務時間の外の休憩と重なる休憩は理由の分かる400で断る() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        String url = "/api/contracts/" + contractId + "/compliance-profile";
+
+        // 9:00-18:00 に対して 19:00-20:00 と 8:00-8:30 は勤務の外（#1078）
+        for (java.util.List<java.util.Map<String, Integer>> breaks : java.util.List.of(
+                java.util.List.of(java.util.Map.of("startMinute", 19 * 60, "endMinute", 20 * 60)),
+                java.util.List.of(java.util.Map.of("startMinute", 8 * 60, "endMinute", 8 * 60 + 30)))) {
+            Map<String, Object> payload = fullPayload();
+            payload.put("version", 0);
+            payload.put("workStartMinute", 9 * 60);
+            payload.put("workEndMinute", 18 * 60);
+            payload.put("workSpanNextDayFlag", 0);
+            payload.put("breakDetails", breaks);
+            mockMvc.perform(put(url).with(csrf()).contentType("application/json")
+                            .content(objectMapper.writeValueAsString(payload)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("勤務時間の外")));
+        }
+
+        // 夜勤 22:00-翌6:00 に対して昼12:00の休憩も勤務の外
+        Map<String, Object> night = fullPayload();
+        night.put("version", 0);
+        night.put("workStartMinute", 22 * 60);
+        night.put("workEndMinute", 6 * 60);
+        night.put("workSpanNextDayFlag", 1);
+        night.put("breakDetails", java.util.List.of(
+                java.util.Map.of("startMinute", 12 * 60, "endMinute", 13 * 60)));
+        mockMvc.perform(put(url).with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(night)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("勤務時間の外")));
+
+        // 休憩どうしの重なりは、範囲の文言ではなく重なりと分かる文言で断る
+        Map<String, Object> overlap = fullPayload();
+        overlap.put("version", 0);
+        overlap.put("workStartMinute", 9 * 60);
+        overlap.put("workEndMinute", 18 * 60);
+        overlap.put("workSpanNextDayFlag", 0);
+        overlap.put("breakDetails", java.util.List.of(
+                java.util.Map.of("startMinute", 12 * 60, "endMinute", 13 * 60),
+                java.util.Map.of("startMinute", 12 * 60 + 30, "endMinute", 13 * 60 + 30)));
+        mockMvc.perform(put(url).with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(overlap)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("重なっています")));
+
+        // 終業ちょうどに終わる休憩と、夜勤の深夜の休憩は保存できる
+        Map<String, Object> valid = fullPayload();
+        valid.put("version", 0);
+        valid.put("workStartMinute", 9 * 60);
+        valid.put("workEndMinute", 18 * 60);
+        valid.put("workSpanNextDayFlag", 0);
+        valid.put("breakDetails", java.util.List.of(
+                java.util.Map.of("startMinute", 12 * 60, "endMinute", 13 * 60),
+                java.util.Map.of("startMinute", 17 * 60 + 30, "endMinute", 18 * 60)));
+        mockMvc.perform(put(url).with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(valid)))
+                .andExpect(status().isOk());
+
+        Map<String, Object> nightValid = fullPayload();
+        nightValid.put("version", 1);
+        nightValid.put("workStartMinute", 22 * 60);
+        nightValid.put("workEndMinute", 6 * 60);
+        nightValid.put("workSpanNextDayFlag", 1);
+        nightValid.put("breakDetails", java.util.List.of(
+                java.util.Map.of("startMinute", 2 * 60, "endMinute", 3 * 60)));
+        mockMvc.perform(put(url).with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(nightValid)))
+                .andExpect(status().isOk());
+    }
+
     private com.ses.service.compliance.ComplianceSnapshotWriter.PrintedValues printed(long contractId) {
         return snapshotWriter.resolvePrintedValues(contractMapper.selectById(contractId),
                 profileMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<

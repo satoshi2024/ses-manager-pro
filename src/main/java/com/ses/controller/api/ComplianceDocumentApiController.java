@@ -53,10 +53,14 @@ public class ComplianceDocumentApiController {
     }
 
     @PostMapping("/{id}/compliance-documents/{deliveryId}/confirm")
-    public ApiResult<ComplianceDocumentDeliveryDto> confirm(@PathVariable Long id,
-                                                            @PathVariable Long deliveryId,
-                                                            @RequestParam(required = false) String note) {
-        return ApiResult.success(complianceDocumentService.confirm(id, deliveryId, note));
+    public ApiResult<ComplianceDocumentDeliveryDto> confirm(
+            @PathVariable Long id,
+            @PathVariable Long deliveryId,
+            @RequestParam(required = false) String note,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate receivedDate) {
+        return ApiResult.success(complianceDocumentService.confirm(id, deliveryId, note, receivedDate));
     }
 
     @GetMapping("/{id}/compliance-documents/{deliveryId}/download")

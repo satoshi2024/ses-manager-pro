@@ -56,6 +56,20 @@ class EngineerBpRegistrationServiceTest {
     }
 
     @Test
+    void BPから外れる更新は所属を今日から閉じる() {
+        Engineer engineer = new Engineer();
+        engineer.setId(10L);
+        engineer.setEmploymentType("契約社員");
+        when(engineerService.updateWithStatusGuard(engineer)).thenReturn(true);
+
+        org.junit.jupiter.api.Assertions.assertTrue(service.updateLeavingBp(engineer));
+
+        verify(engineerService).updateWithStatusGuard(engineer);
+        verify(affiliationService).closeAffiliationsFrom(10L, LocalDate.now());
+        verify(affiliationService, never()).assignBpAffiliation(anyLong(), any(), any(), any());
+    }
+
+    @Test
     void 同じ会社の再送では所属を作り直さない() {
         Engineer engineer = new Engineer();
         engineer.setId(10L);

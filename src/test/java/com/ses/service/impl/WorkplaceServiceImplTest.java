@@ -249,7 +249,7 @@ class WorkplaceServiceImplTest {
         WorkplaceDto workplace = service.create(customerId, workplaceRequest("通知事業所"));
         var first = service.createLimitationNotice(customerId, workplace.getId(), noticeRequest());
         WorkplaceLimitationNoticeCreateRequest extension = noticeRequest();
-        extension.setNoticeReceivedDate(LocalDate.of(2028, 1, 15));
+        extension.setNoticeReceivedDate(LocalDate.now());
         extension.setLimitationDate(LocalDate.of(2029, 4, 1));
         extension.setExtensionFlag(1);
         service.createLimitationNotice(customerId, workplace.getId(), extension);
@@ -262,6 +262,16 @@ class WorkplaceServiceImplTest {
         invalid.setPeriodStartDate(LocalDate.of(2029, 1, 1));
         assertEquals(400, assertThrows(BusinessException.class,
                 () -> service.createLimitationNotice(customerId, workplace.getId(), invalid)).getCode());
+
+        // #1076: 通知を受けた日に未来の日付は指定できない（当日は可。上の延長通知が当日）
+        WorkplaceLimitationNoticeCreateRequest future = noticeRequest();
+        future.setNoticeReceivedDate(LocalDate.now().plusDays(1));
+        BusinessException futureError = assertThrows(BusinessException.class,
+                () -> service.createLimitationNotice(customerId, workplace.getId(), future));
+        assertEquals(400, futureError.getCode());
+        assertEquals("error.workplace.validation.noticeReceivedDateFuture", futureError.getMessageKey());
+        assertEquals(2, service.listLimitationNotices(customerId, workplace.getId()).size(),
+                "断った通知は増えない");
     }
 
     @Test

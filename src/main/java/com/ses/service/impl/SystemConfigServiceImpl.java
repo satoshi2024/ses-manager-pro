@@ -123,14 +123,14 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("billing.payment-due-rule", ConfigSchema.enumOf("next-month-end", "next-next-month-end"));
         // #824: 消費税の端数処理（税率ごとに1回。V230 seed。既定DOWN=従来どおり切捨て）
         SCHEMAS.put("billing.tax-rounding-mode", ConfigSchema.enumOf("DOWN", "HALF_UP", "UP"));
-        SCHEMAS.put("notice.contract-end-days", ConfigSchema.integer(0, null));
-        SCHEMAS.put("notice.proposal-stale-days", ConfigSchema.integer(0, null));
-        SCHEMAS.put("notice.bench-warn-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("notice.contract-end-days", ConfigSchema.integer(0, 365));
+        SCHEMAS.put("notice.proposal-stale-days", ConfigSchema.integer(0, 365));
+        SCHEMAS.put("notice.bench-warn-days", ConfigSchema.integer(0, 365));
         SCHEMAS.put("scope.sales-own-data-only", ConfigSchema.bool());
         // マージン率等の情報提供（#1027）: 料金平均額の税込換算と未確定通知の期限。
         SCHEMAS.put("dispatch.margin.fee-tax-included", ConfigSchema.bool());
         SCHEMAS.put("dispatch.margin.fee-tax-rate-percent", ConfigSchema.decimal("0", "100"));
-        SCHEMAS.put("dispatch.margin.deadline-months", ConfigSchema.integer(0, null));
+        SCHEMAS.put("dispatch.margin.deadline-months", ConfigSchema.integer(0, 12));
         SCHEMAS.put("commission.base-type", ConfigSchema.enumOf("粗利", "売上"));
         SCHEMAS.put("commission.rate", ConfigSchema.decimal("0", "100"));
         SCHEMAS.put("notification.webhook-url", ConfigSchema.string());
@@ -148,10 +148,10 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("cashflow.bp-payment-site-months", ConfigSchema.integer(0, 12));
         SCHEMAS.put("cashflow.payroll-estimate", ConfigSchema.decimal(null, null));
         SCHEMAS.put("cashflow.payroll-employer-burden-rate", ConfigSchema.decimal("0", "100"));
-        SCHEMAS.put("retention.risk.bench-warn-days", ConfigSchema.integer(0, null));
-        SCHEMAS.put("retention.risk.followup-interval-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("retention.risk.bench-warn-days", ConfigSchema.integer(0, 3650));
+        SCHEMAS.put("retention.risk.followup-interval-days", ConfigSchema.integer(0, 3650));
         SCHEMAS.put("retention.risk.threshold", ConfigSchema.integer(0, 100));
-        SCHEMAS.put("procurement.payment-max-days", ConfigSchema.integer(1, null));
+        SCHEMAS.put("procurement.payment-max-days", ConfigSchema.integer(1, 60));
         // S11 T072: 外部勤怠同期（provider選択・tenant timezone・cursor・直近結果）
         // freee=月次サマリ送信・日次勤怠の照合取得（給与連携の接続と従業員対応付けを使う。FreeeAttendanceProvider参照）
         SCHEMAS.put("attendance.sync.provider", ConfigSchema.enumOf("mock", "freee"));
@@ -159,23 +159,23 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("attendance.sync.freee.cursor", ConfigSchema.string()); // JSON/ISO cursor。操作状態
         SCHEMAS.put("attendance.sync.last-result", ConfigSchema.string()); // JSON。操作状態
         // S11 T073: 客先工数差異（閾値分・確認理由JSON。confirmedは操作状態）
-        SCHEMAS.put("attendance.discrepancy.threshold-minutes", ConfigSchema.integer(0, null));
+        SCHEMAS.put("attendance.discrepancy.threshold-minutes", ConfigSchema.integer(0, 10080));
         SCHEMAS.put("attendance.discrepancy.confirmed", ConfigSchema.string()); // JSON。操作状態
         // S10 T064: 法定帳票のtemplate version（帳票種別別。既定1。帳票様式の更新時に管理者が変更する）
-        SCHEMAS.put("compliance.template.EMPLOYMENT_CONDITIONS_STATEMENT.version", ConfigSchema.integer(1, null));
-        SCHEMAS.put("compliance.template.DISPATCH_NOTICE.version", ConfigSchema.integer(1, null));
-        SCHEMAS.put("compliance.template.DISPATCH_LEDGER.version", ConfigSchema.integer(1, null));
-        SCHEMAS.put("compliance.template.INDIVIDUAL_CONTRACT.version", ConfigSchema.integer(1, null));
+        SCHEMAS.put("compliance.template.EMPLOYMENT_CONDITIONS_STATEMENT.version", ConfigSchema.integer(1, 999));
+        SCHEMAS.put("compliance.template.DISPATCH_NOTICE.version", ConfigSchema.integer(1, 999));
+        SCHEMAS.put("compliance.template.DISPATCH_LEDGER.version", ConfigSchema.integer(1, 999));
+        SCHEMAS.put("compliance.template.INDIVIDUAL_CONTRACT.version", ConfigSchema.integer(1, 999));
         // 待遇明示書2種（#1026。2026-10-01改正の説明を求められる旨を含む）
-        SCHEMAS.put("compliance.template.HIRING_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, null));
-        SCHEMAS.put("compliance.template.DISPATCH_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, null));
+        SCHEMAS.put("compliance.template.HIRING_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, 999));
+        SCHEMAS.put("compliance.template.DISPATCH_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, 999));
         // T066 M（外部専門家Review P2-2）: 派遣先通知書の猶予日数（派遣開始日から）。法定値gate確認待ちのconfig既定値
-        SCHEMAS.put("compliance.delivery.notice-grace-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("compliance.delivery.notice-grace-days", ConfigSchema.integer(0, 365));
         // S13 T082/T086: ポータル利用規約versionと公開host（管理者が更新。V104でseed）
-        SCHEMAS.put("portal.terms.current-version", ConfigSchema.string());
+        SCHEMAS.put("portal.terms.current-version", ConfigSchema.integer(1, 9999));
         SCHEMAS.put("portal.base-domain", ConfigSchema.string());
         // S14 (engineer-self-service-portal-v2 / V105): サーベイ匿名閾値と経費の会計連携provider
-        SCHEMAS.put("survey.min-answers", ConfigSchema.integer(1, null));
+        SCHEMAS.put("survey.min-answers", ConfigSchema.integer(1, 10000));
         // freee=承認後にfreeeへ自動送信（会計・支払連携のEXPENSE_DEAL_SYNCを使う）、manual=自動送信しない、
         // mock=開発用（freeeへは送らない。prodではsenderが無いため何もしない）。
         SCHEMAS.put("expense.accounting.provider", ConfigSchema.enumOf("freee", "manual", "mock"));
@@ -183,7 +183,7 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // 全行一括保存が未知キー400になり、他設定の保存まで道連れで失敗していた。
         // ルール有効化キーは AbstractComplianceRule.enabledKey() の生成規則（codeを小文字化し
         // '_'→'-'）に対応する全11ルール分を登録する（SETTLEMENT_MISMATCHは旧キー actual-mismatch を維持）。
-        SCHEMAS.put("compliance.max-tier", ConfigSchema.integer(0, null));
+        SCHEMAS.put("compliance.max-tier", ConfigSchema.integer(0, 10));
         SCHEMAS.put("compliance.rule.tier-exceeded.enabled", ConfigSchema.bool());
         SCHEMAS.put("compliance.rule.direct-command.enabled", ConfigSchema.bool());
         SCHEMAS.put("compliance.rule.double-dispatch.enabled", ConfigSchema.bool());
@@ -196,33 +196,33 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("compliance.rule.risk-work-outside-period.enabled", ConfigSchema.bool());
         SCHEMAS.put("compliance.rule.deadline-document-delivery.enabled", ConfigSchema.bool());
         // 抵触日算定の上限月数・クーリング月数（#1025。既定は上限36か月・クーリング3か月）
-        SCHEMAS.put("compliance.cooling-period-months", ConfigSchema.integer(0, null));
-        SCHEMAS.put("compliance.limitation.workplace-months", ConfigSchema.integer(1, null));
-        SCHEMAS.put("compliance.limitation.organization-months", ConfigSchema.integer(1, null));
+        SCHEMAS.put("compliance.cooling-period-months", ConfigSchema.integer(0, 36));
+        SCHEMAS.put("compliance.limitation.workplace-months", ConfigSchema.integer(1, 36));
+        SCHEMAS.put("compliance.limitation.organization-months", ConfigSchema.integer(1, 36));
         // #430 横扫: seed済み（V50/V55/V56/V83/V98）またはコードから読まれるのに未登録だったキー。
         // 一覧（GET /api/system-configs）はDB行をそのまま返すため、1件でも未登録だと
         // 全行一括保存が未知キー400で全体失敗する。型・範囲は読取側の意味に合わせる。
-        SCHEMAS.put("cashflow.alert-months", ConfigSchema.integer(0, null));
+        SCHEMAS.put("cashflow.alert-months", ConfigSchema.integer(0, 36));
         SCHEMAS.put("renewal.escalation-days", ConfigSchema.string()); // "30:営業,14:上長" 形式
-        SCHEMAS.put("renewal.escalation-max-overdue-days", ConfigSchema.integer(null, null)); // 0以下で無期限
+        SCHEMAS.put("renewal.escalation-max-overdue-days", ConfigSchema.integer(null, 3650)); // 0以下で無期限
         SCHEMAS.put("skillsheet.templates", ConfigSchema.string()); // JSON形式
         SCHEMAS.put("leave.balance.source", ConfigSchema.enumOf("internal", "external"));
         SCHEMAS.put("leave.balance.types", ConfigSchema.string()); // カンマ区切りの休暇種別
         SCHEMAS.put("leave.sales-notification.types", ConfigSchema.string());
-        SCHEMAS.put("overtime.limit.month-normal", ConfigSchema.integer(0, null));
-        SCHEMAS.put("overtime.limit.year-normal", ConfigSchema.integer(0, null));
-        SCHEMAS.put("overtime.limit.year-special", ConfigSchema.integer(0, null));
-        SCHEMAS.put("overtime.limit.month-total", ConfigSchema.integer(0, null));
-        SCHEMAS.put("overtime.limit.multi-month-average", ConfigSchema.integer(0, null));
-        SCHEMAS.put("overtime.limit.exceed-month-count", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.limit.month-normal", ConfigSchema.integer(0, 2700)); // 法定45時間（分）
+        SCHEMAS.put("overtime.limit.year-normal", ConfigSchema.integer(0, 21600)); // 法定360時間（分）
+        SCHEMAS.put("overtime.limit.year-special", ConfigSchema.integer(0, 43200)); // 特別条項720時間（分）
+        SCHEMAS.put("overtime.limit.month-total", ConfigSchema.integer(0, 6000)); // 月100時間未満（分）
+        SCHEMAS.put("overtime.limit.multi-month-average", ConfigSchema.integer(0, 4800)); // 複数月平均80時間（分）
+        SCHEMAS.put("overtime.limit.exceed-month-count", ConfigSchema.integer(0, 6)); // 年6回まで
         SCHEMAS.put("overtime.prorate-partial-month", ConfigSchema.bool());
         SCHEMAS.put("overtime.warning.threshold-percent", ConfigSchema.integer(0, 100));
         SCHEMAS.put("overtime.warning.recipients", ConfigSchema.string()); // カンマ区切り
-        SCHEMAS.put("acceptance.accept-notify-days", ConfigSchema.integer(0, null));
-        SCHEMAS.put("acceptance.submission-target-month-offset", ConfigSchema.integer(null, null));
+        SCHEMAS.put("acceptance.accept-notify-days", ConfigSchema.integer(0, 365));
+        SCHEMAS.put("acceptance.submission-target-month-offset", ConfigSchema.integer(-12, 12));
         SCHEMAS.put("attendance.submission-closing-day", ConfigSchema.integer(1, 31));
-        SCHEMAS.put("order.ack-notify-days", ConfigSchema.integer(0, null));
-        SCHEMAS.put("order.receipt-notify-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("order.ack-notify-days", ConfigSchema.integer(0, 365));
+        SCHEMAS.put("order.receipt-notify-days", ConfigSchema.integer(0, 365));
         SCHEMAS.put("accounting.timezone", ConfigSchema.string());
     }
 
@@ -456,8 +456,42 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                 ? "error.config.invalidValue.integer" : "error.config.invalidValue.number", key);
     }
 
+    /** 休暇種別の正規値（LeaveServiceImpl.LEAVE_TYPES と同じ）。一覧に無い値を入れると対象が0件になる（#1063）。 */
+    private static final java.util.Set<String> LEAVE_TYPE_VALUES =
+            java.util.Set.of("有給", "半休", "時間休", "代休", "欠勤", "特別休暇");
+
+    /** カンマ区切りの一覧が許容値だけから成るか確かめる（空要素・重複も不正）。 */
+    private static void validateCsvSubset(String key, String value, java.util.Set<String> allowed) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String part : value.split(",", -1)) {
+            String trimmed = part.trim();
+            if (!allowed.contains(trimmed) || !seen.add(trimmed)) {
+                throw BusinessException.of(400, "error.config.invalidValue.choice", key,
+                        String.join(" / ", new java.util.TreeSet<>(allowed)));
+            }
+        }
+    }
+
     private static void validateStringFormat(String key, String value) {
-        if ("renewal.escalation-days".equals(key)) {
+        if ("leave.balance.types".equals(key) || "leave.sales-notification.types".equals(key)) {
+            validateCsvSubset(key, value, LEAVE_TYPE_VALUES);
+        } else if ("overtime.warning.recipients".equals(key)) {
+            validateCsvSubset(key, value, java.util.Set.of("self", "manager", "hr"));
+        } else if ("notification.webhook-types".equals(key)) {
+            // 通知種別に正規の一覧クラスが無いため、種別コードの形（大文字・数字・_）だけを確かめる。
+            // 小文字の打ち間違い（zzz等）で転送対象が0件になるのを防ぐ（#1063）。
+            for (String part : value.split(",", -1)) {
+                if (!part.trim().matches("[A-Z][A-Z0-9_]*")) {
+                    throw BusinessException.of(400, "error.config.invalidValue.webhookTypes", key);
+                }
+            }
+        } else if ("company.invoice-registration-number".equals(key)
+                || key.matches("legal_entity\\.\\d+\\.invoice-registration-number")) {
+            // 適格請求書発行事業者の登録番号は T + 13桁（空欄は未設定として write 側で許容済み）。
+            if (!value.trim().matches("T[0-9]{13}")) {
+                throw BusinessException.of(400, "error.config.invalidValue.invoiceRegistrationNumber", key);
+            }
+        } else if ("renewal.escalation-days".equals(key)) {
             String[] parts = value.split(",");
             boolean hasStage = false;
             for (String part : parts) {

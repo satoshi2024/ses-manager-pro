@@ -298,7 +298,8 @@ public class FileScopeValidationService {
             // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ。
             // 明示書は管理者・HRと、紐付いた要員本人だけ。URLを直接呼んでも取れない。
             if (java.util.Set.of("LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO",
-                    "TREATMENT_EXPLANATION_MATERIAL").contains(documentType)) {
+                    "TREATMENT_EXPLANATION_MATERIAL",
+                    "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT").contains(documentType)) {
                 String role = SecurityUtils.currentRole();
                 if ("管理者".equals(role) || "HR".equals(role)) {
                     return;
