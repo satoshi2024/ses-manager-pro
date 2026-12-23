@@ -16,4 +16,11 @@ public class ComplianceDocumentGenerateRequest {
 
     /** 受領者（顧客担当者）。省略可。 */
     private Long recipientContactId;
+
+    /**
+     * 就業条件明示書をFAX・メールで渡すときの本人希望の確認（#1024）。
+     * 本人が希望したときだけその方法で渡せるため、印と確認日が必須。
+     */
+    private Boolean recipientWishConfirmed;
+    private java.time.LocalDate recipientWishConfirmedDate;
 }

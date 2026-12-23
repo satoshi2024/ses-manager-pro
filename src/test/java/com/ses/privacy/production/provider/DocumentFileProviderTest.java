@@ -169,7 +169,7 @@ class DocumentFileProviderTest {
         assertThat(attributed).doesNotContain(service, imported, report);
         assertThat(DocumentFileProvider.DOCUMENT_TYPE_RULES).allSatisfy((code, rule) -> {
             boolean residual = Set.of("MANAGEMENT_REPORT", "SERVICE_REQUEST_ATTACHMENT", "IMPORT",
-                    "ISSUER_IMAGE").contains(code);
+                    "ISSUER_IMAGE", "LABOR_AGREEMENT").contains(code);
             assertThat(rule.attribution()).as(code)
                     .isEqualTo(residual ? SubjectAttribution.NOT_ATTRIBUTABLE : SubjectAttribution.ATTRIBUTABLE);
         });

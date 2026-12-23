@@ -141,6 +141,8 @@ spring:
         - classpath:sql/schema-settlement-methods-h2.sql
         # V237（#858）: 帳票発行履歴・作業報告書の確定者・ISSUER_IMAGE文書種別
         - classpath:sql/schema-form-issue-history-h2.sql
+        # V242（#1020）: 派遣管理メニュー・HR権限のseed（表は schema-dispatch-compliance-h2.sql）
+        - classpath:sql/schema-dispatch-management-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

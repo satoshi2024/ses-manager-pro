@@ -135,6 +135,26 @@ public final class SafeErrorPolicy {
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
             "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING");
     /**
+     * 派遣労働者の雇用条件未登録（#1021）。差し込み値は不足項目 code 列
+     * （サーバ固定の語彙）だけで、利用者入力は含まない。表示時に code を
+     * {@code contract.compliance.missingWorkerEmployment.field.<code>} の項目名へ解決する。
+     * 未知の code は項目名にせず落とす。code の正本は WorkerSnapshotAssembler。
+     */
+    private static final Set<String> KNOWN_WORKER_EMPLOYMENT_FIELD_CODES = Set.of(
+            "WORKER_NAME", "GENDER", "DISPATCH_START", "BIRTH_DATE", "EMPLOYMENT",
+            "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE",
+            "EMPLOYER_NAME");
+    /** 待遇明示書の必須項目不足（#1026）。code の正本は ComplianceDocumentServiceImpl。 */
+    private static final Set<String> KNOWN_TREATMENT_STATEMENT_FIELD_CODES = Set.of(
+            "WORKER_NAME", "EMPLOYER_NAME", "SALARY_RAISE", "RETIREMENT_ALLOWANCE", "BONUS",
+            "AGREEMENT_TARGET", "AGREEMENT_VALID_TO", "COMPLAINT_HANDLING", "EXPLANATION_CONTACT",
+            "TREATMENT_SCHEME", "WAGE_DETERMINATION", "LEAVE");
+    /** 不足項目 code 列を {@code <key>.field.<code>} の項目名へ解決する key と、その既知 code。 */
+    private static final java.util.Map<String, Set<String>> MISSING_FIELD_CODES_BY_KEY = java.util.Map.of(
+            "contract.compliance.missingWorkerEmployment", KNOWN_WORKER_EMPLOYMENT_FIELD_CODES,
+            "contract.compliance.missingTreatmentStatementItems", KNOWN_TREATMENT_STATEMENT_FIELD_CODES,
+            "contract.compliance.missingWorkplaceLimitationNotice", Set.of("WORKPLACE_LIMITATION_NOTICE"));
+    /**
      * 契約書テンプレートの差し込み項目エラー（#829）。差し込み値は項目key列
      * （サーバ固定のカタログ語彙）だけで、利用者入力は含まない。表示時に key を
      * {@code contractTemplate.field.<key>} の項目名へ利用者の言語で解決する。
@@ -357,6 +377,12 @@ public final class SafeErrorPolicy {
                     safeArgs = contractTemplateFieldArgs(exception, source, locale);
                 }
                 if (safeArgs == null) {
+                    safeArgs = missingFieldCodeArgs(exception, source, locale);
+                }
+                if (safeArgs == null) {
+                    safeArgs = documentMissingItemArgs(exception, source, locale);
+                }
+                if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
@@ -484,6 +510,70 @@ public final class SafeErrorPolicy {
             }
         }
         return new Object[]{labels.isEmpty() ? "入力値" : String.join("; ", labels)};
+    }
+
+    /**
+     * 雇用条件・待遇明示書・抵触日通知の未登録の差し込み値を、既知の不足項目 code の項目名列へ解決する。
+     * 対象 key でない場合は null（通常の safeArgs へ）。既知 code が1つも無い場合は
+     * 「入力値」に倒し、未知の文字列をそのまま出さない。
+     */
+    private static Object[] missingFieldCodeArgs(BusinessException exception,
+                                                 org.springframework.context.MessageSource source,
+                                                 java.util.Locale locale) {
+        Set<String> knownCodes = exception.getMessageKey() == null ? null
+                : MISSING_FIELD_CODES_BY_KEY.get(exception.getMessageKey());
+        if (knownCodes == null) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String codes)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String code : codes.split(",")) {
+            String trimmed = code.trim();
+            if (!knownCodes.contains(trimmed)) {
+                continue;
+            }
+            String label = source.getMessage(
+                    exception.getMessageKey() + ".field." + trimmed, null, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            if (label != null && !label.isBlank()) {
+                labels.add(label);
+            }
+        }
+        return new Object[]{labels.isEmpty() ? "入力値" : String.join("、", labels)};
+    }
+
+    /**
+     * 法定帳票の必須項目不足（#1024）。差し込み値は不足項目の文言key列
+     * （サーバ固定の語彙。cpp.* / doc.* の項目名keyだけ）で、利用者入力は含まない。
+     * 表示時に項目名へ利用者の言語で解決する。カタログに無いkeyは落とす。
+     */
+    private static Object[] documentMissingItemArgs(BusinessException exception,
+                                                    org.springframework.context.MessageSource source,
+                                                    java.util.Locale locale) {
+        if (!"contract.compliance.missingDocumentItems".equals(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String keys)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String key : keys.split(",")) {
+            String trimmed = key.trim();
+            if (!trimmed.matches("(cpp|doc)\\.[A-Za-z0-9.]+")
+                    || !isAllowedMessageKey(trimmed)) {
+                continue;
+            }
+            String label = source.getMessage(trimmed, null, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            if (label != null && !label.isBlank()) {
+                labels.add(label);
+            }
+        }
+        return new Object[]{labels.isEmpty() ? "入力値" : String.join("、", labels)};
     }
 
     private static Object[] safeArgs(String messageKey, Object[] args) {

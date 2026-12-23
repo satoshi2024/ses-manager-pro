@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -110,6 +111,20 @@
         </div></div>
     </div>
 
+
+    <!-- 就業事業所・組織単位・抵触日通知（#1020。書込は管理者・HR・マネージャーだけ、営業は参照だけ） -->
+    <div class="card bg-card border-dark shadow-sm mb-4" id="workplace-card">
+        <span id="workplace-write-marker" class="d-none" sec:authorize="hasAnyRole('管理者','HR','マネージャー')"></span>
+        <div class="card-header border-dark bg-dark d-flex justify-content-between align-items-center">
+            <h5 class="mb-0 text-light"><i class="bi bi-geo-alt me-2"></i><th:block th:text="#{workplace.title}">就業事業所</th:block></h5>
+            <button class="btn btn-sm btn-info" type="button" onclick="openWorkplaceModal()"
+                    sec:authorize="hasAnyRole('管理者','HR','マネージャー')"><i class="bi bi-plus-lg me-1"></i><th:block th:text="#{workplace.add}">事業所を追加</th:block></button>
+        </div>
+        <div class="card-body" id="workplace-list">
+            <div class="text-muted" th:text="#{common.loading}">読み込み中...</div>
+        </div>
+    </div>
+
     <!-- 活動タイムライン -->
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-header border-dark bg-dark d-flex justify-content-between align-items-center">
@@ -121,6 +136,58 @@
         <!-- ページネーション -->
         <div class="card-footer border-dark bg-transparent py-3 d-flex justify-content-between align-items-center" id="activity-pagination">
         </div>
+    </div>
+
+
+    <!-- 就業事業所モーダル -->
+    <div class="modal fade" id="workplaceModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content bg-card text-light border-dark">
+            <div class="modal-header border-dark"><h5 class="modal-title" th:text="#{workplace.edit}">事業所を編集</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body"><form id="workplace-form"><input type="hidden" id="workplace-id"><input type="hidden" id="workplace-version">
+                <div class="row g-3">
+                    <div class="col-md-6"><label class="form-label" th:text="#{workplace.name}">事業所名</label><input id="workplace-name" maxlength="200" class="form-control bg-dark text-light border-secondary" required></div>
+                    <div class="col-md-6"><label class="form-label" th:text="#{workplace.phone}">電話</label><input id="workplace-phone" type="tel" maxlength="50" inputmode="tel" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-12"><label class="form-label" th:text="#{workplace.address}">所在地</label><input id="workplace-address" maxlength="500" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-4"><label class="form-label" th:text="#{workplace.validFrom}">有効開始日</label><input id="workplace-valid-from" type="date" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-4"><label class="form-label" th:text="#{workplace.validTo}">有効終了日</label><input id="workplace-valid-to" type="date" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-4"><label class="form-label" th:text="#{workplace.status}">状態</label><select id="workplace-status" class="form-select bg-dark text-light border-secondary"><option value="ACTIVE" th:text="#{workplace.status.active}">有効</option><option value="INACTIVE" th:text="#{workplace.status.inactive}">無効</option></select></div>
+                </div>
+            </form></div><div class="modal-footer border-dark"><button class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" onclick="saveWorkplace()" th:text="#{common.save}">保存</button></div>
+        </div></div>
+    </div>
+
+    <!-- 組織単位モーダル -->
+    <div class="modal fade" id="workplaceUnitModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content bg-card text-light border-dark">
+            <div class="modal-header border-dark"><h5 class="modal-title" th:text="#{workplace.unit.edit}">組織単位を編集</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body"><form id="workplace-unit-form"><input type="hidden" id="workplace-unit-workplace-id"><input type="hidden" id="workplace-unit-id"><input type="hidden" id="workplace-unit-version">
+                <div class="row g-3">
+                    <div class="col-md-6"><label class="form-label" th:text="#{workplace.unit.name}">組織単位名</label><input id="workplace-unit-name" maxlength="200" class="form-control bg-dark text-light border-secondary" required></div>
+                    <div class="col-md-6"><label class="form-label" th:text="#{workplace.unit.headTitle}">組織の長の職名</label><input id="workplace-unit-head-title" maxlength="100" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-6"><label class="form-label" th:text="#{workplace.unit.phone}">組織単位の電話</label><input id="workplace-unit-phone" type="tel" maxlength="50" inputmode="tel" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-3"><label class="form-label" th:text="#{workplace.validFrom}">有効開始日</label><input id="workplace-unit-valid-from" type="date" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-3"><label class="form-label" th:text="#{workplace.validTo}">有効終了日</label><input id="workplace-unit-valid-to" type="date" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-6"><label class="form-label" th:text="#{workplace.status}">状態</label><select id="workplace-unit-status" class="form-select bg-dark text-light border-secondary"><option value="ACTIVE" th:text="#{workplace.status.active}">有効</option><option value="INACTIVE" th:text="#{workplace.status.inactive}">無効</option></select></div>
+                </div>
+            </form></div><div class="modal-footer border-dark"><button class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" onclick="saveWorkplaceUnit()" th:text="#{common.save}">保存</button></div>
+        </div></div>
+    </div>
+
+    <!-- 抵触日通知モーダル（追記だけ） -->
+    <div class="modal fade" id="workplaceNoticeModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content bg-card text-light border-dark">
+            <div class="modal-header border-dark"><h5 class="modal-title" th:text="#{workplace.notice.add}">抵触日の通知を追加</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body"><form id="workplace-notice-form"><input type="hidden" id="workplace-notice-workplace-id">
+                <div class="row g-3">
+                    <div class="col-md-4"><label class="form-label" th:text="#{workplace.notice.receivedDate}">通知を受けた日</label><input id="workplace-notice-received-date" type="date" class="form-control bg-dark text-light border-secondary" required></div>
+                    <div class="col-md-4"><label class="form-label" th:text="#{workplace.notice.periodStartDate}">起算日</label><input id="workplace-notice-period-start-date" type="date" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-md-4"><label class="form-label" th:text="#{workplace.notice.limitationDate}">抵触日</label><input id="workplace-notice-limitation-date" type="date" class="form-control bg-dark text-light border-secondary" required></div>
+                    <div class="col-md-4 form-check mt-5 ms-2"><input id="workplace-notice-extension" type="checkbox" class="form-check-input"><label class="form-check-label" for="workplace-notice-extension" th:text="#{workplace.notice.extension}">延長の通知</label></div>
+                    <div class="col-md-8"><label class="form-label" th:text="#{workplace.notice.method}">通知の方法</label><input id="workplace-notice-method" maxlength="50" class="form-control bg-dark text-light border-secondary"></div>
+                    <div class="col-12"><label class="form-label" th:text="#{workplace.notice.note}">備考</label><textarea id="workplace-notice-note" maxlength="2000" rows="2" class="form-control bg-dark text-light border-secondary"></textarea></div>
+                </div>
+            </form></div><div class="modal-footer border-dark"><button class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" onclick="saveWorkplaceNotice()" th:text="#{common.save}">保存</button></div>
+        </div></div>
     </div>
 
     <!-- Activity Modal -->

@@ -112,6 +112,9 @@ public class Customer extends BaseEntity {
     /** 基本契約の締結日（#826） */
     private java.time.LocalDate basicContractDate;
 
+    /** 関係派遣先か（1=関係派遣先。様式第12号-2の割合に使う。#1028） */
+    private Integer relatedDispatchClientFlag;
+
     /** 楽観ロック用バージョン */
     @Version
     private Integer version;

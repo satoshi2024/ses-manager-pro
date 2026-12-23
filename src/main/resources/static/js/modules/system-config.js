@@ -56,7 +56,7 @@ function renderConfigs(configs) {
         const inputType = isMasked ? 'password' : 'text';
         // 単位の紛らわしいキーには画面側の注記を添える(DBのdescriptionは変更しない)。
         // 注記は .cfg-desc とは別要素に置き、保存時に説明へ混入しないようにする。
-        const unitNote = unitNoteFor(c.configKey);
+        const unitNote = unitNoteFor(c.configKey, c.configValue);
         const noteHtml = unitNote ? `<div class="text-warning-emphasis small mt-1"><i class="bi bi-info-circle me-1"></i>${escapeHtml(unitNote)}</div>` : '';
         html += `
             <tr data-key="${key}">
@@ -122,7 +122,14 @@ function markInvalidConfig(message) {
 }
 
 // 単位が紛らわしい設定キーの注記(小数/百分率)。i18n から取得。
-function unitNoteFor(key) {
+function unitNoteFor(key, value) {
+    // #1025: 抵触日の上限は既定36か月。既存値をmigrationで変えていないため、
+    // 36と違う環境では注意を出す（値そのものは書き換えない）。
+    if ((key === 'compliance.limitation.workplace-months'
+            || key === 'compliance.limitation.organization-months')
+            && String(value == null ? '' : value).trim() !== '36') {
+        return SES.i18n.t('systemConfig.note.limitationMonthsNot36');
+    }
     if (key === 'billing.tax-rate') return SES.i18n.t('systemConfig.note.taxRate');
     if (key === 'commission.rate') return SES.i18n.t('systemConfig.note.commissionRate');
     if (key && key.indexOf('forecast.win-rate.') === 0) return SES.i18n.t('systemConfig.note.winRate');

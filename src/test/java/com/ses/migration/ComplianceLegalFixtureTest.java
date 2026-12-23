@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * T066 M: 法務fixture（3契約）の台帳・finding golden照合（L4）。
- *  - 派遣契約: 欠落profile（抵触日/責任者/保険/明示書未設定）→ MISSING系10件
+ *  - 派遣契約: 欠落profile（抵触日/責任者/保険/明示書未設定）＋雇用条件未登録（#1021）→ MISSING系13件
  *  - 準委任契約: 指示経路未設定 → MISSING_INSTRUCTION_ROUTE
  *  - 請負契約: 指示経路未設定 → MISSING_INSTRUCTION_ROUTE
  *  - 既存4 ruleの出力はLaborComplianceServiceImplTestのgolden 12/12が維持する
@@ -47,7 +47,7 @@ class ComplianceLegalFixtureTest {
     }
 
     @Test
-    void 派遣契約の法務fixtureでMISSING系10件のfindingがgoldenどおり出る() {
+    void 派遣契約の法務fixtureでMISSING系13件のfindingがgoldenどおり出る() {
         long contractId = insertContractWithProfile("派遣", "legacy-dispatch", "開発部", null);
 
         List<ComplianceFinding> findings = complianceRuleEngine.evaluate(contractById(contractId));
@@ -55,8 +55,11 @@ class ComplianceLegalFixtureTest {
         assertThat(findings).extracting(ComplianceFinding::getCode)
                 .contains("MISSING_WORKPLACE_LIMITATION_DATE", "MISSING_ORGANIZATION_LIMITATION_DATE",
                         "MISSING_COMMAND_PERSON", "MISSING_CLIENT_RESPONSIBLE", "MISSING_DISPATCH_RESPONSIBLE",
-                        "MISSING_INSURANCE_CONFIRMATION", "MISSING_DOCUMENT_DELIVERY");
-        assertEquals(10, findings.size(), "抵触日2+責任者3+保険3+明示書2=10件");
+                        "MISSING_INSURANCE_CONFIRMATION", "MISSING_DOCUMENT_DELIVERY",
+                        "MISSING_WORKER_EMPLOYMENT", "CLIENT_TREATMENT_INFO_MISSING",
+                        "DISPATCH_TREATMENT_STATEMENT_MISSING");
+        assertEquals(13, findings.size(),
+                "抵触日2+責任者3+保険3+明示書2+雇用条件1+派遣先待遇情報1+派遣時の待遇明示書1=13件");
         // 既存4 ruleは本fixtureでは発火しない（BP tier 0・direct command無し・二重派遣無し・精算範囲正常）
         assertThat(findings).extracting(ComplianceFinding::getCode)
                 .doesNotContain("TIER_EXCEEDED", "DIRECT_COMMAND", "DOUBLE_DISPATCH", "SETTLEMENT_MISMATCH");

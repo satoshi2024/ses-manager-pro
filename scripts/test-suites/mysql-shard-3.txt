@@ -16,3 +16,4 @@ ExpenseManagementTenantIsolationMySqlTest
 AccountLockServiceMySqlTest
 ConcurrentSubmitReopenTest
 EngineerAccountLinkTenantIsolationMySqlTest
+WorkerSnapshotConcurrencyMySqlTest

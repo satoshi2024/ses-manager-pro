@@ -1,0 +1,281 @@
+package com.ses.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.NotificationLinks;
+import com.ses.common.constant.StatusConstants;
+import com.ses.common.exception.BusinessException;
+import com.ses.dto.dispatch.LaborAgreementDto;
+import com.ses.dto.dispatch.LaborAgreementSaveRequest;
+import com.ses.entity.ContractComplianceProfile;
+import com.ses.entity.ContractComplianceSnapshot;
+import com.ses.entity.DispatchOffice;
+import com.ses.entity.EngineerDispatchEmployment;
+import com.ses.entity.LaborAgreement;
+import com.ses.entity.SysUser;
+import com.ses.mapper.ContractComplianceProfileMapper;
+import com.ses.mapper.ContractComplianceSnapshotMapper;
+import com.ses.mapper.DispatchOfficeMapper;
+import com.ses.mapper.EngineerDispatchEmploymentMapper;
+import com.ses.mapper.LaborAgreementMapper;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.DocumentService;
+import com.ses.service.LaborAgreementService;
+import com.ses.service.NotificationService;
+import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.compliance.TreatmentAccess;
+import com.ses.service.compliance.TreatmentDocumentRegistrar;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanUtils;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * 労使協定台帳の実装（#1026）。
+ *
+ * <p>権限: 管理者とHRだけが読み書きできる（menu・action権限の層と重ねて
+ * serviceでもroleを確かめる）。有効期間の終わりから3年は削除できない。
+ * 使った一般賃金の年度が今の年度より前なら注意を出す（金額の自動比較はしない）。
+ * 終わる90・60・30日前にHRへ通知し、dedupe keyで同じ段階の再通知を防ぐ。</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class LaborAgreementServiceImpl implements LaborAgreementService {
+
+    /** 終了前通知の段階（日数）。 */
+    static final List<Integer> EXPIRY_NOTICE_DAYS = List.of(90, 60, 30);
+
+    private final LaborAgreementMapper laborAgreementMapper;
+    private final DispatchOfficeMapper dispatchOfficeMapper;
+    private final SysUserMapper sysUserMapper;
+    private final NotificationService notificationService;
+    private final TreatmentDocumentRegistrar documentRegistrar;
+    private final ComplianceTenantResolver tenantResolver;
+    private final DocumentService documentService;
+    private final ContractComplianceProfileMapper profileMapper;
+    private final ContractComplianceSnapshotMapper snapshotMapper;
+    private final EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
+
+    @Override
+    public List<LaborAgreementDto> listAgreements() {
+        TreatmentAccess.assertAdminOrHr();
+        List<LaborAgreement> agreements = laborAgreementMapper.selectList(
+                new LambdaQueryWrapper<LaborAgreement>()
+                        .eq(LaborAgreement::getTenantId, tenantId())
+                        .orderByDesc(LaborAgreement::getValidTo)
+                        .orderByDesc(LaborAgreement::getId));
+        Map<Long, String> officeNames = dispatchOfficeMapper.selectList(
+                        new LambdaQueryWrapper<DispatchOffice>()
+                                .eq(DispatchOffice::getTenantId, tenantId()))
+                .stream().collect(Collectors.toMap(DispatchOffice::getId, DispatchOffice::getName, (a, b) -> a));
+        LocalDate today = LocalDate.now();
+        return agreements.stream().map(a -> toDto(a, officeNames, today)).toList();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborAgreementDto createAgreement(LaborAgreementSaveRequest request) {
+        TreatmentAccess.assertAdminOrHr();
+        validate(request);
+        LaborAgreement agreement = new LaborAgreement();
+        agreement.setTenantId(tenantId());
+        applyRequest(agreement, request);
+        agreement.setVersion(0);
+        laborAgreementMapper.insert(agreement);
+        return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborAgreementDto updateAgreement(Long id, LaborAgreementSaveRequest request) {
+        TreatmentAccess.assertAdminOrHr();
+        LaborAgreement agreement = requireAgreement(id);
+        if (request.getVersion() == null || !request.getVersion().equals(agreement.getVersion())) {
+            throw BusinessException.of(409, "laborAgreement.error.versionConflict");
+        }
+        validate(request);
+        LocalDate previousValidTo = agreement.getValidTo();
+        // 末日を早めると3年の保存（30条の4）を外せるため、協定書の登録後や使った後は拒む。
+        if (previousValidTo != null && request.getValidTo() != null
+                && request.getValidTo().isBefore(previousValidTo)
+                && (agreement.getDocumentId() != null || isUsed(agreement.getId()))) {
+            throw BusinessException.of(400, "laborAgreement.error.validToShortened");
+        }
+        applyRequest(agreement, request);
+        if (laborAgreementMapper.updateById(agreement) == 0) {
+            throw BusinessException.of(409, "laborAgreement.error.versionConflict");
+        }
+        // 末日を延ばしたら、登録済みの協定書の保存期限も「末日＋3年」へ延ばす。
+        if (agreement.getDocumentId() != null && previousValidTo != null
+                && agreement.getValidTo() != null && agreement.getValidTo().isAfter(previousValidTo)) {
+            documentService.extendRetention(agreement.getDocumentId(), agreement.getValidTo());
+        }
+        return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteAgreement(Long id) {
+        TreatmentAccess.assertAdminOrHr();
+        LaborAgreement agreement = requireAgreement(id);
+        // 有効期間の終わりから3年は保存する義務があるため消せない（30条の4）。
+        if (!isDeletable(agreement, LocalDate.now())) {
+            throw BusinessException.of(400, "laborAgreement.error.retentionNotExpired");
+        }
+        laborAgreementMapper.deleteById(agreement.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborAgreementDto uploadAgreementFile(Long id, MultipartFile file) {
+        TreatmentAccess.assertAdminOrHr();
+        LaborAgreement agreement = requireAgreement(id);
+        // 保存期限の起算は有効期間の末日。種別の保存3年と合わせて
+        // 「有効期間の終わりから3年」になる。
+        TreatmentDocumentRegistrar.Registered registered = documentRegistrar.register(
+                "LABOR_AGREEMENT", "INTERNAL", "労使協定書",
+                agreement.getValidTo(), null, null, file);
+        agreement.setDocumentId(registered.documentId());
+        agreement.setAgreementFileName(registered.fileName());
+        if (laborAgreementMapper.updateById(agreement) == 0) {
+            throw BusinessException.of(409, "laborAgreement.error.versionConflict");
+        }
+        return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
+    }
+
+    @Override
+    public int notifyExpiringAgreements(LocalDate today) {
+        LocalDate base = today == null ? LocalDate.now() : today;
+        List<LaborAgreement> agreements = laborAgreementMapper.selectList(
+                new LambdaQueryWrapper<LaborAgreement>()
+                        .eq(LaborAgreement::getTenantId, tenantId())
+                        .eq(LaborAgreement::getStatus, LaborAgreement.STATUS_ACTIVE)
+                        .ge(LaborAgreement::getValidTo, base)
+                        .le(LaborAgreement::getValidTo, base.plusDays(90)));
+        if (agreements.isEmpty()) {
+            return 0;
+        }
+        List<SysUser> recipients = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getTenantId, tenantId())
+                .eq(SysUser::getRole, StatusConstants.ROLE_HR)
+                .eq(SysUser::getStatus, 1));
+        int sent = 0;
+        for (LaborAgreement agreement : agreements) {
+            long days = ChronoUnit.DAYS.between(base, agreement.getValidTo());
+            // 段階をまたいだ日（通知生成が止まっていた等）でも、最も近い段階で1回だけ知らせる。
+            Integer stage = EXPIRY_NOTICE_DAYS.stream()
+                    .filter(d -> days <= d)
+                    .min(Integer::compareTo)
+                    .orElse(null);
+            if (stage == null) {
+                continue;
+            }
+            String dedupeKey = "LABOR_AGREEMENT_EXPIRY:" + agreement.getId() + ":" + stage
+                    + ":" + agreement.getValidTo();
+            String message = "[\"notification.msg.LABOR_AGREEMENT_EXPIRY\", \""
+                    + agreement.getValidTo() + "\", \"" + days + "\"]";
+            for (SysUser user : recipients) {
+                notificationService.publishToUser(user.getId(), "LABOR_AGREEMENT_EXPIRY",
+                        "労使協定の有効期間の終わりが近づいています", message,
+                        NotificationLinks.DISPATCH_MANAGEMENT, dedupeKey, "dispatch-management");
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    /** 有効期間の終わりから3年経った協定だけ削除できる。 */
+    static boolean isDeletable(LaborAgreement agreement, LocalDate today) {
+        return agreement.getValidTo() != null
+                && !today.isBefore(agreement.getValidTo().plusYears(3));
+    }
+
+    /** 契約のprofile・固定済みsnapshot・要員の雇用条件のどれかで使ったか。 */
+    private boolean isUsed(Long agreementId) {
+        return profileMapper.selectCount(new LambdaQueryWrapper<ContractComplianceProfile>()
+                        .eq(ContractComplianceProfile::getLaborAgreementId, agreementId)) > 0
+                || snapshotMapper.selectCount(new LambdaQueryWrapper<ContractComplianceSnapshot>()
+                        .eq(ContractComplianceSnapshot::getLaborAgreementId, agreementId)) > 0
+                || dispatchEmploymentMapper.selectCount(new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .eq(EngineerDispatchEmployment::getLaborAgreementId, agreementId)) > 0;
+    }
+
+    private void validate(LaborAgreementSaveRequest request) {
+        if (request.getValidFrom() != null && request.getValidTo() != null
+                && request.getValidFrom().isAfter(request.getValidTo())) {
+            throw BusinessException.of(400, "laborAgreement.error.periodOrder");
+        }
+        if (request.getDispatchOfficeId() != null) {
+            DispatchOffice office = dispatchOfficeMapper.selectOne(new LambdaQueryWrapper<DispatchOffice>()
+                    .eq(DispatchOffice::getTenantId, tenantId())
+                    .eq(DispatchOffice::getId, request.getDispatchOfficeId()));
+            if (office == null) {
+                throw BusinessException.of(400, "laborAgreement.error.invalidOffice");
+            }
+        }
+        if (request.getGeneralWageFiscalYear() != null
+                && (request.getGeneralWageFiscalYear() < 2000 || request.getGeneralWageFiscalYear() > 2100)) {
+            throw BusinessException.of(400, "laborAgreement.error.invalidFiscalYear");
+        }
+    }
+
+    private void applyRequest(LaborAgreement agreement, LaborAgreementSaveRequest request) {
+        agreement.setDispatchOfficeId(request.getDispatchOfficeId());
+        agreement.setTargetScope(emptyToNull(request.getTargetScope()));
+        agreement.setValidFrom(request.getValidFrom());
+        agreement.setValidTo(request.getValidTo());
+        agreement.setCounterpartyType(request.getCounterpartyType());
+        agreement.setCounterpartyName(emptyToNull(request.getCounterpartyName()));
+        agreement.setConcludedDate(request.getConcludedDate());
+        agreement.setNotifiedDate(request.getNotifiedDate());
+        agreement.setNotificationMethod(emptyToNull(request.getNotificationMethod()));
+        agreement.setGeneralWageFiscalYear(request.getGeneralWageFiscalYear());
+        agreement.setStatus(StringUtils.hasText(request.getStatus())
+                ? request.getStatus() : LaborAgreement.STATUS_ACTIVE);
+    }
+
+    private LaborAgreement requireAgreement(Long id) {
+        LaborAgreement agreement = id == null ? null
+                : laborAgreementMapper.selectOne(new LambdaQueryWrapper<LaborAgreement>()
+                        .eq(LaborAgreement::getTenantId, tenantId())
+                        .eq(LaborAgreement::getId, id));
+        if (agreement == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return agreement;
+    }
+
+    private LaborAgreementDto toDto(LaborAgreement agreement, Map<Long, String> officeNames, LocalDate today) {
+        LaborAgreementDto dto = new LaborAgreementDto();
+        BeanUtils.copyProperties(agreement, dto);
+        if (agreement.getDispatchOfficeId() != null) {
+            String name = officeNames == null ? null : officeNames.get(agreement.getDispatchOfficeId());
+            if (name == null && officeNames == null) {
+                DispatchOffice office = dispatchOfficeMapper.selectById(agreement.getDispatchOfficeId());
+                name = office == null ? null : office.getName();
+            }
+            dto.setDispatchOfficeName(name);
+        }
+        dto.setDaysToExpiry(agreement.getValidTo() == null ? null
+                : ChronoUnit.DAYS.between(today, agreement.getValidTo()));
+        dto.setGeneralWageYearStale(agreement.getGeneralWageFiscalYear() != null
+                && agreement.getGeneralWageFiscalYear() < TreatmentAccess.currentFiscalYear(today));
+        dto.setDeletable(isDeletable(agreement, today));
+        return dto;
+    }
+
+    private static String emptyToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private String tenantId() {
+        return tenantResolver.currentTenantId();
+    }
+}

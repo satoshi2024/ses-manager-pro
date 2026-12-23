@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- 派遣の記録の追加・訂正・取消モーダル（#1022）。契約詳細と派遣管理で共有する。 -->
+<div th:fragment="modal" class="modal fade" id="dispatchRecordModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content bg-card border-theme shadow-lg">
+            <div class="modal-header border-theme bg-tertiary">
+                <h5 class="modal-title fw-bold" id="dr-modal-title" th:text="#{dispatchRecord.modal.add}">記録の追加</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="alert alert-warning small d-none" id="dr-cancel-note" th:text="#{dispatchRecord.confirm.cancelMsg}">この記録を取り消します。</div>
+                <form id="dr-form">
+                    <div class="row g-3">
+                        <div class="col-md-6 d-none" id="dr-kind-wrap">
+                            <label class="form-label text-muted small" for="dr-kind" th:text="#{dispatchRecord.field.kind}">区分</label>
+                            <select class="form-select border-theme" id="dr-kind">
+                                <option value="complaints" th:text="#{dispatchRecord.kind.complaints}">苦情処理</option>
+                                <option value="trainings" th:text="#{dispatchRecord.kind.trainings}">教育訓練</option>
+                                <option value="consultings" th:text="#{dispatchRecord.kind.consultings}">キャリアコンサルティング</option>
+                                <option value="stability" th:text="#{dispatchRecord.kind.stability}">雇用安定措置</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 d-none" id="dr-worker-wrap">
+                            <label class="form-label text-muted small" for="dr-worker" th:text="#{dispatchRecord.field.worker}">要員</label>
+                            <select class="form-select border-theme" id="dr-worker"></select>
+                        </div>
+                        <div class="col-md-6 d-none" id="dr-contract-wrap">
+                            <label class="form-label text-muted small" for="dr-contract" th:text="#{dispatchRecord.field.contract}">契約</label>
+                            <select class="form-select border-theme" id="dr-contract"></select>
+                        </div>
+                        <div class="col-12 d-none" id="dr-workers-wrap">
+                            <label class="form-label text-muted small" for="dr-workers" th:text="#{dispatchRecord.field.workers}">対象の要員</label>
+                            <select class="form-select border-theme" id="dr-workers" multiple size="8"></select>
+                            <div class="form-text text-muted small" th:text="#{dispatchRecord.field.workersHint}">複数の要員を選べます</div>
+                        </div>
+
+                        <!-- 苦情 -->
+                        <div class="col-md-6 dr-fields" data-kinds="complaints">
+                            <label class="form-label text-muted small" for="dr-complaintType" th:text="#{dispatchRecord.field.complaintType}">申出の相手</label>
+                            <select class="form-select border-theme" id="dr-complaintType">
+                                <option value="SOURCE" th:text="#{dispatchRecord.complaintType.SOURCE}">派遣元</option>
+                                <option value="CLIENT" th:text="#{dispatchRecord.complaintType.CLIENT}">派遣先</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="complaints">
+                            <label class="form-label text-muted small" for="dr-receivedAt"><th:block th:text="#{dispatchRecord.field.receivedAt}">申出を受けた日</th:block> <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-receivedAt">
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="complaints">
+                            <label class="form-label text-muted small" for="dr-notifiedAt" th:text="#{dispatchRecord.field.notifiedAt}">本人へ通知した日</label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-notifiedAt">
+                        </div>
+
+                        <!-- 教育訓練 -->
+                        <div class="col-md-6 dr-fields" data-kinds="trainings">
+                            <label class="form-label text-muted small" for="dr-startedAt"><th:block th:text="#{dispatchRecord.field.startedAt}">開始日時</th:block> <span class="text-danger">*</span></label>
+                            <input type="datetime-local" class="form-control border-theme" id="dr-startedAt">
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="trainings">
+                            <label class="form-label text-muted small" for="dr-endedAt"><th:block th:text="#{dispatchRecord.field.endedAt}">終了日時</th:block> <span class="text-danger">*</span></label>
+                            <input type="datetime-local" class="form-control border-theme" id="dr-endedAt">
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="trainings">
+                            <label class="form-label text-muted small" for="dr-trainingMethod" th:text="#{dispatchRecord.field.method}">方法</label>
+                            <select class="form-select border-theme" id="dr-trainingMethod">
+                                <option value="OFF_JT">OFF-JT</option>
+                                <option value="OJT">OJT</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="trainings">
+                            <label class="form-label text-muted small" for="dr-category" th:text="#{dispatchRecord.field.category}">訓練の区分</label>
+                            <select class="form-select border-theme" id="dr-category">
+                                <option value="CAREER_PLAN" th:text="#{dispatchRecord.category.CAREER_PLAN}">キャリアアップの計画に基づく訓練</option>
+                                <option value="SAFETY_HEALTH" th:text="#{dispatchRecord.category.SAFETY_HEALTH}">安全衛生教育</option>
+                                <option value="OTHER" th:text="#{dispatchRecord.category.OTHER}">その他</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="trainings">
+                            <label class="form-label text-muted small" for="dr-courseId" th:text="#{dispatchRecord.field.course}">訓練講座</label>
+                            <select class="form-select border-theme" id="dr-courseId"></select>
+                        </div>
+                        <div class="col-md-6 dr-fields d-flex align-items-end gap-3 pb-2" data-kinds="trainings">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="dr-paidFlag">
+                                <label class="form-check-label" for="dr-paidFlag" th:text="#{dispatchRecord.field.paidFlag}">有給</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="dr-freeFlag">
+                                <label class="form-check-label" for="dr-freeFlag" th:text="#{dispatchRecord.field.freeFlag}">無償</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="dr-atHiringFlag">
+                                <label class="form-check-label" for="dr-atHiringFlag" th:text="#{dispatchRecord.field.atHiringFlag}">入職時の訓練</label>
+                            </div>
+                        </div>
+
+                        <!-- キャリアコンサルティング -->
+                        <div class="col-md-6 dr-fields" data-kinds="consultings">
+                            <label class="form-label text-muted small" for="dr-consultingDate"><th:block th:text="#{dispatchRecord.field.consultingDate}">相談を行った日</th:block> <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-consultingDate">
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="consultings">
+                            <label class="form-label text-muted small" for="dr-requestedOn" th:text="#{dispatchRecord.field.requestedOn}">希望を受けた日</label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-requestedOn">
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="consultings">
+                            <label class="form-label text-muted small" for="dr-consultantName" th:text="#{dispatchRecord.field.consultantName}">相談担当者</label>
+                            <input type="text" class="form-control border-theme" id="dr-consultantName" maxlength="100">
+                        </div>
+                        <div class="col-md-6 dr-fields" data-kinds="consultings">
+                            <label class="form-label text-muted small" for="dr-consultingMethod" th:text="#{dispatchRecord.field.consultingMethod}">相談の方法</label>
+                            <input type="text" class="form-control border-theme" id="dr-consultingMethod" maxlength="50">
+                        </div>
+
+                        <!-- 雇用安定措置 -->
+                        <div class="col-md-6 dr-fields" data-kinds="stability">
+                            <label class="form-label text-muted small" for="dr-recordKind" th:text="#{dispatchRecord.field.recordKind}">記録の種類</label>
+                            <select class="form-select border-theme" id="dr-recordKind">
+                                <option value="HEARING" th:text="#{dispatchRecord.recordKind.HEARING}">希望の聴取</option>
+                                <option value="MEASURE" th:text="#{dispatchRecord.recordKind.MEASURE}">雇用安定措置</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 dr-fields dr-hearing" data-kinds="stability">
+                            <label class="form-label text-muted small" for="dr-hearingOn"><th:block th:text="#{dispatchRecord.field.hearingOn}">希望を聴いた日</th:block> <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-hearingOn">
+                        </div>
+                        <div class="col-12 dr-fields dr-hearing" data-kinds="stability">
+                            <label class="form-label text-muted small" for="dr-hearingContent"><th:block th:text="#{dispatchRecord.field.hearingContent}">希望の内容</th:block> <span class="text-danger">*</span></label>
+                            <textarea class="form-control border-theme" id="dr-hearingContent" rows="3" maxlength="10000"></textarea>
+                        </div>
+                        <div class="col-md-6 dr-fields dr-measure" data-kinds="stability">
+                            <label class="form-label text-muted small" for="dr-measureType" th:text="#{dispatchRecord.field.measureType}">措置の種類</label>
+                            <select class="form-select border-theme" id="dr-measureType">
+                                <option value="DIRECT_HIRE_REQUEST" th:text="#{dispatchRecord.measure.DIRECT_HIRE_REQUEST}">1号 派遣先への直接雇用の依頼</option>
+                                <option value="NEW_DISPATCH_DESTINATION" th:text="#{dispatchRecord.measure.NEW_DISPATCH_DESTINATION}">2号 新しい派遣先の提供</option>
+                                <option value="INDEFINITE_EMPLOYMENT_SOURCE" th:text="#{dispatchRecord.measure.INDEFINITE_EMPLOYMENT_SOURCE}">3号 派遣元での無期雇用</option>
+                                <option value="CONTINUED_EMPLOYMENT_TRAINING" th:text="#{dispatchRecord.measure.CONTINUED_EMPLOYMENT_TRAINING}">4号 雇用を続けたままの教育訓練</option>
+                                <option value="PLANNED_INTRODUCTION_DISPATCH" th:text="#{dispatchRecord.measure.PLANNED_INTRODUCTION_DISPATCH}">4号 紹介予定派遣</option>
+                                <option value="OTHER_MEASURE" th:text="#{dispatchRecord.measure.OTHER_MEASURE}">4号 その他</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 dr-fields dr-measure" data-kinds="stability">
+                            <label class="form-label text-muted small" for="dr-implementedOn"><th:block th:text="#{dispatchRecord.field.implementedOn}">措置を行った日</th:block> <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-implementedOn">
+                        </div>
+                        <div class="col-md-6 dr-fields dr-measure" data-kinds="stability">
+                            <label class="form-label text-muted small" for="dr-expectedPeriodBand" th:text="#{dispatchRecord.field.expectedPeriodBand}">同じ組織単位で働く見込みの期間</label>
+                            <select class="form-select border-theme" id="dr-expectedPeriodBand">
+                                <option value="" th:text="#{dispatchRecord.field.bandNone}">未選択</option>
+                                <option value="A" th:text="#{dispatchRecord.band.A}">A 3年の見込み</option>
+                                <option value="B" th:text="#{dispatchRecord.band.B}">B 1年以上3年未満の見込み</option>
+                                <option value="C" th:text="#{dispatchRecord.band.C}">C AとB以外で通算の雇用が1年以上</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 dr-fields dr-measure d-flex align-items-end pb-2" data-kinds="stability">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="dr-clientAccepted">
+                                <label class="form-check-label" for="dr-clientAccepted" th:text="#{dispatchRecord.field.clientAccepted}">派遣先が受け入れた</label>
+                            </div>
+                        </div>
+
+                        <!-- 本文 -->
+                        <div class="col-12 dr-fields" data-kinds="complaints trainings consultings">
+                            <label class="form-label text-muted small" for="dr-content" th:text="#{dispatchRecord.field.content}">内容</label>
+                            <textarea class="form-control border-theme" id="dr-content" rows="3" maxlength="10000"></textarea>
+                        </div>
+                        <div class="col-12 dr-fields" data-kinds="complaints stability">
+                            <label class="form-label text-muted small" for="dr-action" th:text="#{dispatchRecord.field.action}">処理・実施の内容</label>
+                            <textarea class="form-control border-theme" id="dr-action" rows="3" maxlength="10000"></textarea>
+                        </div>
+                        <div class="col-12 dr-fields" data-kinds="complaints">
+                            <label class="form-label text-muted small" for="dr-resolution" th:text="#{dispatchRecord.field.resolution}">処理の結果</label>
+                            <textarea class="form-control border-theme" id="dr-resolution" rows="2" maxlength="10000"></textarea>
+                        </div>
+
+                        <div class="col-12 d-none" id="dr-reason-wrap">
+                            <label class="form-label text-muted small" for="dr-reason"><th:block th:text="#{dispatchRecord.field.reason}">理由</th:block> <span class="text-danger">*</span></label>
+                            <textarea class="form-control border-theme" id="dr-reason" rows="2" maxlength="500"></textarea>
+                            <div class="form-text text-muted small" th:text="#{dispatchRecord.field.reasonHint}">訂正・取消しの理由を入力してください</div>
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer border-theme bg-tertiary">
+                <button type="button" class="btn btn-outline-secondary text-muted border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="dr-save-btn" onclick="DispatchRecords.save()">
+                    <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 履歴モーダル -->
+<div th:fragment="historyModal" class="modal fade" id="dispatchRecordHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content bg-card border-theme shadow-lg">
+            <div class="modal-header border-theme bg-tertiary">
+                <h5 class="modal-title fw-bold" th:text="#{dispatchRecord.history.title}">履歴</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+            </div>
+            <div class="modal-body p-4" id="dr-history-body"></div>
+            <div class="modal-footer border-theme bg-tertiary">
+                <button type="button" class="btn btn-outline-secondary text-muted border-theme" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

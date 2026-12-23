@@ -21,7 +21,8 @@ public final class ComplianceFieldMask {
     public static final List<String> SENSITIVE_FIELDS = List.of(
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
             "benefitsDetail", "benefitsProvidedFlag",
-            "treatmentScheme",
+            // 待遇方式そのものはマネージャーにも見せる（#1026）。協定の選択は見せない。
+            "laborAgreementId",
             "socialInsuranceProcedureIncompleteReason",
             "healthInsuranceStatus", "healthInsuranceMissingReason", "healthInsuranceExpectedDate",
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
@@ -31,12 +32,16 @@ public final class ComplianceFieldMask {
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            // 法定帳票の長文項目（苦情処理・解除時措置・紛争防止）はマネージャーに隠す（#1024）。
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo");
 
     /** 営業（P2_LIMITED）が見られる限定field（契約遂行に必要な業務項目）。 */
     public static final List<String> P2_ALLOWED_FIELDS = List.of(
-            "contractTypeDetail", "workplaceId",
+            "contractTypeDetail", "workplaceId", "workplaceUnitId", "dispatchOfficeId",
+            "businessClassificationCode",
             "workDescription", "statutoryJobFlag", "statutoryJobReference",
             "responsibilityLevel", "responsibilityDetail",
             "commandPersonContactId", "commandPersonDepartment", "commandPersonTitle",
@@ -49,11 +54,12 @@ public final class ComplianceFieldMask {
             "breakStartMinute", "breakEndMinute",
             "workDayCode", "holidayCalendarCode",
             "agreementReferenceId",
-            "overtimeDailyLimit", "overtimeMonthlyLimit", "overtimeYearlyLimit",
+            "overtimeDailyLimit", "overtimeMonthlyLimit", "overtimeYearlyLimit", "holidayWorkDetail",
             "overtimePeriodFrom", "overtimePeriodTo",
             "workplaceLimitationDate", "organizationLimitationDate",
             "safetyResponsibilityDetail", "safetyRuleReference",
             "dispatchHeadcount", "agreementTargetFlag",
+            "agreementTargetOnlyFlag", "indefiniteOrOver60OnlyFlag",
             "instructionRoute", "subcontractAllowed", "acceptanceMethod",
             "dispatchPeriodStart", "dispatchPeriodEnd");
 

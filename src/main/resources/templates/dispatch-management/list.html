@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{dispatchMgmt.title}">派遣管理</title>
+</head>
+<body>
+
+<div layout:fragment="content">
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="bi bi-building-gear me-2 text-accent-blue"></i><th:block th:text="#{dispatchMgmt.title}">派遣管理</th:block></h4>
+            <p class="text-muted small mb-0" th:text="#{dispatchMgmt.subtitle}">派遣元事業所の登録と管理</p>
+        </div>
+    </div>
+
+    <!-- タブUI。後続の子issueがここへタブとtab-paneを足す（#1020）。 -->
+    <ul class="nav nav-tabs mb-3" id="dispatchMgmtTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="dispatch-office-tab" data-bs-toggle="tab"
+                    data-bs-target="#dispatch-office-pane" type="button" role="tab"
+                    aria-controls="dispatch-office-pane" aria-selected="true"
+                    th:text="#{dispatchMgmt.tab.offices}">派遣元事業所</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="dispatch-records-tab" data-bs-toggle="tab"
+                    data-bs-target="#dispatch-records-pane" type="button" role="tab"
+                    aria-controls="dispatch-records-pane" aria-selected="false"
+                    th:text="#{dispatchMgmt.tab.records}">記録</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="labor-agreement-tab" data-bs-toggle="tab"
+                    data-bs-target="#labor-agreement-pane" type="button" role="tab"
+                    aria-controls="labor-agreement-pane" aria-selected="false"
+                    th:text="#{laborAgreement.tab}">労使協定台帳</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="dispatch-margin-tab" data-bs-toggle="tab"
+                    data-bs-target="#dispatch-margin-pane" type="button" role="tab"
+                    aria-controls="dispatch-margin-pane" aria-selected="false"
+                    th:text="#{dispatchMargin.tab}">情報提供</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="dispatch-ledger-tab" data-bs-toggle="tab"
+                    data-bs-target="#dispatch-ledger-pane" type="button" role="tab"
+                    aria-controls="dispatch-ledger-pane" aria-selected="false"
+                    th:text="#{dispatchMgmt.tab.ledgers}">台帳</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="dispatch-report-tab" data-bs-toggle="tab"
+                    data-bs-target="#dispatch-report-pane" type="button" role="tab"
+                    aria-controls="dispatch-report-pane" aria-selected="false"
+                    th:text="#{dispatchReport.tab}">事業報告</button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="dispatchMgmtTabContent">
+        <div class="tab-pane fade show active" id="dispatch-office-pane" role="tabpanel"
+             aria-labelledby="dispatch-office-tab" tabindex="0">
+
+            <div class="d-flex justify-content-end mb-3">
+                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showDispatchOfficeModal()">
+                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{dispatchMgmt.btn.newOffice}">事業所を追加</th:block>
+                </button>
+            </div>
+
+            <div class="card bg-card border-theme shadow-sm">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.name}">事業所名</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.address}">所在地</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.phone}">電話番号</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.licenseNumber}">派遣事業の許可番号</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.licenseValidTo}">許可の有効期間の末日</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.fiscalYearEndMonth}">事業年度の末月</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.status}">状態</th>
+                                    <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{dispatchMgmt.col.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dispatch-office-table-body">
+                                <!-- JS renders this -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 派遣の記録（#1022）。要員・派遣先・期間・区分で絞り、訓練は複数要員を一括登録できる。 -->
+        <div class="tab-pane fade" id="dispatch-records-pane" role="tabpanel"
+             aria-labelledby="dispatch-records-tab" tabindex="0">
+            <div class="card bg-card border-theme shadow-sm mb-3">
+                <div class="card-body">
+                    <form id="searchForm" class="row g-3 align-items-end" onsubmit="event.preventDefault(); DispatchRecords.loadList();">
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dr-filter-kind" th:text="#{dispatchRecord.field.kind}">区分</label>
+                            <select class="form-select border-theme" id="dr-filter-kind">
+                                <option value="" th:text="#{dispatchRecord.field.allKinds}">すべての区分</option>
+                                <option value="complaints" th:text="#{dispatchRecord.kind.complaints}">苦情処理</option>
+                                <option value="trainings" th:text="#{dispatchRecord.kind.trainings}">教育訓練</option>
+                                <option value="consultings" th:text="#{dispatchRecord.kind.consultings}">キャリアコンサルティング</option>
+                                <option value="stability" th:text="#{dispatchRecord.kind.stability}">雇用安定措置</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dr-filter-worker" th:text="#{dispatchRecord.field.worker}">要員</label>
+                            <select class="form-select border-theme" id="dr-filter-worker"></select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dr-filter-customer" th:text="#{dispatchRecord.field.customer}">派遣先</label>
+                            <select class="form-select border-theme" id="dr-filter-customer"></select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dr-filter-from" th:text="#{dispatchRecord.field.from}">開始日</label>
+                            <input type="date" class="form-control border-theme" id="dr-filter-from">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dr-filter-to" th:text="#{dispatchRecord.field.to}">終了日</label>
+                            <input type="date" class="form-control border-theme" id="dr-filter-to">
+                        </div>
+                        <div class="col-md-2 d-flex gap-2">
+                            <button type="submit" class="btn btn-outline-primary" th:text="#{dispatchRecord.btn.filter}">絞り込む</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2 mb-3">
+                <button type="button" class="btn btn-outline-primary rounded-pill px-3" onclick="DispatchRecords.openBulk()">
+                    <i class="bi bi-people me-1"></i><th:block th:text="#{dispatchRecord.btn.bulkTraining}">訓練を一括登録</th:block>
+                </button>
+                <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" id="dr-add-btn" onclick="DispatchRecords.openAdd()">
+                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{dispatchRecord.btn.add}">追加</th:block>
+                </button>
+            </div>
+
+            <div class="card bg-card border-theme shadow-sm">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-3 py-3 text-muted small text-uppercase" th:text="#{dispatchRecord.col.date}">日付</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchRecord.col.kind}">区分</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchRecord.col.worker}">要員</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchRecord.col.customer}">派遣先</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchRecord.col.content}">内容</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchRecord.col.status}">状態</th>
+                                    <th class="px-3 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dr-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="d-flex justify-content-end mt-3" id="dr-pagination"></div>
+        </div>
+
+        <!-- 労使協定台帳（#1026） -->
+        <div class="tab-pane fade" id="labor-agreement-pane" role="tabpanel"
+             aria-labelledby="labor-agreement-tab" tabindex="0">
+            <div class="d-flex justify-content-end mb-3">
+                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showLaborAgreementModal()">
+                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{laborAgreement.btn.new}">協定を追加</th:block>
+                </button>
+            </div>
+            <div class="card bg-card border-theme shadow-sm">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.office}">派遣元事業所</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.targetScope}">対象の範囲</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.period}">有効期間</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.counterparty}">締結の相手</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.notified}">周知日と方法</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.wageYear}">一般賃金の年度</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.file}">協定書PDF</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.status}">状態</th>
+                                    <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{dispatchMgmt.col.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="labor-agreement-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- マージン率等の情報提供（#1027）。公開ページは作らず貼り付けHTML・PDF・CSVを出す。 -->
+        <div class="tab-pane fade" id="dispatch-margin-pane" role="tabpanel"
+             aria-labelledby="dispatch-margin-tab" tabindex="0">
+            <p class="text-muted small" th:text="#{dispatchMargin.subtitle}">マージン率等の情報提供</p>
+            <div class="alert alert-info small" th:text="#{dispatchMargin.taxNote}">税込換算の注記</div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchMargin.wage.title}">賃金の月次</h5>
+            <p class="text-muted small" th:text="#{dispatchMargin.wage.hint}">派遣の分だけを入れてください</p>
+            <div class="d-flex flex-wrap gap-2 mb-3 align-items-end">
+                <div>
+                    <label class="form-label text-muted small" for="dm-wage-filter-month" th:text="#{dispatchMargin.wage.filterMonth}">対象月で絞る</label>
+                    <input type="month" class="form-control border-theme" id="dm-wage-filter-month">
+                </div>
+                <button type="button" class="btn btn-outline-primary" onclick="DispatchMargin.loadWages()" th:text="#{dispatchRecord.btn.filter}">絞り込む</button>
+                <a class="btn btn-outline-secondary" href="/api/dispatch-management/margin/wages/csv-template" th:text="#{dispatchMargin.wage.csvTemplate}">CSV見本をダウンロード</a>
+                <div>
+                    <input type="file" class="form-control border-theme" id="dm-wage-csv-file" accept=".csv,text/csv">
+                </div>
+                <button type="button" class="btn btn-outline-primary" onclick="DispatchMargin.importCsv()" th:text="#{dispatchMargin.wage.csvImport}">CSVを取り込む</button>
+                <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="DispatchMargin.openWageModal()">
+                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{dispatchMargin.wage.add}">賃金を追加</th:block>
+                </button>
+            </div>
+            <div id="dm-wage-import-result" class="mb-3"></div>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-3 py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.month}">対象月</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.engineer}">要員</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.contractId}">契約ID</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.amount}">賃金の総額</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.hours}">労働時間</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.source}">入れ方</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.wage.col.note}">備考</th>
+                                    <th class="px-3 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dm-wage-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchMargin.summary.title}">集計と確定</h5>
+            <div class="card bg-card border-theme shadow-sm mb-3">
+                <div class="card-body">
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label text-muted small" for="dm-office" th:text="#{dispatchMargin.field.office}">派遣元事業所</label>
+                            <select class="form-select border-theme" id="dm-office"></select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dm-fiscal-year" th:text="#{dispatchMargin.field.fiscalYear}">事業年度</label>
+                            <input type="number" class="form-control border-theme" id="dm-fiscal-year" min="2000" max="2100" step="1">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted small" for="dm-worker-basis" th:text="#{dispatchMargin.field.workerCountBasis}">派遣労働者の数の取り方</label>
+                            <select class="form-select border-theme" id="dm-worker-basis">
+                                <option value="LATEST" th:text="#{dispatchMargin.basis.LATEST}">直近の数</option>
+                                <option value="JUNE1" th:text="#{dispatchMargin.basis.JUNE1}">6月1日の数</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3 d-flex gap-2">
+                            <button type="button" class="btn btn-outline-primary" onclick="DispatchMargin.calculate()" th:text="#{dispatchMargin.btn.calculate}">集計する</button>
+                            <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm" id="dm-confirm-btn" onclick="DispatchMargin.confirm()" disabled th:text="#{dispatchMargin.btn.confirm}">確定する</button>
+                        </div>
+                    </div>
+                    <div id="dm-summary-result" class="mt-3"></div>
+                    <div class="row g-3 mt-1">
+                        <div class="col-md-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="dm-agreement-flag">
+                                <label class="form-check-label" for="dm-agreement-flag" th:text="#{dispatchMargin.field.agreementFlag}">労使協定を結んでいる</label>
+                            </div>
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label text-muted small" for="dm-agreement-scope" th:text="#{dispatchMargin.field.agreementScope}">協定の対象の範囲</label>
+                            <textarea class="form-control border-theme" id="dm-agreement-scope" rows="2" maxlength="10000"></textarea>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label text-muted small" for="dm-agreement-valid-to" th:text="#{dispatchMargin.field.agreementValidTo}">協定の有効期間の末日</label>
+                            <input type="date" class="form-control border-theme" id="dm-agreement-valid-to">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="dm-training" th:text="#{dispatchMargin.field.training}">教育訓練の内容</label>
+                            <textarea class="form-control border-theme" id="dm-training" rows="3" maxlength="10000"></textarea>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="dm-consultation" th:text="#{dispatchMargin.field.consultation}">キャリアコンサルティングの相談窓口</label>
+                            <textarea class="form-control border-theme" id="dm-consultation" rows="3" maxlength="10000"></textarea>
+                        </div>
+                        <div class="col-md-12">
+                            <label class="form-label text-muted small" for="dm-other" th:text="#{dispatchMargin.field.other}">その他参考になる事項</label>
+                            <textarea class="form-control border-theme" id="dm-other" rows="2" maxlength="10000"></textarea>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchMargin.snapshot.title}">確定した版と出力</h5>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-3 py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.field.office}">派遣元事業所</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.field.fiscalYear}">事業年度</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.snapshot.col.version}">版</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.summary.marginRate}">マージン率</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.snapshot.col.confirmed}">確定</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMargin.snapshot.col.published}">公開記録</th>
+                                    <th class="px-3 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dm-snapshot-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 派遣元管理台帳（#1023）。絞り込んで1人ずつPDFを出す。 -->
+        <div class="tab-pane fade" id="dispatch-ledger-pane" role="tabpanel"
+             aria-labelledby="dispatch-ledger-tab" tabindex="0">
+            <p class="text-muted small" th:text="#{dispatchLedger.subtitle}">台帳の説明</p>
+            <div class="card bg-card border-theme shadow-sm mb-3">
+                <div class="card-body">
+                    <form class="row g-3 align-items-end" onsubmit="event.preventDefault(); DispatchLedger.loadList();">
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dl-filter-office" th:text="#{dispatchLedger.filter.office}">派遣元事業所</label>
+                            <select class="form-select border-theme" id="dl-filter-office">
+                                <option value="" th:text="#{dispatchLedger.filter.all}">すべて</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dl-filter-term" th:text="#{dispatchLedger.filter.term}">無期／有期</label>
+                            <select class="form-select border-theme" id="dl-filter-term">
+                                <option value="" th:text="#{dispatchLedger.filter.all}">すべて</option>
+                                <option value="INDEFINITE" th:text="#{dispatchLedger.term.indefinite}">無期雇用</option>
+                                <option value="FIXED_TERM" th:text="#{dispatchLedger.term.fixedTerm}">有期雇用</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dl-filter-customer" th:text="#{dispatchLedger.filter.customer}">派遣先</label>
+                            <select class="form-select border-theme" id="dl-filter-customer">
+                                <option value="" th:text="#{dispatchLedger.filter.all}">すべて</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dl-filter-from" th:text="#{dispatchLedger.filter.from}">期間（開始）</label>
+                            <input type="date" class="form-control border-theme" id="dl-filter-from">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label text-muted small" for="dl-filter-to" th:text="#{dispatchLedger.filter.to}">期間（終了）</label>
+                            <input type="date" class="form-control border-theme" id="dl-filter-to">
+                        </div>
+                        <div class="col-md-2 d-flex gap-2">
+                            <button type="submit" class="btn btn-outline-primary" th:text="#{dispatchRecord.btn.filter}">絞り込む</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+            <div class="card bg-card border-theme shadow-sm">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-3 py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.worker}">派遣労働者</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.customer}">派遣先</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.office}">派遣元事業所</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.term}">無期／有期</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.period}">派遣の期間</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.retention}">保存期限</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.stored}">保管済みの台帳</th>
+                                    <th class="px-3 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dl-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="dispatch-report-pane" role="tabpanel"
+             aria-labelledby="dispatch-report-tab" tabindex="0">
+            <div class="alert alert-info" th:text="#{dispatchReport.note.transcription}">書き写し用です。提出する様式は労働局の最新のものを使ってください</div>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body">
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label text-muted small" for="dr-office" th:text="#{dispatchReport.field.office}">派遣元事業所</label>
+                            <select class="form-select border-theme" id="dr-office"></select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted small" for="dr-fiscal-year" th:text="#{dispatchReport.field.fiscalYear}">事業年度（年度の始まる年）</label>
+                            <input type="number" class="form-control border-theme" id="dr-fiscal-year" min="2000" max="2100" step="1">
+                        </div>
+                        <div class="col-md-5 d-flex gap-2">
+                            <button type="button" class="btn btn-outline-primary" onclick="DispatchReport.load()" th:text="#{dispatchReport.btn.load}">集計する</button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="DispatchReport.saveDraft()" th:text="#{dispatchReport.btn.saveDraft}">手入力・手修正を保存</button>
+                            <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm" id="dr-confirm-btn" onclick="DispatchReport.confirm()" disabled th:text="#{dispatchReport.btn.confirm}">確定する</button>
+                        </div>
+                    </div>
+                    <div id="dr-summary-head" class="mt-3"></div>
+                    <div id="dr-missing" class="mt-3"></div>
+                    <div id="dr-shortfall" class="mt-3"></div>
+                    <div id="dr-unclassified" class="mt-3"></div>
+                </div>
+            </div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchReport.manual.title}">手入力欄</h5>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body">
+                    <div class="row g-3" id="dr-manual-fields"></div>
+                </div>
+            </div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchReport.adjustment.title}">手修正（理由付き。計算した数字と並べて残します）</h5>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body">
+                    <div id="dr-adjustments"></div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm mt-2" onclick="DispatchReport.addAdjustment()" th:text="#{dispatchReport.btn.addAdjustment}">手修正を追加</button>
+                </div>
+            </div>
+
+            <div id="dr-faces"></div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchReport.related.title}">関係派遣先派遣割合（様式第12号-2）</h5>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body" id="dr-related"></div>
+            </div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchReport.deadline.title}">年3報告の期限と提出記録</h5>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body" id="dr-deadlines"></div>
+            </div>
+
+            <h5 class="fw-bold mt-4" th:text="#{dispatchReport.snapshot.title}">確定した版と書き写し用Excel</h5>
+            <div class="card bg-card border-theme shadow-sm mb-4">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-3 py-3 text-muted small text-uppercase" th:text="#{dispatchReport.field.office}">派遣元事業所</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchReport.field.fiscalYear}">事業年度</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchReport.snapshot.version}">版</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchReport.snapshot.confirmed}">確定</th>
+                                    <th class="px-3 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dr-snapshot-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 派遣元事業所の追加・編集モーダル -->
+    <div class="modal fade" id="dispatchOfficeModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-card border-theme shadow-lg">
+                <div class="modal-header border-theme bg-tertiary">
+                    <h5 class="modal-title fw-bold" id="dispatch-office-modal-title" th:text="#{dispatchMgmt.modal.title.new}">派遣元事業所の追加</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="dispatch-office-form">
+                        <input type="hidden" id="dispatch-office-id">
+                        <input type="hidden" id="dispatch-office-version">
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label text-muted small" for="dispatch-office-name"><th:block th:text="#{dispatchMgmt.col.name}">事業所名</th:block> <span class="text-danger">*</span></label>
+                                <input type="text" class="form-control border-theme" id="dispatch-office-name" required maxlength="200">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="dispatch-office-legal-entity-id" th:text="#{dispatchMgmt.field.legalEntityId}">法人</label>
+                                <select class="form-select border-theme" id="dispatch-office-legal-entity-id">
+                                    <option value="" th:text="#{dispatchMgmt.field.notSet}">未設定</option>
+                                </select>
+                                <div class="form-text text-muted small" th:text="#{dispatchMgmt.hint.legalEntityId}">発行法人プロフィールに登録した法人から選びます。未設定でも登録できます</div>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="dispatch-office-address" th:text="#{dispatchMgmt.col.address}">所在地</label>
+                            <input type="text" class="form-control border-theme" id="dispatch-office-address" maxlength="500">
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-phone" th:text="#{dispatchMgmt.col.phone}">電話番号</label>
+                                <input type="tel" class="form-control border-theme" id="dispatch-office-phone" maxlength="50">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-status" th:text="#{dispatchMgmt.col.status}">状態</label>
+                                <select class="form-select border-theme" id="dispatch-office-status">
+                                    <option value="ACTIVE" th:text="#{dispatchMgmt.status.active}">有効</option>
+                                    <option value="INACTIVE" th:text="#{dispatchMgmt.status.inactive}">無効</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-license-number" th:text="#{dispatchMgmt.col.licenseNumber}">派遣事業の許可番号</label>
+                                <input type="text" class="form-control border-theme" id="dispatch-office-license-number" maxlength="100">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-license-valid-to" th:text="#{dispatchMgmt.col.licenseValidTo}">許可の有効期間の末日</label>
+                                <input type="date" class="form-control border-theme" id="dispatch-office-license-valid-to">
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-fiscal-year-end-month" th:text="#{dispatchMgmt.col.fiscalYearEndMonth}">事業年度の末月</label>
+                                <select class="form-select border-theme" id="dispatch-office-fiscal-year-end-month">
+                                    <option value="" th:text="#{dispatchMgmt.field.notSet}">未設定</option>
+                                    <option th:each="m : ${#numbers.sequence(1, 12)}" th:value="${m}" th:text="${m}">1</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 d-flex align-items-end">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="dispatch-office-default">
+                                    <label class="form-check-label" for="dispatch-office-default" th:text="#{dispatchMgmt.field.defaultFlag}">既定の事業所にする</label>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- 契約へ入れる既定文（#1024）。初期値は空で、契約ごとに直せる。 -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="dispatch-office-default-complaint" th:text="#{dispatchMgmt.field.defaultComplaintHandlingDetail}">苦情の処理の方法と連携（既定文）</label>
+                                <textarea class="form-control border-theme" id="dispatch-office-default-complaint" rows="3" maxlength="10000"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="dispatch-office-default-termination" th:text="#{dispatchMgmt.field.defaultContractTerminationStabilityDetail}">契約解除時の雇用の安定の措置（既定文）</label>
+                                <textarea class="form-control border-theme" id="dispatch-office-default-termination" rows="3" maxlength="10000"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="dispatch-office-default-dispute" th:text="#{dispatchMgmt.field.defaultDisputePreventionDetail}">紛争を防ぐ措置（既定文）</label>
+                                <textarea class="form-control border-theme" id="dispatch-office-default-dispute" rows="3" maxlength="10000"></textarea>
+                            </div>
+                        </div>
+                        <div class="form-text text-muted small" th:text="#{dispatchMgmt.hint.defaultFlag}">既定は同一法人で1件だけです。既定にすると、同じ法人の他の既定は外れます</div>
+                    </form>
+                </div>
+                <div class="modal-footer border-theme bg-tertiary">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveDispatchOffice()">
+                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div th:replace="~{dispatch-records/modal :: modal}"></div>
+    <div th:replace="~{dispatch-records/modal :: historyModal}"></div>
+    <!-- 労使協定の追加・編集モーダル（#1026） -->
+    <div class="modal fade" id="laborAgreementModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-card border-theme shadow-lg">
+                <div class="modal-header border-theme bg-tertiary">
+                    <h5 class="modal-title fw-bold" id="labor-agreement-modal-title" th:text="#{laborAgreement.modal.title.new}">労使協定の追加</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="labor-agreement-form">
+                        <input type="hidden" id="labor-agreement-id">
+                        <input type="hidden" id="labor-agreement-version">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-office" th:text="#{laborAgreement.col.office}">派遣元事業所</label>
+                                <select class="form-select border-theme" id="labor-agreement-office">
+                                    <option value="" th:text="#{laborAgreement.field.notSet}">未設定</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-status" th:text="#{laborAgreement.col.status}">状態</label>
+                                <select class="form-select border-theme" id="labor-agreement-status">
+                                    <option value="ACTIVE" th:text="#{laborAgreement.status.active}">有効</option>
+                                    <option value="INACTIVE" th:text="#{laborAgreement.status.inactive}">無効</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="labor-agreement-target-scope" th:text="#{laborAgreement.col.targetScope}">対象の範囲</label>
+                            <textarea class="form-control border-theme" id="labor-agreement-target-scope" rows="2" maxlength="10000"></textarea>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-valid-from"><th:block th:text="#{laborAgreement.field.validFrom}">有効期間の開始日</th:block> <span class="text-danger">*</span></label>
+                                <input type="date" class="form-control border-theme" id="labor-agreement-valid-from" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-valid-to"><th:block th:text="#{laborAgreement.field.validTo}">有効期間の末日</th:block> <span class="text-danger">*</span></label>
+                                <input type="date" class="form-control border-theme" id="labor-agreement-valid-to" required>
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-counterparty-type"><th:block th:text="#{laborAgreement.col.counterparty}">締結の相手</th:block> <span class="text-danger">*</span></label>
+                                <select class="form-select border-theme" id="labor-agreement-counterparty-type" required>
+                                    <option value="MAJORITY_UNION" th:text="#{laborAgreement.counterparty.majorityUnion}">過半数労働組合</option>
+                                    <option value="MAJORITY_REPRESENTATIVE" th:text="#{laborAgreement.counterparty.majorityRepresentative}">過半数代表者</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-counterparty-name" th:text="#{laborAgreement.field.counterpartyName}">相手の名称・氏名</label>
+                                <input type="text" class="form-control border-theme" id="labor-agreement-counterparty-name" maxlength="200">
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="labor-agreement-concluded-date" th:text="#{laborAgreement.col.concludedDate}">締結日</label>
+                                <input type="date" class="form-control border-theme" id="labor-agreement-concluded-date">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="labor-agreement-notified-date" th:text="#{laborAgreement.field.notifiedDate}">全員に知らせた日</label>
+                                <input type="date" class="form-control border-theme" id="labor-agreement-notified-date">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="labor-agreement-wage-year" th:text="#{laborAgreement.col.wageYear}">一般賃金の年度</label>
+                                <input type="number" class="form-control border-theme" id="labor-agreement-wage-year" min="2000" max="2100" step="1">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="labor-agreement-notification-method" th:text="#{laborAgreement.field.notificationMethod}">周知の方法</label>
+                            <input type="text" class="form-control border-theme" id="labor-agreement-notification-method" maxlength="500">
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-theme bg-tertiary">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveLaborAgreement()">
+                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+    <!-- 賃金月次の追加・編集モーダル（#1027） -->
+    <div class="modal fade" id="dispatchMarginWageModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content bg-card border-theme shadow-lg">
+                <div class="modal-header border-theme bg-tertiary">
+                    <h5 class="modal-title fw-bold" id="dm-wage-modal-title" th:text="#{dispatchMargin.wage.modal.new}">賃金の追加</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="dm-wage-form">
+                        <input type="hidden" id="dm-wage-id">
+                        <input type="hidden" id="dm-wage-version">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dm-wage-engineer-id"><th:block th:text="#{dispatchMargin.wage.col.engineerId}">要員ID</th:block> <span class="text-danger">*</span></label>
+                                <input type="number" class="form-control border-theme" id="dm-wage-engineer-id" min="1" step="1" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dm-wage-contract-id" th:text="#{dispatchMargin.wage.col.contractId}">契約ID（任意）</label>
+                                <input type="number" class="form-control border-theme" id="dm-wage-contract-id" min="1" step="1">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dm-wage-month"><th:block th:text="#{dispatchMargin.wage.col.month}">対象月</th:block> <span class="text-danger">*</span></label>
+                                <input type="month" class="form-control border-theme" id="dm-wage-month" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dm-wage-hours"><th:block th:text="#{dispatchMargin.wage.col.hours}">対象の労働時間</th:block> <span class="text-danger">*</span></label>
+                                <input type="number" class="form-control border-theme" id="dm-wage-hours" min="0" step="0.01" required>
+                            </div>
+                            <div class="col-md-12">
+                                <label class="form-label text-muted small" for="dm-wage-amount"><th:block th:text="#{dispatchMargin.wage.col.amount}">賃金の総額（円）</th:block> <span class="text-danger">*</span></label>
+                                <input type="number" class="form-control border-theme" id="dm-wage-amount" min="0" step="1" required>
+                            </div>
+                            <div class="col-md-12">
+                                <label class="form-label text-muted small" for="dm-wage-note" th:text="#{dispatchMargin.wage.col.note}">備考</label>
+                                <textarea class="form-control border-theme" id="dm-wage-note" rows="2" maxlength="2000"></textarea>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-theme bg-tertiary">
+                    <button type="button" class="btn btn-outline-secondary text-muted border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="DispatchMargin.saveWage()">
+                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 公開記録モーダル（#1027） -->
+    <div class="modal fade" id="dispatchMarginPublicationModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-card border-theme shadow-lg">
+                <div class="modal-header border-theme bg-tertiary">
+                    <h5 class="modal-title fw-bold" th:text="#{dispatchMargin.snapshot.btn.publication}">公開を記録</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="dm-publication-form">
+                        <input type="hidden" id="dm-publication-id">
+                        <input type="hidden" id="dm-publication-version">
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="dm-published-date" th:text="#{dispatchMargin.field.publishedDate}">公開した日</label>
+                            <input type="date" class="form-control border-theme" id="dm-published-date">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="dm-published-url" th:text="#{dispatchMargin.field.publishedUrl}">公開した場所のURL</label>
+                            <input type="url" class="form-control border-theme" id="dm-published-url" maxlength="1000">
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-theme bg-tertiary">
+                    <button type="button" class="btn btn-outline-secondary text-muted border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="DispatchMargin.savePublication()">
+                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/dispatch-management.js}"></script>
+    <script th:src="@{/js/modules/dispatch-records.js}"></script>
+    <script th:src="@{/js/modules/dispatch-margin.js}"></script>
+    <script th:src="@{/js/modules/dispatch-ledger.js}"></script>
+    <script th:src="@{/js/modules/dispatch-report.js}"></script>
+</th:block>
+
+</body>
+</html>

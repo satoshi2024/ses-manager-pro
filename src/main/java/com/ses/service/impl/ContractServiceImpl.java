@@ -82,6 +82,21 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.QuotationLineMapper quotationLineMapper;
 
+    /** 派遣の記録（#1022）。記録のある契約の削除を止める。手動構築の試験互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.DispatchRecordService dispatchRecordService;
+
+    /** 派遣先待遇情報の保存期限（#1026）。手動構築の試験互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.compliance.ClientTreatmentInfoRetentionService treatmentInfoRetentionService;
+
+    /** 契約の終了日を書き換えたら、受領済みの派遣先待遇情報の保存期限も延ばす。 */
+    private void extendTreatmentInfoRetention(Long contractId, LocalDate endDate) {
+        if (treatmentInfoRetentionService != null) {
+            treatmentInfoRetentionService.extendForContractEnd(requireTenant(), contractId, endDate);
+        }
+    }
+
     /** generic saveも通常の契約作成境界へ束縛する。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -106,7 +121,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         Contract old = baseMapper.selectByIdForUpdate(entity.getId());
         if (old == null) throw BusinessException.of(404, "error.contract.notFound");
         validate(entity, old);
-        return super.updateById(entity);
+        boolean updated = super.updateById(entity);
+        if (updated) {
+            extendTreatmentInfoRetention(entity.getId(), entity.getEndDate());
+        }
+        return updated;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -127,6 +146,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         long workRecords = workRecordMapper.countByContractIdForTenant(contractId, tenantId);
         if (workRecords > 0) {
             throw BusinessException.of("error.contract.hasWorkRecord");
+        }
+        // 派遣の記録（苦情・教育訓練・相談・雇用安定措置）がある契約は消せない（#1022）。
+        // 取消済みの行も数える。やめた派遣は「解約」にしてもらう。
+        if (dispatchRecordService != null
+                && dispatchRecordService.hasAnyRecordForContract(contractId, tenantId)) {
+            throw BusinessException.of(409, "dispatchRecord.error.hasRecords");
         }
         int deleted = this.baseMapper.deleteByIdForTenant(contractId, tenantId, versionOf(target));
         if (deleted != 1) {
@@ -496,6 +521,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         contract.setVersion(versionOf(old) + 1);
+        extendTreatmentInfoRetention(contract.getId(), contract.getEndDate());
 
         Long oldEngineerId = old.getEngineerId();
         Long newEngineerId = contract.getEngineerId() != null ? contract.getEngineerId() : oldEngineerId;
@@ -832,6 +858,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         contract.setVersion(versionOf(contract) + 1);
+        extendTreatmentInfoRetention(contractId, contract.getEndDate());
         if (contract.getEngineerId() != null) {
             if ("稼動中".equals(newStatus)) {
                 engineerStatusService.onContractActive(contract.getEngineerId());
@@ -1347,6 +1374,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         candidate.setVersion(versionOf(candidate) + 1);
+        extendTreatmentInfoRetention(candidate.getId(), candidate.getEndDate());
         staffingSync.syncActual(candidate.getId());
         checkComplianceAndRecord(candidate, "PUT");
         return candidate;

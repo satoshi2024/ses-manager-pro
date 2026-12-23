@@ -93,7 +93,7 @@ class DocumentEligibilityWriterFenceTest {
                     Guarded.DISPOSAL, Set.of("requestDisposal", "approveDisposal", "rejectDisposal", "executeDisposal",
                             "markDisposalStorageFailed", "registerRetentionDisposalCandidate"),
                     Guarded.DOCUMENT_STATE, Set.of("changeLegalHold", "executeDisposal", "confirm", "markAmended",
-                            "alignRetention", "cancel")));
+                            "alignRetention", "extendRetention", "cancel")));
 
     /**
      * 未接続のwriter（source + 種別 → 呼出し件数）。W3-17で資産貸与・返却・紛失のlinkを接続し空になった。
@@ -108,8 +108,10 @@ class DocumentEligibilityWriterFenceTest {
     static final Map<String, Integer> DYNAMIC_DOCUMENT_TYPE_REGISTRATIONS = Map.of(
             // SIGNED_PDF・ESIGN_CERT の固定値だけを渡す（CloudSignArtifactService.registerRequest の呼出元）
             "com/ses/service/cloudsign/CloudSignArtifactService.java", 1,
-            // ComplianceDocumentGenerator.DOCUMENT_TYPES で検証済みの派遣系種別だけを渡す
-            "com/ses/service/impl/ComplianceDocumentServiceImpl.java", 1);
+            // 待遇まわりの受領ファイル（協定書・派遣先の待遇情報・説明資料）。呼出元は固定の種別だけを渡す（#1026）
+            "com/ses/service/compliance/TreatmentDocumentRegistrar.java", 1,
+            // ComplianceDocumentGenerator.DOCUMENT_TYPES で検証済みの派遣系種別と、雇入れ時の待遇明示書の定数（#1026）だけを渡す
+            "com/ses/service/impl/ComplianceDocumentServiceImpl.java", 2);
 
     /** 文書の利用可否表を書くSQL（表名の後ろが識別子文字で続かないこと。t_document_type等の別表を拾わない）。 */
     private static final Pattern WRITE_SQL = Pattern.compile(
@@ -177,7 +179,7 @@ class DocumentEligibilityWriterFenceTest {
                 ELIGIBILITY + "|DISPOSAL#registerRetentionDisposalCandidate",
                 ELIGIBILITY + "|DOCUMENT_STATE#changeLegalHold", ELIGIBILITY + "|DOCUMENT_STATE#executeDisposal",
                 ELIGIBILITY + "|DOCUMENT_STATE#confirm", ELIGIBILITY + "|DOCUMENT_STATE#markAmended",
-                ELIGIBILITY + "|DOCUMENT_STATE#alignRetention")) {
+                ELIGIBILITY + "|DOCUMENT_STATE#alignRetention", ELIGIBILITY + "|DOCUMENT_STATE#extendRetention")) {
             assertTrue(allowedCounts.getOrDefault(expected, 0) >= 1, expected + " を数えられていること: " + allowedCounts);
         }
     }
@@ -309,6 +311,8 @@ class DocumentEligibilityWriterFenceTest {
         expected.put("DocumentEligibilityService#markAmended", Propagation.MANDATORY);
         // 履歴取込原本の purge に合わせた副本の保存期限（ResumeIngestionLedgerRetentionService の副本ごとの短tx に参加する）
         expected.put("DocumentEligibilityService#alignRetention", Propagation.MANDATORY);
+        // 労使協定の末日を延ばしたときの保存期限の延長（#1026。協定の更新のtxに参加する）
+        expected.put("DocumentEligibilityService#extendRetention", Propagation.MANDATORY);
         // 孤児文書の補償取消（#858 項目12）は DocumentServiceImpl.cancelRegistration の独立txに参加する。
         expected.put("DocumentEligibilityService#cancel", Propagation.MANDATORY);
         // 保存期限jobはtransactionを持たず文書ごとに呼ぶ（文書ごとの短tx）。

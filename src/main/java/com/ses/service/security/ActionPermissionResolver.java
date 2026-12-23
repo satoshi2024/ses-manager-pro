@@ -41,6 +41,10 @@ public final class ActionPermissionResolver {
             Map.entry("compliance-gate", "compliance-gate"),
             Map.entry("contract-documents", "contract-document"),
             Map.entry("digital-invoices", "digital-invoice"),
+            // 派遣管理（#1020）。未登録のままだと/api/dispatch-management/**が管理者を含む
+            // 全roleで403になる（CRM-R2-P1-01と同じ罠）。V242のm_menu・role-hrへの
+            // dispatch-management.* seedと対にする。マネージャー・営業・要員には付けない。
+            Map.entry("dispatch-management", "dispatch-management"),
             Map.entry("contracts", "contract"),
             Map.entry("copilot", "copilot"),
             Map.entry("certification-learning-gap", "certification-learning-gap"),
@@ -421,6 +425,8 @@ public final class ActionPermissionResolver {
                 Map.entry("/expenses", "expense-request"),
                 Map.entry("/todo", "task"),
                 Map.entry("/compliance", "compliance"),
+                // 派遣管理（#1020）の画面。V242のm_menu dispatch-managementと対にする。
+                Map.entry("/dispatch-management", "dispatch-management"),
                 Map.entry("/management-reports", "management-report"),
                 Map.entry("/system-config", "system-config"),
                 Map.entry("/user", "user"),

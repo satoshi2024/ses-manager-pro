@@ -43,6 +43,14 @@ public class ContractComplianceSnapshot extends BaseEntity {
     private String workplacePhone;
     private String organizationUnit;
     private String organizationHeadTitle;
+    private String organizationUnitPhone;
+
+    /** 派遣先の会社名と派遣元事業所（印字値の固定。値が無いときはNULL）。 */
+    private String customerName;
+    private String dispatchOfficeName;
+    private String dispatchOfficeAddress;
+    private String dispatchOfficePhone;
+    private String dispatchLicenseNumber;
 
     /** WORK_DESCRIPTION_TYPED */
     private String workDescription;
@@ -82,6 +90,8 @@ public class ContractComplianceSnapshot extends BaseEntity {
     private Integer overtimeDailyLimit;
     private Integer overtimeMonthlyLimit;
     private Integer overtimeYearlyLimit;
+    /** 就業日以外の日の就業の定め（生成時点、#1023）。 */
+    private String holidayWorkDetail;
     private LocalDate overtimePeriodFrom;
     private LocalDate overtimePeriodTo;
 
@@ -103,6 +113,9 @@ public class ContractComplianceSnapshot extends BaseEntity {
     /** AGREEMENT_FLAG_TYPED */
     private Integer agreementTargetFlag;
     private String treatmentScheme;
+    /** 選択した労使協定と有効期間の末日（生成時点、#1026） */
+    private Long laborAgreementId;
+    private LocalDate laborAgreementValidTo;
 
     /** COMPLAINT_HISTORY（current窓口snapshot） */
     private String sourceComplaintContactDepartment;
@@ -116,6 +129,26 @@ public class ContractComplianceSnapshot extends BaseEntity {
 
     /** EMPLOYMENT_STABILITY_HISTORY */
     private String employmentStabilityPreference;
+
+    /** 法定帳票の長文項目と限定の有無（#1024。profileから複写して固定する） */
+    private String complaintHandlingDetail;
+    private String contractTerminationStabilityDetail;
+    private String disputePreventionDetail;
+    private Integer agreementTargetOnlyFlag;
+    @com.baomidou.mybatisplus.annotation.TableField("indefinite_or_over_60_only_flag")
+    private Integer indefiniteOrOver60OnlyFlag;
+
+    /**
+     * 休憩の印字値（#1024）。複数休憩を「12:00〜13:00（60分）」の行ごとに改行で固定し、
+     * 最後に合計を付ける。複数休憩が無い旧契約は1件の開始・終了から作る。
+     */
+    private String breakDetailsSnapshot;
+
+    /**
+     * 個別契約書と違う就業条件（#1024）。最後に交付した個別契約書のsnapshotと
+     * このsnapshotを比べて違う項目だけを固定する。違いが無ければ「なし」。
+     */
+    private String notificationDifferenceDetail;
 
     /** LIMITATION_EXEMPTION_TYPED */
     private String limitationExemptionType;

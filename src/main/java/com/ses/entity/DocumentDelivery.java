@@ -17,6 +17,8 @@ public class DocumentDelivery extends BaseEntity {
 
     private String tenantId;
     private Long contractId;
+    /** 交付先の派遣労働者（雇入れ時の明示書は契約なしでも作るため、#1026）。 */
+    private Long engineerId;
     private Long documentId;
     private String documentType;
     private String templateVersion;
@@ -27,6 +29,10 @@ public class DocumentDelivery extends BaseEntity {
     private String recipientNameSnapshot;
     private String recipientEmailSnapshot;
     private String deliveryMethod;
+    /** 就業条件明示書をFAX・メールで渡すときの本人希望の確認（#1024。1=確認済み）。 */
+    private Integer recipientWishConfirmedFlag;
+    /** 本人の希望を確認した日（#1024）。 */
+    private LocalDate recipientWishConfirmedDate;
     private String deliveryStatus;
     private LocalDateTime deliveredAt;
     private LocalDateTime confirmedAt;
@@ -57,6 +63,10 @@ public class DocumentDelivery extends BaseEntity {
     private String limitedDocumentSha256;
     private String deliveryBusinessKey;
     private String generationState;
+    /** 台帳の有効な記録と就業実績の内容hash（#1023。台帳以外はNULL）。 */
+    private String ledgerContentHash;
+    /** 台帳の保存期限（確定して保管した時点の計算値、#1023）。 */
+    private java.time.LocalDate ledgerRetentionDueDate;
 
     @Version
     private Integer version;

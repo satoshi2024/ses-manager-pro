@@ -156,6 +156,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 -- @scope fresh
 -- @expect DOCUMENT:IMPORT
 -- @expect DOCUMENT:ISSUER_IMAGE
+-- @expect DOCUMENT:LABOR_AGREEMENT
 -- @expect DOCUMENT:MANAGEMENT_REPORT
 -- @expect DOCUMENT:SERVICE_REQUEST_ATTACHMENT
 SELECT data_element_id FROM m_pii_data_element WHERE tenant_id = 'default' AND data_element_id LIKE 'DOCUMENT:%'
@@ -311,7 +312,7 @@ SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE
 
 -- @title trigger の件数がこの製品の件数と同じ
 -- @scope always
--- @expect 69
+-- @expect 73
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();
 
 -- @title 表ごとの trigger の件数

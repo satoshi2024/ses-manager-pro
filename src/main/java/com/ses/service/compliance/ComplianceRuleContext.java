@@ -2,6 +2,10 @@ package com.ses.service.compliance;
 
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.DocumentDelivery;
+import com.ses.entity.Engineer;
+import com.ses.entity.EngineerDispatchEmployment;
+import com.ses.entity.ClientTreatmentInfo;
+import com.ses.entity.LaborAgreement;
 import com.ses.entity.WorkRecordDaily;
 
 import java.util.List;
@@ -21,6 +25,16 @@ public class ComplianceRuleContext {
     private final List<WorkRecordDaily> workRecordDailies;
     private final List<LimitationDateCalculator.ChainContract> contractChain;
     private final String organizationUnit;
+    /** 派遣労働者（氏名・性別・生年月日）。MISSING_WORKER_EMPLOYMENT 用（#1021）。 */
+    private final Engineer engineer;
+    /** 要員の雇用条件の履歴（派遣期間に有効な行は rule 側で選ぶ）。 */
+    private final List<EngineerDispatchEmployment> dispatchEmployments;
+    /** 契約が選択した労使協定（#1026）。 */
+    private final LaborAgreement laborAgreement;
+    /** 派遣先からの待遇情報（#1026）。 */
+    private final List<ClientTreatmentInfo> clientTreatmentInfos;
+    /** 抵触日の判定（#1025）。未注入の経路ではnull。 */
+    private final com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment;
 
     private ComplianceRuleContext(Builder builder) {
         this.maxLayer = builder.maxLayer;
@@ -29,6 +43,11 @@ public class ComplianceRuleContext {
         this.workRecordDailies = builder.workRecordDailies;
         this.contractChain = builder.contractChain;
         this.organizationUnit = builder.organizationUnit;
+        this.engineer = builder.engineer;
+        this.dispatchEmployments = builder.dispatchEmployments;
+        this.laborAgreement = builder.laborAgreement;
+        this.clientTreatmentInfos = builder.clientTreatmentInfos;
+        this.limitationAssessment = builder.limitationAssessment;
     }
 
     public int maxLayer() {
@@ -55,6 +74,26 @@ public class ComplianceRuleContext {
         return organizationUnit;
     }
 
+    public Engineer engineer() {
+        return engineer;
+    }
+
+    public List<EngineerDispatchEmployment> dispatchEmployments() {
+        return dispatchEmployments;
+    }
+
+    public LaborAgreement laborAgreement() {
+        return laborAgreement;
+    }
+
+    public List<ClientTreatmentInfo> clientTreatmentInfos() {
+        return clientTreatmentInfos;
+    }
+
+    public com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment() {
+        return limitationAssessment;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -66,6 +105,11 @@ public class ComplianceRuleContext {
         private List<WorkRecordDaily> workRecordDailies = List.of();
         private List<LimitationDateCalculator.ChainContract> contractChain = List.of();
         private String organizationUnit;
+        private Engineer engineer;
+        private List<EngineerDispatchEmployment> dispatchEmployments = List.of();
+        private LaborAgreement laborAgreement;
+        private List<ClientTreatmentInfo> clientTreatmentInfos = List.of();
+        private com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment;
 
         public Builder maxLayer(int maxLayer) {
             this.maxLayer = maxLayer;
@@ -94,6 +138,31 @@ public class ComplianceRuleContext {
 
         public Builder organizationUnit(String organizationUnit) {
             this.organizationUnit = organizationUnit;
+            return this;
+        }
+
+        public Builder engineer(Engineer engineer) {
+            this.engineer = engineer;
+            return this;
+        }
+
+        public Builder dispatchEmployments(List<EngineerDispatchEmployment> dispatchEmployments) {
+            this.dispatchEmployments = dispatchEmployments == null ? List.of() : dispatchEmployments;
+            return this;
+        }
+
+        public Builder laborAgreement(LaborAgreement laborAgreement) {
+            this.laborAgreement = laborAgreement;
+            return this;
+        }
+
+        public Builder clientTreatmentInfos(List<ClientTreatmentInfo> clientTreatmentInfos) {
+            this.clientTreatmentInfos = clientTreatmentInfos == null ? List.of() : clientTreatmentInfos;
+            return this;
+        }
+
+        public Builder limitationAssessment(com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment) {
+            this.limitationAssessment = limitationAssessment;
             return this;
         }
 

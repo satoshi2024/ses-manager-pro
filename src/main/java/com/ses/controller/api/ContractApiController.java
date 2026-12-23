@@ -40,6 +40,10 @@ public class ContractApiController {
     private final com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
     private final com.ses.mapper.BpOrderMapper bpOrderMapper;
 
+    /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.compliance.LimitationDateService limitationDateService;
+
     /**
      * 契約一覧取得
      *
@@ -259,6 +263,18 @@ public class ContractApiController {
                     messageSource.getMessage("error.contract.bpCompliance.finding.MISSING_BP_AFFILIATION", null,
                             org.springframework.context.i18n.LocaleContextHolder.getLocale()),
                     contract.getId()));
+        }
+        // #1025: 派遣終了が抵触日以後になる契約は、保存を止めず警告する。
+        if (limitationDateService != null && "派遣".equals(contract.getContractType())) {
+            var assessment = limitationDateService.assess(contract);
+            if (assessment.isDispatchEndOnOrAfterLimitation()) {
+                findings = new java.util.ArrayList<>(findings);
+                findings.add(new com.ses.dto.compliance.ComplianceFinding(
+                        "LIMITATION_END_ON_OR_AFTER", "warning",
+                        messageSource.getMessage("compliance.finding.limitationEndOnOrAfter", null,
+                                org.springframework.context.i18n.LocaleContextHolder.getLocale()),
+                        contract.getId()));
+            }
         }
         result.setComplianceFindings(findings);
 

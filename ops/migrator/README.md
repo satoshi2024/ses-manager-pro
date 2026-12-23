@@ -522,7 +522,7 @@ task definition の雛形は `infra/ecs/task-definition.migrator-ops.json` で�
 
 ### 9.3 照合（verify）
 
-DB が参照する全ての file（隔離・公開の記録、文書の版、契約書の PDF、写真・skill sheet・取込の原本、開示の package）と、保存先の実体を
+DB が参照する全ての file（隔離・公開の記録、文書の版、契約書の PDF、写真・skill sheet・取込の原本、開示の package、待遇の台帳の file）と、保存先の実体を
 照合します。**何も変えません**。app が動いていても実行できます（途中で変わった物は、読み直してから数えます）。DB へは app 用の利用者で、読取り専用で
 接続します。復元の後と、配備の後に実行してください。
 

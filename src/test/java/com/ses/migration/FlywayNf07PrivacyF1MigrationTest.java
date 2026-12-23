@@ -363,7 +363,7 @@ class FlywayNf07PrivacyF1MigrationTest {
                     + "m_pii_data_element e WHERE e.tenant_id='default' AND e.data_element_id=CONCAT('DOCUMENT:', dt.code) "
                     + "AND e.subject_attribution IN ('ATTRIBUTABLE','NOT_ATTRIBUTABLE') AND e.provider_id='document-file')"), "全文書種別の要素");
             // 本人を導出できない文書種別は NOT_ATTRIBUTABLE（DocumentFileProvider.DOCUMENT_TYPE_RULES と同じ。V196・V197・V237）
-            assertEquals(List.of("DOCUMENT:IMPORT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:MANAGEMENT_REPORT",
+            assertEquals(List.of("DOCUMENT:IMPORT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:LABOR_AGREEMENT", "DOCUMENT:MANAGEMENT_REPORT",
                             "DOCUMENT:SERVICE_REQUEST_ATTACHMENT"),
                     rows(st, "SELECT data_element_id FROM m_pii_data_element WHERE tenant_id='default' "
                             + "AND data_element_id LIKE 'DOCUMENT:%' AND subject_attribution='NOT_ATTRIBUTABLE' "

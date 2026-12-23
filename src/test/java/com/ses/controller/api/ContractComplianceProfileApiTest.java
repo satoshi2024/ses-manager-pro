@@ -48,6 +48,15 @@ class ContractComplianceProfileApiTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private com.ses.service.compliance.ComplianceSnapshotWriter snapshotWriter;
+
+    @Autowired
+    private com.ses.mapper.ContractMapper contractMapper;
+
+    @Autowired
+    private com.ses.mapper.ContractComplianceProfileMapper profileMapper;
+
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
@@ -61,7 +70,7 @@ class ContractComplianceProfileApiTest {
     private static final List<String> SENSITIVE_KEYS = List.of(
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
             "benefitsDetail", "benefitsProvidedFlag",
-            "treatmentScheme",
+            "laborAgreementId",
             "socialInsuranceProcedureIncompleteReason",
             "healthInsuranceStatus", "healthInsuranceMissingReason", "healthInsuranceExpectedDate",
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
@@ -71,12 +80,15 @@ class ContractComplianceProfileApiTest {
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo");
 
     /** 保存DTOの全編集可能key（version含む）。省略rejectの検証とfull payload構築に使用する。 */
     private static final List<String> EDITABLE_KEYS = List.of(
-            "contractTypeDetail", "workplaceId",
+            "contractTypeDetail", "workplaceId", "workplaceUnitId", "dispatchOfficeId",
+            "businessClassificationCode",
             "workDescription", "statutoryJobFlag", "statutoryJobReference",
             "responsibilityLevel", "responsibilityDetail",
             "commandPersonContactId", "commandPersonDepartment", "commandPersonTitle",
@@ -89,16 +101,19 @@ class ContractComplianceProfileApiTest {
             "breakStartMinute", "breakEndMinute",
             "workDayCode", "holidayCalendarCode",
             "agreementReferenceId", "overtimeDailyLimit", "overtimeMonthlyLimit", "overtimeYearlyLimit",
+            "holidayWorkDetail",
             "overtimePeriodFrom", "overtimePeriodTo",
             "workplaceLimitationDate", "organizationLimitationDate",
             "safetyResponsibilityDetail", "safetyRuleReference",
             "benefitsDetail", "benefitsProvidedFlag",
-            "dispatchHeadcount", "agreementTargetFlag", "treatmentScheme",
+            "dispatchHeadcount", "agreementTargetFlag", "treatmentScheme", "laborAgreementId",
             "sourceComplaintContactDepartment", "sourceComplaintContactTitle",
             "sourceComplaintContactName", "sourceComplaintContactPhone",
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail", "agreementTargetOnlyFlag", "indefiniteOrOver60OnlyFlag",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo",
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
@@ -107,7 +122,7 @@ class ContractComplianceProfileApiTest {
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
             "employmentInsuranceStatus", "employmentInsuranceMissingReason", "employmentInsuranceExpectedDate",
             "instructionRoute", "subcontractAllowed", "acceptanceMethod",
-            "dispatchPeriodStart", "dispatchPeriodEnd");
+            "dispatchPeriodStart", "dispatchPeriodEnd", "breakDetails");
 
     @Test
     @WithMockUser(roles = "管理者")
@@ -370,6 +385,8 @@ class ContractComplianceProfileApiTest {
 
         Map<String, Object> payload = new LinkedHashMap<>();
         uiKeys.forEach(key -> payload.put(key, null));
+        // 休憩（複数可）はdata-keyではなく行入力からbreakDetailsで送る（#1024）。
+        payload.put("breakDetails", List.of());
         payload.put("version", 0);
         payload.put("workDescription", "UIから保存");
 
@@ -445,6 +462,285 @@ class ContractComplianceProfileApiTest {
                 .andExpect(jsonPath("$.data.overtimeAgreements[?(@.name == '2026-04-01 – 2027-03-31')]").exists());
     }
 
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 他事業所の組織単位や他顧客の就業事業所や存在しない派遣元事業所は400になる() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        Long workplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='cpp workplace'", Long.class);
+        // 他顧客の就業事業所＋その組織単位
+        jdbcTemplate.update("INSERT INTO m_customer (company_name) VALUES ('cpp other workplace customer')");
+        Long otherCustomerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name='cpp other workplace customer'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace (customer_id, name) VALUES (?, 'other workplace')", otherCustomerId);
+        Long otherWorkplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='other workplace'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace_unit (workplace_id, name) VALUES (?, '他事業所の組織単位')",
+                otherWorkplaceId);
+        Long otherUnitId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace_unit WHERE name='他事業所の組織単位'", Long.class);
+
+        // 他事業所の組織単位
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceId", workplaceId);
+        payload.put("workplaceUnitId", otherUnitId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        // 就業事業所未選択で組織単位だけ指定
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceUnitId", otherUnitId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        // 他顧客の就業事業所
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceId", otherWorkplaceId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        // 存在しない派遣元事業所
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("dispatchOfficeId", 999999);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 派遣元事業所が1件だけなら保存時に既定で入り選択肢に出る() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("INSERT INTO m_dispatch_office (name, license_number) VALUES ('cpp dispatch office', '派13-000000')");
+        Long officeId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='cpp dispatch office'", Long.class);
+        Long workplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='cpp workplace'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace_unit (workplace_id, name) VALUES (?, 'cpp unit')", workplaceId);
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp dispatch office')]").exists())
+                .andExpect(jsonPath("$.data.workplaceUnits[?(@.name == 'cpp unit')]").exists())
+                .andExpect(jsonPath("$.data.workplaces[?(@.name =~ /cpp workplace.*/)]").exists());
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceId", workplaceId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.dispatchOfficeId").value(officeId.intValue()));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 保険を未提出にして理由や提出予定日が空だと項目名入りの400になる_1021() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+
+        // 理由なし
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("healthInsuranceStatus", "NOT_SUBMITTED");
+        payload.put("healthInsuranceExpectedDate", "2026-05-01");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message",
+                        org.hamcrest.Matchers.containsString("健康保険が未提出の場合は未提出の理由")));
+
+        // 提出予定日なし
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("pensionInsuranceStatus", "NOT_SUBMITTED");
+        payload.put("pensionInsuranceMissingReason", "加入義務なし");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message",
+                        org.hamcrest.Matchers.containsString("厚生年金が未提出の場合は提出予定日")));
+
+        // 理由と提出予定日があれば保存でき、加入義務なしも未提出＋理由で記録できる
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("employmentInsuranceStatus", "NOT_SUBMITTED");
+        payload.put("employmentInsuranceMissingReason", "加入義務なし");
+        payload.put("employmentInsuranceExpectedDate", "2026-05-01");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.employmentInsuranceStatus").value("NOT_SUBMITTED"))
+                .andExpect(jsonPath("$.data.profile.employmentInsuranceMissingReason").value("加入義務なし"));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 自由入力の既存保険値は読めるがそのまま保存できず選び直しが要る_1021() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId); // health_insurance_status='加入済み'（自由入力の既存値）
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.healthInsuranceStatus").value("加入済み"));
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("healthInsuranceStatus", "加入済み");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message",
+                        org.hamcrest.Matchers.containsString("健康保険の届出は提出済みか未提出かを選択し直して")));
+
+        // 選び直せば保存できる。提出済みにした保険の理由・提出予定日は残らない。
+        payload.put("healthInsuranceStatus", "SUBMITTED");
+        payload.put("healthInsuranceMissingReason", "古い理由");
+        payload.put("healthInsuranceExpectedDate", "2026-05-01");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.healthInsuranceStatus").value("SUBMITTED"))
+                .andExpect(jsonPath("$.data.profile.healthInsuranceMissingReason").doesNotExist())
+                .andExpect(jsonPath("$.data.profile.healthInsuranceExpectedDate").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 契約と違う法人の派遣元事業所は選択肢に出ず保存は400で既定は同じ法人から入る() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("UPDATE t_contract SET legal_entity_id = 1 WHERE id = ?", contractId);
+        jdbcTemplate.update("INSERT INTO m_dispatch_office (name, legal_entity_id, default_flag) VALUES "
+                + "('cpp other entity office', 987102020, 1), ('cpp same office', 1, 0), ('cpp default office', 1, 1)");
+        Long otherId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='cpp other entity office'", Long.class);
+        Long defaultId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='cpp default office'", Long.class);
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp same office')]").exists())
+                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp other entity office')]").doesNotExist());
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("dispatchOfficeId", otherId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        payload.put("dispatchOfficeId", null);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.dispatchOfficeId").value(defaultId.intValue()));
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void マネージャー保存で未提出の保険の理由と提出予定日が消えない_1021() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET health_insurance_status='NOT_SUBMITTED', "
+                + "health_insurance_missing_reason='手続中', health_insurance_expected_date='2026-05-01' "
+                + "WHERE contract_id=?", contractId);
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        SENSITIVE_KEYS.forEach(payload::remove);
+        payload.put("workDescription", "マネージャーによる更新");
+
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+
+        // 隠れた保険の値（状態・理由・提出予定日）はDBに残っている（#842再発防止）
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT health_insurance_status, health_insurance_missing_reason, "
+                        + "health_insurance_expected_date FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("NOT_SUBMITTED", row.get("health_insurance_status"));
+        assertEquals("手続中", row.get("health_insurance_missing_reason"));
+        assertEquals("2026-05-01", String.valueOf(row.get("health_insurance_expected_date")));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 無期から有期へ直すと対象外の理由を印字せず保存で空になる_1025() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
+                + "(engineer_id, employment_term_type, employment_start_date, valid_from) "
+                + "VALUES ((SELECT engineer_id FROM t_contract WHERE id=?), 'INDEFINITE', '2025-01-01', '2025-01-01')",
+                contractId);
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.limitationExemptionType").value("INDEFINITE_EMPLOYMENT"));
+        assertEquals("INDEFINITE_EMPLOYMENT", printed(contractId).limitationExemptionType());
+
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET employment_term_type='FIXED_TERM', "
+                + "employment_end_date='2026-12-31' WHERE engineer_id="
+                + "(SELECT engineer_id FROM t_contract WHERE id=?)", contractId);
+        // profileに古い理由が残っていても、帳票の印字値には入れない
+        assertEquals(null, printed(contractId).limitationExemptionType());
+        assertEquals(null, printed(contractId).limitationExemptionBasis());
+
+        // 画面は保存済みの理由をそのまま送る。拒まずに理由と根拠を空にする
+        payload.put("version", 1);
+        payload.put("limitationExemptionType", "INDEFINITE_EMPLOYMENT");
+        payload.put("limitationExemptionBasis", "雇用条件の登録（無期）");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+        Map<String, Object> row = jdbcTemplate.queryForMap("SELECT limitation_exemption_type, "
+                + "limitation_exemption_basis FROM t_contract_compliance_profile WHERE contract_id=?", contractId);
+        assertEquals(null, row.get("limitation_exemption_type"));
+        assertEquals(null, row.get("limitation_exemption_basis"));
+
+        // 自動の理由を手で新しく選ぶ保存は、これまでどおり拒む
+        payload.put("version", 2);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+    }
+
+    private com.ses.service.compliance.ComplianceSnapshotWriter.PrintedValues printed(long contractId) {
+        return snapshotWriter.resolvePrintedValues(contractMapper.selectById(contractId),
+                profileMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                        com.ses.entity.ContractComplianceProfile>()
+                        .eq(com.ses.entity.ContractComplianceProfile::getContractId, contractId)));
+    }
+
     // ===== データ準備 =====
 
     private long insertDispatchContract() {
@@ -510,6 +806,7 @@ class ContractComplianceProfileApiTest {
     private Map<String, Object> fullPayload() {
         Map<String, Object> payload = new LinkedHashMap<>();
         EDITABLE_KEYS.forEach(key -> payload.put(key, null));
+        payload.put("breakDetails", List.of());
         payload.put("version", null);
         return payload;
     }

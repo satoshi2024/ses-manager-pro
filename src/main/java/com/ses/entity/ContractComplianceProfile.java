@@ -29,6 +29,15 @@ public class ContractComplianceProfile extends BaseEntity {
     private String contractTypeDetail;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long workplaceId;
+    /** 組織単位（m_workplace_unit）。未選択なら旧 organization_unit 列の値を使う。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long workplaceUnitId;
+    /** 派遣元事業所（m_dispatch_office）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long dispatchOfficeId;
+    /** 事業報告の業務の分類（日本標準職業分類の中分類の番号。#1028）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String businessClassificationCode;
 
     /** WORK_DESCRIPTION_TYPED */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -108,6 +117,9 @@ public class ContractComplianceProfile extends BaseEntity {
     private Integer overtimeMonthlyLimit;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer overtimeYearlyLimit;
+    /** 就業日以外の日の就業の定め（#1023。NULL=未登録、推測で埋めない）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String holidayWorkDetail;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate overtimePeriodFrom;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -135,11 +147,14 @@ public class ContractComplianceProfile extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer dispatchHeadcount;
 
-    /** AGREEMENT_FLAG_TYPED */
+    /** AGREEMENT_FLAG_TYPED（#1026: treatmentSchemeは選択式。旧い自由入力は残して選び直しを求める） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer agreementTargetFlag;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String treatmentScheme;
+    /** 選択した労使協定（m_labor_agreement.id。協定方式のときだけ入る、#1026） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long laborAgreementId;
 
     /** COMPLAINT_HISTORY（current窓口。実際の申出は t_compliance_complaint_history） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -162,6 +177,27 @@ public class ContractComplianceProfile extends BaseEntity {
     /** EMPLOYMENT_STABILITY_HISTORY（current希望） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String employmentStabilityPreference;
+
+    /**
+     * 法定帳票の長文項目（#1024）。派遣元事業所の既定文から入れて契約ごとに直せる。
+     * 既定文は空で出し、法的な文案をシステムが勝手に決めない。
+     */
+    /** 苦情の処理の方法と派遣元・派遣先の連携（個別契約書・就業条件明示書）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String complaintHandlingDetail;
+    /** 派遣契約を途中で解除するときの雇用の安定の措置。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String contractTerminationStabilityDetail;
+    /** 派遣が終わった後に派遣先が雇うときの紛争を防ぐ措置。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String disputePreventionDetail;
+    /** 協定対象派遣労働者に限るか（1=限る、0=限らない、NULL=未入力）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer agreementTargetOnlyFlag;
+    /** 無期雇用・60歳以上の者に限るか（1=限る、0=限らない、NULL=未入力）。 */
+    @TableField(value = "indefinite_or_over_60_only_flag",
+            updateStrategy = FieldStrategy.ALWAYS)
+    private Integer indefiniteOrOver60OnlyFlag;
 
     /** LIMITATION_EXEMPTION_TYPED */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

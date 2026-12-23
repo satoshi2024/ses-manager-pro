@@ -217,9 +217,13 @@ class SystemConfigServiceImplTest {
                 new SystemConfig("overtime.prorate-partial-month", "false", "按分"),
                 new SystemConfig("renewal.escalation-days", "30:営業,14:上長", "段階"),
                 new SystemConfig("skillsheet.templates", "[]", "様式"),
-                new SystemConfig("legal_entity.1.address", "東京都", "法人住所")));
+                new SystemConfig("legal_entity.1.address", "東京都", "法人住所"),
+                // #1025: クーリング月数・上限月数も一括保存で未知キーにならない
+                new SystemConfig("compliance.cooling-period-months", "3", "クーリング月数"),
+                new SystemConfig("compliance.limitation.workplace-months", "36", "事業所単位上限"),
+                new SystemConfig("compliance.limitation.organization-months", "36", "個人単位上限")));
 
-        verify(mapper, times(12)).insert(any(SystemConfig.class));
+        verify(mapper, times(15)).insert(any(SystemConfig.class));
     }
 
     @Test
@@ -264,6 +268,19 @@ class SystemConfigServiceImplTest {
                 com.ses.common.exception.BusinessException.class,
                 () -> service.updateAll(List.of(
                         new SystemConfig("accounting.reconciliation.ignore.2026-12", "{}", "無視リスト"))));
+        assertEquals(400, rejected.getCode());
+        assertEquals("error.config.systemKey", rejected.getMessageKey());
+    }
+
+    @Test
+    void updateAll_旧クーリング日数キーはシステム管理キーとして拒否する() {
+        // #1025: 旧 compliance.cooling-period-days は一覧から外れるため、
+        // 既存行が残っていても一括保存に混ざらない。直接送られても拒否する。
+        seed();
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(
+                        new SystemConfig("compliance.cooling-period-days", "30", "旧クーリング日数"))));
         assertEquals(400, rejected.getCode());
         assertEquals("error.config.systemKey", rejected.getMessageKey());
     }

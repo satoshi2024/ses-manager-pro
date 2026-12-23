@@ -35,6 +35,20 @@ public class EmploymentStabilityHistory extends BaseEntity {
     private String responseContent;
     private String action;
     private String outcome;
+    /** 記録の種類（HEARING=希望聴取 / MEASURE=措置）（#1022）。 */
+    private String recordKind;
+    /** 希望を聴いた日。 */
+    private LocalDate hearingOn;
+    /** 希望の内容。本文と同じくマネージャーには出さない。 */
+    private String hearingContent;
+    /** 措置の種類（1号〜4号。4号の教育訓練・紹介予定派遣・その他は分ける）。 */
+    private String measureType;
+    /** 措置を行った日。 */
+    private LocalDate implementedOn;
+    /** 派遣先が直接雇用を受け入れたか（1=受け入れた）。 */
+    private Integer clientAccepted;
+    /** 同じ組織単位で働く見込みの期間の区分（A / B / C）。 */
+    private String expectedPeriodBand;
 
     @Version
     private Integer version;

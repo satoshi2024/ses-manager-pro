@@ -1,5 +1,11 @@
 -- T061 F1 R5 H2 schema. Mirrors the V1/V84 MySQL shape; document/contact/sys_user/engineer
 -- FKs and DB triggers are omitted for H2 (immutability enforced by mapper INSERT/SELECT-only boundary).
+DROP TABLE IF EXISTS t_dispatch_report_submission CASCADE;
+DROP TABLE IF EXISTS t_dispatch_annual_report_snapshot CASCADE;
+DROP TABLE IF EXISTS t_dispatch_annual_report_draft CASCADE;
+DROP TABLE IF EXISTS m_dispatch_report_field_layout CASCADE;
+DROP TABLE IF EXISTS m_dispatch_business_classification CASCADE;
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_compliance_reviewer_qualification CASCADE;
 DROP TABLE IF EXISTS m_compliance_verification_method CASCADE;
 DROP TABLE IF EXISTS m_compliance_verification_source CASCADE;
@@ -27,10 +33,15 @@ DROP TABLE IF EXISTS t_compliance_complaint_history CASCADE;
 DROP TABLE IF EXISTS t_compliance_break_detail CASCADE;
 DROP TABLE IF EXISTS t_compliance_work_calendar CASCADE;
 DROP TABLE IF EXISTS t_compliance_snapshot_operation CASCADE;
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_state CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_snapshot CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_profile CASCADE;
+DROP TABLE IF EXISTS m_dispatch_office CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_snapshot CASCADE;
+DROP TABLE IF EXISTS t_workplace_limitation_notice CASCADE;
+DROP TABLE IF EXISTS m_workplace_unit CASCADE;
+DROP TABLE IF EXISTS m_dispatch_office CASCADE;
 DROP TABLE IF EXISTS m_workplace CASCADE;
 CREATE TABLE m_workplace (
   id                BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -48,12 +59,105 @@ CREATE TABLE m_workplace (
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag      TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_workplace_period UNIQUE (customer_id, name, valid_from),
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT uk_workplace_period UNIQUE (customer_id, name, valid_from, active_slot),
   CONSTRAINT uk_workplace_tenant_id UNIQUE (tenant_id, id),
   CONSTRAINT chk_workplace_period CHECK (valid_to IS NULL OR valid_from <= valid_to)
 );
 CREATE INDEX idx_workplace_scope ON m_workplace (tenant_id, customer_id, organization_id);
 CREATE INDEX idx_workplace_period ON m_workplace (valid_from, valid_to);
+
+-- V242（#1020）: 組織単位・抵触日通知・派遣元事業所。m_workplace の直後に作る（profile のFKのため）。
+CREATE TABLE m_workplace_unit (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id     VARCHAR(100) NOT NULL DEFAULT 'default',
+  workplace_id  BIGINT NOT NULL,
+  name          VARCHAR(200) NOT NULL,
+  head_title    VARCHAR(100),
+  phone         VARCHAR(50),
+  valid_from    DATE NOT NULL DEFAULT '1970-01-01',
+  valid_to      DATE,
+  status        VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  version       INT NOT NULL DEFAULT 0,
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag  TINYINT NOT NULL DEFAULT 0,
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT uk_workplace_unit_period UNIQUE (workplace_id, name, valid_from, active_slot),
+  CONSTRAINT chk_workplace_unit_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
+  CONSTRAINT fk_workplace_unit_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
+    ON DELETE RESTRICT
+);
+CREATE INDEX idx_workplace_unit_workplace ON m_workplace_unit (workplace_id);
+
+CREATE TABLE t_workplace_limitation_notice (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  workplace_id          BIGINT NOT NULL,
+  notice_received_date  DATE NOT NULL,
+  period_start_date     DATE,
+  limitation_date       DATE NOT NULL,
+  extension_flag        TINYINT NOT NULL DEFAULT 0,
+  notice_method         VARCHAR(50),
+  note                  CLOB,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT fk_limitation_notice_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
+    ON DELETE RESTRICT
+);
+CREATE INDEX idx_workplace_limitation_notice_workplace ON t_workplace_limitation_notice (workplace_id);
+
+CREATE TABLE m_dispatch_office (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  legal_entity_id       BIGINT,
+  name                  VARCHAR(200) NOT NULL,
+  address               VARCHAR(500),
+  phone                 VARCHAR(50),
+  license_number        VARCHAR(100),
+  license_valid_to      DATE,
+  fiscal_year_end_month INT,
+  default_complaint_handling_detail CLOB,
+  default_contract_termination_stability_detail CLOB,
+  default_dispute_prevention_detail CLOB,
+  default_flag          TINYINT NOT NULL DEFAULT 0,
+  status                VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  version               INT NOT NULL DEFAULT 0,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_dispatch_office_tenant_id UNIQUE (tenant_id, id),
+  CONSTRAINT chk_dispatch_office_fiscal_month CHECK (fiscal_year_end_month IS NULL OR fiscal_year_end_month BETWEEN 1 AND 12),
+  CONSTRAINT chk_dispatch_office_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
+);
+CREATE INDEX idx_dispatch_office_scope ON m_dispatch_office (tenant_id, legal_entity_id, default_flag);
+-- V243（#1021）: 派遣労働者の雇用条件（要員別履歴）。t_engineer へのFKはH2では張らない
+-- （このschema単体で流す試験があり、t_engineer が無い場合があるため。MySQL側はV243が張る）。
+CREATE TABLE t_engineer_dispatch_employment (
+  id                               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id                        VARCHAR(100) NOT NULL DEFAULT 'default',
+  engineer_id                      BIGINT NOT NULL,
+  employment_term_type             VARCHAR(20) NOT NULL,
+  employment_start_date            DATE,
+  employment_end_date              DATE,
+  continuous_employment_start_date DATE,
+  valid_from                       DATE NOT NULL,
+  valid_to                         DATE,
+  version                          INT NOT NULL DEFAULT 0,
+  created_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag                     TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_employment_term_type
+    CHECK (employment_term_type IN ('INDEFINITE', 'FIXED_TERM')),
+  CONSTRAINT chk_dispatch_employment_period
+    CHECK (employment_end_date IS NULL OR employment_start_date IS NULL
+           OR employment_start_date <= employment_end_date),
+  CONSTRAINT chk_dispatch_employment_valid
+    CHECK (valid_to IS NULL OR valid_from <= valid_to)
+);
+CREATE INDEX idx_dispatch_employment_engineer
+  ON t_engineer_dispatch_employment (tenant_id, engineer_id, valid_from);
 
 CREATE TABLE t_contract_compliance_snapshot (
   id                                BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -76,6 +180,12 @@ CREATE TABLE t_contract_compliance_snapshot (
   workplace_phone                   VARCHAR(50),
   organization_unit                 VARCHAR(200),
   organization_head_title           VARCHAR(100),
+  organization_unit_phone           VARCHAR(50),
+  customer_name                     VARCHAR(200),
+  dispatch_office_name              VARCHAR(200),
+  dispatch_office_address           VARCHAR(500),
+  dispatch_office_phone             VARCHAR(50),
+  dispatch_license_number           VARCHAR(100),
   work_description                  CLOB,
   statutory_job_flag                TINYINT,
   statutory_job_reference           VARCHAR(200),
@@ -104,6 +214,7 @@ CREATE TABLE t_contract_compliance_snapshot (
   overtime_daily_limit              INT,
   overtime_monthly_limit            INT,
   overtime_yearly_limit             INT,
+  holiday_work_detail               CLOB,
   overtime_period_from              DATE,
   overtime_period_to                DATE,
   workplace_limitation_date         DATE,
@@ -124,6 +235,13 @@ CREATE TABLE t_contract_compliance_snapshot (
   client_complaint_contact_name     VARCHAR(100),
   client_complaint_contact_phone    VARCHAR(50),
   employment_stability_preference   CLOB,
+  complaint_handling_detail   CLOB,
+  contract_termination_stability_detail   CLOB,
+  dispute_prevention_detail   CLOB,
+  agreement_target_only_flag   TINYINT,
+  indefinite_or_over_60_only_flag   TINYINT,
+  break_details_snapshot   CLOB,
+  notification_difference_detail   CLOB,
   limitation_exemption_type         VARCHAR(50),
   limitation_exemption_detail       CLOB,
   limitation_exemption_basis        VARCHAR(200),
@@ -165,6 +283,9 @@ CREATE TABLE t_contract_compliance_profile (
   contract_id                       BIGINT NOT NULL,
   contract_type_detail              VARCHAR(50),
   workplace_id                      BIGINT,
+  workplace_unit_id                 BIGINT,
+  dispatch_office_id                BIGINT,
+  business_classification_code      VARCHAR(10),
   work_description                  CLOB,
   statutory_job_flag                TINYINT,
   statutory_job_reference           VARCHAR(200),
@@ -196,6 +317,7 @@ CREATE TABLE t_contract_compliance_profile (
   overtime_daily_limit              INT,
   overtime_monthly_limit            INT,
   overtime_yearly_limit             INT,
+  holiday_work_detail               CLOB,
   overtime_period_from              DATE,
   overtime_period_to                DATE,
   workplace_limitation_date         DATE,
@@ -216,6 +338,11 @@ CREATE TABLE t_contract_compliance_profile (
   client_complaint_contact_name     VARCHAR(100),
   client_complaint_contact_phone    VARCHAR(50),
   employment_stability_preference   CLOB,
+  complaint_handling_detail   CLOB,
+  contract_termination_stability_detail   CLOB,
+  dispute_prevention_detail   CLOB,
+  agreement_target_only_flag   TINYINT,
+  indefinite_or_over_60_only_flag   TINYINT,
   limitation_exemption_type         VARCHAR(50),
   limitation_exemption_detail       CLOB,
   limitation_exemption_basis        VARCHAR(200),
@@ -255,12 +382,41 @@ CREATE TABLE t_contract_compliance_profile (
     ON DELETE CASCADE,
   CONSTRAINT fk_profile_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
     ON DELETE SET NULL,
+  CONSTRAINT fk_profile_workplace_unit FOREIGN KEY (workplace_unit_id) REFERENCES m_workplace_unit(id)
+    ON DELETE SET NULL,
+  CONSTRAINT fk_profile_dispatch_office FOREIGN KEY (dispatch_office_id) REFERENCES m_dispatch_office(id)
+    ON DELETE SET NULL,
   CONSTRAINT fk_profile_current_snapshot FOREIGN KEY (current_snapshot_id) REFERENCES t_contract_compliance_snapshot(id)
     ON DELETE SET NULL
 );
 CREATE INDEX idx_profile_workplace ON t_contract_compliance_profile (workplace_id);
+CREATE INDEX idx_profile_dispatch_office ON t_contract_compliance_profile (dispatch_office_id);
 CREATE INDEX idx_profile_limitation ON t_contract_compliance_profile (workplace_limitation_date, organization_limitation_date);
 CREATE INDEX idx_profile_dispatch_period ON t_contract_compliance_profile (dispatch_period_start, dispatch_period_end);
+
+-- #1021 HK-02: t_engineer_dispatch_employment は上の定義（tenant_id付き）を使う。
+-- #1021 HK-02: 派遣労働者の雇用条件の履歴（本番 migration V243 は担当A。列名は前提で統一）。
+-- 上（V243）で既に作成済みのため IF NOT EXISTS（重複作成でcontext初期化が落ちていた）。
+CREATE TABLE IF NOT EXISTS t_engineer_dispatch_employment (
+  id                               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  engineer_id                      BIGINT NOT NULL,
+  employment_term_type             VARCHAR(20) NOT NULL,
+  employment_start_date            DATE,
+  employment_end_date              DATE,
+  continuous_employment_start_date DATE,
+  valid_from                       DATE NOT NULL,
+  valid_to                         DATE,
+  version                          INT NOT NULL DEFAULT 0,
+  created_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag                     TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_employment_term CHECK (employment_term_type IN ('INDEFINITE', 'FIXED_TERM')),
+  CONSTRAINT chk_dispatch_employment_valid CHECK (valid_to IS NULL OR valid_from <= valid_to)
+);
+CREATE INDEX IF NOT EXISTS idx_dispatch_employment_engineer
+  ON t_engineer_dispatch_employment(engineer_id, valid_from);
+-- #1021 HK-02: t_engineer_dispatch_employment は上のV243定義（tenant_id付き）が正。
+-- 担当Bの前提版定義が重複していたため削除（#1025検証時にSpring contextが起動しなかった）。
 
 CREATE TABLE t_contract_compliance_worker_snapshot (
   id                            BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -411,6 +567,7 @@ CREATE TABLE t_compliance_complaint_history (
   occurred_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   effective_from        DATE,
   effective_to          DATE,
+  case_id               VARCHAR(64),
   complaint_type        VARCHAR(20),
   received_at           DATE,
   content               CLOB,
@@ -422,8 +579,9 @@ CREATE TABLE t_compliance_complaint_history (
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_compliance_complaint_event UNIQUE (event_id),
+  CONSTRAINT uk_complaint_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_complaint_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX idx_complaint_contract ON t_compliance_complaint_history (contract_id, received_at);
 
@@ -446,20 +604,28 @@ CREATE TABLE t_employment_stability_history (
   response_content      CLOB,
   action                CLOB,
   outcome               VARCHAR(100),
+  record_kind           VARCHAR(20),
+  hearing_on            DATE,
+  hearing_content       CLOB,
+  measure_type          VARCHAR(40),
+  implemented_on        DATE,
+  client_accepted       TINYINT,
+  expected_period_band  VARCHAR(1),
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_employment_stability_event UNIQUE (event_id),
+  CONSTRAINT uk_employment_stability_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_employment_stability_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX idx_employment_stability_contract ON t_employment_stability_history (contract_id, request_at);
 
 CREATE TABLE t_training_history (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
-  contract_id           BIGINT NOT NULL,
+  contract_id           BIGINT,
   worker_id             BIGINT,
   event_id              VARCHAR(64) NOT NULL,
   event_type            VARCHAR(20) NOT NULL DEFAULT 'CREATED',
@@ -472,20 +638,29 @@ CREATE TABLE t_training_history (
   training_date         DATE,
   minutes               INT,
   content               CLOB,
+  started_at            DATETIME,
+  ended_at              DATETIME,
+  method                VARCHAR(20),
+  paid_flag             TINYINT,
+  free_flag             TINYINT,
+  category              VARCHAR(30),
+  at_hiring_flag        TINYINT,
+  course_id             BIGINT,
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_training_event UNIQUE (event_id),
+  CONSTRAINT uk_training_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_training_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX idx_training_contract ON t_training_history (contract_id, training_date);
 
 CREATE TABLE t_career_consulting_history (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
-  contract_id           BIGINT NOT NULL,
+  contract_id           BIGINT,
   worker_id             BIGINT,
   event_id              VARCHAR(64) NOT NULL,
   event_type            VARCHAR(20) NOT NULL DEFAULT 'CREATED',
@@ -497,13 +672,17 @@ CREATE TABLE t_career_consulting_history (
   effective_to          DATE,
   consulting_date       DATE,
   content               CLOB,
+  requested_on          DATE,
+  consultant_name       VARCHAR(100),
+  method                VARCHAR(50),
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_career_consulting_event UNIQUE (event_id),
+  CONSTRAINT uk_career_consulting_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_career_consulting_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX idx_career_consulting_contract ON t_career_consulting_history (contract_id, consulting_date);
 
@@ -689,6 +868,8 @@ CREATE TABLE t_document_delivery (
   recipient_name_snapshot  VARCHAR(200),
   recipient_email_snapshot VARCHAR(255),
   delivery_method          VARCHAR(30) NOT NULL,
+  recipient_wish_confirmed_flag TINYINT,
+  recipient_wish_confirmed_date DATE,
   delivery_status          VARCHAR(20) NOT NULL DEFAULT 'PENDING',
   delivered_at             DATETIME,
   confirmed_at             DATETIME,
@@ -732,6 +913,9 @@ ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS limited_document_versio
 ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS limited_document_sha256 CHAR(64);
 ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS delivery_business_key CHAR(64);
 ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS generation_state VARCHAR(20);
+-- V248（#1023）: 台帳の記録・実績hashと保存期限
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS ledger_content_hash VARCHAR(64);
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS ledger_retention_due_date DATE;
 CREATE UNIQUE INDEX IF NOT EXISTS uk_delivery_business_key ON t_document_delivery(tenant_id, delivery_business_key);
 CREATE INDEX IF NOT EXISTS idx_delivery_mapping_version ON t_document_delivery(tenant_id, mapping_version_id);
 CREATE INDEX IF NOT EXISTS idx_delivery_gate_evaluated ON t_document_delivery(tenant_id, gate_evaluated_at);
@@ -997,3 +1181,419 @@ CREATE TABLE IF NOT EXISTS t_compliance_external_review_adoption_event (
   CONSTRAINT fk_g2_adoption_authorship FOREIGN KEY (tenant_id, authorship_verification_event_id) REFERENCES t_compliance_external_reviewer_verification_event(tenant_id, id),
   CONSTRAINT fk_g2_adoption_mapping FOREIGN KEY (tenant_id, mapping_id) REFERENCES m_compliance_mapping_version(tenant_id, id)
 );
+
+-- V246（#1026）: 均等・均衡待遇（労使協定台帳・派遣先情報・説明記録・明示書）
+CREATE TABLE IF NOT EXISTS m_labor_agreement (
+  id                        BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id                 VARCHAR(100) NOT NULL DEFAULT 'default',
+  dispatch_office_id        BIGINT,
+  target_scope              CLOB,
+  valid_from                DATE NOT NULL,
+  valid_to                  DATE NOT NULL,
+  counterparty_type         VARCHAR(30) NOT NULL,
+  counterparty_name         VARCHAR(200),
+  concluded_date            DATE,
+  notified_date             DATE,
+  notification_method       VARCHAR(500),
+  general_wage_fiscal_year  INT,
+  document_id               BIGINT,
+  agreement_file_name       VARCHAR(255),
+  status                    VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  version                   INT NOT NULL DEFAULT 0,
+  created_at                DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at                DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag              TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_labor_agreement_period CHECK (valid_from <= valid_to),
+  CONSTRAINT chk_labor_agreement_counterparty
+    CHECK (counterparty_type IN ('MAJORITY_UNION', 'MAJORITY_REPRESENTATIVE')),
+  CONSTRAINT chk_labor_agreement_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
+);
+CREATE TABLE IF NOT EXISTS t_client_treatment_info (
+  id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id        VARCHAR(100) NOT NULL DEFAULT 'default',
+  contract_id      BIGINT NOT NULL,
+  treatment_scheme VARCHAR(30) NOT NULL,
+  received_date    DATE NOT NULL,
+  summary          CLOB,
+  document_id      BIGINT,
+  file_name        VARCHAR(255),
+  created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag     TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_client_treatment_scheme
+    CHECK (treatment_scheme IN ('LABOR_AGREEMENT', 'CLIENT_EQUAL_BALANCED'))
+);
+CREATE TABLE IF NOT EXISTS t_treatment_explanation_history (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  engineer_id           BIGINT NOT NULL,
+  contract_id           BIGINT,
+  requested_date        DATE NOT NULL,
+  explained_date        DATE,
+  explainer_name        VARCHAR(200),
+  content               CLOB,
+  material_document_id  BIGINT,
+  material_file_name    VARCHAR(255),
+  correction_of_id      BIGINT,
+  correction_reason     VARCHAR(500),
+  recorded_by           BIGINT,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_treatment_explanation_correction UNIQUE (correction_of_id)
+);
+ALTER TABLE t_contract_compliance_profile ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
+ALTER TABLE t_contract_compliance_snapshot ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
+ALTER TABLE t_contract_compliance_snapshot ADD COLUMN IF NOT EXISTS labor_agreement_valid_to DATE;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS salary_raise_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS retirement_allowance_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS bonus_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS wage_determination_detail VARCHAR(1000);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS leave_detail VARCHAR(1000);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS complaint_handling_detail VARCHAR(1000);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS explanation_contact_detail VARCHAR(500);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS agreement_target_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS engineer_id BIGINT;
+
+-- V249（#1027）: マージン率等の情報提供（賃金月次・確定snapshot）
+CREATE TABLE IF NOT EXISTS t_dispatch_wage_monthly (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id     VARCHAR(100) NOT NULL DEFAULT 'default',
+  engineer_id   BIGINT NOT NULL,
+  contract_id   BIGINT,
+  target_month  VARCHAR(7) NOT NULL,
+  wage_amount   DECIMAL(14,2) NOT NULL,
+  labor_hours   DECIMAL(10,2) NOT NULL DEFAULT 0,
+  source        VARCHAR(20) NOT NULL,
+  note          CLOB,
+  import_key    VARCHAR(64),
+  version       INT NOT NULL DEFAULT 0,
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag  TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_wage_source CHECK (source IN ('CSV', 'MANUAL', 'FREEE')),
+  CONSTRAINT chk_dispatch_wage_amount CHECK (wage_amount >= 0),
+  CONSTRAINT chk_dispatch_wage_hours CHECK (labor_hours >= 0)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_wage_import_key ON t_dispatch_wage_monthly(import_key);
+CREATE TABLE IF NOT EXISTS t_dispatch_margin_snapshot (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  dispatch_office_id    BIGINT NOT NULL,
+  office_name           VARCHAR(200) NOT NULL,
+  fiscal_year           INT NOT NULL,
+  period_start_month    VARCHAR(7) NOT NULL,
+  period_end_month      VARCHAR(7) NOT NULL,
+  version_no            INT NOT NULL,
+  no_result_flag        TINYINT NOT NULL DEFAULT 0,
+  worker_count          INT NOT NULL DEFAULT 0,
+  worker_count_as_of    DATE NOT NULL,
+  worker_count_basis    VARCHAR(20) NOT NULL,
+  client_count          INT NOT NULL DEFAULT 0,
+  fee_total             DECIMAL(16,2) NOT NULL DEFAULT 0,
+  wage_total            DECIMAL(16,2) NOT NULL DEFAULT 0,
+  labor_hours_total     DECIMAL(12,2) NOT NULL DEFAULT 0,
+  wage_hours_total      DECIMAL(12,2) NOT NULL DEFAULT 0,
+  fee_average           BIGINT,
+  wage_average          BIGINT,
+  margin_rate           DECIMAL(5,1),
+  fee_tax_included_flag TINYINT NOT NULL DEFAULT 1,
+  fee_tax_rate_percent  DECIMAL(5,2) NOT NULL DEFAULT 0,
+  labor_agreement_id    BIGINT,
+  agreement_flag        TINYINT NOT NULL DEFAULT 0,
+  agreement_scope       CLOB,
+  agreement_valid_to    DATE,
+  training_content      CLOB,
+  consultation_contact  CLOB,
+  other_note            CLOB,
+  source_hash           VARCHAR(64) NOT NULL,
+  confirmed_by          BIGINT,
+  confirmed_by_name     VARCHAR(200),
+  confirmed_at          DATETIME NOT NULL,
+  published_date        DATE,
+  published_url         VARCHAR(1000),
+  published_by          BIGINT,
+  published_by_name     VARCHAR(200),
+  version               INT NOT NULL DEFAULT 0,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_margin_worker_basis CHECK (worker_count_basis IN ('LATEST', 'JUNE1'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_margin_snapshot_version
+  ON t_dispatch_margin_snapshot(tenant_id, dispatch_office_id, fiscal_year, version_no);
+-- V250（#1028）: 事業報告書の業務分類・欄並び・下書き・確定snapshot・提出記録
+CREATE TABLE IF NOT EXISTS m_dispatch_business_classification (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  form_year INT NOT NULL,
+  code VARCHAR(10) NOT NULL,
+  name VARCHAR(200) NOT NULL,
+  face_no INT NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  active_flag TINYINT NOT NULL DEFAULT 1,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_business_classification
+  ON m_dispatch_business_classification(tenant_id, form_year, code);
+CREATE TABLE IF NOT EXISTS m_dispatch_report_field_layout (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  form_year INT NOT NULL,
+  report_kind VARCHAR(20) NOT NULL,
+  face_no INT NOT NULL,
+  field_key VARCHAR(100) NOT NULL,
+  label VARCHAR(300) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_report_layout_kind CHECK (report_kind IN ('FORM11', 'FORM12', 'FORM12_2'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_report_field_layout
+  ON m_dispatch_report_field_layout(tenant_id, form_year, report_kind, field_key);
+CREATE TABLE IF NOT EXISTS t_dispatch_annual_report_draft (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  dispatch_office_id BIGINT NOT NULL,
+  fiscal_year INT NOT NULL,
+  manual_json CLOB,
+  adjustment_json CLOB,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_annual_report_draft
+  ON t_dispatch_annual_report_draft(tenant_id, dispatch_office_id, fiscal_year);
+CREATE TABLE IF NOT EXISTS t_dispatch_annual_report_snapshot (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  dispatch_office_id BIGINT NOT NULL,
+  office_name VARCHAR(200) NOT NULL,
+  fiscal_year INT NOT NULL,
+  form_year INT NOT NULL,
+  version_no INT NOT NULL,
+  no_result_flag TINYINT NOT NULL DEFAULT 0,
+  period_start_date DATE NOT NULL,
+  period_end_date DATE NOT NULL,
+  june1_as_of_date DATE NOT NULL,
+  deadline_date DATE NOT NULL,
+  cells_json CLOB NOT NULL,
+  manual_json CLOB,
+  adjustment_json CLOB,
+  layout_json CLOB,
+  source_hash VARCHAR(64) NOT NULL,
+  confirmed_by BIGINT,
+  confirmed_by_name VARCHAR(200),
+  confirmed_at DATETIME NOT NULL,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_annual_report_snapshot_version
+  ON t_dispatch_annual_report_snapshot(tenant_id, dispatch_office_id, fiscal_year, version_no);
+CREATE TABLE IF NOT EXISTS t_dispatch_report_submission (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  dispatch_office_id BIGINT NOT NULL DEFAULT 0,
+  report_kind VARCHAR(20) NOT NULL,
+  fiscal_year INT NOT NULL,
+  deadline_date DATE,
+  submitted_date DATE NOT NULL,
+  receipt_number VARCHAR(100) NOT NULL,
+  submitted_by BIGINT,
+  submitted_by_name VARCHAR(200),
+  note CLOB,
+  version INT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0,
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT chk_dispatch_report_submission_kind CHECK (report_kind IN ('FORM11', 'FORM12', 'FORM12_2'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_report_submission
+  ON t_dispatch_report_submission(tenant_id, dispatch_office_id, report_kind, fiscal_year, active_slot);
+DELETE FROM m_dispatch_business_classification WHERE tenant_id='default';
+DELETE FROM m_dispatch_report_field_layout WHERE tenant_id='default';
+INSERT INTO m_dispatch_business_classification
+  (tenant_id, form_year, code, name, face_no, sort_order) VALUES
+  ('default', 2026, '01', '管理的公務員', 3, 1),
+  ('default', 2026, '02', '法人・団体役員', 3, 2),
+  ('default', 2026, '03', '法人・団体管理職員', 3, 3),
+  ('default', 2026, '04', 'その他の管理的職業従事者', 3, 4),
+  ('default', 2026, '05', '研究者', 3, 5),
+  ('default', 2026, '06', '農林水産技術者', 3, 6),
+  ('default', 2026, '07', '製造技術者（開発）', 3, 7),
+  ('default', 2026, '08', '製造技術者（開発を除く）', 3, 8),
+  ('default', 2026, '09', '建築・土木・測量技術者', 3, 9),
+  ('default', 2026, '10', '情報処理・通信技術者', 3, 10),
+  ('default', 2026, '11', 'その他の技術者', 3, 11),
+  ('default', 2026, '12-1', '医師', 3, 12),
+  ('default', 2026, '12-2', '薬剤師', 3, 13),
+  ('default', 2026, '12-3', '歯科医師・獣医師', 3, 14),
+  ('default', 2026, '13-1', '看護師', 3, 15),
+  ('default', 2026, '13-2', '准看護師', 3, 16),
+  ('default', 2026, '13-3', '保健師・助産師', 3, 17),
+  ('default', 2026, '14-1', '診療放射線技師', 3, 18),
+  ('default', 2026, '14-2', '臨床検査技師', 3, 19),
+  ('default', 2026, '14-3', 'その他の医療技術者', 3, 20),
+  ('default', 2026, '15', 'その他の保健医療従事者', 3, 21),
+  ('default', 2026, '16', '社会福祉専門職業従事者', 3, 22),
+  ('default', 2026, '17', '法務従事者', 3, 23),
+  ('default', 2026, '18', '経営・金融・保険専門職業従事者', 3, 24),
+  ('default', 2026, '19', '教員', 3, 25),
+  ('default', 2026, '20', '宗教家', 3, 26),
+  ('default', 2026, '21', '著述家・記者・編集者', 3, 27),
+  ('default', 2026, '22', '美術家・デザイナー・写真家・映像撮影者', 3, 28),
+  ('default', 2026, '23', '音楽家・舞台芸術家', 3, 29),
+  ('default', 2026, '24', 'その他の専門的職業従事者', 3, 30),
+  ('default', 2026, '25', '一般事務従事者', 3, 31),
+  ('default', 2026, '26', '会計事務従事者', 3, 32),
+  ('default', 2026, '27', '生産関連事務従事者', 3, 33),
+  ('default', 2026, '28', '営業・販売事務従事者', 3, 34),
+  ('default', 2026, '29', '外勤事務従事者', 3, 35),
+  ('default', 2026, '30', '運輸・郵便事務従事者', 3, 36),
+  ('default', 2026, '31', '事務用機器操作員', 3, 37),
+  ('default', 2026, '32', '商品販売従事者', 4, 38),
+  ('default', 2026, '33', '販売類似職業従事者', 4, 39),
+  ('default', 2026, '34', '営業職業従事者', 4, 40),
+  ('default', 2026, '35', '家庭生活支援サービス職業従事者', 4, 41),
+  ('default', 2026, '36', '介護サービス職業従事者', 4, 42),
+  ('default', 2026, '37', '保健医療サービス職業従事者', 4, 43),
+  ('default', 2026, '38', '生活衛生サービス職業従事者', 4, 44),
+  ('default', 2026, '39', '飲食物調理従事者', 4, 45),
+  ('default', 2026, '40', '接客・給仕職業従事者', 4, 46),
+  ('default', 2026, '41', '居住施設・ビル等管理人', 4, 47),
+  ('default', 2026, '42', 'その他のサービス職業従事者', 4, 48),
+  ('default', 2026, '43-45', '自衛官・司法警察職員等', 4, 49),
+  ('default', 2026, '46', '農業従事者', 4, 50),
+  ('default', 2026, '47', '林業従事者', 4, 51),
+  ('default', 2026, '48', '漁業従事者', 4, 52),
+  ('default', 2026, '49-50', '生産設備制御・監視従事者', 4, 53),
+  ('default', 2026, '51-52', '機械組立設備制御・監視従事者', 4, 54),
+  ('default', 2026, '53', '製品製造・加工処理従事者', 4, 55),
+  ('default', 2026, '54', '機械組立従事者', 4, 56),
+  ('default', 2026, '55', '機械整備・修理従事者', 4, 57),
+  ('default', 2026, '56-57', '製品検査従事者', 4, 58),
+  ('default', 2026, '58', '機械検査従事者', 4, 59),
+  ('default', 2026, '59', '生産関連・生産類似作業従事者', 4, 60),
+  ('default', 2026, '60', '鉄道運転従事者', 4, 61),
+  ('default', 2026, '61', '自動車運転従事者', 4, 62),
+  ('default', 2026, '62', '船舶・航空機運転従事者', 4, 63),
+  ('default', 2026, '63', 'その他の輸送従事者', 4, 64),
+  ('default', 2026, '64', '定置・建設機械運転従事者', 4, 65),
+  ('default', 2026, '65', '建設躯体工事従事者', 4, 66),
+  ('default', 2026, '66', '建設従事者（建設躯体工事従事者を除く）', 4, 67),
+  ('default', 2026, '67', '電気工事従事者', 4, 68),
+  ('default', 2026, '68', '土木作業従事者', 4, 69),
+  ('default', 2026, '69', '採掘従事者', 4, 70),
+  ('default', 2026, '70', '運搬従事者', 4, 71),
+  ('default', 2026, '71', '清掃従事者', 4, 72),
+  ('default', 2026, '72', '包装従事者', 4, 73),
+  ('default', 2026, '73', 'その他の運搬・清掃・包装等従事者', 4, 74),
+  ('default', 2026, '99', '分類不能の職業', 4, 75),
+  ('default', 2027, '01', '管理的公務員', 3, 1),
+  ('default', 2027, '02', '法人・団体役員', 3, 2),
+  ('default', 2027, '03', '法人・団体管理職員', 3, 3),
+  ('default', 2027, '04', 'その他の管理的職業従事者', 3, 4),
+  ('default', 2027, '05', '研究者', 3, 5),
+  ('default', 2027, '06', '農林水産技術者', 3, 6),
+  ('default', 2027, '07', '製造技術者（開発）', 3, 7),
+  ('default', 2027, '08', '製造技術者（開発を除く）', 3, 8),
+  ('default', 2027, '09', '建築・土木・測量技術者', 3, 9),
+  ('default', 2027, '10', '情報処理・通信技術者', 3, 10),
+  ('default', 2027, '11', 'その他の技術者', 3, 11),
+  ('default', 2027, '12-1', '医師', 3, 12),
+  ('default', 2027, '12-2', '薬剤師', 3, 13),
+  ('default', 2027, '12-3', '歯科医師・獣医師', 3, 14),
+  ('default', 2027, '13-1', '看護師', 3, 15),
+  ('default', 2027, '13-2', '准看護師', 3, 16),
+  ('default', 2027, '13-3', '保健師・助産師', 3, 17),
+  ('default', 2027, '14-1', '診療放射線技師', 3, 18),
+  ('default', 2027, '14-2', '臨床検査技師', 3, 19),
+  ('default', 2027, '14-3', 'その他の医療技術者', 3, 20),
+  ('default', 2027, '15', 'その他の保健医療従事者', 3, 21),
+  ('default', 2027, '16', '社会福祉専門職業従事者', 3, 22),
+  ('default', 2027, '17', '法務従事者', 3, 23),
+  ('default', 2027, '18', '経営・金融・保険専門職業従事者', 3, 24),
+  ('default', 2027, '19', '教員', 3, 25),
+  ('default', 2027, '20', '宗教家', 3, 26),
+  ('default', 2027, '21', '著述家・記者・編集者', 3, 27),
+  ('default', 2027, '22', '美術家・デザイナー・写真家・映像撮影者', 3, 28),
+  ('default', 2027, '23', '音楽家・舞台芸術家', 3, 29),
+  ('default', 2027, '24', 'その他の専門的職業従事者', 3, 30),
+  ('default', 2027, '25', '一般事務従事者', 3, 31),
+  ('default', 2027, '26', '会計事務従事者', 3, 32),
+  ('default', 2027, '27', '生産関連事務従事者', 3, 33),
+  ('default', 2027, '28', '営業・販売事務従事者', 3, 34),
+  ('default', 2027, '29', '外勤事務従事者', 3, 35),
+  ('default', 2027, '30', '運輸・郵便事務従事者', 3, 36),
+  ('default', 2027, '31', '事務用機器操作員', 3, 37),
+  ('default', 2027, '32', '商品販売従事者', 4, 38),
+  ('default', 2027, '33', '販売類似職業従事者', 4, 39),
+  ('default', 2027, '34', '営業職業従事者', 4, 40),
+  ('default', 2027, '35', '家庭生活支援サービス職業従事者', 4, 41),
+  ('default', 2027, '36', '介護サービス職業従事者', 4, 42),
+  ('default', 2027, '37', '保健医療サービス職業従事者', 4, 43),
+  ('default', 2027, '38', '生活衛生サービス職業従事者', 4, 44),
+  ('default', 2027, '39', '飲食物調理従事者', 4, 45),
+  ('default', 2027, '40', '接客・給仕職業従事者', 4, 46),
+  ('default', 2027, '41', '居住施設・ビル等管理人', 4, 47),
+  ('default', 2027, '42', 'その他のサービス職業従事者', 4, 48),
+  ('default', 2027, '43-45', '自衛官・司法警察職員等', 4, 49),
+  ('default', 2027, '46', '農業従事者', 4, 50),
+  ('default', 2027, '47', '林業従事者', 4, 51),
+  ('default', 2027, '48', '漁業従事者', 4, 52),
+  ('default', 2027, '49-50', '生産設備制御・監視従事者', 4, 53),
+  ('default', 2027, '51-52', '機械組立設備制御・監視従事者', 4, 54),
+  ('default', 2027, '53', '製品製造・加工処理従事者', 4, 55),
+  ('default', 2027, '54', '機械組立従事者', 4, 56),
+  ('default', 2027, '55', '機械整備・修理従事者', 4, 57),
+  ('default', 2027, '56-57', '製品検査従事者', 4, 58),
+  ('default', 2027, '58', '機械検査従事者', 4, 59),
+  ('default', 2027, '59', '生産関連・生産類似作業従事者', 4, 60),
+  ('default', 2027, '60', '鉄道運転従事者', 4, 61),
+  ('default', 2027, '61', '自動車運転従事者', 4, 62),
+  ('default', 2027, '62', '船舶・航空機運転従事者', 4, 63),
+  ('default', 2027, '63', 'その他の輸送従事者', 4, 64),
+  ('default', 2027, '64', '定置・建設機械運転従事者', 4, 65),
+  ('default', 2027, '65', '建設躯体工事従事者', 4, 66),
+  ('default', 2027, '66', '建設従事者（建設躯体工事従事者を除く）', 4, 67),
+  ('default', 2027, '67', '電気工事従事者', 4, 68),
+  ('default', 2027, '68', '土木作業従事者', 4, 69),
+  ('default', 2027, '69', '採掘従事者', 4, 70),
+  ('default', 2027, '70', '運搬従事者', 4, 71),
+  ('default', 2027, '71', '清掃従事者', 4, 72),
+  ('default', 2027, '72', '包装従事者', 4, 73),
+  ('default', 2027, '73', 'その他の運搬・清掃・包装等従事者', 4, 74),
+  ('default', 2027, '99', '分類不能の職業', 4, 75);
+
+INSERT INTO m_dispatch_report_field_layout
+  (tenant_id, form_year, report_kind, face_no, field_key, label, sort_order) VALUES
+  ('default', 2026, 'FORM11', 1, 'FACE_1', '第1面 事業所・報告対象期間', 100),
+  ('default', 2026, 'FORM11', 2, 'FACE_2', '第2面 年度報告（人数・売上・派遣先・訓練・紹介予定・雇用安定措置）', 200),
+  ('default', 2026, 'FORM11', 3, 'FACE_3', '第3面 業務別派遣料金・賃金', 300),
+  ('default', 2026, 'FORM11', 4, 'FACE_4', '第4面 業務別派遣料金・賃金（続）', 400),
+  ('default', 2026, 'FORM11', 5, 'FACE_5', '第5面 日雇派遣・情報提供', 500),
+  ('default', 2026, 'FORM11', 6, 'FACE_6', '第6面 キャリアアップ措置', 600),
+  ('default', 2026, 'FORM11', 7, 'FACE_7', '第7面 6月1日現在の状況', 700),
+  ('default', 2026, 'FORM11', 8, 'FACE_8', '第8面 6月1日現在の状況（続）', 800),
+  ('default', 2026, 'FORM11', 9, 'FACE_9', '第9面 6月1日現在の状況（日雇・登録者・保険）', 900),
+  ('default', 2026, 'FORM12_2', 1, 'FACE_1', '様式第12号-2 関係派遣先派遣割合', 100),
+  ('default', 2027, 'FORM11', 1, 'FACE_1', '第1面 事業所・報告対象期間', 100),
+  ('default', 2027, 'FORM11', 2, 'FACE_2', '第2面 年度報告（人数・売上・派遣先・訓練・紹介予定・雇用安定措置）', 200),
+  ('default', 2027, 'FORM11', 3, 'FACE_3', '第3面 業務別派遣料金・賃金', 300),
+  ('default', 2027, 'FORM11', 4, 'FACE_4', '第4面 業務別派遣料金・賃金（続）', 400),
+  ('default', 2027, 'FORM11', 5, 'FACE_5', '第5面 日雇派遣・情報提供', 500),
+  ('default', 2027, 'FORM11', 6, 'FACE_6', '第6面 キャリアアップ措置', 600),
+  ('default', 2027, 'FORM11', 7, 'FACE_7', '第7面 6月1日現在の状況', 700),
+  ('default', 2027, 'FORM11', 8, 'FACE_8', '第8面 6月1日現在の状況（続）', 800),
+  ('default', 2027, 'FORM11', 9, 'FACE_9', '第9面 6月1日現在の状況（日雇・登録者・保険）', 900),
+  ('default', 2027, 'FORM12_2', 1, 'FACE_1', '様式第12号-2 関係派遣先派遣割合', 100);

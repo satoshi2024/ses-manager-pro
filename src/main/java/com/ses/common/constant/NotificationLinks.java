@@ -100,6 +100,8 @@ public final class NotificationLinks {
     public static final String PROJECT_INGESTION = "/project-ingestion";
     /** 外部要員メールの取込（/bp-availability-ingestion） */
     public static final String BP_AVAILABILITY_INGESTION = "/bp-availability-ingestion";
+    /** 派遣管理（/dispatch-management）— 労使協定・マージン率・事業報告の期限の通知の遷移先。 */
+    public static final String DISPATCH_MANAGEMENT = "/dispatch-management";
 
     private NotificationLinks() {
     }

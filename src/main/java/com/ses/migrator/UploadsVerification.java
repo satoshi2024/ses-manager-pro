@@ -173,9 +173,10 @@ final class UploadsVerification {
         if (name.isEmpty()) {
             return;
         }
+        boolean recorded = reference.kind() != Kind.DOCUMENT && documents.contains(name);
         switch (reference.kind()) {
             case STORED -> stored.add(name);
-            case DOCUMENT -> documents.add(name);
+            case DOCUMENT, LABOR_AGREEMENT, CLIENT_TREATMENT, TREATMENT_MATERIAL -> documents.add(name);
             case CONTRACT, CONTRACT_SIGNED, CONTRACT_CERTIFICATE -> contracts.add(String.valueOf(contractPath(name)));
             default -> {
                 // 業務の表。孤児の清掃と同じく、file 名として守る
@@ -183,6 +184,9 @@ final class UploadsVerification {
         }
         if (reference.kind().protectedByCleanup()) {
             names.add(name);
+        }
+        if (reference.kind().documentKey() && recorded) {
+            return; // 文書の版の照合で確かめている（二度数えない）
         }
         Problem problem = problem(reference);
         if (problem == null) {
@@ -201,7 +205,7 @@ final class UploadsVerification {
         try {
             return switch (reference.kind()) {
                 case STORED -> storedProblem(name, "PUBLISHED".equals(reference.state()));
-                case DOCUMENT -> documentProblem(reference, name);
+                case DOCUMENT, LABOR_AGREEMENT, CLIENT_TREATMENT, TREATMENT_MATERIAL -> documentProblem(reference, name);
                 case CONTRACT, CONTRACT_SIGNED, CONTRACT_CERTIFICATE -> {
                     String path = contractPath(name);
                     yield path == null ? Problem.NAME : contentProblem(resolve(path), reference);

@@ -144,7 +144,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             "ORDER_RECEIVED", "ORDER_ACKNOWLEDGEMENT", "ACCEPTANCE");
     /** FileScopeValidationService と同一の専用ACL文書種別（decision table §6.2）。 */
     private static final Set<String> FILE_SCOPE_SPECIAL_DOCUMENT_TYPES = Set.of(
-            "PRIVATE_NOTE", "RECEIPT", "CHANGE_REQUEST_ATTACHMENT");
+            "PRIVATE_NOTE", "RECEIPT", "CHANGE_REQUEST_ATTACHMENT",
+            // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ、
+            // 明示書は管理者・HRと本人だけ。
+            "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+            "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT");
     /** 電子インボイス原本はtenant内でも法人を越えて共有しない。 */
     private static final Set<String> DIGITAL_INVOICE_DOCUMENT_TYPES = Set.of(
             "INVOICE_IN", "INVOICE_OUT");
@@ -907,6 +911,38 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmWithRetentionUntil(Long documentId, LocalDate retentionUntil) {
+        Document doc = getDocumentForUpdateOrThrow(documentId);
+        if ("DRAFT".equals(doc.getStatus())) {
+            documentEligibilityService.confirm(doc, retentionUntil);
+            log.info("[文書台帳] 確定（保存期限指定）: documentId={} retentionUntil={}",
+                    documentId, retentionUntil);
+            return;
+        }
+        if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
+            if (retentionUntil != null) {
+                // 期限は延ばす方向だけ。早める・消すことはしない（#1023）。
+                documentEligibilityService.extendRetention(doc, retentionUntil);
+            }
+            return;
+        }
+        throw BusinessException.of(400, "error.document.notDraft");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void extendRetention(Long documentId, LocalDate transactionDate) {
+        Document doc = getDocumentForUpdateOrThrow(documentId);
+        doc.setTransactionDate(transactionDate);
+        LocalDate retentionUntil = computeRetentionUntil(doc);
+        if (retentionUntil != null
+                && documentEligibilityService.extendRetention(doc, transactionDate, retentionUntil)) {
+            log.info("[文書台帳] 保存期限を延長: documentId={} retentionUntil={}", documentId, retentionUntil);
+        }
+    }
+
+    @Override
     // 補償取消は呼出元の業務transactionのrollbackに巻き込まれてはならないため
     // 独立transactionで確定させる（#858 項目12）。呼出元は業務transactionの
     // rollback完了後（afterCompletion）に呼ぶこと。rollback前に呼ぶと、確定
@@ -1344,6 +1380,13 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         applyDigitalInvoiceLegalEntityFilter(wrapper);
 
         applyDataScopeFilter(wrapper);
+        // 待遇まわりの文書（#1026）は管理者・HR以外の一覧に出さない。
+        String searchRole = SecurityUtils.currentRole();
+        if (!"管理者".equals(searchRole) && !"HR".equals(searchRole)) {
+            wrapper.notIn(Document::getDocumentType, List.of(
+                    "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+                    "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT"));
+        }
 
         if (query.getDocumentType() != null && !query.getDocumentType().isBlank()) {
             wrapper.eq(Document::getDocumentType, query.getDocumentType());
@@ -1556,7 +1599,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             Map.entry("PRIVATE_NOTE", "privateNote"),
             Map.entry("BP_ORDER", "bpOrder"),
             Map.entry("BP_ORDER_ACK", "bpOrderAck"),
-            Map.entry("ISSUER_IMAGE", "issuerImage"));
+            Map.entry("ISSUER_IMAGE", "issuerImage"),
+            Map.entry("HIRING_TREATMENT_STATEMENT", "hiringTreatmentStatement"),
+            Map.entry("DISPATCH_TREATMENT_STATEMENT", "dispatchTreatmentStatement"),
+            Map.entry("LABOR_AGREEMENT", "laborAgreement"),
+            Map.entry("CLIENT_TREATMENT_INFO", "clientTreatmentInfo"),
+            Map.entry("TREATMENT_EXPLANATION_MATERIAL", "treatmentExplanationMaterial"));
 
     /**
      * 一覧・詳細の文書種別バッジ名を表示言語で解決する（#754）。
@@ -2264,6 +2312,34 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
      */
     private void assertFileScopeSpecialDocumentAccess(Document doc) {
         String documentType = doc.getDocumentType();
+        // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ。
+        // 明示書は管理者・HRと、紐付いた要員本人だけ。
+        if (Set.of("LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO",
+                "TREATMENT_EXPLANATION_MATERIAL").contains(documentType)) {
+            String role = SecurityUtils.currentRole();
+            if ("管理者".equals(role) || "HR".equals(role)) {
+                return;
+            }
+            throw BusinessException.of(403, "error.forbidden");
+        }
+        if (Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT")
+                .contains(documentType)) {
+            String role = SecurityUtils.currentRole();
+            if ("管理者".equals(role) || "HR".equals(role)) {
+                return;
+            }
+            if ("要員".equals(role)) {
+                com.ses.service.EngineerAccountLinkService linkService =
+                        engineerAccountLinkServiceProvider.getIfAvailable();
+                Long ownEngineerId = linkService == null
+                        ? null : linkService.findEngineerIdByUserId(SecurityUtils.currentUserId());
+                Long fileEngineerId = linkedEngineerId(doc.getId());
+                if (fileEngineerId != null && fileEngineerId.equals(ownEngineerId)) {
+                    return;
+                }
+            }
+            throw BusinessException.of(403, "error.forbidden");
+        }
         if ("PRIVATE_NOTE".equals(documentType)) {
             if (!canAccessPrivateNote()) {
                 throw BusinessException.of(403, "error.forbidden");

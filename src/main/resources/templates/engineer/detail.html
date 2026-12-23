@@ -118,6 +118,51 @@
                 </div>
             </div>
 
+            <!-- 派遣の雇用条件 Card（#1021。編集は管理者・HR、マネージャーは参照のみ、営業には出さない） -->
+            <div class="card bg-card border-dark shadow-sm mt-4" id="dispatch-employment-card"
+                 sec:authorize="hasAnyRole('管理者','HR','マネージャー')">
+                <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-file-earmark-text me-2 text-info"></i><th:block th:text="#{dispatchEmployment.cardTitle}">派遣の雇用条件</th:block></h6>
+                    <button sec:authorize="hasAnyRole('管理者','HR')" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32"
+                            id="dispatch-employment-add" onclick="openDispatchEmploymentModal()" th:title="#{dispatchEmployment.add}" disabled><i class="bi bi-plus-lg"></i></button>
+                </div>
+                <div class="card-body p-0">
+                    <div class="alert alert-warning small m-3 d-none" id="dispatch-employment-bp" th:text="#{dispatchEmployment.bpNotice}">派遣できるのは自社で雇用している人だけです。</div>
+                    <div class="text-muted small px-3 pt-2 d-none" id="dispatch-employment-readonly" th:text="#{dispatchEmployment.readOnlyNote}">参照のみです。</div>
+                    <ul class="list-group list-group-flush" id="dispatch-employment-list">
+                        <li class="list-group-item bg-transparent text-muted small py-3 text-center" th:text="#{common.loading}">読み込み中...</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- 雇入れ時の待遇明示書（#1026。管理者・HRだけ。契約が無くても作れる） -->
+            <div class="card bg-card border-dark shadow-sm mt-4" id="hiring-treatment-card"
+                 sec:authorize="hasAnyRole('管理者','HR')">
+                <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-file-earmark-check me-2 text-info"></i><th:block th:text="#{hiringTreatmentStatement.title}">雇入れ時の待遇明示書</th:block></h6>
+                    <button class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" onclick="generateHiringTreatmentStatement()">
+                        <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{hiringTreatmentStatement.btn.generate}">明示書を生成して渡す</th:block>
+                    </button>
+                </div>
+                <div class="card-body p-0">
+                    <ul class="list-group list-group-flush" id="hiring-treatment-list"></ul>
+                </div>
+            </div>
+
+            <!-- 待遇の説明の記録（#1026。管理者・HRだけ。追記専用で訂正は新しい行） -->
+            <div class="card bg-card border-dark shadow-sm mt-4" id="treatment-explanation-card"
+                 sec:authorize="hasAnyRole('管理者','HR')">
+                <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-chat-left-text me-2 text-info"></i><th:block th:text="#{treatmentExplanation.title}">待遇の説明の記録</th:block></h6>
+                    <button class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" onclick="openTreatmentExplanationModal()">
+                        <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{treatmentExplanation.btn.add}">記録を追加</th:block>
+                    </button>
+                </div>
+                <div class="card-body p-0">
+                    <ul class="list-group list-group-flush" id="treatment-explanation-list"></ul>
+                </div>
+            </div>
+
             <!-- フォロー履歴 Card（FR-11 定着リスク管理） -->
             <div class="card bg-card border-dark shadow-sm mt-4">
                 <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
@@ -499,6 +544,165 @@
         </div>
     </div>
 
+    <!-- 派遣の雇用条件 Modal（#1021。管理者・HRだけ） -->
+    <div class="modal fade" id="dispatchEmploymentModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" id="dispatch-employment-modal-title" th:text="#{dispatchEmployment.modal.title.new}">派遣の雇用条件の追加</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="dispatch-employment-form">
+                        <input type="hidden" id="de-id">
+                        <input type="hidden" id="de-version">
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="de-termType"><th:block th:text="#{dispatchEmployment.termType}">無期・有期の別</th:block> <span class="text-danger">*</span></label>
+                            <select id="de-termType" class="form-select form-select-dark bg-secondary text-white border-dark" required>
+                                <option value="" th:text="#{dispatchEmployment.selectPlaceholder}">選択してください</option>
+                                <option value="INDEFINITE" th:text="#{dispatchEmployment.term.indefinite}">無期</option>
+                                <option value="FIXED_TERM" th:text="#{dispatchEmployment.term.fixedTerm}">有期</option>
+                            </select>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="de-employmentStartDate"><th:block th:text="#{dispatchEmployment.employmentStartDate}">雇用期間の開始日</th:block> <span class="text-danger">*</span></label>
+                                <input type="date" id="de-employmentStartDate" class="form-control form-control-dark bg-secondary text-white border-dark" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="de-employmentEndDate" th:text="#{dispatchEmployment.employmentEndDate}">雇用期間の終了日</label>
+                                <input type="date" id="de-employmentEndDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="de-continuousEmploymentStartDate" th:text="#{dispatchEmployment.continuousEmploymentStartDate}">派遣元での通算雇用の開始日</label>
+                            <input type="date" id="de-continuousEmploymentStartDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="de-validFrom"><th:block th:text="#{dispatchEmployment.validFrom}">適用開始日</th:block> <span class="text-danger">*</span></label>
+                                <input type="date" id="de-validFrom" class="form-control form-control-dark bg-secondary text-white border-dark" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="de-validTo" th:text="#{dispatchEmployment.validTo}">適用終了日</label>
+                                <input type="date" id="de-validTo" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                <div class="form-text text-muted" th:text="#{dispatchEmployment.validToHint}">空欄の場合は無期限として扱います</div>
+                            </div>
+                        </div>
+                        <!-- 待遇の明示に使う値（#1026。管理者・HRだけが編集する） -->
+                        <div class="row g-3 mt-1">
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="de-salaryRaiseFlag" th:text="#{dispatchEmployment.salaryRaiseFlag}">昇給の有無</label>
+                                <select id="de-salaryRaiseFlag" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="" th:text="#{common.notSet}">未設定</option>
+                                    <option value="1" th:text="#{common.yes}">はい</option>
+                                    <option value="0" th:text="#{common.no}">いいえ</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="de-retirementAllowanceFlag" th:text="#{dispatchEmployment.retirementAllowanceFlag}">退職手当の有無</label>
+                                <select id="de-retirementAllowanceFlag" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="" th:text="#{common.notSet}">未設定</option>
+                                    <option value="1" th:text="#{common.yes}">はい</option>
+                                    <option value="0" th:text="#{common.no}">いいえ</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="de-bonusFlag" th:text="#{dispatchEmployment.bonusFlag}">賞与の有無</label>
+                                <select id="de-bonusFlag" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="" th:text="#{common.notSet}">未設定</option>
+                                    <option value="1" th:text="#{common.yes}">はい</option>
+                                    <option value="0" th:text="#{common.no}">いいえ</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="de-agreementTargetFlag" th:text="#{dispatchEmployment.agreementTargetFlag}">協定対象派遣労働者か否か</label>
+                                <select id="de-agreementTargetFlag" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="" th:text="#{common.notSet}">未設定</option>
+                                    <option value="1" th:text="#{dispatchEmployment.agreementTarget.yes}">協定対象である</option>
+                                    <option value="0" th:text="#{dispatchEmployment.agreementTarget.no}">協定対象でない</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="de-laborAgreementId" th:text="#{dispatchEmployment.laborAgreementId}">対象となる労使協定</label>
+                                <select id="de-laborAgreementId" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="" th:text="#{common.notSet}">未設定</option>
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="de-wageDeterminationDetail" th:text="#{dispatchEmployment.wageDeterminationDetail}">賃金の決定に関する事項</label>
+                                <textarea id="de-wageDeterminationDetail" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="de-leaveDetail" th:text="#{dispatchEmployment.leaveDetail}">休暇に関する事項</label>
+                                <textarea id="de-leaveDetail" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="de-complaintHandlingDetail" th:text="#{dispatchEmployment.complaintHandlingDetail}">苦情の処理に関する事項</label>
+                                <textarea id="de-complaintHandlingDetail" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="de-explanationContactDetail" th:text="#{dispatchEmployment.explanationContactDetail}">待遇の説明を求める申出先</label>
+                                <textarea id="de-explanationContactDetail" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="500"></textarea>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="de-save" onclick="saveDispatchEmployment()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 待遇の説明の記録 Modal（#1026。管理者・HRだけ） -->
+    <div class="modal fade" id="treatmentExplanationModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" id="treatment-explanation-modal-title" th:text="#{treatmentExplanation.btn.add}">記録を追加</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="treatment-explanation-form">
+                        <input type="hidden" id="te-correction-of-id">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="te-requestedDate"><th:block th:text="#{treatmentExplanation.requestedDate}">求められた日</th:block> <span class="text-danger">*</span></label>
+                                <input type="date" id="te-requestedDate" class="form-control form-control-dark bg-secondary text-white border-dark" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="te-explainedDate" th:text="#{treatmentExplanation.explainedDate}">説明した日</label>
+                                <input type="date" id="te-explainedDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="te-explainerName" th:text="#{treatmentExplanation.explainerName}">説明した人</label>
+                            <input type="text" id="te-explainerName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="te-content" th:text="#{treatmentExplanation.content}">説明の内容</label>
+                            <textarea id="te-content" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" maxlength="10000"></textarea>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="te-materialFile" th:text="#{treatmentExplanation.materialFile}">使った資料</label>
+                            <input type="file" id="te-materialFile" class="form-control form-control-dark bg-secondary text-white border-dark">
+                        </div>
+                        <div class="mb-3 d-none" id="te-correction-reason-wrap">
+                            <label class="form-label text-muted small" for="te-correctionReason"><th:block th:text="#{treatmentExplanation.correctionReason}">訂正の理由</th:block> <span class="text-danger">*</span></label>
+                            <textarea id="te-correctionReason" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="10000"></textarea>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveTreatmentExplanation()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Followup CRUD Modal (FR-11) -->
     <div class="modal fade" id="followupModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
@@ -703,6 +907,7 @@
     </script>
     <script th:src="@{/js/modules/ai-skillsheet.js}"></script>
     <script th:src="@{/js/modules/engineer-account-link.js}"></script>
+    <script th:src="@{/js/modules/engineer-dispatch-employment.js}"></script>
     <script th:src="@{/js/modules/staffing.js}"></script>
 </th:block>
 

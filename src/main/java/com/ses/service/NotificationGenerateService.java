@@ -67,6 +67,18 @@ public class NotificationGenerateService {
     private final SystemConfigService systemConfigService;
     private final com.ses.service.attendance.AttendanceDiscrepancyService attendanceDiscrepancyService;
 
+    /** 労使協定の期限通知（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LaborAgreementService laborAgreementService;
+
+    /** マージン率等の未確定通知（#1027）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DispatchMarginService dispatchMarginService;
+
+    /** 事業報告書など年3報告の期限通知（#1028）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DispatchAnnualReportService dispatchAnnualReportService;
+
     public void generateAll() {
         // 通知生成はHTTP主体の暗黙tenantにも、無指定のdefaultにも依存しない。
         tenant();
@@ -85,6 +97,55 @@ public class NotificationGenerateService {
         acceptanceOverdue();
         acceptanceRejected();
         attendanceDiscrepancyWarning();
+        laborAgreementExpiry();
+        dispatchMarginUnconfirmed();
+        dispatchReportDeadlines();
+    }
+
+    /**
+     * 労使協定の有効期間が終わる90・60・30日前にHRへ通知する（#1026）。
+     * 重複防止は協定・段階・末日を含むdedupe keyで行う。
+     */
+    public void laborAgreementExpiry() {
+        if (laborAgreementService == null) {
+            return;
+        }
+        try {
+            laborAgreementService.notifyExpiringAgreements(LocalDate.now());
+        } catch (Exception e) {
+            log.warn("労使協定の期限通知の生成に失敗しました: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * マージン率等の情報提供が事業年度終了から設定月数を過ぎても未確定ならHRへ通知する（#1027）。
+     * 重複防止は事業所・年度を含むdedupe keyで行う。
+     */
+    public void dispatchMarginUnconfirmed() {
+        if (dispatchMarginService == null) {
+            return;
+        }
+        try {
+            dispatchMarginService.notifyOverdueUnconfirmed();
+        } catch (Exception e) {
+            log.warn("マージン率等の未確定通知の生成に失敗しました: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 年3報告（様式第11号・第12号・第12号-2）の期限の60・30・7日前に
+     * 管理者とHRへ通知する（#1028）。提出済みは止まる。
+     * 重複防止は事業所・報告・年度・段階を含むdedupe keyで行う。
+     */
+    public void dispatchReportDeadlines() {
+        if (dispatchAnnualReportService == null) {
+            return;
+        }
+        try {
+            dispatchAnnualReportService.notifyReportDeadlines();
+        } catch (Exception e) {
+            log.warn("事業報告の期限通知の生成に失敗しました: {}", e.getMessage());
+        }
     }
 
     /**

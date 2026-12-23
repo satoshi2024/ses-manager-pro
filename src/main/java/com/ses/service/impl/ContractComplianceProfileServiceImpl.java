@@ -11,7 +11,9 @@ import com.ses.dto.compliance.ContractComplianceProfileSaveDto;
 import com.ses.entity.ComplianceFinding;
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
+import com.ses.entity.DispatchOffice;
 import com.ses.entity.Workplace;
+import com.ses.entity.WorkplaceUnit;
 import com.ses.mapper.ComplianceFindingMapper;
 import com.ses.mapper.ContractComplianceProfileMapper;
 import com.ses.mapper.CustomerContactMapper;
@@ -20,7 +22,9 @@ import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.SysUserMapper;
+import com.ses.mapper.DispatchOfficeMapper;
 import com.ses.mapper.WorkplaceMapper;
+import com.ses.mapper.WorkplaceUnitMapper;
 import com.ses.service.ContractComplianceProfileService;
 import com.ses.service.ContractService;
 import com.ses.service.MenuCacheService;
@@ -71,6 +75,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private final ContractComplianceProfileMapper profileMapper;
     private final ComplianceFindingMapper findingMapper;
     private final WorkplaceMapper workplaceMapper;
+    private final WorkplaceUnitMapper workplaceUnitMapper;
+    private final DispatchOfficeMapper dispatchOfficeMapper;
     private final CustomerMapper customerMapper;
     private final EngineerMapper engineerMapper;
     private final ProjectMapper projectMapper;
@@ -80,6 +86,19 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private final DataScopeService dataScopeService;
     private final ObjectProvider<MenuCacheService> menuCacheServiceProvider;
     private final ObjectMapper objectMapper;
+
+    /** 労使協定台帳（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+    /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.compliance.LimitationDateService limitationDateService;
+    /** 複数休憩（#1024）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ComplianceBreakDetailMapper breakDetailMapper;
+    /** 事業報告の業務の分類（#1028）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DispatchBusinessClassificationMapper businessClassificationMapper;
 
     @Override
     public ContractComplianceProfileDetailDto detail(Long contractId) {
@@ -112,10 +131,29 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                         .eq(ComplianceFinding::getContractId, contractId)
                         .orderByDesc(ComplianceFinding::getDetectedAt))
                 : List.of());
-        dto.setWorkplaces(workplaceOptions(contract.getCustomerId()));
+        dto.setWorkplaces(workplaceOptions(contract.getCustomerId(),
+                profile == null ? null : profile.getWorkplaceId()));
+        dto.setWorkplaceUnits(workplaceUnitOptions(contract.getCustomerId(),
+                profile == null ? null : profile.getWorkplaceUnitId()));
+        dto.setDispatchOffices(dispatchOfficeOptions(contract.getLegalEntityId(),
+                profile == null ? null : profile.getDispatchOfficeId()));
+        dto.setBusinessClassifications(businessClassificationOptions());
         dto.setCustomerContacts(customerContactOptions(contract.getCustomerId()));
         dto.setDispatchResponsibleUsers(dispatchResponsibleUserOptions());
         dto.setOvertimeAgreements(overtimeAgreementOptions());
+        // 労使協定の選択肢は管理者・HRだけ。マネージャーには協定の期限だけ、
+        // 営業には協定対象か否か（profileのflag）だけを見せる（#1026）。
+        boolean adminOrHr = "管理者".equals(role) || "HR".equals(role);
+        dto.setLaborAgreements(adminOrHr
+                ? laborAgreementOptions(profile == null ? null : profile.getLaborAgreementId())
+                : List.of());
+        dto.setLaborAgreementValidTo("営業".equals(role) || profile == null
+                ? null : laborAgreementValidTo(profile.getLaborAgreementId()));
+        dto.setLimitationAssessment(limitationAssessment(contract, profile, role));
+        dto.setBreakDetails(breakDetails(contractId, profile));
+        // 既定文は長文項目（機微）のため管理者・HRだけに返す（#1024）。
+        dto.setDispatchOfficeDefaultTexts(
+                "FULL".equals(maskLevel(role)) ? dispatchOfficeDefaultTexts() : Map.of());
         dto.setMaskLevel(maskLevel(role));
         dto.setCanEdit(!"営業".equals(role));
         return dto;
@@ -153,9 +191,16 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         ContractComplianceProfile existing = profileMapper.selectOne(
                 new LambdaQueryWrapper<ContractComplianceProfile>()
                         .eq(ContractComplianceProfile::getContractId, contractId));
-        validate(dto, contract, existing);
+        validate(dto, contract, existing, isMaskedRole(role));
+        if (!isMaskedRole(role)) {
+            normalizeInsurance(dto);
+            normalizeLimitationExemption(dto, contract, existing);
+        }
+        applyDefaultDispatchOffice(dto, contract);
+        syncLegacyBreakColumns(dto);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
+            guardTreatmentUnchanged(dto, existing);
         }
         if (existing == null) {
             ContractComplianceProfile entity = new ContractComplianceProfile();
@@ -183,6 +228,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 throw BusinessException.of(409, "contract.compliance.versionConflict");
             }
         }
+        saveBreakDetails(contract, dto);
         return detail(contractId);
     }
 
@@ -208,16 +254,112 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         }
     }
 
-    private List<OptionDto> workplaceOptions(Long customerId) {
+    /**
+     * 就業事業所の選択肢（#1020）。有効（ACTIVE）なものだけを出し、
+     * 現在選択中の行は無効化されていても過去契約の表示保持のため含める。
+     */
+    private List<OptionDto> workplaceOptions(Long customerId, Long currentWorkplaceId) {
         if (customerId == null) {
             return List.of();
         }
         return workplaceMapper.selectList(new LambdaQueryWrapper<Workplace>()
-                        .eq(Workplace::getCustomerId, customerId))
+                        .eq(Workplace::getCustomerId, customerId)
+                        .and(w -> w.eq(Workplace::getStatus, "ACTIVE")
+                                .or(currentWorkplaceId != null,
+                                        o -> o.eq(Workplace::getId, currentWorkplaceId)))
+                        .orderByAsc(Workplace::getName))
                 .stream()
-                .map(w -> new OptionDto(w.getId(), w.getName()
-                        + (w.getOrganizationUnit() != null ? "（" + w.getOrganizationUnit() + "）" : "")))
+                // 旧・組織単位名は付けない。組織単位は別の選択肢で選び、旧列は画面で直せないため。
+                .map(w -> new OptionDto(w.getId(), w.getName()))
                 .toList();
+    }
+
+    /**
+     * 組織単位の選択肢（#1020）。契約顧客の就業事業所に属する有効な単位を出し、
+     * 現在選択中の行は無効でも含める。画面は選択した事業所の単位だけに絞る。
+     */
+    private List<ContractComplianceProfileDetailDto.WorkplaceUnitOptionDto> workplaceUnitOptions(
+            Long customerId, Long currentUnitId) {
+        if (customerId == null) {
+            return List.of();
+        }
+        List<Long> workplaceIds = workplaceMapper.selectList(new LambdaQueryWrapper<Workplace>()
+                        .eq(Workplace::getCustomerId, customerId)
+                        .select(Workplace::getId))
+                .stream().map(Workplace::getId).toList();
+        if (workplaceIds.isEmpty() && currentUnitId == null) {
+            return List.of();
+        }
+        LambdaQueryWrapper<WorkplaceUnit> query = new LambdaQueryWrapper<WorkplaceUnit>()
+                .orderByAsc(WorkplaceUnit::getName);
+        if (workplaceIds.isEmpty()) {
+            // 顧客の事業所が無い場合は現在選択中の行だけを残す（全件を出さない）
+            query.eq(WorkplaceUnit::getId, currentUnitId);
+        } else {
+            query.and(w -> w.in(WorkplaceUnit::getWorkplaceId, workplaceIds)
+                    .eq(WorkplaceUnit::getStatus, "ACTIVE")
+                    .or(currentUnitId != null,
+                            o -> o.eq(WorkplaceUnit::getId, currentUnitId)));
+        }
+        return workplaceUnitMapper.selectList(query)
+                .stream()
+                .map(u -> new ContractComplianceProfileDetailDto.WorkplaceUnitOptionDto(
+                        u.getId(), u.getName(), u.getWorkplaceId()))
+                .toList();
+    }
+
+    /** 派遣元事業所の選択肢（#1020）。契約の法人で使える有効なもの＋現在選択中（無効でも表示保持）。 */
+    /** 事業報告の業務の分類の選択肢（最も新しい様式年度の分類。#1028）。 */
+    private List<ContractComplianceProfileDetailDto.BusinessClassificationOptionDto>
+            businessClassificationOptions() {
+        if (businessClassificationMapper == null) {
+            return List.of();
+        }
+        List<com.ses.entity.DispatchBusinessClassification> all =
+                businessClassificationMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.DispatchBusinessClassification>()
+                                .eq(com.ses.entity.DispatchBusinessClassification::getActiveFlag, 1)
+                                .orderByDesc(com.ses.entity.DispatchBusinessClassification::getFormYear)
+                                .orderByAsc(com.ses.entity.DispatchBusinessClassification::getSortOrder));
+        if (all.isEmpty()) {
+            return List.of();
+        }
+        int latest = all.get(0).getFormYear();
+        return all.stream()
+                .filter(c -> c.getFormYear() == latest)
+                .map(c -> new ContractComplianceProfileDetailDto
+                        .BusinessClassificationOptionDto(c.getCode(),
+                        c.getCode() + " " + c.getName()))
+                .toList();
+    }
+
+    private List<OptionDto> dispatchOfficeOptions(Long legalEntityId, Long currentOfficeId) {
+        return dispatchOfficeMapper.selectList(new LambdaQueryWrapper<DispatchOffice>()
+                        .and(w -> w.eq(DispatchOffice::getStatus, "ACTIVE")
+                                .or(currentOfficeId != null,
+                                        o -> o.eq(DispatchOffice::getId, currentOfficeId)))
+                        .orderByAsc(DispatchOffice::getName))
+                .stream()
+                .filter(o -> o.getId().equals(currentOfficeId)
+                        || com.ses.service.compliance.DispatchOfficeSelector.isUsable(o, legalEntityId))
+                .map(o -> new OptionDto(o.getId(), o.getName()))
+                .toList();
+    }
+
+    /** 保存時に派遣元事業所が未指定なら、契約の法人の既定（または使える唯一の1件）を入れる（#1020）。 */
+    private void applyDefaultDispatchOffice(ContractComplianceProfileSaveDto dto, Contract contract) {
+        if (dto.getDispatchOfficeId() != null) {
+            return;
+        }
+        List<DispatchOffice> active = dispatchOfficeMapper.selectList(
+                new LambdaQueryWrapper<DispatchOffice>()
+                        .eq(DispatchOffice::getStatus, "ACTIVE")
+                        .orderByAsc(DispatchOffice::getId));
+        DispatchOffice office = com.ses.service.compliance.DispatchOfficeSelector
+                .defaultOf(active, contract.getLegalEntityId());
+        if (office != null) {
+            dto.setDispatchOfficeId(office.getId());
+        }
     }
 
     /** 顧客担当者の選択肢（#576）。契約顧客に属する担当者だけを氏名で出す。 */
@@ -280,7 +422,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         } else if ("営業".equals(role)) {
             Set<String> allowed = new LinkedHashSet<>(P2_ALLOWED_FIELDS);
             for (String field : editableFields()) {
-                if (!allowed.contains(field)) {
+                // 休憩の複数入力はprofileの列ではなくdetail表で持つ。就業条件として営業にも見せる。
+                if (!allowed.contains(field) && !"breakDetails".equals(field)) {
                     maskField(profile, field);
                 }
             }
@@ -315,7 +458,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         }
     }
 
-    private void validate(ContractComplianceProfileSaveDto dto, Contract contract, ContractComplianceProfile existing) {
+    private void validate(ContractComplianceProfileSaveDto dto, Contract contract,
+                          ContractComplianceProfile existing, boolean maskedRole) {
         // DB列長（VARCHAR/TEXT）を超える文字列は500ではなく項目名入りの400にする（#575）。
         // 上限は t_contract_compliance_profile の列定義に合わせ、TEXT列は10000文字を上限とする。
         requireLength(dto.getContractTypeDetail(), 50, "contract.compliance.tooLong.contractTypeDetail");
@@ -362,6 +506,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         requireLength(dto.getPensionInsuranceMissingReason(), 500, "contract.compliance.tooLong.pensionInsuranceMissingReason");
         requireLength(dto.getEmploymentInsuranceStatus(), 20, "contract.compliance.tooLong.employmentInsuranceStatus");
         requireLength(dto.getEmploymentInsuranceMissingReason(), 500, "contract.compliance.tooLong.employmentInsuranceMissingReason");
+        requireLength(dto.getComplaintHandlingDetail(), 10000, "contract.compliance.tooLong.complaintHandlingDetail");
+        requireLength(dto.getContractTerminationStabilityDetail(), 10000, "contract.compliance.tooLong.contractTerminationStabilityDetail");
+        requireLength(dto.getDisputePreventionDetail(), 10000, "contract.compliance.tooLong.disputePreventionDetail");
         requireLength(dto.getInstructionRoute(), 10000, "contract.compliance.tooLong.instructionRoute");
         requireLength(dto.getAcceptanceMethod(), 255, "contract.compliance.tooLong.acceptanceMethod");
 
@@ -393,6 +540,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         requireFlag("contract.compliance.invalidFlag", dto.getBenefitsProvidedFlag());
         requireFlag("contract.compliance.invalidFlag", dto.getAgreementTargetFlag());
         requireFlag("contract.compliance.invalidFlag", dto.getSubcontractAllowed());
+        requireFlag("contract.compliance.invalidFlag", dto.getAgreementTargetOnlyFlag());
+        requireFlag("contract.compliance.invalidFlag", dto.getIndefiniteOrOver60OnlyFlag());
+        validateBreakDetails(dto);
         if (dto.getWorkplaceId() != null) {
             Workplace workplace = workplaceMapper.selectById(dto.getWorkplaceId());
             if (workplace == null) {
@@ -403,6 +553,37 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 throw BusinessException.of(400, "contract.compliance.workplaceCustomerMismatch");
             }
         }
+        if (dto.getWorkplaceUnitId() != null) {
+            // 組織単位は選択した就業事業所の配下でなければならない（#1020）。
+            if (dto.getWorkplaceId() == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidWorkplaceUnit");
+            }
+            WorkplaceUnit unit = workplaceUnitMapper.selectById(dto.getWorkplaceUnitId());
+            if (unit == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidWorkplaceUnit");
+            }
+            if (!dto.getWorkplaceId().equals(unit.getWorkplaceId())) {
+                throw BusinessException.of(400, "contract.compliance.workplaceUnitMismatch");
+            }
+        }
+        if (dto.getDispatchOfficeId() != null) {
+            DispatchOffice office = dispatchOfficeMapper.selectById(dto.getDispatchOfficeId());
+            if (office == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidDispatchOffice");
+            }
+            if (!com.ses.service.compliance.DispatchOfficeSelector.isUsable(office, contract.getLegalEntityId())) {
+                throw BusinessException.of(400, "contract.compliance.dispatchOfficeLegalEntityMismatch");
+            }
+        }
+        if (dto.getBusinessClassificationCode() != null
+                && !dto.getBusinessClassificationCode().isBlank()
+                && businessClassificationMapper != null
+                && businessClassificationMapper.selectCount(
+                        new LambdaQueryWrapper<com.ses.entity.DispatchBusinessClassification>()
+                                .eq(com.ses.entity.DispatchBusinessClassification::getCode,
+                                        dto.getBusinessClassificationCode().trim())) == 0) {
+            throw BusinessException.of(400, "contract.compliance.invalidBusinessClassification");
+        }
         if (dto.getCommandPersonContactId() != null) {
             requireContactOfCustomer(dto.getCommandPersonContactId(), contract, "contract.compliance.invalidContact");
         }
@@ -412,11 +593,235 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (dto.getDispatchResponsibleUserId() != null && sysUserMapper.selectById(dto.getDispatchResponsibleUserId()) == null) {
             throw BusinessException.of(400, "contract.compliance.invalidUser");
         }
+        if (!maskedRole) {
+            validateTreatmentScheme(dto, contract, existing);
+            // 保険3種は選択式（#1021）。masked role（マネージャー）は値を見られないため
+            // 検証せず、現値をそのまま保持する（自由入力の既存値でも保存を止めない）。
+            validateInsurance(dto.getHealthInsuranceStatus(), dto.getHealthInsuranceMissingReason(),
+                    dto.getHealthInsuranceExpectedDate(), "health");
+            validateInsurance(dto.getPensionInsuranceStatus(), dto.getPensionInsuranceMissingReason(),
+                    dto.getPensionInsuranceExpectedDate(), "pension");
+            validateInsurance(dto.getEmploymentInsuranceStatus(), dto.getEmploymentInsuranceMissingReason(),
+                    dto.getEmploymentInsuranceExpectedDate(), "employment");
+        }
         if (dto.getAgreementReferenceId() != null
                 && overtimeAgreementMapper.selectById(dto.getAgreementReferenceId()) == null
                 && (existing == null || !dto.getAgreementReferenceId().equals(existing.getAgreementReferenceId()))) {
             // 既存profileの現在値は、協定行が消えていても保存のたびに黙って消さない（#576）。
             throw BusinessException.of(400, "contract.compliance.invalidAgreement");
+        }
+    }
+
+    /** 抵触日の計算結果。対象外の理由・数えた契約はFULL以外では伏せる。 */
+    private com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment(
+            Contract contract, ContractComplianceProfile profile, String role) {
+        if (limitationDateService == null || !"派遣".equals(contract.getContractType())) {
+            return null;
+        }
+        com.ses.dto.compliance.LimitationAssessmentDto assessment =
+                limitationDateService.assess(contract, profile);
+        if (!"FULL".equals(maskLevel(role))) {
+            assessment.setExemptionType(null);
+            assessment.setExemptionLabel(null);
+            assessment.setExemptionBasis(null);
+            assessment.setWorkplaceCountedContractIds(List.of());
+            assessment.setOrganizationCountedContractIds(List.of());
+        }
+        return assessment;
+    }
+
+    /**
+     * 対象外の選択式化（#1025）。無期・60歳以上は雇用条件・生年月日から自動で決め、
+     * 手入力だけでは対象外にしない。他の理由は根拠の入力を必須にする。
+     * 旧・自由入力の値は選び直しを求める（保険3種と同じ扱い）。
+     * 前に自動で入った理由が今の判定と合わなくなったときは、拒まずに理由と根拠を空にする
+     * （画面は保存済みの値をそのまま送るため、拒むと契約を保存し直せなくなる）。
+     */
+    private void normalizeLimitationExemption(ContractComplianceProfileSaveDto dto, Contract contract,
+                                              ContractComplianceProfile existing) {
+        String type = dto.getLimitationExemptionType();
+        java.time.LocalDate dispatchStart = dto.getDispatchPeriodStart() != null
+                ? dto.getDispatchPeriodStart() : contract.getStartDate();
+        com.ses.service.compliance.LimitationExemptionType automatic =
+                limitationDateService == null ? null
+                        : limitationDateService.automaticExemption(contract, dispatchStart);
+        if (automatic != null) {
+            // 自動判定を正として保存する（画面の選択と食い違っても根拠のある値を残す）。
+            dto.setLimitationExemptionType(automatic.name());
+            dto.setLimitationExemptionBasis(
+                    automatic == com.ses.service.compliance.LimitationExemptionType.INDEFINITE_EMPLOYMENT
+                            ? "雇用条件の登録（無期）" : "生年月日と派遣開始日（60歳以上）");
+            return;
+        }
+        com.ses.service.compliance.LimitationExemptionType stored = existing == null ? null
+                : com.ses.service.compliance.LimitationExemptionType.fromCode(existing.getLimitationExemptionType());
+        boolean staleAutomatic = stored != null && stored.automatic();
+        if (type == null || type.isBlank() || (staleAutomatic && stored.name().equals(type))) {
+            dto.setLimitationExemptionType(null);
+            if (staleAutomatic) {
+                dto.setLimitationExemptionBasis(null);
+            }
+            return;
+        }
+        com.ses.service.compliance.LimitationExemptionType selected =
+                com.ses.service.compliance.LimitationExemptionType.fromCode(type);
+        if (selected == null) {
+            throw BusinessException.of(400, "contract.compliance.limitationExemption.reselectRequired");
+        }
+        if (selected.automatic()) {
+            throw BusinessException.of(400, "contract.compliance.limitationExemption.automaticOnly");
+        }
+        if (dto.getLimitationExemptionBasis() == null || dto.getLimitationExemptionBasis().isBlank()) {
+            throw BusinessException.of(400, "contract.compliance.limitationExemption.basisRequired");
+        }
+    }
+
+    /**
+     * 待遇方式の選択式を検証する（#1026）。
+     * - 選択肢に無い自由入力の既存値はそのまま保存できず、選び直しが要る
+     * - 協定方式は有効な協定の選択が必須で、協定対象の印は「対象」でなければならない
+     * - 均等・均衡方式・未選択では協定を選べず、協定対象の印も付けられない
+     * - まだ始まっていない協定は新しい選択では選べない（基準日は {@link #agreementReferenceDate}）
+     * - 期限切れ・無効な協定は新しい選択では選べない（既存の選択の保持は許し、指摘で知らせる）
+     */
+    private void validateTreatmentScheme(ContractComplianceProfileSaveDto dto, Contract contract,
+                                         ContractComplianceProfile existing) {
+        String scheme = dto.getTreatmentScheme();
+        if (scheme != null && scheme.isBlank()) {
+            scheme = null;
+            dto.setTreatmentScheme(null);
+        }
+        if (scheme != null && !com.ses.service.compliance.TreatmentScheme.isKnown(scheme)) {
+            throw BusinessException.of(400, "contract.compliance.treatmentScheme.reselectRequired");
+        }
+        boolean agreementTarget = Integer.valueOf(1).equals(dto.getAgreementTargetFlag());
+        if (com.ses.service.compliance.TreatmentScheme.LABOR_AGREEMENT.equals(scheme)) {
+            if (dto.getLaborAgreementId() == null) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementRequired");
+            }
+            if (!agreementTarget) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.targetMismatch");
+            }
+            com.ses.entity.LaborAgreement agreement = laborAgreementMapper == null ? null
+                    : laborAgreementMapper.selectById(dto.getLaborAgreementId());
+            if (agreement == null) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.invalidAgreement");
+            }
+            boolean newlySelected = existing == null
+                    || !dto.getLaborAgreementId().equals(existing.getLaborAgreementId());
+            if (newlySelected && (!com.ses.entity.LaborAgreement.STATUS_ACTIVE.equals(agreement.getStatus())
+                    || agreement.getValidTo() == null
+                    || agreement.getValidTo().isBefore(LocalDate.now())
+                    || (dto.getDispatchPeriodStart() != null
+                    && agreement.getValidTo().isBefore(dto.getDispatchPeriodStart())))) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementExpired");
+            }
+            if (newlySelected && agreement.getValidFrom() != null
+                    && agreement.getValidFrom().isAfter(agreementReferenceDate(dto, contract))) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementNotStarted");
+            }
+            if (dto.getDispatchOfficeId() != null && agreement.getDispatchOfficeId() != null
+                    && !dto.getDispatchOfficeId().equals(agreement.getDispatchOfficeId())) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.officeMismatch");
+            }
+        } else {
+            if (dto.getLaborAgreementId() != null || agreementTarget) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.targetMismatch");
+            }
+        }
+    }
+
+    /**
+     * 協定が始まっているかを見る基準日。派遣の開始前なら派遣の開始日、派遣中なら今日。
+     * 開始日だけで見ると、派遣の途中で更新した協定へ切り替えられなくなるため。
+     */
+    private static LocalDate agreementReferenceDate(ContractComplianceProfileSaveDto dto, Contract contract) {
+        LocalDate start = dto.getDispatchPeriodStart() != null
+                ? dto.getDispatchPeriodStart() : contract.getStartDate();
+        LocalDate today = LocalDate.now();
+        return start != null && start.isAfter(today) ? start : today;
+    }
+
+    /** マネージャーは方式と協定対象の印を見られるが、変えられない（#1026）。 */
+    private void guardTreatmentUnchanged(ContractComplianceProfileSaveDto dto,
+                                         ContractComplianceProfile existing) {
+        String currentScheme = existing == null ? null : existing.getTreatmentScheme();
+        Integer currentFlag = existing == null ? null : existing.getAgreementTargetFlag();
+        if (!Objects.equals(currentScheme, dto.getTreatmentScheme())
+                || !Objects.equals(currentFlag, dto.getAgreementTargetFlag())) {
+            throw BusinessException.of(403, "contract.compliance.sensitiveForbidden");
+        }
+    }
+
+    /** 労使協定の選択肢（#1026）。有効期間内の有効な協定＋現在選択中（期限切れでも表示保持）。 */
+    private List<OptionDto> laborAgreementOptions(Long currentAgreementId) {
+        if (laborAgreementMapper == null) {
+            return List.of();
+        }
+        LocalDate today = LocalDate.now();
+        return laborAgreementMapper.selectList(new LambdaQueryWrapper<com.ses.entity.LaborAgreement>()
+                        .orderByDesc(com.ses.entity.LaborAgreement::getValidTo))
+                .stream()
+                .filter(a -> (com.ses.entity.LaborAgreement.STATUS_ACTIVE.equals(a.getStatus())
+                        && a.getValidTo() != null && !a.getValidTo().isBefore(today))
+                        || a.getId().equals(currentAgreementId))
+                .map(a -> new OptionDto(a.getId(),
+                        (a.getValidFrom() != null ? a.getValidFrom().toString() : "—")
+                                + " – " + (a.getValidTo() != null ? a.getValidTo().toString() : "—")
+                                + (a.getTargetScope() != null && !a.getTargetScope().isBlank()
+                                ? "（" + a.getTargetScope() + "）" : "")))
+                .toList();
+    }
+
+    private LocalDate laborAgreementValidTo(Long laborAgreementId) {
+        if (laborAgreementId == null || laborAgreementMapper == null) {
+            return null;
+        }
+        com.ses.entity.LaborAgreement agreement = laborAgreementMapper.selectById(laborAgreementId);
+        return agreement == null ? null : agreement.getValidTo();
+    }
+
+    /**
+     * 保険1種の提出有無を検証する（#1021）。項目名入りの400にするため、
+     * 文言keyは保険ごとに分ける（差し込み値の項目名は安全化で消えるため）。
+     * - 未提出: 理由と提出予定日が必須（加入義務が無い場合も未提出＋理由で書く）
+     * - 選択肢に無い自由入力の既存値: そのまま保存できず、選び直しが要る
+     * - 未入力のまま理由・予定日だけある: 提出有無の選択が要る
+     */
+    private void validateInsurance(String status, String missingReason, LocalDate expectedDate, String kind) {
+        String prefix = "contract.compliance.insurance." + kind + ".";
+        if (status == null || status.isBlank()) {
+            if ((missingReason != null && !missingReason.isBlank()) || expectedDate != null) {
+                throw BusinessException.of(400, prefix + "statusRequired");
+            }
+            return;
+        }
+        if (!com.ses.service.compliance.InsuranceSubmissionStatus.isKnown(status)) {
+            throw BusinessException.of(400, prefix + "reselectRequired");
+        }
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.NOT_SUBMITTED.equals(status)) {
+            if (missingReason == null || missingReason.isBlank()) {
+                throw BusinessException.of(400, prefix + "reasonRequired");
+            }
+            if (expectedDate == null) {
+                throw BusinessException.of(400, prefix + "expectedDateRequired");
+            }
+        }
+    }
+
+    /** 提出済みに変えた保険の未提出理由・提出予定日は残さない（帳票へ古い理由を出さない）。 */
+    private void normalizeInsurance(ContractComplianceProfileSaveDto dto) {
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.SUBMITTED.equals(dto.getHealthInsuranceStatus())) {
+            dto.setHealthInsuranceMissingReason(null);
+            dto.setHealthInsuranceExpectedDate(null);
+        }
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.SUBMITTED.equals(dto.getPensionInsuranceStatus())) {
+            dto.setPensionInsuranceMissingReason(null);
+            dto.setPensionInsuranceExpectedDate(null);
+        }
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.SUBMITTED.equals(dto.getEmploymentInsuranceStatus())) {
+            dto.setEmploymentInsuranceMissingReason(null);
+            dto.setEmploymentInsuranceExpectedDate(null);
         }
     }
 
@@ -506,6 +911,193 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
 
     private void restoreSensitive(ContractComplianceProfile profile, Map<String, Object> values) {
         values.forEach((field, value) -> writeField(profile, field, value));
+    }
+
+
+    // ===== 休憩（複数可、#1024） =====
+
+    /** 現在の休憩（detail行の一式、無ければ旧1件の値、どちらも無ければ空）。 */
+    private List<ContractComplianceProfileSaveDto.BreakDetailDto> breakDetails(
+            Long contractId, ContractComplianceProfile profile) {
+        List<com.ses.service.compliance.ComplianceBreaks.BreakTime> breaks =
+                currentBreaks(contractId, profile);
+        if (breaks == null) {
+            return List.of();
+        }
+        return breaks.stream().map(breakTime -> {
+            ContractComplianceProfileSaveDto.BreakDetailDto dto =
+                    new ContractComplianceProfileSaveDto.BreakDetailDto();
+            dto.setStartMinute(breakTime.startMinute());
+            dto.setEndMinute(breakTime.endMinute());
+            return dto;
+        }).toList();
+    }
+
+    private List<com.ses.service.compliance.ComplianceBreaks.BreakTime> currentBreaks(
+            Long contractId, ContractComplianceProfile profile) {
+        if (breakDetailMapper != null) {
+            List<com.ses.entity.ComplianceBreakDetail> rows = breakDetailMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                            .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contractId)
+                            .orderByAsc(com.ses.entity.ComplianceBreakDetail::getId));
+            List<com.ses.service.compliance.ComplianceBreaks.BreakTime> current =
+                    com.ses.service.compliance.ComplianceBreaks.currentFromDetails(
+                            rows, profile == null ? null : profile.getWorkStartMinute());
+            if (current != null) {
+                return current;
+            }
+        }
+        if (profile == null || profile.getBreakStartMinute() == null
+                || profile.getBreakEndMinute() == null) {
+            return null;
+        }
+        return com.ses.service.compliance.ComplianceBreaks.fromLegacy(
+                profile.getBreakStartMinute(), profile.getBreakEndMinute());
+    }
+
+    /** 休憩の入力検証（件数・時刻・重なり）。 */
+    private void validateBreakDetails(ContractComplianceProfileSaveDto dto) {
+        List<ContractComplianceProfileSaveDto.BreakDetailDto> breaks = dto.getBreakDetails();
+        if (breaks == null || breaks.size() > 6) {
+            throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+        }
+        List<int[]> spans = new ArrayList<>();
+        for (ContractComplianceProfileSaveDto.BreakDetailDto breakDetail : breaks) {
+            if (breakDetail == null || breakDetail.getStartMinute() == null
+                    || breakDetail.getEndMinute() == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+            }
+            requireMinutes("contract.compliance.invalidBreakMinutes", breakDetail.getStartMinute());
+            requireMinutes("contract.compliance.invalidBreakMinutes", breakDetail.getEndMinute());
+            int startOffset = com.ses.service.compliance.ComplianceBreaks.offsetMinute(
+                    breakDetail.getStartMinute(), dto.getWorkStartMinute());
+            int duration = new com.ses.service.compliance.ComplianceBreaks.BreakTime(
+                    breakDetail.getStartMinute(), breakDetail.getEndMinute()).durationMinutes();
+            if (duration <= 0 || duration > 720) {
+                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+            }
+            spans.add(new int[]{startOffset, startOffset + duration});
+        }
+        spans.sort(java.util.Comparator.comparingInt(span -> span[0]));
+        for (int i = 1; i < spans.size(); i++) {
+            if (spans.get(i)[0] < spans.get(i - 1)[1]) {
+                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+            }
+        }
+    }
+
+    /** 旧1件の列は最初の休憩にそろえる（既存の読み手を壊さない）。 */
+    private void syncLegacyBreakColumns(ContractComplianceProfileSaveDto dto) {
+        List<ContractComplianceProfileSaveDto.BreakDetailDto> breaks = dto.getBreakDetails();
+        if (breaks == null || breaks.isEmpty()) {
+            dto.setBreakStartMinute(null);
+            dto.setBreakEndMinute(null);
+        } else {
+            dto.setBreakStartMinute(breaks.get(0).getStartMinute());
+            dto.setBreakEndMinute(breaks.get(0).getEndMinute());
+        }
+    }
+
+    /**
+     * 休憩を append-only の detail行へ書く。現在の一式と同じなら書かない。
+     * 空にした場合は取消の一式を書き、「休憩なし」の明示として残す。
+     */
+    private void saveBreakDetails(Contract contract, ContractComplianceProfileSaveDto dto) {
+        if (breakDetailMapper == null) {
+            return;
+        }
+        List<com.ses.service.compliance.ComplianceBreaks.BreakTime> next = dto.getBreakDetails()
+                .stream()
+                .map(b -> new com.ses.service.compliance.ComplianceBreaks.BreakTime(
+                        b.getStartMinute(), b.getEndMinute()))
+                .toList();
+        ContractComplianceProfile saved = profileMapper.selectOne(
+                new LambdaQueryWrapper<ContractComplianceProfile>()
+                        .eq(ContractComplianceProfile::getContractId, contract.getId()));
+        List<com.ses.service.compliance.ComplianceBreaks.BreakTime> current =
+                currentBreaks(contract.getId(), saved);
+        if (next.equals(current == null ? List.of() : current)
+                && (current != null || next.isEmpty())) {
+            // 旧1件の値と同じ、または未入力のまま空なら行を増やさない。
+            // ただし旧1件からの一式化は、次回以降の比較相手をdetail行にするため書く。
+            if (current != null && hasBreakDetailRows(contract.getId())) {
+                return;
+            }
+            if (next.isEmpty()) {
+                return;
+            }
+        }
+        String setId = java.util.UUID.randomUUID().toString();
+        boolean first = !hasBreakDetailRows(contract.getId());
+        String supersedes = latestBreakEventId(contract.getId());
+        java.time.LocalDateTime occurredAt = java.time.LocalDateTime.now();
+        if (next.isEmpty()) {
+            // 取消の一式（元の1件目を写す）。現在値が無い場合はここへ来ない。
+            com.ses.service.compliance.ComplianceBreaks.BreakTime previous = current.get(0);
+            insertBreakRow(contract, dto, setId, 1, previous, "CANCELLED", supersedes, occurredAt);
+            return;
+        }
+        for (int i = 0; i < next.size(); i++) {
+            insertBreakRow(contract, dto, setId, i + 1, next.get(i),
+                    first ? "CREATED" : "CORRECTED", supersedes, occurredAt);
+        }
+    }
+
+    private boolean hasBreakDetailRows(Long contractId) {
+        return breakDetailMapper.selectCount(
+                new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                        .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contractId)) > 0;
+    }
+
+    private String latestBreakEventId(Long contractId) {
+        List<com.ses.entity.ComplianceBreakDetail> rows = breakDetailMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                        .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contractId)
+                        .orderByDesc(com.ses.entity.ComplianceBreakDetail::getId)
+                        .last("LIMIT 1"));
+        return rows.isEmpty() ? null : rows.get(0).getEventId();
+    }
+
+    private void insertBreakRow(Contract contract, ContractComplianceProfileSaveDto dto,
+                                String setId, int breakNo,
+                                com.ses.service.compliance.ComplianceBreaks.BreakTime breakTime,
+                                String eventType, String supersedes,
+                                java.time.LocalDateTime occurredAt) {
+        com.ses.entity.ComplianceBreakDetail row = new com.ses.entity.ComplianceBreakDetail();
+        row.setTenantId("default");
+        row.setContractId(contract.getId());
+        row.setEventId(setId + "-" + breakNo);
+        row.setEventType(eventType);
+        row.setSupersedesEventId(supersedes);
+        if (!"CREATED".equals(eventType)) {
+            row.setCorrectionReason("契約詳細の休憩入力（#1024）");
+        }
+        row.setActorUserId(SecurityUtils.currentUserId());
+        row.setOccurredAt(occurredAt);
+        row.setEffectiveFrom(dto.getDispatchPeriodStart());
+        row.setEffectiveTo(dto.getDispatchPeriodEnd());
+        row.setBreakNo(breakNo);
+        int startOffset = com.ses.service.compliance.ComplianceBreaks.offsetMinute(
+                breakTime.startMinute(), dto.getWorkStartMinute());
+        row.setStartOffsetMinute(startOffset);
+        row.setEndOffsetMinute(startOffset + breakTime.durationMinutes());
+        breakDetailMapper.insert(row);
+    }
+
+    /** 派遣元事業所ごとの既定文（管理者・HRだけ）。既定文は空のことがある。 */
+    private Map<Long, ContractComplianceProfileDetailDto.OfficeDefaultTextsDto>
+            dispatchOfficeDefaultTexts() {
+        Map<Long, ContractComplianceProfileDetailDto.OfficeDefaultTextsDto> result =
+                new java.util.LinkedHashMap<>();
+        for (DispatchOffice office : dispatchOfficeMapper.selectList(
+                new LambdaQueryWrapper<DispatchOffice>().orderByAsc(DispatchOffice::getId))) {
+            result.put(office.getId(),
+                    new ContractComplianceProfileDetailDto.OfficeDefaultTextsDto(
+                            office.getDefaultComplaintHandlingDetail(),
+                            office.getDefaultContractTerminationStabilityDetail(),
+                            office.getDefaultDisputePreventionDetail()));
+        }
+        return result;
     }
 
     // ===== 共通 =====

@@ -16,3 +16,4 @@ SecondFactorStorageMySqlTest
 ConcurrentLoginSessionSmokeTest
 OptimisticLockCoreEntitiesMySqlTest
 SalesOrderConcurrentCreateTest
+FlywayV242WorkplaceUnitsMySqlTest

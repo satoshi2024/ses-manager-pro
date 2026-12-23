@@ -18,6 +18,9 @@ public class ContractComplianceProfileSaveDto {
 
     private String contractTypeDetail;
     private Long workplaceId;
+    private Long workplaceUnitId;
+    private Long dispatchOfficeId;
+    private String businessClassificationCode;
 
     private String workDescription;
     private Integer statutoryJobFlag;
@@ -57,6 +60,8 @@ public class ContractComplianceProfileSaveDto {
     private Integer overtimeDailyLimit;
     private Integer overtimeMonthlyLimit;
     private Integer overtimeYearlyLimit;
+    /** 就業日以外の日の就業の定め（#1023）。 */
+    private String holidayWorkDetail;
     private LocalDate overtimePeriodFrom;
     private LocalDate overtimePeriodTo;
 
@@ -73,6 +78,7 @@ public class ContractComplianceProfileSaveDto {
 
     private Integer agreementTargetFlag;
     private String treatmentScheme;
+    private Long laborAgreementId;
 
     private String sourceComplaintContactDepartment;
     private String sourceComplaintContactTitle;
@@ -84,6 +90,22 @@ public class ContractComplianceProfileSaveDto {
     private String clientComplaintContactPhone;
 
     private String employmentStabilityPreference;
+
+    private String complaintHandlingDetail;
+    private String contractTerminationStabilityDetail;
+    private String disputePreventionDetail;
+    private Integer agreementTargetOnlyFlag;
+    private Integer indefiniteOrOver60OnlyFlag;
+
+    /** 休憩（複数可、#1024）。時刻は分整数。空配列は休憩なしとして保存する。 */
+    private java.util.List<BreakDetailDto> breakDetails;
+
+    /** 休憩1件（開始・終了の分整数）。 */
+    @Data
+    public static class BreakDetailDto {
+        private Integer startMinute;
+        private Integer endMinute;
+    }
 
     private String limitationExemptionType;
     private String limitationExemptionDetail;
