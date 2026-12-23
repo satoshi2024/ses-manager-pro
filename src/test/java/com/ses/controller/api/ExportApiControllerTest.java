@@ -91,6 +91,15 @@ class ExportApiControllerTest {
     @MockitoBean
     private com.ses.service.security.PersistentSessionService persistentSessionService;
 
+    /** wrapper の SQL を読む case が、他の test の実行順に依らず列名を解決できるようにする。 */
+    @org.junit.jupiter.api.BeforeAll
+    static void initTableInfo() {
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new com.baomidou.mybatisplus.core.MybatisConfiguration(), "");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, Engineer.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, Contract.class);
+    }
+
     @BeforeEach
     void allowFullScopeForExistingControllerCases() {
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
@@ -454,6 +463,9 @@ class ExportApiControllerTest {
                 ArgumentCaptor.forClass(List.class);
         verify(excelExportService).exportMonthlyRevenue(any(Integer.class), rows.capture());
         org.junit.jupiter.api.Assertions.assertEquals(12, rows.getValue().size());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                rows.getValue().get(0).getLabel().contains("2026"),
+                "年に桁区切りを付けないこと: " + rows.getValue().get(0).getLabel());
         org.junit.jupiter.api.Assertions.assertTrue(
                 rows.getValue().stream().allMatch(row -> row.getProfit() == null),
                 "粗利は全月 null（Excelでは空欄）であること");

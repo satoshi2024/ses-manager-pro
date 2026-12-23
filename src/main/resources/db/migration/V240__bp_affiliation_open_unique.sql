@@ -3,20 +3,18 @@
 -- まず既存の重なりを直す: 次の所属が始まる日以降まで開いている区間は、
 -- 次の開始日の前日で閉じる（読み側が新しい行を優先していたため、
 -- 所属の判定・支払宛先は変わらない）。
+-- 更新対象の表を副問合せで直接読むと MySQL は error 1093 で止まるため、
+-- 次の開始日は window 関数の派生表（必ず実体化される）で先に求める。
 UPDATE t_engineer_bp_affiliation a
-JOIN t_engineer_bp_affiliation nxt
-  ON nxt.engineer_id = a.engineer_id
- AND nxt.deleted_flag = 0
- AND nxt.valid_from > a.valid_from
- AND NOT EXISTS (
-       SELECT 1 FROM t_engineer_bp_affiliation mid
-        WHERE mid.engineer_id = a.engineer_id
-          AND mid.deleted_flag = 0
-          AND mid.valid_from > a.valid_from
-          AND mid.valid_from < nxt.valid_from)
-SET a.valid_to = DATE_SUB(nxt.valid_from, INTERVAL 1 DAY)
-WHERE a.deleted_flag = 0
-  AND (a.valid_to IS NULL OR a.valid_to >= nxt.valid_from);
+JOIN (
+    SELECT id,
+           LEAD(valid_from) OVER (PARTITION BY engineer_id ORDER BY valid_from) AS next_from
+      FROM t_engineer_bp_affiliation
+     WHERE deleted_flag = 0
+) n ON n.id = a.id
+SET a.valid_to = DATE_SUB(n.next_from, INTERVAL 1 DAY)
+WHERE n.next_from IS NOT NULL
+  AND (a.valid_to IS NULL OR a.valid_to >= n.next_from);
 
 -- 終了日なし（開いている）所属は要員ごとに1行だけ、をDBでも保証する。
 -- アプリ側の区間代数（EngineerBpAffiliationServiceImpl）と二重に守る。

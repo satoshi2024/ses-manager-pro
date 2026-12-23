@@ -178,6 +178,36 @@ class EngineerBpAffiliationServiceImplTest {
     }
 
     @Test
+    @DisplayName("終了日を指定しても後続の所属とは重ならず、後続の開始前日で打ち切る（#1002）")
+    void testExplicitEndIsCappedByLaterAffiliation() {
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
+        LocalDate laterStart = LocalDate.of(2026, 7, 1);
+        affiliationService.assignBpAffiliation(engineerId, companyB, laterStart, null);
+
+        // 新規の区間
+        EngineerBpAffiliation created = affiliationService.assignBpAffiliation(
+                engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 9, 30));
+        assertEquals(LocalDate.of(2026, 6, 30), created.getValidTo());
+
+        // 同じ開始日の更新
+        EngineerBpAffiliation updated = affiliationService.assignBpAffiliation(
+                engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 7, 1));
+        assertEquals(created.getId(), updated.getId());
+        assertEquals(LocalDate.of(2026, 6, 30), updated.getValidTo());
+
+        // 後続に掛からない終了日はそのまま
+        assertEquals(LocalDate.of(2026, 3, 31), affiliationService.assignBpAffiliation(
+                engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31)).getValidTo());
+
+        List<EngineerBpAffiliation> history = affiliationService.getAffiliationHistory(engineerId);
+        assertEquals(2, history.size());
+        assertEquals(laterStart, history.get(0).getValidFrom());
+        assertNull(history.get(0).getValidTo(), "後続の所属は変えない");
+    }
+
+    @Test
     @DisplayName("所属なし期間は直前の所属へfallbackせず、空区間は拒否する")
     void testGapIsAllowedAndEmptyIntervalRejected() {
         Long engineerId = createEngineer();

@@ -17,8 +17,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * #1008同型: 1 tenantの失敗で残りのtenantの定時処理を止めない。
- * 失敗自体は全tenant処理後に呼出元へ伝播する（握り潰さない）。
+ * #1008: runContinuingOnFailure は1 tenantの失敗で残りのtenantを止めず、全tenant処理後に例外を伝播する。
+ * run / runAndSum は最初の失敗で止まる（全tenantの結果が揃う前提の処理が使うため）。
  */
 class TenantAwareBatchRunnerTest {
 
@@ -37,10 +37,10 @@ class TenantAwareBatchRunnerTest {
     }
 
     @Test
-    void runは失敗tenantの後ろも処理してから例外を伝播する() {
+    void runContinuingOnFailureは失敗tenantの後ろも処理してから例外を伝播する() {
         List<String> processed = new ArrayList<>();
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> runner().run(tenantId -> {
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> runner().runContinuingOnFailure(tenantId -> {
             processed.add(tenantId);
             assertEquals(tenantId, AccountingTenantContextHolder.getExplicitTenantId());
             if ("tenant-a".equals(tenantId)) {
@@ -53,7 +53,7 @@ class TenantAwareBatchRunnerTest {
     }
 
     @Test
-    void runAndSumは失敗tenantの後ろも処理してから例外を伝播する() {
+    void runとrunAndSumは最初の失敗で止まり例外を伝播する() {
         List<String> processed = new ArrayList<>();
 
         RuntimeException ex = assertThrows(RuntimeException.class,
@@ -65,8 +65,15 @@ class TenantAwareBatchRunnerTest {
                     return 1;
                 }));
 
-        assertEquals(List.of("tenant-a", "tenant-b", "tenant-c"), processed);
+        assertEquals(List.of("tenant-a", "tenant-b"), processed);
         assertEquals("boom-b", ex.getMessage());
+
+        processed.clear();
+        assertThrows(RuntimeException.class, () -> runner().run(tenantId -> {
+            processed.add(tenantId);
+            throw new RuntimeException("boom");
+        }));
+        assertEquals(List.of("tenant-a"), processed);
     }
 
     @Test

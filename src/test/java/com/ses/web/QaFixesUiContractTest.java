@@ -269,6 +269,9 @@ class QaFixesUiContractTest {
                 .doesNotContain("$('#mappingConnSelect, #mappingTypeFilter').on('change'")
                 .contains("$('#searchForm').on('submit'", "$('#btnSearchMappings').on('click'");
 
+        // 遷移先の無い通知も、ベルから1件ずつ既読にできること（PR #1015 review）。
+        assertThat(read("static/js/common.js")).contains("notification-mark-read\" data-id=", "find('.notification-mark-read').on('click'");
+
         assertThat(read("templates/asset/accounts.html")).contains("id=\"btnFilterAccounts\"");
         assertThat(read("static/js/modules/asset-accounts.js"))
                 .doesNotContain("$('#filterSystemSelect, #filterStatusSelect').on('change'")

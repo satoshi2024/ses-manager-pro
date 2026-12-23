@@ -20,6 +20,6 @@ public class ContractRenewalScheduler {
     @Scheduled(cron = "0 30 7 * * *")
     @SchedulerLock(name = "contractRenewalDraftDaily", lockAtLeastFor = "PT1M", lockAtMostFor = "PT30M")
     public void generateDaily() {
-        tenantAwareBatchRunner.run(tenant -> contractRenewalService.generateRenewalDrafts());
+        tenantAwareBatchRunner.runContinuingOnFailure(tenant -> contractRenewalService.generateRenewalDrafts());
     }
 }

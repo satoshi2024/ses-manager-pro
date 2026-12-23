@@ -38,9 +38,9 @@ class AssetExportFilterContractTest {
         assertThat(js).contains("status: $('#searchStatus').val()");
         assertThat(js).contains("function updateAssetExportLink()");
         assertThat(js).contains("$('#btnExportCsv').attr('href', '/api/assets/export'");
-        // 入力・変更のたびと、一覧読み込み（リセット・初期表示）のたびに追随する。
-        assertThat(js).contains("$('#searchKeyword').on('input', updateAssetExportLink)");
-        assertThat(js).contains("$('#searchCategory, #searchStatus').on('change', updateAssetExportLink)");
+        // 一覧の読み込みの時だけ変える。検索を押す前の選択を反映すると、画面の一覧とCSVの中身がずれる。
+        assertThat(js).doesNotContain(".on('input', updateAssetExportLink)");
+        assertThat(js).doesNotContain(".on('change', updateAssetExportLink)");
         assertThat(js).contains("updateAssetExportLink();");
     }
 
@@ -54,8 +54,7 @@ class AssetExportFilterContractTest {
         assertThat(js).contains("params.set('systemId', systemId)");
         assertThat(js).contains("params.set('status', status)");
         assertThat(js).contains("link.attr('href', '/api/external-accounts/export.csv'");
-        assertThat(js).contains(
-                "$('#filterSystemSelect, #filterStatusSelect').on('change', updateExternalAccountExportLink)");
+        assertThat(js).doesNotContain(".on('change', updateExternalAccountExportLink)");
         assertThat(js).contains("updateExternalAccountExportLink();");
         // OUTBOX一覧はexportの母集団と違うため、違う内容を出さずリンクを隠す。
         assertThat(js).contains("if (status === 'OUTBOX')");

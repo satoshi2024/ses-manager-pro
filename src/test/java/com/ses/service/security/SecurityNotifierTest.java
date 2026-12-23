@@ -178,12 +178,12 @@ class SecurityNotifierTest {
         when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L), user(5L)));
         notifier.administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT);
         verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"),
-                any(), any(), eq("/user/list"), any(), isNull());
+                any(), any(), eq("/security/settings"), any(), isNull());
         verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), eq("ACCOUNT_SECURITY"),
                 any(), any(), eq("/user/list"), any(), isNull());
 
-        notifier.recoveryCodesReissued(5L, AT);
-        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"),
+        notifier.recoveryCodesReissued(6L, AT);
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(6L), eq("ACCOUNT_SECURITY"),
                 any(), any(), eq("/security/settings"), any(), isNull());
 
         notifier.activationCompleted(5L, AT);

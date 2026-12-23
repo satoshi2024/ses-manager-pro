@@ -277,7 +277,8 @@ public class ExcelExportService {
      */
     public byte[] exportMonthlyRevenue(int fiscalYear, List<MonthlyRevenueDto> rows) {
         try (SXSSFWorkbook workbook = new SXSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet(message("export.revenue.sheet", "{0}年度 月次売上レポート", fiscalYear));
+            Sheet sheet = workbook.createSheet(message("export.revenue.sheet", "{0}年度 月次売上レポート",
+                    String.valueOf(fiscalYear)));
             CellStyle numberStyle = createNumberStyle(workbook);
 
             createHeaderRow(workbook, sheet, revenueHeaders());
@@ -323,7 +324,7 @@ public class ExcelExportService {
 
             Row totalRow = sheet.createRow(rowIndex);
             Cell totalLabel = totalRow.createCell(0);
-            totalLabel.setCellValue("合計");
+            totalLabel.setCellValue(message("invoice.table.total", "合計"));
             totalLabel.setCellStyle(boldStyle);
 
             Cell totalSalesCell = totalRow.createCell(1);

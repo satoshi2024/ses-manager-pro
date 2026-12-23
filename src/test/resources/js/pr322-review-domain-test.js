@@ -69,6 +69,7 @@ function createDom() {
             addClass() { return this; },
             removeClass() { return this; },
             prop() { return this; },
+            attr() { return this; },
             each() { return this; },
             find() { return chain(sel + ' *'); },
             closest() { return chain(sel + ' ^'); },

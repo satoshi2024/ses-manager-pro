@@ -25,6 +25,8 @@ function element(selector) {
         addClass() { return this; },
         toggleClass() { return this; },
         prop() { return this; },
+        find(child) { return element(selector + ' ' + child); },
+        on() { return this; },
         // #678: 法的Holdの状態はボタン文言でなく data 属性で持つ。jQuery と同じく
         // 値があれば設定して連鎖し、無ければ保持した値を返す。
         attr(name, value) {

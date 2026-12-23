@@ -455,7 +455,8 @@ public class ExportApiController {
                 .label(messageSource == null
                         ? ym.getYear() + "年" + ym.getMonthValue() + "月"
                         : messageSource.getMessage("export.revenue.monthLabel",
-                                new Object[]{ym.getYear(), ym.getMonthValue()},
+                                // 年を数値で渡すと MessageFormat が「2,026」と桁区切りを付ける。
+                                new Object[]{String.valueOf(ym.getYear()), String.valueOf(ym.getMonthValue())},
                                 ym.getYear() + "年" + ym.getMonthValue() + "月",
                                 org.springframework.context.i18n.LocaleContextHolder.getLocale()))
                 .sales(amount.getSales())

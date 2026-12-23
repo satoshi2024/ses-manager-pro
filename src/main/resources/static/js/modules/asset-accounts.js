@@ -33,9 +33,6 @@ $(function () {
         loadAccounts();
     });
 
-    // CSV出力リンクにも画面の絞り込みを反映する（#1012と同型。固定リンクだと全件出てしまう）。
-    $('#filterSystemSelect, #filterStatusSelect').on('change', updateExternalAccountExportLink);
-
     $('#btnOpenAccountModal').on('click', function () {
         $('#accountForm')[0].reset();
         accountModal.show();

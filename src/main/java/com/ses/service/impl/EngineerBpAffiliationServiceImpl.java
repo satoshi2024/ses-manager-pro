@@ -49,24 +49,24 @@ public class EngineerBpAffiliationServiceImpl extends ServiceImpl<EngineerBpAffi
             throw new BusinessException(404, "BP会社が見つかりません: " + bpCompanyId);
         }
 
+        // 新しい区間は、終了日の指定の有無に依らず、後続の既存所属が始まる前日までで打ち切る
+        // （後続の所属を優先する。指定した終了日が後続に掛かっても重なりを残さない。#1002）。
+        LocalDate effectiveEnd = validTo;
+        EngineerBpAffiliation later = laterAffiliation(engineerId, validFrom);
+        if (later != null && (effectiveEnd == null || !effectiveEnd.isBefore(later.getValidFrom()))) {
+            effectiveEnd = later.getValidFrom().minusDays(1);
+        }
+
         // 同一日開始: 原地更新（過去へ分割しない）。
-        // ただし前区間が開いたまま残っている旧データは前日で閉じ、無期限の指定は
-        // 後続区間の開始前日で打ち切る（2社同時所属の履歴を作らない。#1002）。
+        // ただし前区間が開いたまま残っている旧データは前日で閉じる（2社同時所属の履歴を作らない。#1002）。
         LambdaQueryWrapper<EngineerBpAffiliation> sameStartWrapper = new LambdaQueryWrapper<>();
         sameStartWrapper.eq(EngineerBpAffiliation::getEngineerId, engineerId)
                 .eq(EngineerBpAffiliation::getValidFrom, validFrom);
         EngineerBpAffiliation sameStart = this.getOne(sameStartWrapper, false);
         if (sameStart != null) {
             closeOverlappingBefore(engineerId, validFrom);
-            LocalDate cappedEnd = validTo;
-            if (cappedEnd == null) {
-                EngineerBpAffiliation later = laterAffiliation(engineerId, validFrom);
-                if (later != null) {
-                    cappedEnd = later.getValidFrom().minusDays(1);
-                }
-            }
             sameStart.setBpCompanyId(bpCompanyId);
-            sameStart.setValidTo(cappedEnd);
+            sameStart.setValidTo(effectiveEnd);
             this.updateById(sameStart);
             return sameStart;
         }
@@ -74,50 +74,27 @@ public class EngineerBpAffiliationServiceImpl extends ServiceImpl<EngineerBpAffi
         // 未来の乗換予約も遡及・即時登録も同じ区間代数で扱う: 既存区間を分割し、
         // 重複区間を作らない。未来開始でも前区間は開始前日で閉じる（#1002。
         // 以前は未来行を追加するだけで前区間が開いたまま残り、2行とも終了日なしになった）。
-        // 無期限の新規区間は、後続の既存所属が始まる前日までで打ち切る。
-        LocalDate effectiveEnd = validTo;
-        if (effectiveEnd == null) {
-            EngineerBpAffiliation later = laterAffiliation(engineerId, validFrom);
-            if (later != null) {
-                effectiveEnd = later.getValidFrom().minusDays(1);
-            }
-        }
-
+        // 後続の所属とは上の打ち切りで重ならないため、残る重なりは validFrom より前に始まった区間だけ。
         LambdaQueryWrapper<EngineerBpAffiliation> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(EngineerBpAffiliation::getEngineerId, engineerId)
+                .lt(EngineerBpAffiliation::getValidFrom, validFrom)
                 .and(w -> w.isNull(EngineerBpAffiliation::getValidTo)
-                        .or().ge(EngineerBpAffiliation::getValidTo, validFrom));
-        if (effectiveEnd != null) {
-            wrapper.le(EngineerBpAffiliation::getValidFrom, effectiveEnd);
-        }
-        wrapper.orderByAsc(EngineerBpAffiliation::getValidFrom);
-        List<EngineerBpAffiliation> overlapping = this.list(wrapper);
-
-        for (EngineerBpAffiliation existing : overlapping) {
-            if (existing.getValidFrom().isBefore(validFrom)) {
-                // 左側の未被覆区間だけを残して旧区間を閉じる
-                LocalDate originalEnd = existing.getValidTo();
-                existing.setValidTo(validFrom.minusDays(1));
-                this.updateById(existing);
-                // 右側の未被覆区間（呼び出し側で有効期限 validTo が明示された場合に残る尻尾）を別行として維持する
-                if (validTo != null
-                        && (originalEnd == null || originalEnd.isAfter(validTo))) {
-                    saveAffiliation(existing.getEngineerId(), existing.getBpCompanyId(),
-                            validTo.plusDays(1), originalEnd);
-                }
-            } else {
-                // 新区間の中に開始する既存行: 未被覆の尻尾だけを残す
-                if (effectiveEnd != null && existing.getValidTo() != null
-                        && existing.getValidTo().isAfter(effectiveEnd)) {
-                    existing.setValidFrom(effectiveEnd.plusDays(1));
-                    this.updateById(existing);
-                }
-                // 完全に被覆される既存行はそのまま残す（後続区間がasOf解決時に優先される）
+                        .or().ge(EngineerBpAffiliation::getValidTo, validFrom))
+                .orderByAsc(EngineerBpAffiliation::getValidFrom);
+        for (EngineerBpAffiliation existing : this.list(wrapper)) {
+            // 左側の未被覆区間だけを残して旧区間を閉じる
+            LocalDate originalEnd = existing.getValidTo();
+            existing.setValidTo(validFrom.minusDays(1));
+            this.updateById(existing);
+            // 右側の未被覆区間（終了日 validTo が明示され、後続の所属も無い時に残る尻尾）を別行として維持する
+            if (validTo != null && validTo.equals(effectiveEnd)
+                    && (originalEnd == null || originalEnd.isAfter(validTo))) {
+                saveAffiliation(existing.getEngineerId(), existing.getBpCompanyId(),
+                        validTo.plusDays(1), originalEnd);
             }
         }
 
-        LocalDate finalEnd = validTo != null ? validTo : effectiveEnd;
-        return saveAffiliation(engineerId, bpCompanyId, validFrom, finalEnd);
+        return saveAffiliation(engineerId, bpCompanyId, validFrom, effectiveEnd);
     }
 
     /** {@code validFrom} より後に始まる最も近い所属（無ければ null）。 */

@@ -40,8 +40,8 @@ import java.util.function.Supplier;
  *   <li>対象が管理者の操作の通知は、操作と同じ transaction で書く（失われない）。それ以外は、transaction の中なら commit の後に送る（取り消された操作を通知しない）。送るのは別の thread（{@code taskExecutor}）で、宛先ごとに {@code REQUIRES_NEW} の transaction と
  *       設定の tenant の文脈で書く（{@code FeatureEnablementNotifier} と同じ規則）。</li>
  *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
- *   <li>遷移先（link_url）は出来事ごとに付ける（#1006）。管理者のアカウント変更は利用者管理、認証アプリ関連の本人宛は
- *       自分の安全の設定、管理者宛で監査確認が要るものは監査ログ。安全な遷移先が無い出来事（設定コード完了・停止解除）は
+ *   <li>遷移先（link_url）は出来事ごとに付ける（#1006）。管理者のアカウント変更は、管理者宛は利用者管理、
+ *       本人宛は自分の安全の設定（管理者から外された本人は利用者管理を開けない）、認証アプリ関連の本人宛も自分の安全の設定、管理者宛で監査確認が要るものは監査ログ。安全な遷移先が無い出来事（設定コード完了・停止解除）は
  *       link なしとし、画面では押せる見た目にしない。</li>
  *   <li>本人宛で、menu に結ばない（通知の一覧は、この種類の本人宛を menu の有無に依らず出す。{@code NotificationMapper}）。</li>
  *   <li>文言に secret・code を入れない。管理者宛で対象を確かめる必要がある通知だけ、画面に出ない内部の
@@ -135,7 +135,7 @@ public class SecurityNotifier {
     public void administratorAccountChanged(Long targetUserId, AccountSecurityEventType event, LocalDateTime at) {
         sendNow(() -> List.of(targetUserId), "securityNotice.accountChanged.title", event.isCooling()
                         ? "securityNotice.accountChanged.message" : "securityNotice.accountChanged.messageWithoutCooling",
-                new Object[0], "ACCOUNT_" + event.name() + ":" + at, NotificationLinks.USER_LIST);
+                new Object[0], "ACCOUNT_" + event.name() + ":" + at, NotificationLinks.SECURITY_SETTINGS);
         UserMessage changed = userMessage("securityNotice.accountChangedAdmin.message", targetUserId);
         sendNow(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
                 changed.key(), changed.args(),

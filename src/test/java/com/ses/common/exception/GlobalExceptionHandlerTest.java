@@ -90,15 +90,26 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void 許可外の業務例外codeは従来どおり500へ丸め413と415だけを追加で許可する() {
+    void 許可外の業務例外codeは従来どおり500へ丸め410と413と415だけを追加で許可する() {
+        assertEquals(410, SafeErrorPolicy.safeHttpCode(410));
         assertEquals(413, SafeErrorPolicy.safeHttpCode(413));
         assertEquals(415, SafeErrorPolicy.safeHttpCode(415));
         for (int code : new int[]{400, 401, 403, 404, 409, 429, 500, 502, 503}) {
             assertEquals(code, SafeErrorPolicy.safeHttpCode(code));
         }
-        for (int code : new int[]{405, 408, 410, 422, 504, 0, -1}) {
+        for (int code : new int[]{405, 408, 422, 504, 0, -1}) {
             assertEquals(500, SafeErrorPolicy.safeHttpCode(code), "code=" + code);
         }
+    }
+
+    /** #1003: 廃棄済み文書のDLは、障害（500）ではなくHTTP 410と理由の文言で返す。 */
+    @Test
+    void 廃棄済み文書はHTTPのstatusも410で理由を返す() {
+        var response = new GlobalExceptionHandler().handleBusinessException(
+                BusinessException.of(410, "error.document.disposedFileGone"));
+
+        assertEquals(410, response.getStatusCode().value());
+        assertEquals(410, response.getBody().getCode());
     }
 
     @Test

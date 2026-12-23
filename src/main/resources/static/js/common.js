@@ -952,10 +952,11 @@ const SES = {
                                 ${n.date ? `<span class="small text-muted d-block mt-1">${SES.escapeHtml(n.date)}</span>` : ''}
                             </span>
                             ${!n.isRead ? '<span class="notification-unread-dot" aria-hidden="true"></span>' : ''}`;
-                // 遷移先が無い通知は押せる見た目にしない（#1006）。
+                // 遷移先が無い通知は押せる見た目にしない（#1006）。1件ずつの既読化は行内のボタンで行う。
+                const markRead = n.isRead ? '' : `<button type="button" class="btn btn-link btn-sm p-0 notification-mark-read" data-id="${n.id}">${SES.escapeHtml(SES.i18n.t('todo.list.btn.mark_read'))}</button>`;
                 return n.linkUrl
                     ? `<a class="dropdown-item notification-item ${unreadClass}" href="#" data-id="${n.id}" data-url="${SES.escapeHtml(n.linkUrl)}">${inner}</a>`
-                    : `<span class="dropdown-item-text notification-item ${unreadClass}">${inner}</span>`;
+                    : `<span class="dropdown-item-text notification-item ${unreadClass}">${inner}${markRead}</span>`;
             }).join('');
             html += '</div>';
             
@@ -972,6 +973,16 @@ const SES = {
                     } else {
                         SES.notification.load();
                     }
+                } catch (err) {
+                    console.error(err);
+                }
+            });
+
+            container.find('.notification-mark-read').on('click', async function(e) {
+                e.preventDefault();
+                try {
+                    await SES.api.put(`/api/notifications/${$(this).data('id')}/read`, {});
+                    SES.notification.load();
                 } catch (err) {
                     console.error(err);
                 }

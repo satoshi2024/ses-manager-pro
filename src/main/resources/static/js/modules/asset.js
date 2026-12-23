@@ -223,10 +223,6 @@ $(function () {
         loadAssets(1);
     });
 
-    // CSV出力リンクにも画面の絞り込みを反映する（#1012。固定リンクだと全件出てしまう）。
-    $('#searchKeyword').on('input', updateAssetExportLink);
-    $('#searchCategory, #searchStatus').on('change', updateAssetExportLink);
-
     $('#btnResetSearch').on('click', function () {
         $('#searchKeyword').val('');
         $('#searchCategory').val('');
