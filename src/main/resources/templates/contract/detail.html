@@ -76,6 +76,12 @@
                                     <option value="">—</option>
                                 </select>
                             </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{cpp.businessClassification}">事業報告の業務の分類</label>
+                                <select id="cpp-businessClassificationCode" data-key="businessClassificationCode" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
+                                    <option value="">—</option>
+                                </select>
+                            </div>
                             <div class="col-12">
                                 <label class="form-label text-muted small" th:text="#{cpp.workDescription}">業務内容</label>
                                 <textarea id="cpp-workDescription" data-key="workDescription" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="2000"></textarea>
@@ -174,6 +180,10 @@
                             <div class="col-md-4">
                                 <label class="form-label text-muted small" th:text="#{cpp.overtimePeriodTo}">適用期間（終了）</label>
                                 <input type="date" id="cpp-overtimePeriodTo" data-key="overtimePeriodTo" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" th:text="#{cpp.holidayWorkDetail}">就業日以外の日の就業の定め</label>
+                                <textarea id="cpp-holidayWorkDetail" data-key="holidayWorkDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="10000"></textarea>
                             </div>
                         </div>
 
@@ -603,10 +613,10 @@
                             <button type="button" class="btn btn-sm btn-outline-warning py-1 px-2 text-nowrap" id="cd-doc-preview-btn"
                                     onclick="ContractCompliance.previewDocument()" disabled
                                     th:title="#{cpp.document.previewTitle}" title="透かし付きプレビュー（保管・交付記録は作成しません）">
-                                <i class="bi bi-eye me-1"></i><th:block th:text="#{cpp.document.preview}">透かし付きプレビュー</th:block>
+                                <i class="bi bi-eye me-1"></i><span id="cd-doc-preview-label" th:text="#{cpp.document.preview}">透かし付きプレビュー</span>
                             </button>
                             <button class="btn btn-sm btn-outline-primary py-1 px-2 text-nowrap" id="cd-doc-generate-btn" onclick="ContractCompliance.generateDocument()" disabled>
-                                <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{cpp.document.generate}">帳票を生成</th:block>
+                                <i class="bi bi-plus-lg me-1"></i><span id="cd-doc-generate-label" th:text="#{cpp.document.generate}">帳票を生成</span>
                             </button>
                         </div>
                     </div>

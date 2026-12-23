@@ -88,6 +88,7 @@ class ContractComplianceProfileApiTest {
     /** 保存DTOの全編集可能key（version含む）。省略rejectの検証とfull payload構築に使用する。 */
     private static final List<String> EDITABLE_KEYS = List.of(
             "contractTypeDetail", "workplaceId", "workplaceUnitId", "dispatchOfficeId",
+            "businessClassificationCode",
             "workDescription", "statutoryJobFlag", "statutoryJobReference",
             "responsibilityLevel", "responsibilityDetail",
             "commandPersonContactId", "commandPersonDepartment", "commandPersonTitle",
@@ -100,6 +101,7 @@ class ContractComplianceProfileApiTest {
             "breakStartMinute", "breakEndMinute",
             "workDayCode", "holidayCalendarCode",
             "agreementReferenceId", "overtimeDailyLimit", "overtimeMonthlyLimit", "overtimeYearlyLimit",
+            "holidayWorkDetail",
             "overtimePeriodFrom", "overtimePeriodTo",
             "workplaceLimitationDate", "organizationLimitationDate",
             "safetyResponsibilityDetail", "safetyRuleReference",

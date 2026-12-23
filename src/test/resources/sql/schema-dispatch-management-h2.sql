@@ -21,3 +21,6 @@ WHERE g.group_key = 'role-hr'
   AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
                   WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id
                     AND x.action_key = 'dispatch-management.*');
+
+-- V250（#1028）: 関係派遣先の印。m_customer は共有H2の基盤schemaが作るためここで列を足す。
+ALTER TABLE m_customer ADD COLUMN IF NOT EXISTS related_dispatch_client_flag TINYINT NOT NULL DEFAULT 0;

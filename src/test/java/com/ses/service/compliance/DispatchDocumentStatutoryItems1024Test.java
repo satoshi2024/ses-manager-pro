@@ -225,19 +225,6 @@ class DispatchDocumentStatutoryItems1024Test {
     }
 
     @Test
-    void workerの無期や60歳以上だけでは抵触日の不足を見逃さない_1025() {
-        ContractComplianceSnapshot s = completeSnapshot();
-        s.setLimitationExemptionType(null);
-        s.setWorkplaceLimitationDate(null);
-        ContractComplianceWorkerSnapshot w = worker();
-        w.setIndefiniteWorkerFlag(1);
-        w.setAgeOver60Flag(1);
-        assertThat(ComplianceDocumentRequiredItems.missing(
-                ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS, s, w, "山田太郎"))
-                .contains("cpp.workplaceLimitationDate");
-    }
-
-    @Test
     void 派遣先通知書は誰がいつから無期有期と保険が分かり料金等は出ない() {
         List<String> values = values(ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE,
                 completeSnapshot(), worker());

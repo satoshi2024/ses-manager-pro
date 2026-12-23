@@ -43,7 +43,7 @@ class FlywayV249DispatchMarginMySqlTest {
 
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
             assertEquals(List.of(LatestMigrationVersion.LATEST), query(statement,
-                    "SELECT version FROM flyway_schema_history WHERE success = 1 AND version IS NOT NULL "
+                    "SELECT version FROM flyway_schema_history WHERE success = 1 "
                             + "ORDER BY installed_rank DESC LIMIT 1"));
             assertEquals(List.of("2"), query(statement,
                     "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "

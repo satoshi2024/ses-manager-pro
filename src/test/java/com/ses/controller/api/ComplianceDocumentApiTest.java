@@ -294,13 +294,12 @@ class ComplianceDocumentApiTest {
                         .with(tenantAuthentication(2L, "マネージャー")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
-        byte[] salesPdf = mockMvc.perform(get("/api/contracts/" + contractId
+        // 営業は台帳自体を取得できない（#1023）
+        mockMvc.perform(get("/api/contracts/" + contractId
                         + "/compliance-documents/" + secondId + "/download")
                         .with(tenantAuthentication(3L, "営業")))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsByteArray();
+                .andExpect(status().isForbidden());
         assertThat(extractPdfText(managerPdf)).doesNotContain("doc engineer", "AFTER_VERSION", "NULL_VERSION");
-        assertThat(extractPdfText(salesPdf)).doesNotContain("doc engineer", "AFTER_VERSION", "NULL_VERSION");
     }
 
     @Test
@@ -498,7 +497,7 @@ class ComplianceDocumentApiTest {
                 + "dispatch_period_start, dispatch_period_end, dispatch_headcount, "
                 + "work_start_minute, work_end_minute, work_span_next_day_flag, "
                 + "break_start_minute, break_end_minute, work_day_code, holiday_calendar_code, "
-                + "overtime_daily_limit, overtime_monthly_limit, overtime_yearly_limit, "
+                + "overtime_daily_limit, overtime_monthly_limit, overtime_yearly_limit, holiday_work_detail, "
                 + "command_person_department, command_person_title, command_person_name, command_person_phone, "
                 + "client_responsible_department, client_responsible_title, client_responsible_name, "
                 + "client_responsible_phone, dispatch_responsible_department, dispatch_responsible_title, "
@@ -516,7 +515,7 @@ class ComplianceDocumentApiTest {
                 + "health_insurance_status, pension_insurance_status, employment_insurance_status) "
                 + "VALUES ('default', ?, ?, ?, ?, 'システム開発', '権限あり', '設計判断の責任を負う', 0, "
                 + "'2026-01-01', '2026-12-31', 1, 540, 1080, 0, 720, 780, '月〜金', '派遣先カレンダー', "
-                + "2, 30, 360, '開発部', '部長', '田中', '045-000-0001', "
+                + "2, 30, 360, '就業日以外の日は原則として就業させない', '開発部', '部長', '田中', '045-000-0001', "
                 + "'人事部', '課長', '鈴木', '045-000-0002', '営業部', '部長', '佐藤', '03-0000-0003', "
                 + "'安全衛生は派遣先の規程に従う', '安全衛生規程第1条', "
                 + "'営業部', '課長', '苦情窓口A', '03-0000-0004', '人事部', '課長', '苦情窓口B', '045-000-0005', "
@@ -755,7 +754,7 @@ class ComplianceDocumentApiTest {
                         .content("{\"documentType\":\"DISPATCH_LEDGER\",\"deliveryMethod\":\"EMAIL\"}"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
-        assertThat(extractPdfText(pdf)).contains("未登録", "PREVIEW");
+        assertThat(extractPdfText(pdf)).contains("未登録", "今の内容").doesNotContain("PREVIEW");
         assertEquals(0, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
                 + contractId), "プレビューではworker snapshot行を作らない");
     }
@@ -904,5 +903,119 @@ class ComplianceDocumentApiTest {
                     Integer.class);
             assertEquals(2, version, type);
         }
+    }
+
+    // ===== #1023: 派遣元管理台帳21項目・今の内容・確定して保管 =====
+
+    @Test
+    void 台帳の今の内容を2回表示しても保存されず確定して保管で保存期限が入る() throws Exception {
+        long contractId = insertContractWithProfile();
+        int documentsBefore = queryInt(
+                "SELECT COUNT(*) FROM t_document WHERE document_type='DISPATCH_LEDGER'");
+        for (int i = 0; i < 2; i++) {
+            byte[] pdf = mockMvc.perform(post("/api/contracts/" + contractId
+                                    + "/compliance-documents/preview")
+                            .with(csrf()).contentType("application/json")
+                            .content("{\"documentType\":\"DISPATCH_LEDGER\",\"deliveryMethod\":\"INTERNAL\"}"))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            String text = extractPdfText(pdf);
+            assertThat(text).contains("今の内容", "1. 派遣労働者の氏名",
+                    "21. 雇用安定措置の内容", "保存期限", "就業実績");
+            assertThat(text).doesNotContain("派遣料金", "120000");
+        }
+        // 表示では文書台帳・交付記録・snapshotのどれも増えない
+        assertEquals(0, queryInt(
+                "SELECT COUNT(*) FROM t_document_delivery WHERE contract_id=" + contractId));
+        assertEquals(documentsBefore, queryInt(
+                "SELECT COUNT(*) FROM t_document WHERE document_type='DISPATCH_LEDGER'"));
+        assertEquals(0, queryInt(
+                "SELECT COUNT(*) FROM t_contract_compliance_snapshot WHERE contract_id=" + contractId));
+
+        // 確定して保管: 内部保管として文書台帳に入り、保存期限と内容hashが残る
+        long deliveryId = generate(contractId, "DISPATCH_LEDGER", "INTERNAL");
+        assertEquals("STORED", jdbcTemplate.queryForObject(
+                "SELECT delivery_status FROM t_document_delivery WHERE id=" + deliveryId, String.class));
+        assertEquals("INTERNAL", jdbcTemplate.queryForObject(
+                "SELECT delivery_method FROM t_document_delivery WHERE id=" + deliveryId, String.class));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT ledger_content_hash FROM t_document_delivery WHERE id=" + deliveryId,
+                String.class)).isNotBlank();
+        // 保存期限は派遣終了2026-12-31から3年の見込みが残る
+        // （文書台帳の保存期限の固定は派遣が終わるまで未確定）
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT ledger_retention_due_date FROM t_document_delivery WHERE id=" + deliveryId,
+                java.sql.Date.class)).isEqualTo(java.sql.Date.valueOf("2029-12-31"));
+        assertEquals(3, queryInt(
+                "SELECT COUNT(*) FROM t_document WHERE document_type='DISPATCH_LEDGER'"),
+                "FULL/MASK/LIMITED の3レンディションが文書台帳に入る");
+
+        // 台帳に受領確認は無い
+        mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/"
+                        + deliveryId + "/confirm").with(csrf()))
+                .andExpect(status().isBadRequest());
+
+        // 営業は保管済み台帳を取得できない。マネージャーはmask版のみ
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-documents/"
+                        + deliveryId + "/download")
+                        .with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isForbidden());
+        byte[] managerPdf = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + deliveryId + "/download")
+                        .with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(extractPdfText(managerPdf)).doesNotContain("doc engineer");
+    }
+
+    @Test
+    void 苦情の追加と訂正と取消が台帳に反映され前に確定したPDFは変わらない() throws Exception {
+        long contractId = insertContractWithProfile();
+        long firstId = generate(contractId, "DISPATCH_LEDGER", "INTERNAL");
+        byte[] pdfBefore = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + firstId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(extractPdfText(pdfBefore)).contains("12. 苦情の処理", "該当なし");
+
+        // 苦情を追加すると一覧に変更の知らせが出て、作り直すと台帳に載る
+        insertComplaint(contractId, "evt-1023-1", "CREATED", null, "苦情内容A");
+        String listJson = mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-documents"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(objectMapper.readTree(listJson).path("data").get(0)
+                .path("contentChangedAfterDelivery").asBoolean()).isTrue();
+        long secondId = generate(contractId, "DISPATCH_LEDGER", "INTERNAL");
+        assertThat(secondId).isNotEqualTo(firstId);
+        assertThat(archiveText(secondId)).contains("苦情内容A");
+
+        // 訂正すると新しい内容だけが載る
+        insertComplaint(contractId, "evt-1023-2", "CORRECTED", "evt-1023-1", "苦情内容B");
+        long thirdId = generate(contractId, "DISPATCH_LEDGER", "INTERNAL");
+        assertThat(thirdId).isNotEqualTo(secondId);
+        assertThat(archiveText(thirdId)).contains("苦情内容B").doesNotContain("苦情内容A");
+
+        // 取り消すと台帳から消える
+        insertComplaint(contractId, "evt-1023-3", "CANCELLED", "evt-1023-2", null);
+        long fourthId = generate(contractId, "DISPATCH_LEDGER", "INTERNAL");
+        assertThat(fourthId).isNotEqualTo(thirdId);
+        assertThat(archiveText(fourthId)).doesNotContain("苦情内容B");
+
+        // 前に確定したPDFは変わらない
+        byte[] pdfAfter = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + firstId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(pdfAfter).isEqualTo(pdfBefore);
+    }
+
+    private void insertComplaint(long contractId, String eventId, String eventType,
+                                 String supersedesEventId, String content) {
+        jdbcTemplate.update("INSERT INTO t_compliance_complaint_history "
+                        + "(tenant_id, contract_id, worker_id, event_id, event_type, "
+                        + "supersedes_event_id, case_id, received_at, content, action, resolution, notified_at) "
+                        + "VALUES ('default', ?, (SELECT engineer_id FROM t_contract WHERE id=?), "
+                        + "?, ?, ?, 'case-1023', '2026-06-01', ?, '対応した', '解決した', '2026-06-10')",
+                contractId, contractId, eventId, eventType, supersedesEventId, content);
     }
 }

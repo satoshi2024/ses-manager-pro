@@ -160,8 +160,8 @@ class ComplianceDocumentGeneratorTest {
                 .filteredOn(row -> row.labelKey().equals("doc.workerName"))
                 .extracting(row -> row.value())
                 .containsExactly("—");
-        // 非sensitive（契約No・期間）はMASKでも見える
-        assertThat(rows(masked, "doc.section.worker"))
+        // 非sensitive（契約Noは冒頭の事業所欄、#1023）はMASKでも見える
+        assertThat(rows(masked, "doc.section.workplace"))
                 .filteredOn(row -> row.labelKey().equals("doc.contractNo"))
                 .extracting(row -> row.value())
                 .containsExactly("C-100");
@@ -180,9 +180,11 @@ class ComplianceDocumentGeneratorTest {
 
         ComplianceDocumentGenerator.Content content = generator.build(contract(), snapshot(),
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
+        // #1023: 項目3は無期／有期と雇用契約期間、項目4は60歳以上か否かを出す
         assertThat(rows(content, "doc.section.worker"))
                 .extracting(row -> row.value())
-                .contains("男性", "60歳以上", "有期", "2025年4月1日（火） 〜 2026年3月31日（火）", "×", "○");
+                .contains("男性", "60歳以上", "有期",
+                        "2025年4月1日（火） 〜 2026年3月31日（火）", "×");
 
         // worker snapshot由来項目はsensitive（MASKでマスク）
         ComplianceDocumentGenerator.Content masked = generator.build(contract(), snapshot(),
@@ -303,14 +305,19 @@ class ComplianceDocumentGeneratorTest {
         worker.setHealthInsuranceStatus("SUBMITTED");
         worker.setPensionInsuranceStatus("NOT_SUBMITTED");
         worker.setEmploymentInsuranceStatus("加入済み");
-        for (String type : java.util.List.of(ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER,
-                ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE)) {
-            assertThat(rows(generator.build(contract(), snapshot(), type, "FULL", "山田太郎", worker),
-                    "doc.section.insurance"))
-                    .extracting(row -> row.value()).as(type)
-                    .contains("提出済み", "未提出", "未確認")
-                    .doesNotContain("SUBMITTED", "NOT_SUBMITTED", "加入済み");
-        }
+        // 通知書は提出済み／未提出、台帳は資格取得届の有無として有／無で出す（#1023）
+        assertThat(rows(generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE, "FULL", "山田太郎", worker),
+                "doc.section.insurance"))
+                .extracting(row -> row.value())
+                .contains("提出済み", "未提出", "未確認")
+                .doesNotContain("SUBMITTED", "NOT_SUBMITTED", "加入済み");
+        assertThat(rows(generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker),
+                "doc.section.insurance"))
+                .extracting(row -> row.value())
+                .contains("有（提出済み）", "無（未提出）", "未確認")
+                .doesNotContain("SUBMITTED", "NOT_SUBMITTED", "加入済み");
     }
 
     @Test
@@ -342,7 +349,8 @@ class ComplianceDocumentGeneratorTest {
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", null);
         assertThat(rows(ledger, "doc.section.limitation"))
                 .extracting(row -> row.value())
-                .contains("期間制限の対象外（無期雇用）", "無期雇用", "雇用条件の登録（無期）")
+                .contains("期間制限の対象外（無期雇用）／根拠：雇用条件の登録（無期）",
+                        "期間制限の対象外（無期雇用）", "雇用条件の登録（無期）")
                 .doesNotContain("2029年1月1日（月）", "2027年1月1日（金）");
 
         // worker snapshot の無期・60歳以上は生成日の値なので、これだけでは対象外と印字しない
@@ -366,6 +374,6 @@ class ComplianceDocumentGeneratorTest {
         assertThat(rows(employment, "doc.section.limitation"))
                 .extracting(row -> row.value())
                 .contains("期間制限の対象外（60歳以上）", "60歳以上")
-                .doesNotContain("2029年1月1日（月）", "2027年1月1日（金）");
+                .doesNotContain("2029-01-01", "2027-01-01");
     }
 }

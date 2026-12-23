@@ -83,7 +83,8 @@ class TreatmentCompliance1026ApiTest {
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
             "employmentInsuranceStatus", "employmentInsuranceMissingReason", "employmentInsuranceExpectedDate",
             "instructionRoute", "subcontractAllowed", "acceptanceMethod",
-            "dispatchPeriodStart", "dispatchPeriodEnd", "breakDetails");
+            "dispatchPeriodStart", "dispatchPeriodEnd", "breakDetails",
+            "holidayWorkDetail", "businessClassificationCode");
 
     @Autowired
     private MockMvc mockMvc;
