@@ -150,6 +150,15 @@ public interface DocumentService {
     void confirmIfDraft(Long documentId);
 
     /**
+     * 起算日を {@code transactionDate} に改め、種別の保存年数から保存期限を計算し直して延ばす（#1026）。
+     * 今の保存期限より短くなる場合と、廃棄済みなど確定済みでない文書は何も変えない。
+     *
+     * @param documentId      文書ID
+     * @param transactionDate 新しい起算日
+     */
+    void extendRetention(Long documentId, java.time.LocalDate transactionDate);
+
+    /**
      * 登録済み文書を取り消す（DRAFT・CONFIRMED・AMENDED → CANCELLED）。
      *
      * <p>台帳登録は業務transactionの外で独立にcommitされるため、登録後の

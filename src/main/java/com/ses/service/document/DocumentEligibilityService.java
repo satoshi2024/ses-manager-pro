@@ -294,6 +294,40 @@ public class DocumentEligibilityService {
     }
 
     /**
+     * 確定済み・版追加済みの文書の起算日と保存期限を後ろへ延ばす（状態は変えない）。短くする変更はしない。
+     * 起算日を持つ業務の台帳（労使協定の有効期間の末日など）を延ばしたときに使う（#1026）。
+     * 保存を長くするだけなので、legal hold 中でも変えてよい。
+     *
+     * @return 保存期限を変えた場合 true。保存期限が既に同日以後・対象外の状態なら何もせず false
+     * @throws BusinessException 409 snapshotの後に文書が更新された
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public boolean extendRetention(Document snapshot, LocalDate transactionDate, LocalDate retentionUntil) {
+        Objects.requireNonNull(retentionUntil, "retentionUntil");
+        AuthorizationEpochAnchor.Document anchor = anchorOf(snapshot);
+        fence.lockForUpdate(anchor);
+        if (!STATUS_CONFIRMED.equals(snapshot.getStatus()) && !STATUS_AMENDED.equals(snapshot.getStatus())) {
+            return false;
+        }
+        if (snapshot.getRetentionUntil() != null && !snapshot.getRetentionUntil().isBefore(retentionUntil)) {
+            return false;
+        }
+        long version = requireVersion(snapshot);
+        int updated = documentMapper.update(null, new LambdaUpdateWrapper<Document>()
+                .eq(Document::getId, anchor.documentId())
+                .eq(Document::getTenantId, anchor.tenantId())
+                .eq(Document::getVersion, version)
+                .in(Document::getStatus, STATUS_CONFIRMED, STATUS_AMENDED)
+                .set(Document::getTransactionDate, transactionDate)
+                .set(Document::getRetentionUntil, retentionUntil)
+                .set(Document::getVersion, version + 1));
+        if (updated == 0) {
+            throw BusinessException.of(409, "error.document.optimisticLock");
+        }
+        return true;
+    }
+
+    /**
      * 版追加に伴い確定済み文書をAMENDEDにする（増分しない）。Spring経路の版追加は
      * {@code DocumentMetadataCommitService.commitVersion} が同じ規則で行い、本メソッドは直接生成された旧test adapter
      * （{@code DocumentServiceImpl} の metadata commit service 未注入時）だけが使う。

@@ -14,6 +14,9 @@ const DispatchRecords = (function () {
     let historyModal = null;
     let editMode = 'add'; // add / processing / correct / cancel / bulk
     let targetRow = null;
+    let currentEventId = null; // 入力画面を開くたびに1回だけ作る冪等キー
+    let saving = false;
+    let currentPage = 1;
 
     function t(key, fallback) {
         return SES.i18n.t(key, fallback);
@@ -28,6 +31,24 @@ const DispatchRecords = (function () {
             return window.crypto.randomUUID();
         }
         return 'ui-' + Date.now() + '-' + Math.floor(Math.random() * 1000000000);
+    }
+
+    /** 今日の日付（利用者の時刻帯）。toISOString はUTCなので、日本時間の9時まで前日になる。 */
+    function localToday() {
+        const now = new Date();
+        return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0')
+            + '-' + String(now.getDate()).padStart(2, '0');
+    }
+
+    function onRowAction() {
+        const kind = this.getAttribute('data-kind');
+        const eventId = this.getAttribute('data-event-id');
+        switch (this.getAttribute('data-dr-action')) {
+            case 'history': showHistory(kind, eventId); break;
+            case 'processing': openProcessing(eventId); break;
+            case 'correct': openCorrect(kind, eventId); break;
+            case 'cancel': openCancel(kind, eventId); break;
+        }
     }
 
     function canWrite() {
@@ -45,6 +66,7 @@ const DispatchRecords = (function () {
         } else {
             return;
         }
+        $('#dr-table-body').on('click', '[data-dr-action]', onRowAction);
         if (canWrite()) {
             modal = new bootstrap.Modal(document.getElementById('dispatchRecordModal'));
             $('#dr-kind').on('change', function () {
@@ -53,8 +75,6 @@ const DispatchRecords = (function () {
             });
             $('#dr-recordKind').on('change', applyFieldVisibility);
             $('#dr-contract').on('change', syncWorkerFromContract);
-            const today = new Date().toISOString().slice(0, 10);
-            $('.dr-date').attr('max', today);
         }
         if (document.getElementById('dispatchRecordHistoryModal')) {
             historyModal = new bootstrap.Modal(document.getElementById('dispatchRecordHistoryModal'));
@@ -88,11 +108,14 @@ const DispatchRecords = (function () {
         if (customerId) params.set('customerId', customerId);
         if (from) params.set('from', from);
         if (to) params.set('to', to);
-        const query = params.toString();
-        return '/api/dispatch-management/records' + (query ? '?' + query : '');
+        params.set('current', currentPage);
+        params.set('size', 20);
+        return '/api/dispatch-management/records?' + params.toString();
     }
 
-    function loadList() {
+    /** 一覧を読む。page を渡さなければ1ページ目（絞り込みの変更時）。 */
+    function loadList(page) {
+        currentPage = page || 1;
         $('#dr-table-body').html('<tr><td colspan="7" class="text-center text-muted py-4">'
             + '<div class="spinner-border spinner-border-sm me-2"></div>'
             + esc(t('common.msg.loading', '読み込み中...')) + '</td></tr>');
@@ -104,6 +127,17 @@ const DispatchRecords = (function () {
                     if (mode === 'contract') {
                         // 派遣契約で管理者・HR・マネージャーのときだけカードを出す。
                         $('#dispatch-records-card').removeClass('d-none');
+                    }
+                    if (mode === 'management') {
+                        const data = res.data || {};
+                        if (!(data.records || []).length && data.pages > 0 && currentPage > data.pages) {
+                            // 取消しなどで最後のページが空になったら、残っている最後のページへ戻す。
+                            loadList(data.pages);
+                            return;
+                        }
+                        renderRows(data.records || []);
+                        SES.pagination.render('dr-pagination', data.current || 1, data.pages || 0, loadList);
+                        return;
                     }
                     renderRows(res.data || []);
                 } else {
@@ -171,20 +205,19 @@ const DispatchRecords = (function () {
                     ? '<span class="status-badge status-success">' + esc(t('dispatchRecord.status.resolved', '処理済み')) + '</span>'
                     : '<span class="status-badge status-warning">' + esc(t('dispatchRecord.status.unresolved', '未処理')) + '</span>')
                 : '';
-            let actions = '<button type="button" class="btn btn-sm btn-outline-secondary" onclick="DispatchRecords.showHistory(\''
-                + esc(row.kind) + '\',\'' + esc(row.eventId) + '\')">'
-                + esc(t('dispatchRecord.btn.history', '履歴')) + '</button>';
+            // eventId は自由な文字列なので onclick へ入れず data 属性で渡し、委譲したhandlerで読む。
+            const button = function (action, style, label) {
+                return '<button type="button" class="btn btn-sm ' + style + '" data-dr-action="' + action
+                    + '" data-kind="' + esc(row.kind) + '" data-event-id="' + esc(row.eventId) + '">'
+                    + esc(label) + '</button>';
+            };
+            let actions = button('history', 'btn-outline-secondary', t('dispatchRecord.btn.history', '履歴'));
             if (canWrite()) {
                 if (row.kind === 'complaints') {
-                    actions += ' <button type="button" class="btn btn-sm btn-outline-primary" onclick="DispatchRecords.openProcessing(\''
-                        + esc(row.eventId) + '\')">' + esc(t('dispatchRecord.btn.addProcessing', '処理を追加')) + '</button>';
+                    actions += ' ' + button('processing', 'btn-outline-primary', t('dispatchRecord.btn.addProcessing', '処理を追加'));
                 }
-                actions += ' <button type="button" class="btn btn-sm btn-outline-secondary" onclick="DispatchRecords.openCorrect(\''
-                    + esc(row.kind) + '\',\'' + esc(row.eventId) + '\')">'
-                    + esc(t('dispatchRecord.btn.correct', '訂正')) + '</button>'
-                    + ' <button type="button" class="btn btn-sm btn-outline-danger" onclick="DispatchRecords.openCancel(\''
-                    + esc(row.kind) + '\',\'' + esc(row.eventId) + '\')">'
-                    + esc(t('dispatchRecord.btn.cancelRecord', '取消し')) + '</button>';
+                actions += ' ' + button('correct', 'btn-outline-secondary', t('dispatchRecord.btn.correct', '訂正'))
+                    + ' ' + button('cancel', 'btn-outline-danger', t('dispatchRecord.btn.cancelRecord', '取消し'));
             }
             const workerCell = mode === 'management'
                 ? '<td class="py-3">' + esc(row.workerName || '-') + '</td>'
@@ -278,6 +311,8 @@ const DispatchRecords = (function () {
 
     function openModal(titleKey, fallback) {
         $('#dr-modal-title').text(t(titleKey, fallback));
+        currentEventId = newEventId();
+        $('.dr-date').attr('max', localToday());
         applyFieldVisibility();
         modal.show();
     }
@@ -404,7 +439,7 @@ const DispatchRecords = (function () {
     }
 
     function collectPayload() {
-        const payload = { eventId: newEventId() };
+        const payload = { eventId: currentEventId };
         if (mode === 'management' && editMode !== 'bulk') {
             const workerId = valueOrNull('#dr-worker');
             const contractIdValue = valueOrNull('#dr-contract');
@@ -465,22 +500,29 @@ const DispatchRecords = (function () {
         }
         if (mode === 'contract') {
             const base = '/api/contracts/' + contractId + '/dispatch-records/' + currentKind;
-            if (editMode === 'correct') return base + '/' + targetRow.eventId + '/correct';
-            if (editMode === 'cancel') return base + '/' + targetRow.eventId + '/cancel';
+            if (editMode === 'correct') return base + '/' + encodeURIComponent(targetRow.eventId) + '/correct';
+            if (editMode === 'cancel') return base + '/' + encodeURIComponent(targetRow.eventId) + '/cancel';
             return base;
         }
         const base = '/api/dispatch-management/records/' + currentKind;
-        if (editMode === 'correct') return base + '/' + targetRow.eventId + '/correct';
-        if (editMode === 'cancel') return base + '/' + targetRow.eventId + '/cancel';
+        if (editMode === 'correct') return base + '/' + encodeURIComponent(targetRow.eventId) + '/correct';
+        if (editMode === 'cancel') return base + '/' + encodeURIComponent(targetRow.eventId) + '/cancel';
         return base;
     }
 
     function save() {
+        if (saving) return;
         const payload = collectPayload();
         if (editMode === 'bulk') {
             payload.workerIds = ($('#dr-workers').val() || []).map(Number);
         }
+        saving = true;
+        $('#dr-save-btn').prop('disabled', true);
         $.ajax({
+            complete: function () {
+                saving = false;
+                $('#dr-save-btn').prop('disabled', false);
+            },
             url: saveUrl(),
             method: 'POST',
             contentType: 'application/json',
@@ -499,15 +541,15 @@ const DispatchRecords = (function () {
                         Toast.success(t('dispatchRecord.msg.saved', '記録を保存しました'));
                     }
                     modal.hide();
-                    loadList();
+                    loadList(currentPage);
                 } else {
-                    Toast.error(res.message || t('dispatchRecord.loadFailed', '派遣の記録の取得に失敗しました'));
+                    Toast.error(res.message || t('common.msg.saveFail', '保存に失敗しました'));
                 }
             },
             error: function (err) {
-                Toast.error(errorMessage(err) || t('dispatchRecord.loadFailed', '派遣の記録の取得に失敗しました'));
+                Toast.error(errorMessage(err) || t('common.msg.saveFail', '保存に失敗しました'));
                 if (err && err.status === 409) {
-                    loadList();
+                    loadList(currentPage);
                 }
             }
         });
@@ -519,8 +561,8 @@ const DispatchRecords = (function () {
 
     function showHistory(kind, eventId) {
         const url = mode === 'contract'
-            ? '/api/contracts/' + contractId + '/dispatch-records/' + kind + '/' + eventId + '/history'
-            : '/api/dispatch-management/records/' + kind + '/' + eventId + '/history';
+            ? '/api/contracts/' + contractId + '/dispatch-records/' + kind + '/' + encodeURIComponent(eventId) + '/history'
+            : '/api/dispatch-management/records/' + kind + '/' + encodeURIComponent(eventId) + '/history';
         $.ajax({
             url: url,
             method: 'GET',

@@ -123,6 +123,24 @@ class FlywayV244DispatchRecordsMySqlTest {
             assertThrows(SQLException.class, () -> statement.executeUpdate(
                     "DELETE FROM t_contract WHERE id = 990244"));
 
+            // 4表をまたぐ一覧のSQLが実MySQLでも動き、訂正で置き換わった行を出さない
+            org.apache.ibatis.session.Configuration configuration =
+                    new com.baomidou.mybatisplus.core.MybatisConfiguration(
+                            new org.apache.ibatis.mapping.Environment("v244",
+                                    new org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory(),
+                                    new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true)));
+            configuration.addInterceptor(new com.ses.config.MyBatisPlusConfig().mybatisPlusInterceptor());
+            configuration.addMapper(com.ses.mapper.DispatchRecordListMapper.class);
+            try (var session = new com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder()
+                    .build(configuration).openSession()) {
+                var page = session.getMapper(com.ses.mapper.DispatchRecordListMapper.class).selectEffectivePage(
+                        com.ses.common.util.PageUtils.safePage(1, 2), "default", null, 990244L, null, null,
+                        null, null, null, null);
+                assertEquals(4, page.getTotal());
+                assertEquals(List.of("v244-old-complaint", "v244-measure"), page.getRecords().stream()
+                        .map(com.ses.dto.dispatch.DispatchRecordListKey::getEventId).toList());
+            }
+
             // UPDATE／DELETEはtriggerが拒否する（新列の更新も含む）
             for (String table : List.of("t_compliance_complaint_history", "t_training_history",
                     "t_career_consulting_history", "t_employment_stability_history")) {

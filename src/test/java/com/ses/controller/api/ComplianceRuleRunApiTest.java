@@ -45,9 +45,9 @@ class ComplianceRuleRunApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.contractsEvaluated").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
-                .andExpect(jsonPath("$.data.opened").value(org.hamcrest.Matchers.greaterThanOrEqualTo(11)));
+                .andExpect(jsonPath("$.data.opened").value(org.hamcrest.Matchers.greaterThanOrEqualTo(13)));
         int firstCount = queryInt("SELECT COUNT(*) FROM t_compliance_finding WHERE contract_id=" + contractId);
-        assertEquals(11, firstCount, "欠落profileの派遣契約には抵触日2+責任者3+保険3+明示書2+雇用条件1=11件のMISSING findingが立つはず");
+        assertEquals(13, firstCount, "欠落profileの派遣契約には抵触日2+責任者3+保険3+明示書2+雇用条件1+派遣先待遇情報1+派遣時の待遇明示書1=13件のMISSING findingが立つはず");
 
         // 2回目（同一rule再実行）: opened=0で重複しない（Demo: ruleを2回実行して件数が増えない）
         mockMvc.perform(post("/api/compliance/rules/run").with(csrf()))
@@ -66,8 +66,8 @@ class ComplianceRuleRunApiTest {
         assertEquals(2, queryInt("SELECT COUNT(*) FROM t_compliance_finding WHERE contract_id=" + contractId
                 + " AND code IN ('MISSING_WORKPLACE_LIMITATION_DATE','MISSING_ORGANIZATION_LIMITATION_DATE')"
                 + " AND status='RESOLVED'"), "補完した抵触日findingはRESOLVEDになるはず");
-        assertEquals(9, queryInt("SELECT COUNT(*) FROM t_compliance_finding WHERE contract_id=" + contractId
-                + " AND status='OPEN'"), "未補完のfinding（責任者/保険/明示書/雇用条件）はOPENのまま");
+        assertEquals(11, queryInt("SELECT COUNT(*) FROM t_compliance_finding WHERE contract_id=" + contractId
+                + " AND status='OPEN'"), "未補完のfinding（責任者/保険/明示書/雇用条件/待遇）はOPENのまま");
     }
 
     private long insertContractAndProfile() {

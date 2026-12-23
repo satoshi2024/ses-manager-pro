@@ -185,7 +185,7 @@
             </div>
             <div class="modal-footer border-theme bg-tertiary">
                 <button type="button" class="btn btn-outline-secondary text-muted border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
-                <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="DispatchRecords.save()">
+                <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="dr-save-btn" onclick="DispatchRecords.save()">
                     <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
                 </button>
             </div>

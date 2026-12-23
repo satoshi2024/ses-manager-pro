@@ -55,6 +55,9 @@ class DispatchRecordApiTest {
     @Autowired
     private TrainingHistoryMapper trainingHistoryMapper;
 
+    @Autowired
+    private com.ses.mapper.DispatchRecordListMapper dispatchRecordListMapper;
+
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
@@ -110,9 +113,9 @@ class DispatchRecordApiTest {
                         .param("customerId", String.valueOf(f.customerId()))
                         .param("from", "2026-06-01").param("to", "2026-06-30"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].workerName").value("記録確認用要員"))
-                .andExpect(jsonPath("$.data[0].customerName").value("記録確認用顧客"));
+                .andExpect(jsonPath("$.data.records.length()").value(1))
+                .andExpect(jsonPath("$.data.records[0].workerName").value("記録確認用要員"))
+                .andExpect(jsonPath("$.data.records[0].customerName").value("記録確認用顧客"));
     }
 
     @Test
@@ -242,7 +245,82 @@ class DispatchRecordApiTest {
         mockMvc.perform(get("/api/dispatch-management/records")
                         .param("workerId", String.valueOf(engineerId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(2));
+                .andExpect(jsonPath("$.data.records.length()").value(2));
+    }
+
+    @Test
+    void 全体の一覧はDBで有効な行だけに絞り未処理の苦情を先にページ分けする() throws Exception {
+        Fixture f = insertFixture("派遣", "稼動中");
+        String base = "/api/contracts/" + f.contractId() + "/dispatch-records";
+        for (int i = 1; i <= 3; i++) {
+            mockMvc.perform(post(base + "/trainings").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content(trainingBody("ev-page-t" + i)))
+                    .andExpect(status().isOk());
+        }
+        // 取消した訓練は出ない
+        mockMvc.perform(post(base + "/trainings/ev-page-t3/cancel").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"ev-page-t3-x\",\"reason\":\"架空の理由\"}"))
+                .andExpect(status().isOk());
+        // 処理済みの案件（2行）と未処理の案件（1行、日付は一番古い）
+        mockMvc.perform(post(base + "/complaints").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"ev-page-a\",\"caseId\":\"page-a\",\"complaintType\":\"CLIENT\","
+                                + "\"receivedAt\":\"2026-06-10\",\"content\":\"架空の苦情A\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(base + "/complaints").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"ev-page-a2\",\"caseId\":\"page-a\",\"complaintType\":\"CLIENT\","
+                                + "\"receivedAt\":\"2026-06-10\",\"resolution\":\"架空の結果\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(base + "/complaints").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"ev-page-b\",\"complaintType\":\"CLIENT\","
+                                + "\"receivedAt\":\"2026-01-05\",\"content\":\"架空の苦情B\"}"))
+                .andExpect(status().isOk());
+
+        String contract = String.valueOf(f.contractId());
+        mockMvc.perform(get("/api/dispatch-management/records").param("contractId", contract)
+                        .param("current", "1").param("size", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(5))
+                .andExpect(jsonPath("$.data.pages").value(2))
+                .andExpect(jsonPath("$.data.records.length()").value(3))
+                .andExpect(jsonPath("$.data.records[0].eventId").value("ev-page-b"))
+                .andExpect(jsonPath("$.data.records[0].resolved").value(false))
+                .andExpect(jsonPath("$.data.records[1].caseId").value("page-a"))
+                .andExpect(jsonPath("$.data.records[1].resolved").value(true));
+        mockMvc.perform(get("/api/dispatch-management/records").param("contractId", contract)
+                        .param("current", "2").param("size", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(2))
+                .andExpect(jsonPath("$.data.records[0].kind").value("trainings"));
+        // 全件取得は許さず、件数は上限へ丸める
+        mockMvc.perform(get("/api/dispatch-management/records").param("contractId", contract)
+                        .param("size", "-1"))
+                .andExpect(jsonPath("$.data.size").value(20));
+        mockMvc.perform(get("/api/dispatch-management/records").param("contractId", contract)
+                        .param("size", "999999"))
+                .andExpect(jsonPath("$.data.size").value(1000));
+    }
+
+    @Test
+    void データ範囲が限られる人には範囲内の契約と契約なし記録だけが出る() {
+        Fixture inside = insertFixture("派遣", "稼動中");
+        Fixture outside = insertFixture("派遣", "稼動中");
+        for (Fixture f : java.util.List.of(inside, outside)) {
+            jdbcTemplate.update("INSERT INTO t_career_consulting_history (tenant_id, contract_id, worker_id, "
+                    + "event_id, consulting_date) VALUES ('default', ?, ?, ?, '2026-06-01')",
+                    f.contractId(), f.engineerId(), "scope-c-" + f.contractId());
+            jdbcTemplate.update("INSERT INTO t_career_consulting_history (tenant_id, contract_id, worker_id, "
+                    + "event_id, consulting_date) VALUES ('default', NULL, ?, ?, '2026-05-01')",
+                    f.engineerId(), "scope-w-" + f.engineerId());
+        }
+        var page = dispatchRecordListMapper.selectEffectivePage(
+                com.ses.common.util.PageUtils.safePage(1, 100), "default", "consultings", null, null, null,
+                null, null, java.util.Set.of(inside.contractId()), java.util.Set.of(inside.engineerId()));
+        assertEquals(java.util.List.of("scope-c-" + inside.contractId(), "scope-w-" + inside.engineerId()),
+                page.getRecords().stream().map(com.ses.dto.dispatch.DispatchRecordListKey::getEventId).toList());
+        assertEquals(0, dispatchRecordListMapper.selectEffectivePage(
+                com.ses.common.util.PageUtils.safePage(1, 100), "default", null, null, null, null,
+                null, null, java.util.Set.of(), java.util.Set.of()).getTotal());
     }
 
     @Test

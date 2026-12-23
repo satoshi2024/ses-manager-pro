@@ -1,5 +1,6 @@
 package com.ses.controller.api;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.dispatch.DispatchRecordBulkTrainingRequest;
 import com.ses.dto.dispatch.DispatchRecordDto;
@@ -32,14 +33,17 @@ public class DispatchRecordApiController {
     private final DispatchRecordService dispatchRecordService;
 
     @GetMapping
-    public ApiResult<List<DispatchRecordDto>> list(
+    public ApiResult<Page<DispatchRecordDto>> list(
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) Long workerId,
             @RequestParam(required = false) Long customerId,
             @RequestParam(required = false) Long contractId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return ApiResult.success(dispatchRecordService.listOverall(kind, workerId, customerId, contractId, from, to));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "1") long current,
+            @RequestParam(defaultValue = "20") long size) {
+        return ApiResult.success(dispatchRecordService.listOverall(
+                kind, workerId, customerId, contractId, from, to, current, size));
     }
 
     @GetMapping("/options")

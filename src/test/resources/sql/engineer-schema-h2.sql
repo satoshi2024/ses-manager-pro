@@ -4426,7 +4426,8 @@ CREATE TABLE IF NOT EXISTS t_treatment_explanation_history (
   recorded_by           BIGINT,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
-  deleted_flag          TINYINT NOT NULL DEFAULT 0
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_treatment_explanation_correction UNIQUE (correction_of_id)
 );
 ALTER TABLE t_contract_compliance_profile ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
 ALTER TABLE t_contract_compliance_snapshot ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;

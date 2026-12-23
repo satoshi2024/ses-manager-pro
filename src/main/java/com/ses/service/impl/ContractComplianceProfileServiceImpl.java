@@ -183,7 +183,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         validate(dto, contract, existing, isMaskedRole(role));
         if (!isMaskedRole(role)) {
             normalizeInsurance(dto);
-            normalizeLimitationExemption(dto, contract);
+            normalizeLimitationExemption(dto, contract, existing);
         }
         applyDefaultDispatchOffice(dto, contract);
         if (isMaskedRole(role)) {
@@ -541,7 +541,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             throw BusinessException.of(400, "contract.compliance.invalidUser");
         }
         if (!maskedRole) {
-            validateTreatmentScheme(dto, existing);
+            validateTreatmentScheme(dto, contract, existing);
             // 保険3種は選択式（#1021）。masked role（マネージャー）は値を見られないため
             // 検証せず、現値をそのまま保持する（自由入力の既存値でも保存を止めない）。
             validateInsurance(dto.getHealthInsuranceStatus(), dto.getHealthInsuranceMissingReason(),
@@ -581,8 +581,11 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
      * 対象外の選択式化（#1025）。無期・60歳以上は雇用条件・生年月日から自動で決め、
      * 手入力だけでは対象外にしない。他の理由は根拠の入力を必須にする。
      * 旧・自由入力の値は選び直しを求める（保険3種と同じ扱い）。
+     * 前に自動で入った理由が今の判定と合わなくなったときは、拒まずに理由と根拠を空にする
+     * （画面は保存済みの値をそのまま送るため、拒むと契約を保存し直せなくなる）。
      */
-    private void normalizeLimitationExemption(ContractComplianceProfileSaveDto dto, Contract contract) {
+    private void normalizeLimitationExemption(ContractComplianceProfileSaveDto dto, Contract contract,
+                                              ContractComplianceProfile existing) {
         String type = dto.getLimitationExemptionType();
         java.time.LocalDate dispatchStart = dto.getDispatchPeriodStart() != null
                 ? dto.getDispatchPeriodStart() : contract.getStartDate();
@@ -597,8 +600,14 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                             ? "雇用条件の登録（無期）" : "生年月日と派遣開始日（60歳以上）");
             return;
         }
-        if (type == null || type.isBlank()) {
+        com.ses.service.compliance.LimitationExemptionType stored = existing == null ? null
+                : com.ses.service.compliance.LimitationExemptionType.fromCode(existing.getLimitationExemptionType());
+        boolean staleAutomatic = stored != null && stored.automatic();
+        if (type == null || type.isBlank() || (staleAutomatic && stored.name().equals(type))) {
             dto.setLimitationExemptionType(null);
+            if (staleAutomatic) {
+                dto.setLimitationExemptionBasis(null);
+            }
             return;
         }
         com.ses.service.compliance.LimitationExemptionType selected =
@@ -619,9 +628,10 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
      * - 選択肢に無い自由入力の既存値はそのまま保存できず、選び直しが要る
      * - 協定方式は有効な協定の選択が必須で、協定対象の印は「対象」でなければならない
      * - 均等・均衡方式・未選択では協定を選べず、協定対象の印も付けられない
+     * - まだ始まっていない協定は新しい選択では選べない（基準日は {@link #agreementReferenceDate}）
      * - 期限切れ・無効な協定は新しい選択では選べない（既存の選択の保持は許し、指摘で知らせる）
      */
-    private void validateTreatmentScheme(ContractComplianceProfileSaveDto dto,
+    private void validateTreatmentScheme(ContractComplianceProfileSaveDto dto, Contract contract,
                                          ContractComplianceProfile existing) {
         String scheme = dto.getTreatmentScheme();
         if (scheme != null && scheme.isBlank()) {
@@ -653,6 +663,10 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                     && agreement.getValidTo().isBefore(dto.getDispatchPeriodStart())))) {
                 throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementExpired");
             }
+            if (newlySelected && agreement.getValidFrom() != null
+                    && agreement.getValidFrom().isAfter(agreementReferenceDate(dto, contract))) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementNotStarted");
+            }
             if (dto.getDispatchOfficeId() != null && agreement.getDispatchOfficeId() != null
                     && !dto.getDispatchOfficeId().equals(agreement.getDispatchOfficeId())) {
                 throw BusinessException.of(400, "contract.compliance.treatmentScheme.officeMismatch");
@@ -662,6 +676,17 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 throw BusinessException.of(400, "contract.compliance.treatmentScheme.targetMismatch");
             }
         }
+    }
+
+    /**
+     * 協定が始まっているかを見る基準日。派遣の開始前なら派遣の開始日、派遣中なら今日。
+     * 開始日だけで見ると、派遣の途中で更新した協定へ切り替えられなくなるため。
+     */
+    private static LocalDate agreementReferenceDate(ContractComplianceProfileSaveDto dto, Contract contract) {
+        LocalDate start = dto.getDispatchPeriodStart() != null
+                ? dto.getDispatchPeriodStart() : contract.getStartDate();
+        LocalDate today = LocalDate.now();
+        return start != null && start.isAfter(today) ? start : today;
     }
 
     /** マネージャーは方式と協定対象の印を見られるが、変えられない（#1026）。 */

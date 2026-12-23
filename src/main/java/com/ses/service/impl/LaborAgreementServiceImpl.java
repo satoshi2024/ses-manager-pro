@@ -5,12 +5,19 @@ import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.dispatch.LaborAgreementDto;
 import com.ses.dto.dispatch.LaborAgreementSaveRequest;
+import com.ses.entity.ContractComplianceProfile;
+import com.ses.entity.ContractComplianceSnapshot;
 import com.ses.entity.DispatchOffice;
+import com.ses.entity.EngineerDispatchEmployment;
 import com.ses.entity.LaborAgreement;
 import com.ses.entity.SysUser;
+import com.ses.mapper.ContractComplianceProfileMapper;
+import com.ses.mapper.ContractComplianceSnapshotMapper;
 import com.ses.mapper.DispatchOfficeMapper;
+import com.ses.mapper.EngineerDispatchEmploymentMapper;
 import com.ses.mapper.LaborAgreementMapper;
 import com.ses.mapper.SysUserMapper;
+import com.ses.service.DocumentService;
 import com.ses.service.LaborAgreementService;
 import com.ses.service.NotificationService;
 import com.ses.service.compliance.ComplianceTenantResolver;
@@ -50,6 +57,10 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     private final NotificationService notificationService;
     private final TreatmentDocumentRegistrar documentRegistrar;
     private final ComplianceTenantResolver tenantResolver;
+    private final DocumentService documentService;
+    private final ContractComplianceProfileMapper profileMapper;
+    private final ContractComplianceSnapshotMapper snapshotMapper;
+    private final EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
 
     @Override
     public List<LaborAgreementDto> listAgreements() {
@@ -89,9 +100,21 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             throw BusinessException.of(409, "laborAgreement.error.versionConflict");
         }
         validate(request);
+        LocalDate previousValidTo = agreement.getValidTo();
+        // 末日を早めると3年の保存（30条の4）を外せるため、協定書の登録後や使った後は拒む。
+        if (previousValidTo != null && request.getValidTo() != null
+                && request.getValidTo().isBefore(previousValidTo)
+                && (agreement.getDocumentId() != null || isUsed(agreement.getId()))) {
+            throw BusinessException.of(400, "laborAgreement.error.validToShortened");
+        }
         applyRequest(agreement, request);
         if (laborAgreementMapper.updateById(agreement) == 0) {
             throw BusinessException.of(409, "laborAgreement.error.versionConflict");
+        }
+        // 末日を延ばしたら、登録済みの協定書の保存期限も「末日＋3年」へ延ばす。
+        if (agreement.getDocumentId() != null && previousValidTo != null
+                && agreement.getValidTo() != null && agreement.getValidTo().isAfter(previousValidTo)) {
+            documentService.extendRetention(agreement.getDocumentId(), agreement.getValidTo());
         }
         return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
     }
@@ -171,6 +194,16 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     static boolean isDeletable(LaborAgreement agreement, LocalDate today) {
         return agreement.getValidTo() != null
                 && !today.isBefore(agreement.getValidTo().plusYears(3));
+    }
+
+    /** 契約のprofile・固定済みsnapshot・要員の雇用条件のどれかで使ったか。 */
+    private boolean isUsed(Long agreementId) {
+        return profileMapper.selectCount(new LambdaQueryWrapper<ContractComplianceProfile>()
+                        .eq(ContractComplianceProfile::getLaborAgreementId, agreementId)) > 0
+                || snapshotMapper.selectCount(new LambdaQueryWrapper<ContractComplianceSnapshot>()
+                        .eq(ContractComplianceSnapshot::getLaborAgreementId, agreementId)) > 0
+                || dispatchEmploymentMapper.selectCount(new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .eq(EngineerDispatchEmployment::getLaborAgreementId, agreementId)) > 0;
     }
 
     private void validate(LaborAgreementSaveRequest request) {

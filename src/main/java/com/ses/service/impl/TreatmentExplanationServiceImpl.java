@@ -3,8 +3,10 @@ package com.ses.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
+import com.ses.entity.Contract;
 import com.ses.entity.Engineer;
 import com.ses.entity.TreatmentExplanationHistory;
+import com.ses.mapper.ContractMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.TreatmentExplanationHistoryMapper;
 import com.ses.service.compliance.ComplianceTenantResolver;
@@ -12,6 +14,7 @@ import com.ses.service.compliance.TreatmentAccess;
 import com.ses.service.compliance.TreatmentDocumentRegistrar;
 import com.ses.service.security.DataScopeService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -32,6 +35,7 @@ public class TreatmentExplanationServiceImpl {
 
     private final TreatmentExplanationHistoryMapper historyMapper;
     private final EngineerMapper engineerMapper;
+    private final ContractMapper contractMapper;
     private final DataScopeService dataScopeService;
     private final TreatmentDocumentRegistrar documentRegistrar;
     private final ComplianceTenantResolver tenantResolver;
@@ -51,11 +55,15 @@ public class TreatmentExplanationServiceImpl {
                                               LocalDate requestedDate, LocalDate explainedDate,
                                               String explainerName, String content,
                                               MultipartFile materialFile) {
+        requireOwnContract(engineerId, contractId);
         return append(engineerId, contractId, requestedDate, explainedDate,
                 explainerName, content, materialFile, null, null);
     }
 
-    /** 訂正は元の行を書き換えず、訂正対象と理由を持つ新しい行を足す。 */
+    /**
+     * 訂正は元の行を書き換えず、訂正対象と理由を持つ新しい行を足す。
+     * 1つの記録への訂正は1件だけで、もう一度直すときは最新の訂正の行を訂正する。
+     */
     @Transactional(rollbackFor = Exception.class)
     public TreatmentExplanationHistory correct(Long engineerId, Long historyId,
                                                LocalDate requestedDate, LocalDate explainedDate,
@@ -74,6 +82,11 @@ public class TreatmentExplanationServiceImpl {
         }
         if (!StringUtils.hasText(correctionReason)) {
             throw BusinessException.of(400, "treatmentExplanation.error.correctionReasonRequired");
+        }
+        if (historyMapper.selectCount(new LambdaQueryWrapper<TreatmentExplanationHistory>()
+                .eq(TreatmentExplanationHistory::getTenantId, tenantId())
+                .eq(TreatmentExplanationHistory::getCorrectionOfId, original.getId())) > 0) {
+            throw BusinessException.of(409, "treatmentExplanation.error.alreadyCorrected");
         }
         return append(engineerId, original.getContractId(),
                 requestedDate == null ? original.getRequestedDate() : requestedDate,
@@ -113,8 +126,27 @@ public class TreatmentExplanationServiceImpl {
             history.setMaterialDocumentId(registered.documentId());
             history.setMaterialFileName(registered.fileName());
         }
-        historyMapper.insert(history);
+        try {
+            historyMapper.insert(history);
+        } catch (DuplicateKeyException e) {
+            // 同時に訂正された場合は correction_of_id の一意制約（V246）で1件に限る。
+            throw BusinessException.of(409, "treatmentExplanation.error.alreadyCorrected");
+        }
         return historyMapper.selectById(history.getId());
+    }
+
+    /** 契約を指定するなら、その要員の契約でなければならない。 */
+    private void requireOwnContract(Long engineerId, Long contractId) {
+        TreatmentAccess.assertAdminOrHr();
+        requireEngineer(engineerId);
+        if (contractId == null) {
+            return;
+        }
+        Contract contract = contractMapper.selectByIdForTenant(contractId, tenantId());
+        if (contract == null || !engineerId.equals(contract.getEngineerId())) {
+            throw BusinessException.of(400, "treatmentExplanation.error.contractMismatch");
+        }
+        dataScopeService.assertAllowedContract(contractId);
     }
 
     private Engineer requireEngineer(Long engineerId) {

@@ -911,6 +911,18 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void extendRetention(Long documentId, LocalDate transactionDate) {
+        Document doc = getDocumentForUpdateOrThrow(documentId);
+        doc.setTransactionDate(transactionDate);
+        LocalDate retentionUntil = computeRetentionUntil(doc);
+        if (retentionUntil != null
+                && documentEligibilityService.extendRetention(doc, transactionDate, retentionUntil)) {
+            log.info("[文書台帳] 保存期限を延長: documentId={} retentionUntil={}", documentId, retentionUntil);
+        }
+    }
+
+    @Override
     // 補償取消は呼出元の業務transactionのrollbackに巻き込まれてはならないため
     // 独立transactionで確定させる（#858 項目12）。呼出元は業務transactionの
     // rollback完了後（afterCompletion）に呼ぶこと。rollback前に呼ぶと、確定

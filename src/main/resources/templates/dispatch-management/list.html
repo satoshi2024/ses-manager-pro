@@ -27,6 +27,8 @@
                     data-bs-target="#dispatch-records-pane" type="button" role="tab"
                     aria-controls="dispatch-records-pane" aria-selected="false"
                     th:text="#{dispatchMgmt.tab.records}">記録</button>
+        </li>
+        <li class="nav-item" role="presentation">
             <button class="nav-link" id="labor-agreement-tab" data-bs-toggle="tab"
                     data-bs-target="#labor-agreement-pane" type="button" role="tab"
                     aria-controls="labor-agreement-pane" aria-selected="false"
@@ -117,14 +119,6 @@
                 </button>
             </div>
 
-        <!-- 労使協定台帳（#1026） -->
-        <div class="tab-pane fade" id="labor-agreement-pane" role="tabpanel"
-             aria-labelledby="labor-agreement-tab" tabindex="0">
-            <div class="d-flex justify-content-end mb-3">
-                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showLaborAgreementModal()">
-                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{laborAgreement.btn.new}">協定を追加</th:block>
-                </button>
-            </div>
             <div class="card bg-card border-theme shadow-sm">
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -141,6 +135,27 @@
                                 </tr>
                             </thead>
                             <tbody class="border-top-0" id="dr-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="d-flex justify-content-end mt-3" id="dr-pagination"></div>
+        </div>
+
+        <!-- 労使協定台帳（#1026） -->
+        <div class="tab-pane fade" id="labor-agreement-pane" role="tabpanel"
+             aria-labelledby="labor-agreement-tab" tabindex="0">
+            <div class="d-flex justify-content-end mb-3">
+                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showLaborAgreementModal()">
+                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{laborAgreement.btn.new}">協定を追加</th:block>
+                </button>
+            </div>
+            <div class="card bg-card border-theme shadow-sm">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
                                     <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.office}">派遣元事業所</th>
                                     <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.targetScope}">対象の範囲</th>
                                     <th class="py-3 text-muted small text-uppercase" th:text="#{laborAgreement.col.period}">有効期間</th>

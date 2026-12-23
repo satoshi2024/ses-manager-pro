@@ -1,11 +1,15 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.dispatch.DispatchRecordBulkTrainingRequest;
 import com.ses.dto.dispatch.DispatchRecordDto;
+import com.ses.dto.dispatch.DispatchRecordListKey;
 import com.ses.dto.dispatch.DispatchRecordOptionsDto;
 import com.ses.dto.dispatch.DispatchRecordSaveRequest;
 import com.ses.entity.CareerConsultingHistory;
@@ -21,6 +25,7 @@ import com.ses.mapper.CareerConsultingHistoryMapper;
 import com.ses.mapper.ComplianceComplaintHistoryMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.DispatchRecordListMapper;
 import com.ses.mapper.EmploymentStabilityHistoryMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.SysUserMapper;
@@ -48,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -72,6 +78,9 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
     private static final List<String> KINDS =
             List.of(KIND_COMPLAINTS, KIND_TRAININGS, KIND_CONSULTINGS, KIND_STABILITY);
 
+    /** 全体の一覧の既定の件数。 */
+    private static final long DEFAULT_LIST_SIZE = 20L;
+
     private static final String EVENT_CREATED = "CREATED";
     private static final String EVENT_CORRECTED = "CORRECTED";
     private static final String EVENT_CANCELLED = "CANCELLED";
@@ -89,6 +98,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
     private final TrainingHistoryMapper trainingMapper;
     private final CareerConsultingHistoryMapper consultingMapper;
     private final EmploymentStabilityHistoryMapper stabilityMapper;
+    private final DispatchRecordListMapper listMapper;
     private final ContractMapper contractMapper;
     private final EngineerMapper engineerMapper;
     private final CustomerMapper customerMapper;
@@ -106,9 +116,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         assertRead();
         requireKind(kind);
         requireDispatchContract(contractId);
-        List<DispatchRecordDto> rows = effectiveRows(kind).stream()
-                .filter(row -> Objects.equals(row.getContractId(), contractId))
-                .collect(Collectors.toCollection(ArrayList::new));
+        List<DispatchRecordDto> rows = effectiveRows(kind, w -> w.eq("contract_id", contractId));
         sortForList(rows);
         return present(rows);
     }
@@ -168,8 +176,8 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
     // ---------------------------------------------------------------
 
     @Override
-    public List<DispatchRecordDto> listOverall(String kind, Long workerId, Long customerId, Long contractId,
-                                               LocalDate from, LocalDate to) {
+    public Page<DispatchRecordDto> listOverall(String kind, Long workerId, Long customerId, Long contractId,
+                                               LocalDate from, LocalDate to, long current, long size) {
         assertRead();
         if (StringUtils.hasText(kind)) {
             requireKind(kind);
@@ -180,35 +188,29 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         if (contractId != null) {
             requireContract(contractId);
         }
-        List<String> kinds = StringUtils.hasText(kind) ? List.of(kind) : KINDS;
+        boolean scoped = dataScopeService.isScoped();
+        Page<DispatchRecordListKey> keys = listMapper.selectEffectivePage(
+                PageUtils.safePage(current, size, DEFAULT_LIST_SIZE), tenantId(),
+                StringUtils.hasText(kind) ? kind : null, workerId, customerId, contractId, from, to,
+                scoped ? dataScopeService.allowedContractIds() : null,
+                scoped ? dataScopeService.allowedEngineerIds() : null);
+        Map<String, Map<String, DispatchRecordDto>> byKind = new HashMap<>();
+        keys.getRecords().stream()
+                .collect(Collectors.groupingBy(DispatchRecordListKey::getKind,
+                        Collectors.mapping(DispatchRecordListKey::getEventId, Collectors.toList())))
+                .forEach((k, eventIds) -> byKind.put(k, find(k, w -> w.in("event_id", eventIds)).stream()
+                        .collect(Collectors.toMap(DispatchRecordDto::getEventId, Function.identity()))));
         List<DispatchRecordDto> rows = new ArrayList<>();
-        for (String k : kinds) {
-            rows.addAll(effectiveRows(k));
+        for (DispatchRecordListKey key : keys.getRecords()) {
+            DispatchRecordDto row = byKind.get(key.getKind()).get(key.getEventId());
+            if (KIND_COMPLAINTS.equals(key.getKind())) {
+                row.setResolved(!key.isUnresolved());
+            }
+            rows.add(row);
         }
-        if (dataScopeService.isScoped()) {
-            Set<Long> allowedContracts = dataScopeService.allowedContractIds();
-            Set<Long> allowedEngineers = dataScopeService.allowedEngineerIds();
-            rows.removeIf(row -> row.getContractId() != null
-                    ? !allowedContracts.contains(row.getContractId())
-                    : !allowedEngineers.contains(row.getWorkerId()));
-        }
-        Map<Long, Contract> contracts = contractsById(rows);
-        rows.removeIf(row -> workerId != null && !Objects.equals(row.getWorkerId(), workerId));
-        rows.removeIf(row -> contractId != null && !Objects.equals(row.getContractId(), contractId));
-        if (customerId != null) {
-            rows.removeIf(row -> {
-                Contract contract = row.getContractId() == null ? null : contracts.get(row.getContractId());
-                return contract == null || !Objects.equals(contract.getCustomerId(), customerId);
-            });
-        }
-        if (from != null) {
-            rows.removeIf(row -> row.getRecordDate() == null || row.getRecordDate().isBefore(from));
-        }
-        if (to != null) {
-            rows.removeIf(row -> row.getRecordDate() == null || row.getRecordDate().isAfter(to));
-        }
-        sortForList(rows);
-        return present(rows);
+        Page<DispatchRecordDto> page = new Page<>(keys.getCurrent(), keys.getSize(), keys.getTotal());
+        page.setRecords(present(rows));
+        return page;
     }
 
     @Override
@@ -382,9 +384,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                                      Contract contract, Long workerId) {
         boolean existingCase = false;
         if (KIND_COMPLAINTS.equals(kind) && StringUtils.hasText(request.getCaseId())) {
-            List<DispatchRecordDto> caseRows = loadAll(kind).stream()
-                    .filter(row -> request.getCaseId().trim().equals(row.getCaseId()))
-                    .toList();
+            List<DispatchRecordDto> caseRows = find(kind, w -> w.eq("case_id", request.getCaseId().trim()));
             existingCase = !caseRows.isEmpty();
             for (DispatchRecordDto row : caseRows) {
                 if (!Objects.equals(row.getContractId(), contract == null ? null : contract.getId())
@@ -461,9 +461,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
 
     /** 訂正済み・取消済みの行をもう一度訂正・取消しようとしたら409。 */
     private void assertNotSuperseded(String kind, DispatchRecordDto target) {
-        boolean superseded = loadAll(kind).stream()
-                .anyMatch(row -> target.getEventId().equals(row.getSupersedesEventId()));
-        if (superseded || EVENT_CANCELLED.equals(target.getEventType())) {
+        if (successorOf(kind, target.getEventId()) != null || EVENT_CANCELLED.equals(target.getEventType())) {
             throw BusinessException.of(409, "dispatchRecord.error.alreadyCorrected");
         }
     }
@@ -813,31 +811,40 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
     // 読み取り・有効行・履歴・表示
     // ---------------------------------------------------------------
 
-    private List<DispatchRecordDto> loadAll(String kind) {
-        String tenantId = tenantId();
+    /** tenant内の行を登録順に読む。条件を必ず付け、表を全件読まない（列名は4表で共通のものだけを使う）。 */
+    private List<DispatchRecordDto> find(String kind, Consumer<QueryWrapper<?>> filter) {
         return switch (kind) {
-            case KIND_COMPLAINTS -> complaintMapper.selectList(new LambdaQueryWrapper<ComplianceComplaintHistory>()
-                            .eq(ComplianceComplaintHistory::getTenantId, tenantId)
-                            .orderByAsc(ComplianceComplaintHistory::getId)).stream()
-                    .map(this::toDto).toList();
-            case KIND_TRAININGS -> trainingMapper.selectList(new LambdaQueryWrapper<TrainingHistory>()
-                            .eq(TrainingHistory::getTenantId, tenantId)
-                            .orderByAsc(TrainingHistory::getId)).stream()
-                    .map(this::toDto).toList();
-            case KIND_CONSULTINGS -> consultingMapper.selectList(new LambdaQueryWrapper<CareerConsultingHistory>()
-                            .eq(CareerConsultingHistory::getTenantId, tenantId)
-                            .orderByAsc(CareerConsultingHistory::getId)).stream()
-                    .map(this::toDto).toList();
-            default -> stabilityMapper.selectList(new LambdaQueryWrapper<EmploymentStabilityHistory>()
-                            .eq(EmploymentStabilityHistory::getTenantId, tenantId)
-                            .orderByAsc(EmploymentStabilityHistory::getId)).stream()
-                    .map(this::toDto).toList();
+            case KIND_COMPLAINTS -> complaintMapper.selectList(
+                    this.<ComplianceComplaintHistory>filtered(filter)).stream().map(this::toDto).toList();
+            case KIND_TRAININGS -> trainingMapper.selectList(
+                    this.<TrainingHistory>filtered(filter)).stream().map(this::toDto).toList();
+            case KIND_CONSULTINGS -> consultingMapper.selectList(
+                    this.<CareerConsultingHistory>filtered(filter)).stream().map(this::toDto).toList();
+            default -> stabilityMapper.selectList(
+                    this.<EmploymentStabilityHistory>filtered(filter)).stream().map(this::toDto).toList();
         };
     }
 
-    /** 最後の有効な行だけを返す。訂正・取消で置き換わった行と取消行は出さない。 */
-    private List<DispatchRecordDto> effectiveRows(String kind) {
-        List<DispatchRecordDto> all = loadAll(kind);
+    private <T> QueryWrapper<T> filtered(Consumer<QueryWrapper<?>> filter) {
+        QueryWrapper<T> wrapper = new QueryWrapper<>();
+        wrapper.eq("tenant_id", tenantId());
+        filter.accept(wrapper);
+        wrapper.orderByAsc("id");
+        return wrapper;
+    }
+
+    /** 指定した行を訂正・取消した行。無ければnull（supersedes_event_id は一意）。 */
+    private DispatchRecordDto successorOf(String kind, String eventId) {
+        List<DispatchRecordDto> rows = find(kind, w -> w.eq("supersedes_event_id", eventId));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /**
+     * 最後の有効な行だけを返す。訂正・取消で置き換わった行と取消行は出さない。
+     * 訂正・取消の行は元の行と同じ契約・案件を持つため、契約か案件で絞れば前後の行がそろう。
+     */
+    private List<DispatchRecordDto> effectiveRows(String kind, Consumer<QueryWrapper<?>> filter) {
+        List<DispatchRecordDto> all = find(kind, filter);
         Set<String> superseded = all.stream()
                 .map(DispatchRecordDto::getSupersedesEventId)
                 .filter(Objects::nonNull)
@@ -849,35 +856,34 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         if (KIND_COMPLAINTS.equals(kind)) {
             Set<String> resolvedCases = effective.stream()
                     .filter(row -> StringUtils.hasText(row.getResolution()))
-                    .map(DispatchRecordDto::getCaseId)
+                    .map(this::caseKey)
                     .collect(Collectors.toSet());
-            effective.forEach(row -> row.setResolved(resolvedCases.contains(row.getCaseId())));
+            effective.forEach(row -> row.setResolved(resolvedCases.contains(caseKey(row))));
         }
         return effective;
     }
 
+    /** 案件IDの無い旧行は、その行だけで1つの案件とみなす。 */
+    private String caseKey(DispatchRecordDto row) {
+        return row.getCaseId() != null ? "case:" + row.getCaseId() : "event:" + row.getEventId();
+    }
+
     private List<DispatchRecordDto> historyChain(String kind, DispatchRecordDto target) {
-        List<DispatchRecordDto> all = loadAll(kind);
-        Map<String, DispatchRecordDto> byEventId = all.stream()
-                .collect(Collectors.toMap(DispatchRecordDto::getEventId, Function.identity(), (a, b) -> a));
-        Map<String, DispatchRecordDto> successor = new HashMap<>();
-        for (DispatchRecordDto row : all) {
-            if (row.getSupersedesEventId() != null) {
-                successor.put(row.getSupersedesEventId(), row);
-            }
-        }
         DispatchRecordDto root = target;
         Set<String> seen = new HashSet<>();
-        while (root.getSupersedesEventId() != null && byEventId.containsKey(root.getSupersedesEventId())
-                && seen.add(root.getEventId())) {
-            root = byEventId.get(root.getSupersedesEventId());
+        while (root.getSupersedesEventId() != null && seen.add(root.getEventId())) {
+            DispatchRecordDto previous = findByEventId(kind, root.getSupersedesEventId());
+            if (previous == null) {
+                break;
+            }
+            root = previous;
         }
         List<DispatchRecordDto> chain = new ArrayList<>();
         DispatchRecordDto current = root;
         seen.clear();
         while (current != null && seen.add(current.getEventId())) {
             chain.add(current);
-            current = successor.get(current.getEventId());
+            current = successorOf(kind, current.getEventId());
         }
         return chain;
     }
@@ -905,8 +911,13 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
     private DispatchRecordDto presentOne(DispatchRecordDto row) {
         if (KIND_COMPLAINTS.equals(row.getKind()) && row.getResolved() == null) {
             // 追加・訂正の応答でも案件の処理済みかどうかを返す。
-            boolean resolved = effectiveRows(KIND_COMPLAINTS).stream()
-                    .filter(effective -> Objects.equals(effective.getCaseId(), row.getCaseId()))
+            boolean resolved = effectiveRows(KIND_COMPLAINTS, w -> {
+                if (row.getCaseId() != null) {
+                    w.eq("case_id", row.getCaseId());
+                } else {
+                    w.eq("event_id", row.getEventId());
+                }
+            }).stream()
                     .anyMatch(effective -> Boolean.TRUE.equals(effective.getResolved()));
             row.setResolved(resolved);
         }

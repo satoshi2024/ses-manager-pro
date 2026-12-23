@@ -336,7 +336,12 @@
 
     function renderTreatmentExplanations(items) {
         explanationsById = {};
-        items.forEach(function (item) { explanationsById[item.id] = item; });
+        // 訂正は1つの記録に1件だけ。訂正済みの記録には訂正ボタンを出さない。
+        const correctedIds = {};
+        items.forEach(function (item) {
+            explanationsById[item.id] = item;
+            if (item.correctionOfId != null) correctedIds[item.correctionOfId] = true;
+        });
         if (!items.length) {
             $('#treatment-explanation-list').html(
                 '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
@@ -365,8 +370,10 @@
                     + SES.escapeHtml(t('treatmentExplanation.correctionReason', '訂正の理由')) + ': '
                     + SES.escapeHtml(item.correctionReason) + '</div>' : '')
                 + '</div>'
-                + '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" onclick="openTreatmentExplanationModal('
-                + item.id + ')">' + SES.escapeHtml(t('treatmentExplanation.btn.correct', '訂正')) + '</button></li>';
+                + (correctedIds[item.id] ? ''
+                    : '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" onclick="openTreatmentExplanationModal('
+                        + item.id + ')">' + SES.escapeHtml(t('treatmentExplanation.btn.correct', '訂正')) + '</button>')
+                + '</li>';
         }).join(''));
     }
 
@@ -386,7 +393,10 @@
         new bootstrap.Modal(document.getElementById('treatmentExplanationModal')).show();
     };
 
+    // 追記専用で余分な行を消せないため、送信中の二度押しを受け付けない。
+    let explanationSaving = false;
     window.saveTreatmentExplanation = function () {
+        if (explanationSaving) return;
         const correctionOfId = $('#te-correction-of-id').val();
         const formData = new FormData();
         const append = function (name, selector) {
@@ -404,7 +414,9 @@
         if (fileInput && fileInput.files && fileInput.files.length > 0) {
             formData.append('materialFile', fileInput.files[0]);
         }
+        explanationSaving = true;
         $.ajax({
+            complete: function () { explanationSaving = false; },
             url: '/api/engineers/' + engineerId + '/treatment-explanations'
                 + (correctionOfId ? '/' + correctionOfId + '/corrections' : ''),
             method: 'POST',

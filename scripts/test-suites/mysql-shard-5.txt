@@ -17,3 +17,4 @@ ExternalIdentityRevocationMySqlTest
 EngineerProjectSkillTenantConcurrencyMySqlTest
 OrganizationScopeFenceMySqlTest
 AllocationConcurrentConfirmTest
+FlywayV244DispatchRecordsMySqlTest

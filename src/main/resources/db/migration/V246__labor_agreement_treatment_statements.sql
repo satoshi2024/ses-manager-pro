@@ -10,7 +10,8 @@
 --    変更は上書きせず新しい行を足す。
 -- 3. 説明の記録 t_treatment_explanation_history（31条の2第4・5項）。
 --    追記専用。訂正は correction_of_id を持つ新しい行で表し、
---    元の行は書き換えない。
+--    元の行は書き換えない（UPDATE・DELETEはtriggerが拒否する）。
+--    1つの記録への訂正は1件だけ（correction_of_id の一意制約）。
 -- 4. 待遇方式は既存 treatment_scheme 列を選択式にする
 --    （LABOR_AGREEMENT=労使協定方式 / CLIENT_EQUAL_BALANCED=
 --    派遣先均等・均衡方式）。既存の自由入力文字は消さず残し、
@@ -93,8 +94,15 @@ CREATE TABLE t_treatment_explanation_history (
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   INDEX idx_treatment_explanation_engineer (tenant_id, engineer_id, requested_date),
-  INDEX idx_treatment_explanation_file (material_file_name)
+  INDEX idx_treatment_explanation_file (material_file_name),
+  UNIQUE KEY uk_treatment_explanation_correction (correction_of_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='待遇の説明の記録（派遣法31条の2第4・5項。追記専用）';
+
+CREATE TRIGGER trg_treatment_explanation_no_update BEFORE UPDATE ON t_treatment_explanation_history
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 't_treatment_explanation_history is append-only';
+
+CREATE TRIGGER trg_treatment_explanation_no_delete BEFORE DELETE ON t_treatment_explanation_history
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 't_treatment_explanation_history is append-only';
 
 ALTER TABLE t_contract_compliance_profile
   ADD COLUMN labor_agreement_id BIGINT COMMENT '選択した労使協定（m_labor_agreement.id。協定方式のとき）' AFTER treatment_scheme;

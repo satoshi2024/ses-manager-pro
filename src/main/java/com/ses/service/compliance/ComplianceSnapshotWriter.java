@@ -238,8 +238,7 @@ public class ComplianceSnapshotWriter {
             java.time.LocalDate organization = assessment.getOrganizationDate() != null
                     ? assessment.getOrganizationDate() : profile.getOrganizationLimitationDate();
             organizationLimitation = organization == null ? null : organization.toString();
-            exemptionType = profile.getLimitationExemptionType();
-            exemptionBasis = profile.getLimitationExemptionBasis();
+            // profileに残る理由は使わない。無期から有期へ直した後などに、今の判定と違う理由を印字しないため。
         }
         return new PrintedValues(
                 issuer == null ? null : issuer.legalName(),
@@ -332,6 +331,12 @@ public class ComplianceSnapshotWriter {
                     ? null : java.time.LocalDate.parse(printed.organizationLimitationDate()));
             snapshot.setLimitationExemptionType(printed.limitationExemptionType());
             snapshot.setLimitationExemptionBasis(printed.limitationExemptionBasis());
+            if (printed.limitationExemptionType() == null) {
+                // 対象外でなければ、profileに残る対象外の詳細・期間も固定しない。
+                snapshot.setLimitationExemptionDetail(null);
+                snapshot.setLimitationExemptionFrom(null);
+                snapshot.setLimitationExemptionTo(null);
+            }
         }
     }
 

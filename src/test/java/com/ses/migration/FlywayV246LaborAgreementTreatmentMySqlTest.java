@@ -12,11 +12,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * V246（#1026）: 労使協定台帳・派遣先待遇情報・待遇の説明記録の表と、
@@ -95,6 +97,18 @@ class FlywayV246LaborAgreementTreatmentMySqlTest {
                             + "'DOCUMENT:DISPATCH_TREATMENT_STATEMENT', 'DOCUMENT:LABOR_AGREEMENT', "
                             + "'DOCUMENT:CLIENT_TREATMENT_INFO', "
                             + "'DOCUMENT:TREATMENT_EXPLANATION_MATERIAL')"));
+            // 説明の記録は追記専用で、1つの記録への訂正は1件だけ
+            statement.executeUpdate("INSERT INTO t_treatment_explanation_history "
+                    + "(id, tenant_id, engineer_id, requested_date) VALUES (990246, 'default', 990246, '2026-06-01')");
+            String correction = "INSERT INTO t_treatment_explanation_history "
+                    + "(tenant_id, engineer_id, requested_date, correction_of_id, correction_reason) "
+                    + "VALUES ('default', 990246, '2026-06-01', 990246, '架空の理由')";
+            statement.executeUpdate(correction);
+            assertThrows(SQLException.class, () -> statement.executeUpdate(correction));
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                    "UPDATE t_treatment_explanation_history SET content = 'x' WHERE id = 990246"));
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                    "DELETE FROM t_treatment_explanation_history WHERE id = 990246"));
             // 自由入力の既存値は消えていない
             assertEquals(List.of("協定方式（旧）"), query(statement,
                     "SELECT treatment_scheme FROM t_contract_compliance_profile "

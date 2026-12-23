@@ -97,6 +97,8 @@ class TreatmentCompliance1026ApiTest {
     private ComplianceMappingCanonicalizer canonicalizer;
     @Autowired
     private com.ses.service.SystemConfigService systemConfigService;
+    @Autowired
+    private com.ses.mapper.TreatmentExplanationHistoryMapper explanationHistoryMapper;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
@@ -408,6 +410,114 @@ class TreatmentCompliance1026ApiTest {
                         .param("reason", "不要になった")
                         .with(asUser(1, "管理者")).with(csrf()))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 協定の末日は協定書の登録後や使用後に早められず延ばすと保存期限も延びる() throws Exception {
+        LocalDate today = LocalDate.now();
+        LocalDate validFrom = today.minusMonths(6);
+        // 登録も使用もしていない協定は直せる
+        long unused = createAgreement(validFrom, today.plusMonths(6));
+        updateValidTo(unused, validFrom, today.plusMonths(3)).andExpect(status().isOk());
+
+        // 契約で使った協定
+        long used = createAgreement(validFrom, today.plusMonths(6));
+        insertProfile(insertContract(), "LABOR_AGREEMENT", 1, used);
+        updateValidTo(used, validFrom, today.plusMonths(3)).andExpect(status().isBadRequest());
+
+        // 協定書PDFを登録した協定
+        long registered = createAgreement(validFrom, today.plusMonths(6));
+        mockMvc.perform(multipart("/api/dispatch-management/labor-agreements/" + registered + "/file")
+                        .file(new MockMultipartFile("file", "agreement.pdf", MediaType.APPLICATION_PDF_VALUE,
+                                "%PDF-1.4 extend".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isOk());
+        updateValidTo(registered, validFrom, today.plusMonths(3)).andExpect(status().isBadRequest());
+        updateValidTo(registered, validFrom, today.plusYears(2)).andExpect(status().isOk());
+        Map<String, Object> document = jdbcTemplate.queryForMap(
+                "SELECT transaction_date, retention_until FROM t_document WHERE id="
+                        + "(SELECT document_id FROM m_labor_agreement WHERE id=?)", registered);
+        assertThat(String.valueOf(document.get("transaction_date"))).isEqualTo(today.plusYears(2).toString());
+        assertThat(String.valueOf(document.get("retention_until")))
+                .isEqualTo(today.plusYears(2).plusYears(3).toString());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions updateValidTo(
+            long agreementId, LocalDate validFrom, LocalDate validTo) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("validFrom", validFrom.toString());
+        body.put("validTo", validTo.toString());
+        body.put("counterpartyType", "MAJORITY_REPRESENTATIVE");
+        body.put("status", "ACTIVE");
+        body.put("version", jdbcTemplate.queryForObject(
+                "SELECT version FROM m_labor_agreement WHERE id=?", Integer.class, agreementId));
+        return mockMvc.perform(put("/api/dispatch-management/labor-agreements/" + agreementId)
+                .with(asUser(1, "管理者")).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)));
+    }
+
+    @Test
+    void まだ始まっていない協定は派遣中の契約で選べず派遣開始までに始まるなら選べる() throws Exception {
+        LocalDate today = LocalDate.now();
+        long future = createAgreement(today.plusMonths(6), today.plusMonths(18));
+        long contractId = insertContract();
+        insertProfile(contractId, null, null, null);
+        Map<String, Object> payload = payloadFor(contractId);
+        payload.put("treatmentScheme", "LABOR_AGREEMENT");
+        payload.put("agreementTargetFlag", 1);
+        payload.put("laborAgreementId", future);
+        payload.put("dispatchPeriodStart", today.minusDays(30).toString());
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        payload.put("dispatchPeriodStart", today.plusMonths(7).toString());
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 訂正済みの説明記録は再訂正できず別の要員の契約では登録できない() throws Exception {
+        long contractId = insertContract();
+        long otherContractId = insertContract();
+        Long engineerId = jdbcTemplate.queryForObject(
+                "SELECT engineer_id FROM t_contract WHERE id=?", Long.class, contractId);
+        String base = "/api/engineers/" + engineerId + "/treatment-explanations";
+        String day = LocalDate.now().toString();
+        mockMvc.perform(multipart(base).param("requestedDate", day)
+                        .param("contractId", String.valueOf(otherContractId))
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isBadRequest());
+        MvcResult created = mockMvc.perform(multipart(base).param("requestedDate", day)
+                        .param("contractId", String.valueOf(contractId))
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isOk()).andReturn();
+        long first = objectMapper.readTree(created.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+        MvcResult corrected = mockMvc.perform(multipart(base + "/" + first + "/corrections")
+                        .param("requestedDate", day).param("correctionReason", "理由1")
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isOk()).andReturn();
+        long second = objectMapper.readTree(corrected.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+        mockMvc.perform(multipart(base + "/" + first + "/corrections")
+                        .param("requestedDate", day).param("correctionReason", "理由2")
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isConflict());
+        // 最新の訂正の行は訂正できる
+        mockMvc.perform(multipart(base + "/" + second + "/corrections")
+                        .param("requestedDate", day).param("correctionReason", "理由3")
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isOk());
+
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> explanationHistoryMapper.deleteById(first));
     }
 
     @Test

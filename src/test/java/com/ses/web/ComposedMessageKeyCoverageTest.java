@@ -268,6 +268,24 @@ class ComposedMessageKeyCoverageTest {
         registry.put("privacy-policies.js|privacyPolicy.status.", Entry.domain(
                 Set.of("CANDIDATE", "CURRENT", "SUPERSEDED", "REVOKED"),
                 "PrivacyPolicyRegistrationService の STATUS_*（m_retention_policy.status。#987）"));
+        // #1022: 派遣の記録。値域は DispatchRecordServiceImpl の検証とV244のCHECK。旧行の自由な値は値そのものを出す
+        registry.put("dispatch-records.js|dispatchRecord.kind.", Entry.domain(
+                Set.of("complaints", "trainings", "consultings", "stability"), "DispatchRecordServiceImpl.KINDS"));
+        registry.put("dispatch-records.js|dispatchRecord.stage.", Entry.domainWith(
+                Set.of("received", "processing"), "苦情の行の段階（受付・処理。画面は小文字にして連結する）", "row.stage"));
+        registry.put("dispatch-records.js|dispatchRecord.complaintType.", Entry.domain(
+                Set.of("SOURCE", "CLIENT"), "DispatchRecordServiceImpl.COMPLAINT_TYPES"));
+        registry.put("dispatch-records.js|dispatchRecord.category.", Entry.domain(
+                Set.of("CAREER_PLAN", "SAFETY_HEALTH", "OTHER"), "t_training_history.category の CHECK（V244）"));
+        registry.put("dispatch-records.js|dispatchRecord.recordKind.", Entry.domain(
+                Set.of("HEARING", "MEASURE"), "t_employment_stability_history.record_kind の CHECK（V244）"));
+        registry.put("dispatch-records.js|dispatchRecord.measure.", Entry.domain(
+                Set.of("DIRECT_HIRE_REQUEST", "NEW_DISPATCH_DESTINATION", "INDEFINITE_EMPLOYMENT_SOURCE",
+                        "CONTINUED_EMPLOYMENT_TRAINING", "PLANNED_INTRODUCTION_DISPATCH", "OTHER_MEASURE"), "t_employment_stability_history.measure_type の CHECK（V244）"));
+        registry.put("dispatch-records.js|dispatchRecord.band.", Entry.domain(
+                Set.of("A", "B", "C"), "t_employment_stability_history.expected_period_band の CHECK（V244）"));
+        registry.put("dispatch-records.js|dispatchRecord.event.", Entry.domain(
+                Set.of("CREATED", "CORRECTED", "CANCELLED"), "DispatchRecordServiceImpl の EVENT_*"));
         registry.put("document.js|document.disposal.status.", Entry.domain(
                 Set.of("PENDING", "APPROVED", "REJECTED", "DISPOSED", "FAILED"),
                 "DocumentEligibilityService の REQUEST_*（t_document_disposal_request.status。#986）"));

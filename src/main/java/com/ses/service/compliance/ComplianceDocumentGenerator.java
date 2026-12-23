@@ -271,7 +271,7 @@ public class ComplianceDocumentGenerator {
                 row("cpp.agreementTargetFlag", flag(s.getAgreementTargetFlag()), false),
                 managerRow("cpp.treatmentScheme", TreatmentScheme.japaneseLabel(s.getTreatmentScheme())),
                 row("cpp.employmentStabilityPreference", s.getEmploymentStabilityPreference(), true))));
-        sections.add(section("doc.section.limitation", limitationRows(s, worker, true)));
+        sections.add(section("doc.section.limitation", limitationRows(s, true)));
         sections.add(section("doc.section.safety", List.of(
                 row("cpp.safetyResponsibilityDetail", s.getSafetyResponsibilityDetail(), false),
                 row("cpp.safetyRuleReference", s.getSafetyRuleReference(), false))));
@@ -382,7 +382,7 @@ public class ComplianceDocumentGenerator {
         sections.add(section("doc.section.benefits", List.of(
                 row("cpp.employmentStabilityPreference", s.getEmploymentStabilityPreference(), true),
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true))));
-        sections.add(section("doc.section.limitation", limitationRows(s, worker, false)));
+        sections.add(section("doc.section.limitation", limitationRows(s, false)));
         sections.add(section("doc.section.retention", List.of(
                 row("cpp.retentionDueDate", date(s.getRetentionDueDate()), false))));
         return mask(sections, maskLevel);
@@ -429,7 +429,7 @@ public class ComplianceDocumentGenerator {
         sections.add(section("doc.section.complaint", List.of(
                 row("cpp.sourceComplaintContactName", s.getSourceComplaintContactName(), true),
                 row("cpp.clientComplaintContactName", s.getClientComplaintContactName(), true))));
-        sections.add(section("doc.section.limitation", limitationRows(s, worker, true)));
+        sections.add(section("doc.section.limitation", limitationRows(s, true)));
         sections.add(section("doc.section.quasi", List.of(
                 row("cpp.instructionRoute", s.getInstructionRoute(), false),
                 row("cpp.subcontractAllowed", flag(s.getSubcontractAllowed()), false),
@@ -439,22 +439,13 @@ public class ComplianceDocumentGenerator {
 
     /**
      * 抵触日の行（#1025）。対象外なら日付の代わりに「期間制限の対象外（理由）」と根拠を出す。
-     * 対象外の判定は snapshot の理由コード、または worker snapshot の無期・60歳以上フラグ。
+     * 対象外の判定は snapshot の理由コードだけを見る（生成時に LimitationDateService の判定を固定した値）。
+     * worker snapshot の無期・60歳以上は生成日の雇用条件で、判定の基準日（派遣開始日）と違うため使わない。
      */
-    private List<Row> limitationRows(ContractComplianceSnapshot s,
-                                     com.ses.entity.ContractComplianceWorkerSnapshot worker,
-                                     boolean detailed) {
+    private List<Row> limitationRows(ContractComplianceSnapshot s, boolean detailed) {
         LimitationExemptionType type = LimitationExemptionType.fromCode(s.getLimitationExemptionType());
         String reason = type != null ? type.labelJa() : null;
         String basis = s.getLimitationExemptionBasis();
-        if (reason == null && worker != null && Integer.valueOf(1).equals(worker.getIndefiniteWorkerFlag())) {
-            reason = LimitationExemptionType.INDEFINITE_EMPLOYMENT.labelJa();
-            basis = basis != null ? basis : "雇用条件の登録（無期）";
-        }
-        if (reason == null && worker != null && Integer.valueOf(1).equals(worker.getAgeOver60Flag())) {
-            reason = LimitationExemptionType.AGE_60_OR_OVER.labelJa();
-            basis = basis != null ? basis : "生年月日と派遣開始日（60歳以上）";
-        }
         List<Row> rows = new ArrayList<>();
         if (reason != null) {
             String exempt = "期間制限の対象外（" + reason + "）";

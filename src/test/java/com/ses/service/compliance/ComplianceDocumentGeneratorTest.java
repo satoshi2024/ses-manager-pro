@@ -321,18 +321,29 @@ class ComplianceDocumentGeneratorTest {
 
     @Test
     void 対象外の人は帳票に日付ではなく対象外と理由が出る() {
-        // #1025: 無期雇用（worker snapshotのフラグ）でも、選択した理由でも同じ表示になる
-        com.ses.entity.ContractComplianceWorkerSnapshot worker =
-                new com.ses.entity.ContractComplianceWorkerSnapshot();
-        worker.setWorkerName("山田太郎");
-        worker.setIndefiniteWorkerFlag(1);
-        worker.setAgeOver60Flag(0);
-        ComplianceDocumentGenerator.Content ledger = generator.build(contract(), snapshot(),
-                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
+        // #1025: 判定は生成時に snapshot へ固定した理由だけを見る
+        ContractComplianceSnapshot indefinite = snapshot();
+        indefinite.setLimitationExemptionType("INDEFINITE_EMPLOYMENT");
+        indefinite.setLimitationExemptionBasis("雇用条件の登録（無期）");
+        ComplianceDocumentGenerator.Content ledger = generator.build(contract(), indefinite,
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", null);
         assertThat(rows(ledger, "doc.section.limitation"))
                 .extracting(row -> row.value())
                 .contains("期間制限の対象外（無期雇用）", "無期雇用", "雇用条件の登録（無期）")
                 .doesNotContain("2029-01-01", "2027-01-01");
+
+        // worker snapshot の無期・60歳以上は生成日の値なので、これだけでは対象外と印字しない
+        com.ses.entity.ContractComplianceWorkerSnapshot worker =
+                new com.ses.entity.ContractComplianceWorkerSnapshot();
+        worker.setWorkerName("山田太郎");
+        worker.setIndefiniteWorkerFlag(1);
+        worker.setAgeOver60Flag(1);
+        ComplianceDocumentGenerator.Content limited = generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
+        assertThat(rows(limited, "doc.section.limitation"))
+                .extracting(row -> String.valueOf(row.value()))
+                .contains("2029-01-01", "2027-01-01")
+                .noneMatch(value -> value.contains("対象外"));
 
         ContractComplianceSnapshot s = snapshot();
         s.setLimitationExemptionType("AGE_60_OR_OVER");

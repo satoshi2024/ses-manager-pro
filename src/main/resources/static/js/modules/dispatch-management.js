@@ -324,9 +324,9 @@ function renderLaborAgreements(list) {
     list.forEach(function (agreement) {
         const period = (agreement.validFrom || '-') + ' 〜 ' + (agreement.validTo || '-');
         let periodNote = '';
-        if (agreement.daysUntilValidTo != null && agreement.daysUntilValidTo < 0) {
+        if (agreement.daysToExpiry != null && agreement.daysToExpiry < 0) {
             periodNote = '<div class="text-danger small">' + SES.i18n.t('laborAgreement.badge.expired') + '</div>';
-        } else if (agreement.daysUntilValidTo != null && agreement.daysUntilValidTo <= 90) {
+        } else if (agreement.daysToExpiry != null && agreement.daysToExpiry <= 90) {
             periodNote = '<div class="text-warning small">' + SES.i18n.t('laborAgreement.badge.expiringSoon') + '</div>';
         }
         const counterparty = agreement.counterpartyType === 'MAJORITY_UNION'

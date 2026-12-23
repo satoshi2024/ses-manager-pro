@@ -1,5 +1,6 @@
 package com.ses.service;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.dispatch.DispatchRecordBulkTrainingRequest;
 import com.ses.dto.dispatch.DispatchRecordDto;
 import com.ses.dto.dispatch.DispatchRecordOptionsDto;
@@ -35,10 +36,10 @@ public interface DispatchRecordService {
 
     /**
      * 全体の一覧。要員・派遣先・契約・期間・区分で絞れる。
-     * kind が空なら4区分をまとめて返す。
+     * kind が空なら4区分をまとめて返す。1ページの件数は PageUtils.safePage で上限を掛ける。
      */
-    List<DispatchRecordDto> listOverall(String kind, Long workerId, Long customerId, Long contractId,
-                                        LocalDate from, LocalDate to);
+    Page<DispatchRecordDto> listOverall(String kind, Long workerId, Long customerId, Long contractId,
+                                        LocalDate from, LocalDate to, long current, long size);
 
     DispatchRecordDto createOverall(String kind, DispatchRecordSaveRequest request);
 
