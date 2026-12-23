@@ -76,7 +76,7 @@ class ContractComplianceProfileApiTest {
 
     /** 保存DTOの全編集可能key（version含む）。省略rejectの検証とfull payload構築に使用する。 */
     private static final List<String> EDITABLE_KEYS = List.of(
-            "contractTypeDetail", "workplaceId",
+            "contractTypeDetail", "workplaceId", "workplaceUnitId", "dispatchOfficeId",
             "workDescription", "statutoryJobFlag", "statutoryJobReference",
             "responsibilityLevel", "responsibilityDetail",
             "commandPersonContactId", "commandPersonDepartment", "commandPersonTitle",
@@ -443,6 +443,92 @@ class ContractComplianceProfileApiTest {
                 .andExpect(jsonPath("$.data.customerContacts[?(@.name == '顧客担当者A（開発部）')]").exists())
                 .andExpect(jsonPath("$.data.dispatchResponsibleUsers").isArray())
                 .andExpect(jsonPath("$.data.overtimeAgreements[?(@.name == '2026-04-01 – 2027-03-31')]").exists());
+    }
+
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 他事業所の組織単位や他顧客の就業事業所や存在しない派遣元事業所は400になる() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        Long workplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='cpp workplace'", Long.class);
+        // 他顧客の就業事業所＋その組織単位
+        jdbcTemplate.update("INSERT INTO m_customer (company_name) VALUES ('cpp other workplace customer')");
+        Long otherCustomerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name='cpp other workplace customer'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace (customer_id, name) VALUES (?, 'other workplace')", otherCustomerId);
+        Long otherWorkplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='other workplace'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace_unit (workplace_id, name) VALUES (?, '他事業所の組織単位')",
+                otherWorkplaceId);
+        Long otherUnitId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace_unit WHERE name='他事業所の組織単位'", Long.class);
+
+        // 他事業所の組織単位
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceId", workplaceId);
+        payload.put("workplaceUnitId", otherUnitId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        // 就業事業所未選択で組織単位だけ指定
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceUnitId", otherUnitId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        // 他顧客の就業事業所
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceId", otherWorkplaceId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        // 存在しない派遣元事業所
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("dispatchOfficeId", 999999);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 派遣元事業所が1件だけなら保存時に既定で入り選択肢に出る() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("INSERT INTO m_dispatch_office (name, license_number) VALUES ('cpp dispatch office', '派13-000000')");
+        Long officeId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='cpp dispatch office'", Long.class);
+        Long workplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='cpp workplace'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace_unit (workplace_id, name) VALUES (?, 'cpp unit')", workplaceId);
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp dispatch office')]").exists())
+                .andExpect(jsonPath("$.data.workplaceUnits[?(@.name == 'cpp unit')]").exists())
+                .andExpect(jsonPath("$.data.workplaces[?(@.name =~ /cpp workplace.*/)]").exists());
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("workplaceId", workplaceId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.dispatchOfficeId").value(officeId.intValue()));
     }
 
     // ===== データ準備 =====

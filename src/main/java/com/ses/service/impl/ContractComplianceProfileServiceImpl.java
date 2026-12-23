@@ -11,7 +11,9 @@ import com.ses.dto.compliance.ContractComplianceProfileSaveDto;
 import com.ses.entity.ComplianceFinding;
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
+import com.ses.entity.DispatchOffice;
 import com.ses.entity.Workplace;
+import com.ses.entity.WorkplaceUnit;
 import com.ses.mapper.ComplianceFindingMapper;
 import com.ses.mapper.ContractComplianceProfileMapper;
 import com.ses.mapper.CustomerContactMapper;
@@ -20,7 +22,9 @@ import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.SysUserMapper;
+import com.ses.mapper.DispatchOfficeMapper;
 import com.ses.mapper.WorkplaceMapper;
+import com.ses.mapper.WorkplaceUnitMapper;
 import com.ses.service.ContractComplianceProfileService;
 import com.ses.service.ContractService;
 import com.ses.service.MenuCacheService;
@@ -71,6 +75,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private final ContractComplianceProfileMapper profileMapper;
     private final ComplianceFindingMapper findingMapper;
     private final WorkplaceMapper workplaceMapper;
+    private final WorkplaceUnitMapper workplaceUnitMapper;
+    private final DispatchOfficeMapper dispatchOfficeMapper;
     private final CustomerMapper customerMapper;
     private final EngineerMapper engineerMapper;
     private final ProjectMapper projectMapper;
@@ -112,7 +118,12 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                         .eq(ComplianceFinding::getContractId, contractId)
                         .orderByDesc(ComplianceFinding::getDetectedAt))
                 : List.of());
-        dto.setWorkplaces(workplaceOptions(contract.getCustomerId()));
+        dto.setWorkplaces(workplaceOptions(contract.getCustomerId(),
+                profile == null ? null : profile.getWorkplaceId()));
+        dto.setWorkplaceUnits(workplaceUnitOptions(contract.getCustomerId(),
+                profile == null ? null : profile.getWorkplaceUnitId()));
+        dto.setDispatchOffices(dispatchOfficeOptions(
+                profile == null ? null : profile.getDispatchOfficeId()));
         dto.setCustomerContacts(customerContactOptions(contract.getCustomerId()));
         dto.setDispatchResponsibleUsers(dispatchResponsibleUserOptions());
         dto.setOvertimeAgreements(overtimeAgreementOptions());
@@ -154,6 +165,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 new LambdaQueryWrapper<ContractComplianceProfile>()
                         .eq(ContractComplianceProfile::getContractId, contractId));
         validate(dto, contract, existing);
+        applyDefaultDispatchOffice(dto);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
         }
@@ -208,16 +220,83 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         }
     }
 
-    private List<OptionDto> workplaceOptions(Long customerId) {
+    /**
+     * 就業事業所の選択肢（#1020）。有効（ACTIVE）なものだけを出し、
+     * 現在選択中の行は無効化されていても過去契約の表示保持のため含める。
+     */
+    private List<OptionDto> workplaceOptions(Long customerId, Long currentWorkplaceId) {
         if (customerId == null) {
             return List.of();
         }
         return workplaceMapper.selectList(new LambdaQueryWrapper<Workplace>()
-                        .eq(Workplace::getCustomerId, customerId))
+                        .eq(Workplace::getCustomerId, customerId)
+                        .and(w -> w.eq(Workplace::getStatus, "ACTIVE")
+                                .or(currentWorkplaceId != null,
+                                        o -> o.eq(Workplace::getId, currentWorkplaceId)))
+                        .orderByAsc(Workplace::getName))
                 .stream()
                 .map(w -> new OptionDto(w.getId(), w.getName()
                         + (w.getOrganizationUnit() != null ? "（" + w.getOrganizationUnit() + "）" : "")))
                 .toList();
+    }
+
+    /**
+     * 組織単位の選択肢（#1020）。契約顧客の就業事業所に属する有効な単位を出し、
+     * 現在選択中の行は無効でも含める。画面は選択した事業所の単位だけに絞る。
+     */
+    private List<ContractComplianceProfileDetailDto.WorkplaceUnitOptionDto> workplaceUnitOptions(
+            Long customerId, Long currentUnitId) {
+        if (customerId == null) {
+            return List.of();
+        }
+        List<Long> workplaceIds = workplaceMapper.selectList(new LambdaQueryWrapper<Workplace>()
+                        .eq(Workplace::getCustomerId, customerId)
+                        .select(Workplace::getId))
+                .stream().map(Workplace::getId).toList();
+        if (workplaceIds.isEmpty() && currentUnitId == null) {
+            return List.of();
+        }
+        LambdaQueryWrapper<WorkplaceUnit> query = new LambdaQueryWrapper<WorkplaceUnit>()
+                .orderByAsc(WorkplaceUnit::getName);
+        if (workplaceIds.isEmpty()) {
+            // 顧客の事業所が無い場合は現在選択中の行だけを残す（全件を出さない）
+            query.eq(WorkplaceUnit::getId, currentUnitId);
+        } else {
+            query.and(w -> w.in(WorkplaceUnit::getWorkplaceId, workplaceIds)
+                    .eq(WorkplaceUnit::getStatus, "ACTIVE")
+                    .or(currentUnitId != null,
+                            o -> o.eq(WorkplaceUnit::getId, currentUnitId)));
+        }
+        return workplaceUnitMapper.selectList(query)
+                .stream()
+                .map(u -> new ContractComplianceProfileDetailDto.WorkplaceUnitOptionDto(
+                        u.getId(), u.getName(), u.getWorkplaceId()))
+                .toList();
+    }
+
+    /** 派遣元事業所の選択肢（#1020）。有効なもの＋現在選択中（無効でも表示保持）。 */
+    private List<OptionDto> dispatchOfficeOptions(Long currentOfficeId) {
+        return dispatchOfficeMapper.selectList(new LambdaQueryWrapper<DispatchOffice>()
+                        .and(w -> w.eq(DispatchOffice::getStatus, "ACTIVE")
+                                .or(currentOfficeId != null,
+                                        o -> o.eq(DispatchOffice::getId, currentOfficeId)))
+                        .orderByAsc(DispatchOffice::getName))
+                .stream()
+                .map(o -> new OptionDto(o.getId(), o.getName()))
+                .toList();
+    }
+
+    /** 保存時に派遣元事業所が未指定で有効な事業所が1件だけなら既定として入れる（#1020）。 */
+    private void applyDefaultDispatchOffice(ContractComplianceProfileSaveDto dto) {
+        if (dto.getDispatchOfficeId() != null) {
+            return;
+        }
+        List<DispatchOffice> active = dispatchOfficeMapper.selectList(
+                new LambdaQueryWrapper<DispatchOffice>()
+                        .eq(DispatchOffice::getStatus, "ACTIVE"));
+        if (active.size() == 1) {
+            dto.setDispatchOfficeId(active.get(0).getId());
+        }
     }
 
     /** 顧客担当者の選択肢（#576）。契約顧客に属する担当者だけを氏名で出す。 */
@@ -402,6 +481,23 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                     && !workplace.getCustomerId().equals(contract.getCustomerId())) {
                 throw BusinessException.of(400, "contract.compliance.workplaceCustomerMismatch");
             }
+        }
+        if (dto.getWorkplaceUnitId() != null) {
+            // 組織単位は選択した就業事業所の配下でなければならない（#1020）。
+            if (dto.getWorkplaceId() == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidWorkplaceUnit");
+            }
+            WorkplaceUnit unit = workplaceUnitMapper.selectById(dto.getWorkplaceUnitId());
+            if (unit == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidWorkplaceUnit");
+            }
+            if (!dto.getWorkplaceId().equals(unit.getWorkplaceId())) {
+                throw BusinessException.of(400, "contract.compliance.workplaceUnitMismatch");
+            }
+        }
+        if (dto.getDispatchOfficeId() != null
+                && dispatchOfficeMapper.selectById(dto.getDispatchOfficeId()) == null) {
+            throw BusinessException.of(400, "contract.compliance.invalidDispatchOffice");
         }
         if (dto.getCommandPersonContactId() != null) {
             requireContactOfCustomer(dto.getCommandPersonContactId(), contract, "contract.compliance.invalidContact");

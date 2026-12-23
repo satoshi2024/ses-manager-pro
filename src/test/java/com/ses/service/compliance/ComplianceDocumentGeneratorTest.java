@@ -39,6 +39,9 @@ class ComplianceDocumentGeneratorTest {
         s.setPartyName("SES株式会社");
         s.setPartyAddress("東京都千代田区1-1-1");
         s.setPartyRepresentative("代表取締役 山田");
+        s.setDispatchOfficeName("東京事業所");
+        s.setDispatchLicenseNumber("派13-000000");
+        s.setCustomerName("派遣先株式会社");
         s.setWorkplaceName("顧客株式会社");
         s.setWorkplaceAddress("東京都千代田区1-1-1");
         s.setWorkplaceDepartment("開発部");
@@ -220,5 +223,24 @@ class ComplianceDocumentGeneratorTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("section not found: " + sectionTitleKey))
                 .rows();
+    }
+
+    @Test
+    void 許可番号と派遣元事業所と派遣先の名称が4帳票すべてに出る() {
+        for (String type : ComplianceDocumentGenerator.DOCUMENT_TYPES) {
+            ComplianceDocumentGenerator.Content content = generator.build(contract(), snapshot(),
+                    type, "FULL", "山田太郎", null);
+            java.util.List<ComplianceDocumentGenerator.Row> all = content.sections().stream()
+                    .flatMap(section -> section.rows().stream()).toList();
+            assertThat(all).as(type)
+                    .filteredOn(row -> "doc.dispatchOfficeName".equals(row.labelKey()))
+                    .extracting(row -> row.value()).containsExactly("東京事業所");
+            assertThat(all).as(type)
+                    .filteredOn(row -> "doc.dispatchLicenseNumber".equals(row.labelKey()))
+                    .extracting(row -> row.value()).containsExactly("派13-000000");
+            assertThat(all).as(type)
+                    .filteredOn(row -> "doc.customerName".equals(row.labelKey()))
+                    .extracting(row -> row.value()).containsExactly("派遣先株式会社");
+        }
     }
 }

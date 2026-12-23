@@ -221,7 +221,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         String reviewPolicyHashStr = activeMapping.getReviewPolicyHash();
 
         String recipientHash = recipientHash(request.getRecipientContactId(), contract);
-        String configHash = companyConfigHash();
+        String configHash = companyConfigHash(snapshot);
         String fieldMaskHash = sha256Hex(maskLevel());
 
         String gateSnapshotHashStr = computeGateSnapshotHash(
@@ -669,10 +669,23 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         return sha256Hex(contact.getName() + ":" + contact.getEmail());
     }
 
-    private String companyConfigHash() {
-        String companyName = systemConfigService.getString("company.name", "");
-        String companyAddress = systemConfigService.getString("company.address", "");
-        return sha256Hex(companyName + ":" + companyAddress);
+    /**
+     * 派遣元の印字値のhash（#1020）。snapshotに固定した名称・住所・代表者に加え、
+     * 派遣元事業所（名称・住所・電話）と許可番号も含め、変われば別の帳票として生成する。
+     */
+    private String companyConfigHash(ContractComplianceSnapshot snapshot) {
+        return sha256Hex(String.join(":",
+                nullToEmpty(snapshot.getPartyName()),
+                nullToEmpty(snapshot.getPartyAddress()),
+                nullToEmpty(snapshot.getPartyRepresentative()),
+                nullToEmpty(snapshot.getDispatchOfficeName()),
+                nullToEmpty(snapshot.getDispatchOfficeAddress()),
+                nullToEmpty(snapshot.getDispatchOfficePhone()),
+                nullToEmpty(snapshot.getDispatchLicenseNumber())));
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private String computeGateSnapshotHash(com.ses.entity.ComplianceMappingVersion activeMapping, LocalDate asOf,

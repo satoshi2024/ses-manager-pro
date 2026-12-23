@@ -6,12 +6,19 @@ import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.ContractComplianceSnapshot;
 import com.ses.entity.ComplianceSnapshotOperation;
+import com.ses.dto.form.IssuerSnapshot;
+import com.ses.entity.Customer;
+import com.ses.entity.DispatchOffice;
 import com.ses.entity.Workplace;
+import com.ses.entity.WorkplaceUnit;
 import com.ses.mapper.ComplianceSnapshotOperationMapper;
 import com.ses.mapper.ContractComplianceProfileMapper;
 import com.ses.mapper.ContractComplianceSnapshotMapper;
+import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.DispatchOfficeMapper;
 import com.ses.mapper.WorkplaceMapper;
-import com.ses.service.SystemConfigService;
+import com.ses.mapper.WorkplaceUnitMapper;
+import com.ses.service.IssuerProfileService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
@@ -29,7 +36,9 @@ import java.util.stream.Collectors;
 /**
  * T064 B1: compliance snapshotの作成・再利用（design §5.4・field-mapping §4.1/§4.2）。
  *  - snapshotはUNIQUE(contract_id, snapshot_version)のappend-only（DB triggerでUPDATE/DELETE拒否）。
- *  - 生成の冪等キーは「profile内容hash」: 同じ内容のprofileからの生成は最新snapshotを再利用する。
+ *  - 生成の冪等キーは「profile内容＋印字する値全部のhash」（#1020）: 派遣元の名称・住所・
+ *    代表者・事業所・許可番号、派遣先の名称、就業事業所・組織単位の値が1つでも変われば
+ *    新しい版を作り、変わっていなければ最新snapshotを再利用する。既存行は書き換えない。
  *  - operation row（operation_id一意）＋profile current pointerのversion CASで競合を制御し、
  *    失敗時は同一transactionで全rollback（orphan 0、A/B/Aの履歴を保持）。
  */
@@ -46,7 +55,10 @@ public class ComplianceSnapshotWriter {
     private final ContractComplianceSnapshotMapper snapshotMapper;
     private final ComplianceSnapshotOperationMapper operationMapper;
     private final WorkplaceMapper workplaceMapper;
-    private final SystemConfigService systemConfigService;
+    private final WorkplaceUnitMapper workplaceUnitMapper;
+    private final DispatchOfficeMapper dispatchOfficeMapper;
+    private final CustomerMapper customerMapper;
+    private final IssuerProfileService issuerProfileService;
 
     /**
      * 契約のcompliance snapshotを保証する。
@@ -55,7 +67,8 @@ public class ComplianceSnapshotWriter {
      */
     @Transactional(rollbackFor = Exception.class)
     public ContractComplianceSnapshot ensureSnapshot(Contract contract, ContractComplianceProfile profile) {
-        String hash = profileHash(profile);
+        PrintedValues printed = resolvePrintedValues(contract, profile);
+        String hash = snapshotHash(profile, printed);
         ContractComplianceSnapshot latest = latestSnapshot(contract.getId());
         if (latest != null && hash.equals(latest.getSnapshotHash())) {
             return latest;
@@ -63,7 +76,7 @@ public class ComplianceSnapshotWriter {
         int nextVersion = latest == null ? 1 : latest.getSnapshotVersion() + 1;
 
         ContractComplianceSnapshot snapshot = new ContractComplianceSnapshot();
-        copyFromProfile(snapshot, contract, profile);
+        copyFromProfile(snapshot, contract, profile, printed);
         snapshot.setTenantId("default");
         snapshot.setContractId(contract.getId());
         snapshot.setSnapshotVersion(nextVersion);
@@ -113,8 +126,12 @@ public class ComplianceSnapshotWriter {
         return list.isEmpty() ? null : list.get(0);
     }
 
-    /** profileの業務fieldから決定的内容hashを計算する（冪等キー）。 */
-    public String profileHash(ContractComplianceProfile profile) {
+    /**
+     * profileの業務field＋印字する値全部から決定的内容hashを計算する（冪等キー、#1020）。
+     * 会社名・事業所・組織単位などを直してもprofile保存なしで新しい版になるよう、
+     * snapshotへ固定する当事者・事業所の値をすべて含める。
+     */
+    public String snapshotHash(ContractComplianceProfile profile, PrintedValues printed) {
         String canonical = java.util.Arrays.stream(ContractComplianceProfile.class.getDeclaredFields())
                 .filter(field -> !field.isSynthetic())
                 .map(java.lang.reflect.Field::getName)
@@ -122,7 +139,90 @@ public class ComplianceSnapshotWriter {
                 .sorted(Comparator.naturalOrder())
                 .map(name -> name + "=" + readField(profile, name))
                 .collect(Collectors.joining("|"));
-        return sha256(canonical);
+        return sha256(canonical + "|" + printed.canonical());
+    }
+
+    /** snapshotへ固定する印字値（派遣元・派遣先・就業事業所・組織単位）。hash対象を兼ねる。 */
+    public record PrintedValues(
+            String partyName, String partyAddress, String partyRepresentative,
+            String dispatchOfficeName, String dispatchOfficeAddress,
+            String dispatchOfficePhone, String dispatchLicenseNumber,
+            String customerName,
+            String workplaceName, String workplaceAddress, String workplacePhone,
+            String organizationUnit, String organizationHeadTitle, String organizationUnitPhone) {
+
+        String canonical() {
+            return String.join("|",
+                    "partyName=" + value(partyName),
+                    "partyAddress=" + value(partyAddress),
+                    "partyRepresentative=" + value(partyRepresentative),
+                    "dispatchOfficeName=" + value(dispatchOfficeName),
+                    "dispatchOfficeAddress=" + value(dispatchOfficeAddress),
+                    "dispatchOfficePhone=" + value(dispatchOfficePhone),
+                    "dispatchLicenseNumber=" + value(dispatchLicenseNumber),
+                    "customerName=" + value(customerName),
+                    "workplaceName=" + value(workplaceName),
+                    "workplaceAddress=" + value(workplaceAddress),
+                    "workplacePhone=" + value(workplacePhone),
+                    "organizationUnit=" + value(organizationUnit),
+                    "organizationHeadTitle=" + value(organizationHeadTitle),
+                    "organizationUnitPhone=" + value(organizationUnitPhone));
+        }
+
+        private static String value(String v) {
+            return v == null ? "∅" : v;
+        }
+    }
+
+    /**
+     * 印字値を現在のマスタ・設定から解決する（#1020）。
+     * 派遣元の名称・住所・代表者は発行法人プロフィール（無ければlegacy company.*）から、
+     * 事業所・許可番号は派遣元事業所から、派遣先の名称は顧客から取る。
+     * 値が無い項目は空のままにし、推測で埋めない。
+     */
+    public PrintedValues resolvePrintedValues(Contract contract, ContractComplianceProfile profile) {
+        IssuerSnapshot issuer = issuerProfileService.resolve(contract.getLegalEntityId(), null);
+        DispatchOffice office = resolveDispatchOffice(profile);
+        Customer customer = contract.getCustomerId() == null ? null
+                : customerMapper.selectById(contract.getCustomerId());
+        Workplace workplace = profile.getWorkplaceId() == null ? null
+                : workplaceMapper.selectById(profile.getWorkplaceId());
+        WorkplaceUnit unit = profile.getWorkplaceUnitId() == null ? null
+                : workplaceUnitMapper.selectById(profile.getWorkplaceUnitId());
+        return new PrintedValues(
+                issuer == null ? null : issuer.legalName(),
+                issuer == null ? null : emptyToNull(issuer.addressLine()),
+                issuer == null ? null : issuer.representativeName(),
+                office == null ? null : office.getName(),
+                office == null ? null : office.getAddress(),
+                office == null ? null : office.getPhone(),
+                office == null ? null : office.getLicenseNumber(),
+                customer == null ? null : customer.getCompanyName(),
+                workplace == null ? null : workplace.getName(),
+                workplace == null ? null : workplace.getAddress(),
+                workplace == null ? null : workplace.getPhone(),
+                unit != null ? unit.getName()
+                        : (workplace == null ? null : workplace.getOrganizationUnit()),
+                unit == null ? null : unit.getHeadTitle(),
+                unit == null ? null : unit.getPhone());
+    }
+
+    /**
+     * 派遣元事業所を解決する。profileで選択されていればその行（無効でも過去の表示を保つ）、
+     * 未選択で有効な事業所が1件だけならその1件を既定として使う（#1020）。
+     */
+    private DispatchOffice resolveDispatchOffice(ContractComplianceProfile profile) {
+        if (profile.getDispatchOfficeId() != null) {
+            return dispatchOfficeMapper.selectById(profile.getDispatchOfficeId());
+        }
+        List<DispatchOffice> active = dispatchOfficeMapper.selectList(
+                new LambdaQueryWrapper<DispatchOffice>()
+                        .eq(DispatchOffice::getStatus, "ACTIVE"));
+        return active.size() == 1 ? active.get(0) : null;
+    }
+
+    private static String emptyToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     private String readField(ContractComplianceProfile profile, String fieldName) {
@@ -136,7 +236,8 @@ public class ComplianceSnapshotWriter {
         }
     }
 
-    private void copyFromProfile(ContractComplianceSnapshot snapshot, Contract contract, ContractComplianceProfile profile) {
+    private void copyFromProfile(ContractComplianceSnapshot snapshot, Contract contract,
+                                 ContractComplianceProfile profile, PrintedValues printed) {
         BeanUtils.copyProperties(profile, snapshot);
         // profileの管理列（id/created_at等）をsnapshotへ複写しない。versionは@Version制御へ委ねる。
         snapshot.setId(null);
@@ -146,20 +247,22 @@ public class ComplianceSnapshotWriter {
         snapshot.setContractDate(contract.getContractDate());
         snapshot.setDispatchFrom(profile.getDispatchPeriodStart());
         snapshot.setDispatchTo(profile.getDispatchPeriodEnd());
-        // 当事者（派遣元=自社）はcompany系m_system_configからsnapshot化する（field-mapping FM-C-01）。
-        snapshot.setPartyName(systemConfigService.getString("company.name", null));
-        snapshot.setPartyAddress(systemConfigService.getString("company.address", null));
-        snapshot.setPartyRepresentative(systemConfigService.getString("company.representative", null));
-        if (profile.getWorkplaceId() != null) {
-            Workplace workplace = workplaceMapper.selectById(profile.getWorkplaceId());
-            if (workplace != null) {
-                snapshot.setWorkplaceName(workplace.getName());
-                snapshot.setWorkplaceAddress(workplace.getAddress());
-                snapshot.setWorkplaceDepartment(workplace.getOrganizationUnit());
-                snapshot.setWorkplacePhone(workplace.getPhone());
-                snapshot.setOrganizationUnit(workplace.getOrganizationUnit());
-            }
-        }
+        // 当事者・事業所の印字値は解決済みの値をそのまま固定する（#1020）。
+        snapshot.setPartyName(printed.partyName());
+        snapshot.setPartyAddress(printed.partyAddress());
+        snapshot.setPartyRepresentative(printed.partyRepresentative());
+        snapshot.setDispatchOfficeName(printed.dispatchOfficeName());
+        snapshot.setDispatchOfficeAddress(printed.dispatchOfficeAddress());
+        snapshot.setDispatchOfficePhone(printed.dispatchOfficePhone());
+        snapshot.setDispatchLicenseNumber(printed.dispatchLicenseNumber());
+        snapshot.setCustomerName(printed.customerName());
+        snapshot.setWorkplaceName(printed.workplaceName());
+        snapshot.setWorkplaceAddress(printed.workplaceAddress());
+        snapshot.setWorkplaceDepartment(printed.organizationUnit());
+        snapshot.setWorkplacePhone(printed.workplacePhone());
+        snapshot.setOrganizationUnit(printed.organizationUnit());
+        snapshot.setOrganizationHeadTitle(printed.organizationHeadTitle());
+        snapshot.setOrganizationUnitPhone(printed.organizationUnitPhone());
     }
 
     private String sha256(String value) {
@@ -179,6 +282,7 @@ public class ComplianceSnapshotWriter {
     /** 現在のprofile内容が最新snapshotと同一か（帳票生成の冪等判定用）。 */
     public boolean isCurrentProfileSnapshotted(Contract contract, ContractComplianceProfile profile) {
         ContractComplianceSnapshot latest = latestSnapshot(contract.getId());
-        return latest != null && profileHash(profile).equals(latest.getSnapshotHash());
+        return latest != null && snapshotHash(profile, resolvePrintedValues(contract, profile))
+                .equals(latest.getSnapshotHash());
     }
 }

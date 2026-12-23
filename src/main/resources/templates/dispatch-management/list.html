@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{dispatchMgmt.title}">派遣管理</title>
+</head>
+<body>
+
+<div layout:fragment="content">
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="bi bi-building-gear me-2 text-accent-blue"></i><th:block th:text="#{dispatchMgmt.title}">派遣管理</th:block></h4>
+            <p class="text-muted small mb-0" th:text="#{dispatchMgmt.subtitle}">派遣元事業所の登録と管理</p>
+        </div>
+    </div>
+
+    <!-- タブUI。後続の子issueがここへタブとtab-paneを足す（#1020）。 -->
+    <ul class="nav nav-tabs mb-3" id="dispatchMgmtTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="dispatch-office-tab" data-bs-toggle="tab"
+                    data-bs-target="#dispatch-office-pane" type="button" role="tab"
+                    aria-controls="dispatch-office-pane" aria-selected="true"
+                    th:text="#{dispatchMgmt.tab.offices}">派遣元事業所</button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="dispatchMgmtTabContent">
+        <div class="tab-pane fade show active" id="dispatch-office-pane" role="tabpanel"
+             aria-labelledby="dispatch-office-tab" tabindex="0">
+
+            <div class="d-flex justify-content-end mb-3">
+                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showDispatchOfficeModal()">
+                    <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{dispatchMgmt.btn.newOffice}">事業所を追加</th:block>
+                </button>
+            </div>
+
+            <div class="card bg-card border-theme shadow-sm">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                            <thead class="table-theme-header border-theme">
+                                <tr>
+                                    <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.name}">事業所名</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.address}">所在地</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.phone}">電話番号</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.licenseNumber}">派遣事業の許可番号</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.licenseValidTo}">許可の有効期間の末日</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.fiscalYearEndMonth}">事業年度の末月</th>
+                                    <th class="py-3 text-muted small text-uppercase" th:text="#{dispatchMgmt.col.status}">状態</th>
+                                    <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{dispatchMgmt.col.actions}">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="border-top-0" id="dispatch-office-table-body">
+                                <!-- JS renders this -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 派遣元事業所の追加・編集モーダル -->
+    <div class="modal fade" id="dispatchOfficeModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-card border-theme shadow-lg">
+                <div class="modal-header border-theme bg-tertiary">
+                    <h5 class="modal-title fw-bold" id="dispatch-office-modal-title" th:text="#{dispatchMgmt.modal.title.new}">派遣元事業所の追加</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="dispatch-office-form">
+                        <input type="hidden" id="dispatch-office-id">
+                        <input type="hidden" id="dispatch-office-version">
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label text-muted small" for="dispatch-office-name"><th:block th:text="#{dispatchMgmt.col.name}">事業所名</th:block> <span class="text-danger">*</span></label>
+                                <input type="text" class="form-control border-theme" id="dispatch-office-name" required maxlength="200">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="dispatch-office-legal-entity-id" th:text="#{dispatchMgmt.field.legalEntityId}">法人ID</label>
+                                <input type="number" class="form-control border-theme" id="dispatch-office-legal-entity-id" min="1" step="1">
+                                <div class="form-text text-muted small" th:text="#{dispatchMgmt.hint.legalEntityId}">法人の外部参照値です。未入力でも登録できます</div>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="dispatch-office-address" th:text="#{dispatchMgmt.col.address}">所在地</label>
+                            <input type="text" class="form-control border-theme" id="dispatch-office-address" maxlength="500">
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-phone" th:text="#{dispatchMgmt.col.phone}">電話番号</label>
+                                <input type="tel" class="form-control border-theme" id="dispatch-office-phone" maxlength="50">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-status" th:text="#{dispatchMgmt.col.status}">状態</label>
+                                <select class="form-select border-theme" id="dispatch-office-status">
+                                    <option value="ACTIVE" th:text="#{dispatchMgmt.status.active}">有効</option>
+                                    <option value="INACTIVE" th:text="#{dispatchMgmt.status.inactive}">無効</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-license-number" th:text="#{dispatchMgmt.col.licenseNumber}">派遣事業の許可番号</label>
+                                <input type="text" class="form-control border-theme" id="dispatch-office-license-number" maxlength="100">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-license-valid-to" th:text="#{dispatchMgmt.col.licenseValidTo}">許可の有効期間の末日</label>
+                                <input type="date" class="form-control border-theme" id="dispatch-office-license-valid-to">
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="dispatch-office-fiscal-year-end-month" th:text="#{dispatchMgmt.col.fiscalYearEndMonth}">事業年度の末月</label>
+                                <select class="form-select border-theme" id="dispatch-office-fiscal-year-end-month">
+                                    <option value="" th:text="#{dispatchMgmt.field.notSet}">未設定</option>
+                                    <option th:each="m : ${#numbers.sequence(1, 12)}" th:value="${m}" th:text="${m}">1</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 d-flex align-items-end">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="dispatch-office-default">
+                                    <label class="form-check-label" for="dispatch-office-default" th:text="#{dispatchMgmt.field.defaultFlag}">既定の事業所にする</label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-text text-muted small" th:text="#{dispatchMgmt.hint.defaultFlag}">既定は同一法人で1件だけです。既定にすると、同じ法人の他の既定は外れます</div>
+                    </form>
+                </div>
+                <div class="modal-footer border-theme bg-tertiary">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveDispatchOffice()">
+                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/dispatch-management.js}"></script>
+</th:block>
+
+</body>
+</html>

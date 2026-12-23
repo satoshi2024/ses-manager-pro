@@ -182,8 +182,19 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                 || actionKey.startsWith("system-config.")) {
             return false;
         }
+        // 派遣管理（#1020）は管理者とHRだけ。groupの無い営業・マネージャーにも開かない。
+        if (actionKey.startsWith("dispatch-management.")) {
+            return ROLE_HR.equals(role);
+        }
         // payroll menuはV21で管理者とHRにだけ付与されている。
         if (actionKey.equals("payroll.view")) {
+            return ROLE_HR.equals(role);
+        }
+        // 派遣管理（#1020）は賃金・待遇・苦情を扱うため管理者とHRだけ。
+        // group割当済みはrole-hrへのdispatch-management.* seed（V242）で決まり、
+        // 営業・マネージャーのgroupにはseedしない。groupの無い利用者もここで同じ結論にする
+        // （管理者は上の短絡で許可済みのため、ここではHRだけを通す）。
+        if (actionKey.startsWith("dispatch-management.")) {
             return ROLE_HR.equals(role);
         }
         // R3.3の原価マスキング。HRは原価を参照しない。

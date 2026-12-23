@@ -326,3 +326,14 @@ ACTIVE化、本番交付、T066完了、S10 PASSを許可しない。
   （retryable/attempt/version/deleted各不正値を個別に含む）とresult状態行列の不正INSERT/正規CASを含むforward repair
   fail-closed smokeで検証する。
 
+
+## 派遣法対応（#1019 総括）の実装メモ
+
+- #1020（HK-01）: 就業事業所は `m_workplace` 1行1事業所とし、組織単位を子表 `m_workplace_unit` へ分離した
+  （旧 `organization_unit` 列は残し、既存値を子表へ移行。profile の `workplace_unit_id` 未選択時は旧列を使う）。
+  派遣先からの抵触日通知は追記専用 `t_workplace_limitation_notice` に残す（計算での使用は #1025）。
+  派遣元事業所は `m_dispatch_office`（許可番号・許可有効期間末日・事業年度末月・既定）で持ち、
+  帳票の派遣元名称・住所・代表者は発行法人プロフィール（`IssuerProfileService#resolve`）を正本とする。
+  snapshot の再作成判定は profile 本体に加え印字値全部（派遣元名称/住所/代表者/事業所/許可番号、
+  派遣先会社名、就業事業所・組織単位の名称/住所/電話/長の職名）の hash で行い、既存 snapshot 行は書き換えない。
+  「派遣管理」メニュー（`/dispatch-management`）は管理者・HR のみ（賃金・待遇・苦情を扱うため）。

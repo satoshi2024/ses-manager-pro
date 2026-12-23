@@ -36,7 +36,7 @@ public final class ComplianceFieldMask {
 
     /** 営業（P2_LIMITED）が見られる限定field（契約遂行に必要な業務項目）。 */
     public static final List<String> P2_ALLOWED_FIELDS = List.of(
-            "contractTypeDetail", "workplaceId",
+            "contractTypeDetail", "workplaceId", "workplaceUnitId", "dispatchOfficeId",
             "workDescription", "statutoryJobFlag", "statutoryJobReference",
             "responsibilityLevel", "responsibilityDetail",
             "commandPersonContactId", "commandPersonDepartment", "commandPersonTitle",

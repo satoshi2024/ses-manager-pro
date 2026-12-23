@@ -24,8 +24,24 @@ public class ContractComplianceProfileDetailDto {
     private boolean profileExists;
     private List<com.ses.entity.ComplianceFinding> findings;
 
-    /** 就業事業所選択肢（契約の顧客に属する有効なもの） */
+    /** 就業事業所選択肢（契約の顧客に属する有効なもの。現在選択中は無効でも含む。#1020） */
     private List<OptionDto> workplaces;
+
+    /** 組織単位選択肢（#1020。workplaceIdで就業事業所に紐付け、画面で絞り込む） */
+    private List<WorkplaceUnitOptionDto> workplaceUnits;
+
+    /** 派遣元事業所選択肢（#1020。有効なもの。現在選択中は無効でも含む） */
+    private List<OptionDto> dispatchOffices;
+
+    /** 組織単位の選択肢（id・名称・所属就業事業所）。 */
+    @Data
+    @lombok.AllArgsConstructor
+    @lombok.NoArgsConstructor
+    public static class WorkplaceUnitOptionDto {
+        private Long id;
+        private String name;
+        private Long workplaceId;
+    }
 
     /** 顧客担当者選択肢（契約の顧客に属するもの。指揮命令者・派遣先責任者で共用、#576） */
     private List<OptionDto> customerContacts;

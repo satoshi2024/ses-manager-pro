@@ -425,6 +425,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'crm-lead': 'menu.crm.lead', 'crm-opportunity': 'menu.crm.opportunity',
     'customer': 'menu.customer',
     'dashboard': 'menu.dashboard', 'digital-invoice': 'menu.digitalInvoice',
+    'dispatch-management': 'dispatchMgmt.menu',
     'document-archive': 'menu.documentArchive', 'email': 'menu.email.template',
     'engineer': 'menu.engineer', 'engineerChangeRequests': 'menu.engineerChangeRequests',
     'expenseManagement': 'menu.expenseManagement',

@@ -342,12 +342,12 @@
                 </div>
             </div>
 
-            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('quotation') or allowedMenus.contains('sales-order') or allowedMenus.contains('contract') or allowedMenus.contains('contract-document') or allowedMenus.contains('compliance-gate') or allowedMenus.contains('document-archive'))}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-contract" aria-controls="nav-section-contract" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document' or currentNavKey == '/document/disposal'}">
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('quotation') or allowedMenus.contains('sales-order') or allowedMenus.contains('contract') or allowedMenus.contains('contract-document') or allowedMenus.contains('compliance-gate') or allowedMenus.contains('dispatch-management') or allowedMenus.contains('document-archive'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-contract" aria-controls="nav-section-contract" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/dispatch-management' or currentNavKey == '/document' or currentNavKey == '/document/disposal'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.contract}">契約</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-contract" th:classappend="${(currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document' or currentNavKey == '/document/disposal') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-contract" th:classappend="${(currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/dispatch-management' or currentNavKey == '/document' or currentNavKey == '/document/disposal') ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('quotation')}">
                             <a th:href="@{/quotation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/quotation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
@@ -376,6 +376,12 @@
                             <a th:href="@{/compliance-gate}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/compliance-gate' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-shield-check me-2"></i>
                                 <span th:text="#{compliance.gate.title}">派遣コンプライアンス管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('dispatch-management')}">
+                            <a th:href="@{/dispatch-management}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/dispatch-management' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-building-gear me-2"></i>
+                                <span th:text="#{dispatchMgmt.menu}">派遣管理</span>
                             </a>
                         </li>
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('document-archive')}">

@@ -30,7 +30,11 @@ DROP TABLE IF EXISTS t_compliance_snapshot_operation CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_state CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_snapshot CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_profile CASCADE;
+DROP TABLE IF EXISTS m_dispatch_office CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_snapshot CASCADE;
+DROP TABLE IF EXISTS t_workplace_limitation_notice CASCADE;
+DROP TABLE IF EXISTS m_workplace_unit CASCADE;
+DROP TABLE IF EXISTS m_dispatch_office CASCADE;
 DROP TABLE IF EXISTS m_workplace CASCADE;
 CREATE TABLE m_workplace (
   id                BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -55,6 +59,68 @@ CREATE TABLE m_workplace (
 CREATE INDEX idx_workplace_scope ON m_workplace (tenant_id, customer_id, organization_id);
 CREATE INDEX idx_workplace_period ON m_workplace (valid_from, valid_to);
 
+-- V242（#1020）: 組織単位・抵触日通知・派遣元事業所。m_workplace の直後に作る（profile のFKのため）。
+CREATE TABLE m_workplace_unit (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id     VARCHAR(100) NOT NULL DEFAULT 'default',
+  workplace_id  BIGINT NOT NULL,
+  name          VARCHAR(200) NOT NULL,
+  head_title    VARCHAR(100),
+  phone         VARCHAR(50),
+  valid_from    DATE NOT NULL DEFAULT '1970-01-01',
+  valid_to      DATE,
+  status        VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  version       INT NOT NULL DEFAULT 0,
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag  TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_workplace_unit_period UNIQUE (workplace_id, name, valid_from),
+  CONSTRAINT chk_workplace_unit_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
+  CONSTRAINT fk_workplace_unit_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
+    ON DELETE RESTRICT
+);
+CREATE INDEX idx_workplace_unit_workplace ON m_workplace_unit (workplace_id);
+
+CREATE TABLE t_workplace_limitation_notice (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  workplace_id          BIGINT NOT NULL,
+  notice_received_date  DATE NOT NULL,
+  period_start_date     DATE,
+  limitation_date       DATE NOT NULL,
+  extension_flag        TINYINT NOT NULL DEFAULT 0,
+  notice_method         VARCHAR(50),
+  note                  CLOB,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT fk_limitation_notice_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
+    ON DELETE RESTRICT
+);
+CREATE INDEX idx_workplace_limitation_notice_workplace ON t_workplace_limitation_notice (workplace_id);
+
+CREATE TABLE m_dispatch_office (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  legal_entity_id       BIGINT,
+  name                  VARCHAR(200) NOT NULL,
+  address               VARCHAR(500),
+  phone                 VARCHAR(50),
+  license_number        VARCHAR(100),
+  license_valid_to      DATE,
+  fiscal_year_end_month INT,
+  default_flag          TINYINT NOT NULL DEFAULT 0,
+  status                VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  version               INT NOT NULL DEFAULT 0,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_dispatch_office_tenant_id UNIQUE (tenant_id, id),
+  CONSTRAINT chk_dispatch_office_fiscal_month CHECK (fiscal_year_end_month IS NULL OR fiscal_year_end_month BETWEEN 1 AND 12),
+  CONSTRAINT chk_dispatch_office_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
+);
+CREATE INDEX idx_dispatch_office_scope ON m_dispatch_office (tenant_id, legal_entity_id, default_flag);
+
 CREATE TABLE t_contract_compliance_snapshot (
   id                                BIGINT AUTO_INCREMENT PRIMARY KEY,
   tenant_id                         VARCHAR(100) NOT NULL DEFAULT 'default',
@@ -76,6 +142,12 @@ CREATE TABLE t_contract_compliance_snapshot (
   workplace_phone                   VARCHAR(50),
   organization_unit                 VARCHAR(200),
   organization_head_title           VARCHAR(100),
+  organization_unit_phone           VARCHAR(50),
+  customer_name                     VARCHAR(200),
+  dispatch_office_name              VARCHAR(200),
+  dispatch_office_address           VARCHAR(500),
+  dispatch_office_phone             VARCHAR(50),
+  dispatch_license_number           VARCHAR(50),
   work_description                  CLOB,
   statutory_job_flag                TINYINT,
   statutory_job_reference           VARCHAR(200),
@@ -165,6 +237,8 @@ CREATE TABLE t_contract_compliance_profile (
   contract_id                       BIGINT NOT NULL,
   contract_type_detail              VARCHAR(50),
   workplace_id                      BIGINT,
+  workplace_unit_id                 BIGINT,
+  dispatch_office_id                BIGINT,
   work_description                  CLOB,
   statutory_job_flag                TINYINT,
   statutory_job_reference           VARCHAR(200),
@@ -255,10 +329,15 @@ CREATE TABLE t_contract_compliance_profile (
     ON DELETE CASCADE,
   CONSTRAINT fk_profile_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
     ON DELETE SET NULL,
+  CONSTRAINT fk_profile_workplace_unit FOREIGN KEY (workplace_unit_id) REFERENCES m_workplace_unit(id)
+    ON DELETE SET NULL,
+  CONSTRAINT fk_profile_dispatch_office FOREIGN KEY (dispatch_office_id) REFERENCES m_dispatch_office(id)
+    ON DELETE SET NULL,
   CONSTRAINT fk_profile_current_snapshot FOREIGN KEY (current_snapshot_id) REFERENCES t_contract_compliance_snapshot(id)
     ON DELETE SET NULL
 );
 CREATE INDEX idx_profile_workplace ON t_contract_compliance_profile (workplace_id);
+CREATE INDEX idx_profile_dispatch_office ON t_contract_compliance_profile (dispatch_office_id);
 CREATE INDEX idx_profile_limitation ON t_contract_compliance_profile (workplace_limitation_date, organization_limitation_date);
 CREATE INDEX idx_profile_dispatch_period ON t_contract_compliance_profile (dispatch_period_start, dispatch_period_end);
 

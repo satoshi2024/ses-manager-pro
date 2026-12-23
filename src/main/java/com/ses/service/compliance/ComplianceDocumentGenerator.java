@@ -157,6 +157,9 @@ public class ComplianceDocumentGenerator {
                 row("doc.party.name", s.getPartyName(), false),
                 row("doc.party.address", s.getPartyAddress(), false),
                 row("doc.party.representative", s.getPartyRepresentative(), false),
+                row("doc.dispatchOfficeName", s.getDispatchOfficeName(), false),
+                row("doc.dispatchLicenseNumber", s.getDispatchLicenseNumber(), false),
+                row("doc.customerName", s.getCustomerName(), false),
                 row("doc.party.dispatchTo", s.getWorkplaceName(), false),
                 row("doc.address", s.getWorkplaceAddress(), false),
                 row("doc.department", s.getWorkplaceDepartment(), false),
@@ -220,6 +223,9 @@ public class ComplianceDocumentGenerator {
                 row("doc.party.name", s.getPartyName(), false),
                 row("doc.party.address", s.getPartyAddress(), false),
                 row("doc.party.representative", s.getPartyRepresentative(), false),
+                row("doc.dispatchOfficeName", s.getDispatchOfficeName(), false),
+                row("doc.dispatchLicenseNumber", s.getDispatchLicenseNumber(), false),
+                row("doc.customerName", s.getCustomerName(), false),
                 row("doc.party.dispatchTo", s.getWorkplaceName(), false),
                 row("doc.address", s.getWorkplaceAddress(), false),
                 row("doc.department", s.getWorkplaceDepartment(), false))));
@@ -279,6 +285,17 @@ public class ComplianceDocumentGenerator {
             workerRows.add(row("doc.workerOver60", flag(worker.getAgeOver60Flag()), true));
             workerRows.add(row("doc.workerRestriction", worker.getWorkerRestrictionType(), true));
         }
+        // 台帳は派遣元の事業所ごとに作るため、派遣元・派遣先の行を先頭に置く（#1020）。
+        sections.add(section("doc.section.workplace", List.of(
+                row("doc.party.name", s.getPartyName(), false),
+                row("doc.party.address", s.getPartyAddress(), false),
+                row("doc.party.representative", s.getPartyRepresentative(), false),
+                row("doc.dispatchOfficeName", s.getDispatchOfficeName(), false),
+                row("doc.dispatchLicenseNumber", s.getDispatchLicenseNumber(), false),
+                row("doc.customerName", s.getCustomerName(), false),
+                row("doc.party.dispatchTo", s.getWorkplaceName(), false),
+                row("doc.address", s.getWorkplaceAddress(), false),
+                row("doc.department", s.getWorkplaceDepartment(), false))));
         sections.add(section("doc.section.worker", workerRows));
         sections.add(section("doc.section.work", List.of(
                 row("cpp.workDescription", s.getWorkDescription(), false),
@@ -317,6 +334,9 @@ public class ComplianceDocumentGenerator {
                 row("doc.party.name", s.getPartyName(), false),
                 row("doc.party.address", s.getPartyAddress(), false),
                 row("doc.party.representative", s.getPartyRepresentative(), false),
+                row("doc.dispatchOfficeName", s.getDispatchOfficeName(), false),
+                row("doc.dispatchLicenseNumber", s.getDispatchLicenseNumber(), false),
+                row("doc.customerName", s.getCustomerName(), false),
                 row("doc.party.dispatchTo", s.getWorkplaceName(), false),
                 row("doc.address", s.getWorkplaceAddress(), false))));
         sections.add(section("doc.section.work", List.of(

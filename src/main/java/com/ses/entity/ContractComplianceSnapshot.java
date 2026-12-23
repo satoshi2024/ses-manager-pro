@@ -43,6 +43,14 @@ public class ContractComplianceSnapshot extends BaseEntity {
     private String workplacePhone;
     private String organizationUnit;
     private String organizationHeadTitle;
+    private String organizationUnitPhone;
+
+    /** 派遣先の会社名と派遣元事業所（印字値の固定。値が無いときはNULL）。 */
+    private String customerName;
+    private String dispatchOfficeName;
+    private String dispatchOfficeAddress;
+    private String dispatchOfficePhone;
+    private String dispatchLicenseNumber;
 
     /** WORK_DESCRIPTION_TYPED */
     private String workDescription;

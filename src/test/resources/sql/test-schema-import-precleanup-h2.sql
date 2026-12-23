@@ -8,3 +8,7 @@ ALTER TABLE IF EXISTS t_lifecycle_dual_submission_document DROP CONSTRAINT IF EX
 ALTER TABLE IF EXISTS t_lifecycle_dual_submission_org_fence DROP CONSTRAINT IF EXISTS fk_dual_org_unit;
 ALTER TABLE IF EXISTS t_lifecycle_dual_confirmation DROP CONSTRAINT IF EXISTS fk_dual_confirmation_confirmer;
 ALTER TABLE IF EXISTS t_lifecycle_dual_idempotency DROP CONSTRAINT IF EXISTS fk_dual_idem_actor;
+-- V242（#1020）: V1が m_workplace をDROPする前に、後段schemaが作るFK付き表を落とす（再初期化対策）。
+DROP TABLE IF EXISTS t_workplace_limitation_notice CASCADE;
+DROP TABLE IF EXISTS m_workplace_unit CASCADE;
+DROP TABLE IF EXISTS m_dispatch_office CASCADE;

@@ -137,6 +137,11 @@ INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_fla
 INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
   ('default', 3, 'work-calendar.*', 0, 0);
 
+-- V242（#1020 派遣管理）: dispatch-management.* は HR（3）だけに付与する。
+-- 営業（2）・マネージャー（4）・要員（5）には付けない（賃金・待遇・苦情を扱うため）。
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
+  ('default', 3, 'dispatch-management.*', 0, 0);
+
 -- role別のdefault group割当（V64/V66のbackfill相当）
 INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) VALUES
   ('default', 9001, 2, CURRENT_TIMESTAMP, 0),

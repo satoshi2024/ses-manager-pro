@@ -29,6 +29,12 @@ public class ContractComplianceProfile extends BaseEntity {
     private String contractTypeDetail;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long workplaceId;
+    /** 組織単位（m_workplace_unit）。未選択なら旧 organization_unit 列の値を使う。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long workplaceUnitId;
+    /** 派遣元事業所（m_dispatch_office）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long dispatchOfficeId;
 
     /** WORK_DESCRIPTION_TYPED */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

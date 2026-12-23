@@ -64,6 +64,18 @@
                                     <option value="">—</option>
                                 </select>
                             </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{cpp.workplaceUnit}">組織単位</label>
+                                <select id="cpp-workplaceUnitId" data-key="workplaceUnitId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
+                                    <option value="">—</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchOffice}">派遣元事業所</label>
+                                <select id="cpp-dispatchOfficeId" data-key="dispatchOfficeId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
+                                    <option value="">—</option>
+                                </select>
+                            </div>
                             <div class="col-12">
                                 <label class="form-label text-muted small" th:text="#{cpp.workDescription}">業務内容</label>
                                 <textarea id="cpp-workDescription" data-key="workDescription" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="2000"></textarea>

@@ -71,6 +71,15 @@ const ContractCompliance = (function () {
 
         fillWorkplaceOptions(detail.workplaces || [],
             detail.profile ? detail.profile.workplaceId : null);
+        // 組織単位は選んだ就業事業所の単位だけを表示する（#1020）
+        fillWorkplaceUnitOptions(detail.profile ? detail.profile.workplaceId : null,
+            detail.profile ? detail.profile.workplaceUnitId : null);
+        fillSelectOptions('#cpp-dispatchOfficeId', detail.dispatchOffices || [],
+            detail.profile ? detail.profile.dispatchOfficeId : null);
+        $('#cpp-workplaceId').off('change.cppUnit').on('change.cppUnit', function () {
+            // 事業所を変えたら、配下でない組織単位の選択は外す
+            fillWorkplaceUnitOptions(this.value === '' ? null : parseInt(this.value, 10), null);
+        });
         fillSelectOptions('#cpp-commandPersonContactId', detail.customerContacts || [],
             detail.profile ? detail.profile.commandPersonContactId : null);
         fillSelectOptions('#cpp-clientResponsibleContactId', detail.customerContacts || [],
@@ -145,6 +154,17 @@ const ContractCompliance = (function () {
     // optionなしで描くと、後の data-key 反映で空になり保存時に黙って消えてしまう。
     function fillWorkplaceOptions(workplaces, currentValue) {
         fillSelectOptions('#cpp-workplaceId', workplaces, currentValue);
+    }
+
+    // 組織単位の選択肢を選択中の就業事業所の配下だけに絞る（#1020）。
+    // 現在値が配下に無い場合（無効化等）は現在値optionを残して保存で黙って消さない。
+    function fillWorkplaceUnitOptions(workplaceId, currentValue) {
+        const units = (detail.workplaceUnits || [])
+            .filter(u => workplaceId != null && String(u.workplaceId) === String(workplaceId));
+        fillSelectOptions('#cpp-workplaceUnitId', units, currentValue);
+        if (currentValue != null) {
+            $('#cpp-workplaceUnitId').val(String(currentValue));
+        }
     }
 
     /**

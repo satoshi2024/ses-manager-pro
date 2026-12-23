@@ -9,6 +9,7 @@ $(document).ready(function() {
         loadCustomerInfo();
         loadCustomerSummary();
         loadCrmContext();
+        loadWorkplaces();
         loadActivities(1);
     }
 });
@@ -388,4 +389,229 @@ function completeActivity(id, version) {
             }
         }
     });
+}
+
+// ---- 就業事業所・組織単位・抵触日通知（#1020） ----
+let currentWorkplaces = [];
+
+function workplaceCanWrite() {
+    return !!document.getElementById('workplace-write-marker');
+}
+
+function loadWorkplaces() {
+    $.ajax({
+        url: '/api/customers/' + customerId + '/workplaces',
+        method: 'GET',
+        success: function(res) {
+            if (res.code === 200) {
+                currentWorkplaces = res.data || [];
+                renderWorkplaces();
+            } else {
+                $('#workplace-list').html('<div class="text-muted">' + SES.escapeHtml(res.message || SES.i18n.t('workplace.loadFailed')) + '</div>');
+            }
+        },
+        error: function(xhr) {
+            $('#workplace-list').html('<div class="text-muted">' + SES.escapeHtml((xhr.responseJSON || {}).message || SES.i18n.t('workplace.loadFailed')) + '</div>');
+        }
+    });
+}
+
+function workplaceDate(value) {
+    // 有効開始日の既定値（1970-01-01）は未指定として出す
+    return (!value || value === '1970-01-01') ? '-' : value;
+}
+
+function workplaceStatusBadge(status) {
+    const active = status === 'ACTIVE';
+    return `<span class="badge ${active ? 'bg-success' : 'bg-secondary'}">${SES.i18n.t(active ? 'workplace.status.active' : 'workplace.status.inactive')}</span>`;
+}
+
+function renderWorkplaces() {
+    const container = $('#workplace-list');
+    if (!currentWorkplaces.length) {
+        container.html('<div class="text-muted">' + SES.i18n.t('workplace.empty') + '</div>');
+        return;
+    }
+    const canWrite = workplaceCanWrite();
+    container.html(currentWorkplaces.map(w => {
+        const units = (w.units || []).map(u => `<li class="d-flex flex-wrap align-items-center gap-2 py-1">
+            <span class="fw-semibold">${SES.escapeHtml(u.name || '-')}</span>
+            ${u.headTitle ? `<span class="text-muted small">${SES.escapeHtml(u.headTitle)}</span>` : ''}
+            ${u.phone ? `<span class="text-muted small font-monospace">${SES.escapeHtml(u.phone)}</span>` : ''}
+            <span class="text-muted small">${workplaceDate(u.validFrom)} - ${u.validTo || '-'}</span>
+            ${workplaceStatusBadge(u.status)}
+            ${canWrite ? `<button class="btn btn-sm btn-outline-info" type="button" title="${SES.i18n.t('common.edit')}" aria-label="${SES.i18n.t('common.edit')}" onclick="openWorkplaceUnitModal(${w.id}, ${u.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>` : ''}
+        </li>`).join('');
+        const notices = (w.limitationNotices || []).map(n => `<li class="d-flex flex-wrap align-items-center gap-2 py-1">
+            <span>${SES.i18n.t('workplace.notice.receivedDate')}: ${SES.escapeHtml(n.noticeReceivedDate || '-')}</span>
+            <span>${SES.i18n.t('workplace.notice.periodStartDate')}: ${SES.escapeHtml(n.periodStartDate || '-')}</span>
+            <span class="fw-semibold">${SES.i18n.t('workplace.notice.limitationDate')}: ${SES.escapeHtml(n.limitationDate || '-')}</span>
+            ${n.extensionFlag === 1 ? `<span class="badge bg-warning text-dark">${SES.i18n.t('workplace.notice.extension')}</span>` : ''}
+            ${n.noticeMethod ? `<span class="text-muted small">${SES.escapeHtml(n.noticeMethod)}</span>` : ''}
+            ${n.note ? `<span class="text-muted small">${SES.escapeHtml(n.note)}</span>` : ''}
+        </li>`).join('');
+        return `<div class="border-bottom border-secondary pb-3 mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                <div>
+                    <span class="fw-bold text-light">${SES.escapeHtml(w.name || '-')}</span> ${workplaceStatusBadge(w.status)}
+                    <div class="text-muted small">${SES.escapeHtml(w.address || '-')} / ${SES.escapeHtml(w.phone || '-')} / ${workplaceDate(w.validFrom)} - ${w.validTo || '-'}</div>
+                </div>
+                ${canWrite ? `<div class="d-flex flex-wrap gap-1">
+                    <button class="btn btn-sm btn-outline-info" type="button" onclick="openWorkplaceModal(${w.id})"><i class="bi bi-pencil me-1"></i>${SES.i18n.t('common.edit')}</button>
+                    ${w.status === 'ACTIVE' ? `<button class="btn btn-sm btn-outline-warning" type="button" onclick="deactivateWorkplace(${w.id})">${SES.i18n.t('workplace.deactivate')}</button>` : ''}
+                    <button class="btn btn-sm btn-outline-info" type="button" onclick="openWorkplaceUnitModal(${w.id})"><i class="bi bi-plus-lg me-1"></i>${SES.i18n.t('workplace.unit.add')}</button>
+                    <button class="btn btn-sm btn-outline-info" type="button" onclick="openWorkplaceNoticeModal(${w.id})"><i class="bi bi-plus-lg me-1"></i>${SES.i18n.t('workplace.notice.add')}</button>
+                </div>` : ''}
+            </div>
+            <div class="mt-2"><span class="text-muted small fw-semibold">${SES.i18n.t('workplace.units')}</span>
+                ${units ? `<ul class="list-unstyled mb-0 ms-2">${units}</ul>` : `<div class="text-muted small ms-2">${SES.i18n.t('workplace.unit.empty')}</div>`}
+            </div>
+            <div class="mt-2"><span class="text-muted small fw-semibold">${SES.i18n.t('workplace.notices')}</span>
+                ${notices ? `<ul class="list-unstyled mb-0 ms-2">${notices}</ul>` : `<div class="text-muted small ms-2">${SES.i18n.t('workplace.notice.empty')}</div>`}
+            </div>
+        </div>`;
+    }).join(''));
+}
+
+function openWorkplaceModal(id) {
+    const w = id ? currentWorkplaces.find(x => x.id === id) : null;
+    $('#workplace-form')[0].reset();
+    $('#workplace-id').val(w ? w.id : '');
+    $('#workplace-version').val(w ? w.version : '');
+    if (w) {
+        $('#workplace-name').val(w.name || '');
+        $('#workplace-address').val(w.address || '');
+        $('#workplace-phone').val(w.phone || '');
+        $('#workplace-valid-from').val(w.validFrom && w.validFrom !== '1970-01-01' ? w.validFrom : '');
+        $('#workplace-valid-to').val(w.validTo || '');
+        $('#workplace-status').val(w.status || 'ACTIVE');
+    }
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('workplaceModal')).show();
+}
+
+function saveWorkplace() {
+    const id = $('#workplace-id').val();
+    const data = {
+        name: $('#workplace-name').val(),
+        address: $('#workplace-address').val() || null,
+        phone: $('#workplace-phone').val() || null,
+        validFrom: $('#workplace-valid-from').val() || null,
+        validTo: $('#workplace-valid-to').val() || null,
+        status: $('#workplace-status').val(),
+        version: $('#workplace-version').val() ? Number($('#workplace-version').val()) : null
+    };
+    $.ajax({
+        url: `/api/customers/${customerId}/workplaces${id ? '/' + id : ''}`,
+        method: id ? 'PUT' : 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data)
+    }).done(res => {
+        if (res.code === 200) {
+            bootstrap.Modal.getInstance(document.getElementById('workplaceModal')).hide();
+            loadWorkplaces();
+            Toast.success(SES.i18n.t('success.save'));
+        } else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
+    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+}
+
+function deactivateWorkplace(id) {
+    const w = currentWorkplaces.find(x => x.id === id);
+    if (!w) return;
+    Swal.fire({
+        title: SES.i18n.t('workplace.deactivateConfirmTitle'),
+        text: SES.i18n.t('workplace.deactivateConfirm'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('workplace.deactivate'),
+        cancelButtonText: SES.i18n.t('common.cancel')
+    }).then(r => {
+        if (!r.isConfirmed) return;
+        const data = {
+            name: w.name, address: w.address || null, phone: w.phone || null,
+            validFrom: w.validFrom || null, validTo: w.validTo || null,
+            status: 'INACTIVE', version: w.version
+        };
+        $.ajax({
+            url: `/api/customers/${customerId}/workplaces/${id}`,
+            method: 'PUT', contentType: 'application/json', data: JSON.stringify(data)
+        }).done(res => {
+            if (res.code === 200) { Toast.success(SES.i18n.t('success.save')); loadWorkplaces(); }
+            else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
+        }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+    });
+}
+
+function openWorkplaceUnitModal(workplaceId, unitId) {
+    const w = currentWorkplaces.find(x => x.id === workplaceId);
+    const u = (unitId && w) ? (w.units || []).find(x => x.id === unitId) : null;
+    $('#workplace-unit-form')[0].reset();
+    $('#workplace-unit-workplace-id').val(workplaceId);
+    $('#workplace-unit-id').val(u ? u.id : '');
+    $('#workplace-unit-version').val(u ? u.version : '');
+    if (u) {
+        $('#workplace-unit-name').val(u.name || '');
+        $('#workplace-unit-head-title').val(u.headTitle || '');
+        $('#workplace-unit-phone').val(u.phone || '');
+        $('#workplace-unit-valid-from').val(u.validFrom && u.validFrom !== '1970-01-01' ? u.validFrom : '');
+        $('#workplace-unit-valid-to').val(u.validTo || '');
+        $('#workplace-unit-status').val(u.status || 'ACTIVE');
+    }
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('workplaceUnitModal')).show();
+}
+
+function saveWorkplaceUnit() {
+    const workplaceId = $('#workplace-unit-workplace-id').val();
+    const id = $('#workplace-unit-id').val();
+    const data = {
+        name: $('#workplace-unit-name').val(),
+        headTitle: $('#workplace-unit-head-title').val() || null,
+        phone: $('#workplace-unit-phone').val() || null,
+        validFrom: $('#workplace-unit-valid-from').val() || null,
+        validTo: $('#workplace-unit-valid-to').val() || null,
+        status: $('#workplace-unit-status').val(),
+        version: $('#workplace-unit-version').val() ? Number($('#workplace-unit-version').val()) : null
+    };
+    $.ajax({
+        url: `/api/customers/${customerId}/workplaces/${workplaceId}/units${id ? '/' + id : ''}`,
+        method: id ? 'PUT' : 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data)
+    }).done(res => {
+        if (res.code === 200) {
+            bootstrap.Modal.getInstance(document.getElementById('workplaceUnitModal')).hide();
+            loadWorkplaces();
+            Toast.success(SES.i18n.t('success.save'));
+        } else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
+    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+}
+
+function openWorkplaceNoticeModal(workplaceId) {
+    $('#workplace-notice-form')[0].reset();
+    $('#workplace-notice-workplace-id').val(workplaceId);
+    $('#workplace-notice-received-date').val(SES.util.getLocalDateString());
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('workplaceNoticeModal')).show();
+}
+
+function saveWorkplaceNotice() {
+    const workplaceId = $('#workplace-notice-workplace-id').val();
+    const data = {
+        noticeReceivedDate: $('#workplace-notice-received-date').val() || null,
+        periodStartDate: $('#workplace-notice-period-start-date').val() || null,
+        limitationDate: $('#workplace-notice-limitation-date').val() || null,
+        extensionFlag: $('#workplace-notice-extension').prop('checked') ? 1 : 0,
+        noticeMethod: $('#workplace-notice-method').val() || null,
+        note: $('#workplace-notice-note').val() || null
+    };
+    $.ajax({
+        url: `/api/customers/${customerId}/workplaces/${workplaceId}/limitation-notices`,
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data)
+    }).done(res => {
+        if (res.code === 200) {
+            bootstrap.Modal.getInstance(document.getElementById('workplaceNoticeModal')).hide();
+            loadWorkplaces();
+            Toast.success(SES.i18n.t('success.save'));
+        } else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
+    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
 }

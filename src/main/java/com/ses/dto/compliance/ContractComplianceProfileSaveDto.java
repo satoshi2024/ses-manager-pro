@@ -18,6 +18,8 @@ public class ContractComplianceProfileSaveDto {
 
     private String contractTypeDetail;
     private Long workplaceId;
+    private Long workplaceUnitId;
+    private Long dispatchOfficeId;
 
     private String workDescription;
     private Integer statutoryJobFlag;

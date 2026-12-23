@@ -203,6 +203,39 @@ class ActionPermissionMatrixTest {
         assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), "payroll.view"));
     }
 
+    /**
+     * 派遣管理（#1020）。賃金・待遇・苦情を扱うため管理者とHRだけ。
+     * group割当済みはrole-hrへのdispatch-management.* seed（V242）で決まり、
+     * group未割当のlegacy fallbackでも営業・マネージャーを拒否する。
+     */
+    @Test
+    void 派遣管理は管理者とHRだけに許可される() {
+        assertEquals("dispatch-management.view",
+                ActionPermissionResolver.resolve("GET", "/api/dispatch-management/offices"));
+        assertEquals("dispatch-management.create",
+                ActionPermissionResolver.resolve("POST", "/api/dispatch-management/offices"));
+        assertEquals("dispatch-management.update",
+                ActionPermissionResolver.resolve("PUT", "/api/dispatch-management/offices/1"));
+        assertEquals("dispatch-management.delete",
+                ActionPermissionResolver.resolve("DELETE", "/api/dispatch-management/offices/1"));
+        assertEquals("dispatch-management.view",
+                ActionPermissionResolver.resolve("GET", "/dispatch-management"));
+        for (String action : List.of("dispatch-management.view", "dispatch-management.create",
+                "dispatch-management.update", "dispatch-management.delete")) {
+            assertTrue(authorizationService.isAllowed(authenticate(9000L, "管理者"), action), action);
+            assertTrue(authorizationService.isAllowed(authenticate(9002L, "HR"), action),
+                    "group割当済みHRに " + action + " が拒否された");
+            assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), action), action);
+            // group未割当（legacy fallback）でも同じ結論になること。
+            assertTrue(authorizationService.isAllowed(authenticate(9997L, "HR"), action),
+                    "legacy HRに " + action + " が拒否された");
+            assertFalse(authorizationService.isAllowed(authenticate(9999L, "営業"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9996L, "マネージャー"), action), action);
+        }
+    }
+
     @Test
     void identityProviderとSystemConfigは管理者だけ許可される() {
         assertTrue(authorizationService.isAllowed(authenticate(9000L, "管理者"), "identity-provider.create"));
