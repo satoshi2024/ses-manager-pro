@@ -298,10 +298,11 @@ public class CsvApiController {
         }
     }
 
+    /** 出力の文言。画面の表示言語に依らず日本語に固定する（#1031）。 */
     private String message(String key, String japaneseDefault) {
         return messageSource == null ? japaneseDefault
                 : messageSource.getMessage(key, null, japaneseDefault,
-                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+                        java.util.Locale.JAPANESE);
     }
 
     /** 案件一覧画面（SES.i18n.e）と同じ区分表示名。未知はそのまま。 */

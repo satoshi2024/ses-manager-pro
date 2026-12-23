@@ -28,18 +28,19 @@ import java.util.List;
 @Service
 public class ExcelExportService {
 
-    /** 見出し・状態表示名を表示言語で出す（#1010）。未配線sliceでは画面の日本語表示名。 */
+    /** 見出し・状態表示名を日本語画面と同じ表示名で出す（#1010）。未配線sliceでは既定の日本語表示名。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
+    /** 出力の文言。画面の表示言語に依らず日本語に固定する（#1031）。 */
     private String message(String key, String japaneseDefault, Object... args) {
         return messageSource == null
                 ? java.text.MessageFormat.format(japaneseDefault, args)
                 : messageSource.getMessage(key, args, japaneseDefault,
-                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+                        java.util.Locale.JAPANESE);
     }
 
-    /** 要員一覧ヘッダー（画面の列名と同じキー）。退社日（#1018）の見出しは日本語に固定する。 */
+    /** 要員一覧ヘッダー（画面の列名と同じキー）。末尾は退社日（#1018）。 */
     private String[] engineerHeaders() {
         return new String[]{
                 message("engineer.name", "氏名"), message("engineer.nameKana", "フリガナ"),

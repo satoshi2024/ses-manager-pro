@@ -35,13 +35,13 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
-    /** 見出し・区分表示名を表示言語で出す（#1010）。未配線sliceでは画面の日本語表示名。 */
+    /** 見出し・区分表示名を日本語画面と同じ表示名で出す（#1010）。未配線sliceでは既定の日本語表示名。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
+    /** 出力の文言。画面の表示言語に依らず日本語に固定する（#1031）。 */
     private String message(String key, String japaneseDefault) {
-        return message(key, japaneseDefault,
-                org.springframework.context.i18n.LocaleContextHolder.getLocale());
+        return message(key, japaneseDefault, java.util.Locale.JAPANESE);
     }
 
     private String message(String key, String japaneseDefault, java.util.Locale locale) {
@@ -50,8 +50,8 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
     }
 
     /**
-     * ヘッダー（列順は従来どおり。取込は1行目を読み飛ばすため表示言語で出してよい）。
-     * 退社日（#1018）は見出しを日本語に固定し、取込が先頭11列を位置で読むため必ず末尾に置く。
+     * ヘッダー（列順は従来どおり。表示言語に依らず日本語。#1031）。
+     * 退社日（#1018）は、取込が先頭11列を位置で読むため必ず末尾に置く。
      */
     private String[] header() {
         return new String[]{
@@ -79,7 +79,8 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
     }
 
     /**
-     * 取込値→DB値。従来のDB値に加え、出力した表示名（4言語・日本語の画面表記）も受け付ける。
+     * 取込値→DB値。従来のDB値に加え、出力した日本語の表示名も受け付ける。
+     * 日本語固定（#1031）より前に他の言語で出力したCSVも取り込めるよう、4言語の表示名を受け付ける。
      * 出力だけ表示名に変えて再取込できなくなるのを避ける（#1010）。
      */
     private String enumDbValue(String group, String value) {

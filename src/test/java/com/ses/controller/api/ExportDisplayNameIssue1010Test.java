@@ -37,7 +37,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** #1010: 要員・契約・資産等の出力が画面と同じ表示名（4言語）で出ること。 */
+/** #1010: 要員・契約・資産等の出力が日本語の画面と同じ表示名で出ること（言語は日本語に固定。#1031）。 */
 class ExportDisplayNameIssue1010Test {
 
     private final ResourceBundleMessageSource messageSource = messageSource();
@@ -60,7 +60,7 @@ class ExportDisplayNameIssue1010Test {
     }
 
     @Test
-    void engineerExcelUsesScreenLabelsInEnglish() throws Exception {
+    void engineerExcelUsesJapaneseScreenLabelsEvenInEnglish() throws Exception {
         ExcelExportService service = new ExcelExportService();
         inject(service);
         Engineer engineer = new Engineer();
@@ -76,9 +76,9 @@ class ExportDisplayNameIssue1010Test {
                 new ByteArrayInputStream(service.exportEngineers(List.of(engineer, bench))))) {
             Sheet sheet = workbook.getSheetAt(0);
             assertThat(sheet.getRow(0).getCell(2).getStringCellValue())
-                    .isEqualTo(messageSource.getMessage("engineer.status", null, Locale.ENGLISH));
-            assertThat(sheet.getRow(1).getCell(2).getStringCellValue()).isEqualTo("Active");
-            assertThat(sheet.getRow(2).getCell(2).getStringCellValue()).isEqualTo("Bench");
+                    .isEqualTo("稼働状態");
+            assertThat(sheet.getRow(1).getCell(2).getStringCellValue()).isEqualTo("稼働中");
+            assertThat(sheet.getRow(2).getCell(2).getStringCellValue()).isEqualTo("待機");
         }
     }
 
@@ -119,7 +119,7 @@ class ExportDisplayNameIssue1010Test {
         MockHttpServletResponse enResponse = new MockHttpServletResponse();
         controller.exportCsv(null, null, null, null, enResponse);
         String en = enResponse.getContentAsString(StandardCharsets.UTF_8);
-        assertThat(en).doesNotContain("ASSIGNED", "IN_STOCK", "資産タグ");
+        assertThat(en).as("英語の画面でも日本語（#1031）").isEqualTo(ja);
     }
 
     @Test
@@ -153,13 +153,17 @@ class ExportDisplayNameIssue1010Test {
 
         LocaleContextHolder.setLocale(Locale.ENGLISH);
         String en = new String(service.exportCsv(List.of(engineer)), StandardCharsets.UTF_8);
-        assertThat(en).contains("Active").doesNotContain("稼動中");
-        var enResult = service.importCsv(new ByteArrayInputStream(en.getBytes(StandardCharsets.UTF_8)));
+        assertThat(en).as("英語の画面でも日本語（#1031）").isEqualTo(ja);
+
+        // 日本語固定より前に英語で出力したCSVも、今までどおり取り込める。
+        String oldEnglish = "Name,Name (Kana),Initials,Gender,Employment Type,Status\n"
+                + "山田太郎,,,Male,,Active\n";
+        var enResult = service.importCsv(new ByteArrayInputStream(oldEnglish.getBytes(StandardCharsets.UTF_8)));
         assertThat(enResult.getSuccessCount()).isEqualTo(1);
     }
 
     @Test
-    void cashFlowCsvHeadersAreLocalized() throws Exception {
+    void cashFlowCsvHeadersAreJapaneseEvenInEnglish() throws Exception {
         CashFlowForecastService forecastService = mock(CashFlowForecastService.class);
         CashFlowForecastDto dto = new CashFlowForecastDto();
         CashFlowForecastDto.CashFlowMonthDto month = new CashFlowForecastDto.CashFlowMonthDto();
@@ -180,7 +184,7 @@ class ExportDisplayNameIssue1010Test {
         MockHttpServletResponse response = new MockHttpServletResponse();
         controller.export(null, 6, null, response);
         String en = response.getContentAsString(StandardCharsets.UTF_8);
-        assertThat(en).contains("Month", "Net Cash").doesNotContain("年月", "ネットキャッシュ");
+        assertThat(en).contains("年月", "ネットキャッシュ").doesNotContain("Month", "Net Cash");
     }
 
     @Test

@@ -80,7 +80,7 @@ public class ExportApiController {
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final RetentionRiskService retentionRiskService;
 
-    /** 月次売上レポートの対象月表示を表示言語で出す（#1010）。未配線sliceでは日本語。 */
+    /** 月次売上レポートの対象月表示に使う（#1010）。未配線sliceでは既定の日本語。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
@@ -457,7 +457,8 @@ public class ExportApiController {
                                 // 年を数値で渡すと MessageFormat が「2,026」と桁区切りを付ける。
                                 new Object[]{String.valueOf(ym.getYear()), String.valueOf(ym.getMonthValue())},
                                 ym.getYear() + "年" + ym.getMonthValue() + "月",
-                                org.springframework.context.i18n.LocaleContextHolder.getLocale()))
+                                // 画面の表示言語に依らず日本語に固定する（#1031）。
+                                java.util.Locale.JAPANESE))
                 .sales(amount.getSales())
                 .profit(canViewCost ? amount.getProfit() : null)
                 .isActual(amount.isHasActual())
