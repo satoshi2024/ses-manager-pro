@@ -94,7 +94,7 @@ class EngineerBpAffiliationServiceImplTest {
     }
 
     @Test
-    @DisplayName("未来の乗換予約は現在の所属を切らず未来行を追加する")
+    @DisplayName("未来の乗換予約は前区間を開始前日で閉じて未来行を追加する（#1002）")
     void testFutureReservationKeepsCurrentAffiliation() {
         Long engineerId = createEngineer();
         Long companyA = createCompany("ACTIVE");
@@ -110,7 +110,10 @@ class EngineerBpAffiliationServiceImplTest {
         EngineerBpAffiliation current = history.stream()
                 .filter(a -> a.getBpCompanyId().equals(companyA))
                 .findFirst().orElseThrow();
-        assertNull(current.getValidTo(), "未来予約では現在の所属を閉じない");
+        assertEquals(futureStart.minusDays(1), current.getValidTo(),
+                "未来予約でも前区間は開始前日で閉じる（終了日なしが2行並ばない）");
+        assertEquals(1, history.stream().filter(a -> a.getValidTo() == null).count(),
+                "終了日なしの所属は1行だけ");
         assertEquals(companyA, affiliationService.getActiveAffiliationAsOf(engineerId, LocalDate.now()).getBpCompanyId());
         assertEquals(companyB, affiliationService.getActiveAffiliationAsOf(engineerId, futureStart).getBpCompanyId());
     }

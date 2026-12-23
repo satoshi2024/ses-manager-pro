@@ -115,7 +115,14 @@ public class AssetApiController {
     @PreAuthorize("hasAnyRole('管理者', 'HR', 'マネージャー', '営業')")
     public ApiResult<Asset> reportLost(@PathVariable Long id, @RequestBody(required = false) StatusChangeRequest req) {
         Long currentUserId = SecurityUtils.currentUserId();
-        String details = req != null ? req.getReason() : null;
+        // 本人の紛失報告（#505）と同じく、状況詳細の必須・上限をサーバーでも検証する（#1004）。
+        String details = req != null && req.getReason() != null ? req.getReason().trim() : "";
+        if (details.isEmpty()) {
+            throw BusinessException.of(400, "error.asset.lostDetailsRequired");
+        }
+        if (details.length() > 2000) {
+            throw BusinessException.of(400, "error.asset.lostDetailsTooLong");
+        }
         Long evidenceDocId = req != null ? req.getEvidenceDocId() : null;
         assertAccessible(id);
         Asset lost = assetService.reportLost(id, details, currentUserId, evidenceDocId);

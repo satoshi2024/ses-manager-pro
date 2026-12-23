@@ -43,8 +43,10 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         Quotation q = require(targetId);
         String status = ApprovalPayloads.text(command, "status");
-        // 期限切れは申請の時点で止める（承認時に初めて失敗して審査中が残らないように / #634）。
+        // 期限切れ（#634）・案件/要員未指定・遷移不可（#994）は申請の時点で止める。
+        // 承認時に初めて失敗すると申請が承認待ちのまま残り、見積も編集できなくなる。
         QuotationService.assertNotExpired(q, status);
+        service.validateStatusChange(targetId, status, Boolean.TRUE.equals(command.get("createDraft")));
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("operation", command.getOrDefault("operation", "status"));
         payload.put("status", status == null ? "" : status);
@@ -80,9 +82,10 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     @Override public boolean revalidateVersionOnRequest() { return true; }
 
     /**
-     * 申請後に有効期限を過ぎた見積（#634）。versionは進まないため競合検知に
-     * 掛からず、そのまま適用すると409で審査中のまま残る。適用前に conflict として
-     * 終端させ、申請者が期限を直して再申請できるようにする。失注は期限切れでも適用する。
+     * 申請後に有効期限を過ぎた見積（#634）や、案件・要員が消えた見積（#994）。
+     * versionは進まないため競合検知に掛からず、そのまま適用すると409で審査中のまま残る。
+     * 適用前に conflict として終端させ、申請者が直して再申請できるようにする。
+     * 失注は期限切れでも適用する。申請受付時点で検証済みの通常経路ではここに掛からない。
      */
     @Override
     public boolean conflictBeforeApply(ApprovalRequest request) {
@@ -91,10 +94,12 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
         if (q == null) {
             return false; // 存在確認は currentVersion 側で404にしている。
         }
-        String status = ApprovalPayloads.text(
-                ApprovalPayloads.read(objectMapper, request.getPayloadJson()), "status");
+        Map<String, Object> payload = ApprovalPayloads.read(objectMapper, request.getPayloadJson());
+        String status = ApprovalPayloads.text(payload, "status");
         try {
             QuotationService.assertNotExpired(q, status);
+            service.validateStatusChange(request.getTargetId(), status,
+                    Boolean.TRUE.equals(payload.get("createDraft")));
             return false;
         } catch (BusinessException e) {
             return true;

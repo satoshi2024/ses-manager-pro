@@ -138,6 +138,37 @@ class PdfFontCoverageGuardTest {
     }
 
     @Test
+    void zhKoラベルが生成PDFに実際に描画される() throws Exception {
+        // #996: CID と GID がずれたサブセットでは抽出は正しいのに
+        // 漢字・かな・ハングルが画面上で空白になった。描画画素で固定する。
+        PdfFontUtils fonts = new PdfFontUtils(new PdfProperties());
+        assertRendered(fonts.resolveCjkFont(Locale.SIMPLIFIED_CHINESE),
+                "发票请求书作业报告书あいうえお");
+        assertRendered(fonts.resolveCjkFont(Locale.KOREAN),
+                "청구서작업보고서견적서주문확인서");
+    }
+
+    private static void assertRendered(BaseFont baseFont, String text) throws Exception {
+        byte[] pdf = renderPdf(baseFont, text);
+        try (org.apache.pdfbox.pdmodel.PDDocument document =
+                     org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            java.awt.image.BufferedImage image =
+                    new org.apache.pdfbox.rendering.PDFRenderer(document)
+                            .renderImageWithDPI(0, 100);
+            long dark = 0;
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    if ((image.getRGB(x, y) & 0xFFFFFF) < 0x808080) {
+                        dark++;
+                    }
+                }
+            }
+            assertTrue(dark > 1000,
+                    "CJK文字が描画されていない（空白）: dark=" + dark + " text=" + text);
+        }
+    }
+
+    @Test
     void zhKoで人名漢字が生成PDFからテキスト抽出できる() throws Exception {
         // 宛名等の実データ想定。欠字だと抽出テキストから字が落ちる
         // （「髙橋」が「橋」になる）ため、抽出結果で固定する。
@@ -171,15 +202,19 @@ class PdfFontCoverageGuardTest {
     // ===== helpers =====
 
     private static String extractText(BaseFont baseFont, String text) throws Exception {
+        try (PdfReader reader = new PdfReader(renderPdf(baseFont, text))) {
+            return new PdfTextExtractor(reader).getTextFromPage(1);
+        }
+    }
+
+    private static byte[] renderPdf(BaseFont baseFont, String text) throws Exception {
         Document document = new Document();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         PdfWriter.getInstance(document, baos);
         document.open();
-        document.add(new Paragraph(text, new Font(baseFont, 14)));
+        document.add(new Paragraph(text, new Font(baseFont, 24)));
         document.close();
-        try (PdfReader reader = new PdfReader(baos.toByteArray())) {
-            return new PdfTextExtractor(reader).getTextFromPage(1);
-        }
+        return baos.toByteArray();
     }
 
     private static Set<Integer> codepoints(String text) {

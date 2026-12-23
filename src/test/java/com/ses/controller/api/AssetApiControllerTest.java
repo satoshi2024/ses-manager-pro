@@ -278,6 +278,68 @@ class AssetApiControllerTest extends BaseIntegrationTest {
     }
 
     @Test
+    @DisplayName("#1004: HR can report a lost asset assigned to an engineer without login; blank details and disposed assets are rejected")
+    void testHrReportsLostForAssignedAsset() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        SysUser hr = SysUser.builder()
+                .tenantId("default")
+                .username("asset-1004-hr-" + suffix)
+                .password("pass")
+                .role("HR")
+                .status(1)
+                .build();
+        sysUserMapper.insert(hr);
+        Engineer bpEngineer = createScopedEngineer("ログイン無しBP要員");
+        Asset asset = Asset.builder()
+                .assetTag("AST-API-LOST-HR-" + suffix)
+                .assetName("HR lost report device")
+                .category("PC")
+                .build();
+        assetService.createAsset(asset, 1L);
+        assetAssignmentService.createAssignment(
+                asset.getId(), "ENGINEER", bpEngineer.getId(), LocalDate.now(), LocalDate.now().plusDays(30),
+                null, "BP要員へ貸与", 1L);
+
+        mockMvc.perform(post("/api/assets/" + asset.getId() + "/report-lost")
+                        .with(tenantUser(hr, "HR"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "   "))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        assertThat(assetService.getById(asset.getId()).getStatus()).isEqualTo("ASSIGNED");
+
+        mockMvc.perform(post("/api/assets/" + asset.getId() + "/report-lost")
+                        .with(tenantUser(hr, "HR"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "BP要員から紛失の連絡を受けた"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("LOST"));
+
+        // 続けて紛失の対応を記録できる。
+        mockMvc.perform(get("/api/assets/" + asset.getId() + "/lost-incident")
+                        .with(tenantUser(hr, "HR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.incidentDetails").value("BP要員から紛失の連絡を受けた"));
+
+        Asset disposed = Asset.builder()
+                .assetTag("AST-API-LOST-DISPOSED-" + suffix)
+                .assetName("Disposed device")
+                .category("PC")
+                .build();
+        assetService.createAsset(disposed, 1L);
+        assetService.disposeAsset(disposed.getId(), "廃棄", 1L, null);
+        mockMvc.perform(post("/api/assets/" + disposed.getId() + "/report-lost")
+                        .with(tenantUser(hr, "HR"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "廃棄後に紛失報告"))))
+                .andExpect(status().isBadRequest());
+        assertThat(assetService.getById(disposed.getId()).getStatus()).isEqualTo("DISPOSED");
+    }
+
+    @Test
     @DisplayName("Lost incident detail is not exposed to sales even for an assigned asset")
     void testSalesCannotReadLostIncidentDetails() throws Exception {
         String suffix = Long.toString(System.nanoTime());

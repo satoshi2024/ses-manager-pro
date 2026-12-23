@@ -172,6 +172,25 @@ class SecurityNotifierTest {
                         .doesNotContain("910524", "番号", "ID "));
     }
 
+    /** #1006: 通知には遷移先を付ける。安全な遷移先が無い出来事だけ link なしにする。 */
+    @Test
+    void 通知に遷移先を付ける() {
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L), user(5L)));
+        notifier.administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT);
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"),
+                any(), any(), eq("/user/list"), any(), isNull());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), eq("ACCOUNT_SECURITY"),
+                any(), any(), eq("/user/list"), any(), isNull());
+
+        notifier.recoveryCodesReissued(5L, AT);
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"),
+                any(), any(), eq("/security/settings"), any(), isNull());
+
+        notifier.activationCompleted(5L, AT);
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"),
+                any(), any(), isNull(), any(), isNull());
+    }
+
     private SecurityNotifier localized() {
         org.springframework.context.support.ResourceBundleMessageSource messages =
                 new org.springframework.context.support.ResourceBundleMessageSource();

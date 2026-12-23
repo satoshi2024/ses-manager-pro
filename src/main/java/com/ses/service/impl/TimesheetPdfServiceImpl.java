@@ -143,7 +143,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
 
     @Override
     public byte[] generate(Long workRecordId, Locale locale) {
-        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+        Locale targetLocale = FormLayout.normalizeLocale(locale);
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         WorkRecord record = workRecordMapper.selectByIdForTenant(workRecordId, tenantId);
         if (record == null) {

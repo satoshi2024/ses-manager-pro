@@ -478,8 +478,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         BigDecimal settlementHours = SettlementCalculator.roundToUnit(
                 actualHours, contract.getSettlementUnitMinutes());
         // 精算内訳（超過・控除の時間と単価）も請求明細用に落庫する（#824）。金額は calc と同一。
-        // 精算方式（#858）: 売単価側は契約の方式・直接指定単価、原価側は原価単価が
-        // 未設定の直接指定だけ上下割へ倒す（SettlementCalculator.costMethod）。
+        // 精算方式（#858/#993）: 売単価側は契約の方式・直接指定単価、原価側は原価単価が
+        // 両方あれば直接指定、無ければ売側方式（直接指定時は上下割。SettlementCalculator.costMethod）。
         com.ses.service.billing.SettlementMethod settlementMethod =
                 com.ses.service.billing.SettlementMethod.parseOrUpDown(contract.getSettlementMethod());
         SettlementCalculator.Breakdown breakdown = SettlementCalculator.breakdown(

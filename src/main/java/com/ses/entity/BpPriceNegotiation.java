@@ -1,5 +1,6 @@
 package com.ses.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.ses.common.base.BaseEntity;
 import lombok.*;
@@ -43,8 +44,14 @@ public class BpPriceNegotiation extends BaseEntity {
     private String resultSummary;
     /** 対象契約ID（任意。#858） */
     private Long contractId;
-    /** 記録者（ユーザー名。#858） */
+    /** 記録者（ログインID。#858。表示は recordedByName を使う / #998） */
     private String recordedBy;
-    /** 回答記録者（ユーザー名。#858） */
+    /** 回答記録者（ログインID。#858。表示は respondedByName を使う / #998） */
     private String respondedBy;
+    /** 記録者の氏名（表示専用。同一tenantの sys_user.real_name から解決し、無ければログインID） */
+    @TableField(exist = false)
+    private String recordedByName;
+    /** 回答記録者の氏名（表示専用。解決規則は recordedByName と同じ） */
+    @TableField(exist = false)
+    private String respondedByName;
 }

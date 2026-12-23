@@ -340,6 +340,31 @@
         </div>
     </div>
 
+    <!-- 紛失報告モーダル（#1004）。ログインの無い BP 要員への貸与でも HR・管理者が報告できる。
+         営業は報告まで、対応の記録は紛失の対応モーダル（管理者・HR・マネージャー）で行う。 -->
+    <div class="modal fade" id="reportLostModal" tabindex="-1" aria-labelledby="reportLostTitle" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR','マネージャー','営業')">
+        <div class="modal-dialog">
+            <form id="reportLostForm" class="modal-content bg-secondary text-white border-secondary" novalidate>
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" id="reportLostTitle" th:text="#{asset.action.reportLost}">紛失報告</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="reportLostAssetId">
+                    <input type="hidden" id="reportLostAssetTag">
+                    <label class="form-label small" for="reportLostDetails"><span th:text="#{asset.reportLost.details}">発生日時・場所・状況詳細</span> <span class="text-danger">*</span></label>
+                    <textarea id="reportLostDetails" rows="4" maxlength="2000" required
+                              class="form-control form-control-sm bg-dark text-white border-secondary"
+                              th:placeholder="#{asset.reportLost.detailsPlaceholder}"></textarea>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="submit" id="reportLostSubmit" class="btn btn-danger btn-sm" th:text="#{asset.reportLost.submit}">紛失として報告する</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- 履歴モーダル -->
     <div class="modal fade" id="historyModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">

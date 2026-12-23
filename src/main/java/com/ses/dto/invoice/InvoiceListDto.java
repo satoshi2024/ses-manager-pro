@@ -12,6 +12,10 @@ public class InvoiceListDto extends Invoice {
     private String customerName;
     /** 返還請求書が発行済みか（一覧で返還ボタンを出さないため）。 */
     private boolean returned;
+    /** この請求書への返還合計（税込・負額。返還が無ければ0。#999） */
+    private java.math.BigDecimal returnedTotal;
+    /** 実効請求額（原請求額＋返還額）。入金モーダルの残高はこれから数える（#999）。 */
+    private java.math.BigDecimal effectiveTotal;
 
     public static InvoiceListDto from(Invoice invoice, String customerName) {
         InvoiceListDto dto = new InvoiceListDto();

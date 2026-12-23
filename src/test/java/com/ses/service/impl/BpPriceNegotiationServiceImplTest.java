@@ -45,6 +45,8 @@ class BpPriceNegotiationServiceImplTest {
     private BpCompanyService bpCompanyService;
     @Mock
     private ContractMapper contractMapper;
+    @Mock
+    private com.ses.mapper.SysUserMapper sysUserMapper;
     @InjectMocks
     private BpPriceNegotiationServiceImpl service;
 
@@ -62,6 +64,7 @@ class BpPriceNegotiationServiceImplTest {
     void setUp() {
         ReflectionTestUtils.setField(service, "baseMapper", negotiationMapper);
         ReflectionTestUtils.setField(service, "contractMapper", contractMapper);
+        ReflectionTestUtils.setField(service, "sysUserMapper", sysUserMapper);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("tester", "x", List.of()));
     }
@@ -188,5 +191,38 @@ class BpPriceNegotiationServiceImplTest {
         assertEquals(409, closed.getCode());
         verify(negotiationMapper, never()).update(any(), any());
         assertNotNull(existing);
+    }
+
+    @Test
+    void list_記録者と回答記録者はログインIDではなく氏名で返す() {
+        // #998: DB のログインIDは残し、表示名だけ同一tenantの氏名へ解決する。
+        BpPriceNegotiation neg = new BpPriceNegotiation();
+        neg.setId(5L);
+        neg.setBpCompanyId(7L);
+        neg.setRecordedBy("it.sales2");
+        neg.setRespondedBy("it.admin1");
+        BpPriceNegotiation legacy = new BpPriceNegotiation();
+        legacy.setId(6L);
+        legacy.setBpCompanyId(7L);
+        legacy.setRecordedBy("retired.user");
+        when(negotiationMapper.selectList(any())).thenReturn(List.of(neg, legacy));
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("tenant-a");
+        com.ses.entity.SysUser sales = new com.ses.entity.SysUser();
+        sales.setUsername("it.sales2");
+        sales.setRealName("IT26 営業 二子");
+        com.ses.entity.SysUser admin = new com.ses.entity.SysUser();
+        admin.setUsername("it.admin1");
+        admin.setRealName("IT26 管理者 一子");
+        when(sysUserMapper.selectDisplayNamesByUsernamesAndTenant(any(), eq("tenant-a")))
+                .thenReturn(List.of(sales, admin));
+
+        List<BpPriceNegotiation> result = service.getNegotiationsByBpCompany(7L);
+
+        assertEquals("it.sales2", result.get(0).getRecordedBy());
+        assertEquals("IT26 営業 二子", result.get(0).getRecordedByName());
+        assertEquals("IT26 管理者 一子", result.get(0).getRespondedByName());
+        // 利用者が見つからない旧行は空欄にせずログインIDを出す。
+        assertEquals("retired.user", result.get(1).getRecordedByName());
+        verify(sysUserMapper).selectDisplayNamesByUsernamesAndTenant(any(), eq("tenant-a"));
     }
 }

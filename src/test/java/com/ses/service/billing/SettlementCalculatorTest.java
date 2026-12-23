@@ -281,6 +281,25 @@ class SettlementCalculatorTest {
                 new BigDecimal("5000"), new BigDecimal("3000"))).isEqualTo(SettlementMethod.DIRECT);
         assertThat(SettlementCalculator.costMethod(SettlementMethod.MIDPOINT, null, null))
                 .isEqualTo(SettlementMethod.MIDPOINT);
+        // #993: 原価単価が両方あれば売側が上下割・中間割でも原価は直接指定。
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.UP_DOWN,
+                new BigDecimal("3000"), new BigDecimal("3500"))).isEqualTo(SettlementMethod.DIRECT);
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.MIDPOINT,
+                new BigDecimal("3000"), new BigDecimal("3500"))).isEqualTo(SettlementMethod.DIRECT);
+        // 片側だけの旧データは直接指定にせず売側方式で算出する。
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.UP_DOWN,
+                new BigDecimal("3000"), null)).isEqualTo(SettlementMethod.UP_DOWN);
+        // 金額も合意単価どおり（原価450,000・140〜180h・実績190hなら超過10h×3,000）。
+        assertThat(SettlementCalculator.calc(new BigDecimal("450000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("190"),
+                SettlementCalculator.costMethod(SettlementMethod.UP_DOWN,
+                        new BigDecimal("3000"), new BigDecimal("3500")),
+                new BigDecimal("3000"), new BigDecimal("3500"))).isEqualByComparingTo("480000");
+        assertThat(SettlementCalculator.overUnitPriceYen(new BigDecimal("580000"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementCalculator.costMethod(SettlementMethod.UP_DOWN,
+                        new BigDecimal("3000"), new BigDecimal("3500")),
+                new BigDecimal("3000"))).isEqualByComparingTo("3000");
     }
 
     @Test

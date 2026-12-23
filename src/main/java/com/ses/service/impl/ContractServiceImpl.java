@@ -248,11 +248,15 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     }
 
     /**
-     * 精算方式の検証と正規化（#858 項目2）。
+     * 精算方式の検証と正規化（#858 項目2、#993）。
      * 未設定は更新時は旧値、新規は上下割。未知の方式は400。
-     * 直接指定は売単価側の超過・控除単価が両方必須・正値（未送信の更新は旧値を引き継ぐ）。
-     * 原価側は両方指定か両方未設定（未設定の原価精算は上下割）。直接指定以外では
-     * 直接指定単価を保持しない（方式を戻したら古い単価が残らないようにクリアする）。
+     * 方式は売単価側の精算方式であり、直接指定は売単価側の超過・控除単価が
+     * 両方必須・正値（未送信の更新は旧値を引き継ぐ）。
+     * 原価側の直接指定単価は売単価側の方式とは独立に扱う（#993）: 両方指定すれば
+     * 売上は上下割・中間割でも原価はその単価で精算し、片側だけの指定は400にする。
+     * 両方未設定の原価精算は売単価側の方式（直接指定のときは上下割）で算出する。
+     * 直接指定以外の売単価側の超過・控除単価は保持しない（見積・注文明細由来の
+     * 算出単価が渡るため。方式を戻したら古い単価が残らないようにクリアする）。
      */
     private void validateSettlementMethod(Contract c, Contract old) {
         com.ses.service.billing.SettlementMethod method =
@@ -264,18 +268,17 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             method = com.ses.service.billing.SettlementMethod.parseOrUpDown(old.getSettlementMethod());
         }
         c.setSettlementMethod(method.value());
+        validateCostDirectUnitPrices(c);
         if (method != com.ses.service.billing.SettlementMethod.DIRECT) {
-            // 直接指定以外は送られた超過・控除単価を検証せず無視して落とす（精算時に方式で算出する。
-            // 単価0円の見積・注文明細から契約化すると算出結果0が渡るため、0で拒否しない）。
+            // 売単価側は直接指定以外では送られた超過・控除単価を検証せず無視して落とす
+            // （精算時に方式で算出する。単価0円の見積・注文明細から契約化すると
+            // 算出結果0が渡るため、0で拒否しない）。原価側は上の検証で保持する。
             c.setOverUnitPrice(null);
             c.setUnderUnitPrice(null);
-            c.setCostOverUnitPrice(null);
-            c.setCostUnderUnitPrice(null);
             return;
         }
-        // 直接指定で送られた単価は正値だけ受ける（負値・0を黙って捨てない）。
-        for (BigDecimal price : new BigDecimal[]{c.getOverUnitPrice(), c.getUnderUnitPrice(),
-                c.getCostOverUnitPrice(), c.getCostUnderUnitPrice()}) {
+        // 直接指定で送られた売単価側の単価は正値だけ受ける（負値・0を黙って捨てない）。
+        for (BigDecimal price : new BigDecimal[]{c.getOverUnitPrice(), c.getUnderUnitPrice()}) {
             if (price != null && price.signum() <= 0) {
                 throw BusinessException.of(400, "error.contract.directUnitPriceInvalid");
             }
@@ -290,10 +293,28 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 || !com.ses.service.billing.SettlementCalculator.isValidDirectUnitPrice(c.getUnderUnitPrice())) {
             throw BusinessException.of(400, "error.contract.directUnitPriceRequired");
         }
-        boolean costOverSet = c.getCostOverUnitPrice() != null;
-        boolean costUnderSet = c.getCostUnderUnitPrice() != null;
-        if (costOverSet != costUnderSet) {
+    }
+
+    /**
+     * 原価側の直接指定単価の検証（#993）。売単価側の精算方式によらず、
+     * 両方指定（正値）か両方未設定だけを受ける。片側だけ・負値・片側0は
+     * 警告なしで捨てず400にする。両方0は単価0円の明細由来の算出結果として
+     * 未設定へ正規化する（従来の再保存互換）。
+     */
+    private void validateCostDirectUnitPrices(Contract c) {
+        BigDecimal costOver = c.getCostOverUnitPrice();
+        BigDecimal costUnder = c.getCostUnderUnitPrice();
+        if (costOver != null && costUnder != null
+                && costOver.signum() == 0 && costUnder.signum() == 0) {
+            c.setCostOverUnitPrice(null);
+            c.setCostUnderUnitPrice(null);
+            return;
+        }
+        if ((costOver == null) != (costUnder == null)) {
             throw BusinessException.of(400, "error.contract.costDirectUnitPricePair");
+        }
+        if (costOver != null && (costOver.signum() <= 0 || costUnder.signum() <= 0)) {
+            throw BusinessException.of(400, "error.contract.directUnitPriceInvalid");
         }
     }
 

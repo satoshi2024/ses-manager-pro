@@ -42,18 +42,32 @@ $(function () {
     }
     // 履歴要約に残る内部コード（貸与先 ENGINEER#123・状態 IN_STOCK -> ASSIGNED 等）を
     // 表示名へ置き換える。名称解決できない旧イベントも内部コードのまま出さない。
+    // ただし資産番号・名称・理由などの利用者入力に状態コードと同じ綴り（例: IT29-PC-LOST）が
+    // あっても置き換えない（#1005）。状態コードは状態変更要約の定型部分だけを対象にし、
+    // 解決した貸与先名はプレースホルダで退避してから戻す。
     function historySummaryLabel(e) {
         let summary = String(e.eventSummary || '');
-        if (e.assigneeId && e.assigneeName) {
-            summary = summary.split(`${e.assigneeType}#${e.assigneeId}`).join(e.assigneeName);
+        const protectedTexts = [];
+        function protect(text) {
+            protectedTexts.push(String(text));
+            return '\u0000' + (protectedTexts.length - 1) + '\u0000';
         }
-        summary = summary.replace(/\b(ENGINEER|USER)#\d+/g, function (match, type) {
-            return assigneeLabel(type, null);
+        if (e.assigneeId && e.assigneeName) {
+            summary = summary.split(`${e.assigneeType}#${e.assigneeId}`).join(protect(e.assigneeName));
+        }
+        if (e.assigneeId && !e.assigneeName) {
+            // 名称解決できない貸与先だけを表示名へ。番号・名称中の同形の文字列は触らない。
+            summary = summary.split(`${e.assigneeType}#${e.assigneeId}`)
+                .join(protect(assigneeLabel(e.assigneeType, null)));
+        }
+        summary = summary.replace(/^(ステータスを変更しました: )([A-Z_]+) -> ([A-Z_]+)/,
+            function (match, prefix, fromCode, toCode) {
+                return prefix + (STATUS_LABELS[fromCode] || ASSET_OTHER)
+                    + ' -> ' + (STATUS_LABELS[toCode] || ASSET_OTHER);
+            });
+        return summary.replace(/\u0000(\d+)\u0000/g, function (match, index) {
+            return protectedTexts[Number(index)];
         });
-        Object.keys(STATUS_LABELS).forEach(function (code) {
-            summary = summary.replace(new RegExp('\\b' + code + '\\b', 'g'), STATUS_LABELS[code]);
-        });
-        return summary;
     }
     function assigneeLabel(type, name) {
         const typeText = ASSIGNEE_TYPE_LABELS[type] || SES.i18n.t('asset.history.assignee', '貸与先');
@@ -81,6 +95,9 @@ $(function () {
     // 紛失の対応（#988）。モーダルは対応を記録できる role にだけ描画されるため、その有無でボタンを出し分ける。
     const lostIncidentModal = document.getElementById('lostIncidentModal')
         ? new bootstrap.Modal(document.getElementById('lostIncidentModal')) : null;
+    // 紛失報告（#1004）。モーダルは報告できる role にだけ描画されるため、その有無でボタンを出し分ける。
+    const reportLostModal = document.getElementById('reportLostModal')
+        ? new bootstrap.Modal(document.getElementById('reportLostModal')) : null;
     const LOST_DATETIMES = { lostWipeRequestedAt: 'remoteWipeRequestedAt', lostWipeExecutedAt: 'remoteWipeExecutedAt',
         lostWipeConfirmedAt: 'remoteWipeConfirmedAt' };
     // 読み込んだ値。入力欄は分までしか持たないため、触っていない日時は秒を落とさず元の値を送り返す。
@@ -154,6 +171,37 @@ $(function () {
             // HTTP応答がある失敗の理由は common.js の共通処理が出す。
             if (!xhr || !xhr.status) SES.toast.error(SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
         }).always(function () { $save.prop('disabled', false); });
+    });
+
+    $('#reportLostForm').on('submit', function (e) {
+        e.preventDefault();
+        const details = $('#reportLostDetails').val().trim();
+        if (!details) {
+            SES.toast.error(SES.i18n.t('error.asset.lostDetailsRequired', '発生日時・場所・状況詳細を入力してください'));
+            return;
+        }
+        const id = $('#reportLostAssetId').val();
+        const tag = $('#reportLostAssetTag').val();
+        const $submit = $('#reportLostSubmit').prop('disabled', true);
+        $.ajax({
+            url: `/api/assets/${id}/report-lost`,
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({ reason: details }),
+            headers: SES.csrf.header()
+        }).done(function (res) {
+            if (res.code === 200) {
+                reportLostModal.hide();
+                SES.toast.success(SES.i18n.t('asset.reportLost.saved', '紛失を報告しました'));
+                loadAssets(currentPage);
+                // 対応を記録できる role は続けて「紛失の対応」を開く（#1004）。
+                if (lostIncidentModal) openLostIncident(id, tag);
+            } else {
+                SES.toast.error(res.message || SES.i18n.t('asset.reportLost.failed', '紛失の報告に失敗しました'));
+            }
+        }).fail(function (xhr) {
+            if (!xhr || !xhr.status) SES.toast.error(SES.i18n.t('asset.reportLost.failed', '紛失の報告に失敗しました'));
+        }).always(function () { $submit.prop('disabled', false); });
     });
 
     // 初期化。通知から開いた時（?assetId=）は、対象の管理番号で絞って行を示す（#991）。
@@ -374,6 +422,7 @@ $(function () {
                             ${a.status === 'ASSIGNED' || a.status === 'LOST' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.return', '返却'))}</button>` : ''}
                             <button class="btn btn-outline-secondary btn-sm text-nowrap btn-edit" data-id="${a.id}">${escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>
                             <button class="btn btn-outline-info btn-sm text-nowrap btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.history', '履歴'))}</button>
+                            ${a.status !== 'LOST' && a.status !== 'DISPOSED' && reportLostModal ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-report-lost" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.reportLost', '紛失報告'))}</button>` : ''}
                             ${a.status === 'LOST' && lostIncidentModal ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-lost-incident" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.lostIncident', '紛失の対応'))}</button>` : ''}
                             ${a.status === 'LOST' ? `<button class="btn btn-outline-warning btn-sm text-nowrap btn-found-restore" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.found', '発見・復帰'))}</button>` : ''}
                             ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-dispose" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.dispose', '廃棄'))}</button>` : ''}
@@ -386,6 +435,14 @@ $(function () {
 
         $('.btn-lost-incident').on('click', function () {
             openLostIncident($(this).data('id'), $(this).attr('data-tag'));
+        });
+
+        $('.btn-report-lost').on('click', function () {
+            $('#reportLostAssetId').val($(this).data('id'));
+            $('#reportLostAssetTag').val($(this).attr('data-tag'));
+            $('#reportLostTitle').text(SES.i18n.t('asset.reportLost.title', [$(this).attr('data-tag')]));
+            $('#reportLostDetails').val('');
+            reportLostModal.show();
         });
 
         // 貸与ボタン

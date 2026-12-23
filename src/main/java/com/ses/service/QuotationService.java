@@ -24,6 +24,14 @@ public interface QuotationService extends IService<Quotation> {
     /** 状態機械にもとづくステータス遷移。 */
     void changeStatus(Long id, String newStatus);
 
+    /**
+     * 承認申請の受付時点で、承認適用時（changeStatus／契約ドラフト生成）と同じ前提を検証する（#994）。
+     * 案件未指定・要員未指定・遷移不可のまま申請を受け付けると、承認の時点で初めて失敗して
+     * 申請が承認待ちのまま残り、見積も編集できなくなるため、申請者にその場で知らせて止める。
+     * {@code newStatus} が空の場合は契約ドラフト生成だけの申請として検証する。
+     */
+    void validateStatusChange(Long id, String newStatus, boolean createDraft);
+
     /** 備考追記（行ロック内で最新値へ追加。終端状態でも許可）。 */
     void appendRemark(Long id, String additional);
 

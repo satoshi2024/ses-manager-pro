@@ -221,7 +221,7 @@
                                     <option value="中間割" th:text="#{contract.settlementMethod.midpoint}">中間割</option>
                                     <option value="直接指定" th:text="#{contract.settlementMethod.direct}">直接指定</option>
                                 </select>
-                                <div class="form-text text-muted small mt-1" th:text="#{contract.settlementMethod.note}">直接指定の場合は超過単価と控除単価が必須です。原価側が空欄の場合は上下割で精算します</div>
+                                <div class="form-text text-muted small mt-1" th:text="#{contract.settlementMethod.note}">精算方式は売上側の方式です。直接指定の場合は超過単価と控除単価が必須です。原価超過・原価控除単価を両方入力すると原価はその単価で精算し、空欄の場合は精算方式（直接指定の場合は上下割）で精算します</div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{contract.overUnitPrice}">超過単価(円/h)</label>

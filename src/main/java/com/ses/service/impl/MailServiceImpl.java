@@ -246,7 +246,8 @@ public class MailServiceImpl implements MailService {
                             return;
                         }
                         adminIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
-                                "メール送信失敗", message, null, dedupeKey));
+                                "メール送信失敗", message,
+                                com.ses.common.constant.NotificationLinks.AUDIT_LOG, dedupeKey));
                     }));
         }
     }
