@@ -80,6 +80,12 @@
                     + 'onclick="deleteDispatchEmployment(' + item.id + ')"><i class="bi bi-trash"></i></button>'
                     + '</div>';
             }
+            const agreementTarget = item.agreementTargetFlag != null
+                ? '<div class="small text-muted">' + SES.escapeHtml(t('dispatchEmployment.agreementTargetFlag', '協定対象派遣労働者か否か'))
+                    + ': ' + SES.escapeHtml(item.agreementTargetFlag === 1
+                        ? t('dispatchEmployment.agreementTarget.yes', '協定対象である')
+                        : t('dispatchEmployment.agreementTarget.no', '協定対象でない')) + '</div>'
+                : '';
             const continuous = item.continuousEmploymentStartDate
                 ? '<div class="small text-muted">' + SES.escapeHtml(t('dispatchEmployment.continuousFrom', '通算雇用の開始日'))
                     + ': ' + SES.escapeHtml(item.continuousEmploymentStartDate) + '</div>'
@@ -91,7 +97,7 @@
                 + ': ' + SES.escapeHtml(periodText(item.employmentStartDate, item.employmentEndDate)) + '</span>'
                 + '<div class="small text-muted">' + SES.escapeHtml(t('dispatchEmployment.validPeriod', '適用期間'))
                 + ': ' + SES.escapeHtml(periodText(item.validFrom, item.validTo)) + '</div>'
-                + continuous
+                + continuous + agreementTarget
                 + '</div>' + actions + '</li>';
         }).join(''));
     }
@@ -109,6 +115,14 @@
         $('#de-continuousEmploymentStartDate').val(item ? (item.continuousEmploymentStartDate || '') : '');
         $('#de-validFrom').val(item ? (item.validFrom || '') : '');
         $('#de-validTo').val(item ? (item.validTo || '') : '');
+        ['salaryRaiseFlag', 'retirementAllowanceFlag', 'bonusFlag', 'agreementTargetFlag'].forEach(function (key) {
+            $('#de-' + key).val(item && item[key] != null ? String(item[key]) : '');
+        });
+        ['wageDeterminationDetail', 'leaveDetail', 'complaintHandlingDetail', 'explanationContactDetail']
+            .forEach(function (key) {
+                $('#de-' + key).val(item ? (item[key] || '') : '');
+            });
+        loadLaborAgreementOptions(item ? item.laborAgreementId : null);
         syncEmploymentEndRequired();
         new bootstrap.Modal(document.getElementById('dispatchEmploymentModal')).show();
     };
@@ -135,6 +149,15 @@
             continuousEmploymentStartDate: val('#de-continuousEmploymentStartDate'),
             validFrom: val('#de-validFrom'),
             validTo: val('#de-validTo'),
+            salaryRaiseFlag: val('#de-salaryRaiseFlag') != null ? parseInt(val('#de-salaryRaiseFlag'), 10) : null,
+            retirementAllowanceFlag: val('#de-retirementAllowanceFlag') != null ? parseInt(val('#de-retirementAllowanceFlag'), 10) : null,
+            bonusFlag: val('#de-bonusFlag') != null ? parseInt(val('#de-bonusFlag'), 10) : null,
+            wageDeterminationDetail: val('#de-wageDeterminationDetail'),
+            leaveDetail: val('#de-leaveDetail'),
+            complaintHandlingDetail: val('#de-complaintHandlingDetail'),
+            explanationContactDetail: val('#de-explanationContactDetail'),
+            agreementTargetFlag: val('#de-agreementTargetFlag') != null ? parseInt(val('#de-agreementTargetFlag'), 10) : null,
+            laborAgreementId: val('#de-laborAgreementId') != null ? parseInt(val('#de-laborAgreementId'), 10) : null,
             version: val('#de-version') != null ? parseInt(val('#de-version'), 10) : null
         };
         $.ajax({
@@ -191,8 +214,232 @@
         });
     };
 
+    // 対象となる労使協定の選択肢（管理者・HRだけが取得できる）。
+    function loadLaborAgreementOptions(selectedId) {
+        const select = $('#de-laborAgreementId');
+        select.find('option:not(:first)').remove();
+        $.ajax({
+            url: '/api/dispatch-management/labor-agreements',
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200 || !res.data) {
+                    return;
+                }
+                res.data.forEach(function (agreement) {
+                    const label = (agreement.dispatchOfficeName || '')
+                        + ' ' + (agreement.validFrom || '') + ' 〜 ' + (agreement.validTo || '');
+                    select.append($('<option></option>').val(agreement.id).text(label.trim()));
+                });
+                if (selectedId != null) {
+                    select.val(String(selectedId));
+                }
+            }
+        });
+    }
+
+    // ===== 雇入れ時の待遇明示書（#1026。契約が無くても作れる） =====
+    function loadHiringTreatmentStatements() {
+        if (!document.getElementById('hiring-treatment-card') || !engineerId) {
+            return;
+        }
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/hiring-treatment-statements',
+            method: 'GET',
+            success: function (res) {
+                if (res.code === 200) {
+                    renderHiringTreatmentStatements(res.data || []);
+                }
+            }
+        });
+    }
+
+    function renderHiringTreatmentStatements(items) {
+        if (!items.length) {
+            $('#hiring-treatment-list').html(
+                '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
+                + SES.escapeHtml(t('hiringTreatmentStatement.empty', '雇入れ時の明示書はまだ交付されていません')) + '</li>');
+            return;
+        }
+        $('#hiring-treatment-list').html(items.map(function (item) {
+            const confirmed = item.confirmedAt
+                ? SES.escapeHtml(t('cpp.document.confirmedAt', '受領確認')) + ': ' + SES.escapeHtml(String(item.confirmedAt).replace('T', ' ').slice(0, 16))
+                : '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 tap-target-32" onclick="confirmHiringTreatmentStatement('
+                    + item.id + ')">' + SES.escapeHtml(t('cpp.document.confirm', '受領確認')) + '</button>';
+            return '<li class="list-group-item bg-transparent border-dark d-flex justify-content-between align-items-start">'
+                + '<div><span class="text-light small">' + SES.escapeHtml(item.deliveredAt ? String(item.deliveredAt).replace('T', ' ').slice(0, 16) : '-')
+                + '</span><div class="small text-muted">' + confirmed + '</div></div>'
+                + '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 tap-target-32" onclick="downloadHiringTreatmentStatement('
+                + item.id + ')"><i class="bi bi-download"></i></button></li>';
+        }).join(''));
+    }
+
+    window.generateHiringTreatmentStatement = function () {
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/hiring-treatment-statements/generate',
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({ documentType: 'HIRING_TREATMENT_STATEMENT', deliveryMethod: 'PORTAL' }),
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(t('hiringTreatmentStatement.msg.generated', '雇入れ時の待遇明示書を生成しました'));
+                    loadHiringTreatmentStatements();
+                } else {
+                    Toast.error(res.message || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+                }
+            },
+            error: function (xhr) {
+                Toast.error((xhr.responseJSON && xhr.responseJSON.message)
+                    || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+            }
+        });
+    };
+
+    window.confirmHiringTreatmentStatement = function (deliveryId) {
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/hiring-treatment-statements/' + deliveryId + '/confirm',
+            method: 'POST',
+            success: function (res) {
+                if (res.code === 200) {
+                    loadHiringTreatmentStatements();
+                } else {
+                    Toast.error(res.message || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+                }
+            },
+            error: function (xhr) {
+                Toast.error((xhr.responseJSON && xhr.responseJSON.message)
+                    || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+            }
+        });
+    };
+
+    window.downloadHiringTreatmentStatement = function (deliveryId) {
+        window.open('/api/engineers/' + engineerId + '/hiring-treatment-statements/' + deliveryId + '/download', '_blank');
+    };
+
+    // ===== 待遇の説明の記録（#1026。追記専用、訂正は新しい行） =====
+    let explanationsById = {};
+
+    function loadTreatmentExplanations() {
+        if (!document.getElementById('treatment-explanation-card') || !engineerId) {
+            return;
+        }
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/treatment-explanations',
+            method: 'GET',
+            success: function (res) {
+                if (res.code === 200) {
+                    renderTreatmentExplanations(res.data || []);
+                }
+            }
+        });
+    }
+
+    function renderTreatmentExplanations(items) {
+        explanationsById = {};
+        items.forEach(function (item) { explanationsById[item.id] = item; });
+        if (!items.length) {
+            $('#treatment-explanation-list').html(
+                '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
+                + SES.escapeHtml(t('treatmentExplanation.empty', '説明の記録はまだありません')) + '</li>');
+            return;
+        }
+        $('#treatment-explanation-list').html(items.map(function (item) {
+            const correction = item.correctionOfId != null
+                ? '<span class="badge bg-warning text-dark me-2">'
+                    + SES.escapeHtml(t('treatmentExplanation.correctionOf', '訂正（元の記録 #' + item.correctionOfId + '）')
+                        .replace('{0}', item.correctionOfId)) + '</span>'
+                : '';
+            const material = item.materialDocumentId
+                ? ' <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 tap-target-32" onclick="downloadTreatmentExplanationMaterial('
+                    + item.materialDocumentId + ')"><i class="bi bi-file-earmark"></i></button>'
+                : '';
+            return '<li class="list-group-item bg-transparent border-dark d-flex justify-content-between align-items-start">'
+                + '<div>' + correction
+                + '<span class="text-light small">' + SES.escapeHtml(t('treatmentExplanation.requestedDate', '求められた日'))
+                + ': ' + SES.escapeHtml(item.requestedDate || '-') + '</span>'
+                + '<div class="small text-muted">' + SES.escapeHtml(t('treatmentExplanation.explainedDate', '説明した日'))
+                + ': ' + SES.escapeHtml(item.explainedDate || '-')
+                + (item.explainerName ? ' / ' + SES.escapeHtml(item.explainerName) : '') + material + '</div>'
+                + (item.content ? '<div class="small text-muted">' + SES.escapeHtml(item.content) + '</div>' : '')
+                + (item.correctionReason ? '<div class="small text-muted">'
+                    + SES.escapeHtml(t('treatmentExplanation.correctionReason', '訂正の理由')) + ': '
+                    + SES.escapeHtml(item.correctionReason) + '</div>' : '')
+                + '</div>'
+                + '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" onclick="openTreatmentExplanationModal('
+                + item.id + ')">' + SES.escapeHtml(t('treatmentExplanation.btn.correct', '訂正')) + '</button></li>';
+        }).join(''));
+    }
+
+    window.openTreatmentExplanationModal = function (correctionOfId) {
+        const item = correctionOfId != null ? explanationsById[correctionOfId] : null;
+        $('#treatment-explanation-modal-title').text(item
+            ? t('treatmentExplanation.btn.correct', '訂正')
+            : t('treatmentExplanation.btn.add', '記録を追加'));
+        $('#te-correction-of-id').val(item ? item.id : '');
+        $('#te-requestedDate').val(item ? (item.requestedDate || '') : '');
+        $('#te-explainedDate').val(item ? (item.explainedDate || '') : '');
+        $('#te-explainerName').val(item ? (item.explainerName || '') : '');
+        $('#te-content').val(item ? (item.content || '') : '');
+        $('#te-materialFile').val('');
+        $('#te-correctionReason').val('');
+        $('#te-correction-reason-wrap').toggleClass('d-none', !item);
+        new bootstrap.Modal(document.getElementById('treatmentExplanationModal')).show();
+    };
+
+    window.saveTreatmentExplanation = function () {
+        const correctionOfId = $('#te-correction-of-id').val();
+        const formData = new FormData();
+        const append = function (name, selector) {
+            const v = $(selector).val();
+            if (v) { formData.append(name, v); }
+        };
+        append('requestedDate', '#te-requestedDate');
+        append('explainedDate', '#te-explainedDate');
+        append('explainerName', '#te-explainerName');
+        append('content', '#te-content');
+        if (correctionOfId) {
+            append('correctionReason', '#te-correctionReason');
+        }
+        const fileInput = document.getElementById('te-materialFile');
+        if (fileInput && fileInput.files && fileInput.files.length > 0) {
+            formData.append('materialFile', fileInput.files[0]);
+        }
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/treatment-explanations'
+                + (correctionOfId ? '/' + correctionOfId + '/corrections' : ''),
+            method: 'POST',
+            data: formData,
+            processData: false,
+            contentType: false,
+            success: function (res) {
+                if (res.code === 200) {
+                    bootstrap.Modal.getInstance(document.getElementById('treatmentExplanationModal')).hide();
+                    Toast.success(t('treatmentExplanation.msg.saved', '説明の記録を保存しました'));
+                    loadTreatmentExplanations();
+                } else {
+                    Toast.error(res.message || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+                }
+            },
+            error: function (xhr) {
+                Toast.error((xhr.responseJSON && xhr.responseJSON.message)
+                    || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+            }
+        });
+    };
+
+    window.downloadTreatmentExplanationMaterial = function (documentId) {
+        // 文書台帳の版download経由。取得可否はサーバ側の権限確認で決まる（#1026）。
+        window.open('/api/documents/' + documentId + '/versions/1/download', '_blank');
+    };
+
     $(document).ready(function () {
         $('#de-termType').on('change', syncEmploymentEndRequired);
         load();
+        const id = new URLSearchParams(window.location.search).get('id');
+        if (id) {
+            engineerId = id;
+            loadHiringTreatmentStatements();
+            loadTreatmentExplanations();
+        }
     });
 })();

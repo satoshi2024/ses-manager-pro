@@ -273,3 +273,240 @@ function deleteDispatchOffice(id) {
 function dispatchMgmtErrorMessage(err) {
     return err && err.responseJSON && err.responseJSON.message ? err.responseJSON.message : null;
 }
+
+// 労使協定台帳（#1026）。編集は管理者・HRのみ（画面自体とAPIの両方で確認する）。
+let laborAgreementModal = null;
+let currentLaborAgreements = [];
+
+$(document).ready(function () {
+    if (document.getElementById('laborAgreementModal')) {
+        laborAgreementModal = new bootstrap.Modal(document.getElementById('laborAgreementModal'));
+        loadLaborAgreements();
+    }
+});
+
+function loadLaborAgreements() {
+    $('#labor-agreement-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
+    $.ajax({
+        url: '/api/dispatch-management/labor-agreements',
+        method: 'GET',
+        success: function (res) {
+            if (res.code === 200) {
+                renderLaborAgreements(res.data);
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.networkError'));
+            }
+        },
+        error: function (err) {
+            Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.networkError'));
+        }
+    });
+}
+
+function laborAgreementOfficeOptions(selectedId) {
+    const select = $('#labor-agreement-office');
+    const current = selectedId != null ? String(selectedId) : '';
+    select.find('option:not(:first)').remove();
+    currentDispatchOffices.forEach(function (office) {
+        select.append($('<option></option>').val(office.id).text(office.name || String(office.id)));
+    });
+    select.val(current);
+}
+
+function renderLaborAgreements(list) {
+    currentLaborAgreements = list || [];
+    const tbody = $('#labor-agreement-table-body');
+    tbody.empty();
+    if (!list || list.length === 0) {
+        tbody.append('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.noData') + '</td></tr>');
+        return;
+    }
+    list.forEach(function (agreement) {
+        const period = (agreement.validFrom || '-') + ' 〜 ' + (agreement.validTo || '-');
+        let periodNote = '';
+        if (agreement.daysUntilValidTo != null && agreement.daysUntilValidTo < 0) {
+            periodNote = '<div class="text-danger small">' + SES.i18n.t('laborAgreement.badge.expired') + '</div>';
+        } else if (agreement.daysUntilValidTo != null && agreement.daysUntilValidTo <= 90) {
+            periodNote = '<div class="text-warning small">' + SES.i18n.t('laborAgreement.badge.expiringSoon') + '</div>';
+        }
+        const counterparty = agreement.counterpartyType === 'MAJORITY_UNION'
+            ? SES.i18n.t('laborAgreement.counterparty.majorityUnion')
+            : SES.i18n.t('laborAgreement.counterparty.majorityRepresentative');
+        const wageYear = agreement.generalWageFiscalYear != null
+            ? SES.escapeHtml(String(agreement.generalWageFiscalYear))
+                + (agreement.generalWageYearStale
+                    ? '<div class="text-warning small">' + SES.i18n.t('laborAgreement.hint.wageYearStale') + '</div>' : '')
+            : '-';
+        const fileCell = agreement.agreementFileName
+            ? '<button class="btn btn-sm btn-outline-secondary" onclick="downloadLaborAgreementFile(' + agreement.id + ')">'
+                + '<i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> ' + SES.escapeHtml(agreement.agreementFileName) + '</button>'
+            : '<span class="text-muted">-</span>';
+        const statusBadge = agreement.status === 'INACTIVE'
+            ? '<span class="status-badge status-secondary">' + SES.i18n.t('laborAgreement.status.inactive') + '</span>'
+            : '<span class="status-badge status-success">' + SES.i18n.t('laborAgreement.status.active') + '</span>';
+        const deleteButton = agreement.deletable
+            ? '<button class="btn btn-sm btn-outline-danger" title="' + SES.i18n.t('common.delete') + '" aria-label="' + SES.i18n.t('common.delete') + '" onclick="deleteLaborAgreement(' + agreement.id + ')"><i class="bi bi-trash" aria-hidden="true"></i></button>'
+            : '';
+        const tr = '<tr>'
+            + '<td class="px-4 py-3 fw-bold">' + SES.escapeHtml(agreement.dispatchOfficeName || '-') + '</td>'
+            + '<td class="py-3 text-muted">' + SES.escapeHtml(agreement.targetScope || '-') + '</td>'
+            + '<td class="py-3 text-muted text-nowrap">' + SES.escapeHtml(period) + periodNote + '</td>'
+            + '<td class="py-3 text-muted">' + SES.escapeHtml(counterparty)
+            + (agreement.counterpartyName ? '<div class="small">' + SES.escapeHtml(agreement.counterpartyName) + '</div>' : '')
+            + (agreement.concludedDate ? '<div class="small">' + SES.escapeHtml(agreement.concludedDate) + '</div>' : '') + '</td>'
+            + '<td class="py-3 text-muted">' + SES.escapeHtml(agreement.notifiedDate || '-')
+            + (agreement.notificationMethod ? '<div class="small">' + SES.escapeHtml(agreement.notificationMethod) + '</div>' : '') + '</td>'
+            + '<td class="py-3 text-muted text-nowrap">' + wageYear + '</td>'
+            + '<td class="py-3">' + fileCell + '</td>'
+            + '<td class="py-3 text-nowrap">' + statusBadge + '</td>'
+            + '<td class="px-4 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
+            + '<button class="btn btn-sm btn-outline-secondary" title="' + SES.i18n.t('common.edit') + '" aria-label="' + SES.i18n.t('common.edit') + '" onclick="editLaborAgreement(' + agreement.id + ')"><i class="bi bi-pencil" aria-hidden="true"></i></button>'
+            + '<label class="btn btn-sm btn-outline-secondary mb-0" title="' + SES.i18n.t('laborAgreement.btn.uploadFile') + '">'
+            + '<i class="bi bi-upload" aria-hidden="true"></i>'
+            + '<input type="file" accept="application/pdf" class="d-none" onchange="uploadLaborAgreementFile(' + agreement.id + ', this)"></label>'
+            + deleteButton
+            + '</div></td></tr>';
+        tbody.append(tr);
+    });
+}
+
+function showLaborAgreementModal() {
+    $('#labor-agreement-form')[0].reset();
+    $('#labor-agreement-id').val('');
+    $('#labor-agreement-version').val('');
+    $('#labor-agreement-status').val('ACTIVE');
+    laborAgreementOfficeOptions(null);
+    $('#labor-agreement-modal-title').text(SES.i18n.t('laborAgreement.modal.title.new'));
+    laborAgreementModal.show();
+}
+
+function editLaborAgreement(id) {
+    const agreement = currentLaborAgreements.find(function (a) { return a.id === id; });
+    if (!agreement) return;
+    $('#labor-agreement-id').val(agreement.id);
+    $('#labor-agreement-version').val(agreement.version != null ? agreement.version : '');
+    laborAgreementOfficeOptions(agreement.dispatchOfficeId);
+    $('#labor-agreement-target-scope').val(agreement.targetScope || '');
+    $('#labor-agreement-valid-from').val(agreement.validFrom || '');
+    $('#labor-agreement-valid-to').val(agreement.validTo || '');
+    $('#labor-agreement-counterparty-type').val(agreement.counterpartyType || 'MAJORITY_UNION');
+    $('#labor-agreement-counterparty-name').val(agreement.counterpartyName || '');
+    $('#labor-agreement-concluded-date').val(agreement.concludedDate || '');
+    $('#labor-agreement-notified-date').val(agreement.notifiedDate || '');
+    $('#labor-agreement-notification-method').val(agreement.notificationMethod || '');
+    $('#labor-agreement-wage-year').val(agreement.generalWageFiscalYear != null ? agreement.generalWageFiscalYear : '');
+    $('#labor-agreement-status').val(agreement.status || 'ACTIVE');
+    $('#labor-agreement-modal-title').text(SES.i18n.t('laborAgreement.modal.title.edit'));
+    laborAgreementModal.show();
+}
+
+function saveLaborAgreement() {
+    if (!$('#labor-agreement-form')[0].checkValidity()) {
+        $('#labor-agreement-form')[0].reportValidity();
+        return;
+    }
+    const id = $('#labor-agreement-id').val();
+    const officeId = $('#labor-agreement-office').val();
+    const wageYear = $('#labor-agreement-wage-year').val();
+    const data = {
+        dispatchOfficeId: officeId === '' ? null : Number(officeId),
+        targetScope: $('#labor-agreement-target-scope').val() || null,
+        validFrom: $('#labor-agreement-valid-from').val() || null,
+        validTo: $('#labor-agreement-valid-to').val() || null,
+        counterpartyType: $('#labor-agreement-counterparty-type').val(),
+        counterpartyName: $('#labor-agreement-counterparty-name').val() || null,
+        concludedDate: $('#labor-agreement-concluded-date').val() || null,
+        notifiedDate: $('#labor-agreement-notified-date').val() || null,
+        notificationMethod: $('#labor-agreement-notification-method').val() || null,
+        generalWageFiscalYear: wageYear === '' ? null : Number(wageYear),
+        status: $('#labor-agreement-status').val()
+    };
+    if (id) {
+        data.version = Number($('#labor-agreement-version').val());
+    }
+    $.ajax({
+        url: id ? '/api/dispatch-management/labor-agreements/' + id : '/api/dispatch-management/labor-agreements',
+        method: id ? 'PUT' : 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data),
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('laborAgreement.msg.saved'));
+                laborAgreementModal.hide();
+                loadLaborAgreements();
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
+            }
+        },
+        error: function (err) {
+            Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.saveFail'));
+            if (err && err.status === 409) {
+                loadLaborAgreements();
+            }
+        }
+    });
+}
+
+function deleteLaborAgreement(id) {
+    Swal.fire({
+        title: SES.i18n.t('laborAgreement.confirm.deleteTitle'),
+        text: SES.i18n.t('laborAgreement.confirm.deleteMsg'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: SES.i18n.t('common.btn.delete'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    }).then(function (result) {
+        if (!result.isConfirmed) return;
+        $.ajax({
+            url: '/api/dispatch-management/labor-agreements/' + id,
+            method: 'DELETE',
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(SES.i18n.t('laborAgreement.msg.deleted'));
+                    loadLaborAgreements();
+                } else {
+                    Toast.error(res.message || SES.i18n.t('common.msg.deleteFail'));
+                }
+            },
+            error: function (err) {
+                Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.deleteFail'));
+            }
+        });
+    });
+}
+
+function uploadLaborAgreementFile(id, input) {
+    if (!input.files || input.files.length === 0) return;
+    const formData = new FormData();
+    formData.append('file', input.files[0]);
+    $.ajax({
+        url: '/api/dispatch-management/labor-agreements/' + id + '/file',
+        method: 'POST',
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('laborAgreement.msg.fileSaved'));
+                loadLaborAgreements();
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
+            }
+        },
+        error: function (err) {
+            Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.saveFail'));
+        },
+        complete: function () {
+            input.value = '';
+        }
+    });
+}
+
+function downloadLaborAgreementFile(id) {
+    const agreement = currentLaborAgreements.find(function (a) { return a.id === id; });
+    if (!agreement || !agreement.documentId) return;
+    // 文書台帳の版download経由。取得可否はサーバ側の権限確認で決まる（#1026）。
+    window.open('/api/documents/' + agreement.documentId + '/versions/1/download', '_blank');
+}

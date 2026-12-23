@@ -311,7 +311,7 @@ SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE
 
 -- @title trigger の件数がこの製品の件数と同じ
 -- @scope always
--- @expect 69
+-- @expect 71
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();
 
 -- @title 表ごとの trigger の件数

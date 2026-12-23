@@ -88,6 +88,8 @@ const ContractCompliance = (function () {
             detail.profile ? detail.profile.dispatchResponsibleUserId : null);
         fillSelectOptions('#cpp-agreementReferenceId', detail.overtimeAgreements || [],
             detail.profile ? detail.profile.agreementReferenceId : null);
+        fillSelectOptions('#cpp-laborAgreementId', detail.laborAgreements || [],
+            detail.profile ? detail.profile.laborAgreementId : null);
 
         const profile = detail.profile || {};
         // 保険3種は選択式（#1021）。自由入力の既存値は消さず「要確認（原文）」として出し、
@@ -101,6 +103,16 @@ const ContractCompliance = (function () {
                     .text(SES.i18n.t('cpp.insurance.needsReview', [value], '要確認（' + value + '）')));
             }
         });
+        // 待遇方式の旧自由入力は消さず「要確認（原文）」として出し、選び直しを求める（#1026）。
+        const schemeSelect = $('#cpp-treatmentScheme');
+        schemeSelect.find('option[data-legacy]').remove();
+        if (profile.treatmentScheme != null && profile.treatmentScheme !== ''
+                && profile.treatmentScheme !== 'LABOR_AGREEMENT'
+                && profile.treatmentScheme !== 'CLIENT_EQUAL_BALANCED') {
+            schemeSelect.append($('<option>').val(profile.treatmentScheme).attr('data-legacy', '1')
+                .text(SES.i18n.t('cpp.treatmentScheme.needsReview', [profile.treatmentScheme],
+                    '要確認（' + profile.treatmentScheme + '）')));
+        }
         $('[data-key]').each(function () {
             const key = $(this).data('key');
             const value = profile[key];
@@ -110,6 +122,28 @@ const ContractCompliance = (function () {
                 $(this).val(value != null ? String(value) : '');
             }
         });
+
+        // 対象外の理由は選択式（#1025）。旧・自由入力の値は消さず「要確認（原文）」として出す。
+        const exemptionSelect = $('#cpp-limitationExemptionType');
+        exemptionSelect.find('option[data-legacy]').remove();
+        const exemptionValue = profile.limitationExemptionType;
+        const knownExemptions = ['INDEFINITE_EMPLOYMENT', 'AGE_60_OR_OVER', 'FIXED_TERM_PROJECT',
+            'LOW_FREQUENCY_WORK', 'CHILDCARE_CARE_LEAVE_SUBSTITUTE'];
+        if (exemptionValue != null && exemptionValue !== '' && knownExemptions.indexOf(exemptionValue) === -1) {
+            exemptionSelect.append($('<option>').val(exemptionValue).attr('data-legacy', '1')
+                .text(SES.i18n.t('cpp.insurance.needsReview', [exemptionValue], '要確認（' + exemptionValue + '）')));
+            exemptionSelect.val(exemptionValue);
+        }
+        // 無期・60歳以上は自動判定を画面にも出す（保存時にサーバが同じ値を入れる）。
+        const assessment = detail.limitationAssessment;
+        if (assessment && assessment.exempt && assessment.exemptionAutomatic
+                && assessment.exemptionType) {
+            exemptionSelect.val(assessment.exemptionType);
+            if (assessment.exemptionBasis) {
+                $('#cpp-limitationExemptionBasis').val(assessment.exemptionBasis);
+            }
+        }
+        renderLimitationAssessment();
 
         $('#cd-profile-version').text(profile.version != null ? ('v' + profile.version) : '');
         if (!detail.profileExists) {
@@ -138,6 +172,14 @@ const ContractCompliance = (function () {
 
         applyContractType(detail.contractType);
         applyMask(detail.maskLevel, detail.canEdit);
+        applyTreatmentSchemeVisibility(detail);
+        $('#cpp-treatmentScheme').off('change.cppTreatmentScheme').on('change.cppTreatmentScheme', function () {
+            applyTreatmentSchemeVisibility(detail);
+        });
+        if (detail.maskLevel === 'FULL') {
+            $('#cd-client-treatment-card').removeClass('d-none');
+            loadClientTreatmentInfo();
+        }
 
         renderFindings(detail.findings || []);
 
@@ -214,6 +256,61 @@ const ContractCompliance = (function () {
         $('[data-section="quasi"]').toggle(isQuasi);
     }
 
+    // 待遇方式まわりの表示（#1026）: 協定の選択欄は協定方式のときだけ。
+    // マネージャー（MASK）は方式と協定期限だけ、営業（LIMITED）は協定対象か否かだけ。
+    function applyTreatmentSchemeVisibility(currentDetail) {
+        const scheme = $('#cpp-treatmentScheme').val();
+        const isAgreementScheme = scheme === 'LABOR_AGREEMENT';
+        $('#cpp-labor-agreement-wrap').toggleClass('d-none',
+            !isAgreementScheme || currentDetail.maskLevel !== 'FULL');
+        const validTo = currentDetail.laborAgreementValidTo;
+        $('#cpp-labor-agreement-valid-to-wrap').toggleClass('d-none',
+            !isAgreementScheme || currentDetail.maskLevel === 'LIMITED' || !validTo);
+        $('#cpp-laborAgreementValidTo').text(validTo || '-');
+        $('.cpp-manager-visible').toggleClass('d-none', currentDetail.maskLevel === 'LIMITED');
+        if (currentDetail.maskLevel === 'MASK') {
+            $('#cpp-treatmentScheme').prop('disabled', true);
+            $('#cpp-agreementTargetFlag').prop('disabled', true);
+        }
+    }
+
+    function loadClientTreatmentInfo() {
+        $.ajax({
+            url: '/api/contracts/' + contractId + '/client-treatment-info',
+            method: 'GET',
+            success: function (res) {
+                if (res.code === 200) {
+                    renderClientTreatmentInfo(res.data || []);
+                }
+            }
+        });
+    }
+
+    function renderClientTreatmentInfo(items) {
+        const list = $('#cd-client-treatment-list');
+        if (!items.length) {
+            list.html('<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
+                + SES.escapeHtml(SES.i18n.t('clientTreatmentInfo.empty', '派遣先待遇情報はまだありません')) + '</li>');
+            return;
+        }
+        list.html(items.map(function (item) {
+            const scheme = item.treatmentScheme === 'LABOR_AGREEMENT'
+                ? SES.i18n.t('cpp.treatmentScheme.laborAgreement', '労使協定方式')
+                : (item.treatmentScheme === 'CLIENT_EQUAL_BALANCED'
+                    ? SES.i18n.t('cpp.treatmentScheme.clientEqualBalanced', '派遣先均等・均衡方式')
+                    : (item.treatmentScheme || '-'));
+            const file = item.documentId
+                ? ' <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="ContractCompliance.downloadClientTreatmentFile('
+                    + item.documentId + ')"><i class="bi bi-file-earmark"></i></button>'
+                : '';
+            return '<li class="list-group-item bg-transparent border-dark">'
+                + '<span class="badge bg-secondary me-2">' + SES.escapeHtml(scheme) + '</span>'
+                + '<span class="text-light small">' + SES.escapeHtml(item.receivedDate || '-') + '</span>' + file
+                + (item.summary ? '<div class="small text-muted mt-1">' + SES.escapeHtml(item.summary) + '</div>' : '')
+                + '</li>';
+        }).join(''));
+    }
+
     function applyMask(maskLevel, canEdit) {
         if (maskLevel === 'MASK') {
             $('#cd-mask-note').removeClass('d-none');
@@ -255,6 +352,8 @@ const ContractCompliance = (function () {
         MISSING_COMMAND_PERSON: { key: 'compliance.finding.missingCommandPerson', fallback: '指揮命令者が未設定です' },
         MISSING_ORGANIZATION_LIMITATION_DATE: { key: 'compliance.finding.missingOrganizationLimitationDate', fallback: '組織単位（個人単位）の派遣可能期間の抵触日が未算定です' },
         MISSING_WORKPLACE_LIMITATION_DATE: { key: 'compliance.finding.missingWorkplaceLimitationDate', fallback: '事業所単位の派遣可能期間の抵触日が未算定です' },
+        LIMITATION_DATE_MISMATCH: { key: 'compliance.finding.limitationDateMismatch', fallback: '手入力の抵触日が計算した日付より遅くなっています' },
+        LIMITATION_END_ON_OR_AFTER: { key: 'compliance.finding.limitationEndOnOrAfter', fallback: '派遣終了が抵触日以後になっています' },
         MISSING_INSTRUCTION_ROUTE: { key: 'compliance.finding.missingInstructionRoute', fallback: '作業指示経路が未設定です（偽装請負リスク）' },
         SETTLEMENT_MISMATCH: { key: 'compliance.finding.settlementMismatch', fallback: '請負契約ですが時間精算（精算基準時間）が設定されています（実態不整合の兆候）' },
         TIER_EXCEEDED: { key: 'cpp.finding.code.tierExceeded', fallback: '多重下請けの階層数が上限を超えています' },
@@ -262,7 +361,11 @@ const ContractCompliance = (function () {
         DOUBLE_DISPATCH: { key: 'cpp.finding.code.doubleDispatch', fallback: '派遣契約で階層が複数段になっています（二重派遣の兆候）' },
         DEADLINE_DOCUMENT_DELIVERY: { key: 'cpp.finding.code.deadlineDocumentDelivery', fallback: '就業条件明示書の交付期限までに交付記録がありません' },
         DEADLINE_DISPATCH_NOTICE: { key: 'cpp.finding.code.deadlineDispatchNotice', fallback: '派遣先通知書の交付期限までに交付記録がありません' },
-        RISK_WORK_OUTSIDE_PERIOD: { key: 'cpp.finding.code.riskWorkOutsidePeriod', fallback: '契約期間外の稼働記録があります' }
+        RISK_WORK_OUTSIDE_PERIOD: { key: 'cpp.finding.code.riskWorkOutsidePeriod', fallback: '契約期間外の稼働記録があります' },
+        LABOR_AGREEMENT_EXPIRED: { key: 'compliance.finding.laborAgreementExpired', fallback: '使う労使協定の有効期間が終わっています' },
+        LABOR_AGREEMENT_WAGE_YEAR_STALE: { key: 'compliance.finding.laborAgreementWageYearStale', fallback: '労使協定の一般賃金の年度が前年度以前です' },
+        CLIENT_TREATMENT_INFO_MISSING: { key: 'compliance.finding.clientTreatmentInfoMissing', fallback: '派遣先待遇情報がまだありません' },
+        DISPATCH_TREATMENT_STATEMENT_MISSING: { key: 'compliance.finding.dispatchTreatmentStatementMissing', fallback: '派遣時の待遇明示書がまだ交付されていません' }
     };
 
     /** fingerprint から重複指摘の対象名（帳票種別・保険種別）を表示言語で返す。 */
@@ -355,11 +458,91 @@ const ContractCompliance = (function () {
         });
     }
 
+    // 抵触日の計算日付と理由（起点の契約・日付・数えた契約）を出す（#1025）。
+    function renderLimitationAssessment() {
+        const box = $('#cpp-limitation-assessment');
+        const button = $('#cpp-limitation-apply');
+        const a = detail.limitationAssessment;
+        button.addClass('d-none').off('click.cppLimitation');
+        if (!a || !a.dispatch) {
+            box.text('');
+            return;
+        }
+        const lines = [];
+        if (a.exempt) {
+            const reason = a.exemptionLabel || a.exemptionType || '';
+            lines.push(reason
+                ? SES.i18n.t('cpp.limitation.exempt', [reason],
+                    '期間制限の対象外（' + reason + '）')
+                : SES.i18n.t('cpp.limitation.exemptNoReason', '期間制限の対象外'));
+            if (a.exemptionBasis) {
+                lines.push(SES.i18n.t('cpp.limitation.exemptionBasisLine', [a.exemptionBasis],
+                    '根拠: ' + a.exemptionBasis));
+            }
+            box.html(lines.map(function (line) {
+                return '<div>' + SES.escapeHtml(line) + '</div>';
+            }).join(''));
+            return;
+        }
+        const counted = function (ids) {
+            return ids && ids.length
+                ? SES.i18n.t('cpp.limitation.countedContracts', [ids.join(', ')],
+                    '数えた契約: ' + ids.join(', '))
+                : '';
+        };
+        if (a.workplaceDate) {
+            const label = a.workplaceReference
+                ? SES.i18n.t('cpp.limitation.workplaceReference', [a.workplaceDate],
+                    '事業所単位: ' + a.workplaceDate + '（参考値（派遣先の通知がありません））')
+                : SES.i18n.t('cpp.limitation.workplaceNotice', [a.workplaceDate],
+                    '事業所単位: ' + a.workplaceDate + '（派遣先の通知）');
+            lines.push(label);
+            if (a.workplaceOriginStart) {
+                lines.push(SES.i18n.t('cpp.limitation.origin',
+                    [a.workplaceOriginContractId, a.workplaceOriginStart],
+                    '起点の契約: ' + a.workplaceOriginContractId + '（' + a.workplaceOriginStart + '開始）'));
+            }
+            const workplaceCounted = counted(a.workplaceCountedContractIds);
+            if (workplaceCounted) lines.push(workplaceCounted);
+        }
+        if (a.organizationDate) {
+            lines.push(SES.i18n.t('cpp.limitation.organizationComputed', [a.organizationDate],
+                '個人単位（組織単位）: ' + a.organizationDate + '（計算）'));
+            if (a.organizationOriginStart) {
+                lines.push(SES.i18n.t('cpp.limitation.origin',
+                    [a.organizationOriginContractId, a.organizationOriginStart],
+                    '起点の契約: ' + a.organizationOriginContractId + '（' + a.organizationOriginStart + '開始）'));
+            }
+            const organizationCounted = counted(a.organizationCountedContractIds);
+            if (organizationCounted) lines.push(organizationCounted);
+        }
+        if (a.workplaceMismatch || a.organizationMismatch) {
+            lines.push(SES.i18n.t('compliance.finding.limitationDateMismatch',
+                '手入力の抵触日が計算した日付より遅くなっています'));
+        }
+        if (a.dispatchEndOnOrAfterLimitation) {
+            lines.push(SES.i18n.t('compliance.finding.limitationEndOnOrAfter',
+                '派遣終了が抵触日以後になっています'));
+        }
+        box.html(lines.map(function (line) {
+            return '<div>' + SES.escapeHtml(line) + '</div>';
+        }).join(''));
+        if (detail.canEdit && (a.workplaceDate || a.organizationDate)) {
+            button.removeClass('d-none').on('click.cppLimitation', function () {
+                if (a.workplaceDate) $('#cpp-workplaceLimitationDate').val(a.workplaceDate);
+                if (a.organizationDate) $('#cpp-organizationLimitationDate').val(a.organizationDate);
+            });
+        }
+    }
+
     function buildPayload() {
         const payload = { version: detail.profile ? detail.profile.version : null };
         $('[data-key]').each(function () {
             const key = $(this).data('key');
             if (detail.maskLevel !== 'FULL' && $(this).closest('.cpp-sensitive').length > 0) {
+                return;
+            }
+            if (detail.maskLevel === 'LIMITED' && $(this).closest('.cpp-manager-visible').length > 0) {
                 return;
             }
             const input = $(this);
@@ -394,6 +577,12 @@ const ContractCompliance = (function () {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(SES.i18n.t('cpp.saved', '保存しました'));
+                    // #1025: 派遣終了が抵触日以後になる場合は保存を止めず警告する。
+                    const assessment = res.data && res.data.limitationAssessment;
+                    if (assessment && assessment.dispatchEndOnOrAfterLimitation) {
+                        Toast.warning(SES.i18n.t('compliance.finding.limitationEndOnOrAfter',
+                            '派遣終了が抵触日以後になっています'));
+                    }
                     load();
                 } else {
                     Toast.error(res.message || SES.i18n.t('js.common.error_network', '通信エラー'));
@@ -1006,8 +1195,50 @@ Toast.error((err.responseJSON && err.responseJSON.message)
         });
     }
 
+    // 派遣先待遇情報の追加（#1026。変更は新しい行の追加で、既存行は書き換えない）。
+    function addClientTreatmentInfo() {
+        const formData = new FormData();
+        const scheme = $('#cd-cti-scheme').val();
+        const receivedDate = $('#cd-cti-received-date').val();
+        const summary = $('#cd-cti-summary').val();
+        if (scheme) { formData.append('treatmentScheme', scheme); }
+        if (receivedDate) { formData.append('receivedDate', receivedDate); }
+        if (summary) { formData.append('summary', summary); }
+        const fileInput = document.getElementById('cd-cti-file');
+        if (fileInput && fileInput.files && fileInput.files.length > 0) {
+            formData.append('file', fileInput.files[0]);
+        }
+        $.ajax({
+            url: '/api/contracts/' + contractId + '/client-treatment-info',
+            method: 'POST',
+            data: formData,
+            processData: false,
+            contentType: false,
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(SES.i18n.t('clientTreatmentInfo.msg.saved', '派遣先待遇情報を追加しました'));
+                    $('#cd-client-treatment-form')[0].reset();
+                    loadClientTreatmentInfo();
+                    load();
+                } else {
+                    Toast.error(res.message || SES.i18n.t('js.common.error_network', '通信エラー'));
+                }
+            },
+            error: function (err) {
+                Toast.error((err.responseJSON && err.responseJSON.message)
+                    || SES.i18n.t('js.common.error_network', '通信エラー'));
+            }
+        });
+    }
+
+    function downloadClientTreatmentFile(documentId) {
+        // 文書台帳の版download経由。取得可否はサーバ側の権限確認で決まる（#1026）。
+        window.open('/api/documents/' + documentId + '/versions/1/download', '_blank');
+    }
+
 return {
 init: init, save: save, saveBpCompliance: saveBpCompliance,
+addClientTreatmentInfo: addClientTreatmentInfo, downloadClientTreatmentFile: downloadClientTreatmentFile,
 startFinding: startFinding,
 generateDocument: generateDocument, previewDocument: previewDocument,
 confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
