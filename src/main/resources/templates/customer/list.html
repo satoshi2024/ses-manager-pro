@@ -118,6 +118,15 @@
                             <label class="form-label text-muted small"><th:block th:text="#{customer.companyName}">会社名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" id="cust-companyName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{customer.placeholder.companyName}" required maxlength="100">
                         </div>
+                        <!-- 会社名カナ・住所（#1068。保存APIとDBにはあるが画面に欄が無かった） -->
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="cust-companyNameKana" th:text="#{customer.companyNameKana}">会社名カナ</label>
+                            <input type="text" id="cust-companyNameKana" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="cust-address" th:text="#{customer.address}">住所</label>
+                            <input type="text" id="cust-address" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="255">
+                        </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
                                 <label class="form-label text-muted small" th:text="#{customer.commercialFlow}">商流</label>

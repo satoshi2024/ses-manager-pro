@@ -53,6 +53,10 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     private final com.ses.service.compliance.ComplianceReviewerFingerprintKeyProvider fingerprintKeyProvider;
     private final com.ses.service.compliance.ComplianceTenantResolver tenantResolver;
 
+    /** 状態event（凍結・有効化など、#1085）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ComplianceMappingStatusEventMapper statusEventMapper;
+
     private String tenantId() {
         return tenantResolver.currentTenantId();
     }
@@ -554,6 +558,176 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
         return complianceApprovalEventMapper.selectByMapping(tenantId(), mappingId, "APPROVE").stream()
                 .map(com.ses.dto.compliance.ComplianceApprovalEventOptionDto::fromEntity)
                 .toList();
+    }
+
+    /**
+     * イベント履歴（#1085）。記録は各event表に揃っているのに画面が外部レビューと
+     * 確認しか読んでいなかったため、凍結・採用・内部承認・有効化が説明できなかった。
+     * 全種別を1つの時系列へまとめ、人と対象者は表示名で返す。
+     * 担当割当はmappingに直接紐付かないため、このmappingの内部承認が参照した
+     * 割当だけを出す（無関係な割当を混ぜない）。
+     */
+    @Override
+    public List<com.ses.dto.compliance.ComplianceMappingHistoryEventDto> listMappingHistory(Long mappingId) {
+        Long mappingCount = versionMapper.selectCount(
+                new LambdaQueryWrapper<com.ses.entity.ComplianceMappingVersion>()
+                        .eq(com.ses.entity.ComplianceMappingVersion::getId, mappingId)
+                        .eq(com.ses.entity.ComplianceMappingVersion::getTenantId, tenantId()));
+        if (mappingCount == null || mappingCount == 0) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        String tenantId = tenantId();
+        List<com.ses.dto.compliance.ComplianceMappingHistoryEventDto> events =
+                new java.util.ArrayList<>();
+
+        // 状態変更（凍結・有効化・旧バージョン化など）
+        if (statusEventMapper != null) {
+            for (com.ses.entity.ComplianceMappingStatusEvent event
+                    : statusEventMapper.selectByMapping(tenantId, mappingId)) {
+                events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                        "status", event.getAfterStatus(), event.getOccurredAt(),
+                        event.getActorDisplayNameSnapshot(),
+                        joinDetail(event.getBeforeStatus(), event.getAfterStatus())));
+            }
+        }
+
+        // 内部承認（承認・却下・取消の全操作）
+        List<com.ses.entity.ComplianceMappingApprovalEvent> approvals =
+                new java.util.ArrayList<>();
+        for (String action : List.of("APPROVE", "REJECT", "REVOKE")) {
+            approvals.addAll(complianceApprovalEventMapper.selectByMapping(tenantId, mappingId, action));
+        }
+        java.util.Set<Long> assignmentIds = new java.util.HashSet<>();
+        for (com.ses.entity.ComplianceMappingApprovalEvent event : approvals) {
+            if (event.getAssignmentId() != null) {
+                assignmentIds.add(event.getAssignmentId());
+            }
+            events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                    "approval", event.getAction(), event.getOccurredAt(),
+                    event.getActorDisplayNameSnapshot(), null));
+        }
+
+        // 担当割当（内部承認が参照した割当の開始・終了）
+        if (!assignmentIds.isEmpty() && assignmentMapper != null) {
+            List<ComplianceResponsibleAssignment> assignments = assignmentMapper.selectBatchIds(assignmentIds)
+                    .stream().filter(a -> tenantId.equals(a.getTenantId())).toList();
+            java.util.Map<Long, String> userNames = userNames(assignments.stream()
+                    .flatMap(a -> java.util.stream.Stream.of(a.getUserId(), a.getAssignedBy(), a.getEndedBy()))
+                    .collect(java.util.stream.Collectors.toSet()));
+            java.util.Map<Long, String> workplaceNames = workplaceNames(assignments.stream()
+                    .map(ComplianceResponsibleAssignment::getWorkplaceId)
+                    .collect(java.util.stream.Collectors.toSet()));
+            for (ComplianceResponsibleAssignment assignment : assignments) {
+                String detail = joinDetail(workplaceNames.get(assignment.getWorkplaceId()),
+                        userNames.get(assignment.getUserId()));
+                events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                        "assignment", "ASSIGNED", assignment.getEffectiveFrom(),
+                        userNames.get(assignment.getAssignedBy()), detail));
+                if (assignment.getEffectiveTo() != null) {
+                    events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                            "assignment", "ENDED", assignment.getEffectiveTo(),
+                            userNames.get(assignment.getEndedBy()), detail));
+                }
+            }
+        }
+
+        // 外部確認
+        for (com.ses.entity.ComplianceExternalReviewEvent event : listExternalReviews(mappingId)) {
+            events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                    "externalReview", event.getAction(),
+                    event.getReviewedAt() != null ? event.getReviewedAt() : event.getRecordedAt(),
+                    event.getReviewerNameSnapshot(),
+                    joinDetail(event.getReviewerTypeNameSnapshot() != null
+                                    ? event.getReviewerTypeNameSnapshot()
+                                    : event.getReviewerTypeCodeSnapshot(),
+                            event.getOrganizationSnapshot())));
+        }
+
+        // 本人・資格・作成者確認（対象者・確認者は表示名で）
+        List<com.ses.entity.ComplianceExternalReviewerVerificationEvent> verifications =
+                listVerificationsByMapping(mappingId);
+        java.util.Map<Long, String> checkerNames = userNames(verifications.stream()
+                .map(com.ses.entity.ComplianceExternalReviewerVerificationEvent::getCheckedBy)
+                .collect(java.util.stream.Collectors.toSet()));
+        java.util.Map<Long, String> subjectNames = subjectNames(verifications.stream()
+                .map(com.ses.entity.ComplianceExternalReviewerVerificationEvent::getReviewerSubjectId)
+                .collect(java.util.stream.Collectors.toSet()));
+        for (com.ses.entity.ComplianceExternalReviewerVerificationEvent event : verifications) {
+            events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                    "verification", event.getResult(), event.getCheckedAt(),
+                    checkerNames.get(event.getCheckedBy()),
+                    joinDetail(event.getVerificationKind(),
+                            subjectNames.get(event.getReviewerSubjectId()),
+                            event.getAuthoritySourceName())));
+        }
+
+        // 外部確認の採用
+        List<com.ses.entity.ComplianceExternalReviewAdoptionEvent> adoptions =
+                complianceAdoptionEventMapper == null ? List.of()
+                        : complianceAdoptionEventMapper.selectByMapping(tenantId, mappingId);
+        java.util.Map<Long, String> adopterNames = userNames(adoptions.stream()
+                .map(com.ses.entity.ComplianceExternalReviewAdoptionEvent::getAdoptedBy)
+                .collect(java.util.stream.Collectors.toSet()));
+        for (com.ses.entity.ComplianceExternalReviewAdoptionEvent event : adoptions) {
+            events.add(new com.ses.dto.compliance.ComplianceMappingHistoryEventDto(
+                    "adoption", event.getAction(), event.getAdoptedAt(),
+                    adopterNames.get(event.getAdoptedBy()), null));
+        }
+
+        events.sort(java.util.Comparator
+                .comparing(com.ses.dto.compliance.ComplianceMappingHistoryEventDto::occurredAt,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparing(com.ses.dto.compliance.ComplianceMappingHistoryEventDto::category));
+        return events;
+    }
+
+    private static String joinDetail(String... parts) {
+        List<String> present = java.util.Arrays.stream(parts)
+                .filter(part -> part != null && !part.isBlank()).toList();
+        return present.isEmpty() ? null : String.join(" / ", present);
+    }
+
+    /** 利用者ID→表示名（自tenantのみ。解決できないIDは含めない）。 */
+    private java.util.Map<Long, String> userNames(java.util.Set<Long> userIds) {
+        java.util.Set<Long> ids = userIds.stream()
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        if (ids.isEmpty() || sysUserMapper == null) {
+            return java.util.Map.of();
+        }
+        return sysUserMapper.selectBatchIds(ids).stream()
+                .filter(u -> tenantId().equals(u.getTenantId()))
+                .filter(u -> u.getRealName() != null || u.getUsername() != null)
+                .collect(java.util.stream.Collectors.toMap(
+                        com.ses.entity.SysUser::getId,
+                        u -> u.getRealName() != null ? u.getRealName() : u.getUsername(),
+                        (a, b) -> a));
+    }
+
+    private java.util.Map<Long, String> workplaceNames(java.util.Set<Long> workplaceIds) {
+        java.util.Set<Long> ids = workplaceIds.stream()
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        if (ids.isEmpty() || workplaceMapper == null) {
+            return java.util.Map.of();
+        }
+        return workplaceMapper.selectBatchIds(ids).stream()
+                .filter(w -> tenantId().equals(w.getTenantId()) && w.getName() != null)
+                .collect(java.util.stream.Collectors.toMap(
+                        com.ses.entity.Workplace::getId, com.ses.entity.Workplace::getName,
+                        (a, b) -> a));
+    }
+
+    private java.util.Map<Long, String> subjectNames(java.util.Set<Long> subjectIds) {
+        java.util.Set<Long> ids = subjectIds.stream()
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        if (ids.isEmpty() || reviewerSubjectMapper == null) {
+            return java.util.Map.of();
+        }
+        return reviewerSubjectMapper.selectBatchIds(ids).stream()
+                .filter(s -> tenantId().equals(s.getTenantId()) && s.getDisplayName() != null)
+                .collect(java.util.stream.Collectors.toMap(
+                        com.ses.entity.ComplianceExternalReviewerSubject::getId,
+                        com.ses.entity.ComplianceExternalReviewerSubject::getDisplayName,
+                        (a, b) -> a));
     }
 
     @Override

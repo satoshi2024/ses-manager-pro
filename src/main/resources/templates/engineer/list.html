@@ -21,6 +21,10 @@
                 <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark me-2" onclick="document.getElementById('csvImportInput').click()">
                     <i class="bi bi-upload me-1"></i><th:block th:text="#{common.import.csv}">CSVインポート</th:block>
                 </button>
+                <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark me-2"
+                        sec:authorize="hasAnyRole('管理者','HR','マネージャー')" onclick="openSkillTagModal()">
+                    <i class="bi bi-tags me-1"></i><th:block th:text="#{skill.title}">スキルタグ管理</th:block>
+                </button>
             </div>
             <div class="dropdown engineer-list-mobile-actions">
                 <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark dropdown-toggle" id="engineerMobileActionsDropdown" data-bs-toggle="dropdown" aria-expanded="false" th:attr="aria-label=#{common.actions},title=#{common.actions}">
@@ -215,6 +219,25 @@
                             <label class="form-label text-muted small" th:text="#{engineer.nameKana}">フリガナ</label>
                             <input type="text" id="eng-fullNameKana" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.nameKana}">
                         </div>
+                        <!-- 生年月日・性別・国籍（#1067。派遣の法定帳票の必須項目。取込でしか入れられなかった） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="eng-birthDate" th:text="#{engineer.birthDate}">生年月日</label>
+                                <input type="date" id="eng-birthDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="eng-gender" th:text="#{engineer.gender}">性別</label>
+                                <select id="eng-gender" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="">—</option>
+                                    <option value="男性" th:text="#{enum.gender.male}">男性</option>
+                                    <option value="女性" th:text="#{enum.gender.female}">女性</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" for="eng-nationality" th:text="#{engineer.nationality}">国籍</label>
+                                <input type="text" id="eng-nationality" maxlength="50" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                        </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{engineer.status}">稼働状態</label>
@@ -299,6 +322,54 @@
                     <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveEngineer()">
                         <i class="bi bi-check-lg me-1"></i><span id="engineerSaveLabel" th:text="#{common.create}">新規作成</span>
                     </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- スキルマスタ管理（#1066。登録・変更・削除のAPIはあるが画面が無かった） -->
+    <div class="modal fade" id="skillTagModal" tabindex="-1" aria-hidden="true"
+         sec:authorize="hasAnyRole('管理者','HR','マネージャー')">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-tags me-2 text-accent-blue"></i><span th:text="#{skill.title}">スキルタグ管理</span></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="skill-tag-form" class="row g-2 align-items-end mb-3">
+                        <input type="hidden" id="skill-tag-id">
+                        <div class="col-md-5">
+                            <label class="form-label text-muted small" for="skill-tag-name" th:text="#{skill.name}">スキル名</label>
+                            <input type="text" id="skill-tag-name" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label text-muted small" for="skill-tag-category" th:text="#{skill.category}">カテゴリ</label>
+                            <select id="skill-tag-category" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                <option value="言語" th:text="#{skill.category.language}">言語</option>
+                                <option value="FW" th:text="#{skill.category.framework}">FW</option>
+                                <option value="DB" th:text="#{skill.category.database}">DB</option>
+                                <option value="クラウド" th:text="#{skill.category.cloud}">クラウド</option>
+                                <option value="OS" th:text="#{skill.category.os}">OS</option>
+                                <option value="ツール" th:text="#{skill.category.tool}">ツール</option>
+                                <option value="その他" th:text="#{skill.category.other}">その他</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3 d-flex gap-2">
+                            <button type="button" class="btn btn-primary flex-fill" onclick="saveSkillTag()"><span id="skillTagSaveLabel" th:text="#{common.register}">登録</span></button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="resetSkillTagForm()" th:text="#{common.cancel}">キャンセル</button>
+                        </div>
+                    </form>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-dark table-hover mb-0 align-middle">
+                            <thead><tr>
+                                <th class="text-muted small" th:text="#{skill.name}">スキル名</th>
+                                <th class="text-muted small" th:text="#{skill.category}">カテゴリ</th>
+                                <th class="text-muted small text-end" th:text="#{common.actions}">操作</th>
+                            </tr></thead>
+                            <tbody id="skill-tag-body"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>

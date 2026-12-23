@@ -84,6 +84,8 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     public LaborAgreementDto createAgreement(LaborAgreementSaveRequest request) {
         TreatmentAccess.assertAdminOrHr();
         validate(request);
+        // #1095: 中身の無い協定を登録させない（消すにも3年かかるため入口で止める）。
+        requireComplete(request);
         LaborAgreement agreement = new LaborAgreement();
         agreement.setTenantId(tenantId());
         applyRequest(agreement, request);
@@ -101,6 +103,11 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             throw BusinessException.of(409, "laborAgreement.error.versionConflict");
         }
         validate(request);
+        // #1095: 完成済みの協定を編集で未完成には戻せない。既に未完成の旧行は
+        // 完成させる編集と、末日変更等の部分更新を許す（選べない状態は続く）。
+        if (agreement.isComplete()) {
+            requireComplete(request);
+        }
         LocalDate previousValidTo = agreement.getValidTo();
         // 末日を早めると3年の保存（30条の4）を外せるため、協定書の登録後や使った後は拒む。
         if (previousValidTo != null && request.getValidTo() != null
@@ -207,6 +214,25 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
                         .eq(EngineerDispatchEmployment::getLaborAgreementId, agreementId)) > 0;
     }
 
+    /** #1095: 必須項目を項目名入りの400で知らせる。 */
+    private void requireComplete(LaborAgreementSaveRequest request) {
+        if (!StringUtils.hasText(request.getTargetScope())) {
+            throw BusinessException.of(400, "laborAgreement.validation.targetScopeRequired");
+        }
+        if (!StringUtils.hasText(request.getCounterpartyName())) {
+            throw BusinessException.of(400, "laborAgreement.validation.counterpartyNameRequired");
+        }
+        if (request.getConcludedDate() == null) {
+            throw BusinessException.of(400, "laborAgreement.validation.concludedDateRequired");
+        }
+        if (request.getNotifiedDate() == null) {
+            throw BusinessException.of(400, "laborAgreement.validation.notifiedDateRequired");
+        }
+        if (!StringUtils.hasText(request.getNotificationMethod())) {
+            throw BusinessException.of(400, "laborAgreement.validation.notificationMethodRequired");
+        }
+    }
+
     private void validate(LaborAgreementSaveRequest request) {
         if (request.getValidFrom() != null && request.getValidTo() != null
                 && request.getValidFrom().isAfter(request.getValidTo())) {
@@ -268,6 +294,7 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         dto.setGeneralWageYearStale(agreement.getGeneralWageFiscalYear() != null
                 && agreement.getGeneralWageFiscalYear() < TreatmentAccess.currentFiscalYear(today));
         dto.setDeletable(isDeletable(agreement, today));
+        dto.setComplete(agreement.isComplete());
         return dto;
     }
 

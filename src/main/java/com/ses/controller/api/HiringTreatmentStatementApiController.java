@@ -47,9 +47,12 @@ public class HiringTreatmentStatementApiController {
     public ApiResult<ComplianceDocumentDeliveryDto> confirm(
             @PathVariable Long engineerId,
             @PathVariable Long deliveryId,
-            @RequestParam(required = false) String note) {
+            @RequestParam(required = false) String note,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate receivedDate) {
         return ApiResult.success(complianceDocumentService
-                .confirmHiringTreatmentStatement(engineerId, deliveryId, note));
+                .confirmHiringTreatmentStatement(engineerId, deliveryId, note, receivedDate));
     }
 
     @GetMapping("/{deliveryId}/download")

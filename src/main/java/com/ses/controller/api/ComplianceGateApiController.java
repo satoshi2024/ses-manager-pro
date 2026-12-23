@@ -226,6 +226,13 @@ public class ComplianceGateApiController {
         return ApiResult.success(complianceGateAdminService.listApprovalEvents(id));
     }
 
+    /** イベント履歴（#1085）。凍結・担当割当・外部確認・確認・採用・内部承認・有効化を時系列で返す。 */
+    @GetMapping("/mappings/{id}/history")
+    public ApiResult<List<com.ses.dto.compliance.ComplianceMappingHistoryEventDto>> listMappingHistory(
+            @PathVariable Long id) {
+        return ApiResult.success(complianceGateAdminService.listMappingHistory(id));
+    }
+
     @GetMapping("/mappings/{id}/external-reviews")
     public ApiResult<List<com.ses.dto.compliance.ComplianceExternalReviewEventDto>> listExternalReviews(@PathVariable Long id) {
         return ApiResult.success(complianceGateAdminService.listExternalReviews(id).stream()

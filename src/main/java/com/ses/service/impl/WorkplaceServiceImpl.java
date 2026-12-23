@@ -227,6 +227,11 @@ public class WorkplaceServiceImpl implements WorkplaceService {
         if (request.getNoticeReceivedDate() == null) {
             throw BusinessException.of(400, "error.workplace.validation.noticeReceivedDateRequired");
         }
+        if (request.getNoticeReceivedDate().isAfter(LocalDate.now())) {
+            // まだ受けていない通知は記録できない（#1076）。通知は追記専用で後から直せないため、
+            // 年の打ち間違い等を保存の時点で断る。当日は可。
+            throw BusinessException.of(400, "error.workplace.validation.noticeReceivedDateFuture");
+        }
         if (request.getLimitationDate() == null) {
             throw BusinessException.of(400, "error.workplace.validation.limitationDateRequired");
         }

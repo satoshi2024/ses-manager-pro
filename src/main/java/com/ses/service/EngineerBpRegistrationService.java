@@ -48,6 +48,19 @@ public class EngineerBpRegistrationService {
         return updated;
     }
 
+    /**
+     * BPから他の雇用形態へ変える更新（#1071）。要員の更新と同じトランザクションで
+     * BP会社への所属を今日の前日までで終わらせ、自社雇用の期間がBP所属として残らないようにする。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean updateLeavingBp(Engineer engineer) {
+        boolean updated = engineerService.updateWithStatusGuard(engineer);
+        if (updated) {
+            affiliationService.closeAffiliationsFrom(engineer.getId(), LocalDate.now());
+        }
+        return updated;
+    }
+
     private static void requireCompany(Long bpCompanyId) {
         if (bpCompanyId == null) {
             throw BusinessException.of(400, "error.engineer.validation.bpCompanyRequired");

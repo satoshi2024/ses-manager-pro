@@ -24,8 +24,9 @@ import java.util.stream.Collectors;
 
 /**
  * 派遣・準委任コンプライアンス検査サービス（既存 / FR-10系）。
- * F2で既存4 rule（TIER_EXCEEDED / DIRECT_COMMAND / DOUBLE_DISPATCH / SETTLEMENT_MISMATCH）の
- * 判定ロジックを ComplianceRule 群へ分解したが、check()/findCurrentRisks()の出力はgolden fixtureどおり不変。
+ * check() は既存4 rule（TIER_EXCEEDED / DIRECT_COMMAND / DOUBLE_DISPATCH / SETTLEMENT_MISMATCH）の
+ * golden fixtureどおりの出力を保つ。一方 findCurrentRisks()（/compliance の一覧）は
+ * ComplianceRuleEngine の全ruleを評価する（#1079。旧4ruleだけでは派遣の指摘が一覧に出なかった）。
  * 永続化（t_compliance_finding upsert）は ComplianceRuleEngine が行う。
  */
 @Service
@@ -50,6 +51,10 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
+    /** 全rule評価（#1079）。テストslice互換のため任意注入で、無ければ既存4ruleへ倒す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ComplianceRuleEngine complianceRuleEngine;
 
     @Override
     public List<ComplianceFinding> check(Contract contract) {
@@ -105,7 +110,11 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
 
         List<ContractComplianceDto> result = new ArrayList<>();
         for (Contract c : contracts) {
-            List<ComplianceFinding> findings = evaluate(c, tierByContract.getOrDefault(c.getId(), 0));
+            // 一覧は「ルール再実行」と同じ全ruleで評価し、保存済み指摘と食い違わせない（#1079）。
+            // 永続化済みの対応ステータスは下で突き合わせる。評価はread-onlyで、ここでは保存しない。
+            List<ComplianceFinding> findings = complianceRuleEngine != null
+                    ? complianceRuleEngine.evaluate(c)
+                    : evaluate(c, tierByContract.getOrDefault(c.getId(), 0));
             for (ComplianceFinding finding : findings) {
                 com.ses.entity.ComplianceFinding persisted = persistedByKey.get(
                         c.getId() + "|" + finding.getCode() + "|"

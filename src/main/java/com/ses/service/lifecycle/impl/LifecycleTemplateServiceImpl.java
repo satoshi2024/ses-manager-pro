@@ -65,6 +65,15 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
      */
     public static final List<String> TARGET_EMPLOYMENT_TYPES = List.of("正社員", "契約社員", "BP");
 
+    /**
+     * 退社テンプレートに必須のタスクコード（#1072）。退社ゲート（ResignationGateChecker）は
+     * この2件が案件に無いと必ず止まるため、有効な退社テンプレートの保存時点で必須にする。
+     * RESIGN_EXPENSE_SETTLE は未精算経費の免除経路に使う推奨コードで、必須にはしない
+     * （経費を支払・取消すれば無くても進めるため）。画面では3件とも最初から入れる。
+     */
+    public static final List<String> RESIGNATION_REQUIRED_TASK_CODES =
+            List.of("RESIGN_ASSET_RETURN", "RESIGN_DOC_RETENTION");
+
     /** 期限（相対日数）の妥当な範囲。負は基準日前（#342）。範囲外は起票時の期日が大きくずれるため400にする。 */
     static final int RELATIVE_DUE_DAYS_MIN = -365;
     static final int RELATIVE_DUE_DAYS_MAX = 365;
@@ -194,6 +203,9 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             throw BusinessException.of(400, "error.lifecycle.invalidLifecycleType", "ライフサイクル種別が不正です");
         }
         String createStatus = canonicalTemplateStatus(dto.getStatus());
+        if ("ACTIVE".equals(createStatus)) {
+            rejectMissingResignationTasks(dto.getTemplateType(), dto.getTasks());
+        }
         rejectUnavailableEvidenceTypes(dto.getTasks());
         rejectInvalidAssigneeRules(dto.getTasks());
         rejectInvalidTargetEmploymentTypes(dto.getTasks());
@@ -240,6 +252,8 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             throw BusinessException.of(400, "error.lifecycle.notLatestVersion", "最新版のテンプレートのみ改定可能です");
         }
 
+        // 改定は常にACTIVEの新バージョンになるため、退社の必須タスクもここで確かめる（#1072）。
+        rejectMissingResignationTasks(existing.getTemplateType(), dto.getTasks());
         rejectUnavailableEvidenceTypes(dto.getTasks());
         rejectInvalidAssigneeRules(dto.getTasks());
         rejectInvalidTargetEmploymentTypes(dto.getTasks());
@@ -304,6 +318,11 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             if (tasks != null && tasks.stream().anyMatch(t -> t != null && storedAsDualConfirmation(t.getEvidenceType()))) {
                 requireDualConfirmationEnabled();
             }
+            // 無効のまま作った退社テンプレートも、有効化の時点で必須タスクを確かめる（#1072）。
+            rejectMissingResignationTaskCodes(entity.getTemplateType(),
+                    tasks == null ? List.of() : tasks.stream()
+                            .filter(t -> t != null && canonicalTargetEmploymentTypes(t.getTargetEmploymentTypes()) == null)
+                            .map(LifecycleTemplateTask::getTaskCode).toList());
         }
         entity.setStatus(status);
         entity.setUpdatedBy(userId);
@@ -503,6 +522,31 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             if (task.getDescription() != null && task.getDescription().length() > DESCRIPTION_MAX_LENGTH) {
                 throw BusinessException.of(400, "error.lifecycle.validation.descriptionTooLong", "説明は2000文字以内で入力してください");
             }
+        }
+    }
+
+    /**
+     * 有効な退社テンプレートに必須タスク（{@link #RESIGNATION_REQUIRED_TASK_CODES}）が
+     * 全雇用形態向けに定義されているか確かめる（#1072）。対象雇用形態を絞った定義は、
+     * 絞られた形態の要員の案件へ展開されずゲートで止まるため、必須の充足には数えない。
+     * 無効（INACTIVE）の下書きは対象外で、有効化の時点で改めて確かめる。
+     */
+    private void rejectMissingResignationTasks(String templateType, List<LifecycleTemplateTaskDto> tasks) {
+        List<String> codes = tasks == null ? List.of() : tasks.stream()
+                .filter(t -> t != null && canonicalTargetEmploymentTypes(t.getTargetEmploymentTypes()) == null)
+                .map(LifecycleTemplateTaskDto::getTaskCode).toList();
+        rejectMissingResignationTaskCodes(templateType, codes);
+    }
+
+    private void rejectMissingResignationTaskCodes(String templateType, List<String> taskCodes) {
+        if (!"RESIGNATION".equals(templateType)) {
+            return;
+        }
+        List<String> missing = RESIGNATION_REQUIRED_TASK_CODES.stream()
+                .filter(code -> !taskCodes.contains(code)).toList();
+        if (!missing.isEmpty()) {
+            throw BusinessException.of(400, "error.lifecycle.resignationRequiredTasks",
+                    String.join(", ", missing));
         }
     }
 

@@ -761,7 +761,11 @@ function deleteContract(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('js.common.error_network'));
+                    // HTTP応答がある失敗（削除できない理由など）は共通処理が理由を
+                    // 1件だけ出す。応答自体が無い通信失敗のときだけここで出す（#1104）。
+                    if (!err || !err.status) {
+                        Toast.error(SES.i18n.t('js.common.error_network'));
+                    }
                 }
             });
         }

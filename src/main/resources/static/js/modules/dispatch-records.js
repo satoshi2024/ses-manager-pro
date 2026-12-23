@@ -122,6 +122,10 @@ const DispatchRecords = (function () {
         $.ajax({
             url: listUrl(),
             method: 'GET',
+            // #1060: 契約詳細では派遣でない契約の400（と権限の403）は「カードを出さない」
+            // 判定に使うだけなので、共通のエラートーストを出さない。本当の失敗は
+            // error側でカードを出して理由を表示する。
+            sesErrorHandledByScreen: mode === 'contract',
             success: function (res) {
                 if (res.code === 200) {
                     if (mode === 'contract') {
@@ -150,6 +154,10 @@ const DispatchRecords = (function () {
                     $('#dispatch-records-card').addClass('d-none');
                     return;
                 }
+                if (mode === 'contract') {
+                    // 共通トーストを抑止している分、本当の失敗はカードを出して理由を示す（#1060）。
+                    $('#dispatch-records-card').removeClass('d-none');
+                }
                 renderError(errorMessage(err));
             }
         });
@@ -175,6 +183,13 @@ const DispatchRecords = (function () {
         } else if (row.kind === 'trainings') {
             if (row.category) parts.push(t('dispatchRecord.category.' + row.category, row.category));
             if (row.method) parts.push(row.method === 'OFF_JT' ? 'OFF-JT' : row.method);
+            // 開始・終了の時刻と時間数、有給・無償・入職時の印も出す（#1105。
+            // 訂正で時間が変わっても履歴で違いが分かるようにする）。
+            const timeRange = trainingTimeRange(row);
+            if (timeRange) parts.push(timeRange);
+            if (row.paidFlag) parts.push(t('dispatchRecord.field.paidFlag', '有給'));
+            if (row.freeFlag) parts.push(t('dispatchRecord.field.freeFlag', '無償'));
+            if (row.atHiringFlag) parts.push(t('dispatchRecord.field.atHiringFlag', '入職時の訓練'));
             if (row.content) parts.push(row.content);
         } else if (row.kind === 'consultings') {
             if (row.method) parts.push(row.method);
@@ -189,6 +204,23 @@ const DispatchRecords = (function () {
         return parts.join(' / ');
     }
 
+    /** 訓練の「13:00〜15:00（2.0時間）」。日をまたぐときは終了日も出す。 */
+    function trainingTimeRange(row) {
+        if (!row.startedAt) return '';
+        const start = String(row.startedAt);
+        let text = start.slice(11, 16);
+        if (row.endedAt) {
+            const end = String(row.endedAt);
+            text += '〜' + (end.slice(0, 10) === start.slice(0, 10)
+                ? end.slice(11, 16) : end.replace('T', ' ').slice(0, 16));
+        }
+        if (row.minutes != null) {
+            const hours = (Number(row.minutes) / 60).toFixed(1);
+            text += '（' + t('dispatchRecord.training.hours', [hours], hours + '時間') + '）';
+        }
+        return text;
+    }
+
     function renderRows(rows) {
         rowsByEventId = {};
         const tbody = $('#dr-table-body');
@@ -200,7 +232,7 @@ const DispatchRecords = (function () {
         }
         rows.forEach(function (row) {
             rowsByEventId[row.eventId] = row;
-            const status = row.kind === 'complaints'
+            const status = row.kind === 'complaints' && row.resolved != null
                 ? (row.resolved
                     ? '<span class="status-badge status-success">' + esc(t('dispatchRecord.status.resolved', '処理済み')) + '</span>'
                     : '<span class="status-badge status-warning">' + esc(t('dispatchRecord.status.unresolved', '未処理')) + '</span>')
@@ -345,6 +377,7 @@ const DispatchRecords = (function () {
         if (targetRow) {
             $('#dr-complaintType').val(targetRow.complaintType || 'SOURCE');
             $('#dr-receivedAt').val(targetRow.receivedAt || '');
+            $('#dr-processedOn').val(localToday());
         }
         loadOptions(function () {
             openModal('dispatchRecord.btn.addProcessing', '処理を追加');
@@ -387,6 +420,7 @@ const DispatchRecords = (function () {
         $('#dr-complaintType').val(row.complaintType || 'SOURCE');
         $('#dr-receivedAt').val(row.receivedAt || '');
         $('#dr-notifiedAt').val(row.notifiedAt || '');
+        $('#dr-processedOn').val(row.processedOn || '');
         $('#dr-startedAt').val(row.startedAt ? row.startedAt.slice(0, 16) : '');
         $('#dr-endedAt').val(row.endedAt ? row.endedAt.slice(0, 16) : '');
         $('#dr-trainingMethod').val(row.method || 'OFF_JT');
@@ -450,6 +484,7 @@ const DispatchRecords = (function () {
             payload.complaintType = $('#dr-complaintType').val();
             payload.receivedAt = valueOrNull('#dr-receivedAt');
             payload.notifiedAt = valueOrNull('#dr-notifiedAt');
+            payload.processedOn = valueOrNull('#dr-processedOn');
             payload.content = valueOrNull('#dr-content');
             payload.action = valueOrNull('#dr-action');
             payload.resolution = valueOrNull('#dr-resolution');
@@ -480,6 +515,8 @@ const DispatchRecords = (function () {
             if (payload.recordKind === 'HEARING') {
                 payload.hearingOn = valueOrNull('#dr-hearingOn');
                 payload.hearingContent = valueOrNull('#dr-hearingContent');
+                // 事業報告書は聴取も見込みの期間の区分ごとに数える（#1101）。
+                payload.expectedPeriodBand = valueOrNull('#dr-expectedPeriodBand');
             } else {
                 payload.measureType = $('#dr-measureType').val();
                 payload.implementedOn = valueOrNull('#dr-implementedOn');

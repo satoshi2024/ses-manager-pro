@@ -237,6 +237,11 @@ class MenuPermissionFilterTest {
         filter.doFilter(request, response, chain);
 
         assertEquals(403, response.getStatus());
+        // #1075: 内部用語（action）を出さない
+        org.junit.jupiter.api.Assertions.assertTrue(
+                response.getContentAsString().contains("アクセス権限がありません"),
+                response.getContentAsString());
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains("action"));
         verify(chain, never()).doFilter(any(), any());
     }
 

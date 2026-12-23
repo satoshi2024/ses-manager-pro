@@ -26,7 +26,7 @@ public interface DispatchRecordListMapper {
             <script>
             SELECT r.kind, r.event_id, r.unresolved FROM (
               SELECT 'complaints' AS kind, h.event_id, h.contract_id, h.worker_id,
-                     h.received_at AS record_date, h.occurred_at, CASE WHEN EXISTS (
+                     COALESCE(h.processed_on, h.received_at) AS record_date, h.occurred_at, CASE WHEN EXISTS (
                          SELECT 1 FROM t_compliance_complaint_history c
                          WHERE c.tenant_id = h.tenant_id AND (c.id = h.id OR c.case_id = h.case_id)
                            AND c.event_type != 'CANCELLED' AND CHAR_LENGTH(c.resolution) > 0

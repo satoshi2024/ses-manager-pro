@@ -43,6 +43,10 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
     private final ObjectProvider<AuthorizationService> authorizationServiceProvider;
     private final ObjectProvider<com.ses.service.AuditLogService> auditLogServiceProvider;
 
+    /** 403の文言の表示言語解決（#1075）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
@@ -169,7 +173,12 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
         if (uri.startsWith("/api/")) {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"code\":403,\"message\":\"このactionへのアクセス権限がありません\",\"data\":null}");
+            // 内部用語（action）を出さず、表示言語の文言で返す（#1075）。
+            String message = messageSource == null ? "アクセス権限がありません"
+                    : messageSource.getMessage("error.accessDenied", null, "アクセス権限がありません",
+                            org.springframework.context.i18n.LocaleContextHolder.getLocale());
+            response.getWriter().write("{\"code\":403,\"message\":\""
+                    + message.replace("\\", "\\\\").replace("\"", "\\\"") + "\",\"data\":null}");
         } else {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
         }

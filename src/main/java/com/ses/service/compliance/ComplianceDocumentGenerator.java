@@ -240,6 +240,15 @@ public class ComplianceDocumentGenerator {
             document.add(title);
 
             for (Section section : content.sections()) {
+                // #1098: OpenPDFのParagraphにkeepWithNextが無いため、残り高さが
+                // 見出し＋表の先頭行分に満たなければ見出しごと次ページへ送る
+                // （SkillSheetGenerator.addSectionTitleと同じ対処）。
+                if (!section.rows().isEmpty() || !section.columns().isEmpty()) {
+                    float remaining = writer.getVerticalPosition(true) - document.bottomMargin();
+                    if (remaining < 64f) {
+                        document.newPage();
+                    }
+                }
                 com.lowagie.text.Paragraph header = new com.lowagie.text.Paragraph(
                         msg(messageSource, section.titleKey(), section.titleKey(), locale), headerFont);
                 header.setSpacingBefore(10);
@@ -634,6 +643,9 @@ public class ComplianceDocumentGenerator {
                     "CLIENT".equals(complaint.complaintType()) ? "派遣先" : "派遣元");
         }
         appendPart(value, "内容", complaint.content());
+        if (complaint.processedOn() != null) {
+            value.append("／処理日：").append(complaint.processedOn().format(DATE));
+        }
         appendPart(value, "処理の状況", complaint.action());
         appendPart(value, "結果", complaint.resolution());
         if (complaint.notifiedAt() != null) {

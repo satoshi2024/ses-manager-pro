@@ -225,7 +225,15 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         } else if (Boolean.TRUE.equals(c.getAcceptanceRequired())) {
             c.setAcceptanceExemptionReason(null);
         }
-        if (c.getEndDate() != null && c.getStartDate() != null && c.getEndDate().isBefore(c.getStartDate())) {
+        // 開始前に取りやめた解約契約（#1084）は実終了日が開始日より前になる。
+        // その形のままの更新は通し、新規登録や日付を変える更新では逆転を認めない。
+        boolean cancelledBeforeStart = old != null
+                && "解約".equals(old.getStatus())
+                && java.util.Objects.equals(old.getStartDate(), c.getStartDate())
+                && java.util.Objects.equals(old.getEndDate(), c.getEndDate());
+        if (!cancelledBeforeStart
+                && c.getEndDate() != null && c.getStartDate() != null
+                && c.getEndDate().isBefore(c.getStartDate())) {
             throw BusinessException.of("error.contract.endDateInvalid");
         }
         if (c.getSettlementHoursMax() != null && c.getSettlementHoursMin() != null
@@ -245,6 +253,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         // 顧客・案件・要員のownershipは、保存直前に同一tenantの専用SQLで検証する。
 
         validateLegalEntityRelations(c, old);
+        validateDispatchWorkerEmployment(c, old);
 
         // staffing-capacity-planning: ポジション紐付けは案件配下の実在ポジションに限定する
         if (c.getPositionId() != null) {
@@ -340,6 +349,29 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         }
         if (costOver != null && (costOver.signum() <= 0 || costUnder.signum() <= 0)) {
             throw BusinessException.of(400, "error.contract.directUnitPriceInvalid");
+        }
+    }
+
+    /**
+     * 派遣できるのは自社で雇用している人だけ（#1081）。BP所属の要員で
+     * 契約形態「派遣」を新規登録・変更で作る場合は、派遣の雇用条件登録と
+     * 同じ文言で拒否する。既にその形になっている既存契約は、解約や無関係な
+     * 項目の修正まで止めないため、要員・契約形態を変えない更新は通し、
+     * コンプライアンス指摘（BP_WORKER_DISPATCH）で知らせる。
+     */
+    private void validateDispatchWorkerEmployment(Contract c, Contract old) {
+        if (!"派遣".equals(c.getContractType()) || c.getEngineerId() == null) {
+            return;
+        }
+        boolean alreadyDispatchWithSameEngineer = old != null
+                && "派遣".equals(old.getContractType())
+                && Objects.equals(old.getEngineerId(), c.getEngineerId());
+        if (alreadyDispatchWithSameEngineer) {
+            return;
+        }
+        com.ses.entity.Engineer engineer = engineerMapper.selectById(c.getEngineerId());
+        if (engineer != null && "BP".equals(engineer.getEmploymentType())) {
+            throw BusinessException.of(400, "dispatchEmployment.error.bpNotAllowed");
         }
     }
 
@@ -927,7 +959,13 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (cancelDate == null) {
             throw BusinessException.of("error.contract.cancelDateRequired");
         }
-        if (contract.getStartDate() != null && cancelDate.isBefore(contract.getStartDate())) {
+        // 始まる前に取りやめた契約は、準備中（まだ稼動していない）なら
+        // 開始日より前の解約日で登録できる（#1084）。実終了日が開始日より
+        // 前になる形が、抵触日の計算で「開始前解約は除く」対象になる。
+        // 稼動中の契約は実際に派遣が始まっているため、開始日前は認めない。
+        boolean cancelledBeforeStart = "準備中".equals(contract.getStatus());
+        if (!cancelledBeforeStart
+                && contract.getStartDate() != null && cancelDate.isBefore(contract.getStartDate())) {
             throw BusinessException.of("error.contract.cancelDateInvalid");
         }
         // 解約は前倒しの打ち切りであり、契約期間を延長するものではない。

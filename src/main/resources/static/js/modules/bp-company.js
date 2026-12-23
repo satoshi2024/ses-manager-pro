@@ -429,7 +429,7 @@ function loadBankAccounts() {
                 const tbody = $('#bankTableBody');
                 tbody.empty();
                 if (res.data.length === 0) {
-                    tbody.append(`<tr><td colspan="6" class="text-center text-muted py-3">${escapeHtml(bpMessage('bpCompany.bank.empty', '登録された口座はありません'))}</td></tr>`);
+                    tbody.append(`<tr><td colspan="7" class="text-center text-muted py-3">${escapeHtml(bpMessage('bpCompany.bank.empty', '登録された口座はありません'))}</td></tr>`);
                     return;
                 }
                 // 承認詳細からの遷移（#746）: bankAccountId の口座行を強調する。
@@ -444,6 +444,9 @@ function loadBankAccounts() {
                             <td class="fw-bold text-info">${escapeHtml(b.maskedLabel)}</td>
                             <td>${escapeHtml(b.validFrom || '')} ～ ${escapeHtml(b.validTo || bpMessage('bpCompany.bank.noExpiry', '無期限'))}</td>
                             <td><span class="badge ${bpBankApprovalBadgeClass(b.approvalStatus)}">${escapeHtml(bpBankApprovalLabel(b.approvalStatus))}</span></td>
+                            <td class="text-end text-nowrap">${b.approvalStatus === 'PENDING' ? `
+                                <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="decideBankAccount(${b.id}, true)">${escapeHtml(bpMessage('bpCompany.bank.approve', '承認'))}</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="decideBankAccount(${b.id}, false)">${escapeHtml(bpMessage('bpCompany.bank.reject', '却下'))}</button>` : ''}</td>
                         </tr>
                     `);
                 });
@@ -482,8 +485,15 @@ function openAddBankModal() {
         html:
             `<input id="swalBankName" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.bankName', '金融機関名'))}">` +
             `<input id="swalBranchName" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.branchName', '支店名'))}">` +
+            `<select id="swalAccountType" class="swal2-input">
+                <option value="ORDINARY">${escapeHtml(bpMessage('bpCompany.bankAccount.type.ORDINARY', '普通'))}</option>
+                <option value="CURRENT">${escapeHtml(bpMessage('bpCompany.bankAccount.type.CURRENT', '当座'))}</option>
+            </select>` +
             `<input id="swalAccountNumber" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.accountNumber', '口座番号'))}">` +
-            `<input id="swalAccountHolder" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.col.holder', '口座名義'))}">`,
+            `<input id="swalAccountHolder" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.col.holder', '口座名義'))}">` +
+            `<label class="d-block text-start small mt-2">${escapeHtml(bpMessage('bpCompany.bank.validFrom', '有効期間（開始）'))}<input id="swalValidFrom" type="date" class="swal2-input mt-1"></label>` +
+            `<label class="d-block text-start small">${escapeHtml(bpMessage('bpCompany.bank.validTo', '有効期間（終了・空欄は無期限）'))}<input id="swalValidTo" type="date" class="swal2-input mt-1"></label>` +
+            `<p class="small text-muted text-start mt-2">${escapeHtml(bpMessage('bpCompany.bank.pendingNote', '登録直後は「承認待ち」になります。一覧の「承認」を押すまで支払には使えません。'))}</p>`,
         focusConfirm: false,
         showCancelButton: true,
         confirmButtonText: bpMessage('common.register', '登録'),
@@ -492,8 +502,11 @@ function openAddBankModal() {
             return {
                 bankName: $('#swalBankName').val(),
                 branchName: $('#swalBranchName').val(),
+                accountType: $('#swalAccountType').val(),
                 accountNumber: $('#swalAccountNumber').val(),
-                accountHolder: $('#swalAccountHolder').val()
+                accountHolder: $('#swalAccountHolder').val(),
+                validFrom: $('#swalValidFrom').val() || null,
+                validTo: $('#swalValidTo').val() || null
             };
         }
     }).then((result) => {
@@ -507,12 +520,48 @@ function openAddBankModal() {
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
-                        if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegistered', '口座を登録しました'));
+                        if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegisteredPending', '口座を登録しました（承認待ち）。一覧で承認してください'));
                         loadBankAccounts();
                     }
                 }
             });
         }
+    });
+}
+
+/**
+ * 承認待ち口座の承認・却下（#1069）。承認APIはあったが画面から呼んでおらず、
+ * 管理者が追加した口座が承認待ちのまま支払の会計連携を止めていた。
+ * 間違えて追加した口座は却下で解消できる（却下は支払連携を止めない）。
+ */
+function decideBankAccount(accountId, approved) {
+    const id = $('#bpCompanyId').val();
+    if (!id || !accountId) return;
+    Swal.fire({
+        title: bpMessage(approved ? 'bpCompany.bank.approve' : 'bpCompany.bank.reject', approved ? '承認' : '却下'),
+        text: bpMessage(approved ? 'bpCompany.bank.approveConfirm' : 'bpCompany.bank.rejectConfirm',
+            approved ? 'この口座を承認して支払に使えるようにしますか？' : 'この口座を却下しますか？'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: bpMessage(approved ? 'bpCompany.bank.approve' : 'bpCompany.bank.reject', approved ? '承認' : '却下'),
+        cancelButtonText: bpMessage('common.cancel', 'キャンセル')
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+        $.ajax({
+            url: `/api/bp-companies/${id}/bank-accounts/${accountId}/approval`,
+            type: 'PUT',
+            contentType: 'application/json',
+            data: JSON.stringify({ approved: approved }),
+            headers: { 'X-XSRF-TOKEN': getCsrfToken() },
+            success: function (res) {
+                if (res.code === 200) {
+                    if (window.Toast) Toast.success(bpMessage(
+                        approved ? 'bpCompany.msg.bankApproved' : 'bpCompany.msg.bankRejected',
+                        approved ? '口座を承認しました' : '口座を却下しました'));
+                    loadBankAccounts();
+                }
+            }
+        });
     });
 }
 

@@ -1,6 +1,7 @@
 package com.ses.dto.workplace;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -10,6 +11,7 @@ import java.time.LocalDate;
 @Data
 public class WorkplaceLimitationNoticeCreateRequest {
     @NotNull(message = "error.workplace.validation.noticeReceivedDateRequired")
+    @PastOrPresent(message = "error.workplace.validation.noticeReceivedDateFuture")
     private LocalDate noticeReceivedDate;
 
     private LocalDate periodStartDate;

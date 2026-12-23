@@ -77,6 +77,7 @@
                                 <option value="RESIGNATION" th:text="#{lifecycle.templateType.RESIGNATION}">退社</option>
                             </select>
                             <div class="form-text" th:text="#{lifecycle.templates.field.typeHelp}">改定時は既存バージョンと同じ種別で保存されます。</div>
+                            <div class="form-text d-none" id="resignationRequiredTasksHelp" th:text="#{lifecycle.templates.resignationRequiredTasks}">退社では RESIGN_ASSET_RETURN と RESIGN_DOC_RETENTION が必須です（RESIGN_EXPENSE_SETTLE も最初から入れます）。</div>
                         </div>
                         <div class="col-md-8">
                             <label for="templateName" class="form-label" th:text="#{lifecycle.templates.col.name}">テンプレート名</label>
