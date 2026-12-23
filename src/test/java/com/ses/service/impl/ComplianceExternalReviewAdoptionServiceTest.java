@@ -136,20 +136,20 @@ class ComplianceExternalReviewAdoptionServiceTest {
     }
 
     private ComplianceExternalReviewEvent submitReview(ComplianceMappingVersion v) {
-        com.ses.entity.ComplianceMappingReviewRequirementGroup group =
+        com.ses.dto.compliance.ComplianceRequirementGroupDto group =
                 complianceGateAdminService.listRequirementGroups(v.getId()).get(0);
         return complianceGateAdminService.recordExternalReview(
-                v.getId(), group.getId(), reviewerTypeId(),
+                v.getId(), group.id(), reviewerTypeId(),
                 "adopt 山田", "adopt 組織", "REG-12345",
                 "SUBMITTED", LocalDateTime.now(), null, null, null, null);
     }
 
     /** 別credential番号のSUBMITTED（同一chainの再Reviewではなく新規chain・§3.2 K2）。 */
     private ComplianceExternalReviewEvent submitReviewWithCredential(ComplianceMappingVersion v, String credential) {
-        com.ses.entity.ComplianceMappingReviewRequirementGroup group =
+        com.ses.dto.compliance.ComplianceRequirementGroupDto group =
                 complianceGateAdminService.listRequirementGroups(v.getId()).get(0);
         return complianceGateAdminService.recordExternalReview(
-                v.getId(), group.getId(), reviewerTypeId(),
+                v.getId(), group.id(), reviewerTypeId(),
                 "adopt 山田", "adopt 組織", credential,
                 "SUBMITTED", LocalDateTime.now(), null, null, null, null);
     }

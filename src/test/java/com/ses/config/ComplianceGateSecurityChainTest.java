@@ -117,4 +117,28 @@ class ComplianceGateSecurityChainTest {
         mockMvc.perform(get("/api/compliance-gate/capabilities"))
                 .andExpect(status().isOk());
     }
+
+    /** 画面と、担当割当・承認に要る一覧は管理者専用。担当者の候補を管理者に絞る前提を固定する。 */
+    @Test
+    @WithMockUser(roles = "HR")
+    void HRは画面と承認用の一覧に到達できない() throws Exception {
+        assertGateScreenForbidden();
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void マネージャーは画面と承認用の一覧に到達できない() throws Exception {
+        assertGateScreenForbidden();
+    }
+
+    private void assertGateScreenForbidden() throws Exception {
+        for (String path : java.util.List.of("/compliance-gate", "/api/compliance-gate/mappings",
+                "/api/compliance-gate/mappings/1/requirement-groups", "/api/compliance-gate/workplaces",
+                "/api/compliance-gate/evidence-picker", "/api/compliance-gate/reviewer-types")) {
+            mockMvc.perform(get(path)).andExpect(status().isForbidden());
+        }
+        mockMvc.perform(post("/api/compliance-gate/submitted-reviews/1/adoptions/approve").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+    }
 }

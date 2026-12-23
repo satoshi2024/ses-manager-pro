@@ -33,8 +33,16 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
     public static final String STATUS_SUPERSEDED = "SUPERSEDED";
 
     /** §6.1のsource completeness: 公式source（4帳票＋INDEX）が揃っていること。 */
-    private static final java.util.Set<String> REQUIRED_SOURCES = java.util.Set.of(
-            "SRC-C", "SRC-E", "SRC-N", "SRC-L", "SRC-INDEX");
+    private static final List<String> REQUIRED_SOURCES = List.of(
+            "SRC-INDEX", "SRC-C", "SRC-E", "SRC-N", "SRC-L");
+
+    /** 不足している資料を内部コードではなく資料名で伝えるための文言キー。 */
+    private static final java.util.Map<String, String> SOURCE_INCOMPLETE_KEYS = java.util.Map.of(
+            "SRC-INDEX", "compliance.gate.sourceIncomplete.index",
+            "SRC-C", "compliance.gate.sourceIncomplete.contract",
+            "SRC-E", "compliance.gate.sourceIncomplete.employment",
+            "SRC-N", "compliance.gate.sourceIncomplete.notice",
+            "SRC-L", "compliance.gate.sourceIncomplete.ledger");
 
     private final ComplianceMappingVersionMapper versionMapper;
     private final ComplianceMappingSourceMapper sourceMapper;
@@ -489,7 +497,7 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
         }
         for (String required : REQUIRED_SOURCES) {
             if (!present.contains(required)) {
-                throw BusinessException.of(400, "compliance.gate.sourceIncomplete", required);
+                throw BusinessException.of(400, SOURCE_INCOMPLETE_KEYS.get(required));
             }
         }
     }

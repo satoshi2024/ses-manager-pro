@@ -31,10 +31,10 @@ import java.util.UUID;
 
 /**
  * G2 mapping approval（Phase A step 3・証跡2）。
- *  - 対象mappingはPROVISIONAL_REVIEWEDであること
+ *  - 対象mappingはPROVISIONAL_REVIEWEDまたはACTIVEであること（ACTIVEは有効化後に増えた就業場所の承認用）
  *  - 実actorは対象workplaceの現行open assignment（active_slot=1）の指名者本人であること
  *  - mapping_hash/review_policy_hashはcanonicalizerから再計算（client supplied hashは信頼しない）
- *  - idempotency_keyで重複記録を防ぐ
+ *  - idempotency_key（就業場所を含む）で重複記録を防ぐ。同じ人でも就業場所ごとに承認できる
  */
 @Service
 @RequiredArgsConstructor
@@ -63,7 +63,8 @@ public class ComplianceApprovalServiceImpl implements ComplianceApprovalService 
         if (version == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        if (!ComplianceMappingServiceImpl.STATUS_PROVISIONAL_REVIEWED.equals(version.getStatus())) {
+        if (!ComplianceMappingServiceImpl.STATUS_PROVISIONAL_REVIEWED.equals(version.getStatus())
+                && !ComplianceMappingServiceImpl.STATUS_ACTIVE.equals(version.getStatus())) {
             throw BusinessException.of(400, "compliance.gate.approvalTargetStatus");
         }
         if (!StringUtils.hasText(reason)) {
@@ -127,11 +128,12 @@ public class ComplianceApprovalServiceImpl implements ComplianceApprovalService 
         event.setEvidenceScanStatus(evidence.getScanStatus());
         event.setOperationId(UUID.randomUUID().toString());
         event.setCorrelationId(UUID.randomUUID().toString());
-        event.setIdempotencyKey("MAPPING:APPROVE:" + mappingId + ":" + actorId + ":" + mappingHash + ":" + reviewPolicyHash);
+        event.setIdempotencyKey("MAPPING:APPROVE:" + mappingId + ":" + workplaceId + ":" + actorId
+                + ":" + mappingHash + ":" + reviewPolicyHash);
         try {
             approvalEventMapper.insertEvent(event);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw BusinessException.of(409, "contract.compliance.versionConflict");
+            throw BusinessException.of(409, "compliance.gate.approvalAlreadyExists");
         }
         return event;
     }

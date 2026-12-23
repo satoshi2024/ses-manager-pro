@@ -88,7 +88,7 @@ public class ComplianceGateApiController {
     // ===== review policy group/type（R23-P1-01 P0-1: Policy tab操作） =====
 
     @GetMapping("/mappings/{id}/requirement-groups")
-    public ApiResult<List<com.ses.entity.ComplianceMappingReviewRequirementGroup>> listRequirementGroups(@PathVariable Long id) {
+    public ApiResult<List<com.ses.dto.compliance.ComplianceRequirementGroupDto>> listRequirementGroups(@PathVariable Long id) {
         return ApiResult.success(complianceGateAdminService.listRequirementGroups(id));
     }
 

@@ -6,6 +6,16 @@ $(document).ready(function () {
 
 let gateCapabilities = {};
 
+// 業務エラー（400/403/409等）は応答の message に理由が入る。応答が無い時だけ通信エラーと出す。
+function gateErrorMessage(xhr) {
+    const message = xhr && xhr.responseJSON && xhr.responseJSON.message;
+    return message || SES.i18n.t('js.common.error_network');
+}
+
+function gateAjaxError(xhr) {
+    Toast.error(gateErrorMessage(xhr));
+}
+
 function localDateTimeString(d) {
     const dt = d || new Date();
     return SES.util.getLocalDateString(dt) + 'T'
@@ -27,9 +37,7 @@ function loadCapabilities() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_fetch'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -123,11 +131,14 @@ function initGate() {
     loadMappings();
     loadReviewerTypes();
     // tabs表示時に遅延読み込み
+    // 他のタブの有効化で状態が変わるため、一覧は開くたびに読み直す
+    $('#tab-mapping').on('shown.bs.tab', loadMappings);
     $('#tab-policy').on('shown.bs.tab', loadPolicyTab);
     $('#tab-assignment').on('shown.bs.tab', loadAssignmentTab);
     $('#tab-approval').on('shown.bs.tab', loadApprovalTab);
     $('#tab-external-review').on('shown.bs.tab', loadExternalReviewTab);
     $('#tab-verification').on('shown.bs.tab', loadVerificationTab);
+    $('#tab-adoption').on('shown.bs.tab', loadAdoptionTab);
     $('#tab-active').on('shown.bs.tab', loadActiveTab);
     $('#tab-event-history').on('shown.bs.tab', loadEventHistoryTab);
 }
@@ -143,9 +154,7 @@ function loadMappings() {
                 renderMappings(res.data || []);
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -181,16 +190,41 @@ function statusBadge(status) {
     return 'bg-dark';
 }
 
+// 出典5行（公式資料）を集める。有効期間はマッピング本体と同じにする。
+function collectMappingSources(effectiveFrom, effectiveTo) {
+    return $('#mappingSources [data-source-code]').map(function () {
+        const $row = $(this);
+        return {
+            sourceCode: $row.data('sourceCode'),
+            sourceUrl: $row.find('.source-url').val().trim(),
+            sourceVersion: $row.find('.source-version').val().trim(),
+            confirmedOn: $row.find('.source-confirmed-on').val() || null,
+            effectiveFrom: effectiveFrom,
+            effectiveTo: effectiveTo
+        };
+    }).get();
+}
+
 function saveMapping() {
+    const effectiveFrom = $('#mappingEffectiveFromInput').val() || null;
+    const effectiveTo = $('#mappingEffectiveToInput').val() || null;
     const body = {
         mappingCode: $('#mappingCodeInput').val().trim(),
         mappingVersion: $('#mappingVersionInput').val().trim(),
-        effectiveFrom: $('#mappingEffectiveFromInput').val() || null,
-        effectiveTo: $('#mappingEffectiveToInput').val() || null,
-        sources: []
+        effectiveFrom: effectiveFrom,
+        effectiveTo: effectiveTo,
+        sources: collectMappingSources(effectiveFrom, effectiveTo)
     };
-    if (!body.mappingCode || !body.mappingVersion) {
+    if (!body.mappingCode || !body.mappingVersion || !body.effectiveFrom) {
         Toast.warning(SES.i18n.t('compliance.gate.requiredFields'));
+        return;
+    }
+    const incomplete = body.sources.find(function (src) {
+        return !src.sourceUrl || !src.sourceVersion || !src.confirmedOn;
+    });
+    if (incomplete) {
+        const name = $(`#mappingSources [data-source-code="${incomplete.sourceCode}"] .source-name`).text();
+        Toast.warning(SES.i18n.t('compliance.gate.source.incomplete', [name]));
         return;
     }
     $.ajax({
@@ -207,9 +241,7 @@ function saveMapping() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -221,13 +253,12 @@ function transitionMapping(id, toStatus) {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('js.common.saveSuccess'));
                 loadMappings();
+                if ($('#pane-policy').hasClass('active')) loadPolicyTab();
             } else {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -243,9 +274,7 @@ function promoteMapping(id) {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -260,9 +289,7 @@ function loadReviewerTypes() {
                 renderReviewerTypes(res.data || []);
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -288,6 +315,24 @@ function renderReviewerTypes(rows) {
     $body.html(html);
 }
 
+function saveReviewerType() {
+    const body = {
+        typeCode: $('#reviewerTypeCodeInput').val().trim(),
+        displayName: $('#reviewerTypeNameInput').val().trim(),
+        description: $('#reviewerTypeDescriptionInput').val().trim() || null,
+        credentialLabel: $('#reviewerTypeCredentialInput').val().trim(), // 列がNOT NULLのため、未入力でも空文字で送る
+        credentialRequired: $('#reviewerTypeCredentialRequired').prop('checked')
+    };
+    if (!body.typeCode || !body.displayName || (body.credentialRequired && !body.credentialLabel)) {
+        Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
+        return;
+    }
+    gatePost('/api/compliance-gate/reviewer-types', body, function () {
+        bootstrap.Modal.getInstance(document.getElementById('reviewerTypeModal')).hide();
+        loadReviewerTypes();
+    });
+}
+
 function toggleReviewerType(id, enabled) {
     $.ajax({
         url: `/api/compliance-gate/reviewer-types/${id}/enabled?enabled=${enabled}`,
@@ -300,9 +345,7 @@ function toggleReviewerType(id, enabled) {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -316,20 +359,20 @@ function loadPolicyTab() {
             if (res.code === 200) {
                 const rows = res.data || [];
                 const $select = $('#policyMappingSelect');
+                const prev = $select.val();
                 $select.empty();
                 rows.forEach(function (r) {
                     $select.append(`<option value="${r.id}">${SES.escapeHtml(r.mappingCode)} / ${SES.escapeHtml(r.mappingVersion)} (${SES.escapeHtml(gateStatusLabel(r.status))})</option>`);
                 });
                 if (rows.length) {
+                    if (rows.some(function (r) { return String(r.id) === prev; })) $select.val(prev);
                     $select.trigger('change');
                 } else {
                     $('#policyContent').html(`<p class="text-muted small">${SES.i18n.t('compliance.gate.noData')}</p>`);
                 }
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -346,9 +389,7 @@ $('#policyMappingSelect').on('change', function () {
                 renderPolicy(mappingId, m);
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 });
 
@@ -378,7 +419,7 @@ function createPolicyGroup(mappingId) {
     const code = $('#newGroupCode').val().trim();
     const name = $('#newGroupName').val().trim();
     if (!code || !name) {
-        Toast.warning(SES.i18n.t('compliance.gate.requiredFields'));
+        Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
         return;
     }
     $.ajax({
@@ -394,9 +435,7 @@ function createPolicyGroup(mappingId) {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -409,9 +448,7 @@ function loadPolicyGroups(mappingId) {
                 renderPolicyGroups(mappingId, res.data || []);
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -426,18 +463,15 @@ function renderPolicyGroups(mappingId, groups) {
         html += `<div class="border rounded p-2 mb-2 bg-dark">
             <strong>${SES.escapeHtml(g.requirementGroupCode)}</strong> - ${SES.escapeHtml(g.displayName)}
             <span class="badge bg-secondary ms-2">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.minimumReviewers', [g.minimumDistinctReviewers]))}</span>
-            <div class="mt-1" id="groupTypes-${g.id}"><span class="text-muted">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.loadingTypes', '種別を読み込み中...'))}</span></div>
+            <div class="mt-1" id="groupTypes-${g.id}">${groupTypesHtml(g)}</div>
             ${gateCapabilities.canManagePolicy ? `
             <div class="mt-1 d-flex gap-2">
                 <select id="typeSelect-${g.id}" class="form-select form-select-sm bg-dark text-light" style="max-width:220px"></select>
-                <button class="btn btn-sm btn-outline-primary" onclick="addPolicyType(${mappingId}, ${g.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addType', '種別追加'))}</button>
+                <button class="btn btn-sm btn-outline-primary text-nowrap" onclick="addPolicyType(${mappingId}, ${g.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addType', '種別追加'))}</button>
             </div>` : ''}
         </div>`;
     });
     $box.html(html);
-    groups.forEach(function (g) {
-        loadGroupTypes(g.id, g);
-    });
     // type選択肢を読み込む
     $.ajax({
         url: '/api/compliance-gate/reviewer-types',
@@ -451,38 +485,27 @@ function renderPolicyGroups(mappingId, groups) {
                 });
             }
         },
-        error: function () { /* type選択肢の失敗は無視 */ }
+        error: gateAjaxError
     });
 }
 
-function loadGroupTypes(groupId, group) {
-    // group配下のtypeはmapping一覧APIに含まれないため、requirement-typeを取得する
-    $.ajax({
-        url: `/api/compliance-gate/mappings/${group.mappingId}/requirement-groups`,
-        method: 'GET',
-        success: function (res) {
-            if (res.code !== 200) return;
-            const groups = res.data || [];
-            const g = groups.find(x => x.id === groupId);
-            if (!g) return;
-            const types = g.requirementTypes || [];
-            const $box = $(`#groupTypes-${groupId}`);
-            if (!types.length) {
-                $box.html('<span class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.policy.noTypes', '種別未設定（最低1種別が必要です）')) + '</span>');
-            } else {
-                $box.html(types.map(t =>
-                    `<span class="badge bg-secondary me-1">${SES.escapeHtml(t.reviewerTypeCodeSnapshot)}${t.credentialRequiredSnapshot === 1 ? SES.escapeHtml(SES.i18n.t('compliance.gate.policy.requiredSuffix', '・必須')) : ''}</span>`
-                ).join(''));
-            }
-        },
-        error: function () { /* 無視 */ }
-    });
+// 種別は requirement-groups の応答（requirementTypes）に含まれる
+function groupTypesHtml(group) {
+    const types = group.requirementTypes || [];
+    if (!types.length) {
+        return '<span class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.policy.noTypes', '種別未設定（最低1種別が必要です）')) + '</span>';
+    }
+    return types.map(function (t) {
+        const name = (t.reviewerTypeCodeSnapshot || '') + ' / ' + (t.reviewerTypeNameSnapshot || '');
+        const suffix = t.credentialRequiredSnapshot === 1 ? SES.i18n.t('compliance.gate.policy.requiredSuffix', '・必須') : '';
+        return `<span class="badge bg-secondary me-1 text-wrap">${SES.escapeHtml(name + suffix)}</span>`;
+    }).join('');
 }
 
 function addPolicyType(mappingId, groupId) {
     const reviewerTypeId = $(`#typeSelect-${groupId}`).val();
     if (!reviewerTypeId) {
-        Toast.warning(SES.i18n.t('compliance.gate.requiredFields'));
+        Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
         return;
     }
     $.ajax({
@@ -498,9 +521,7 @@ function addPolicyType(mappingId, groupId) {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -545,9 +566,26 @@ function gateGet(url, onRows) {
                 Toast.error(res.message || SES.i18n.t('js.common.error_fetch'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
+    });
+}
+
+// 登録系の共通処理。onSaved は res.data を受け取る。
+function gatePost(url, body, onSaved) {
+    $.ajax({
+        url: url,
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(body),
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('js.common.saveSuccess'));
+                onSaved(res.data);
+            } else {
+                Toast.error(res.message || SES.i18n.t('js.common.error_save'));
+            }
+        },
+        error: gateAjaxError
     });
 }
 
@@ -572,14 +610,14 @@ function gateLoadWorkplaceOptions($select) {
     });
 }
 
-const GATE_RESPONSIBLE_ROLE_KEYS = { '管理者': 'user.role.admin', 'HR': 'user.role.hr', 'マネージャー': 'user.role.manager' };
+const GATE_RESPONSIBLE_ROLE_KEYS = { '管理者': 'user.role.admin' };
 
-// 内部承認できるのは管理者・HR・マネージャーだけなので、担当者の候補もそのロールの有効ユーザーに絞る
+// この画面を開いて内部承認まで進めるのは管理者だけなので、担当者の候補も有効な管理者に絞る
 function gateLoadResponsibleUserOptions($select) {
     $.ajax({
         url: '/api/users',
         method: 'GET',
-        data: { current: 1, size: 1000, status: 1 },
+        data: { current: 1, size: 1000, status: 1, role: '管理者' },
         success: function (res) {
             const rows = (res.code === 200 && res.data && res.data.records) ? res.data.records : [];
             const eligible = rows.filter(function (u) { return GATE_RESPONSIBLE_ROLE_KEYS[u.role]; });
@@ -588,9 +626,7 @@ function gateLoadResponsibleUserOptions($select) {
                 return { value: u.id, label: (u.realName || u.username) + '（' + u.username + '・' + role + '）' };
             }, 'compliance.gate.select.user', '担当者を選択');
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -689,9 +725,7 @@ function loadAssignmentTab() {
                     + `<td>${status}</td><td class="text-end">${action}</td></tr>`;
             }).join(''));
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -721,9 +755,7 @@ function endAssignment(assignmentId) {
                     Toast.error(res.message || SES.i18n.t('js.common.error_save'));
                 }
             },
-            error: function () {
-                Toast.error(SES.i18n.t('js.common.error_network'));
-            }
+            error: gateAjaxError
         });
     });
 }
@@ -748,9 +780,7 @@ function createAssignment() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -808,9 +838,7 @@ function submitApproval() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -875,9 +903,7 @@ function submitExternalReview() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -892,6 +918,7 @@ function loadVerificationTab() {
             ${gateSelectHtml('verMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 280)}
             ${gateSelectHtml('verSubmittedId', 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択', 320)}
             ${gateSelectHtml('verSubjectId', 'compliance.gate.select.subject', '確認対象者を選択', 260)}
+            <button class="btn btn-sm btn-outline-info" onclick="openSubjectModal()">${SES.escapeHtml(SES.i18n.t('compliance.gate.subject.new', '確認対象者を登録'))}</button>
             ${gateSelectHtml('verTypeId', 'compliance.gate.select.reviewerType', '確認者種別を選択', 240)}
             <select id="verKind" class="form-select form-select-sm bg-dark text-light" style="max-width:200px">
                 <option value="IDENTITY">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationKindOption.identity', '本人性確認'))}</option>
@@ -919,39 +946,81 @@ function loadVerificationTab() {
     }
 }
 
+// selectId を渡すと、読み込み後にその対象者を選んだ状態にする（登録直後）
+function gateLoadSubjectOptions(selectId) {
+    gateGet('/api/compliance-gate/subjects', function (rows) {
+        const $select = $('#verSubjectId');
+        gateFillSelect($select, rows, function (sub) {
+            const extra = [sub.subjectCode, sub.organizationName].filter(function (v) { return v; }).join('・');
+            return { value: sub.id, label: (sub.displayName || ('#' + sub.id)) + (extra ? '（' + extra + '）' : '') };
+        }, 'compliance.gate.select.subject', '確認対象者を選択');
+        if (selectId) {
+            $select.val(String(selectId));
+        }
+    });
+}
+
+function openSubjectModal() {
+    document.getElementById('subjectForm').reset();
+    new bootstrap.Modal(document.getElementById('subjectModal')).show();
+}
+
+function saveSubject() {
+    const body = {
+        subjectCode: $('#subjectCodeInput').val().trim(),
+        displayName: $('#subjectNameInput').val().trim(),
+        organizationName: $('#subjectOrganizationInput').val().trim()
+    };
+    if (!body.subjectCode || !body.displayName || !body.organizationName) {
+        Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
+        return;
+    }
+    gatePost('/api/compliance-gate/subjects', body, function (subject) {
+        bootstrap.Modal.getInstance(document.getElementById('subjectModal')).hide();
+        gateLoadSubjectOptions(subject && subject.id);
+    });
+}
+
+function gateSubmittedReviewLabel(r) {
+    const when = r.reviewedAt ? String(r.reviewedAt).replace('T', ' ').substring(0, 16) : '';
+    return '#' + r.id + ' ' + (r.reviewerTypeNameSnapshot || r.reviewerTypeCodeSnapshot || '')
+        + ' / ' + (r.reviewerNameSnapshot || '') + (when ? '（' + when + '）' : '');
+}
+
+// 作成者確認で送る対象（マッピング・外部確認）の値を、選択中の行から取るために保持する
+let gateVerificationMappings = [];
+let gateVerificationReviews = [];
+
 function bindVerificationPickers() {
-    let submittedRows = [];
+    gateVerificationMappings = [];
+    gateVerificationReviews = [];
     $('#verMappingId').on('change', function () {
         const mappingId = $(this).val();
         if (!mappingId) {
-            submittedRows = [];
+            gateVerificationReviews = [];
             gateFillSelect($('#verSubmittedId'), [], null, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
             return;
         }
         gateGet(`/api/compliance-gate/mappings/${encodeURIComponent(mappingId)}/external-reviews`, function (rows) {
-            submittedRows = rows;
+            gateVerificationReviews = rows;
             gateFillSelect($('#verSubmittedId'), rows, function (r) {
-                const when = r.reviewedAt ? String(r.reviewedAt).replace('T', ' ').substring(0, 16) : '';
-                return { value: r.id, label: '#' + r.id + ' ' + (r.reviewerTypeNameSnapshot || r.reviewerTypeCodeSnapshot || '')
-                    + ' / ' + (r.reviewerNameSnapshot || '') + (when ? '（' + when + '）' : '') };
+                return { value: r.id, label: gateSubmittedReviewLabel(r) };
             }, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
         });
     });
     // 提出レビューを選んだら、その確認者種別を初期値にする
     $('#verSubmittedId').on('change', function () {
         const id = Number($(this).val());
-        const row = submittedRows.find(function (r) { return r.id === id; });
+        const row = gateVerificationReviews.find(function (r) { return r.id === id; });
         if (row && row.reviewerTypeId) {
             $('#verTypeId').val(String(row.reviewerTypeId));
         }
     });
-    gateLoadMappingOptions($('#verMappingId'), function () { $('#verMappingId').trigger('change'); });
-    gateGet('/api/compliance-gate/subjects', function (rows) {
-        gateFillSelect($('#verSubjectId'), rows, function (sub) {
-            const extra = [sub.subjectCode, sub.organizationName].filter(function (v) { return v; }).join('・');
-            return { value: sub.id, label: (sub.displayName || ('#' + sub.id)) + (extra ? '（' + extra + '）' : '') };
-        }, 'compliance.gate.select.subject', '確認対象者を選択');
+    gateLoadMappingOptions($('#verMappingId'), function (rows) {
+        gateVerificationMappings = rows;
+        $('#verMappingId').trigger('change');
     });
+    gateLoadSubjectOptions();
     gateLoadReviewerTypeOptions($('#verTypeId'));
     // 手法・照会元はマスタの候補から選べるようにする（マスタ未登録でも従来どおり入力できる）
     gateGet('/api/compliance-gate/verification-methods', function (rows) {
@@ -978,6 +1047,23 @@ function bindVerificationPickers() {
     gateBindEvidencePicker('ver');
 }
 
+// 対象の紐付けは作成者確認だけで送る。他の種別で値を入れるとDBのトリガーが登録を拒否する。
+function gateAuthorshipBinding(kind) {
+    const mapping = kind === 'REVIEW_AUTHORSHIP'
+        ? gateVerificationMappings.find(function (m) { return m.id === Number($('#verMappingId').val()); }) : null;
+    const review = kind === 'REVIEW_AUTHORSHIP'
+        ? gateVerificationReviews.find(function (r) { return r.id === Number($('#verSubmittedId').val()); }) : null;
+    return {
+        reviewPolicyVersion: mapping ? mapping.mappingVersion : null,
+        reviewPolicyHash: mapping ? mapping.reviewPolicyHash : null,
+        mappingId: mapping ? mapping.id : null,
+        mappingVersion: mapping ? mapping.mappingVersion : null,
+        mappingHash: mapping ? mapping.mappingHash : null,
+        externalReviewEventId: review ? review.id : null,
+        externalReviewChainId: review ? review.reviewChainId : null
+    };
+}
+
 function submitVerification() {
     const kind = $('#verKind').val();
     const body = {
@@ -997,13 +1083,7 @@ function submitVerification() {
         validUntil: null,
         evidenceDocumentId: gateEvidenceValue('ver').documentId,
         evidenceDocumentVersionId: gateEvidenceValue('ver').versionId,
-        reviewPolicyVersion: null,
-        reviewPolicyHash: null,
-        mappingId: null,
-        mappingVersion: null,
-        mappingHash: null,
-        externalReviewEventId: null,
-        externalReviewChainId: null,
+        ...gateAuthorshipBinding(kind),
         idempotencyKey: 'UI-VERIFY-' + Date.now()
     };
     if (!body.submittedReviewEventId || !body.reviewerSubjectId || !body.reviewerTypeId
@@ -1023,10 +1103,165 @@ function submitVerification() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
+        error: gateAjaxError
+    });
+}
+
+// ===== 外部確認の採用 =====
+
+const GATE_ADOPTION_KINDS = [
+    { kind: 'IDENTITY', field: 'identityVerificationEventId' },
+    { kind: 'REVIEW_AUTHORSHIP', field: 'authorshipVerificationEventId' },
+    { kind: 'QUALIFICATION', field: 'qualificationVerificationEventId' },
+    { kind: 'ACTIVE_STATUS', field: 'activeStatusVerificationEventId' }
+];
+let gateAdoptionReviews = [];
+let gateAdoptionGroups = [];
+
+function loadAdoptionTab() {
+    const canManage = !!gateCapabilities.canManageExternalReview;
+    let html = `<div class="small text-light">
+        <h6 class="text-info">${SES.escapeHtml(SES.i18n.t('compliance.gate.adoption.heading', '外部確認の採用（確認済みの記録と根拠文書を選んで採用します）'))}</h6>`;
+    if (canManage) {
+        html += `<div class="d-flex gap-2 mb-3 flex-wrap">
+            ${gateSelectHtml('adoptMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 300)}
+            ${gateSelectHtml('adoptReviewId', 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択', 340)}
+        </div>
+        <div id="adoptionDetail"></div>`;
+    }
+    $('#adoptionContent').html(html + '</div>');
+    if (!canManage) {
+        return;
+    }
+    $('#adoptMappingId').on('change', loadAdoptionReviews);
+    $('#adoptReviewId').on('change', loadAdoptionDetail);
+    gateLoadMappingOptions($('#adoptMappingId'), loadAdoptionReviews);
+}
+
+function loadAdoptionReviews() {
+    const mappingId = $('#adoptMappingId').val();
+    gateAdoptionReviews = [];
+    gateAdoptionGroups = [];
+    $('#adoptReviewId').val('');
+    $('#adoptionDetail').empty();
+    gateFillSelect($('#adoptReviewId'), [], null, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
+    if (!mappingId) {
+        return;
+    }
+    const url = `/api/compliance-gate/mappings/${encodeURIComponent(mappingId)}`;
+    gateGet(url + '/requirement-groups', function (groups) {
+        if ($('#adoptMappingId').val() !== mappingId) {
+            return;
+        }
+        gateAdoptionGroups = groups;
+        gateGet(url + '/external-reviews', function (rows) {
+            if ($('#adoptMappingId').val() !== mappingId) {
+                return;
+            }
+            gateAdoptionReviews = rows.filter(function (r) { return r.action === 'SUBMITTED'; });
+            gateFillSelect($('#adoptReviewId'), gateAdoptionReviews, function (r) {
+                return { value: r.id, label: gateSubmittedReviewLabel(r) };
+            }, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
+        });
+    });
+}
+
+function loadAdoptionDetail() {
+    const reviewId = $('#adoptReviewId').val();
+    $('#adoptionDetail').empty();
+    if (!reviewId) {
+        return;
+    }
+    const url = `/api/compliance-gate/submitted-reviews/${encodeURIComponent(reviewId)}`;
+    gateGet(url + '/adoptions', function (adoptions) {
+        gateGet(url + '/verifications', function (verifications) {
+            if ($('#adoptReviewId').val() === reviewId) {
+                renderAdoptionDetail(Number(reviewId), adoptions, verifications);
+            }
+        });
+    });
+}
+
+// 採用に使えるのは「確認済」で、取り消されていない記録だけ
+function gateUsableVerifications(rows) {
+    const revoked = rows.map(function (v) { return v.revokedVerificationEventId; });
+    return rows.filter(function (v) { return v.result === 'VERIFIED' && !revoked.includes(v.id); });
+}
+
+// 資格の確認が必要かは、凍結した審査ポリシーの種別で決まる
+function gateReviewRequiresCredential(review) {
+    return gateAdoptionGroups.some(function (g) {
+        return g.id === review.requirementGroupId && (g.requirementTypes || []).some(function (t) {
+            return t.reviewerTypeId === review.reviewerTypeId && t.credentialRequiredSnapshot === 1;
+        });
+    });
+}
+
+function renderAdoptionDetail(reviewId, adoptions, verifications) {
+    const latest = adoptions.length ? adoptions[adoptions.length - 1] : null;
+    const state = latest ? ({ APPROVED: 'approved', REJECTED: 'rejected', REVOKED: 'revoked' })[latest.action] : 'none';
+    const when = latest && latest.adoptedAt ? ' ' + String(latest.adoptedAt).replace('T', ' ').substring(0, 16) : '';
+    let html = `<p><span class="badge ${state === 'approved' ? 'bg-success' : 'bg-secondary'}" id="adoptionState">${SES.escapeHtml(SES.i18n.t('compliance.gate.adoption.state.' + state) + when)}</span></p>`;
+    const button = `<button class="btn btn-sm btn-outline-success" id="btnAdopt"${latest ? ' disabled' : ''} onclick="submitAdoption(${reviewId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.adoption.submit', '採用'))}</button>`;
+    if (latest) {
+        $('#adoptionDetail').html(html + button);
+        return;
+    }
+    const review = gateAdoptionReviews.find(function (r) { return r.id === reviewId; });
+    const usable = gateUsableVerifications(verifications);
+    const credentialRequired = gateReviewRequiresCredential(review);
+    const shown = GATE_ADOPTION_KINDS.map(function (k) {
+        return {
+            kind: k.kind,
+            rows: usable.filter(function (v) { return v.verificationKind === k.kind; }),
+            required: k.kind === 'IDENTITY' || k.kind === 'REVIEW_AUTHORSHIP' || credentialRequired
+        };
+    }).filter(function (k) {
+        // 任意の種別でも、記録があれば一緒に採用できるようにする
+        return k.required || k.rows.length;
+    });
+    html += '<div class="d-flex gap-2 mb-3 flex-wrap">';
+    shown.forEach(function (k) {
+        const label = SES.escapeHtml(SES.i18n.t('compliance.gate.adoption.selectVerification', [gateVerificationKindLabel(k.kind)]));
+        html += `<select id="adopt-${k.kind}" data-required="${k.required}" class="form-select form-select-sm bg-dark text-light" style="max-width:340px" aria-label="${label}" title="${label}">
+            <option value="">${label}</option>${k.rows.map(function (v) {
+                const checked = v.checkedAt ? String(v.checkedAt).replace('T', ' ').substring(0, 16) : '';
+                const text = [gateVerificationKindLabel(k.kind) + ' #' + v.id, checked, v.authoritySourceName].filter(function (x) { return x; }).join(' ');
+                return `<option value="${v.id}">${SES.escapeHtml(text)}</option>`;
+            }).join('')}</select>`;
+    });
+    html += gateEvidencePickerHtml('adopt') + button + '</div>';
+    html += shown.filter(function (k) { return k.required && !k.rows.length; }).map(function (k) {
+        return '<p class="text-warning mb-1">' + SES.escapeHtml(SES.i18n.t('compliance.gate.adoption.noVerification', [gateVerificationKindLabel(k.kind)])) + '</p>';
+    }).join('');
+    $('#adoptionDetail').html(html);
+    // 候補が1件だけなら選んだ状態にする
+    shown.forEach(function (k) {
+        if (k.rows.length === 1) {
+            $('#adopt-' + k.kind).val(String(k.rows[0].id));
         }
     });
+    gateBindEvidencePicker('adopt');
+}
+
+function submitAdoption(reviewId) {
+    const evidence = gateEvidenceValue('adopt');
+    const body = {
+        evidenceDocumentId: evidence.documentId,
+        evidenceDocumentVersionId: evidence.versionId,
+        idempotencyKey: 'UI-ADOPT-' + reviewId + '-' + Date.now()
+    };
+    let missing = !evidence.documentId || !evidence.versionId;
+    GATE_ADOPTION_KINDS.forEach(function (k) {
+        const $select = $('#adopt-' + k.kind);
+        body[k.field] = Number($select.val()) || null;
+        missing = missing || ($select.data('required') === true && !body[k.field]);
+    });
+    if (missing) {
+        Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
+        return;
+    }
+    gatePost(`/api/compliance-gate/submitted-reviews/${reviewId}/adoptions/approve`, body, loadAdoptionDetail);
 }
 
 // 承認イベントの候補（#517）。現在値・直前の承認は候補読込の成否によらず選択肢として残す。
@@ -1105,9 +1340,7 @@ function activateMapping() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: function () {
-            Toast.error(SES.i18n.t('js.common.error_network'));
-        }
+        error: gateAjaxError
     });
 }
 
@@ -1170,8 +1403,8 @@ function loadHistory() {
                 $box.html(html);
             }
         },
-        error: function () {
-            $box.html(html + '<p class="text-muted">' + SES.i18n.t('js.common.error_network') + '</p>');
+        error: function (xhr) {
+            $box.html(html + '<p class="text-muted">' + SES.escapeHtml(gateErrorMessage(xhr)) + '</p>');
         }
     });
     $.ajax({
@@ -1191,15 +1424,25 @@ function loadHistory() {
                 $box.html(html);
             }
         },
-        error: function () { /* 無視 */ }
+        error: gateAjaxError
     });
 }
 
 $('#btnCreateMapping').on('click', function () {
-    $('#mappingCodeInput').val('');
+    // コードは固定。出典のURLと版は既定値へ戻し、確認日は空にする（どちらもHTMLの初期値）
+    $('#mappingCodeInput, #mappingSources input').each(function () { this.value = this.defaultValue; });
     $('#mappingVersionInput').val('');
     $('#mappingEffectiveFromInput').val('');
     $('#mappingEffectiveToInput').val('');
     new bootstrap.Modal(document.getElementById('mappingModal')).show();
 });
 $('#btnSaveMapping').on('click', saveMapping);
+$('#btnCreateReviewerType').on('click', function () {
+    document.getElementById('reviewerTypeForm').reset();
+    new bootstrap.Modal(document.getElementById('reviewerTypeModal')).show();
+});
+$('#btnSaveReviewerType').on('click', saveReviewerType);
+$('#btnSaveSubject').on('click', saveSubject);
+// Enterキーでのフォーム送信（画面遷移）を止め、保存ボタンと同じ動作にする
+$('#reviewerTypeForm').on('submit', function (e) { e.preventDefault(); saveReviewerType(); });
+$('#subjectForm').on('submit', function (e) { e.preventDefault(); saveSubject(); });

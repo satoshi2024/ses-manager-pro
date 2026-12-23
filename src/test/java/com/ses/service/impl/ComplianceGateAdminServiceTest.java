@@ -240,9 +240,80 @@ class ComplianceGateAdminServiceTest {
                 version.getId(), workplaceId, "確認1", insertEvidenceVersion()[0], insertEvidenceVersion()[1]);
         assertNotNull(event1.getId());
 
-        // 同一actor・同一mappingへの重複承認は決定的なidempotencyKeyにより409 Conflictで拒否される
-        assertThrows(BusinessException.class,
+        // 同一actor・同一就業場所への重複承認は決定的なidempotencyKeyにより409 Conflictで拒否される
+        BusinessException duplicate = assertThrows(BusinessException.class,
                 () -> complianceApprovalService.approve(version.getId(), workplaceId, "確認2", insertEvidenceVersion()[0], insertEvidenceVersion()[1]));
+        assertEquals(409, duplicate.getCode());
+        assertEquals("compliance.gate.approvalAlreadyExists", duplicate.getMessageKey());
+    }
+
+    @Test
+    void 同じ人が複数の就業場所を承認でき列幅にも収まる() {
+        Long first = insertWorkplace();
+        Long second = insertWorkplaceNamed("gate workplace 2", first);
+        ComplianceMappingVersion version = frozenMapping("MAPPING-MULTI-WP");
+        Long[] evidence = insertEvidenceVersion();
+        for (Long workplaceId : List.of(first, second)) {
+            complianceGateAdminService.createAssignment(workplaceId, 1L, LocalDateTime.now().minusDays(1));
+            ComplianceMappingApprovalEvent event = complianceApprovalService.approve(
+                    version.getId(), workplaceId, "確認", evidence[0], evidence[1]);
+            assertEquals(workplaceId, event.getWorkplaceIdSnapshot());
+            assertTrue(event.getIdempotencyKey().length() <= 200, "idempotency_key は VARCHAR(200)");
+        }
+    }
+
+    @Test
+    void 有効なmappingは承認できDRAFTとSUPERSEDEDは400で拒否する() {
+        Long workplaceId = insertWorkplace();
+        complianceGateAdminService.createAssignment(workplaceId, 1L, LocalDateTime.now().minusDays(1));
+        Long[] evidence = insertEvidenceVersion();
+        ComplianceMappingVersion version = frozenMapping("MAPPING-STATUS");
+        for (String status : List.of("DRAFT", "SUPERSEDED")) {
+            jdbcTemplate.update("UPDATE m_compliance_mapping_version SET status=? WHERE id=?", status, version.getId());
+            BusinessException rejected = assertThrows(BusinessException.class, () -> complianceApprovalService.approve(
+                    version.getId(), workplaceId, "確認", evidence[0], evidence[1]), status);
+            assertEquals(400, rejected.getCode());
+            assertEquals("compliance.gate.approvalTargetStatus", rejected.getMessageKey());
+        }
+        jdbcTemplate.update("UPDATE m_compliance_mapping_version SET status='ACTIVE', active_slot=1 WHERE id=?", version.getId());
+        assertNotNull(complianceApprovalService.approve(
+                version.getId(), workplaceId, "有効化後の承認", evidence[0], evidence[1]).getId());
+    }
+
+    @Test
+    void requirementGroupの一覧は配下の種別を返す() {
+        ComplianceMappingVersion version = complianceMappingService.create("G2-MAPPING", "MAPPING-GROUP-TYPES",
+                LocalDate.of(2026, 7, 1), LocalDate.of(2026, 9, 30), sources());
+        Long groupId = complianceGateAdminService.createRequirementGroup(version.getId(), "GRP-A", "グループA", 1).getId();
+        complianceGateAdminService.createRequirementGroup(version.getId(), "GRP-B", "グループB", 1);
+        Long typeId = complianceGateAdminService.createReviewerType(
+                "GROUP_TYPE", "表示する種別", null, "登録番号", true).getId();
+        complianceGateAdminService.addRequirementType(groupId, typeId);
+
+        var groups = complianceGateAdminService.listRequirementGroups(version.getId());
+
+        assertEquals(2, groups.size());
+        assertEquals(1, groups.get(0).requirementTypes().size());
+        var type = groups.get(0).requirementTypes().get(0);
+        assertEquals(typeId, type.reviewerTypeId());
+        assertEquals("GROUP_TYPE", type.reviewerTypeCodeSnapshot());
+        assertEquals("表示する種別", type.reviewerTypeNameSnapshot());
+        assertEquals(1, type.credentialRequiredSnapshot());
+        assertTrue(groups.get(1).requirementTypes().isEmpty());
+    }
+
+    private ComplianceMappingVersion frozenMapping(String mappingVersion) {
+        ComplianceMappingVersion version = complianceMappingService.create("G2-MAPPING", mappingVersion,
+                LocalDate.of(2026, 7, 1), LocalDate.of(2026, 9, 30), sources());
+        setupPolicy(version.getId());
+        complianceMappingService.transition(version.getId(), "PROVISIONAL_REVIEWED");
+        return version;
+    }
+
+    private Long insertWorkplaceNamed(String name, Long sameCustomerAs) {
+        jdbcTemplate.update("INSERT INTO m_workplace (tenant_id, customer_id, name, organization_unit) "
+                + "SELECT 'default', customer_id, ?, '開発部' FROM m_workplace WHERE id=?", name, sameCustomerAs);
+        return jdbcTemplate.queryForObject("SELECT id FROM m_workplace WHERE name=?", Long.class, name);
     }
 
     @Test

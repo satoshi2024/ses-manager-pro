@@ -182,6 +182,7 @@ class G2GatePhaseAE2ETest {
         LocalDateTime verifiedAt = TEST_VERIFIED_AT;
         LocalDateTime verificationExpiresAt = verifiedAt.plusYears(1);
 
+        // 対象の紐付けはREVIEW_AUTHORSHIPだけが持つ。他の種別に入れるとMySQLのtrg_g2_verification_revoke_targetが拒否する（H2には無い）
         // 5. verification 4 kind（§3.3・IDENTITY/AUTHORSHIP常時・QUALIFICATION/ACTIVE_STATUSはfrozen flag=true）
         ComplianceExternalReviewerVerificationEvent identity = verificationService.record(
                 review.getId(), subject, reviewerTypeId(), "IDENTITY", "VERIFIED",
@@ -189,27 +190,24 @@ class G2GatePhaseAE2ETest {
                 "https://example/registry", "REG-PHASEA-1",
                 verifiedAt, verifiedAt,
                 365, verificationExpiresAt,
-                1L, evidenceIds()[0], evidenceIds()[1], v.getMappingVersion(), v.getReviewPolicyHash(),
-                v.getId(), v.getMappingVersion(), v.getMappingHash(),
-                review.getId(), review.getReviewChainId(), "PHASEA-ID");
+                1L, evidenceIds()[0], evidenceIds()[1], null, null,
+                null, null, null, null, null, "PHASEA-ID");
         ComplianceExternalReviewerVerificationEvent qual = verificationService.record(
                 review.getId(), subject, reviewerTypeId(), "QUALIFICATION", "VERIFIED",
                 "MANUAL_PUBLIC_SOURCE", "PUBLIC_REGISTRY", "公的登録",
                 "https://example/registry", "REG-PHASEA-1",
                 verifiedAt, verifiedAt,
                 365, verificationExpiresAt,
-                1L, evidenceIds()[0], evidenceIds()[1], v.getMappingVersion(), v.getReviewPolicyHash(),
-                v.getId(), v.getMappingVersion(), v.getMappingHash(),
-                review.getId(), review.getReviewChainId(), "PHASEA-Q");
+                1L, evidenceIds()[0], evidenceIds()[1], null, null,
+                null, null, null, null, null, "PHASEA-Q");
         ComplianceExternalReviewerVerificationEvent active = verificationService.record(
                 review.getId(), subject, reviewerTypeId(), "ACTIVE_STATUS", "VERIFIED",
                 "MANUAL_PUBLIC_SOURCE", "PUBLIC_REGISTRY", "公的登録",
                 "https://example/registry", "REG-PHASEA-1",
                 verifiedAt, verifiedAt,
                 365, verificationExpiresAt,
-                1L, evidenceIds()[0], evidenceIds()[1], v.getMappingVersion(), v.getReviewPolicyHash(),
-                v.getId(), v.getMappingVersion(), v.getMappingHash(),
-                review.getId(), review.getReviewChainId(), "PHASEA-A");
+                1L, evidenceIds()[0], evidenceIds()[1], null, null,
+                null, null, null, null, null, "PHASEA-A");
         ComplianceExternalReviewerVerificationEvent authorship = verificationService.record(
                 review.getId(), subject, reviewerTypeId(), "REVIEW_AUTHORSHIP", "VERIFIED",
                 "MANUAL_PUBLIC_SOURCE", "PUBLIC_REGISTRY", "公的登録",

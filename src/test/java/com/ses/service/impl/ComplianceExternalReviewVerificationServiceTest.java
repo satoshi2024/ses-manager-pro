@@ -122,10 +122,10 @@ class ComplianceExternalReviewVerificationServiceTest {
     }
 
     private ComplianceExternalReviewEvent submit(ComplianceMappingVersion v) {
-        com.ses.entity.ComplianceMappingReviewRequirementGroup group =
+        com.ses.dto.compliance.ComplianceRequirementGroupDto group =
                 complianceGateAdminService.listRequirementGroups(v.getId()).get(0);
         return complianceGateAdminService.recordExternalReview(
-                v.getId(), group.getId(), reviewerTypeId(),
+                v.getId(), group.id(), reviewerTypeId(),
                 "ver 山田", "ver 組織", "REG-VER-1",
                 "SUBMITTED", LocalDateTime.now(), null, null, null, null);
     }
@@ -285,10 +285,10 @@ class ComplianceExternalReviewVerificationServiceTest {
         ComplianceMappingVersion v = setupMapping();
         ComplianceExternalReviewEvent review = submit(v);
         // 別のSUBMITTED review（同一mapping・別chain・別credential）
-        com.ses.entity.ComplianceMappingReviewRequirementGroup group =
+        com.ses.dto.compliance.ComplianceRequirementGroupDto group =
                 complianceGateAdminService.listRequirementGroups(v.getId()).get(0);
         ComplianceExternalReviewEvent other = complianceGateAdminService.recordExternalReview(
-                v.getId(), group.getId(), reviewerTypeId(),
+                v.getId(), group.id(), reviewerTypeId(),
                 "ver 山田", "ver 組織", "REG-VER-OTHER",
                 "SUBMITTED", LocalDateTime.now(), null, null, null, null);
         assertNotNull(other.getId());
