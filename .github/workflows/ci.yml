@@ -401,8 +401,6 @@ jobs:
   # fast-test が失敗すると、この job は skipped になる（失敗にはならない）。必須の check にする時は、fast-test も必須にする。
   cloudformation-guard:
     name: CloudFormation guard (rendered task definitions)
-    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: windows-latest
     needs: fast-test
     timeout-minutes: 15
@@ -469,8 +467,6 @@ jobs:
   # この形は CloudFormationLintWorkflowTest が守る。
   cfn-lint:
     name: CloudFormation lint (cfn-lint)
-    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
