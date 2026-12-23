@@ -43,7 +43,7 @@ class TreatmentStatementGeneratorTest {
                 "FULL", data(TreatmentScheme.LABOR_AGREEMENT, 1));
         assertThat(rows).containsEntry("cpp.treatmentScheme", "労使協定方式");
         assertThat(rows.get("doc.treatment.agreementTarget")).contains("協定対象");
-        assertThat(rows).containsEntry("doc.treatment.agreementValidTo", "2027-03-31");
+        assertThat(rows).containsEntry("doc.treatment.agreementValidTo", "2027年3月31日（水）");
         assertThat(rows.values()).anyMatch(value -> value.contains("説明を求めることができる"));
         assertThat(rows).containsEntry("doc.treatment.explanationContact", "人事部（電話 03-0000-0000）");
         // 協定方式では賃金の決定・休暇・昇給等は派遣時明示の項目ではない。
@@ -73,7 +73,7 @@ class TreatmentStatementGeneratorTest {
                 "doc.treatment.salaryRaise", "doc.treatment.retirementAllowance", "doc.treatment.bonus",
                 "doc.treatment.agreementTarget", "doc.treatment.agreementValidTo",
                 "doc.treatment.complaintHandling", "doc.treatment.explanationContact");
-        assertThat(rows).containsEntry("doc.treatment.agreementValidTo", "2027-03-31");
+        assertThat(rows).containsEntry("doc.treatment.agreementValidTo", "2027年3月31日（水）");
         assertThat(rows.values()).anyMatch(value -> value.contains("説明を求めることができる"));
     }
 
@@ -84,7 +84,7 @@ class TreatmentStatementGeneratorTest {
         Map<String, String> manager = rows(
                 ComplianceDocumentGenerator.TYPE_DISPATCH_TREATMENT, "MASK", data);
         assertThat(manager).containsEntry("cpp.treatmentScheme", "派遣先均等・均衡方式");
-        assertThat(manager).containsEntry("doc.treatment.agreementValidTo", "2027-03-31");
+        assertThat(manager).containsEntry("doc.treatment.agreementValidTo", "2027年3月31日（水）");
         assertThat(manager.values()).doesNotContain(
                 "職務と能力に応じて決定する", "年次有給休暇は法定どおり");
 
@@ -92,7 +92,7 @@ class TreatmentStatementGeneratorTest {
                 ComplianceDocumentGenerator.TYPE_DISPATCH_TREATMENT, "LIMITED", data);
         assertThat(sales.get("doc.treatment.agreementTarget")).contains("協定対象");
         assertThat(sales.values()).doesNotContain(
-                "派遣先均等・均衡方式", "2027-03-31",
+                "派遣先均等・均衡方式", "2027年3月31日（水）",
                 "職務と能力に応じて決定する", "年次有給休暇は法定どおり");
     }
 

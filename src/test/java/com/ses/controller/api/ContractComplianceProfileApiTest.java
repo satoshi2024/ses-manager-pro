@@ -71,6 +71,8 @@ class ContractComplianceProfileApiTest {
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo");
 
@@ -99,6 +101,8 @@ class ContractComplianceProfileApiTest {
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail", "agreementTargetOnlyFlag", "indefiniteOrOver60OnlyFlag",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo",
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
@@ -107,7 +111,7 @@ class ContractComplianceProfileApiTest {
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
             "employmentInsuranceStatus", "employmentInsuranceMissingReason", "employmentInsuranceExpectedDate",
             "instructionRoute", "subcontractAllowed", "acceptanceMethod",
-            "dispatchPeriodStart", "dispatchPeriodEnd");
+            "dispatchPeriodStart", "dispatchPeriodEnd", "breakDetails");
 
     @Test
     @WithMockUser(roles = "管理者")
@@ -370,6 +374,8 @@ class ContractComplianceProfileApiTest {
 
         Map<String, Object> payload = new LinkedHashMap<>();
         uiKeys.forEach(key -> payload.put(key, null));
+        // 休憩（複数可）はdata-keyではなく行入力からbreakDetailsで送る（#1024）。
+        payload.put("breakDetails", List.of());
         payload.put("version", 0);
         payload.put("workDescription", "UIから保存");
 
@@ -736,6 +742,7 @@ class ContractComplianceProfileApiTest {
     private Map<String, Object> fullPayload() {
         Map<String, Object> payload = new LinkedHashMap<>();
         EDITABLE_KEYS.forEach(key -> payload.put(key, null));
+        payload.put("breakDetails", List.of());
         payload.put("version", null);
         return payload;
     }
