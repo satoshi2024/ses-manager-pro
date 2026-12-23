@@ -71,6 +71,16 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.privacy.PrivacyExportPackageMapper privacyExportPackageMapper;
 
+    /** 待遇まわりの台帳ファイルの照合用（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ClientTreatmentInfoMapper clientTreatmentInfoMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.TreatmentExplanationHistoryMapper treatmentExplanationHistoryMapper;
+
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);
     }
@@ -203,6 +213,16 @@ public class FileScopeValidationService {
             return;
         }
 
+        // 5.5 待遇まわりの台帳ファイル（#1026。協定書・派遣先情報・説明資料）。
+        // 台帳の保存名で呼ばれても管理者・HR以外は開かない。
+        if (isTreatmentLedgerFile(storedName)) {
+            String role = SecurityUtils.currentRole();
+            if (!"管理者".equals(role) && !"HR".equals(role)) {
+                throw BusinessException.of(403, "error.forbidden");
+            }
+            // 管理者・HRでもここで許可せず、文書版のscan確認など後段の判定を通す。
+        }
+
         // 6. t_document_version の法定文書台帳ファイル (R5.2 & R5.3)
         DocumentVersionMapper versionMapper = documentVersionMapperProvider.getIfAvailable();
             DocumentVersion documentVersion = versionMapper != null
@@ -273,6 +293,34 @@ public class FileScopeValidationService {
                     }
                 }
                 // 営業・その他・本人以外は不可視
+                throw BusinessException.of(403, "error.forbidden");
+            }
+            // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ。
+            // 明示書は管理者・HRと、紐付いた要員本人だけ。URLを直接呼んでも取れない。
+            if (java.util.Set.of("LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO",
+                    "TREATMENT_EXPLANATION_MATERIAL").contains(documentType)) {
+                String role = SecurityUtils.currentRole();
+                if ("管理者".equals(role) || "HR".equals(role)) {
+                    return;
+                }
+                throw BusinessException.of(403, "error.forbidden");
+            }
+            if (java.util.Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT")
+                    .contains(documentType)) {
+                String role = SecurityUtils.currentRole();
+                if ("管理者".equals(role) || "HR".equals(role)) {
+                    return;
+                }
+                if ("要員".equals(role)) {
+                    com.ses.service.EngineerAccountLinkService linkService =
+                            engineerAccountLinkServiceProvider.getIfAvailable();
+                    Long ownEngineerId = linkService == null
+                            ? null : linkService.findEngineerIdByUserId(SecurityUtils.currentUserId());
+                    Long fileEngineerId = linkedEngineerId(documentVersion.getDocumentId());
+                    if (fileEngineerId != null && fileEngineerId.equals(ownEngineerId)) {
+                        return;
+                    }
+                }
                 throw BusinessException.of(403, "error.forbidden");
             }
             if ("CERTIFICATION_EVIDENCE".equals(documentType)) {
@@ -371,6 +419,24 @@ public class FileScopeValidationService {
 
         // 未登録・未知のstoredNameは拒否（fail-closed）
         throw BusinessException.of(403, "error.file.unknownReference");
+    }
+
+    /** 協定書・派遣先情報・説明資料の保存名か（#1026）。mapper不在時はfalseで文書側の規則に委ねる。 */
+    private boolean isTreatmentLedgerFile(String storedName) {
+        if (laborAgreementMapper != null && laborAgreementMapper.selectCount(
+                new QueryWrapper<com.ses.entity.LaborAgreement>()
+                        .eq("agreement_file_name", storedName)) > 0) {
+            return true;
+        }
+        if (clientTreatmentInfoMapper != null && clientTreatmentInfoMapper.selectCount(
+                new QueryWrapper<com.ses.entity.ClientTreatmentInfo>()
+                        .eq("file_name", storedName)) > 0) {
+            return true;
+        }
+        return treatmentExplanationHistoryMapper != null
+                && treatmentExplanationHistoryMapper.selectCount(
+                        new QueryWrapper<com.ses.entity.TreatmentExplanationHistory>()
+                                .eq("material_file_name", storedName)) > 0;
     }
 
     /**
