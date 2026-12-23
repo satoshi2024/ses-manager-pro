@@ -35,6 +35,9 @@ public class ContractComplianceProfile extends BaseEntity {
     /** 派遣元事業所（m_dispatch_office）。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long dispatchOfficeId;
+    /** 事業報告の業務の分類（日本標準職業分類の中分類の番号。#1028）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String businessClassificationCode;
 
     /** WORK_DESCRIPTION_TYPED */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -114,6 +117,9 @@ public class ContractComplianceProfile extends BaseEntity {
     private Integer overtimeMonthlyLimit;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer overtimeYearlyLimit;
+    /** 就業日以外の日の就業の定め（#1023。NULL=未登録、推測で埋めない）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String holidayWorkDetail;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate overtimePeriodFrom;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

@@ -24,7 +24,7 @@ import java.util.Locale;
  * <p>#1024: 派遣先通知書・就業条件明示書・個別契約書を様式例の並びの表に作り直し、
  * 不足していた法定項目を足した。PDFの言語は4帳票とも日本語に固定し（日付・曜日を含む）、
  * 画面の言語で項目名を変えない。派遣先は顧客の会社名、就業場所は事業所の
- * 名称・所在地・電話・組織単位を分けて出す。台帳は #1023 で作り直すため並びは変えない。</p>
+ * 名称・所在地・電話・組織単位を分けて出す。台帳も #1023 で21項目の表に作り直した。</p>
  */
 @Component
 public class ComplianceDocumentGenerator {
@@ -82,14 +82,27 @@ public class ComplianceDocumentGenerator {
      * sensitiveは営業（LIMITED）でmaskする行、managerVisibleは
      * マネージャー（MASK）でも見せる行（方式と協定の期限だけ、#1026）。
      */
-    public record Row(String labelKey, String value, boolean sensitive, boolean managerVisible) {
+    public record Row(String labelKey, String value, boolean sensitive, boolean managerVisible,
+                      String labelOverride) {
+        public Row(String labelKey, String value, boolean sensitive, boolean managerVisible) {
+            this(labelKey, value, sensitive, managerVisible, null);
+        }
+
         public Row(String labelKey, String value, boolean sensitive) {
-            this(labelKey, value, sensitive, !sensitive);
+            this(labelKey, value, sensitive, !sensitive, null);
         }
     }
 
-    /** 帳票の1section。titleKeyはi18nキー。 */
-    public record Section(String titleKey, List<Row> rows) {
+    /**
+     * 帳票の1section。titleKeyはi18nキー（台帳の月表など日本語固定の見出しは
+     * そのまま渡し、文言が無ければ見出し自体を出す）。
+     * columns/tableRowsは就業実績の月表のような複数列の表（#1023）。
+     */
+    public record Section(String titleKey, List<Row> rows, List<String> columns,
+                          List<List<String>> tableRows) {
+        public Section(String titleKey, List<Row> rows) {
+            this(titleKey, rows, List.of(), List.of());
+        }
     }
 
     /** 帳票内容モデル（テストでgolden照合する）。 */
@@ -131,13 +144,26 @@ public class ComplianceDocumentGenerator {
                          String maskLevel, String engineerName,
                          com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
                          boolean preview, TreatmentStatementData treatment) {
+        return build(contract, snapshot, documentType, maskLevel, engineerName, workerSnapshot,
+                preview, treatment, null);
+    }
+
+    /**
+     * 台帳の記録・就業実績・保存期限を渡す版（#1023）。
+     * 台帳以外では ledger は使わない。ledger が無い台帳は記録なしとして出す。
+     */
+    public Content build(Contract contract, ContractComplianceSnapshot snapshot, String documentType,
+                         String maskLevel, String engineerName,
+                         com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
+                         boolean preview, TreatmentStatementData treatment,
+                         DispatchLedgerData ledger) {
         if (!DOCUMENT_TYPES.contains(documentType)) {
             throw new IllegalArgumentException("unknown document type: " + documentType);
         }
         List<Section> sections = switch (documentType) {
             case TYPE_EMPLOYMENT_CONDITIONS -> employmentConditions(snapshot, maskLevel, engineerName, workerSnapshot);
             case TYPE_DISPATCH_NOTICE -> dispatchNotice(snapshot, maskLevel, engineerName, workerSnapshot, preview);
-            case TYPE_DISPATCH_LEDGER -> dispatchLedger(contract, snapshot, maskLevel, engineerName, workerSnapshot, preview);
+            case TYPE_DISPATCH_LEDGER -> dispatchLedger(contract, snapshot, maskLevel, engineerName, workerSnapshot, preview, ledger);
             case TYPE_INDIVIDUAL_CONTRACT -> individualContract(snapshot, maskLevel, workerSnapshot);
             case TYPE_HIRING_TREATMENT -> hiringTreatmentStatement(treatment, maskLevel);
             case TYPE_DISPATCH_TREATMENT -> dispatchTreatmentStatement(snapshot, treatment, maskLevel);
@@ -145,15 +171,16 @@ public class ComplianceDocumentGenerator {
         };
         if (preview && (TYPE_EMPLOYMENT_CONDITIONS.equals(documentType)
                 || TYPE_DISPATCH_NOTICE.equals(documentType)
+                || TYPE_DISPATCH_LEDGER.equals(documentType)
                 || TYPE_INDIVIDUAL_CONTRACT.equals(documentType))) {
             // プレビューは必須項目が空でも作れる。空欄のままにせず「未登録」と出す（#1024）。
             sections = sections.stream()
                     .map(section -> new Section(section.titleKey(), section.rows().stream()
                             .map(row -> row.value() == null || row.value().isBlank()
                                     ? new Row(row.labelKey(), "未登録", row.sensitive(),
-                                            row.managerVisible())
+                                            row.managerVisible(), row.labelOverride())
                                     : row)
-                            .toList()))
+                            .toList(), section.columns(), section.tableRows()))
                     .toList();
         }
         return new Content("doc.title." + documentType, sections);
@@ -170,25 +197,35 @@ public class ComplianceDocumentGenerator {
              com.lowagie.text.Document document = new com.lowagie.text.Document(
                      com.lowagie.text.PageSize.A4, 36, 36, 36, 36)) {
             com.lowagie.text.pdf.PdfWriter writer = com.lowagie.text.pdf.PdfWriter.getInstance(document, baos);
-            if (org.springframework.util.StringUtils.hasText(watermarkText)) {
-                writer.setPageEvent(new com.lowagie.text.pdf.PdfPageEventHelper() {
-                    @Override
-                    public void onEndPage(com.lowagie.text.pdf.PdfWriter writer, com.lowagie.text.Document document) {
-                        try {
-                            com.lowagie.text.pdf.PdfContentByte cb = writer.getDirectContentUnder();
-                            com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
-                            cb.saveState();
-                            cb.setColorFill(new java.awt.Color(200, 200, 200, 120));
-                            cb.beginText();
-                            cb.setFontAndSize(baseFont, 24);
-                            cb.showTextAligned(com.lowagie.text.Element.ALIGN_CENTER, watermarkText, 297, 420, 45);
-                            cb.endText();
-                            cb.restoreState();
-                        } catch (Exception ignored) {
+            // ページ番号を全ページへ付ける（#1023。長文・複数記録・実績表が
+            // ページをまたいでも欠けや重なりを確かめられるようにする）。
+            writer.setPageEvent(new com.lowagie.text.pdf.PdfPageEventHelper() {
+                @Override
+                public void onEndPage(com.lowagie.text.pdf.PdfWriter writer, com.lowagie.text.Document document) {
+                    try {
+                        com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+                        if (org.springframework.util.StringUtils.hasText(watermarkText)) {
+                            com.lowagie.text.pdf.PdfContentByte under = writer.getDirectContentUnder();
+                            under.saveState();
+                            under.setColorFill(new java.awt.Color(200, 200, 200, 120));
+                            under.beginText();
+                            under.setFontAndSize(baseFont, 24);
+                            under.showTextAligned(com.lowagie.text.Element.ALIGN_CENTER, watermarkText, 297, 420, 45);
+                            under.endText();
+                            under.restoreState();
                         }
+                        com.lowagie.text.pdf.PdfContentByte cb = writer.getDirectContent();
+                        cb.saveState();
+                        cb.beginText();
+                        cb.setFontAndSize(baseFont, 8);
+                        cb.showTextAligned(com.lowagie.text.Element.ALIGN_CENTER,
+                                writer.getPageNumber() + " ページ", 297, 20, 0);
+                        cb.endText();
+                        cb.restoreState();
+                    } catch (Exception ignored) {
                     }
-                });
-            }
+                }
+            });
             document.open();
             com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
             com.lowagie.text.Font titleFont = new com.lowagie.text.Font(baseFont, 14, com.lowagie.text.Font.BOLD);
@@ -208,24 +245,57 @@ public class ComplianceDocumentGenerator {
                 header.setSpacingBefore(10);
                 header.setSpacingAfter(4);
                 document.add(header);
-                // 様式例の並びの表（項目名と値の2列、#1024）。長い文はセル内で折り返す。
-                com.lowagie.text.pdf.PdfPTable table = new com.lowagie.text.pdf.PdfPTable(2);
-                table.setWidthPercentage(100);
-                table.setWidths(new float[]{35f, 65f});
-                for (Row row : section.rows()) {
-                    String label = msg(messageSource, row.labelKey(), row.labelKey(), locale);
-                    String value = row.value() == null ? "" : row.value();
-                    com.lowagie.text.pdf.PdfPCell labelCell = new com.lowagie.text.pdf.PdfPCell(
-                            new com.lowagie.text.Paragraph(label, normalFont));
-                    labelCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
-                    labelCell.setPadding(4);
-                    table.addCell(labelCell);
-                    com.lowagie.text.pdf.PdfPCell valueCell = new com.lowagie.text.pdf.PdfPCell(
-                            new com.lowagie.text.Paragraph(value, normalFont));
-                    valueCell.setPadding(4);
-                    table.addCell(valueCell);
+                if (!section.rows().isEmpty()) {
+                    // 様式例の並びの表（項目名と値の2列、#1024）。長い文はセル内で折り返し、
+                    // 行がページをまたいでも欠けないよう分割を許す（#1023）。
+                    com.lowagie.text.pdf.PdfPTable table = new com.lowagie.text.pdf.PdfPTable(2);
+                    table.setWidthPercentage(100);
+                    table.setWidths(new float[]{35f, 65f});
+                    table.setSplitLate(false);
+                    for (Row row : section.rows()) {
+                        String label = row.labelOverride() != null ? row.labelOverride()
+                                : msg(messageSource, row.labelKey(), row.labelKey(), locale);
+                        String value = row.value() == null ? "" : row.value();
+                        com.lowagie.text.pdf.PdfPCell labelCell = new com.lowagie.text.pdf.PdfPCell(
+                                new com.lowagie.text.Paragraph(label, normalFont));
+                        labelCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
+                        labelCell.setPadding(4);
+                        table.addCell(labelCell);
+                        com.lowagie.text.pdf.PdfPCell valueCell = new com.lowagie.text.pdf.PdfPCell(
+                                new com.lowagie.text.Paragraph(value, normalFont));
+                        valueCell.setPadding(4);
+                        table.addCell(valueCell);
+                    }
+                    document.add(table);
                 }
-                document.add(table);
+                if (!section.columns().isEmpty()) {
+                    // 就業実績の月表（#1023）。見出し行はページをまたいでも繰り返す。
+                    int columnCount = section.columns().size();
+                    com.lowagie.text.pdf.PdfPTable table =
+                            new com.lowagie.text.pdf.PdfPTable(columnCount);
+                    table.setWidthPercentage(100);
+                    table.setSplitLate(false);
+                    table.setHeaderRows(1);
+                    for (String column : section.columns()) {
+                        com.lowagie.text.pdf.PdfPCell headerCell = new com.lowagie.text.pdf.PdfPCell(
+                                new com.lowagie.text.Paragraph(
+                                        msg(messageSource, column, column, locale), normalFont));
+                        headerCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
+                        headerCell.setPadding(4);
+                        table.addCell(headerCell);
+                    }
+                    for (List<String> tableRow : section.tableRows()) {
+                        for (int i = 0; i < columnCount; i++) {
+                            String value = i < tableRow.size() && tableRow.get(i) != null
+                                    ? tableRow.get(i) : "";
+                            com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(
+                                    new com.lowagie.text.Paragraph(value, normalFont));
+                            cell.setPadding(4);
+                            table.addCell(cell);
+                        }
+                    }
+                    document.add(table);
+                }
             }
             document.close();
             return baos.toByteArray();
@@ -279,7 +349,7 @@ public class ComplianceDocumentGenerator {
                 row("cpp.responsibilityDetail", s.getResponsibilityDetail(), false),
                 row("cpp.statutoryJobFlag", statutoryJobValue(s), false),
                 row("doc.period", period(s.getDispatchFrom(), s.getDispatchTo()), false))));
-        sections.add(section("doc.section.limitation", limitationRowsWithDeemedOffer(s)));
+        sections.add(section("doc.section.limitation", limitationRowsWithDeemedOffer(s, worker)));
         sections.add(section("doc.section.worktime", worktimeRows(s, true)));
         sections.add(section("doc.section.responsible", responsibleRows(s)));
         sections.add(section("doc.section.safety", List.of(
@@ -331,50 +401,518 @@ public class ComplianceDocumentGenerator {
         return mask(sections, maskLevel);
     }
 
+    /**
+     * 派遣元管理台帳（派遣法37条・施行規則31条の21項目、#1023）。
+     *
+     * <p>様式例の並びの表で、上に派遣元事業所と許可番号、無期雇用／有期雇用の別を出す
+     * （2つは分けて管理する）。紹介予定派遣は行わないため項目13は「該当なし」と出す。
+     * 派遣料金は法定項目ではないため出さない。空の扱いは、該当が無いものは「該当なし」、
+     * まだ行っていない記録は「未実施」、必須項目の未入力はプレビューで「未登録」と分け、
+     * 本番用は不足項目がある時点で生成自体を止める（service側）。
+     * 苦情・訓練・相談・雇用安定措置の本文と保険・待遇は sensitive として
+     * マネージャー（MASK）には出さない。営業には台帳自体を渡さない（service側）。</p>
+     */
     private List<Section> dispatchLedger(Contract contract, ContractComplianceSnapshot s, String maskLevel,
                                          String engineerName,
                                          com.ses.entity.ContractComplianceWorkerSnapshot worker,
-                                         boolean preview) {
+                                         boolean preview, DispatchLedgerData ledger) {
+        DispatchLedgerData data = ledger == null
+                ? DispatchLedgerData.empty(java.time.LocalDate.now()) : ledger;
         List<Section> sections = new ArrayList<>();
-        List<Row> workerRows = new ArrayList<>(workerRows(engineerName, worker, preview));
-        workerRows.add(row("doc.contractNo", s.getContractNo(), false));
-        workerRows.add(row("doc.period", period(s.getDispatchFrom(), s.getDispatchTo()), false));
-        // 台帳は派遣元の事業所ごとに作るため、派遣元・派遣先の行を先頭に置く（#1020）。
+        String termLabel = worker == null ? null : employmentTermLabel(worker.getEmploymentTermType());
+        // 冒頭: 派遣元事業所と許可番号、無期／有期の別（分けて管理する）。
         sections.add(section("doc.section.workplace", List.of(
                 row("doc.party.name", s.getPartyName(), false),
                 row("doc.party.address", s.getPartyAddress(), false),
                 row("doc.party.representative", s.getPartyRepresentative(), false),
                 row("doc.dispatchOfficeName", s.getDispatchOfficeName(), false),
+                row("doc.dispatchOfficeAddress", s.getDispatchOfficeAddress(), false),
                 row("doc.dispatchLicenseNumber", s.getDispatchLicenseNumber(), false),
-                row("doc.customerName", s.getCustomerName(), false),
-                row("doc.party.dispatchTo", s.getWorkplaceName(), false),
-                row("doc.address", s.getWorkplaceAddress(), false),
-                row("doc.department", s.getWorkplaceDepartment(), false))));
-        sections.add(section("doc.section.worker", workerRows));
+                itemRow("doc.ledger.employmentCategory", "雇用区分",
+                        termLabel == null ? null : termLabel + "雇用", true),
+                row("doc.contractNo", s.getContractNo(), false),
+                itemRow("doc.ledger.asOf", "作成日",
+                        (data.asOf() == null ? null : data.asOf().format(DATE))
+                                + (data.stored() ? "（確定して保管）" : "（今の内容）"), false))));
+
+        // 項目1〜4: 派遣労働者
+        List<Row> workerSection = new ArrayList<>();
+        String workerName = worker != null && worker.getWorkerName() != null
+                ? worker.getWorkerName() : engineerName;
+        workerSection.add(itemRow("doc.workerName", "1. 派遣労働者の氏名", workerName, true));
+        workerSection.add(itemRow("cpp.agreementTargetFlag", "2. 協定対象派遣労働者か否か",
+                agreementTargetLabel(s.getAgreementTargetFlag()), false));
+        workerSection.add(itemRow("doc.workerEmploymentTerm", "3. 無期雇用・有期雇用の別",
+                termLabel, true));
+        workerSection.add(itemRow("doc.workerEmploymentPeriod", "3. 有期雇用の場合は雇用契約期間",
+                worker == null ? null
+                        : Integer.valueOf(1).equals(worker.getIndefiniteWorkerFlag())
+                                ? "該当なし（無期雇用）" : employmentPeriod(worker), true));
+        workerSection.add(itemRow("doc.workerOver60", "4. 60歳以上か否か",
+                worker == null ? null : over60Label(worker.getAgeOver60Flag()), true));
+        if (worker != null) {
+            workerSection.add(row("doc.employerName", worker.getEmployerName(), true));
+            workerSection.add(row("doc.workerGender", worker.getGender(), true));
+            workerSection.add(row("doc.workerAgeBand", ageBandValue(worker.getAgeBand()), true));
+            workerSection.add(row("doc.workerIndefinite", flag(worker.getIndefiniteWorkerFlag()), true));
+        }
+        sections.add(section("doc.section.worker", workerSection));
+
+        // 項目5〜7: 派遣先と就業場所
+        sections.add(section("doc.section.dispatchTo", List.of(
+                itemRow("doc.customerName", "5. 派遣先の名称", s.getCustomerName(), false),
+                itemRow("doc.workplaceName", "6. 派遣先の事業所の名称", s.getWorkplaceName(), false),
+                itemRow("doc.workplaceAddress", "7. 事業所の所在地", s.getWorkplaceAddress(), false),
+                itemRow("doc.workplacePhone", "7. 事業所の電話番号", s.getWorkplacePhone(), false),
+                itemRow("doc.organizationUnit", "7. 就業の場所（組織単位）",
+                        organizationValue(s), false))));
+
+        // 項目8〜11: 期間・就業時間・業務・責任の程度
         sections.add(section("doc.section.work", List.of(
-                row("cpp.workDescription", s.getWorkDescription(), false),
-                row("cpp.workDayCode", s.getWorkDayCode(), false),
-                row("cpp.workStartMinute", minutes(s.getWorkStartMinute()), false),
-                row("cpp.workEndMinute", workEndValue(s), false),
-                row("doc.breakDetails", breakValue(s), false),
-                row("cpp.overtimeMonthlyLimit", hours(s.getOvertimeMonthlyLimit()), false))));
+                itemRow("doc.period", "8. 派遣の期間", period(s.getDispatchFrom(), s.getDispatchTo()), false),
+                itemRow("cpp.workDayCode", "8. 就業する日", s.getWorkDayCode(), false),
+                itemRow("cpp.workStartMinute", "9. 始業の時刻", minutes(s.getWorkStartMinute()), false),
+                itemRow("cpp.workEndMinute", "9. 終業の時刻", workEndValue(s), false),
+                itemRow("doc.breakDetails", "9. 休憩時間", breakValue(s), false),
+                itemRow("cpp.workDescription", "10. 業務の種類", s.getWorkDescription(), false),
+                itemRow("cpp.statutoryJobFlag", "10. 施行令4条の業務か否か・号番号",
+                        statutoryJobValue(s), false),
+                itemRow("cpp.responsibilityLevel", "11. 業務に伴う責任の程度",
+                        responsibilityValue(s), false))));
+
+        // 項目12: 苦情の処理
+        List<Row> complaintSection = new ArrayList<>();
+        complaintSection.add(itemRow("cpp.sourceComplaintContactName", "12. 苦情の申出先（派遣元）",
+                personValue(s.getSourceComplaintContactDepartment(),
+                        s.getSourceComplaintContactTitle(), s.getSourceComplaintContactName(),
+                        s.getSourceComplaintContactPhone()), true));
+        complaintSection.add(itemRow("cpp.clientComplaintContactName", "12. 苦情の申出先（派遣先）",
+                personValue(s.getClientComplaintContactDepartment(),
+                        s.getClientComplaintContactTitle(), s.getClientComplaintContactName(),
+                        s.getClientComplaintContactPhone()), true));
+        if (data.complaints().isEmpty()) {
+            complaintSection.add(itemRow("doc.ledger.complaints", "12. 苦情の処理",
+                    "該当なし", true));
+        } else {
+            for (DispatchLedgerData.Complaint complaint : data.complaints()) {
+                complaintSection.add(itemRow("doc.ledger.complaints", "12. 苦情の処理",
+                        complaintValue(complaint), true));
+            }
+        }
+        sections.add(section("doc.section.complaint", complaintSection));
+
+        // 項目13: 紹介予定派遣（行わないため該当なし）
+        sections.add(section("doc.section.plannedIntroduction", List.of(
+                itemRow("doc.ledger.plannedIntroduction", "13. 紹介予定派遣に関する事項",
+                        "該当なし", true))));
+
+        // 項目14: 責任者（役職・部署・電話も出す）
         sections.add(section("doc.section.responsible", List.of(
-                row("cpp.clientResponsibleName", s.getClientResponsibleName(), false),
-                row("cpp.dispatchResponsibleName", s.getDispatchResponsibleName(), false))));
-        sections.add(section("doc.section.insurance", insuranceRows(s, worker, preview)));
-        sections.add(section("doc.section.wage", List.of(
-                row("cpp.dispatchFeeAmount", fee(s.getDispatchFeeAmount()), true),
-                row("cpp.dispatchFeeBasis", s.getDispatchFeeBasis(), true))));
-        sections.add(section("doc.section.complaint", List.of(
-                row("cpp.sourceComplaintContactName", s.getSourceComplaintContactName(), true),
-                row("cpp.clientComplaintContactName", s.getClientComplaintContactName(), true))));
-        sections.add(section("doc.section.benefits", List.of(
-                row("cpp.employmentStabilityPreference", s.getEmploymentStabilityPreference(), true),
-                row("cpp.benefitsDetail", s.getBenefitsDetail(), true))));
-        sections.add(section("doc.section.limitation", limitationRows(s, false)));
+                itemRow("cpp.dispatchResponsibleName", "14. 派遣元責任者",
+                        personValue(s.getDispatchResponsibleDepartment(),
+                                s.getDispatchResponsibleTitle(), s.getDispatchResponsibleName(),
+                                s.getDispatchResponsiblePhone()), false),
+                itemRow("cpp.clientResponsibleName", "14. 派遣先責任者",
+                        personValue(s.getClientResponsibleDepartment(),
+                                s.getClientResponsibleTitle(), s.getClientResponsibleName(),
+                                s.getClientResponsiblePhone()), false),
+                itemRow("cpp.commandPersonName", "14. 指揮命令者",
+                        personValue(s.getCommandPersonDepartment(), s.getCommandPersonTitle(),
+                                s.getCommandPersonName(), s.getCommandPersonPhone()), false))));
+
+        // 項目15: 時間外・就業日以外の就業の定め
+        sections.add(section("doc.section.worktime", List.of(
+                itemRow("cpp.overtimeDailyLimit", "15. 時間外労働の定め（1日）",
+                        hours(s.getOvertimeDailyLimit()), false),
+                itemRow("cpp.overtimeMonthlyLimit", "15. 時間外労働の定め（1か月）",
+                        hours(s.getOvertimeMonthlyLimit()), false),
+                itemRow("cpp.overtimeYearlyLimit", "15. 時間外労働の定め（1年）",
+                        hours(s.getOvertimeYearlyLimit()), false),
+                itemRow("cpp.holidayWorkDetail", "15. 就業日以外の日の就業の定め",
+                        s.getHolidayWorkDetail(), false),
+                row("cpp.holidayCalendarCode", s.getHolidayCalendarCode(), false))));
+
+        // 項目16: 期間制限の無い派遣ならその旨と根拠
+        sections.add(section("doc.section.limitation", ledgerLimitationRows(s, worker)));
+
+        // 項目17: 保険3種の資格取得届の有無、無ければ理由と提出予定日
+        sections.add(section("doc.section.insurance", ledgerInsuranceRows(s, worker)));
+
+        // 項目18: 教育訓練の日時と内容
+        List<Row> trainingSection = new ArrayList<>();
+        if (data.trainings().isEmpty()) {
+            trainingSection.add(itemRow("doc.ledger.trainings", "18. 教育訓練の日時と内容",
+                    "未実施", true));
+        } else {
+            for (DispatchLedgerData.Training training : data.trainings()) {
+                trainingSection.add(itemRow("doc.ledger.trainings", "18. 教育訓練の日時と内容",
+                        trainingValue(training), true));
+            }
+        }
+        sections.add(section("doc.section.training", trainingSection));
+
+        // 項目19: キャリアコンサルティングの日と内容
+        List<Row> consultingSection = new ArrayList<>();
+        if (data.consultings().isEmpty()) {
+            consultingSection.add(itemRow("doc.ledger.consultings",
+                    "19. キャリアコンサルティングの日と内容", "未実施", true));
+        } else {
+            for (DispatchLedgerData.Consulting consulting : data.consultings()) {
+                consultingSection.add(itemRow("doc.ledger.consultings",
+                        "19. キャリアコンサルティングの日と内容",
+                        consultingValue(consulting), true));
+            }
+        }
+        sections.add(section("doc.section.consulting", consultingSection));
+
+        // 項目20・21: 雇用安定措置の希望の聴取と内容
+        List<Row> stabilitySection = new ArrayList<>();
+        if (data.hearings().isEmpty()) {
+            stabilitySection.add(itemRow("doc.ledger.hearings",
+                    "20. 雇用安定措置の希望の聴取", "未実施", true));
+        } else {
+            for (DispatchLedgerData.Hearing hearing : data.hearings()) {
+                stabilitySection.add(itemRow("doc.ledger.hearings",
+                        "20. 雇用安定措置の希望の聴取", hearingValue(hearing), true));
+            }
+        }
+        if (data.measures().isEmpty()) {
+            stabilitySection.add(itemRow("doc.ledger.measures", "21. 雇用安定措置の内容",
+                    "未実施", true));
+        } else {
+            for (DispatchLedgerData.Measure measure : data.measures()) {
+                stabilitySection.add(itemRow("doc.ledger.measures", "21. 雇用安定措置の内容",
+                        measureValue(measure), true));
+            }
+        }
+        sections.add(section("doc.section.stability", stabilitySection));
+
+        // 保存期限（派遣終了から3年、継続・労働契約終了との遅い方）
         sections.add(section("doc.section.retention", List.of(
-                row("cpp.retentionDueDate", date(s.getRetentionDueDate()), false))));
+                itemRow("cpp.retentionDueDate", "保存期限", retentionValue(s, data), false))));
+
+        // 就業実績の月表（確定した月の日ごとの記録）
+        sections.addAll(workActualSections(data));
         return mask(sections, maskLevel);
+    }
+
+    /** 台帳の項目行。項目名は法令の言い方で日本語固定（画面の言語で変えない）。 */
+    private Row itemRow(String labelKey, String label, String value, boolean sensitive) {
+        return new Row(labelKey, value, sensitive, !sensitive, label);
+    }
+
+    private String organizationValue(ContractComplianceSnapshot s) {
+        List<String> parts = new ArrayList<>();
+        if (s.getWorkplaceDepartment() != null && !s.getWorkplaceDepartment().isBlank()) {
+            parts.add(s.getWorkplaceDepartment().trim());
+        }
+        if (s.getOrganizationUnit() != null && !s.getOrganizationUnit().isBlank()
+                && !parts.contains(s.getOrganizationUnit().trim())) {
+            parts.add(s.getOrganizationUnit().trim());
+        }
+        if (s.getOrganizationHeadTitle() != null && !s.getOrganizationHeadTitle().isBlank()) {
+            parts.add("組織単位の長の職名：" + s.getOrganizationHeadTitle().trim());
+        }
+        return parts.isEmpty() ? null : String.join("／", parts);
+    }
+
+    private String responsibilityValue(ContractComplianceSnapshot s) {
+        if (s.getResponsibilityLevel() == null || s.getResponsibilityLevel().isBlank()) {
+            return s.getResponsibilityDetail();
+        }
+        return s.getResponsibilityDetail() == null || s.getResponsibilityDetail().isBlank()
+                ? s.getResponsibilityLevel()
+                : s.getResponsibilityLevel() + "（" + s.getResponsibilityDetail().trim() + "）";
+    }
+
+    private String complaintValue(DispatchLedgerData.Complaint complaint) {
+        StringBuilder value = new StringBuilder();
+        value.append("受けた日：").append(complaint.receivedAt() == null ? "未登録"
+                : complaint.receivedAt().format(DATE));
+        if (complaint.complaintType() != null) {
+            value.append("／申出先：").append(
+                    "CLIENT".equals(complaint.complaintType()) ? "派遣先" : "派遣元");
+        }
+        appendPart(value, "内容", complaint.content());
+        appendPart(value, "処理の状況", complaint.action());
+        appendPart(value, "結果", complaint.resolution());
+        if (complaint.notifiedAt() != null) {
+            value.append("／通知日：").append(complaint.notifiedAt().format(DATE));
+        }
+        if (!complaint.resolved()) {
+            value.append("／処理中");
+        }
+        return value.toString();
+    }
+
+    private String trainingValue(DispatchLedgerData.Training training) {
+        StringBuilder value = new StringBuilder();
+        if (training.startedAt() != null) {
+            value.append(training.startedAt().toLocalDate().format(DATE)).append(' ')
+                    .append(String.format("%02d:%02d", training.startedAt().getHour(),
+                            training.startedAt().getMinute()));
+            if (training.endedAt() != null) {
+                value.append("〜").append(String.format("%02d:%02d",
+                        training.endedAt().getHour(), training.endedAt().getMinute()));
+            }
+        }
+        if (training.minutes() != null) {
+            value.append("（").append(training.minutes()).append("分）");
+        }
+        appendPart(value, "内容", training.content());
+        if (training.method() != null) {
+            value.append("／方法：").append("OJT".equals(training.method()) ? "OJT" : "OFF-JT");
+        }
+        if (training.category() != null) {
+            value.append("／区分：").append(switch (training.category()) {
+                case "CAREER_PLAN" -> "キャリアアップの計画に基づく訓練";
+                case "SAFETY_HEALTH" -> "安全衛生教育";
+                default -> "その他";
+            });
+        }
+        if (Integer.valueOf(1).equals(training.paidFlag())) {
+            value.append("／有給");
+        }
+        if (Integer.valueOf(1).equals(training.freeFlag())) {
+            value.append("／無償");
+        }
+        if (Integer.valueOf(1).equals(training.atHiringFlag())) {
+            value.append("／入職時");
+        }
+        return value.toString();
+    }
+
+    private String consultingValue(DispatchLedgerData.Consulting consulting) {
+        StringBuilder value = new StringBuilder();
+        value.append(consulting.consultingDate() == null ? "未登録"
+                : consulting.consultingDate().format(DATE));
+        if (consulting.requestedOn() != null) {
+            value.append("／希望を受けた日：").append(consulting.requestedOn().format(DATE));
+        }
+        appendPart(value, "担当", consulting.consultantName());
+        appendPart(value, "方法", consulting.method());
+        appendPart(value, "内容", consulting.content());
+        return value.toString();
+    }
+
+    private String hearingValue(DispatchLedgerData.Hearing hearing) {
+        StringBuilder value = new StringBuilder();
+        value.append(hearing.hearingOn() == null ? "未登録" : hearing.hearingOn().format(DATE));
+        appendPart(value, "希望の内容", hearing.content());
+        if (hearing.expectedPeriodBand() != null) {
+            value.append("／見込みの期間の区分：").append(hearing.expectedPeriodBand());
+        }
+        return value.toString();
+    }
+
+    private String measureValue(DispatchLedgerData.Measure measure) {
+        StringBuilder value = new StringBuilder();
+        value.append(measure.implementedOn() == null ? "未登録"
+                : measure.implementedOn().format(DATE));
+        if (measure.measureType() != null) {
+            value.append("／").append(switch (measure.measureType()) {
+                case "DIRECT_HIRE_REQUEST" -> "1号 派遣先への直接雇用の依頼";
+                case "NEW_DISPATCH_DESTINATION" -> "2号 新しい派遣先の提供";
+                case "INDEFINITE_EMPLOYMENT_SOURCE" -> "3号 派遣元での無期雇用";
+                case "CONTINUED_EMPLOYMENT_TRAINING" -> "4号 雇用を続けたままの教育訓練";
+                case "PLANNED_INTRODUCTION_DISPATCH" -> "4号 紹介予定派遣";
+                default -> "4号 その他";
+            });
+        }
+        appendPart(value, "内容", measure.action());
+        appendPart(value, "結果", measure.outcome());
+        if (measure.clientAccepted() != null) {
+            value.append("／派遣先の直接雇用の受入れ：")
+                    .append(Integer.valueOf(1).equals(measure.clientAccepted()) ? "有" : "無");
+        }
+        if (measure.requestAt() != null) {
+            value.append("／依頼日：").append(measure.requestAt().format(DATE));
+        }
+        appendPart(value, "依頼の方法", measure.requestMethod());
+        if (measure.responseAt() != null) {
+            value.append("／回答日：").append(measure.responseAt().format(DATE));
+        }
+        appendPart(value, "回答の内容", measure.responseContent());
+        return value.toString();
+    }
+
+    private void appendPart(StringBuilder value, String label, String part) {
+        if (part != null && !part.isBlank()) {
+            if (!value.isEmpty()) {
+                value.append("／");
+            }
+            value.append(label).append("：").append(part.trim());
+        }
+    }
+
+    /** 項目16。対象外ならその旨と根拠、対象なら該当なしと抵触日を出す。 */
+    private List<Row> ledgerLimitationRows(ContractComplianceSnapshot s,
+                                           com.ses.entity.ContractComplianceWorkerSnapshot worker) {
+        LimitationExemptionType type = LimitationExemptionType.fromCode(s.getLimitationExemptionType());
+        String reason = type != null ? type.labelJa() : null;
+        String basis = s.getLimitationExemptionBasis();
+        List<Row> rows = new ArrayList<>();
+        if (reason != null) {
+            rows.add(itemRow("cpp.limitationExemptionType",
+                    "16. 期間制限の無い派遣である旨と根拠",
+                    "期間制限の対象外（" + reason + "）"
+                            + (basis == null || basis.isBlank() ? "" : "／根拠：" + basis.trim()),
+                    true));
+            rows.add(row("cpp.workplaceLimitationDate", "期間制限の対象外（" + reason + "）", false));
+            rows.add(row("cpp.organizationLimitationDate", "期間制限の対象外（" + reason + "）", false));
+            rows.add(row("cpp.limitationExemptionBasis", basis, true));
+            return rows;
+        }
+        rows.add(itemRow("cpp.limitationExemptionType", "16. 期間制限の無い派遣である旨と根拠",
+                "該当なし（期間制限を受ける派遣）", true));
+        rows.add(row("cpp.workplaceLimitationDate", date(s.getWorkplaceLimitationDate()), false));
+        rows.add(row("cpp.organizationLimitationDate", date(s.getOrganizationLimitationDate()), false));
+        return rows;
+    }
+
+    /** 項目17。届け出た後は「有（提出済み）」、無ければ理由と提出予定日を出す。 */
+    private List<Row> ledgerInsuranceRows(ContractComplianceSnapshot s,
+                                          com.ses.entity.ContractComplianceWorkerSnapshot worker) {
+        List<Row> rows = new ArrayList<>();
+        rows.add(itemRow("cpp.healthInsuranceStatus", "17. 健康保険の資格取得届の有無",
+                ledgerInsuranceValue(worker != null ? worker.getHealthInsuranceStatus()
+                                : s.getHealthInsuranceStatus(),
+                        worker != null ? worker.getHealthInsuranceMissingReason()
+                                : s.getHealthInsuranceMissingReason(),
+                        worker != null ? worker.getHealthInsuranceExpectedDate()
+                                : s.getHealthInsuranceExpectedDate()), true));
+        rows.add(itemRow("cpp.pensionInsuranceStatus", "17. 厚生年金保険の資格取得届の有無",
+                ledgerInsuranceValue(worker != null ? worker.getPensionInsuranceStatus()
+                                : s.getPensionInsuranceStatus(),
+                        worker != null ? worker.getPensionInsuranceMissingReason()
+                                : s.getPensionInsuranceMissingReason(),
+                        worker != null ? worker.getPensionInsuranceExpectedDate()
+                                : s.getPensionInsuranceExpectedDate()), true));
+        rows.add(itemRow("cpp.employmentInsuranceStatus", "17. 雇用保険の資格取得届の有無",
+                ledgerInsuranceValue(worker != null ? worker.getEmploymentInsuranceStatus()
+                                : s.getEmploymentInsuranceStatus(),
+                        worker != null ? worker.getEmploymentInsuranceMissingReason()
+                                : s.getEmploymentInsuranceMissingReason(),
+                        worker != null ? worker.getEmploymentInsuranceExpectedDate()
+                                : s.getEmploymentInsuranceExpectedDate()), true));
+        // 理由・提出予定日は単独の行でも出す（画面の項目名と対応させる）。
+        if (worker != null) {
+            rows.add(row("cpp.healthInsuranceMissingReason", worker.getHealthInsuranceMissingReason(), true));
+            rows.add(row("cpp.healthInsuranceExpectedDate", date(worker.getHealthInsuranceExpectedDate()), true));
+            rows.add(row("cpp.pensionInsuranceMissingReason", worker.getPensionInsuranceMissingReason(), true));
+            rows.add(row("cpp.pensionInsuranceExpectedDate", date(worker.getPensionInsuranceExpectedDate()), true));
+            rows.add(row("cpp.employmentInsuranceMissingReason", worker.getEmploymentInsuranceMissingReason(), true));
+            rows.add(row("cpp.employmentInsuranceExpectedDate", date(worker.getEmploymentInsuranceExpectedDate()), true));
+        }
+        return rows;
+    }
+
+    private String ledgerInsuranceValue(String status, String missingReason,
+                                        LocalDate expectedDate) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        if (InsuranceSubmissionStatus.SUBMITTED.equals(status)) {
+            return "有（提出済み）";
+        }
+        if (InsuranceSubmissionStatus.NOT_SUBMITTED.equals(status)) {
+            StringBuilder value = new StringBuilder("無（未提出");
+            if (missingReason != null && !missingReason.isBlank()) {
+                value.append("、理由：").append(missingReason.trim());
+            }
+            if (expectedDate != null) {
+                value.append("、提出予定日：").append(date(expectedDate));
+            }
+            return value.append("）").toString();
+        }
+        return "未確認";
+    }
+
+    /** 保存期限の印字値。派遣中はその旨、継続と労働契約終了の遅い方を分かるように出す。 */
+    private String retentionValue(ContractComplianceSnapshot s, DispatchLedgerData data) {
+        DispatchLedgerRetention.Result retention = data.retention();
+        if (retention == null) {
+            return s.getRetentionDueDate() == null ? null : date(s.getRetentionDueDate());
+        }
+        if (retention.ongoingDispatch()) {
+            return "派遣中（派遣の終了日から3年）";
+        }
+        StringBuilder value = new StringBuilder();
+        if (retention.dueDate() != null) {
+            value.append(retention.dueDate().format(DATE));
+        }
+        if (retention.chainEndDate() != null) {
+            value.append("（派遣終了日：").append(retention.chainEndDate().format(DATE));
+            if (retention.continued()) {
+                value.append("、同じ事業所・組織単位で3か月以内の次の派遣があるため継続");
+            }
+            value.append("）");
+        }
+        if (retention.employmentDueDate() != null) {
+            value.append("／教育訓練・相談の記録は労働契約の終了日から3年（")
+                    .append(retention.employmentDueDate().format(DATE)).append("）と遅い方");
+        } else if (retention.retentionUntil() == null && retention.dueDate() != null) {
+            value.append("／教育訓練・相談の記録は労働契約の終了日から3年と遅い方"
+                    + "（労働契約が続いているため未確定）");
+        }
+        return value.toString();
+    }
+
+    /**
+     * 就業実績の月表。確定した月の日ごとの記録を月ごとに表で付け、
+     * 予定と違う日には印を付ける。記録が無い月はその旨を出し、合計を作り出さない。
+     */
+    private List<Section> workActualSections(DispatchLedgerData data) {
+        List<Section> sections = new ArrayList<>();
+        if (data.workMonths().isEmpty()) {
+            sections.add(section("doc.section.workActuals", List.of(
+                    itemRow("doc.ledger.workActuals", "就業実績",
+                            "就業実績の記録がありません", false))));
+            return sections;
+        }
+        boolean first = true;
+        for (DispatchLedgerData.WorkMonth month : data.workMonths()) {
+            String monthLabel = month.month().getYear() + "年" + month.month().getMonthValue() + "月";
+            String title = (first ? "就業実績 " : "") + monthLabel;
+            first = false;
+            if (!month.recorded()) {
+                sections.add(section(title, List.of(
+                        itemRow("doc.ledger.workActuals", monthLabel + "の就業実績",
+                                "就業実績の記録がありません", false))));
+                continue;
+            }
+            List<List<String>> tableRows = new ArrayList<>();
+            for (DispatchLedgerData.WorkDay day : month.days()) {
+                tableRows.add(List.of(
+                        day.workDate() == null ? "" : day.workDate().format(DATE),
+                        day.startTime() == null ? "" : timeLabel(day.startTime()),
+                        day.endTime() == null ? ""
+                                : (day.endNextDay() ? "翌" : "") + timeLabel(day.endTime()),
+                        day.breakMinutes() + "分",
+                        durationLabel(day.workedMinutes()),
+                        day.differsFromPlan() ? "※予定と異なる" : ""));
+            }
+            String total = "合計 " + durationLabel(month.totalWorkedMinutes());
+            if (month.reportTotalMinutes() != null
+                    && month.reportTotalMinutes() != month.totalWorkedMinutes()) {
+                total += "（作業報告書の合計 " + durationLabel(month.reportTotalMinutes()) + "）";
+            }
+            tableRows.add(List.of(total, "", "", "", durationLabel(month.totalWorkedMinutes()), ""));
+            sections.add(new Section(title, List.of(),
+                    List.of("doc.ledger.workDate", "cpp.workStartMinute", "cpp.workEndMinute",
+                            "doc.ledger.breakMinutes", "doc.ledger.workedTime",
+                            "doc.ledger.planDifference"),
+                    tableRows));
+        }
+        return sections;
+    }
+
+    private String timeLabel(java.time.LocalTime time) {
+        return String.format("%d:%02d", time.getHour(), time.getMinute());
+    }
+
+    private String durationLabel(int minutes) {
+        return (minutes / 60) + "時間" + String.format("%02d", Math.abs(minutes % 60)) + "分";
     }
 
     /**
@@ -666,7 +1204,9 @@ public class ComplianceDocumentGenerator {
      * 就業条件明示書の抵触日の行。対象外ならその旨と理由を出し、
      * 期間制限に反すると派遣先が労働契約を申し込んだとみなされる旨を必ず出す。
      */
-    private List<Row> limitationRowsWithDeemedOffer(ContractComplianceSnapshot s) {
+    private List<Row> limitationRowsWithDeemedOffer(
+            ContractComplianceSnapshot s,
+            com.ses.entity.ContractComplianceWorkerSnapshot worker) {
         List<Row> rows = new ArrayList<>(limitationRows(s, true));
         rows.add(row("doc.deemedOffer",
                 "派遣可能期間の制限に違反して労働者派遣が行われた場合、"
@@ -716,60 +1256,6 @@ public class ComplianceDocumentGenerator {
             rows.add(row("cpp.limitationExemptionTo", date(s.getLimitationExemptionTo()), true));
         }
         return rows;
-    }
-
-    /**
-     * 派遣労働者の行（台帳・通知書で共通、#1021）。
-     * worker snapshot があれば氏名・雇用主名称・性別・年齢区分・無期／有期・
-     * 雇用契約期間・60歳以上を出す。プレビューで値が無い所は「未登録」と出す。
-     */
-    private List<Row> workerRows(String engineerName,
-                                 com.ses.entity.ContractComplianceWorkerSnapshot worker,
-                                 boolean preview) {
-        List<Row> rows = new ArrayList<>();
-        String name = worker != null && worker.getWorkerName() != null
-                ? worker.getWorkerName() : engineerName;
-        rows.add(row("doc.workerName", unregistered(name, preview), true));
-        if (worker == null) {
-            return rows;
-        }
-        rows.add(row("doc.employerName", unregistered(worker.getEmployerName(), preview), true));
-        rows.add(row("doc.workerGender", unregistered(worker.getGender(), preview), true));
-        rows.add(row("doc.workerAgeBand", unregistered(worker.getAgeBand(), preview), true));
-        rows.add(row("doc.workerEmploymentTerm",
-                unregistered(employmentTermLabel(worker.getEmploymentTermType()), preview), true));
-        rows.add(row("doc.workerEmploymentPeriod",
-                unregistered(employmentPeriod(worker), preview), true));
-        rows.add(row("doc.workerIndefinite",
-                unregistered(flag(worker.getIndefiniteWorkerFlag()), preview), true));
-        rows.add(row("doc.workerOver60",
-                unregistered(flag(worker.getAgeOver60Flag()), preview), true));
-        return rows;
-    }
-
-    /**
-     * 保険3種の行。worker snapshot があればその現在値（未提出の理由・提出予定日を含む）を、
-     * 無ければ profile snapshot の値を出す。プレビューで値が無い所は「未登録」と出す。
-     */
-    private List<Row> insuranceRows(ContractComplianceSnapshot s,
-                                    com.ses.entity.ContractComplianceWorkerSnapshot worker,
-                                    boolean preview) {
-        if (worker == null) {
-            return List.of(
-                    row("cpp.healthInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(s.getHealthInsuranceStatus()), preview), true),
-                    row("cpp.pensionInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(s.getPensionInsuranceStatus()), preview), true),
-                    row("cpp.employmentInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(s.getEmploymentInsuranceStatus()), preview), true));
-        }
-        return List.of(
-                row("cpp.healthInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(worker.getHealthInsuranceStatus()), preview), true),
-                row("cpp.healthInsuranceMissingReason", worker.getHealthInsuranceMissingReason(), true),
-                row("cpp.healthInsuranceExpectedDate", date(worker.getHealthInsuranceExpectedDate()), true),
-                row("cpp.pensionInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(worker.getPensionInsuranceStatus()), preview), true),
-                row("cpp.pensionInsuranceMissingReason", worker.getPensionInsuranceMissingReason(), true),
-                row("cpp.pensionInsuranceExpectedDate", date(worker.getPensionInsuranceExpectedDate()), true),
-                row("cpp.employmentInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(worker.getEmploymentInsuranceStatus()), preview), true),
-                row("cpp.employmentInsuranceMissingReason", worker.getEmploymentInsuranceMissingReason(), true),
-                row("cpp.employmentInsuranceExpectedDate", date(worker.getEmploymentInsuranceExpectedDate()), true));
     }
 
     /** 無期／有期の印字値。旧行の日本語の値はそのまま出す。 */
@@ -888,9 +1374,11 @@ public class ComplianceDocumentGenerator {
             List<Row> rows = section.rows().stream()
                     .map(row -> row.sensitive()
                                     && !(manager && row.managerVisible() && row.value() != null)
-                            ? new Row(row.labelKey(), MASK_VALUE, true, row.managerVisible()) : row)
+                            ? new Row(row.labelKey(), MASK_VALUE, true, row.managerVisible(),
+                                    row.labelOverride()) : row)
                     .toList();
-            result.add(new Section(section.titleKey(), rows));
+            result.add(new Section(section.titleKey(), rows, section.columns(),
+                    section.tableRows()));
         }
         return result;
     }

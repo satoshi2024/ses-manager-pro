@@ -17,6 +17,14 @@ public interface ComplianceDocumentService {
 
     List<ComplianceDocumentDeliveryDto> list(Long contractId);
 
+    /**
+     * 派遣管理「台帳」タブの一覧（#1023）。派遣元事業所・無期／有期・派遣先・期間で絞る。
+     * 管理者・HRだけ。本文は含めない。
+     */
+    java.util.List<com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
+            Long dispatchOfficeId, String employmentTermType, Long customerId,
+            java.time.LocalDate from, java.time.LocalDate to);
+
     ComplianceDocumentDeliveryDto generate(Long contractId, ComplianceDocumentGenerateRequest request);
 
     /** プレビューPDFを返す（透かし付き・DB保存なし・§9.6）。 */

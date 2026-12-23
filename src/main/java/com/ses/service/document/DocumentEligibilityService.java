@@ -294,6 +294,30 @@ public class DocumentEligibilityService {
     }
 
     /**
+     * 確定済み・版追加済み文書の保存期限を {@code retentionUntil} へ延ばす（状態は変えない、#1023）。
+     * 未設定なら設定し、設定済みなら遅い場合だけ書き換える。保存期限を早めることはしない。
+     * 延ばす方向は保全側のため legal hold 中でも行う。証跡利用可否は保存期限に依存しないため増分しない。
+     *
+     * @return 保存期限を変えた場合 true。既に同日以後の期限・対象外の状態・
+     *         snapshot の後に更新された場合は何もせず false
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public boolean extendRetention(Document snapshot, LocalDate retentionUntil) {
+        Objects.requireNonNull(retentionUntil, "retentionUntil");
+        AuthorizationEpochAnchor.Document anchor = anchorOf(snapshot);
+        fence.lockForUpdate(anchor);
+        long version = requireVersion(snapshot);
+        return documentMapper.update(null, new LambdaUpdateWrapper<Document>()
+                .eq(Document::getId, anchor.documentId())
+                .eq(Document::getTenantId, anchor.tenantId())
+                .eq(Document::getVersion, version)
+                .in(Document::getStatus, STATUS_CONFIRMED, STATUS_AMENDED)
+                .and(w -> w.isNull(Document::getRetentionUntil).or().lt(Document::getRetentionUntil, retentionUntil))
+                .set(Document::getRetentionUntil, retentionUntil)
+                .set(Document::getVersion, version + 1)) == 1;
+    }
+
+    /**
      * 確定済み・版追加済みの文書の起算日と保存期限を後ろへ延ばす（状態は変えない）。短くする変更はしない。
      * 起算日を持つ業務の台帳（労使協定の有効期間の末日など）を延ばしたときに使う（#1026）。
      * 保存を長くするだけなので、legal hold 中でも変えてよい。

@@ -20,6 +20,7 @@ public class ContractComplianceProfileSaveDto {
     private Long workplaceId;
     private Long workplaceUnitId;
     private Long dispatchOfficeId;
+    private String businessClassificationCode;
 
     private String workDescription;
     private Integer statutoryJobFlag;
@@ -59,6 +60,8 @@ public class ContractComplianceProfileSaveDto {
     private Integer overtimeDailyLimit;
     private Integer overtimeMonthlyLimit;
     private Integer overtimeYearlyLimit;
+    /** 就業日以外の日の就業の定め（#1023）。 */
+    private String holidayWorkDetail;
     private LocalDate overtimePeriodFrom;
     private LocalDate overtimePeriodTo;
 

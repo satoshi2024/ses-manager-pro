@@ -75,6 +75,10 @@ public class NotificationGenerateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DispatchMarginService dispatchMarginService;
 
+    /** 事業報告書など年3報告の期限通知（#1028）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DispatchAnnualReportService dispatchAnnualReportService;
+
     public void generateAll() {
         // 通知生成はHTTP主体の暗黙tenantにも、無指定のdefaultにも依存しない。
         tenant();
@@ -95,6 +99,7 @@ public class NotificationGenerateService {
         attendanceDiscrepancyWarning();
         laborAgreementExpiry();
         dispatchMarginUnconfirmed();
+        dispatchReportDeadlines();
     }
 
     /**
@@ -124,6 +129,22 @@ public class NotificationGenerateService {
             dispatchMarginService.notifyOverdueUnconfirmed();
         } catch (Exception e) {
             log.warn("マージン率等の未確定通知の生成に失敗しました: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 年3報告（様式第11号・第12号・第12号-2）の期限の60・30・7日前に
+     * 管理者とHRへ通知する（#1028）。提出済みは止まる。
+     * 重複防止は事業所・報告・年度・段階を含むdedupe keyで行う。
+     */
+    public void dispatchReportDeadlines() {
+        if (dispatchAnnualReportService == null) {
+            return;
+        }
+        try {
+            dispatchAnnualReportService.notifyReportDeadlines();
+        } catch (Exception e) {
+            log.warn("事業報告の期限通知の生成に失敗しました: {}", e.getMessage());
         }
     }
 

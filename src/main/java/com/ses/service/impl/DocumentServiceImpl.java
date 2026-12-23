@@ -912,6 +912,26 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void confirmWithRetentionUntil(Long documentId, LocalDate retentionUntil) {
+        Document doc = getDocumentForUpdateOrThrow(documentId);
+        if ("DRAFT".equals(doc.getStatus())) {
+            documentEligibilityService.confirm(doc, retentionUntil);
+            log.info("[文書台帳] 確定（保存期限指定）: documentId={} retentionUntil={}",
+                    documentId, retentionUntil);
+            return;
+        }
+        if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
+            if (retentionUntil != null) {
+                // 期限は延ばす方向だけ。早める・消すことはしない（#1023）。
+                documentEligibilityService.extendRetention(doc, retentionUntil);
+            }
+            return;
+        }
+        throw BusinessException.of(400, "error.document.notDraft");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void extendRetention(Long documentId, LocalDate transactionDate) {
         Document doc = getDocumentForUpdateOrThrow(documentId);
         doc.setTransactionDate(transactionDate);

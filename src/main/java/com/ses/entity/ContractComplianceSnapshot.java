@@ -90,6 +90,8 @@ public class ContractComplianceSnapshot extends BaseEntity {
     private Integer overtimeDailyLimit;
     private Integer overtimeMonthlyLimit;
     private Integer overtimeYearlyLimit;
+    /** 就業日以外の日の就業の定め（生成時点、#1023）。 */
+    private String holidayWorkDetail;
     private LocalDate overtimePeriodFrom;
     private LocalDate overtimePeriodTo;
 

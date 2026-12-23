@@ -96,6 +96,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     /** 複数休憩（#1024）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ComplianceBreakDetailMapper breakDetailMapper;
+    /** 事業報告の業務の分類（#1028）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DispatchBusinessClassificationMapper businessClassificationMapper;
 
     @Override
     public ContractComplianceProfileDetailDto detail(Long contractId) {
@@ -134,6 +137,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 profile == null ? null : profile.getWorkplaceUnitId()));
         dto.setDispatchOffices(dispatchOfficeOptions(contract.getLegalEntityId(),
                 profile == null ? null : profile.getDispatchOfficeId()));
+        dto.setBusinessClassifications(businessClassificationOptions());
         dto.setCustomerContacts(customerContactOptions(contract.getCustomerId()));
         dto.setDispatchResponsibleUsers(dispatchResponsibleUserOptions());
         dto.setOvertimeAgreements(overtimeAgreementOptions());
@@ -305,6 +309,30 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     }
 
     /** 派遣元事業所の選択肢（#1020）。契約の法人で使える有効なもの＋現在選択中（無効でも表示保持）。 */
+    /** 事業報告の業務の分類の選択肢（最も新しい様式年度の分類。#1028）。 */
+    private List<ContractComplianceProfileDetailDto.BusinessClassificationOptionDto>
+            businessClassificationOptions() {
+        if (businessClassificationMapper == null) {
+            return List.of();
+        }
+        List<com.ses.entity.DispatchBusinessClassification> all =
+                businessClassificationMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.DispatchBusinessClassification>()
+                                .eq(com.ses.entity.DispatchBusinessClassification::getActiveFlag, 1)
+                                .orderByDesc(com.ses.entity.DispatchBusinessClassification::getFormYear)
+                                .orderByAsc(com.ses.entity.DispatchBusinessClassification::getSortOrder));
+        if (all.isEmpty()) {
+            return List.of();
+        }
+        int latest = all.get(0).getFormYear();
+        return all.stream()
+                .filter(c -> c.getFormYear() == latest)
+                .map(c -> new ContractComplianceProfileDetailDto
+                        .BusinessClassificationOptionDto(c.getCode(),
+                        c.getCode() + " " + c.getName()))
+                .toList();
+    }
+
     private List<OptionDto> dispatchOfficeOptions(Long legalEntityId, Long currentOfficeId) {
         return dispatchOfficeMapper.selectList(new LambdaQueryWrapper<DispatchOffice>()
                         .and(w -> w.eq(DispatchOffice::getStatus, "ACTIVE")
@@ -546,6 +574,15 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             if (!com.ses.service.compliance.DispatchOfficeSelector.isUsable(office, contract.getLegalEntityId())) {
                 throw BusinessException.of(400, "contract.compliance.dispatchOfficeLegalEntityMismatch");
             }
+        }
+        if (dto.getBusinessClassificationCode() != null
+                && !dto.getBusinessClassificationCode().isBlank()
+                && businessClassificationMapper != null
+                && businessClassificationMapper.selectCount(
+                        new LambdaQueryWrapper<com.ses.entity.DispatchBusinessClassification>()
+                                .eq(com.ses.entity.DispatchBusinessClassification::getCode,
+                                        dto.getBusinessClassificationCode().trim())) == 0) {
+            throw BusinessException.of(400, "contract.compliance.invalidBusinessClassification");
         }
         if (dto.getCommandPersonContactId() != null) {
             requireContactOfCustomer(dto.getCommandPersonContactId(), contract, "contract.compliance.invalidContact");

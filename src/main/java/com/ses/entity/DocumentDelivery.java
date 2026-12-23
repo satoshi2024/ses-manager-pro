@@ -63,6 +63,10 @@ public class DocumentDelivery extends BaseEntity {
     private String limitedDocumentSha256;
     private String deliveryBusinessKey;
     private String generationState;
+    /** 台帳の有効な記録と就業実績の内容hash（#1023。台帳以外はNULL）。 */
+    private String ledgerContentHash;
+    /** 台帳の保存期限（確定して保管した時点の計算値、#1023）。 */
+    private java.time.LocalDate ledgerRetentionDueDate;
 
     @Version
     private Integer version;

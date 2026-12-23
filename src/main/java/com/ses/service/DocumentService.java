@@ -150,6 +150,17 @@ public interface DocumentService {
     void confirmIfDraft(Long documentId);
 
     /**
+     * 文書を確定し、業務側で計算した保存期限を固定する（#1023 台帳）。
+     * 保存期限は未設定なら設定し、設定済みなら遅い方へだけ延ばす（早めない）。
+     * {@code retentionUntil} が null（派遣中・労働契約継続中で未確定）の場合は
+     * 確定だけ行い、保存期限は未設定のままにして廃棄候補にしない。
+     * 期限が来ても自動で消さない（廃棄は既存の申請・承認の流れ）。
+     */
+    default void confirmWithRetentionUntil(Long documentId, java.time.LocalDate retentionUntil) {
+        confirmIfDraft(documentId);
+    }
+
+    /**
      * 起算日を {@code transactionDate} に改め、種別の保存年数から保存期限を計算し直して延ばす（#1026）。
      * 今の保存期限より短くなる場合と、廃棄済みなど確定済みでない文書は何も変えない。
      *

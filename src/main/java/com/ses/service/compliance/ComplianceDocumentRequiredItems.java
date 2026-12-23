@@ -9,9 +9,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * 法定帳票3種（派遣先通知書・就業条件明示書・個別契約書）の必須項目（#1024）。
+ * 法定帳票の必須項目（#1024の3帳票と、#1023の派遣元管理台帳21項目）。
  * 必須の項目が空なら本番用を作らず、不足した項目名を出す。プレビューは作れる。
- * 値が無い項目を推測で埋めない。台帳（#1023）と待遇明示書（#1026）は対象外。
+ * 値が無い項目を推測で埋めない。待遇明示書（#1026）は対象外。
+ * 台帳の記録（苦情・訓練・相談・雇用安定措置）が無いことは不足にしない
+ * （該当なし・未実施として出す）。
  *
  * <p>返すのは文言keyの列で、エラー表示時に利用者の言語の項目名へ解決する
  * （SafeErrorPolicy）。項目名の日本語は法令の言い方を正とする。</p>
@@ -33,8 +35,12 @@ public final class ComplianceDocumentRequiredItems {
         boolean notice = ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(documentType);
         boolean employment = ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS.equals(documentType);
         boolean individual = ComplianceDocumentGenerator.TYPE_INDIVIDUAL_CONTRACT.equals(documentType);
-        if (!notice && !employment && !individual) {
+        boolean ledger = ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER.equals(documentType);
+        if (!notice && !employment && !individual && !ledger) {
             return List.of();
+        }
+        if (ledger) {
+            return missingLedger(s, worker, engineerName);
         }
 
         if (individual) {
@@ -183,7 +189,7 @@ public final class ComplianceDocumentRequiredItems {
                     s.getEmploymentStabilityPreference());
 
             // 抵触日（対象外なら理由の根拠）
-            if (isExempt(s)) {
+            if (isExempt(s, worker)) {
                 require(missing, "cpp.limitationExemptionBasis", s.getLimitationExemptionBasis());
             } else {
                 if (s.getWorkplaceLimitationDate() == null) {
@@ -228,11 +234,125 @@ public final class ComplianceDocumentRequiredItems {
     }
 
     /**
-     * 期間制限の対象外か。帳票の印字と同じく、生成時に snapshot へ固定した理由コードだけを見る。
-     * worker の無期・60歳以上は生成日の値で、これを使うと抵触日が空のまま不足に気付けない（#1025）。
+     * 台帳21項目のうち、値が無ければ本番用を作らない項目（#1023）。
+     * 記録の有無（項目12・18〜21）と紹介予定派遣（項目13、行わない）は不足にしない。
      */
-    static boolean isExempt(ContractComplianceSnapshot s) {
-        return LimitationExemptionType.fromCode(s.getLimitationExemptionType()) != null;
+    private static List<String> missingLedger(ContractComplianceSnapshot s,
+                                              ContractComplianceWorkerSnapshot worker,
+                                              String engineerName) {
+        LinkedHashSet<String> missing = new LinkedHashSet<>();
+        // 冒頭と項目5〜7: 派遣元事業所・許可番号・派遣先・事業所・組織単位
+        require(missing, "doc.party.name", s.getPartyName());
+        require(missing, "doc.dispatchOfficeName", s.getDispatchOfficeName());
+        require(missing, "doc.dispatchLicenseNumber", s.getDispatchLicenseNumber());
+        require(missing, "doc.customerName", s.getCustomerName());
+        require(missing, "doc.workplaceName", s.getWorkplaceName());
+        require(missing, "doc.workplaceAddress", s.getWorkplaceAddress());
+        if (isBlank(s.getOrganizationUnit()) && isBlank(s.getWorkplaceDepartment())) {
+            missing.add("doc.organizationUnit");
+        }
+        // 項目1〜4: 氏名・協定対象・無期／有期と契約期間・60歳以上
+        String workerName = worker != null && !isBlank(worker.getWorkerName())
+                ? worker.getWorkerName() : engineerName;
+        require(missing, "doc.workerName", workerName);
+        if (s.getAgreementTargetFlag() == null) {
+            missing.add("cpp.agreementTargetFlag");
+        }
+        if (worker == null) {
+            missing.add("doc.workerEmploymentTerm");
+            missing.add("doc.workerOver60");
+        } else {
+            require(missing, "doc.workerEmploymentTerm", worker.getEmploymentTermType());
+            if (EngineerDispatchEmployment.TERM_FIXED_TERM.equals(worker.getEmploymentTermType())
+                    && (worker.getEmploymentFrom() == null || worker.getEmploymentTo() == null)) {
+                missing.add("doc.workerEmploymentPeriod");
+            }
+            if (worker.getAgeOver60Flag() == null) {
+                missing.add("doc.workerOver60");
+            }
+        }
+        // 項目8〜11: 期間・就業日・始業終業・休憩・業務・責任の程度
+        if (s.getDispatchFrom() == null || s.getDispatchTo() == null) {
+            missing.add("doc.period");
+        }
+        require(missing, "cpp.workDayCode", s.getWorkDayCode());
+        if (s.getWorkStartMinute() == null) {
+            missing.add("cpp.workStartMinute");
+        }
+        if (s.getWorkEndMinute() == null) {
+            missing.add("cpp.workEndMinute");
+        }
+        if (isBlank(s.getBreakDetailsSnapshot())
+                || ("なし".equals(s.getBreakDetailsSnapshot().trim()) && workSpanMinutes(s) > 360)) {
+            missing.add("doc.breakDetails");
+        }
+        require(missing, "cpp.workDescription", s.getWorkDescription());
+        if (s.getStatutoryJobFlag() == null) {
+            missing.add("cpp.statutoryJobFlag");
+        } else if (Integer.valueOf(1).equals(s.getStatutoryJobFlag())) {
+            require(missing, "cpp.statutoryJobReference", s.getStatutoryJobReference());
+        }
+        require(missing, "cpp.responsibilityLevel", s.getResponsibilityLevel());
+        require(missing, "cpp.responsibilityDetail", s.getResponsibilityDetail());
+        // 項目14: 両責任者（部署・役職・氏名・電話）
+        require(missing, "cpp.dispatchResponsibleName", s.getDispatchResponsibleName());
+        require(missing, "cpp.dispatchResponsibleDepartment", s.getDispatchResponsibleDepartment());
+        require(missing, "cpp.dispatchResponsibleTitle", s.getDispatchResponsibleTitle());
+        require(missing, "cpp.dispatchResponsiblePhone", s.getDispatchResponsiblePhone());
+        require(missing, "cpp.clientResponsibleName", s.getClientResponsibleName());
+        require(missing, "cpp.clientResponsibleDepartment", s.getClientResponsibleDepartment());
+        require(missing, "cpp.clientResponsibleTitle", s.getClientResponsibleTitle());
+        require(missing, "cpp.clientResponsiblePhone", s.getClientResponsiblePhone());
+        // 項目15: 時間外（日・月・年）と就業日以外の就業の定め
+        if (s.getOvertimeDailyLimit() == null) {
+            missing.add("cpp.overtimeDailyLimit");
+        }
+        if (s.getOvertimeMonthlyLimit() == null) {
+            missing.add("cpp.overtimeMonthlyLimit");
+        }
+        if (s.getOvertimeYearlyLimit() == null) {
+            missing.add("cpp.overtimeYearlyLimit");
+        }
+        require(missing, "cpp.holidayWorkDetail", s.getHolidayWorkDetail());
+        // 項目16: 対象外なら根拠、対象なら抵触日
+        if (isExempt(s, worker)) {
+            if (LimitationExemptionType.fromCode(s.getLimitationExemptionType()) != null) {
+                require(missing, "cpp.limitationExemptionBasis", s.getLimitationExemptionBasis());
+            }
+        } else {
+            if (s.getWorkplaceLimitationDate() == null) {
+                missing.add("cpp.workplaceLimitationDate");
+            }
+            if (s.getOrganizationLimitationDate() == null) {
+                missing.add("cpp.organizationLimitationDate");
+            }
+        }
+        // 項目17: 保険3種（届出の有無と、無ければ理由）
+        requireInsurance(missing, "cpp.healthInsuranceStatus",
+                worker != null ? worker.getHealthInsuranceStatus() : s.getHealthInsuranceStatus(),
+                worker != null ? worker.getHealthInsuranceMissingReason()
+                        : s.getHealthInsuranceMissingReason());
+        requireInsurance(missing, "cpp.pensionInsuranceStatus",
+                worker != null ? worker.getPensionInsuranceStatus() : s.getPensionInsuranceStatus(),
+                worker != null ? worker.getPensionInsuranceMissingReason()
+                        : s.getPensionInsuranceMissingReason());
+        requireInsurance(missing, "cpp.employmentInsuranceStatus",
+                worker != null ? worker.getEmploymentInsuranceStatus()
+                        : s.getEmploymentInsuranceStatus(),
+                worker != null ? worker.getEmploymentInsuranceMissingReason()
+                        : s.getEmploymentInsuranceMissingReason());
+        return List.copyOf(new ArrayList<>(missing));
+    }
+
+    /** 期間制限の対象外か（理由コード、または無期・60歳以上の自動判定）。 */
+    static boolean isExempt(ContractComplianceSnapshot s,
+                            ContractComplianceWorkerSnapshot worker) {
+        if (LimitationExemptionType.fromCode(s.getLimitationExemptionType()) != null) {
+            return true;
+        }
+        return worker != null
+                && (Integer.valueOf(1).equals(worker.getIndefiniteWorkerFlag())
+                || Integer.valueOf(1).equals(worker.getAgeOver60Flag()));
     }
 
     private static void requireInsurance(LinkedHashSet<String> missing, String labelKey,

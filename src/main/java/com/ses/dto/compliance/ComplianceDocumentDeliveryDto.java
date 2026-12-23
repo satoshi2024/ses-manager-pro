@@ -30,4 +30,6 @@ public class ComplianceDocumentDeliveryDto {
      * 帳票種別ごとの最新交付行にだけ付け、作り直すと消える。
      */
     private boolean contentChangedAfterDelivery;
+    /** 台帳の保存期限（#1023。派遣中・未確定はnull）。 */
+    private java.time.LocalDate ledgerRetentionDueDate;
 }

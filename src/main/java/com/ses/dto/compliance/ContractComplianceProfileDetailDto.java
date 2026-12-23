@@ -43,6 +43,18 @@ public class ContractComplianceProfileDetailDto {
         private Long workplaceId;
     }
 
+    /** 事業報告の業務の分類の選択肢（日本標準職業分類の中分類。#1028） */
+    private List<BusinessClassificationOptionDto> businessClassifications;
+
+    /** 業務分類の選択肢（番号・名称）。 */
+    @Data
+    @lombok.AllArgsConstructor
+    @lombok.NoArgsConstructor
+    public static class BusinessClassificationOptionDto {
+        private String code;
+        private String name;
+    }
+
     /** 顧客担当者選択肢（契約の顧客に属するもの。指揮命令者・派遣先責任者で共用、#576） */
     private List<OptionDto> customerContacts;
 
