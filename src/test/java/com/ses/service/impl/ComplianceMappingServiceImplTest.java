@@ -258,12 +258,16 @@ class ComplianceMappingServiceImplTest {
         assertEquals("PROVISIONAL_REVIEWED", v2Active.getStatus(), "active_slotがNULLのためstatus=PROVISIONAL_REVIEWEDを維持");
         assertEquals(1, v2Active.getFutureSlot(), "既存ACTIVEがあるためfuture_slot=1");
 
-        // Version 3: 2件目のfutureはcreate時点で拒否される（N1）
-        assertThrows(com.ses.common.exception.BusinessException.class,
-                () -> complianceMappingService.create(
-                        "G2-MAPPING", "MAPPING-2027-01-V3",
-                        testAsOf().plusYears(3), testAsOf().plusYears(4), allSources()),
-                "2件目future候補はcreate時点で拒否される");
+        // Version 3: 予約済みの次期版がある間は、2件目を予約できない
+        ComplianceMappingVersion v3 = complianceMappingService.create(
+                "G2-MAPPING", "MAPPING-2027-01-V3", nextFrom(), nextTo(), allSources());
+        setupPolicy(v3.getId());
+        complianceMappingService.transition(v3.getId(), "PROVISIONAL_REVIEWED");
+        ComplianceMappingApprovalEvent app3 = complianceApprovalService.approve(v3.getId(), workplaceId, "v3確認", insertEvidenceVersion()[0], insertEvidenceVersion()[1]);
+        setupExternalReviewGate(v3.getId());
+        assertEquals("compliance.gate.futureSlotAlreadyExists", assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> complianceMappingService.transition(v3.getId(), "ACTIVE", app3.getId())).getMessageKey());
 
         // Promote: v2をactive_slot=1へ昇格、v1はSUPERSEDED化
         ComplianceMappingVersion promoted = complianceMappingService.promoteFutureToActive(v2.getId());
@@ -340,22 +344,52 @@ class ComplianceMappingServiceImplTest {
     }
 
     @Test
-    void createは将来候補asOf未満でfuture_slotを1予約し同一マスタコードの2件目を409で拒否する() {
-        // effectiveFrom > now (e.g. 2099-01-01) -> future candidate
+    void 開始日が未来の版は枠を取らず間違えても新しい版で登録し直せる() {
         LocalDate futureFrom = testAsOf().plusYears(10);
-        ComplianceMappingVersion futureCandidate = complianceMappingService.create(
-                "G2-MAPPING-FUTURE-RESERVE", "MAPPING-2099-01",
-                futureFrom, null, allSources());
+        for (String mappingVersion : List.of("MAPPING-2099-01", "MAPPING-2099-02")) {
+            ComplianceMappingVersion draft = complianceMappingService.create(
+                    "G2-MAPPING-FUTURE-RESERVE", mappingVersion, futureFrom, null, allSources());
+            assertNull(draft.getFutureSlot(), "枠は審査を終えて有効化した時に取る");
+        }
+    }
 
-        assertNotNull(futureCandidate.getId());
-        assertEquals(1, futureCandidate.getFutureSlot(), "作成時asOf<effectiveFromによりfuture_slot=1が予約される");
+    /** 予約枠があっても、有効化と同じ審査が揃うまで昇格できない（#1059 レビュー高1）。 */
+    @Test
+    void promoteFutureToActiveは審査が揃わない版を拒否する() {
+        jdbcTemplate.update("INSERT INTO m_customer (company_name) VALUES ('promote gate customer')");
+        jdbcTemplate.update("INSERT INTO m_workplace (tenant_id, customer_id, name, organization_unit) "
+                + "SELECT 'default', id, 'promote gate workplace', '開発部' FROM m_customer WHERE company_name='promote gate customer'");
+        Long workplaceId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE name='promote gate workplace'", Long.class);
+        Long firstAssignment = complianceGateAdminService.createAssignment(
+                workplaceId, 1L, java.time.LocalDateTime.now().minusDays(1)).getId();
+        ComplianceMappingVersion version = complianceMappingService.create(
+                "G2-MAPPING-PROMOTE-GATE", "MAPPING-PROMOTE-GATE", currentFrom(), currentTo(), allSources());
 
-        // 2件目の将来候補作成は 409 futureSlotAlreadyExists で拒否
-        com.ses.common.exception.BusinessException ex = assertThrows(com.ses.common.exception.BusinessException.class,
-                () -> complianceMappingService.create(
-                        "G2-MAPPING-FUTURE-RESERVE", "MAPPING-2099-02",
-                        futureFrom, null, allSources()));
-        assertEquals(409, ex.getCode());
+        assertPromoteRejected(version.getId(), "compliance.gate.promoteNotReviewed"); // 下書き
+        setupPolicy(version.getId());
+        complianceMappingService.transition(version.getId(), "PROVISIONAL_REVIEWED");
+        assertPromoteRejected(version.getId(), "compliance.gate.approvalRequired"); // 承認無し
+        Long[] evidence = insertEvidenceVersion();
+        complianceApprovalService.approve(version.getId(), workplaceId, "確認", evidence[0], evidence[1]);
+        assertPromoteRejected(version.getId(), "compliance.gate.externalReviewIncomplete"); // 採用無し
+        setupExternalReviewGate(version.getId());
+
+        // 同じ人を指名し直すと前の承認は使えないが、もう一度承認すれば昇格できる（中1）
+        Long secondAssignment = complianceGateAdminService.createAssignment(
+                workplaceId, 1L, java.time.LocalDateTime.now().minusMinutes(1)).getId();
+        org.junit.jupiter.api.Assertions.assertNotEquals(firstAssignment, secondAssignment);
+        assertPromoteRejected(version.getId(), "compliance.gate.assignmentNotOpen");
+        complianceApprovalService.approve(version.getId(), workplaceId, "再確認", evidence[0], evidence[1]);
+        assertEquals("ACTIVE", complianceMappingService.promoteFutureToActive(version.getId()).getStatus());
+    }
+
+    private void assertPromoteRejected(Long mappingId, String messageKey) {
+        jdbcTemplate.update("UPDATE m_compliance_mapping_version SET future_slot=1 WHERE id=?", mappingId);
+        assertEquals(messageKey, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> complianceMappingService.promoteFutureToActive(mappingId)).getMessageKey());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_compliance_mapping_version "
+                + "WHERE id=? AND status='ACTIVE'", Integer.class, mappingId));
     }
 
     @Test
@@ -435,124 +469,7 @@ class ComplianceMappingServiceImplTest {
      * review/verification/adoption eventを直接INSERTし、gate採用条件（§3.2 K3）を満たすfixtureを作る。
      */
     private void setupExternalReviewGate(Long mappingId) {
-        com.ses.entity.ComplianceMappingVersion version = versionMapper.selectById(mappingId);
-        // fixture: reviewer type・subject（存在しなければ作成）
-        Integer typeCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM m_compliance_external_reviewer_type WHERE type_code='LABOR_CONSULTANT'", Integer.class);
-        if (typeCount == null || typeCount == 0) {
-            jdbcTemplate.update("INSERT INTO m_compliance_external_reviewer_type "
-                    + "(tenant_id, type_code, display_name, credential_label, enabled) VALUES ('default','LABOR_CONSULTANT','社労士','社労士登録番号',1)");
-        }
-        Integer subjectCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM t_compliance_external_reviewer_subject WHERE subject_code='SUBJ-TEST'", Integer.class);
-        if (subjectCount == null || subjectCount == 0) {
-            jdbcTemplate.update("INSERT INTO t_compliance_external_reviewer_subject "
-                    + "(tenant_id, subject_code, display_name, organization_name, person_fingerprint_snapshot, fingerprint_key_version, created_by) "
-                    + "VALUES ('default','SUBJ-TEST','確認対象者','確認組織', REPEAT('c',64), 'v1', 1)");
-        }
-        String reviewChainId = "CHAIN-" + mappingId;
-        Long reviewerTypeId = jdbcTemplate.queryForObject(
-                "SELECT id FROM m_compliance_external_reviewer_type WHERE type_code='LABOR_CONSULTANT'", Long.class);
-        Long subjectId = jdbcTemplate.queryForObject(
-                "SELECT id FROM t_compliance_external_reviewer_subject WHERE subject_code='SUBJ-TEST'", Long.class);
-        Long groupId = jdbcTemplate.queryForObject(
-                "SELECT id FROM m_compliance_mapping_review_requirement_group WHERE mapping_id=? AND tenant_id='default'",
-                Long.class, mappingId);
-
-        // SUBMITTED review event
-        jdbcTemplate.update("INSERT INTO t_compliance_external_review_event "
-                + "(tenant_id, mapping_id, mapping_version, mapping_hash, review_policy_hash, requirement_group_id, "
-                + "requirement_group_code_snapshot, reviewer_type_id, reviewer_type_code_snapshot, reviewer_type_name_snapshot, "
-                + "reviewer_name_snapshot, organization_snapshot, reviewer_identity_hash, action, review_chain_id, "
-                + "reviewed_at, recorded_at, recorded_by, operation_id, correlation_id, idempotency_key) VALUES "
-                + "('default', ?, ?, ?, ?, ?, 'G1', ?, 'LABOR_CONSULTANT', '社労士', '確認対象者', '確認組織', "
-                + "REPEAT('d',64), 'SUBMITTED', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1, ?, ?, ?)",
-                mappingId, version.getMappingVersion(), version.getMappingHash(), version.getReviewPolicyHash(),
-                groupId, reviewerTypeId, reviewChainId, "op-sub-" + mappingId, "corr-sub-" + mappingId,
-                "review-sub-" + mappingId);
-        Long reviewEventId = jdbcTemplate.queryForObject(
-                "SELECT id FROM t_compliance_external_review_event WHERE review_chain_id=? AND action='SUBMITTED'",
-                Long.class, reviewChainId);
-        // verification: IDENTITY（VERIFIED）
-        jdbcTemplate.update("INSERT INTO t_compliance_external_reviewer_verification_event "
-                + "(tenant_id, reviewer_type_id, reviewer_type_code_snapshot, reviewer_type_name_snapshot, "
-                + "reviewer_subject_id, person_fingerprint_snapshot, qualification_fingerprint_snapshot, "
-                + "fingerprint_key_version, verification_kind, result, method_code, authority_source_code, "
-                + "authority_source_name, checked_at, checked_by, submitted_review_event_id, operation_id, correlation_id, idempotency_key) VALUES "
-                + "('default', ?, 'LABOR_CONSULTANT', '社労士', ?, ?, ?, 'v1', "
-                + "'IDENTITY', 'VERIFIED', 'MANUAL_OFFICIAL_SOURCE', 'OFFICIAL_1', '公式確認source', CURRENT_TIMESTAMP, 1, "
-                + "?, ?, ?, ?)",
-                reviewerTypeId, subjectId, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                reviewEventId, "op-ver-i-" + mappingId, "corr-ver-i-" + mappingId, "ver-i-" + mappingId);
-        Long identityVerificationId = jdbcTemplate.queryForObject(
-                "SELECT id FROM t_compliance_external_reviewer_verification_event "
-                        + "WHERE submitted_review_event_id=? AND verification_kind='IDENTITY'",
-                Long.class, reviewEventId);
-        // verification: REVIEW_AUTHORSHIP（VERIFIED・binding必須）
-        jdbcTemplate.update("INSERT INTO t_compliance_external_reviewer_verification_event "
-                + "(tenant_id, reviewer_type_id, reviewer_type_code_snapshot, reviewer_type_name_snapshot, "
-                + "reviewer_subject_id, person_fingerprint_snapshot, qualification_fingerprint_snapshot, "
-                + "fingerprint_key_version, verification_kind, result, method_code, authority_source_code, "
-                + "authority_source_name, checked_at, checked_by, review_policy_version, review_policy_hash, "
-                + "mapping_id, mapping_version, mapping_hash, external_review_event_id, external_review_chain_id, "
-                + "submitted_review_event_id, operation_id, correlation_id, idempotency_key) VALUES "
-                + "('default', ?, 'LABOR_CONSULTANT', '社労士', ?, ?, ?, 'v1', "
-                + "'REVIEW_AUTHORSHIP', 'VERIFIED', 'MANUAL_INTERNAL_AUTHORSHIP_CONFIRM', 'INTERNAL', '内部確認', "
-                + "CURRENT_TIMESTAMP, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                reviewerTypeId, subjectId, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                version.getMappingVersion(), version.getReviewPolicyHash(), mappingId, version.getMappingVersion(),
-                version.getMappingHash(), reviewEventId, reviewChainId, reviewEventId,
-                "op-ver-a-" + mappingId, "corr-ver-a-" + mappingId, "ver-a-" + mappingId);
-        Long authorshipVerificationId = jdbcTemplate.queryForObject(
-                "SELECT id FROM t_compliance_external_reviewer_verification_event "
-                        + "WHERE submitted_review_event_id=? AND verification_kind='REVIEW_AUTHORSHIP'",
-                Long.class, reviewEventId);
-        // verification: QUALIFICATION（VERIFIED・frozen policyがcredential_required=trueのため必須）
-        jdbcTemplate.update("INSERT INTO t_compliance_external_reviewer_verification_event "
-                + "(tenant_id, reviewer_type_id, reviewer_type_code_snapshot, reviewer_type_name_snapshot, "
-                + "reviewer_subject_id, person_fingerprint_snapshot, qualification_fingerprint_snapshot, "
-                + "fingerprint_key_version, verification_kind, result, method_code, authority_source_code, "
-                + "authority_source_name, checked_at, checked_by, submitted_review_event_id, operation_id, correlation_id, idempotency_key) VALUES "
-                + "('default', ?, 'LABOR_CONSULTANT', '社労士', ?, ?, ?, 'v1', "
-                + "'QUALIFICATION', 'VERIFIED', 'MANUAL_REGISTRY', 'REGISTRY_1', '社労士名簿', CURRENT_TIMESTAMP, 1, "
-                + "?, ?, ?, ?)",
-                reviewerTypeId, subjectId, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                reviewEventId, "op-ver-q-" + mappingId, "corr-ver-q-" + mappingId, "ver-q-" + mappingId);
-        Long qualificationVerificationId = jdbcTemplate.queryForObject(
-                "SELECT id FROM t_compliance_external_reviewer_verification_event "
-                        + "WHERE submitted_review_event_id=? AND verification_kind='QUALIFICATION'",
-                Long.class, reviewEventId);
-        // verification: ACTIVE_STATUS（VERIFIED・業務停止なし）
-        jdbcTemplate.update("INSERT INTO t_compliance_external_reviewer_verification_event "
-                + "(tenant_id, reviewer_type_id, reviewer_type_code_snapshot, reviewer_type_name_snapshot, "
-                + "reviewer_subject_id, person_fingerprint_snapshot, qualification_fingerprint_snapshot, "
-                + "fingerprint_key_version, verification_kind, result, method_code, authority_source_code, "
-                + "authority_source_name, checked_at, checked_by, submitted_review_event_id, operation_id, correlation_id, idempotency_key) VALUES "
-                + "('default', ?, 'LABOR_CONSULTANT', '社労士', ?, ?, ?, 'v1', "
-                + "'ACTIVE_STATUS', 'VERIFIED', 'MANUAL_REGISTRY', 'REGISTRY_1', '社労士名簿', CURRENT_TIMESTAMP, 1, "
-                + "?, ?, ?, ?)",
-                reviewerTypeId, subjectId, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                reviewEventId, "op-ver-s-" + mappingId, "corr-ver-s-" + mappingId, "ver-s-" + mappingId);
-        Long activeStatusVerificationId = jdbcTemplate.queryForObject(
-                "SELECT id FROM t_compliance_external_reviewer_verification_event "
-                        + "WHERE submitted_review_event_id=? AND verification_kind='ACTIVE_STATUS'",
-                Long.class, reviewEventId);
-        // APPROVED adoption（identity/qualification/active-status/authorship参照・mapping/policy/evidence snapshot）
-        jdbcTemplate.update("INSERT INTO t_compliance_external_review_adoption_event "
-                + "(tenant_id, action, review_chain_id, submitted_review_event_id, identity_verification_event_id, "
-                + "qualification_verification_event_id, active_status_verification_event_id, "
-                + "authorship_verification_event_id, mapping_id, mapping_version, mapping_hash, review_policy_version, "
-                + "review_policy_hash, adopted_at, adopted_by, operation_id, correlation_id, idempotency_key) VALUES "
-                + "('default', 'APPROVED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1, ?, ?, ?)",
-                reviewChainId, reviewEventId, identityVerificationId, qualificationVerificationId,
-                activeStatusVerificationId, authorshipVerificationId,
-                mappingId, version.getMappingVersion(), version.getMappingHash(),
-                version.getMappingVersion(), version.getReviewPolicyHash(),
-                "op-adopt-" + mappingId, "corr-adopt-" + mappingId, "adopt-" + mappingId);
+        com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, mappingId);
     }
 
     /** P0-5: exact CLEAN evidence versionを作成し{documentId, versionId}を返す（既存なら再利用）。 */

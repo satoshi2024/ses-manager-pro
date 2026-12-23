@@ -141,6 +141,7 @@ class TreatmentCompliance1026ApiTest {
     }
 
     private void clearGateSeed() {
+        com.ses.test.ComplianceAdoptionFixture.clear(jdbcTemplate);
         jdbcTemplate.update("DELETE FROM t_compliance_external_review_event");
         jdbcTemplate.update("DELETE FROM t_compliance_mapping_status_event");
         jdbcTemplate.update("DELETE FROM t_compliance_mapping_approval_event");
@@ -723,6 +724,15 @@ class TreatmentCompliance1026ApiTest {
         jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET salary_raise_flag=1, bonus_flag=1 "
                 + "WHERE engineer_id=?", engineerId);
 
+        // 外部確認の採用が無いと作れない（#1059 レビュー高1）
+        com.ses.test.ComplianceAdoptionFixture.clear(jdbcTemplate);
+        mockMvc.perform(post("/api/engineers/" + engineerId + "/hiring-treatment-statements/generate")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"documentType\":\"HIRING_TREATMENT_STATEMENT\",\"deliveryMethod\":\"PORTAL\"}"))
+                .andExpect(status().isConflict());
+        clearGateSeed();
+        seedGate();
+
         MvcResult generated = mockMvc.perform(post(
                                 "/api/engineers/" + engineerId + "/hiring-treatment-statements/generate")
                         .with(csrf())
@@ -782,6 +792,7 @@ class TreatmentCompliance1026ApiTest {
         Long mappingId = jdbcTemplate.queryForObject(
                 "SELECT id FROM m_compliance_mapping_version WHERE mapping_code='G2-MAPPING'",
                 Long.class);
+        com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, mappingId);
         jdbcTemplate.update("INSERT INTO t_compliance_mapping_approval_event "
                         + "(tenant_id, mapping_id, mapping_version, mapping_hash, review_policy_hash, "
                         + "assignment_id, workplace_id_snapshot, actor_id, actor_display_name_snapshot, "

@@ -125,6 +125,14 @@ class ComplianceGateScreenContractTest {
         assertThat(function("transitionMapping")).contains("loadMappings()", "loadPolicyTab()");
     }
 
+    @Test
+    void 凍結と昇格は使える状態の行にだけ出し予約は保存と区別して知らせる() throws Exception {
+        assertThat(function("renderMappings"))
+                .contains("${r.status === 'DRAFT' ? `<button", "${r.status === 'PROVISIONAL_REVIEWED' && r.futureSlot === 1 ? `<button");
+        assertThat(function("activateMapping")).contains("res.data.status !== 'ACTIVE'", "compliance.gate.active.reserved");
+        assertThat(function("submitVerification")).contains("prop('disabled', true)", "prop('disabled', false)");
+    }
+
     /** サーバーが投げるkeyと画面が使うkeyが文言に無いと、理由の代わりに汎用文言やkeyそのものが出る。 */
     @Test
     void 使っている文言keyは4言語にあり内部コードを含まない() throws Exception {

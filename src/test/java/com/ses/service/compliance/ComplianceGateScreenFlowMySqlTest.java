@@ -126,6 +126,50 @@ class ComplianceGateScreenFlowMySqlTest {
         ok(post(API + "/approvals"), approval(mappingId, workplaces.get(2)));
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM m_compliance_mapping_version WHERE id=?",
                 String.class, mappingId)).isEqualTo("ACTIVE");
+
+        replaceWithNextVersion(mappingId, workplaces.get(0), typeId, subjectId, sources);
+    }
+
+    /** 版の入れ替え: 登録し直し → 審査 → 予約 → 昇格。future_slotとstatusのトリガー・CHECKを実MySQLで通す。 */
+    private void replaceWithNextVersion(long oldId, long workplaceId, long typeId, long subjectId,
+                                        List<Map<String, Object>> sources) throws Exception {
+        // 開始日が未来の版を間違えても、別の版で登録し直せる
+        for (String version : List.of("NEXT-WRONG", "NEXT-FIXED")) {
+            JsonNode draft = ok(post(API + "/mappings"), body("mappingCode", "G2-MAPPING", "mappingVersion", version,
+                    "effectiveFrom", LocalDate.now().plusMonths(1).toString(), "effectiveTo", null, "sources", sources));
+            assertThat(call(put(API + "/mappings/" + draft.get("id").asLong() + "/promote"), null)
+                    .getResponse().getStatus()).as("下書きは昇格できない").isEqualTo(400);
+        }
+        long nextId = ok(post(API + "/mappings"), body("mappingCode", "G2-MAPPING", "mappingVersion", "NEXT",
+                "effectiveFrom", LocalDate.now().toString(), "effectiveTo", null, "sources", sources)).get("id").asLong();
+        long groupId = ok(post(API + "/mappings/" + nextId + "/requirement-groups"),
+                body("groupCode", "GRP-1", "displayName", "専門家", "minimumDistinctReviewers", 1)).get("id").asLong();
+        ok(post(API + "/requirement-groups/" + groupId + "/requirement-types"), body("reviewerTypeId", typeId));
+        JsonNode mapping = ok(put(API + "/mappings/" + nextId + "/transition?toStatus=PROVISIONAL_REVIEWED"), null);
+        ok(post(API + "/external-reviews"), body("mappingId", nextId, "requirementGroupId", groupId,
+                "reviewerTypeId", typeId, "reviewerName", "確認 花子", "organization", "確認事務所", "credentialRaw", "REG-123456"));
+        JsonNode review = ok(get(API + "/mappings/" + nextId + "/external-reviews"), null).get(0);
+        Map<String, Object> adoption = body("evidenceDocumentId", documentId, "evidenceDocumentVersionId", documentVersionId,
+                "idempotencyKey", "UI-ADOPT-NEXT");
+        Map<String, String> fields = Map.of("IDENTITY", "identityVerificationEventId",
+                "REVIEW_AUTHORSHIP", "authorshipVerificationEventId", "QUALIFICATION", "qualificationVerificationEventId",
+                "ACTIVE_STATUS", "activeStatusVerificationEventId");
+        for (Map.Entry<String, String> field : fields.entrySet()) {
+            adoption.put(field.getValue(), ok(post(API + "/verifications"),
+                    verification(field.getKey(), review, subjectId, typeId, mapping)).get("id").asLong());
+        }
+        ok(post(API + "/submitted-reviews/" + review.get("id").asLong() + "/adoptions/approve"), adoption);
+
+        ok(post(API + "/approvals"), approval(nextId, workplaceId));
+        assign(workplaceId); // 同じ人の指名し直し。前の承認は使えないが、承認し直せる
+        long approvalId = ok(post(API + "/approvals"), approval(nextId, workplaceId)).get("id").asLong();
+
+        JsonNode reserved = ok(put(API + "/mappings/" + nextId + "/transition?toStatus=ACTIVE&approvalEventId=" + approvalId), null);
+        assertThat(reserved.get("status").asText()).isEqualTo("PROVISIONAL_REVIEWED");
+        assertThat(reserved.get("futureSlot").asInt()).isEqualTo(1);
+        assertThat(ok(put(API + "/mappings/" + nextId + "/promote"), null).get("status").asText()).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM m_compliance_mapping_version WHERE id=?",
+                String.class, oldId)).isEqualTo("SUPERSEDED");
     }
 
     private void assign(long workplaceId) throws Exception {
@@ -155,7 +199,7 @@ class ComplianceGateScreenFlowMySqlTest {
                 "mappingHash", authorship ? mapping.get("mappingHash").asText() : null,
                 "externalReviewEventId", authorship ? review.get("id").asLong() : null,
                 "externalReviewChainId", authorship ? review.get("reviewChainId").asText() : null,
-                "idempotencyKey", "UI-VERIFY-" + kind);
+                "idempotencyKey", "UI-VERIFY-" + review.get("id").asLong() + "-" + kind);
     }
 
     private static Map<String, Object> body(Object... pairs) {

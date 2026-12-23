@@ -166,9 +166,9 @@
 | 状態 | 許可遷移 | 防重手段 | competing writer | rollback |
 |---|---|---|---|---|
 | mapping DRAFT | →PROVISIONAL_REVIEWED | 公式source/版/effective period＋L0＋独立Review、mapping hash固定 | mapping編集 | DRAFTの新versionを作成 |
-| mapping PROVISIONAL_REVIEWED | →ACTIVE / →SUPERSEDED | runtime role assignment＋対象hash承認event＋freeze済み動的Review、ACTIVEはinclusive effective period内。current ACTIVEの無期限期間とはfuture candidate 1件だけschedule共存可。future_slot UNIQUEで競合を直列化 | 承認とmapping改定 | future/expired、承認対象hash不一致、invalid deployment timezone、future_slot競合なら遷移拒否。成功transitionだけfuture_slot=NULLを同一CAS transactionで行い、時刻経過・失敗・rollbackでは1を維持。未使用PROVISIONALのSUPERSEDEDはreasonのみでgate hash NULL |
+| mapping PROVISIONAL_REVIEWED | →ACTIVE / →SUPERSEDED | runtime role assignment＋対象hash承認event＋freeze済み動的Review、ACTIVEはinclusive effective period内。current ACTIVEの無期限期間とはfuture candidate 1件だけschedule共存可。future_slot UNIQUEで競合を直列化。future_slotは登録時ではなく、審査を終えた→ACTIVE操作の時に取る（未審査の版が枠を占めて登録し直せなくなるのを防ぐ）。昇格（promote）は→ACTIVEと同じ確認を再度行う | 承認とmapping改定 | future/expired、承認対象hash不一致、invalid deployment timezone、future_slot競合なら遷移拒否。成功transitionだけfuture_slot=NULLを同一CAS transactionで行い、時刻経過・失敗・rollbackでは1を維持。未使用PROVISIONALのSUPERSEDEDはreasonのみでgate hash NULL |
 | mapping ACTIVE | →SUPERSEDED | 新versionの有効化CAS、または明示終了 | 法令・様式更新 | 置換時だけ旧SUPERSEDED eventへgate snapshot hashを保存し、過去帳票snapshotを保持 |
-| mapping ACTIVE | ACTIVEのまま（内部承認の追記） | idempotency keyに就業場所を含める（同じ人・同じ就業場所の重複は409） | 有効化後に増えた就業場所の承認 | 承認eventは追記のみで、mappingの状態とhashは変えない。DRAFT・SUPERSEDEDへの承認は拒否する |
+| mapping ACTIVE | ACTIVEのまま（内部承認の追記） | idempotency keyに就業場所と担当割当を含める（同じ担当割当での重複は409、指名し直した後は再承認できる） | 有効化後に増えた就業場所の承認 | 承認eventは追記のみで、mappingの状態とhashは変えない。DRAFT・SUPERSEDEDへの承認は拒否する |
 | profile 未入力 | →入力済 | 状態CAS | — | — |
 | 入力済 | →確定（帳票生成可） | version CAS | 同時編集 | 入力済へ |
 | 確定 | →改定（新version） | current pointerのexpected-version CAS | pointerをロックしてversion予約→snapshot INSERT→pointer切替 | CAS/一意/FK失敗は全rollback、A/B/Aの履歴を保持 |

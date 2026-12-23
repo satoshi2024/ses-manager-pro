@@ -97,6 +97,7 @@ function gateStatusLabel(status) {
         DRAFT: 'compliance.gate.status.draft',
         PROVISIONAL_REVIEWED: 'compliance.gate.status.provisionalReviewed',
         ACTIVE: 'compliance.gate.status.active',
+        SUPERSEDED: 'compliance.gate.status.superseded',
         ARCHIVED: 'compliance.gate.status.archived'
     }, status);
 }
@@ -174,8 +175,8 @@ function renderMappings(rows) {
             <td>${SES.escapeHtml(effective)}</td>
             <td><code class="small">${SES.escapeHtml((r.mappingHash || '').slice(0, 12))}…</code></td>
             <td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                <button class="btn btn-sm btn-outline-warning" onclick="transitionMapping(${r.id}, 'PROVISIONAL_REVIEWED')">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.freeze', '凍結'))}</button>
-                <button class="btn btn-sm btn-outline-success" onclick="promoteMapping(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.promote', '昇格'))}</button>
+                ${r.status === 'DRAFT' ? `<button class="btn btn-sm btn-outline-warning" onclick="transitionMapping(${r.id}, 'PROVISIONAL_REVIEWED')">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.freeze', '凍結'))}</button>` : ''}
+                ${r.status === 'PROVISIONAL_REVIEWED' && r.futureSlot === 1 ? `<button class="btn btn-sm btn-outline-success" onclick="promoteMapping(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.promote', '昇格'))}</button>` : ''}
                 <button class="btn btn-sm btn-outline-info" onclick="openMappingHistory(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.history.open', '履歴'))}</button>
             </div></td>
         </tr>`;
@@ -936,7 +937,7 @@ function loadVerificationTab() {
             ${gateInputHtml('verSourceName', 'compliance.gate.verification.sourceName', '照会元名称', 160)}
             ${gateInputHtml('verRegId', 'compliance.gate.verification.registrationId', '登録識別子（任意）', 160)}
             ${gateEvidencePickerHtml('ver')}
-            <button class="btn btn-sm btn-outline-primary" onclick="submitVerification()">${SES.escapeHtml(SES.i18n.t('compliance.gate.verification.record', '記録'))}</button>
+            <button class="btn btn-sm btn-outline-primary" id="btnRecordVerification" onclick="submitVerification()">${SES.escapeHtml(SES.i18n.t('compliance.gate.verification.record', '記録'))}</button>
         </div>`;
     }
     html += `<div id="verificationList" class="mt-2"></div></div>`;
@@ -1091,6 +1092,8 @@ function submitVerification() {
         Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
         return;
     }
+    // 送信中の2度押しで同じ記録が2件できないようにする
+    const $button = $('#btnRecordVerification').prop('disabled', true);
     $.ajax({
         url: '/api/compliance-gate/verifications',
         method: 'POST',
@@ -1103,7 +1106,10 @@ function submitVerification() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
         },
-        error: gateAjaxError
+        error: gateAjaxError,
+        complete: function () {
+            $button.prop('disabled', false);
+        }
     });
 }
 
@@ -1335,7 +1341,12 @@ function activateMapping() {
         method: 'PUT',
         success: function (res) {
             if (res.code === 200) {
-                Toast.success(SES.i18n.t('js.common.saveSuccess'));
+                // 有効な版が既にある時は、次の版としての予約だけで終わる
+                if (res.data && res.data.status !== 'ACTIVE') {
+                    Toast.info(SES.i18n.t('compliance.gate.active.reserved'));
+                } else {
+                    Toast.success(SES.i18n.t('js.common.saveSuccess'));
+                }
             } else {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }

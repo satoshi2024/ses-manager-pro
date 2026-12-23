@@ -128,8 +128,8 @@ public class ComplianceApprovalServiceImpl implements ComplianceApprovalService 
         event.setEvidenceScanStatus(evidence.getScanStatus());
         event.setOperationId(UUID.randomUUID().toString());
         event.setCorrelationId(UUID.randomUUID().toString());
-        event.setIdempotencyKey("MAPPING:APPROVE:" + mappingId + ":" + workplaceId + ":" + actorId
-                + ":" + mappingHash + ":" + reviewPolicyHash);
+        event.setIdempotencyKey("MAPPING:APPROVE:" + mappingId + ":" + workplaceId
+                + ":" + assignment.getId() + ":" + actorId + ":" + mappingHash + ":" + reviewPolicyHash);
         try {
             approvalEventMapper.insertEvent(event);
         } catch (org.springframework.dao.DuplicateKeyException e) {
