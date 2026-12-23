@@ -60,6 +60,13 @@ public class ComplianceSnapshotWriter {
     private final CustomerMapper customerMapper;
     private final IssuerProfileService issuerProfileService;
 
+    /** 労使協定の有効期間の末日をsnapshotへ固定する（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+    /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LimitationDateService limitationDateService;
+
     /**
      * 契約のcompliance snapshotを保証する。
      * 最新snapshotのhashが現在profileの内容hashと一致すれば再利用（冪等）、
@@ -149,7 +156,24 @@ public class ComplianceSnapshotWriter {
             String dispatchOfficePhone, String dispatchLicenseNumber,
             String customerName,
             String workplaceName, String workplaceAddress, String workplacePhone,
-            String organizationUnit, String organizationHeadTitle, String organizationUnitPhone) {
+            String organizationUnit, String organizationHeadTitle, String organizationUnitPhone,
+            String laborAgreementValidTo,
+            String workplaceLimitationDate, String organizationLimitationDate,
+            String limitationExemptionType, String limitationExemptionBasis, String limitationAssessed) {
+
+        /** 旧呼び出し互換（抵触日なし）。 */
+        public PrintedValues(String partyName, String partyAddress, String partyRepresentative,
+                             String dispatchOfficeName, String dispatchOfficeAddress,
+                             String dispatchOfficePhone, String dispatchLicenseNumber,
+                             String customerName,
+                             String workplaceName, String workplaceAddress, String workplacePhone,
+                             String organizationUnit, String organizationHeadTitle,
+                             String organizationUnitPhone) {
+            this(partyName, partyAddress, partyRepresentative, dispatchOfficeName, dispatchOfficeAddress,
+                    dispatchOfficePhone, dispatchLicenseNumber, customerName, workplaceName,
+                    workplaceAddress, workplacePhone, organizationUnit, organizationHeadTitle,
+                    organizationUnitPhone, null, null, null, null, null, null);
+        }
 
         String canonical() {
             return String.join("|",
@@ -166,7 +190,13 @@ public class ComplianceSnapshotWriter {
                     "workplacePhone=" + value(workplacePhone),
                     "organizationUnit=" + value(organizationUnit),
                     "organizationHeadTitle=" + value(organizationHeadTitle),
-                    "organizationUnitPhone=" + value(organizationUnitPhone));
+                    "organizationUnitPhone=" + value(organizationUnitPhone),
+                    "laborAgreementValidTo=" + value(laborAgreementValidTo),
+                    "workplaceLimitationDate=" + value(workplaceLimitationDate),
+                    "organizationLimitationDate=" + value(organizationLimitationDate),
+                    "limitationExemptionType=" + value(limitationExemptionType),
+                    "limitationExemptionBasis=" + value(limitationExemptionBasis),
+                    "limitationAssessed=" + value(limitationAssessed));
         }
 
         private static String value(String v) {
@@ -189,6 +219,28 @@ public class ComplianceSnapshotWriter {
                 : workplaceMapper.selectById(profile.getWorkplaceId());
         WorkplaceUnit unit = profile.getWorkplaceUnitId() == null ? null
                 : workplaceUnitMapper.selectById(profile.getWorkplaceUnitId());
+        // 抵触日の印字値（#1025）: 事業所単位は派遣先の通知の日付だけを使い、参考値は印字しない。
+        // 個人単位は計算した日付を優先する。対象外は理由と根拠を固定する。
+        com.ses.dto.compliance.LimitationAssessmentDto assessment =
+                limitationDateService == null || !"派遣".equals(contract.getContractType())
+                        ? null : limitationDateService.assess(contract, profile);
+        String workplaceLimitation = null;
+        String organizationLimitation = null;
+        String exemptionType = null;
+        String exemptionBasis = null;
+        if (assessment != null && assessment.isExempt()) {
+            exemptionType = assessment.getExemptionType();
+            exemptionBasis = assessment.getExemptionBasis();
+        } else if (assessment != null) {
+            workplaceLimitation = LimitationDateService.SOURCE_NOTICE.equals(assessment.getWorkplaceSource())
+                    && assessment.getWorkplaceDate() != null
+                    ? assessment.getWorkplaceDate().toString() : null;
+            java.time.LocalDate organization = assessment.getOrganizationDate() != null
+                    ? assessment.getOrganizationDate() : profile.getOrganizationLimitationDate();
+            organizationLimitation = organization == null ? null : organization.toString();
+            exemptionType = profile.getLimitationExemptionType();
+            exemptionBasis = profile.getLimitationExemptionBasis();
+        }
         return new PrintedValues(
                 issuer == null ? null : issuer.legalName(),
                 issuer == null ? null : emptyToNull(issuer.addressLine()),
@@ -204,7 +256,10 @@ public class ComplianceSnapshotWriter {
                 unit != null ? unit.getName()
                         : (workplace == null ? null : workplace.getOrganizationUnit()),
                 unit == null ? null : unit.getHeadTitle(),
-                unit == null ? null : unit.getPhone());
+                unit == null ? null : unit.getPhone(),
+                laborAgreementValidTo(profile),
+                workplaceLimitation, organizationLimitation, exemptionType, exemptionBasis,
+                assessment == null ? null : "1");
     }
 
     /**
@@ -267,6 +322,27 @@ public class ComplianceSnapshotWriter {
         snapshot.setOrganizationUnit(printed.organizationUnit());
         snapshot.setOrganizationHeadTitle(printed.organizationHeadTitle());
         snapshot.setOrganizationUnitPhone(printed.organizationUnitPhone());
+        snapshot.setLaborAgreementValidTo(printed.laborAgreementValidTo() == null
+                ? null : java.time.LocalDate.parse(printed.laborAgreementValidTo()));
+        // 抵触日は印字値として固定する（#1025）。判定が無い旧経路ではprofileの値をそのまま使う。
+        if (printed.limitationAssessed() != null) {
+            snapshot.setWorkplaceLimitationDate(printed.workplaceLimitationDate() == null
+                    ? null : java.time.LocalDate.parse(printed.workplaceLimitationDate()));
+            snapshot.setOrganizationLimitationDate(printed.organizationLimitationDate() == null
+                    ? null : java.time.LocalDate.parse(printed.organizationLimitationDate()));
+            snapshot.setLimitationExemptionType(printed.limitationExemptionType());
+            snapshot.setLimitationExemptionBasis(printed.limitationExemptionBasis());
+        }
+    }
+
+    /** 選択した労使協定の有効期間の末日（明示書へ印字する値。協定が無ければnull）。 */
+    private String laborAgreementValidTo(ContractComplianceProfile profile) {
+        if (profile.getLaborAgreementId() == null || laborAgreementMapper == null) {
+            return null;
+        }
+        com.ses.entity.LaborAgreement agreement = laborAgreementMapper.selectById(profile.getLaborAgreementId());
+        return agreement == null || agreement.getValidTo() == null
+                ? null : agreement.getValidTo().toString();
     }
 
     private String sha256(String value) {

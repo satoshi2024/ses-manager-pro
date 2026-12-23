@@ -82,6 +82,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.QuotationLineMapper quotationLineMapper;
 
+    /** 派遣の記録（#1022）。記録のある契約の削除を止める。手動構築の試験互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.DispatchRecordService dispatchRecordService;
+
     /** generic saveも通常の契約作成境界へ束縛する。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -127,6 +131,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         long workRecords = workRecordMapper.countByContractIdForTenant(contractId, tenantId);
         if (workRecords > 0) {
             throw BusinessException.of("error.contract.hasWorkRecord");
+        }
+        // 派遣の記録（苦情・教育訓練・相談・雇用安定措置）がある契約は消せない（#1022）。
+        // 取消済みの行も数える。やめた派遣は「解約」にしてもらう。
+        if (dispatchRecordService != null
+                && dispatchRecordService.hasAnyRecordForContract(contractId, tenantId)) {
+            throw BusinessException.of(409, "dispatchRecord.error.hasRecords");
         }
         int deleted = this.baseMapper.deleteByIdForTenant(contractId, tenantId, versionOf(target));
         if (deleted != 1) {

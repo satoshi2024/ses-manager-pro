@@ -96,6 +96,22 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     private final MessageSource messageSource;
     private final com.ses.service.compliance.ComplianceTenantResolver tenantResolver;
 
+    /** 待遇の値（雇用条件）と協定台帳（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.IssuerProfileService issuerProfileService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
+    /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.compliance.LimitationDateService limitationDateService;
+
     private String tenantId() {
         return tenantResolver.currentTenantId();
     }
@@ -121,6 +137,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         }
         if (request.getDeliveryMethod() == null || !DELIVERY_METHODS.contains(request.getDeliveryMethod())) {
             throw BusinessException.of(400, "contract.compliance.invalidDeliveryMethod");
+        }
+        // 明示書の生成は管理者・HRだけ（#1026。マネージャー・営業は不可）。
+        if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
+            com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
         }
         int templateVersion = templateVersion(request.getDocumentType());
 
@@ -242,13 +262,38 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             workerSnapshot = workerSnapshot(contract, deliveredAt);
         }
 
+        // 明示書（#1026）は待遇の値を組み立て、必須項目が空なら本番生成を止める。
+        ComplianceDocumentGenerator.TreatmentStatementData treatment = null;
+        if (ComplianceDocumentGenerator.TYPE_DISPATCH_TREATMENT.equals(request.getDocumentType())) {
+            treatment = dispatchTreatmentData(contract, profile, snapshot);
+            requireDispatchTreatmentComplete(treatment);
+        } else if (ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT.equals(request.getDocumentType())) {
+            treatment = hiringTreatmentData(contract.getEngineerId());
+            requireHiringTreatmentComplete(treatment);
+        }
+        String treatmentHash = treatment == null ? "" : sha256Hex(treatment.toString());
+        // #1025: 事業所単位の抵触日は派遣先の通知が正。通知が無い間は参考値を本番帳票に
+        // 使わず、不足項目として生成を止めて通知の登録を求める（対象外の人は除く）。
+        // 既存の不足項目（雇用条件等）を先に出すため、worker判定の後に置く。
+        if (limitationDateService != null
+                && com.ses.service.compliance.ComplianceWorkerSnapshotWriter.isDispatch(contract)
+                && !ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType())) {
+            var limitation = limitationDateService.assess(contract, profile);
+            if (!limitation.isExempt()
+                    && !com.ses.service.compliance.LimitationDateService.SOURCE_NOTICE
+                            .equals(limitation.getWorkplaceSource())) {
+                throw BusinessException.of(400, "contract.compliance.missingWorkplaceLimitationNotice",
+                        "WORKPLACE_LIMITATION_NOTICE");
+            }
+        }
+
         Long mappingVersionId = activeMapping.getId();
         String mappingVersionStr = activeMapping.getMappingVersion();
         String mappingHashStr = activeMapping.getMappingHash();
         String reviewPolicyHashStr = activeMapping.getReviewPolicyHash();
 
         String recipientHash = recipientHash(request.getRecipientContactId(), contract);
-        String configHash = companyConfigHash(snapshot);
+        String configHash = sha256Hex(companyConfigHash(snapshot) + ":" + treatmentHash);
         String fieldMaskHash = sha256Hex(maskLevel());
 
         String gateSnapshotHashStr = computeGateSnapshotHash(
@@ -288,22 +333,28 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         String renditionGroupId = java.util.UUID.randomUUID().toString();
 
         byte[] fullPdf = documentGenerator.toPdf(
-                documentGenerator.build(contract, snapshot, request.getDocumentType(), "FULL", engineerName, workerSnapshot),
+                documentGenerator.build(contract, snapshot, request.getDocumentType(), "FULL", engineerName, workerSnapshot, false, treatment),
                 messageSource);
         String fullSha256 = sha256HexBytes(fullPdf);
-        Document fullDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "FULL", fullPdf);
+        Document fullDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "FULL", fullPdf, treatmentHash);
 
         byte[] maskPdf = documentGenerator.toPdf(
-                documentGenerator.build(contract, snapshot, request.getDocumentType(), "MASK", engineerName, workerSnapshot),
+                documentGenerator.build(contract, snapshot, request.getDocumentType(), "MASK", engineerName, workerSnapshot, false, treatment),
                 messageSource);
         String maskSha256 = sha256HexBytes(maskPdf);
-        Document maskDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "MASK", maskPdf);
+        Document maskDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "MASK", maskPdf, treatmentHash);
 
         byte[] limitedPdf = documentGenerator.toPdf(
-                documentGenerator.build(contract, snapshot, request.getDocumentType(), "LIMITED", engineerName, workerSnapshot),
+                documentGenerator.build(contract, snapshot, request.getDocumentType(), "LIMITED", engineerName, workerSnapshot, false, treatment),
                 messageSource);
         String limitedSha256 = sha256HexBytes(limitedPdf);
-        Document limitedDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "LIMITED", limitedPdf);
+        Document limitedDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "LIMITED", limitedPdf, treatmentHash);
+        if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
+            // 明示書は確定して保存期間（初期値3年）を付ける（#1026）。
+            documentService.confirmIfDraft(fullDoc.getId());
+            documentService.confirmIfDraft(maskDoc.getId());
+            documentService.confirmIfDraft(limitedDoc.getId());
+        }
 
         DocumentVersion fullVersion = documentVersionMapper.findLatestByDocumentId(fullDoc.getId());
         DocumentVersion maskVersion = documentVersionMapper.findLatestByDocumentId(maskDoc.getId());
@@ -312,6 +363,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         DocumentDelivery delivery = new DocumentDelivery();
         delivery.setTenantId(tenantId());
         delivery.setContractId(contractId);
+        delivery.setEngineerId(contract.getEngineerId());
         delivery.setDocumentId(fullDoc.getId());
         delivery.setDocumentType(request.getDocumentType());
         delivery.setTemplateVersion(String.valueOf(templateVersion));
@@ -375,6 +427,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if (request == null || !ComplianceDocumentGenerator.DOCUMENT_TYPES.contains(request.getDocumentType())) {
             throw BusinessException.of(400, "contract.compliance.invalidDocumentType");
         }
+        if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
+            com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
+        }
 
         ContractComplianceProfile profile = profileMapper.selectOne(
                 new LambdaQueryWrapper<ContractComplianceProfile>()
@@ -400,8 +455,14 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         }
 
         String viewerMask = maskLevel();
+        ComplianceDocumentGenerator.TreatmentStatementData treatment = null;
+        if (ComplianceDocumentGenerator.TYPE_DISPATCH_TREATMENT.equals(request.getDocumentType())) {
+            treatment = dispatchTreatmentData(contract, profile, snapshot);
+        } else if (ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT.equals(request.getDocumentType())) {
+            treatment = hiringTreatmentData(contract.getEngineerId());
+        }
         ComplianceDocumentGenerator.Content content = documentGenerator.build(
-                contract, snapshot, request.getDocumentType(), viewerMask, engineerName, workerSnapshot, true);
+                contract, snapshot, request.getDocumentType(), viewerMask, engineerName, workerSnapshot, true, treatment);
         return documentGenerator.toPdf(content, messageSource, "PREVIEW / 本番交付物ではありません");
     }
 
@@ -414,6 +475,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         DocumentDelivery delivery = deliveryMapper.selectById(deliveryId);
         if (delivery == null || !contractId.equals(delivery.getContractId())) {
             throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
+            com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
         }
         if (delivery.getConfirmedAt() != null) {
             return toDto(delivery);
@@ -654,15 +718,24 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     private Document registerRendition(Contract contract, String documentType, int templateVersion, String snapshotHash,
                                        com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
                                        String renditionLevel, byte[] pdf) {
+        return registerRendition(contract, documentType, templateVersion, snapshotHash,
+                workerSnapshot, renditionLevel, pdf, "");
+    }
+
+    private Document registerRendition(Contract contract, String documentType, int templateVersion, String snapshotHash,
+                                       com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
+                                       String renditionLevel, byte[] pdf, String treatmentHash) {
+        boolean statement = ComplianceDocumentGenerator.isTreatmentStatement(documentType);
         com.ses.dto.document.DocumentRegisterRequest registerRequest =
                 com.ses.dto.document.DocumentRegisterRequest.builder()
                         .documentType(documentType)
                         .direction("DISPATCH_LEDGER".equals(documentType) ? "INTERNAL" : "OUTGOING")
                         .title(messageSource.getMessage("doc.title." + documentType,
-                                null, documentType, org.springframework.context.i18n.LocaleContextHolder.getLocale()))
-                        .counterpartyType("CUSTOMER")
-                        .counterpartyId(contract.getCustomerId())
-                        .counterpartyNameSnapshot(customerName(contract))
+                                null, documentType, statement ? java.util.Locale.JAPANESE
+                                        : org.springframework.context.i18n.LocaleContextHolder.getLocale()))
+                        .counterpartyType(statement ? "INTERNAL" : "CUSTOMER")
+                        .counterpartyId(statement ? null : contract.getCustomerId())
+                        .counterpartyNameSnapshot(statement ? null : customerName(contract))
                         .transactionDate(java.time.LocalDate.now())
                         .sourceType("COMPLIANCE_DELIVERY_RENDITION")
                         .businessKey("COMPLIANCE:" + contract.getId() + ":" + documentType + ":" + renditionLevel)
@@ -671,12 +744,15 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         // version_discriminator は VARCHAR(100) のため2つの hash は合成して入れる。
                         .versionDiscriminator("v" + templateVersion + ":"
                                 + sha256Hex(snapshotHash + ":"
-                                + (workerSnapshot == null ? "ABSENT" : workerSnapshot.getSnapshotHash()))
+                                + (workerSnapshot == null ? "ABSENT" : workerSnapshot.getSnapshotHash())
+                                + ":" + (treatmentHash == null ? "" : treatmentHash))
                                 + ":" + renditionLevel)
                         .originalName(documentType + "-" + contract.getId() + "-" + renditionLevel + ".pdf")
                         .contentType("application/pdf")
-                        .targetType("CONTRACT")
-                        .targetId(contract.getId())
+                        // 明示書は本人の文書として要員へ紐付ける（本人だけが取れる判定に使う、#1026）。
+                        .targetType(statement && contract.getEngineerId() != null ? "ENGINEER" : "CONTRACT")
+                        .targetId(statement && contract.getEngineerId() != null
+                                ? contract.getEngineerId() : contract.getId())
                         .build();
         return documentService.registerGenerated(registerRequest, new ByteArrayInputStream(pdf));
     }
@@ -848,6 +924,409 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 fieldMaskHash == null ? "" : fieldMaskHash);
         return sha256Hex(payload);
     }
+
+
+    // ===== 雇入れ時の待遇明示書（#1026。契約なしで要員だけで作る） =====
+
+    @Override
+    public List<ComplianceDocumentDeliveryDto> listHiringTreatmentStatements(Long engineerId) {
+        assertHiringStatementViewer(engineerId);
+        return deliveryMapper.selectList(new LambdaQueryWrapper<DocumentDelivery>()
+                        .eq(DocumentDelivery::getEngineerId, engineerId)
+                        .eq(DocumentDelivery::getDocumentType,
+                                ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT)
+                        .orderByDesc(DocumentDelivery::getId))
+                .stream().map(this::toDto).toList();
+    }
+
+    /**
+     * 雇入れ時の明示書を生成して交付記録を作る。
+     * 契約が決まる前に渡すため契約は要らないが、生成前の確認は外さない:
+     * 有効なmappingと未取消の承認、hashの再照合、必須項目の充足を確かめる。
+     * 就業事業所が無いため責任者割当の確認は対象外とし、その旨を残留として報告する。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ComplianceDocumentDeliveryDto generateHiringTreatmentStatement(
+            Long engineerId, ComplianceDocumentGenerateRequest request) {
+        com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
+        dataScopeService.assertAllowedEngineer(engineerId);
+        com.ses.entity.Engineer engineer = engineerId == null ? null : engineerMapper.selectById(engineerId);
+        if (engineer == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        String deliveryMethod = request == null ? null : request.getDeliveryMethod();
+        if (deliveryMethod == null || !DELIVERY_METHODS.contains(deliveryMethod)) {
+            throw BusinessException.of(400, "contract.compliance.invalidDeliveryMethod");
+        }
+        ComplianceDocumentGenerator.TreatmentStatementData treatment = hiringTreatmentData(engineerId);
+        requireHiringTreatmentComplete(treatment);
+        assertMappingGateForHiring();
+
+        int templateVersion = templateVersion(ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT);
+        String treatmentHash = sha256Hex(treatment.toString());
+        String businessKey = sha256Hex("HIRING_TREATMENT:" + engineerId + ":v" + templateVersion
+                + ":" + treatmentHash);
+        DocumentDelivery existing = deliveryMapper.selectOne(new LambdaQueryWrapper<DocumentDelivery>()
+                .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
+                .last("LIMIT 1"));
+        if (existing != null && "READY".equals(existing.getGenerationState())) {
+            return toDto(existing);
+        }
+
+        Contract pseudoContract = new Contract();
+        pseudoContract.setEngineerId(engineerId);
+        String renditionGroupId = java.util.UUID.randomUUID().toString();
+        Document fullDoc = null;
+        DocumentVersion fullVersion = null;
+        DocumentVersion maskVersion = null;
+        DocumentVersion limitedVersion = null;
+        for (String level : List.of("FULL", "MASK", "LIMITED")) {
+            byte[] pdf = documentGenerator.toPdf(documentGenerator.build(
+                    pseudoContract, null, ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
+                    level, engineer.getFullName(), null, false, treatment), messageSource);
+            Document doc = registerHiringRendition(engineer, templateVersion, treatmentHash, level, pdf);
+            documentService.confirmIfDraft(doc.getId());
+            DocumentVersion version = documentVersionMapper.findLatestByDocumentId(doc.getId());
+            if ("FULL".equals(level)) {
+                fullDoc = doc;
+                fullVersion = version;
+            } else if ("MASK".equals(level)) {
+                maskVersion = version;
+            } else {
+                limitedVersion = version;
+            }
+        }
+
+        DocumentDelivery delivery = new DocumentDelivery();
+        delivery.setTenantId(tenantId());
+        delivery.setEngineerId(engineerId);
+        delivery.setDocumentId(fullDoc.getId());
+        delivery.setDocumentType(ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT);
+        delivery.setTemplateVersion(String.valueOf(templateVersion));
+        delivery.setSnapshotHash(treatmentHash);
+        delivery.setRecipientNameSnapshot(engineer.getFullName());
+        delivery.setDeliveryMethod(deliveryMethod);
+        delivery.setDeliveryStatus("DELIVERED");
+        delivery.setDeliveredAt(LocalDateTime.now().withNano(0));
+        delivery.setIdempotencyKey(businessKey);
+        delivery.setDeliveryBusinessKey(businessKey);
+        delivery.setGenerationState("READY");
+        delivery.setRenditionGroupId(renditionGroupId);
+        delivery.setFullDocumentVersionId(fullVersion == null ? null : fullVersion.getId());
+        delivery.setFullDocumentSha256(fullVersion == null ? null : fullVersion.getSha256());
+        delivery.setMaskDocumentVersionId(maskVersion == null ? null : maskVersion.getId());
+        delivery.setMaskDocumentSha256(maskVersion == null ? null : maskVersion.getSha256());
+        delivery.setLimitedDocumentVersionId(limitedVersion == null ? null : limitedVersion.getId());
+        delivery.setLimitedDocumentSha256(limitedVersion == null ? null : limitedVersion.getSha256());
+        delivery.setRenderEngineVersion("1.0.0");
+        try {
+            deliveryMapper.insert(delivery);
+        } catch (DuplicateKeyException e) {
+            DocumentDelivery concurrent = deliveryMapper.selectOne(
+                    new LambdaQueryWrapper<DocumentDelivery>()
+                            .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
+                            .last("LIMIT 1"));
+            if (concurrent != null) {
+                return toDto(concurrent);
+            }
+            throw e;
+        }
+        return toDto(delivery);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ComplianceDocumentDeliveryDto confirmHiringTreatmentStatement(
+            Long engineerId, Long deliveryId, String note) {
+        com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
+        DocumentDelivery delivery = requireHiringDelivery(engineerId, deliveryId);
+        if (delivery.getConfirmedAt() != null) {
+            return toDto(delivery);
+        }
+        delivery.setConfirmedAt(LocalDateTime.now());
+        delivery.setConfirmationNote(note);
+        if (deliveryMapper.updateById(delivery) == 0) {
+            throw BusinessException.of(409, "contract.compliance.versionConflict");
+        }
+        return toDto(delivery);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public byte[] downloadHiringTreatmentStatement(Long engineerId, Long deliveryId) {
+        assertHiringStatementViewer(engineerId);
+        DocumentDelivery delivery = requireHiringDelivery(engineerId, deliveryId);
+        if (delivery.getGenerationState() != null && !"READY".equals(delivery.getGenerationState())) {
+            throw BusinessException.of(409, "contract.compliance.versionConflict");
+        }
+        DocumentVersion version = delivery.getFullDocumentVersionId() == null
+                ? documentVersionMapper.findLatestByDocumentId(delivery.getDocumentId())
+                : documentVersionMapper.selectById(delivery.getFullDocumentVersionId());
+        if (version == null || !"CLEAN".equals(version.getScanStatus())) {
+            throw BusinessException.of(403, "error.file.scanNotReady");
+        }
+        recordAccessLog(delivery.getDocumentId(), version.getId());
+        try {
+            byte[] pdfBytes = documentStorage.readAll(version.getStorageKey());
+            if (pdfBytes == null || pdfBytes.length == 0) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+            if (version.getSha256() != null && !version.getSha256().isBlank()
+                    && !version.getSha256().equalsIgnoreCase(sha256HexBytes(pdfBytes))) {
+                throw BusinessException.of(500, "error.file.readFailed");
+            }
+            return pdfBytes;
+        } catch (BusinessException be) {
+            throw be;
+        } catch (Exception e) {
+            throw BusinessException.of(500, "error.file.readFailed");
+        }
+    }
+
+    /** 本人の明示書は本人だけ（管理者・HRは全件）。マネージャー・営業・他の要員は403。 */
+    private void assertHiringStatementViewer(Long engineerId) {
+        if (com.ses.service.compliance.TreatmentAccess.isAdminOrHr()) {
+            dataScopeService.assertAllowedEngineer(engineerId);
+            return;
+        }
+        if ("要員".equals(SecurityUtils.currentRole()) && engineerAccountLinkService != null) {
+            Long ownEngineerId = engineerAccountLinkService
+                    .findEngineerIdByUserId(SecurityUtils.currentUserId());
+            if (engineerId != null && engineerId.equals(ownEngineerId)) {
+                return;
+            }
+        }
+        throw BusinessException.of(403, "error.forbidden");
+    }
+
+    private DocumentDelivery requireHiringDelivery(Long engineerId, Long deliveryId) {
+        DocumentDelivery delivery = deliveryId == null ? null : deliveryMapper.selectById(deliveryId);
+        if (delivery == null || !java.util.Objects.equals(engineerId, delivery.getEngineerId())
+                || !ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT.equals(delivery.getDocumentType())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return delivery;
+    }
+
+    private Document registerHiringRendition(com.ses.entity.Engineer engineer, int templateVersion,
+                                             String treatmentHash, String renditionLevel, byte[] pdf) {
+        com.ses.dto.document.DocumentRegisterRequest registerRequest =
+                com.ses.dto.document.DocumentRegisterRequest.builder()
+                        .documentType(ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT)
+                        .direction("OUTGOING")
+                        .title(messageSource.getMessage(
+                                "doc.title." + ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
+                                null, ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
+                                java.util.Locale.JAPANESE))
+                        .counterpartyType("INTERNAL")
+                        .transactionDate(LocalDate.now())
+                        .sourceType("COMPLIANCE_DELIVERY_RENDITION")
+                        .businessKey("COMPLIANCE:HIRING:" + engineer.getId() + ":"
+                                + ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT + ":" + renditionLevel)
+                        .versionDiscriminator("v" + templateVersion + ":" + treatmentHash
+                                + ":" + renditionLevel)
+                        .originalName(ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT
+                                + "-" + engineer.getId() + "-" + renditionLevel + ".pdf")
+                        .contentType("application/pdf")
+                        .targetType("ENGINEER")
+                        .targetId(engineer.getId())
+                        .build();
+        return documentService.registerGenerated(registerRequest, new ByteArrayInputStream(pdf));
+    }
+
+    /** 雇入れ時明示書の生成前確認（有効なmapping・未取消の承認・hash再照合）。 */
+    private void assertMappingGateForHiring() {
+        LocalDate asOf = resolveAsOf();
+        com.ses.entity.ComplianceMappingVersion activeMapping = mappingVersionMapper == null ? null
+                : mappingVersionMapper.selectOne(
+                        new LambdaQueryWrapper<com.ses.entity.ComplianceMappingVersion>()
+                                .eq(com.ses.entity.ComplianceMappingVersion::getTenantId, tenantId())
+                                .eq(com.ses.entity.ComplianceMappingVersion::getMappingCode, "G2-MAPPING")
+                                .eq(com.ses.entity.ComplianceMappingVersion::getStatus, "ACTIVE")
+                                .eq(com.ses.entity.ComplianceMappingVersion::getActiveSlot, 1)
+                                .last("LIMIT 1"));
+        if (activeMapping == null
+                || (activeMapping.getEffectiveFrom() != null && asOf.isBefore(activeMapping.getEffectiveFrom()))
+                || (activeMapping.getEffectiveTo() != null && asOf.isAfter(activeMapping.getEffectiveTo()))) {
+            throw BusinessException.of(409, "compliance.gate.invalidTransition");
+        }
+        boolean approved = false;
+        if (approvalEventMapper != null) {
+            List<com.ses.entity.ComplianceMappingApprovalEvent> approvals =
+                    approvalEventMapper.selectByMapping(tenantId(), activeMapping.getId(), "APPROVE");
+            if (approvals != null) {
+                for (com.ses.entity.ComplianceMappingApprovalEvent app : approvals) {
+                    if (approvalEventMapper.countSubsequentRevokes(
+                            tenantId(), activeMapping.getId(), app.getId()) == 0) {
+                        approved = true;
+                    }
+                }
+            }
+        }
+        if (!approved) {
+            throw BusinessException.of(409, "compliance.gate.approvalRevoked");
+        }
+        if (canonicalizer != null) {
+            List<com.ses.entity.ComplianceMappingSource> sources = mappingSourceMapper == null
+                    ? List.of() : mappingSourceMapper.selectList(
+                            new LambdaQueryWrapper<com.ses.entity.ComplianceMappingSource>()
+                                    .eq(com.ses.entity.ComplianceMappingSource::getMappingId,
+                                            activeMapping.getId()));
+            if (!canonicalizer.computeMappingHash(activeMapping, sources)
+                    .equals(activeMapping.getMappingHash())) {
+                throw BusinessException.of(409, "compliance.gate.policyHashMismatch");
+            }
+        }
+    }
+
+    // ===== 明示書の待遇の値（#1026） =====
+
+    /** 雇入れ時の値。要員の雇用条件（適用中の行）と協定台帳から組み立てる。 */
+    private ComplianceDocumentGenerator.TreatmentStatementData hiringTreatmentData(Long engineerId) {
+        com.ses.entity.Engineer engineer = engineerId == null ? null : engineerMapper.selectById(engineerId);
+        com.ses.entity.EngineerDispatchEmployment employment = applicableEmployment(engineerId, LocalDate.now());
+        String employerName = null;
+        if (issuerProfileService != null) {
+            com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService.resolve(null, null);
+            employerName = issuer == null ? null : issuer.legalName();
+        }
+        return new ComplianceDocumentGenerator.TreatmentStatementData(
+                engineer == null ? null : engineer.getFullName(),
+                employerName,
+                null,
+                employment == null ? null : employment.getAgreementTargetFlag(),
+                laborAgreementValidTo(employment == null ? null : employment.getLaborAgreementId()),
+                employment == null ? null : employment.getSalaryRaiseFlag(),
+                employment == null ? null : employment.getRetirementAllowanceFlag(),
+                employment == null ? null : employment.getBonusFlag(),
+                employment == null ? null : employment.getWageDeterminationDetail(),
+                employment == null ? null : employment.getLeaveDetail(),
+                employment == null ? null : employment.getComplaintHandlingDetail(),
+                employment == null ? null : employment.getExplanationContactDetail());
+    }
+
+    /** 派遣時の値。方式と協定対象は契約profile、待遇の値は雇用条件から組み立てる。 */
+    private ComplianceDocumentGenerator.TreatmentStatementData dispatchTreatmentData(
+            Contract contract, ContractComplianceProfile profile, ContractComplianceSnapshot snapshot) {
+        com.ses.entity.Engineer engineer = contract.getEngineerId() == null ? null
+                : engineerMapper.selectById(contract.getEngineerId());
+        LocalDate asOf = profile != null && profile.getDispatchPeriodStart() != null
+                ? profile.getDispatchPeriodStart() : LocalDate.now();
+        com.ses.entity.EngineerDispatchEmployment employment =
+                applicableEmployment(contract.getEngineerId(), asOf);
+        String explanationContact = employment == null ? null : employment.getExplanationContactDetail();
+        if (explanationContact == null || explanationContact.isBlank()) {
+            // 申出先が雇用条件に無ければ派遣元責任者を出す（どちらも無ければ必須不足で止める）。
+            explanationContact = profile == null || profile.getDispatchResponsibleName() == null
+                    ? null
+                    : profile.getDispatchResponsibleName()
+                            + (profile.getDispatchResponsibleDepartment() == null ? ""
+                                    : "（" + profile.getDispatchResponsibleDepartment() + "）")
+                            + (profile.getDispatchResponsiblePhone() == null ? ""
+                                    : " " + profile.getDispatchResponsiblePhone());
+        }
+        LocalDate agreementValidTo = snapshot == null ? null : snapshot.getLaborAgreementValidTo();
+        if (agreementValidTo == null && profile != null) {
+            agreementValidTo = laborAgreementValidTo(profile.getLaborAgreementId());
+        }
+        return new ComplianceDocumentGenerator.TreatmentStatementData(
+                engineer == null ? null : engineer.getFullName(),
+                snapshot == null ? null : snapshot.getPartyName(),
+                profile == null ? null : profile.getTreatmentScheme(),
+                profile == null ? null : profile.getAgreementTargetFlag(),
+                agreementValidTo,
+                employment == null ? null : employment.getSalaryRaiseFlag(),
+                employment == null ? null : employment.getRetirementAllowanceFlag(),
+                employment == null ? null : employment.getBonusFlag(),
+                employment == null ? null : employment.getWageDeterminationDetail(),
+                employment == null ? null : employment.getLeaveDetail(),
+                employment == null ? null : employment.getComplaintHandlingDetail(),
+                explanationContact);
+    }
+
+    /** 基準日に適用される雇用条件の行（無ければ基準日以前で最新の行）。 */
+    private com.ses.entity.EngineerDispatchEmployment applicableEmployment(Long engineerId, LocalDate asOf) {
+        if (engineerId == null || dispatchEmploymentMapper == null) {
+            return null;
+        }
+        List<com.ses.entity.EngineerDispatchEmployment> rows = dispatchEmploymentMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.EngineerDispatchEmployment>()
+                        .eq(com.ses.entity.EngineerDispatchEmployment::getEngineerId, engineerId)
+                        .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getValidFrom)
+                        .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getId));
+        for (com.ses.entity.EngineerDispatchEmployment row : rows) {
+            if (!row.getValidFrom().isAfter(asOf)
+                    && (row.getValidTo() == null || !row.getValidTo().isBefore(asOf))) {
+                return row;
+            }
+        }
+        return rows.stream().filter(r -> !r.getValidFrom().isAfter(asOf)).findFirst().orElse(null);
+    }
+
+    private LocalDate laborAgreementValidTo(Long laborAgreementId) {
+        if (laborAgreementId == null || laborAgreementMapper == null) {
+            return null;
+        }
+        com.ses.entity.LaborAgreement agreement = laborAgreementMapper.selectById(laborAgreementId);
+        return agreement == null ? null : agreement.getValidTo();
+    }
+
+    /** 雇入れ時の必須項目が空なら本番帳票を作らない（不足項目名を出す）。 */
+    private void requireHiringTreatmentComplete(
+            ComplianceDocumentGenerator.TreatmentStatementData t) {
+        List<String> missing = new ArrayList<>();
+        if (t.workerName() == null || t.workerName().isBlank()) missing.add("WORKER_NAME");
+        if (t.employerName() == null || t.employerName().isBlank()) missing.add("EMPLOYER_NAME");
+        if (t.salaryRaiseFlag() == null) missing.add("SALARY_RAISE");
+        if (t.retirementAllowanceFlag() == null) missing.add("RETIREMENT_ALLOWANCE");
+        if (t.bonusFlag() == null) missing.add("BONUS");
+        if (t.agreementTargetFlag() == null) missing.add("AGREEMENT_TARGET");
+        if (Integer.valueOf(1).equals(t.agreementTargetFlag()) && t.agreementValidTo() == null) {
+            missing.add("AGREEMENT_VALID_TO");
+        }
+        if (t.complaintHandlingDetail() == null || t.complaintHandlingDetail().isBlank()) {
+            missing.add("COMPLAINT_HANDLING");
+        }
+        if (t.explanationContactDetail() == null || t.explanationContactDetail().isBlank()) {
+            missing.add("EXPLANATION_CONTACT");
+        }
+        if (!missing.isEmpty()) {
+            throw BusinessException.of(400, "contract.compliance.missingTreatmentStatementItems",
+                    String.join(",", missing));
+        }
+    }
+
+    /** 派遣時の必須項目（方式で変わる）が空なら本番帳票を作らない。 */
+    private void requireDispatchTreatmentComplete(
+            ComplianceDocumentGenerator.TreatmentStatementData t) {
+        List<String> missing = new ArrayList<>();
+        if (t.workerName() == null || t.workerName().isBlank()) missing.add("WORKER_NAME");
+        if (!com.ses.service.compliance.TreatmentScheme.isKnown(t.treatmentScheme())) {
+            missing.add("TREATMENT_SCHEME");
+        }
+        if (t.agreementTargetFlag() == null) missing.add("AGREEMENT_TARGET");
+        if (Integer.valueOf(1).equals(t.agreementTargetFlag()) && t.agreementValidTo() == null) {
+            missing.add("AGREEMENT_VALID_TO");
+        }
+        if (com.ses.service.compliance.TreatmentScheme.CLIENT_EQUAL_BALANCED.equals(t.treatmentScheme())) {
+            if (t.wageDeterminationDetail() == null || t.wageDeterminationDetail().isBlank()) {
+                missing.add("WAGE_DETERMINATION");
+            }
+            if (t.leaveDetail() == null || t.leaveDetail().isBlank()) missing.add("LEAVE");
+            if (t.salaryRaiseFlag() == null) missing.add("SALARY_RAISE");
+            if (t.retirementAllowanceFlag() == null) missing.add("RETIREMENT_ALLOWANCE");
+            if (t.bonusFlag() == null) missing.add("BONUS");
+        }
+        if (t.explanationContactDetail() == null || t.explanationContactDetail().isBlank()) {
+            missing.add("EXPLANATION_CONTACT");
+        }
+        if (!missing.isEmpty()) {
+            throw BusinessException.of(400, "contract.compliance.missingTreatmentStatementItems",
+                    String.join(",", missing));
+        }
+    }
+
 
     private ComplianceDocumentDeliveryDto toDto(DocumentDelivery delivery) {
         ComplianceDocumentDeliveryDto dto = new ComplianceDocumentDeliveryDto();

@@ -87,6 +87,13 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private final ObjectProvider<MenuCacheService> menuCacheServiceProvider;
     private final ObjectMapper objectMapper;
 
+    /** 労使協定台帳（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+    /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.compliance.LimitationDateService limitationDateService;
+
     @Override
     public ContractComplianceProfileDetailDto detail(Long contractId) {
         Contract contract = requireVisibleContract(contractId);
@@ -127,6 +134,15 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         dto.setCustomerContacts(customerContactOptions(contract.getCustomerId()));
         dto.setDispatchResponsibleUsers(dispatchResponsibleUserOptions());
         dto.setOvertimeAgreements(overtimeAgreementOptions());
+        // 労使協定の選択肢は管理者・HRだけ。マネージャーには協定の期限だけ、
+        // 営業には協定対象か否か（profileのflag）だけを見せる（#1026）。
+        boolean adminOrHr = "管理者".equals(role) || "HR".equals(role);
+        dto.setLaborAgreements(adminOrHr
+                ? laborAgreementOptions(profile == null ? null : profile.getLaborAgreementId())
+                : List.of());
+        dto.setLaborAgreementValidTo("営業".equals(role) || profile == null
+                ? null : laborAgreementValidTo(profile.getLaborAgreementId()));
+        dto.setLimitationAssessment(limitationAssessment(contract, profile, role));
         dto.setMaskLevel(maskLevel(role));
         dto.setCanEdit(!"営業".equals(role));
         return dto;
@@ -167,10 +183,12 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         validate(dto, contract, existing, isMaskedRole(role));
         if (!isMaskedRole(role)) {
             normalizeInsurance(dto);
+            normalizeLimitationExemption(dto, contract);
         }
         applyDefaultDispatchOffice(dto, contract);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
+            guardTreatmentUnchanged(dto, existing);
         }
         if (existing == null) {
             ContractComplianceProfile entity = new ContractComplianceProfile();
@@ -523,6 +541,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             throw BusinessException.of(400, "contract.compliance.invalidUser");
         }
         if (!maskedRole) {
+            validateTreatmentScheme(dto, existing);
             // 保険3種は選択式（#1021）。masked role（マネージャー）は値を見られないため
             // 検証せず、現値をそのまま保持する（自由入力の既存値でも保存を止めない）。
             validateInsurance(dto.getHealthInsuranceStatus(), dto.getHealthInsuranceMissingReason(),
@@ -538,6 +557,150 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             // 既存profileの現在値は、協定行が消えていても保存のたびに黙って消さない（#576）。
             throw BusinessException.of(400, "contract.compliance.invalidAgreement");
         }
+    }
+
+    /** 抵触日の計算結果。対象外の理由・数えた契約はFULL以外では伏せる。 */
+    private com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment(
+            Contract contract, ContractComplianceProfile profile, String role) {
+        if (limitationDateService == null || !"派遣".equals(contract.getContractType())) {
+            return null;
+        }
+        com.ses.dto.compliance.LimitationAssessmentDto assessment =
+                limitationDateService.assess(contract, profile);
+        if (!"FULL".equals(maskLevel(role))) {
+            assessment.setExemptionType(null);
+            assessment.setExemptionLabel(null);
+            assessment.setExemptionBasis(null);
+            assessment.setWorkplaceCountedContractIds(List.of());
+            assessment.setOrganizationCountedContractIds(List.of());
+        }
+        return assessment;
+    }
+
+    /**
+     * 対象外の選択式化（#1025）。無期・60歳以上は雇用条件・生年月日から自動で決め、
+     * 手入力だけでは対象外にしない。他の理由は根拠の入力を必須にする。
+     * 旧・自由入力の値は選び直しを求める（保険3種と同じ扱い）。
+     */
+    private void normalizeLimitationExemption(ContractComplianceProfileSaveDto dto, Contract contract) {
+        String type = dto.getLimitationExemptionType();
+        java.time.LocalDate dispatchStart = dto.getDispatchPeriodStart() != null
+                ? dto.getDispatchPeriodStart() : contract.getStartDate();
+        com.ses.service.compliance.LimitationExemptionType automatic =
+                limitationDateService == null ? null
+                        : limitationDateService.automaticExemption(contract, dispatchStart);
+        if (automatic != null) {
+            // 自動判定を正として保存する（画面の選択と食い違っても根拠のある値を残す）。
+            dto.setLimitationExemptionType(automatic.name());
+            dto.setLimitationExemptionBasis(
+                    automatic == com.ses.service.compliance.LimitationExemptionType.INDEFINITE_EMPLOYMENT
+                            ? "雇用条件の登録（無期）" : "生年月日と派遣開始日（60歳以上）");
+            return;
+        }
+        if (type == null || type.isBlank()) {
+            dto.setLimitationExemptionType(null);
+            return;
+        }
+        com.ses.service.compliance.LimitationExemptionType selected =
+                com.ses.service.compliance.LimitationExemptionType.fromCode(type);
+        if (selected == null) {
+            throw BusinessException.of(400, "contract.compliance.limitationExemption.reselectRequired");
+        }
+        if (selected.automatic()) {
+            throw BusinessException.of(400, "contract.compliance.limitationExemption.automaticOnly");
+        }
+        if (dto.getLimitationExemptionBasis() == null || dto.getLimitationExemptionBasis().isBlank()) {
+            throw BusinessException.of(400, "contract.compliance.limitationExemption.basisRequired");
+        }
+    }
+
+    /**
+     * 待遇方式の選択式を検証する（#1026）。
+     * - 選択肢に無い自由入力の既存値はそのまま保存できず、選び直しが要る
+     * - 協定方式は有効な協定の選択が必須で、協定対象の印は「対象」でなければならない
+     * - 均等・均衡方式・未選択では協定を選べず、協定対象の印も付けられない
+     * - 期限切れ・無効な協定は新しい選択では選べない（既存の選択の保持は許し、指摘で知らせる）
+     */
+    private void validateTreatmentScheme(ContractComplianceProfileSaveDto dto,
+                                         ContractComplianceProfile existing) {
+        String scheme = dto.getTreatmentScheme();
+        if (scheme != null && scheme.isBlank()) {
+            scheme = null;
+            dto.setTreatmentScheme(null);
+        }
+        if (scheme != null && !com.ses.service.compliance.TreatmentScheme.isKnown(scheme)) {
+            throw BusinessException.of(400, "contract.compliance.treatmentScheme.reselectRequired");
+        }
+        boolean agreementTarget = Integer.valueOf(1).equals(dto.getAgreementTargetFlag());
+        if (com.ses.service.compliance.TreatmentScheme.LABOR_AGREEMENT.equals(scheme)) {
+            if (dto.getLaborAgreementId() == null) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementRequired");
+            }
+            if (!agreementTarget) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.targetMismatch");
+            }
+            com.ses.entity.LaborAgreement agreement = laborAgreementMapper == null ? null
+                    : laborAgreementMapper.selectById(dto.getLaborAgreementId());
+            if (agreement == null) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.invalidAgreement");
+            }
+            boolean newlySelected = existing == null
+                    || !dto.getLaborAgreementId().equals(existing.getLaborAgreementId());
+            if (newlySelected && (!com.ses.entity.LaborAgreement.STATUS_ACTIVE.equals(agreement.getStatus())
+                    || agreement.getValidTo() == null
+                    || agreement.getValidTo().isBefore(LocalDate.now())
+                    || (dto.getDispatchPeriodStart() != null
+                    && agreement.getValidTo().isBefore(dto.getDispatchPeriodStart())))) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.agreementExpired");
+            }
+            if (dto.getDispatchOfficeId() != null && agreement.getDispatchOfficeId() != null
+                    && !dto.getDispatchOfficeId().equals(agreement.getDispatchOfficeId())) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.officeMismatch");
+            }
+        } else {
+            if (dto.getLaborAgreementId() != null || agreementTarget) {
+                throw BusinessException.of(400, "contract.compliance.treatmentScheme.targetMismatch");
+            }
+        }
+    }
+
+    /** マネージャーは方式と協定対象の印を見られるが、変えられない（#1026）。 */
+    private void guardTreatmentUnchanged(ContractComplianceProfileSaveDto dto,
+                                         ContractComplianceProfile existing) {
+        String currentScheme = existing == null ? null : existing.getTreatmentScheme();
+        Integer currentFlag = existing == null ? null : existing.getAgreementTargetFlag();
+        if (!Objects.equals(currentScheme, dto.getTreatmentScheme())
+                || !Objects.equals(currentFlag, dto.getAgreementTargetFlag())) {
+            throw BusinessException.of(403, "contract.compliance.sensitiveForbidden");
+        }
+    }
+
+    /** 労使協定の選択肢（#1026）。有効期間内の有効な協定＋現在選択中（期限切れでも表示保持）。 */
+    private List<OptionDto> laborAgreementOptions(Long currentAgreementId) {
+        if (laborAgreementMapper == null) {
+            return List.of();
+        }
+        LocalDate today = LocalDate.now();
+        return laborAgreementMapper.selectList(new LambdaQueryWrapper<com.ses.entity.LaborAgreement>()
+                        .orderByDesc(com.ses.entity.LaborAgreement::getValidTo))
+                .stream()
+                .filter(a -> (com.ses.entity.LaborAgreement.STATUS_ACTIVE.equals(a.getStatus())
+                        && a.getValidTo() != null && !a.getValidTo().isBefore(today))
+                        || a.getId().equals(currentAgreementId))
+                .map(a -> new OptionDto(a.getId(),
+                        (a.getValidFrom() != null ? a.getValidFrom().toString() : "—")
+                                + " – " + (a.getValidTo() != null ? a.getValidTo().toString() : "—")
+                                + (a.getTargetScope() != null && !a.getTargetScope().isBlank()
+                                ? "（" + a.getTargetScope() + "）" : "")))
+                .toList();
+    }
+
+    private LocalDate laborAgreementValidTo(Long laborAgreementId) {
+        if (laborAgreementId == null || laborAgreementMapper == null) {
+            return null;
+        }
+        com.ses.entity.LaborAgreement agreement = laborAgreementMapper.selectById(laborAgreementId);
+        return agreement == null ? null : agreement.getValidTo();
     }
 
     /**

@@ -3,6 +3,7 @@ package com.ses.dto.dispatch;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -37,6 +38,39 @@ public class EngineerDispatchEmploymentSaveRequest {
 
     /** この雇用条件の適用終了日（任意。空は無期限）。 */
     private LocalDate validTo;
+
+    // ===== 待遇の値（#1026。空=未登録で、推測で埋めない） =====
+
+    /** 昇給の有無（1=有 / 0=無）。 */
+    private Integer salaryRaiseFlag;
+
+    /** 退職手当の有無（1=有 / 0=無）。 */
+    private Integer retirementAllowanceFlag;
+
+    /** 賞与の有無（1=有 / 0=無）。 */
+    private Integer bonusFlag;
+
+    /** 賃金の決定に関する事項。 */
+    @Size(max = 1000, message = "dispatchEmployment.validation.wageDeterminationTooLong")
+    private String wageDeterminationDetail;
+
+    /** 休暇に関する事項。 */
+    @Size(max = 1000, message = "dispatchEmployment.validation.leaveTooLong")
+    private String leaveDetail;
+
+    /** 苦情の処理に関する事項。 */
+    @Size(max = 1000, message = "dispatchEmployment.validation.complaintHandlingTooLong")
+    private String complaintHandlingDetail;
+
+    /** 待遇の説明を求める申出先。 */
+    @Size(max = 500, message = "dispatchEmployment.validation.explanationContactTooLong")
+    private String explanationContactDetail;
+
+    /** 協定対象派遣労働者か否か（1=対象 / 0=対象でない）。 */
+    private Integer agreementTargetFlag;
+
+    /** 対象となる労使協定（m_labor_agreement.id）。 */
+    private Long laborAgreementId;
 
     /** 変更時の楽観ロック用version（登録時は不要）。 */
     private Integer version;

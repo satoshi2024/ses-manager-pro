@@ -41,6 +41,10 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
     private final DataScopeService dataScopeService;
     private final ComplianceTenantResolver tenantResolver;
 
+    /** 労使協定台帳（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+
     @Override
     public EngineerDispatchEmploymentListDto list(Long engineerId) {
         assertCanView();
@@ -49,11 +53,17 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         dto.setEngineerId(engineerId);
         dto.setEmploymentType(engineer.getEmploymentType());
         dto.setCanEdit(canEdit());
-        dto.setItems(employmentMapper.selectList(new LambdaQueryWrapper<EngineerDispatchEmployment>()
-                .eq(EngineerDispatchEmployment::getTenantId, tenantId())
-                .eq(EngineerDispatchEmployment::getEngineerId, engineerId)
-                .orderByDesc(EngineerDispatchEmployment::getValidFrom)
-                .orderByDesc(EngineerDispatchEmployment::getId)));
+        List<EngineerDispatchEmployment> items = employmentMapper.selectList(
+                new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .eq(EngineerDispatchEmployment::getTenantId, tenantId())
+                        .eq(EngineerDispatchEmployment::getEngineerId, engineerId)
+                        .orderByDesc(EngineerDispatchEmployment::getValidFrom)
+                        .orderByDesc(EngineerDispatchEmployment::getId));
+        if (!canEdit()) {
+            // マネージャーには賃金・賞与などの待遇の値を出さない（#1026）。
+            items.forEach(EngineerDispatchEmploymentServiceImpl::maskTreatmentValues);
+        }
+        dto.setItems(items);
         return dto;
     }
 
@@ -194,6 +204,41 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
             throw BusinessException.of(400, "dispatchEmployment.error.validPeriodOrder");
         }
         assertNoOverlap(request, excludeId, engineerId);
+        validateTreatment(request);
+    }
+
+    /** 待遇の値の検証（#1026）。有無は0/1だけ、協定対象と協定の選択の食い違いは拒否する。 */
+    private void validateTreatment(EngineerDispatchEmploymentSaveRequest request) {
+        for (Integer flag : new Integer[]{request.getSalaryRaiseFlag(),
+                request.getRetirementAllowanceFlag(), request.getBonusFlag(),
+                request.getAgreementTargetFlag()}) {
+            if (flag != null && flag != 0 && flag != 1) {
+                throw BusinessException.of(400, "dispatchEmployment.error.invalidFlag");
+            }
+        }
+        boolean target = Integer.valueOf(1).equals(request.getAgreementTargetFlag());
+        if (target && request.getLaborAgreementId() == null) {
+            throw BusinessException.of(400, "dispatchEmployment.error.agreementRequired");
+        }
+        if (!target && request.getLaborAgreementId() != null) {
+            throw BusinessException.of(400, "dispatchEmployment.error.agreementTargetMismatch");
+        }
+        if (request.getLaborAgreementId() != null && laborAgreementMapper != null
+                && laborAgreementMapper.selectById(request.getLaborAgreementId()) == null) {
+            throw BusinessException.of(400, "dispatchEmployment.error.invalidAgreement");
+        }
+    }
+
+    /** マネージャー応答から待遇の値を消す（#1026）。 */
+    static void maskTreatmentValues(EngineerDispatchEmployment entity) {
+        entity.setSalaryRaiseFlag(null);
+        entity.setRetirementAllowanceFlag(null);
+        entity.setBonusFlag(null);
+        entity.setWageDeterminationDetail(null);
+        entity.setLeaveDetail(null);
+        entity.setComplaintHandlingDetail(null);
+        entity.setExplanationContactDetail(null);
+        entity.setLaborAgreementId(null);
     }
 
     /** 適用期間の重なりを拒否する。終了日なしは無期限として扱い、両端を含む。 */
@@ -222,6 +267,19 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         entity.setContinuousEmploymentStartDate(request.getContinuousEmploymentStartDate());
         entity.setValidFrom(request.getValidFrom());
         entity.setValidTo(request.getValidTo());
+        entity.setSalaryRaiseFlag(request.getSalaryRaiseFlag());
+        entity.setRetirementAllowanceFlag(request.getRetirementAllowanceFlag());
+        entity.setBonusFlag(request.getBonusFlag());
+        entity.setWageDeterminationDetail(emptyToNull(request.getWageDeterminationDetail()));
+        entity.setLeaveDetail(emptyToNull(request.getLeaveDetail()));
+        entity.setComplaintHandlingDetail(emptyToNull(request.getComplaintHandlingDetail()));
+        entity.setExplanationContactDetail(emptyToNull(request.getExplanationContactDetail()));
+        entity.setAgreementTargetFlag(request.getAgreementTargetFlag());
+        entity.setLaborAgreementId(request.getLaborAgreementId());
+    }
+
+    private static String emptyToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private String tenantId() {

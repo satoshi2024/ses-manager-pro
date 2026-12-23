@@ -62,6 +62,16 @@ public class ComplianceRuleEngine {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
 
+    /** 労使協定・派遣先待遇情報（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ClientTreatmentInfoMapper clientTreatmentInfoMapper;
+    /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LimitationDateService limitationDateService;
+
     public ComplianceRuleEngine(ContractMapper contractMapper, BpPaymentMapper bpPaymentMapper,
                                 ContractComplianceProfileMapper profileMapper,
                                 DocumentDeliveryMapper deliveryMapper,
@@ -181,7 +191,8 @@ public class ComplianceRuleEngine {
             List<Contract> engineerContracts = contractMapper.selectListForTenant(
                     new LambdaQueryWrapper<Contract>()
                             .eq(Contract::getEngineerId, contract.getEngineerId())
-                            .select(Contract::getId, Contract::getStartDate, Contract::getEndDate,
+                            .select(Contract::getId, Contract::getEngineerId, Contract::getContractType,
+                                    Contract::getStatus, Contract::getStartDate, Contract::getEndDate,
                                     Contract::getCustomerId),
                     com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
             Map<Long, ContractComplianceProfile> profilesByContract = engineerContracts.isEmpty() ? Map.of()
@@ -196,9 +207,20 @@ public class ComplianceRuleEngine {
                     Workplace workplace = workplaceMapper.selectById(p.getWorkplaceId());
                     org = workplace != null ? workplace.getOrganizationUnit() : null;
                 }
+                // 期間はprofileの派遣期間、無ければ契約期間（#1025）。解約は実終了日で止める。
+                java.time.LocalDate start = p != null && p.getDispatchPeriodStart() != null
+                        ? p.getDispatchPeriodStart() : c.getStartDate();
+                java.time.LocalDate end = p != null && p.getDispatchPeriodEnd() != null
+                        ? p.getDispatchPeriodEnd() : c.getEndDate();
+                if ("解約".equals(c.getStatus()) && c.getEndDate() != null
+                        && (end == null || end.isAfter(c.getEndDate()))) {
+                    end = c.getEndDate();
+                }
                 return new LimitationDateCalculator.ChainContract(
-                        c.getId(), c.getStartDate(), c.getEndDate(),
-                        c.getCustomerId(), p != null ? p.getWorkplaceId() : null, org);
+                        c.getId(), c.getEngineerId(), c.getContractType(), c.getStatus(),
+                        start, end, c.getCustomerId(),
+                        p != null ? p.getWorkplaceId() : null,
+                        p != null ? p.getWorkplaceUnitId() : null, org);
             }).toList();
         }
         com.ses.entity.Engineer engineer = null;
@@ -212,6 +234,16 @@ public class ComplianceRuleEngine {
                             .eq(com.ses.entity.EngineerDispatchEmployment::getEngineerId,
                                     contract.getEngineerId()));
         }
+        com.ses.entity.LaborAgreement laborAgreement = null;
+        if (profile != null && profile.getLaborAgreementId() != null && laborAgreementMapper != null) {
+            laborAgreement = laborAgreementMapper.selectById(profile.getLaborAgreementId());
+        }
+        java.util.List<com.ses.entity.ClientTreatmentInfo> clientTreatmentInfos =
+                clientTreatmentInfoMapper == null ? List.of()
+                        : clientTreatmentInfoMapper.selectList(
+                                new LambdaQueryWrapper<com.ses.entity.ClientTreatmentInfo>()
+                                        .eq(com.ses.entity.ClientTreatmentInfo::getContractId,
+                                                contract.getId()));
         return ComplianceRuleContext.builder()
                 .maxLayer(maxLayer != null ? maxLayer : 0)
                 .profile(profile)
@@ -221,6 +253,10 @@ public class ComplianceRuleEngine {
                 .organizationUnit(organizationUnit)
                 .engineer(engineer)
                 .dispatchEmployments(dispatchEmployments)
+                .laborAgreement(laborAgreement)
+                .clientTreatmentInfos(clientTreatmentInfos)
+                .limitationAssessment(limitationDateService == null ? null
+                        : limitationDateService.assess(contract, profile))
                 .build();
     }
 
@@ -238,6 +274,7 @@ public class ComplianceRuleEngine {
                 new MissingDocumentDeliveryRule(systemConfigService, messageSource),
                 new MissingInstructionRouteRule(systemConfigService, messageSource),
                 new WorkOutsidePeriodRule(systemConfigService, messageSource),
-                new DeliveryDeadlineRule(systemConfigService, messageSource));
+                new DeliveryDeadlineRule(systemConfigService, messageSource),
+                new TreatmentComplianceRule(systemConfigService, messageSource));
     }
 }

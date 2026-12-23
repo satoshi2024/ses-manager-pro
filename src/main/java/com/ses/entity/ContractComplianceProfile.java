@@ -141,11 +141,14 @@ public class ContractComplianceProfile extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer dispatchHeadcount;
 
-    /** AGREEMENT_FLAG_TYPED */
+    /** AGREEMENT_FLAG_TYPED（#1026: treatmentSchemeは選択式。旧い自由入力は残して選び直しを求める） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer agreementTargetFlag;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String treatmentScheme;
+    /** 選択した労使協定（m_labor_agreement.id。協定方式のときだけ入る、#1026） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long laborAgreementId;
 
     /** COMPLAINT_HISTORY（current窓口。実際の申出は t_compliance_complaint_history） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

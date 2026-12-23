@@ -75,6 +75,7 @@ public class ContractComplianceProfileSaveDto {
 
     private Integer agreementTargetFlag;
     private String treatmentScheme;
+    private Long laborAgreementId;
 
     private String sourceComplaintContactDepartment;
     private String sourceComplaintContactTitle;

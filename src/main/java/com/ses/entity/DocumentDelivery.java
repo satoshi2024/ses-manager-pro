@@ -17,6 +17,8 @@ public class DocumentDelivery extends BaseEntity {
 
     private String tenantId;
     private Long contractId;
+    /** 交付先の派遣労働者（雇入れ時の明示書は契約なしでも作るため、#1026）。 */
+    private Long engineerId;
     private Long documentId;
     private String documentType;
     private String templateVersion;

@@ -66,6 +66,11 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             mixed("EMPLOYMENT_CONDITIONS_STATEMENT", "CONTRACT → t_contract.engineer_id"),
             mixed("DISPATCH_NOTICE", "CONTRACT → t_contract.engineer_id"),
             mixed("INDIVIDUAL_CONTRACT", "CONTRACT → t_contract.engineer_id"),
+            mixed("HIRING_TREATMENT_STATEMENT", "ENGINEER"),
+            mixed("DISPATCH_TREATMENT_STATEMENT", "ENGINEER"),
+            residual("LABOR_AGREEMENT", "link なし。労使協定書は特定の派遣労働者を対象としない"),
+            mixed("CLIENT_TREATMENT_INFO", "CONTRACT → t_contract.engineer_id"),
+            mixed("TREATMENT_EXPLANATION_MATERIAL", "ENGINEER"),
             mixed("INVOICE_OUT", "INVOICE → t_invoice_item.work_record_id → 契約 → 要員、電子請求書XMLは "
                     + "t_digital_invoice.xml_document_id の逆参照（複数要員は和集合）"),
             mixed("INVOICE_IN", "CONTRACT / SALES_ORDER / ENGINEER（受領請求の link がそれ以外なら帰属不能）"),

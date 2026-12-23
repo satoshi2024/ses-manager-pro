@@ -29,6 +29,8 @@ public class ComplianceComplaintHistory extends BaseEntity {
     private LocalDateTime occurredAt;
     private LocalDate effectiveFrom;
     private LocalDate effectiveTo;
+    /** 受付とその後の処理をつなぐ案件ID（#1022）。処理の追加は同じcase_idの新しい行。 */
+    private String caseId;
     private String complaintType;
     private LocalDate receivedAt;
     private String content;

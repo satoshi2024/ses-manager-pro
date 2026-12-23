@@ -21,7 +21,8 @@ public final class ComplianceFieldMask {
     public static final List<String> SENSITIVE_FIELDS = List.of(
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
             "benefitsDetail", "benefitsProvidedFlag",
-            "treatmentScheme",
+            // 待遇方式そのものはマネージャーにも見せる（#1026）。協定の選択は見せない。
+            "laborAgreementId",
             "socialInsuranceProcedureIncompleteReason",
             "healthInsuranceStatus", "healthInsuranceMissingReason", "healthInsuranceExpectedDate",
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",

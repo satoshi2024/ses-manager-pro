@@ -26,4 +26,17 @@ public interface ComplianceDocumentService {
 
     /** 生成済みPDFを返す（scanStatus CLEAN確認・アクセスログ記録済み）。 */
     byte[] download(Long contractId, Long deliveryId);
+
+    // ===== 雇入れ時の待遇明示書（#1026。契約なしで要員だけで作る） =====
+
+    java.util.List<ComplianceDocumentDeliveryDto> listHiringTreatmentStatements(Long engineerId);
+
+    ComplianceDocumentDeliveryDto generateHiringTreatmentStatement(
+            Long engineerId, ComplianceDocumentGenerateRequest request);
+
+    ComplianceDocumentDeliveryDto confirmHiringTreatmentStatement(
+            Long engineerId, Long deliveryId, String note);
+
+    /** 本人の明示書は本人だけ（管理者・HRは全件）。 */
+    byte[] downloadHiringTreatmentStatement(Long engineerId, Long deliveryId);
 }

@@ -53,7 +53,9 @@ public class SystemConfigApiController {
      */
     private static final Set<String> LEGACY_UNUSED_KEYS = Set.of(
             "ai_enabled", "company_name", "company_email",
-            "default_settlement_min", "default_settlement_max");
+            "default_settlement_min", "default_settlement_max",
+            // #1025: クーリングは compliance.cooling-period-months（月）へ移行。旧・日数キーは一覧から外す。
+            "compliance.cooling-period-days");
 
     private final SystemConfigService systemConfigService;
 

@@ -31,6 +31,12 @@ public class CareerConsultingHistory extends BaseEntity {
     private LocalDate effectiveTo;
     private LocalDate consultingDate;
     private String content;
+    /** 希望を受けた日（#1022）。 */
+    private LocalDate requestedOn;
+    /** 相談担当者名。本文と同じくマネージャーには出さない。 */
+    private String consultantName;
+    /** 方法（対面・オンライン等）。 */
+    private String method;
 
     @Version
     private Integer version;

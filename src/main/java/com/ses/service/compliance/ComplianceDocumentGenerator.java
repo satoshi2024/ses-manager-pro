@@ -29,15 +29,56 @@ public class ComplianceDocumentGenerator {
     public static final String TYPE_DISPATCH_NOTICE = "DISPATCH_NOTICE";
     public static final String TYPE_DISPATCH_LEDGER = "DISPATCH_LEDGER";
     public static final String TYPE_INDIVIDUAL_CONTRACT = "INDIVIDUAL_CONTRACT";
+    /** 雇入れ時の待遇明示書（#1026、派遣法31条の2第2項）。契約なしで要員だけでも作る。 */
+    public static final String TYPE_HIRING_TREATMENT = "HIRING_TREATMENT_STATEMENT";
+    /** 派遣時の待遇明示書（#1026、派遣法31条の2第3項。方式で項目が変わる）。 */
+    public static final String TYPE_DISPATCH_TREATMENT = "DISPATCH_TREATMENT_STATEMENT";
 
     public static final java.util.Set<String> DOCUMENT_TYPES = java.util.Set.of(
-            TYPE_EMPLOYMENT_CONDITIONS, TYPE_DISPATCH_NOTICE, TYPE_DISPATCH_LEDGER, TYPE_INDIVIDUAL_CONTRACT);
+            TYPE_EMPLOYMENT_CONDITIONS, TYPE_DISPATCH_NOTICE, TYPE_DISPATCH_LEDGER, TYPE_INDIVIDUAL_CONTRACT,
+            TYPE_HIRING_TREATMENT, TYPE_DISPATCH_TREATMENT);
+
+    /** 明示書の種類か（生成・権限の細分に使う）。 */
+    public static boolean isTreatmentStatement(String documentType) {
+        return TYPE_HIRING_TREATMENT.equals(documentType) || TYPE_DISPATCH_TREATMENT.equals(documentType);
+    }
+
+    /**
+     * 明示書へ印字する待遇の値（#1026）。雇用条件（#1021）と協定台帳から
+     * 生成時点で組み立て、必須項目が空なら生成自体を止める（service側）。
+     * 値が無い項目を推測で埋めない。
+     */
+    public record TreatmentStatementData(
+            String workerName,
+            String employerName,
+            String treatmentScheme,
+            Integer agreementTargetFlag,
+            LocalDate agreementValidTo,
+            Integer salaryRaiseFlag,
+            Integer retirementAllowanceFlag,
+            Integer bonusFlag,
+            String wageDeterminationDetail,
+            String leaveDetail,
+            String complaintHandlingDetail,
+            String explanationContactDetail) {
+    }
+
+    /** 説明を求めることができる旨（2026-10-01改正。どちらの方式でも必ず印字する）。 */
+    public static final String EXPLANATION_RIGHT_TEXT =
+            "待遇の違いの内容と理由などについて説明を求めることができる";
 
     private static final String MASK_VALUE = "—";
     private static final DateTimeFormatter DATE = DateTimeFormatter.ISO_LOCAL_DATE;
 
-    /** 帳票の1行。labelKeyはi18nキー、valueは表示値、sensitiveはmask対象か。 */
-    public record Row(String labelKey, String value, boolean sensitive) {
+    /**
+     * 帳票の1行。labelKeyはi18nキー、valueは表示値。
+     * sensitiveは営業（LIMITED）でmaskする行、managerVisibleは
+     * マネージャー（MASK）でも見せる行（方式と協定の期限だけ、#1026）。
+     */
+    public record Row(String labelKey, String value, boolean sensitive, boolean managerVisible) {
+        public Row(String labelKey, String value, boolean sensitive) {
+            this(labelKey, value, sensitive, !sensitive);
+        }
     }
 
     /** 帳票の1section。titleKeyはi18nキー。 */
@@ -74,15 +115,25 @@ public class ComplianceDocumentGenerator {
                          String maskLevel, String engineerName,
                          com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
                          boolean preview) {
+        return build(contract, snapshot, documentType, maskLevel, engineerName, workerSnapshot,
+                preview, null);
+    }
+
+    /** 明示書の待遇の値を渡す版（#1026）。明示書以外では treatment は使わない。 */
+    public Content build(Contract contract, ContractComplianceSnapshot snapshot, String documentType,
+                         String maskLevel, String engineerName,
+                         com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
+                         boolean preview, TreatmentStatementData treatment) {
         if (!DOCUMENT_TYPES.contains(documentType)) {
             throw new IllegalArgumentException("unknown document type: " + documentType);
         }
-        boolean masked = !"FULL".equals(maskLevel);
         List<Section> sections = switch (documentType) {
-            case TYPE_EMPLOYMENT_CONDITIONS -> employmentConditions(snapshot, masked);
-            case TYPE_DISPATCH_NOTICE -> dispatchNotice(snapshot, masked, engineerName, workerSnapshot, preview);
-            case TYPE_DISPATCH_LEDGER -> dispatchLedger(contract, snapshot, masked, engineerName, workerSnapshot, preview);
-            case TYPE_INDIVIDUAL_CONTRACT -> individualContract(snapshot, masked);
+            case TYPE_EMPLOYMENT_CONDITIONS -> employmentConditions(snapshot, maskLevel, workerSnapshot);
+            case TYPE_DISPATCH_NOTICE -> dispatchNotice(snapshot, maskLevel, engineerName, workerSnapshot, preview);
+            case TYPE_DISPATCH_LEDGER -> dispatchLedger(contract, snapshot, maskLevel, engineerName, workerSnapshot, preview);
+            case TYPE_INDIVIDUAL_CONTRACT -> individualContract(snapshot, maskLevel, workerSnapshot);
+            case TYPE_HIRING_TREATMENT -> hiringTreatmentStatement(treatment, maskLevel);
+            case TYPE_DISPATCH_TREATMENT -> dispatchTreatmentStatement(snapshot, treatment, maskLevel);
             default -> List.of();
         };
         return new Content("doc.title." + documentType, sections);
@@ -95,7 +146,6 @@ public class ComplianceDocumentGenerator {
 
     /** 内容モデルをPDF（透かし対応）へ変換する（Preview専用§9.2）。 */
     public byte[] toPdf(Content content, MessageSource messageSource, String watermarkText) {
-        Locale locale = LocaleContextHolder.getLocale();
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
              com.lowagie.text.Document document = new com.lowagie.text.Document(
                      com.lowagie.text.PageSize.A4, 36, 36, 36, 36)) {
@@ -125,20 +175,21 @@ public class ComplianceDocumentGenerator {
             com.lowagie.text.Font headerFont = new com.lowagie.text.Font(baseFont, 11, com.lowagie.text.Font.BOLD);
             com.lowagie.text.Font normalFont = new com.lowagie.text.Font(baseFont, 9, com.lowagie.text.Font.NORMAL);
 
+            Locale locale = pdfLocale(content);
             com.lowagie.text.Paragraph title = new com.lowagie.text.Paragraph(
-                    msg(messageSource, content.titleKey(), content.titleKey()), titleFont);
+                    msg(messageSource, content.titleKey(), content.titleKey(), locale), titleFont);
             title.setAlignment(com.lowagie.text.Element.ALIGN_CENTER);
             title.setSpacingAfter(16);
             document.add(title);
 
             for (Section section : content.sections()) {
                 com.lowagie.text.Paragraph header = new com.lowagie.text.Paragraph(
-                        msg(messageSource, section.titleKey(), section.titleKey()), headerFont);
+                        msg(messageSource, section.titleKey(), section.titleKey(), locale), headerFont);
                 header.setSpacingBefore(10);
                 header.setSpacingAfter(4);
                 document.add(header);
                 for (Row row : section.rows()) {
-                    String label = msg(messageSource, row.labelKey(), row.labelKey());
+                    String label = msg(messageSource, row.labelKey(), row.labelKey(), locale);
                     String value = row.value() == null ? "" : row.value();
                     com.lowagie.text.Paragraph line = new com.lowagie.text.Paragraph(
                             label + ": " + value, normalFont);
@@ -154,15 +205,30 @@ public class ComplianceDocumentGenerator {
     }
 
     private String msg(MessageSource messageSource, String key, String fallback) {
+        return msg(messageSource, key, fallback, LocaleContextHolder.getLocale());
+    }
+
+    private String msg(MessageSource messageSource, String key, String fallback, Locale locale) {
         if (messageSource == null) {
             return key;
         }
-        return messageSource.getMessage(key, null, fallback, LocaleContextHolder.getLocale());
+        return messageSource.getMessage(key, null, fallback, locale);
+    }
+
+    /** 明示書のPDFは日本語に固定する（画面の言語で項目名を変えない、#1026）。 */
+    private Locale pdfLocale(Content content) {
+        if (content.titleKey() != null
+                && (content.titleKey().endsWith(TYPE_HIRING_TREATMENT)
+                || content.titleKey().endsWith(TYPE_DISPATCH_TREATMENT))) {
+            return Locale.JAPANESE;
+        }
+        return LocaleContextHolder.getLocale();
     }
 
     // ===== 帳票種別別の構成 =====
 
-    private List<Section> employmentConditions(ContractComplianceSnapshot s, boolean masked) {
+    private List<Section> employmentConditions(ContractComplianceSnapshot s, String maskLevel,
+                                              com.ses.entity.ContractComplianceWorkerSnapshot worker) {
         List<Section> sections = new ArrayList<>();
         sections.add(section("doc.section.workplace", List.of(
                 row("doc.party.name", s.getPartyName(), false),
@@ -203,16 +269,9 @@ public class ComplianceDocumentGenerator {
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true),
                 row("cpp.benefitsProvidedFlag", flag(s.getBenefitsProvidedFlag()), true),
                 row("cpp.agreementTargetFlag", flag(s.getAgreementTargetFlag()), false),
-                row("cpp.treatmentScheme", s.getTreatmentScheme(), true),
+                managerRow("cpp.treatmentScheme", TreatmentScheme.japaneseLabel(s.getTreatmentScheme())),
                 row("cpp.employmentStabilityPreference", s.getEmploymentStabilityPreference(), true))));
-        sections.add(section("doc.section.limitation", List.of(
-                row("cpp.workplaceLimitationDate", date(s.getWorkplaceLimitationDate()), false),
-                row("cpp.organizationLimitationDate", date(s.getOrganizationLimitationDate()), false),
-                row("cpp.limitationExemptionType", s.getLimitationExemptionType(), true),
-                row("cpp.limitationExemptionDetail", s.getLimitationExemptionDetail(), true),
-                row("cpp.limitationExemptionBasis", s.getLimitationExemptionBasis(), true),
-                row("cpp.limitationExemptionFrom", date(s.getLimitationExemptionFrom()), true),
-                row("cpp.limitationExemptionTo", date(s.getLimitationExemptionTo()), true))));
+        sections.add(section("doc.section.limitation", limitationRows(s, worker, true)));
         sections.add(section("doc.section.safety", List.of(
                 row("cpp.safetyResponsibilityDetail", s.getSafetyResponsibilityDetail(), false),
                 row("cpp.safetyRuleReference", s.getSafetyRuleReference(), false))));
@@ -225,10 +284,10 @@ public class ComplianceDocumentGenerator {
                 row("cpp.commandPersonName", s.getCommandPersonName(), false),
                 row("cpp.commandPersonDepartment", s.getCommandPersonDepartment(), false),
                 row("cpp.commandPersonPhone", s.getCommandPersonPhone(), false))));
-        return mask(sections, masked);
+        return mask(sections, maskLevel);
     }
 
-    private List<Section> dispatchNotice(ContractComplianceSnapshot s, boolean masked,
+    private List<Section> dispatchNotice(ContractComplianceSnapshot s, String maskLevel,
                                          String engineerName,
                                          com.ses.entity.ContractComplianceWorkerSnapshot worker,
                                          boolean preview) {
@@ -271,7 +330,7 @@ public class ComplianceDocumentGenerator {
         sections.add(section("doc.section.benefits", List.of(
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true),
                 row("cpp.agreementTargetFlag", flag(s.getAgreementTargetFlag()), false),
-                row("cpp.treatmentScheme", s.getTreatmentScheme(), true))));
+                managerRow("cpp.treatmentScheme", TreatmentScheme.japaneseLabel(s.getTreatmentScheme())))));
         sections.add(section("doc.section.insurance", insuranceRows(s, worker, preview)));
         sections.add(section("doc.section.safety", List.of(
                 row("cpp.safetyResponsibilityDetail", s.getSafetyResponsibilityDetail(), false),
@@ -281,10 +340,10 @@ public class ComplianceDocumentGenerator {
                 row("cpp.sourceComplaintContactPhone", s.getSourceComplaintContactPhone(), true),
                 row("cpp.clientComplaintContactName", s.getClientComplaintContactName(), true),
                 row("cpp.clientComplaintContactPhone", s.getClientComplaintContactPhone(), true))));
-        return mask(sections, masked);
+        return mask(sections, maskLevel);
     }
 
-    private List<Section> dispatchLedger(Contract contract, ContractComplianceSnapshot s, boolean masked,
+    private List<Section> dispatchLedger(Contract contract, ContractComplianceSnapshot s, String maskLevel,
                                          String engineerName,
                                          com.ses.entity.ContractComplianceWorkerSnapshot worker,
                                          boolean preview) {
@@ -323,16 +382,14 @@ public class ComplianceDocumentGenerator {
         sections.add(section("doc.section.benefits", List.of(
                 row("cpp.employmentStabilityPreference", s.getEmploymentStabilityPreference(), true),
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true))));
-        sections.add(section("doc.section.limitation", List.of(
-                row("cpp.workplaceLimitationDate", date(s.getWorkplaceLimitationDate()), false),
-                row("cpp.organizationLimitationDate", date(s.getOrganizationLimitationDate()), false),
-                row("cpp.limitationExemptionType", s.getLimitationExemptionType(), true))));
+        sections.add(section("doc.section.limitation", limitationRows(s, worker, false)));
         sections.add(section("doc.section.retention", List.of(
                 row("cpp.retentionDueDate", date(s.getRetentionDueDate()), false))));
-        return mask(sections, masked);
+        return mask(sections, maskLevel);
     }
 
-    private List<Section> individualContract(ContractComplianceSnapshot s, boolean masked) {
+    private List<Section> individualContract(ContractComplianceSnapshot s, String maskLevel,
+                                             com.ses.entity.ContractComplianceWorkerSnapshot worker) {
         List<Section> sections = new ArrayList<>();
         sections.add(section("doc.section.workplace", List.of(
                 row("doc.party.name", s.getPartyName(), false),
@@ -367,24 +424,66 @@ public class ComplianceDocumentGenerator {
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true),
                 row("cpp.dispatchHeadcount", s.getDispatchHeadcount() == null ? null : String.valueOf(s.getDispatchHeadcount()), false),
                 row("cpp.agreementTargetFlag", flag(s.getAgreementTargetFlag()), false),
-                row("cpp.treatmentScheme", s.getTreatmentScheme(), true),
+                managerRow("cpp.treatmentScheme", TreatmentScheme.japaneseLabel(s.getTreatmentScheme())),
                 row("cpp.employmentStabilityPreference", s.getEmploymentStabilityPreference(), true))));
         sections.add(section("doc.section.complaint", List.of(
                 row("cpp.sourceComplaintContactName", s.getSourceComplaintContactName(), true),
                 row("cpp.clientComplaintContactName", s.getClientComplaintContactName(), true))));
-        sections.add(section("doc.section.limitation", List.of(
-                row("cpp.workplaceLimitationDate", date(s.getWorkplaceLimitationDate()), false),
-                row("cpp.organizationLimitationDate", date(s.getOrganizationLimitationDate()), false),
-                row("cpp.limitationExemptionType", s.getLimitationExemptionType(), true),
-                row("cpp.limitationExemptionDetail", s.getLimitationExemptionDetail(), true),
-                row("cpp.limitationExemptionBasis", s.getLimitationExemptionBasis(), true),
-                row("cpp.limitationExemptionFrom", date(s.getLimitationExemptionFrom()), true),
-                row("cpp.limitationExemptionTo", date(s.getLimitationExemptionTo()), true))));
+        sections.add(section("doc.section.limitation", limitationRows(s, worker, true)));
         sections.add(section("doc.section.quasi", List.of(
                 row("cpp.instructionRoute", s.getInstructionRoute(), false),
                 row("cpp.subcontractAllowed", flag(s.getSubcontractAllowed()), false),
                 row("cpp.acceptanceMethod", s.getAcceptanceMethod(), false))));
-        return mask(sections, masked);
+        return mask(sections, maskLevel);
+    }
+
+    /**
+     * 抵触日の行（#1025）。対象外なら日付の代わりに「期間制限の対象外（理由）」と根拠を出す。
+     * 対象外の判定は snapshot の理由コード、または worker snapshot の無期・60歳以上フラグ。
+     */
+    private List<Row> limitationRows(ContractComplianceSnapshot s,
+                                     com.ses.entity.ContractComplianceWorkerSnapshot worker,
+                                     boolean detailed) {
+        LimitationExemptionType type = LimitationExemptionType.fromCode(s.getLimitationExemptionType());
+        String reason = type != null ? type.labelJa() : null;
+        String basis = s.getLimitationExemptionBasis();
+        if (reason == null && worker != null && Integer.valueOf(1).equals(worker.getIndefiniteWorkerFlag())) {
+            reason = LimitationExemptionType.INDEFINITE_EMPLOYMENT.labelJa();
+            basis = basis != null ? basis : "雇用条件の登録（無期）";
+        }
+        if (reason == null && worker != null && Integer.valueOf(1).equals(worker.getAgeOver60Flag())) {
+            reason = LimitationExemptionType.AGE_60_OR_OVER.labelJa();
+            basis = basis != null ? basis : "生年月日と派遣開始日（60歳以上）";
+        }
+        List<Row> rows = new ArrayList<>();
+        if (reason != null) {
+            String exempt = "期間制限の対象外（" + reason + "）";
+            rows.add(row("cpp.workplaceLimitationDate", exempt, false));
+            rows.add(row("cpp.organizationLimitationDate", exempt, false));
+            rows.add(row("cpp.limitationExemptionType", reason, true));
+            if (detailed) {
+                rows.add(row("cpp.limitationExemptionDetail", s.getLimitationExemptionDetail(), true));
+            }
+            rows.add(row("cpp.limitationExemptionBasis", basis, true));
+            if (detailed) {
+                rows.add(row("cpp.limitationExemptionFrom", date(s.getLimitationExemptionFrom()), true));
+                rows.add(row("cpp.limitationExemptionTo", date(s.getLimitationExemptionTo()), true));
+            }
+            return rows;
+        }
+        rows.add(row("cpp.workplaceLimitationDate", date(s.getWorkplaceLimitationDate()), false));
+        rows.add(row("cpp.organizationLimitationDate", date(s.getOrganizationLimitationDate()), false));
+        rows.add(row("cpp.limitationExemptionType",
+                LimitationExemptionType.labelJaOf(s.getLimitationExemptionType()), true));
+        if (detailed) {
+            rows.add(row("cpp.limitationExemptionDetail", s.getLimitationExemptionDetail(), true));
+        }
+        rows.add(row("cpp.limitationExemptionBasis", s.getLimitationExemptionBasis(), true));
+        if (detailed) {
+            rows.add(row("cpp.limitationExemptionFrom", date(s.getLimitationExemptionFrom()), true));
+            rows.add(row("cpp.limitationExemptionTo", date(s.getLimitationExemptionTo()), true));
+        }
+        return rows;
     }
 
     /**
@@ -472,14 +571,92 @@ public class ComplianceDocumentGenerator {
         return value;
     }
 
-    private List<Section> mask(List<Section> sections, boolean masked) {
-        if (!masked) {
+    // ===== 明示書（#1026） =====
+
+    /** 雇入れ時の明示（31条の2第2項）: 昇給・退職手当・賞与の有無、協定対象か否かと有効期間の末日、苦情の処理、説明を求められる旨。 */
+    private List<Section> hiringTreatmentStatement(TreatmentStatementData t, String maskLevel) {
+        List<Row> rows = new ArrayList<>();
+        rows.add(row("doc.workerName", t == null ? null : t.workerName(), true));
+        rows.add(row("doc.employerName", t == null ? null : t.employerName(), false));
+        rows.add(row("doc.treatment.salaryRaise", presence(t == null ? null : t.salaryRaiseFlag()), true));
+        rows.add(row("doc.treatment.retirementAllowance", presence(t == null ? null : t.retirementAllowanceFlag()), true));
+        rows.add(row("doc.treatment.bonus", presence(t == null ? null : t.bonusFlag()), true));
+        rows.add(row("doc.treatment.agreementTarget", agreementTargetLabel(t == null ? null : t.agreementTargetFlag()), false));
+        if (t != null && Integer.valueOf(1).equals(t.agreementTargetFlag())) {
+            rows.add(managerRow("doc.treatment.agreementValidTo", date(t.agreementValidTo())));
+        }
+        rows.add(row("doc.treatment.complaintHandling", t == null ? null : t.complaintHandlingDetail(), true));
+        rows.add(explanationRightRow());
+        rows.add(row("doc.treatment.explanationContact", t == null ? null : t.explanationContactDetail(), true));
+        return mask(List.of(section("doc.section.treatment", rows)), maskLevel);
+    }
+
+    /**
+     * 派遣時の明示（31条の2第3項）。
+     * 均等・均衡方式: 賃金の決定、休暇、昇給・退職手当・賞与の有無、協定対象か否か、説明を求められる旨。
+     * 協定方式: 協定対象か否か（と有効期間の末日）と説明を求められる旨。
+     */
+    private List<Section> dispatchTreatmentStatement(ContractComplianceSnapshot s,
+                                                     TreatmentStatementData t, String maskLevel) {
+        String scheme = t != null && t.treatmentScheme() != null
+                ? t.treatmentScheme() : (s == null ? null : s.getTreatmentScheme());
+        Integer agreementTarget = t != null && t.agreementTargetFlag() != null
+                ? t.agreementTargetFlag() : (s == null ? null : s.getAgreementTargetFlag());
+        LocalDate agreementValidTo = t != null && t.agreementValidTo() != null
+                ? t.agreementValidTo() : (s == null ? null : s.getLaborAgreementValidTo());
+        List<Row> rows = new ArrayList<>();
+        rows.add(row("doc.workerName", t == null ? null : t.workerName(), true));
+        rows.add(managerRow("cpp.treatmentScheme", TreatmentScheme.japaneseLabel(scheme)));
+        if (TreatmentScheme.CLIENT_EQUAL_BALANCED.equals(scheme)) {
+            rows.add(row("doc.treatment.wageDetermination", t == null ? null : t.wageDeterminationDetail(), true));
+            rows.add(row("doc.treatment.leave", t == null ? null : t.leaveDetail(), true));
+            rows.add(row("doc.treatment.salaryRaise", presence(t == null ? null : t.salaryRaiseFlag()), true));
+            rows.add(row("doc.treatment.retirementAllowance", presence(t == null ? null : t.retirementAllowanceFlag()), true));
+            rows.add(row("doc.treatment.bonus", presence(t == null ? null : t.bonusFlag()), true));
+        }
+        rows.add(row("doc.treatment.agreementTarget", agreementTargetLabel(agreementTarget), false));
+        if (Integer.valueOf(1).equals(agreementTarget)) {
+            rows.add(managerRow("doc.treatment.agreementValidTo", date(agreementValidTo)));
+        }
+        rows.add(explanationRightRow());
+        rows.add(row("doc.treatment.explanationContact", t == null ? null : t.explanationContactDetail(), true));
+        return mask(List.of(section("doc.section.treatment", rows)), maskLevel);
+    }
+
+    /** 「説明を求めることができる」旨はどちらの方式でも必ず出す（maskしない）。 */
+    private Row explanationRightRow() {
+        return new Row("doc.treatment.explanationRight", EXPLANATION_RIGHT_TEXT, false, true);
+    }
+
+    private String presence(Integer flag) {
+        if (flag == null) {
+            return null;
+        }
+        return flag == 1 ? "有" : "無";
+    }
+
+    private String agreementTargetLabel(Integer flag) {
+        if (flag == null) {
+            return null;
+        }
+        return flag == 1 ? "協定対象派遣労働者である" : "協定対象派遣労働者でない";
+    }
+
+    /**
+     * mask適用。FULLはそのまま、MASK（マネージャー）は方式と協定の期限だけ残し、
+     * LIMITED（営業）は協定対象か否か等の非sensitive行だけ残す。
+     */
+    private List<Section> mask(List<Section> sections, String maskLevel) {
+        if ("FULL".equals(maskLevel)) {
             return sections;
         }
+        boolean manager = "MASK".equals(maskLevel);
         List<Section> result = new ArrayList<>();
         for (Section section : sections) {
             List<Row> rows = section.rows().stream()
-                    .map(row -> row.sensitive() ? new Row(row.labelKey(), MASK_VALUE, true) : row)
+                    .map(row -> row.sensitive()
+                                    && !(manager && row.managerVisible() && row.value() != null)
+                            ? new Row(row.labelKey(), MASK_VALUE, true, row.managerVisible()) : row)
                     .toList();
             result.add(new Section(section.titleKey(), rows));
         }
@@ -492,6 +669,11 @@ public class ComplianceDocumentGenerator {
 
     private Row row(String labelKey, String value, boolean sensitive) {
         return new Row(labelKey, value, sensitive);
+    }
+
+    /** マネージャーにも見せる行（方式と協定の期限。営業には出さない）。 */
+    private Row managerRow(String labelKey, String value) {
+        return new Row(labelKey, value, true, true);
     }
 
     private String minutes(Integer minute) {

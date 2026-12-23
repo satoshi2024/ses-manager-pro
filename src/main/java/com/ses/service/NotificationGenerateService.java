@@ -67,6 +67,10 @@ public class NotificationGenerateService {
     private final SystemConfigService systemConfigService;
     private final com.ses.service.attendance.AttendanceDiscrepancyService attendanceDiscrepancyService;
 
+    /** 労使協定の期限通知（#1026）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LaborAgreementService laborAgreementService;
+
     public void generateAll() {
         // 通知生成はHTTP主体の暗黙tenantにも、無指定のdefaultにも依存しない。
         tenant();
@@ -85,6 +89,22 @@ public class NotificationGenerateService {
         acceptanceOverdue();
         acceptanceRejected();
         attendanceDiscrepancyWarning();
+        laborAgreementExpiry();
+    }
+
+    /**
+     * 労使協定の有効期間が終わる90・60・30日前にHRへ通知する（#1026）。
+     * 重複防止は協定・段階・末日を含むdedupe keyで行う。
+     */
+    public void laborAgreementExpiry() {
+        if (laborAgreementService == null) {
+            return;
+        }
+        try {
+            laborAgreementService.notifyExpiringAgreements(LocalDate.now());
+        } catch (Exception e) {
+            log.warn("労使協定の期限通知の生成に失敗しました: {}", e.getMessage());
+        }
     }
 
     /**

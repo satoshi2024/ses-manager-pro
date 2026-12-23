@@ -111,6 +111,9 @@ public class ContractComplianceSnapshot extends BaseEntity {
     /** AGREEMENT_FLAG_TYPED */
     private Integer agreementTargetFlag;
     private String treatmentScheme;
+    /** 選択した労使協定と有効期間の末日（生成時点、#1026） */
+    private Long laborAgreementId;
+    private LocalDate laborAgreementValidTo;
 
     /** COMPLAINT_HISTORY（current窓口snapshot） */
     private String sourceComplaintContactDepartment;

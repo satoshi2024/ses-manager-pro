@@ -78,6 +78,9 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                 || "integration.hub.outbound.runtime.v1".equals(key)
                 // 削除した画面「機能の開放」の警告の日数（既存の DB に残っていても画面から変えさせない）
                 || "feature-enablement.expiry-warning-days".equals(key)
+                // #1025: クーリングは月単位へ移行し、旧・日数キーは読まない。
+                // 既存行が一覧に混ざると全行一括保存が未知キーで落ちるため隠し・拒否する（#430）。
+                || "compliance.cooling-period-days".equals(key)
                 || key.startsWith(SYSTEM_MANAGED_PREFIX)
                 || key.startsWith(SYSTEM_MANAGED_IGNORE_PREFIX);
     }
@@ -159,6 +162,9 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("compliance.template.DISPATCH_NOTICE.version", ConfigSchema.integer(1, null));
         SCHEMAS.put("compliance.template.DISPATCH_LEDGER.version", ConfigSchema.integer(1, null));
         SCHEMAS.put("compliance.template.INDIVIDUAL_CONTRACT.version", ConfigSchema.integer(1, null));
+        // 待遇明示書2種（#1026。2026-10-01改正の説明を求められる旨を含む）
+        SCHEMAS.put("compliance.template.HIRING_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, null));
+        SCHEMAS.put("compliance.template.DISPATCH_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, null));
         // T066 M（外部専門家Review P2-2）: 派遣先通知書の猶予日数（派遣開始日から）。法定値gate確認待ちのconfig既定値
         SCHEMAS.put("compliance.delivery.notice-grace-days", ConfigSchema.integer(0, null));
         // S13 T082/T086: ポータル利用規約versionと公開host（管理者が更新。V104でseed）
@@ -185,8 +191,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("compliance.rule.missing-instruction-route.enabled", ConfigSchema.bool());
         SCHEMAS.put("compliance.rule.risk-work-outside-period.enabled", ConfigSchema.bool());
         SCHEMAS.put("compliance.rule.deadline-document-delivery.enabled", ConfigSchema.bool());
-        // 抵触日算定の上限月数・クーリング日数（LimitationDateCalculator。法定値gate確認待ちのconfig既定値）
-        SCHEMAS.put("compliance.cooling-period-days", ConfigSchema.integer(0, null));
+        // 抵触日算定の上限月数・クーリング月数（#1025。既定は上限36か月・クーリング3か月）
+        SCHEMAS.put("compliance.cooling-period-months", ConfigSchema.integer(0, null));
         SCHEMAS.put("compliance.limitation.workplace-months", ConfigSchema.integer(1, null));
         SCHEMAS.put("compliance.limitation.organization-months", ConfigSchema.integer(1, null));
         // #430 横扫: seed済み（V50/V55/V56/V83/V98）またはコードから読まれるのに未登録だったキー。

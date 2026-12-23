@@ -52,7 +52,16 @@ public class ContractComplianceProfileDetailDto {
     /** 36協定選択肢（有効期間で表示、#576） */
     private List<OptionDto> overtimeAgreements;
 
+    /** 労使協定の選択肢（有効なもの。現在選択中は期限切れでも含む。管理者・HRだけ、#1026） */
+    private List<OptionDto> laborAgreements;
+
+    /** 選択した協定の有効期間の末日（マネージャーにも見せる。営業には出さない、#1026） */
+    private java.time.LocalDate laborAgreementValidTo;
+
     /** FULL / MASK / LIMITED。masked roleがsensitive fieldを保存できないことを画面へ渡す。 */
+    /** 抵触日の計算結果と理由（#1025）。派遣契約以外はnull。 */
+    private LimitationAssessmentDto limitationAssessment;
+
     private String maskLevel;
     private boolean canEdit;
 

@@ -27,13 +27,21 @@
 | version | effective period | 適用方針 |
 |---|---|---|
 | `MAPPING-2026-07` | 2026-07-01〜2026-09-30 | 令和8年7月版の項目を適用する。2026-10-01施行分の追加通知項目を過去の交付物へ遡及しない。 |
-| `MAPPING-2026-10` | 2026-10-01〜 | 令和8年10月改正対応版を新versionとして保持する。待遇差説明を求める権利の通知項目は、公式一次source・正確な文言・対象が確定するまで未確定gateとし、旧版へ遡及しない。 |
+| `MAPPING-2026-10` | 2026-10-01〜 | 令和8年10月改正対応版を新versionとして保持する。待遇の明示（雇入れ時・派遣時）と説明を求めることができる旨は #1026 で実装済み（下記1.2）。旧版へ遡及しない。 |
 
-契約・交付物は `template_version`、`effective_from`、`effective_to`、`snapshot_hash` を保持して、同じsnapshotを旧versionの帳票へ再計算しない。`2026-10-01` の具体的な法的文言・適用対象は、4公式PDFに確認できないためmapping表へ追加せず、`GATE-T060-2026-10` で直接示す一次sourceが特定されるまで未確定とする。mapping作成者が法的適否を推測して補完しない。
+契約・交付物は `template_version`、`effective_from`、`effective_to`、`snapshot_hash` を保持して、同じsnapshotを旧versionの帳票へ再計算しない。2026-10-01改正分の明示項目は #1026 で資料（厚生労働省の改正資料・リーフレット等）に基づき実装した。資料で確かめられなかった保存年数等は初期値として明記し、社労士・労働局への確認点として残す（下記1.2）。
 
 ### 1.2 公式4PDFにない2026-10項目の扱い
 
-`待遇差説明を求める権利の通知` は、今回照合したSRC-C/SRC-E/SRC-N/SRC-Lの公式記載例4PDF（計9ページ）に項目名・正確な文言・対象範囲を確認できなかったため、4帳票のfield mapping行には含めない。2026-10-01版のversion/effective periodだけを保持し、当該通知を追加する場合は、別の公式一次source URL、版、確認日、施行開始/終了、対象帳票、画面/出力位置を `GATE-T060-2026-10` で確定してから別行として起票する。`MAPPING-2026-07`へ遡及適用しない。
+2026-10-01改正（#1026 で実装）: 待遇方式は労使協定方式（`LABOR_AGREEMENT`）と派遣先均等・均衡方式（`CLIENT_EQUAL_BALANCED`）の選択式とし、会社が未決定でも両方式を選べる。旧自由入力文字は残し、保存時に選び直しを求める。
+
+- 労使協定台帳 `m_labor_agreement`: 派遣元事業所、対象の範囲、有効期間、締結の相手（過半数労働組合／過半数代表者）、締結日、周知日と方法、使用した一般賃金の年度、協定書PDF（文書台帳 `LABOR_AGREEMENT`）。有効期間終了から3年は削除不可。終了90・60・30日前にHRへ通知（重複なし）。
+- 派遣先待遇情報 `t_client_treatment_info`: 契約・方式・受領日・要点・ファイル。変更は新しい行の追加。派遣開始日を迎えても無ければ指摘。
+- 雇入れ時の待遇明示書 `HIRING_TREATMENT_STATEMENT`: 昇給・退職手当・賞与の有無、協定対象か否かと協定の有効期間の末日、苦情の処理、説明を求めることができる旨と申出先。派遣契約が無くても要員だけで作成できる。
+- 派遣時の待遇明示書 `DISPATCH_TREATMENT_STATEMENT`: 方式、協定対象か否か、説明を求めることができる旨と申出先。均等・均衡方式では賃金の決定、休暇、昇給・退職手当・賞与の有無も明示する。派遣開始日を迎えても未交付なら指摘。
+- 待遇の説明の記録 `t_treatment_explanation_history`: 求められた日・説明した日・説明した人・内容・資料。追記専用で、訂正は訂正理由付きの新しい行。
+- 権限: 管理者・HRのみ。マネージャーは方式と協定期限だけ、営業は協定対象か否かだけ。本人の明示書は本人だけが取得できる。
+- 未確定（確認点）: 明示書2種・派遣先待遇情報・説明資料の保存年数は資料で確かめられなかったため初期値3年とした。2026-10-01より前から派遣している人への新しい明示の時期、会社の方式決定、令和9年度一般賃金への見直しは未確定。
 
 ## 2. 既存資産・確定フィールドの凡例
 
@@ -420,7 +428,7 @@ F1-MAP-01は96 stable IDすべてを専用typed columnまたは指定historyへ�
 |---|---|---|---|---|
 | GATE-T066-FIELD-SEMANTICS | 派遣料金の意味・表示可否、2種抵触日の法的表示条件、複数就業場所・直接雇用紛争防止・紹介予定派遣の条件解釈 | T066法務受入責任者が技術mappingを確認し、tenant画面でfreezeしたreview policyを満たす実在external Reviewを本番gateで記録する。`COMPLIANCE_RESPONSIBLE` runtime assignmentは承認actorを提供するが、法的field semanticsのownerではない | F1の保存形状は維持したまま、T062/T064/B1の算定・表示・交付をfail-closed | **OPEN（T066 / 本番gate）** |
 | COMPLIANCE_RESPONSIBLE runtime role | `COMPLIANCE_RESPONSIBLE` のrole code、承認可能操作、`未確認/要確認/確認済`、監査項目、runtime指名・交代、未指名時fail-closed | 管理者がruntimeでassignmentを作成・終了する。自然人の氏名/user IDをT060の成果物へ事前固定しない | `ACTIVE`化、M PASS、本番確認済化 | **T060定義済み／M・本番assignment gate** |
-| GATE-T060-2026-10 | 2026-10-01施行分の待遇差説明を求める権利の正確な文言、対象、適用境界、旧版非遡及 | `COMPLIANCE_RESPONSIBLE` roleのruntime approvalと、freeze済みpolicyを満たす実在external Review | B1 template version、2026-10交付 | **OPEN（後続・本番gate）** |
+| GATE-T060-2026-10 | 2026-10-01施行分の待遇明示・説明を求めることができる旨の文言と対象（#1026で実装）、明示書等の保存年数（初期値3年）、既派遣者への明示時期 | 社労士・労働局への確認と会社の方式決定。`COMPLIANCE_RESPONSIBLE` roleのruntime approval | 明示書template version、保存期間、既派遣者への交付 | **実装済み（#1026）／保存年数と既派遣者の扱いは確認待ち** |
 | GATE-T066-RETENTION | 個別契約書・就業条件明示書・派遣先通知書のarchive category/保存起算点。台帳R3Y以外を推測しない | T066法務受入責任者が技術mappingを確認し、管理者/法務がrole assignment経由で保持category、tax category、legal holdを確認。freeze済みpolicyを満たす実在external Reviewを本番gateで記録する | B1 retention/deletion。T066 PASSまでfail-closed | **OPEN（T066 / 本番gate）** |
 | GATE-T060-COOLING | クーリング期間の日数、組織単位変更を同一実体とみなす確認基準 | `COMPLIANCE_RESPONSIBLE` roleが `m_system_config` 値と運用基準を承認 | T062/T065の抵触日算定 | **OPEN（T062/T065具体化gate）** |
 | GATE-T060-EXTERNAL | tenant画面で動的設定・freezeしたrequirement group/type/minimumを満たす実在external reviewerによる照合 | 発注者がT066 M / 本番release gateとして管理。具体type/組合せ/人数をcode既定にしない | 本番法定帳票交付、S10最終PASS | **RELEASE GATE（T060起草は非block）** |

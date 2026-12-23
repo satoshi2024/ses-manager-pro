@@ -58,6 +58,44 @@ public class EngineerDispatchEmployment extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate validTo;
 
+    // ===== 待遇の値（#1026。NULL=未登録で、推測で埋めない） =====
+
+    /** 昇給の有無（1=有 / 0=無）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer salaryRaiseFlag;
+
+    /** 退職手当の有無（1=有 / 0=無）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer retirementAllowanceFlag;
+
+    /** 賞与の有無（1=有 / 0=無）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer bonusFlag;
+
+    /** 賃金の決定に関する事項。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String wageDeterminationDetail;
+
+    /** 休暇に関する事項。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String leaveDetail;
+
+    /** 苦情の処理に関する事項。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String complaintHandlingDetail;
+
+    /** 待遇の説明を求める申出先。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String explanationContactDetail;
+
+    /** 協定対象派遣労働者か否か（1=対象 / 0=対象でない）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer agreementTargetFlag;
+
+    /** 対象となる労使協定（m_labor_agreement.id）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long laborAgreementId;
+
     @Version
     private Integer version;
 }
