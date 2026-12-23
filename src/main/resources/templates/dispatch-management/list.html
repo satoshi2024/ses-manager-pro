@@ -79,9 +79,11 @@
                                 <input type="text" class="form-control border-theme" id="dispatch-office-name" required maxlength="200">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" for="dispatch-office-legal-entity-id" th:text="#{dispatchMgmt.field.legalEntityId}">法人ID</label>
-                                <input type="number" class="form-control border-theme" id="dispatch-office-legal-entity-id" min="1" step="1">
-                                <div class="form-text text-muted small" th:text="#{dispatchMgmt.hint.legalEntityId}">法人の外部参照値です。未入力でも登録できます</div>
+                                <label class="form-label text-muted small" for="dispatch-office-legal-entity-id" th:text="#{dispatchMgmt.field.legalEntityId}">法人</label>
+                                <select class="form-select border-theme" id="dispatch-office-legal-entity-id">
+                                    <option value="" th:text="#{dispatchMgmt.field.notSet}">未設定</option>
+                                </select>
+                                <div class="form-text text-muted small" th:text="#{dispatchMgmt.hint.legalEntityId}">発行法人プロフィールに登録した法人から選びます。未設定でも登録できます</div>
                             </div>
                         </div>
 

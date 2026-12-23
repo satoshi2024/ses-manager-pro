@@ -147,6 +147,13 @@ public class WorkplaceServiceImpl implements WorkplaceService {
         if (assignmentCount > 0) {
             throw BusinessException.of(409, "error.workplace.inUseByAssignment");
         }
+        // 通知は追記専用の記録。事業所を消すと画面から見えなくなるため、通知がある事業所は消さない。
+        long noticeCount = limitationNoticeMapper.selectCount(
+                new LambdaQueryWrapper<WorkplaceLimitationNotice>()
+                        .eq(WorkplaceLimitationNotice::getWorkplaceId, workplaceId));
+        if (noticeCount > 0) {
+            throw BusinessException.of(409, "error.workplace.hasLimitationNotice");
+        }
         workplaceMapper.deleteById(workplaceId);
     }
 

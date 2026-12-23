@@ -6,6 +6,7 @@ import com.ses.entity.DispatchOffice;
 import com.ses.service.DispatchOfficeService;
 import com.ses.test.TenantTestSecurity;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -38,6 +39,14 @@ class DispatchOfficeServiceImplTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @BeforeEach
+    void setUp() {
+        for (Long id : List.of(LEGAL_ENTITY_ID, OTHER_LEGAL_ENTITY_ID)) {
+            jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name) VALUES (?, ?)",
+                    id, "架空法人" + id);
+        }
+    }
+
     @AfterEach
     void tearDown() {
         TenantTestSecurity.clear();
@@ -67,7 +76,7 @@ class DispatchOfficeServiceImplTest {
         assertThat(updated.getVersion()).isEqualTo(created.getVersion() + 1);
 
         TenantTestSecurity.bindAs("default", "管理者");
-        dispatchOfficeService.deleteOffice(created.getId());
+        dispatchOfficeService.deleteOffice(created.getId(), updated.getVersion());
         assertThat(dispatchOfficeService.listOffices())
                 .extracting(DispatchOffice::getId).doesNotContain(created.getId());
     }
@@ -91,7 +100,7 @@ class DispatchOfficeServiceImplTest {
             assertThatThrownBy(() -> dispatchOfficeService.updateOffice(created.getId(), update))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getCode()).isEqualTo(403));
-            assertThatThrownBy(() -> dispatchOfficeService.deleteOffice(created.getId()))
+            assertThatThrownBy(() -> dispatchOfficeService.deleteOffice(created.getId(), created.getVersion()))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getCode()).isEqualTo(403));
         }
@@ -168,6 +177,44 @@ class DispatchOfficeServiceImplTest {
     }
 
     @Test
+    void 古いversionやversionなしの削除は409で消えない() {
+        TenantTestSecurity.bindAs("default", "HR");
+        DispatchOffice created = dispatchOfficeService.createOffice(request("削除競合事業所", LEGAL_ENTITY_ID, false));
+        DispatchOfficeSaveRequest save = request("先に直した名称", LEGAL_ENTITY_ID, false);
+        save.setVersion(created.getVersion());
+        dispatchOfficeService.updateOffice(created.getId(), save);
+
+        for (Integer version : java.util.Arrays.asList(created.getVersion(), null)) {
+            assertThatThrownBy(() -> dispatchOfficeService.deleteOffice(created.getId(), version))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.error.versionConflict");
+                    });
+        }
+        assertThat(dispatchOfficeService.listOffices())
+                .extracting(DispatchOffice::getId).contains(created.getId());
+    }
+
+    @Test
+    void 法人は登録済みの発行法人だけを選べる() {
+        TenantTestSecurity.bindAs("default", "HR");
+        assertThat(dispatchOfficeService.listLegalEntities())
+                .anySatisfy(o -> {
+                    assertThat(o.getId()).isEqualTo(LEGAL_ENTITY_ID);
+                    assertThat(o.getName()).isEqualTo("架空法人" + LEGAL_ENTITY_ID);
+                });
+        assertThatThrownBy(() -> dispatchOfficeService.createOffice(request("誤った法人", 987_102_999L, false)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.validation.legalEntityNotFound");
+                });
+        TenantTestSecurity.bindAs("default", "マネージャー");
+        assertThatThrownBy(() -> dispatchOfficeService.listLegalEntities())
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+    }
+
+    @Test
     void profileが使っている事業所は削除できず409で理由が返る() {
         TenantTestSecurity.bindAs("default", "HR");
         DispatchOffice office = dispatchOfficeService.createOffice(request("使用中事業所", LEGAL_ENTITY_ID, false));
@@ -177,7 +224,7 @@ class DispatchOfficeServiceImplTest {
                         + "VALUES ('default', ?, ?, 0, 0)",
                 contractId, office.getId());
 
-        assertThatThrownBy(() -> dispatchOfficeService.deleteOffice(office.getId()))
+        assertThatThrownBy(() -> dispatchOfficeService.deleteOffice(office.getId(), office.getVersion()))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.error.officeInUse");

@@ -440,7 +440,8 @@ function renderWorkplaces() {
             ${u.phone ? `<span class="text-muted small font-monospace">${SES.escapeHtml(u.phone)}</span>` : ''}
             <span class="text-muted small">${workplaceDate(u.validFrom)} - ${u.validTo || '-'}</span>
             ${workplaceStatusBadge(u.status)}
-            ${canWrite ? `<button class="btn btn-sm btn-outline-info" type="button" title="${SES.i18n.t('common.edit')}" aria-label="${SES.i18n.t('common.edit')}" onclick="openWorkplaceUnitModal(${w.id}, ${u.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>` : ''}
+            ${canWrite ? `<button class="btn btn-sm btn-outline-info" type="button" title="${SES.i18n.t('common.edit')}" aria-label="${SES.i18n.t('common.edit')}" onclick="openWorkplaceUnitModal(${w.id}, ${u.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+            <button class="btn btn-sm btn-outline-danger" type="button" title="${SES.i18n.t('common.delete')}" aria-label="${SES.i18n.t('common.delete')}" onclick="deleteWorkplaceUnit(${w.id}, ${u.id})"><i class="bi bi-trash" aria-hidden="true"></i></button>` : ''}
         </li>`).join('');
         const notices = (w.limitationNotices || []).map(n => `<li class="d-flex flex-wrap align-items-center gap-2 py-1">
             <span>${SES.i18n.t('workplace.notice.receivedDate')}: ${SES.escapeHtml(n.noticeReceivedDate || '-')}</span>
@@ -461,6 +462,7 @@ function renderWorkplaces() {
                     ${w.status === 'ACTIVE' ? `<button class="btn btn-sm btn-outline-warning" type="button" onclick="deactivateWorkplace(${w.id})">${SES.i18n.t('workplace.deactivate')}</button>` : ''}
                     <button class="btn btn-sm btn-outline-info" type="button" onclick="openWorkplaceUnitModal(${w.id})"><i class="bi bi-plus-lg me-1"></i>${SES.i18n.t('workplace.unit.add')}</button>
                     <button class="btn btn-sm btn-outline-info" type="button" onclick="openWorkplaceNoticeModal(${w.id})"><i class="bi bi-plus-lg me-1"></i>${SES.i18n.t('workplace.notice.add')}</button>
+                    <button class="btn btn-sm btn-outline-danger" type="button" onclick="deleteWorkplace(${w.id})"><i class="bi bi-trash me-1"></i>${SES.i18n.t('common.delete')}</button>
                 </div>` : ''}
             </div>
             <div class="mt-2"><span class="text-muted small fw-semibold">${SES.i18n.t('workplace.units')}</span>
@@ -538,6 +540,46 @@ function deactivateWorkplace(id) {
             if (res.code === 200) { Toast.success(SES.i18n.t('success.save')); loadWorkplaces(); }
             else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
         }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+    });
+}
+
+function deleteWorkplace(id) {
+    const w = currentWorkplaces.find(x => x.id === id);
+    if (!w) return;
+    confirmWorkplaceDelete('workplace.deleteConfirmTitle', w,
+        `/api/customers/${customerId}/workplaces/${id}`);
+}
+
+function deleteWorkplaceUnit(workplaceId, unitId) {
+    const w = currentWorkplaces.find(x => x.id === workplaceId);
+    const u = w ? (w.units || []).find(x => x.id === unitId) : null;
+    if (!u) return;
+    confirmWorkplaceDelete('workplace.unit.deleteConfirmTitle', u,
+        `/api/customers/${customerId}/workplaces/${workplaceId}/units/${unitId}`);
+}
+
+// 使用中で消せない場合（409）は、サーバーが返す理由をそのまま出す。
+function confirmWorkplaceDelete(titleKey, target, url) {
+    Swal.fire({
+        title: SES.i18n.t(titleKey),
+        text: target.name + '\n' + SES.i18n.t('workplace.deleteConfirm'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        confirmButtonText: SES.i18n.t('common.btn.delete'),
+        cancelButtonText: SES.i18n.t('common.cancel')
+    }).then(r => {
+        if (!r.isConfirmed) return;
+        $.ajax({ url: url + '?version=' + encodeURIComponent(target.version), method: 'DELETE' })
+            .done(res => {
+                if (res.code === 200) Toast.success(SES.i18n.t('success.delete'));
+                else Toast.error(res.message || SES.i18n.t('error.deleteFailed'));
+                loadWorkplaces();
+            })
+            .fail(xhr => {
+                Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.deleteFailed'));
+                loadWorkplaces();
+            });
     });
 }
 

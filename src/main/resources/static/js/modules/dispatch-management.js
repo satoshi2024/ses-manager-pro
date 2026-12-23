@@ -2,11 +2,45 @@
 // 後続の子issueがタブを足すときは、このファイルへタブごとの初期化を追加する。
 let dispatchOfficeModal = null;
 let currentDispatchOffices = [];
+let dispatchLegalEntities = [];
 
 $(document).ready(function () {
     dispatchOfficeModal = new bootstrap.Modal(document.getElementById('dispatchOfficeModal'));
-    loadDispatchOffices();
+    // 一覧が法人名を出せるよう、法人を先に読む。読めなくても一覧は出す。
+    loadDispatchLegalEntities().always(loadDispatchOffices);
 });
+
+function loadDispatchLegalEntities() {
+    return $.ajax({ url: '/api/dispatch-management/legal-entities', method: 'GET' })
+        .done(function (res) {
+            if (res.code === 200) {
+                dispatchLegalEntities = res.data || [];
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.networkError'));
+            }
+        })
+        .fail(function (err) {
+            console.error(err);
+            Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.networkError'));
+        });
+}
+
+function dispatchLegalEntityName(id) {
+    const entity = dispatchLegalEntities.find(function (e) { return e.id === id; });
+    return entity ? entity.name : 'ID ' + id;
+}
+
+// 法人の選択肢を作る。今の値が登録済みの発行法人に無くても残し、保存で黙って消さない。
+function fillDispatchLegalEntityOptions(currentId) {
+    const select = $('#dispatch-office-legal-entity-id');
+    select.empty().append($('<option>').val('').text(SES.i18n.t('dispatchMgmt.field.notSet')));
+    const ids = dispatchLegalEntities.map(function (e) { return e.id; });
+    if (currentId != null && ids.indexOf(currentId) === -1) ids.push(currentId);
+    ids.forEach(function (id) {
+        select.append($('<option>').val(String(id)).text(dispatchLegalEntityName(id)));
+    });
+    select.val(currentId != null ? String(currentId) : '');
+}
 
 function loadDispatchOffices() {
     $('#dispatch-office-table-body').html('<tr><td colspan="8" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
@@ -40,7 +74,7 @@ function renderDispatchOffices(list) {
         const defaultBadge = office.defaultFlag === 1
             ? ' <span class="status-badge status-primary">' + SES.i18n.t('dispatchMgmt.badge.default') + '</span>' : '';
         const legalEntity = office.legalEntityId != null
-            ? '<div class="text-muted small">' + SES.i18n.t('dispatchMgmt.field.legalEntityId') + ': ' + SES.escapeHtml(String(office.legalEntityId)) + '</div>' : '';
+            ? '<div class="text-muted small">' + SES.i18n.t('dispatchMgmt.field.legalEntityId') + ': ' + SES.escapeHtml(dispatchLegalEntityName(office.legalEntityId)) + '</div>' : '';
         const statusBadge = inactive
             ? '<span class="status-badge status-secondary">' + SES.i18n.t('dispatchMgmt.status.inactive') + '</span>'
             : '<span class="status-badge status-success">' + SES.i18n.t('dispatchMgmt.status.active') + '</span>';
@@ -72,6 +106,7 @@ function renderDispatchOffices(list) {
 
 function showDispatchOfficeModal() {
     $('#dispatch-office-form')[0].reset();
+    fillDispatchLegalEntityOptions(null);
     $('#dispatch-office-id').val('');
     $('#dispatch-office-version').val('');
     $('#dispatch-office-status').val('ACTIVE');
@@ -87,7 +122,7 @@ function editDispatchOffice(id) {
     $('#dispatch-office-id').val(office.id);
     $('#dispatch-office-version').val(office.version);
     $('#dispatch-office-name').val(office.name || '');
-    $('#dispatch-office-legal-entity-id').val(office.legalEntityId != null ? office.legalEntityId : '');
+    fillDispatchLegalEntityOptions(office.legalEntityId);
     $('#dispatch-office-address').val(office.address || '');
     $('#dispatch-office-phone').val(office.phone || '');
     $('#dispatch-office-license-number').val(office.licenseNumber || '');
@@ -201,6 +236,8 @@ function toggleDispatchOfficeStatus(id) {
 }
 
 function deleteDispatchOffice(id) {
+    const office = currentDispatchOffices.find(function (o) { return o.id === id; });
+    if (!office) return;
     Swal.fire({
         title: SES.i18n.t('dispatchMgmt.confirm.deleteTitle'),
         text: SES.i18n.t('dispatchMgmt.confirm.deleteMsg'),
@@ -213,7 +250,7 @@ function deleteDispatchOffice(id) {
     }).then(function (result) {
         if (!result.isConfirmed) return;
         $.ajax({
-            url: '/api/dispatch-management/offices/' + id,
+            url: '/api/dispatch-management/offices/' + id + '?version=' + encodeURIComponent(office.version),
             method: 'DELETE',
             success: function (res) {
                 if (res.code === 200) {
@@ -227,6 +264,7 @@ function deleteDispatchOffice(id) {
                 console.error(err);
                 // 使用中で消せない場合（409）はサーバーの理由を表示する。
                 Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.deleteFail'));
+                loadDispatchOffices();
             }
         });
     });

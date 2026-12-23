@@ -182,10 +182,6 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                 || actionKey.startsWith("system-config.")) {
             return false;
         }
-        // 派遣管理（#1020）は管理者とHRだけ。groupの無い営業・マネージャーにも開かない。
-        if (actionKey.startsWith("dispatch-management.")) {
-            return ROLE_HR.equals(role);
-        }
         // payroll menuはV21で管理者とHRにだけ付与されている。
         if (actionKey.equals("payroll.view")) {
             return ROLE_HR.equals(role);

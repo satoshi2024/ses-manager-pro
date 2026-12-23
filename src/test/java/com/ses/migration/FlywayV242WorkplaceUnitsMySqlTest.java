@@ -12,11 +12,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -30,21 +32,34 @@ class FlywayV242WorkplaceUnitsMySqlTest {
     @Container
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_v241")
+            .withDatabaseName("ses_manager_v242")
             .withUsername("root")
             .withPassword("ses");
 
     @Test
     void 既存の組織単位が子の表へ移り派遣管理メニューが入る() throws Exception {
-        flyway().target("240").load().migrate();
+        flyway().target("241").load().migrate();
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
             statement.executeUpdate("INSERT INTO m_customer (id, company_name) VALUES (990241, '架空顧客V242')");
             statement.executeUpdate("INSERT INTO m_workplace "
                     + "(id, tenant_id, customer_id, name, address, organization_unit, phone, valid_from, valid_to, status) VALUES "
                     + "(990241, 'default', 990241, '架空事業所V242', '架空県架空市1-1', '架空開発部', '000-0000-0000', "
                     + "'2025-04-01', NULL, 'ACTIVE'),"
-                    + "(990241, 'default', 990241, '組織単位なし事業所', NULL, NULL, NULL, '2025-04-01', NULL, 'ACTIVE'),"
+                    + "(990242, 'default', 990241, '組織単位なし事業所', NULL, NULL, NULL, '2025-04-01', NULL, 'ACTIVE'),"
                     + "(990243, 'default', 990241, '空白組織単位事業所', NULL, '  ', NULL, '2025-04-01', NULL, 'INACTIVE')");
+            // 既存の契約profile。組織単位のある事業所とない事業所を1件ずつ使う
+            statement.executeUpdate("INSERT INTO t_engineer (id, full_name, employment_type, status) "
+                    + "VALUES (990241, '架空要員V242', '正社員', 'Bench')");
+            statement.executeUpdate("INSERT INTO t_project (id, project_name, customer_id) "
+                    + "VALUES (990241, '架空案件V242', 990241)");
+            for (int i = 0; i < 2; i++) {
+                statement.executeUpdate("INSERT INTO t_contract (id, engineer_id, project_id, customer_id, contract_type, "
+                        + "start_date, end_date, status, selling_price, cost_price, contract_no) VALUES ("
+                        + (990241 + i) + ", 990241, 990241, 990241, '派遣', '2026-01-01', '2026-12-31', '準備中', "
+                        + "100, 50, 'C-V242-" + i + "')");
+                statement.executeUpdate("INSERT INTO t_contract_compliance_profile (contract_id, workplace_id, updated_at) "
+                        + "VALUES (" + (990241 + i) + ", " + (990241 + i) + ", '2026-01-02 03:04:05')");
+            }
         }
 
         flyway().load().migrate();
@@ -56,10 +71,34 @@ class FlywayV242WorkplaceUnitsMySqlTest {
                             + "COALESCE(head_title, 'null'), '|', COALESCE(phone, 'null')) "
                             + "FROM m_workplace_unit WHERE workplace_id = 990241"));
             assertEquals(List.of("0"), query(statement,
-                    "SELECT COUNT(*) FROM m_workplace_unit WHERE workplace_id IN (990241, 990243)"));
+                    "SELECT COUNT(*) FROM m_workplace_unit WHERE workplace_id IN (990242, 990243)"));
             // 旧列は消えない
             assertEquals(List.of("架空開発部"), query(statement,
                     "SELECT organization_unit FROM m_workplace WHERE id = 990241"));
+            // 既存profileは写した組織単位を選んだ状態になり、更新日時は変わらない
+            assertEquals(List.of("架空開発部|2026-01-02 03:04:05"), query(statement,
+                    "SELECT CONCAT(u.name, '|', p.updated_at) FROM t_contract_compliance_profile p "
+                            + "JOIN m_workplace_unit u ON u.id = p.workplace_unit_id WHERE p.contract_id = 990241"));
+            assertEquals(List.of("null"), query(statement,
+                    "SELECT workplace_unit_id FROM t_contract_compliance_profile WHERE contract_id = 990242"));
+            // 一意制約は有効な行だけに効き、論理削除した名前は登録し直せる
+            String unitInsert = "INSERT INTO m_workplace_unit (workplace_id, name) VALUES (990242, '再登録組織')";
+            statement.executeUpdate(unitInsert);
+            assertThrows(SQLException.class, () -> statement.executeUpdate(unitInsert));
+            statement.executeUpdate("UPDATE m_workplace_unit SET deleted_flag = 1 WHERE name = '再登録組織'");
+            statement.executeUpdate(unitInsert);
+            String workplaceInsert = "INSERT INTO m_workplace (customer_id, name) VALUES (990241, '再登録事業所')";
+            statement.executeUpdate(workplaceInsert);
+            assertThrows(SQLException.class, () -> statement.executeUpdate(workplaceInsert));
+            statement.executeUpdate("UPDATE m_workplace SET deleted_flag = 1 WHERE name = '再登録事業所'");
+            statement.executeUpdate(workplaceInsert);
+            // 抵触日の通知はDBでも更新・削除できない
+            statement.executeUpdate("INSERT INTO t_workplace_limitation_notice "
+                    + "(workplace_id, notice_received_date, limitation_date) VALUES (990241, '2026-03-01', '2028-04-01')");
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                    "UPDATE t_workplace_limitation_notice SET limitation_date = '2029-04-01'"));
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                    "DELETE FROM t_workplace_limitation_notice"));
             // 新表と新列
             for (String table : List.of("m_workplace_unit", "t_workplace_limitation_notice", "m_dispatch_office")) {
                 assertEquals(List.of("1"), query(statement,

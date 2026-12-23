@@ -31,6 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DispatchOfficeApiControllerTest {
 
     private static final String OFFICES = "/api/dispatch-management/offices";
+    private static final String LEGAL_ENTITIES = "/api/dispatch-management/legal-entities";
     private static final String BODY = "{\"name\":\"API確認用事業所\",\"legalEntityId\":987102010,"
             + "\"licenseNumber\":\"派13-000000\",\"licenseValidTo\":\"2030-03-31\","
             + "\"fiscalYearEndMonth\":3,\"defaultFlag\":true,\"status\":\"ACTIVE\"}";
@@ -38,8 +39,15 @@ class DispatchOfficeApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     @Test
     void HRは一覧と登録ができ管理者も一覧できる() throws Exception {
+        jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name) VALUES (987102010, '架空法人API')");
+        mockMvc.perform(get(LEGAL_ENTITIES).with(auth(987_102_101L, "HR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.id == 987102010 && @.name == '架空法人API')]").exists());
         mockMvc.perform(post(OFFICES).with(auth(987_102_101L, "HR")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isOk())
@@ -59,6 +67,8 @@ class DispatchOfficeApiControllerTest {
     void マネージャーと営業と要員は一覧登録削除とも403() throws Exception {
         long userId = 987_102_110L;
         for (String role : new String[]{"マネージャー", "営業", "要員"}) {
+            mockMvc.perform(get(LEGAL_ENTITIES).with(auth(userId, role)))
+                    .andExpect(status().isForbidden());
             mockMvc.perform(get(OFFICES).with(auth(userId, role)))
                     .andExpect(status().isForbidden());
             mockMvc.perform(post(OFFICES).with(auth(userId, role)).with(csrf())

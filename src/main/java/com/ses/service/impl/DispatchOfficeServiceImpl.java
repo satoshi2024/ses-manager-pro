@@ -5,10 +5,12 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
+import com.ses.dto.common.OptionDto;
 import com.ses.dto.dispatch.DispatchOfficeSaveRequest;
 import com.ses.entity.DispatchOffice;
 import com.ses.mapper.DispatchOfficeMapper;
 import com.ses.service.DispatchOfficeService;
+import com.ses.service.IssuerProfileService;
 import com.ses.service.compliance.ComplianceTenantResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 派遣元事業所マスタの実装（#1020）。
@@ -36,6 +39,7 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
 
     private final DispatchOfficeMapper dispatchOfficeMapper;
     private final ComplianceTenantResolver tenantResolver;
+    private final IssuerProfileService issuerProfileService;
 
     @Override
     public List<DispatchOffice> listOffices() {
@@ -49,11 +53,20 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
     }
 
     @Override
+    public List<OptionDto> listLegalEntities() {
+        assertAdminOrHr();
+        return issuerProfileService.list().stream()
+                .map(p -> new OptionDto(p.getLegalEntityId(), p.getLegalName()))
+                .toList();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public DispatchOffice createOffice(DispatchOfficeSaveRequest request) {
         assertAdminOrHr();
         DispatchOffice office = new DispatchOffice();
         office.setTenantId(tenantId());
+        assertLegalEntity(request.getLegalEntityId(), null);
         applyRequest(office, request, false);
         office.setVersion(0);
         dispatchOfficeMapper.insert(office);
@@ -72,6 +85,7 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
         if (request.getVersion() == null || !request.getVersion().equals(office.getVersion())) {
             throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
         }
+        assertLegalEntity(request.getLegalEntityId(), office.getLegalEntityId());
         applyRequest(office, request, true);
         if (dispatchOfficeMapper.updateById(office) == 0) {
             throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
@@ -84,14 +98,32 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteOffice(Long id) {
+    public void deleteOffice(Long id, Integer version) {
         assertAdminOrHr();
         DispatchOffice office = requireOffice(id);
+        if (version == null || !version.equals(office.getVersion())) {
+            throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
+        }
         // 契約のprofileが使っている事業所は消せない。理由を返し、無効化で対応してもらう。
         if (dispatchOfficeMapper.countProfileUsage(tenantId(), office.getId()) > 0) {
             throw BusinessException.of(409, "dispatchMgmt.error.officeInUse");
         }
-        dispatchOfficeMapper.deleteById(office.getId());
+        // 確認の後に他の人が保存した場合も消さないよう、versionを条件に付ける。
+        if (dispatchOfficeMapper.delete(new LambdaQueryWrapper<DispatchOffice>()
+                .eq(DispatchOffice::getId, office.getId())
+                .eq(DispatchOffice::getVersion, version)) == 0) {
+            throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
+        }
+    }
+
+    /** 法人は登録済みの発行法人だけを受け付ける。変えていない今の値は、プロフィールが無くても残せる。 */
+    private void assertLegalEntity(Long requested, Long current) {
+        if (requested == null || Objects.equals(requested, current)) {
+            return;
+        }
+        if (issuerProfileService.list().stream().noneMatch(p -> requested.equals(p.getLegalEntityId()))) {
+            throw BusinessException.of(400, "dispatchMgmt.validation.legalEntityNotFound");
+        }
     }
 
     /** 管理者・HR以外は403。group割当の有無やmenu設定に左右されない最終防衛。 */

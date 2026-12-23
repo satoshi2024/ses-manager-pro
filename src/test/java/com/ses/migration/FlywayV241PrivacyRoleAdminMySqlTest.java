@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /** V241 が既存の DB の全 tenant の role-admin へ privacy.* の許可行を入れ、他の group の行を変えないことを確認する（#1017）。 */
 @Tag("mysql")
 @Testcontainers(disabledWithoutDocker = true)
-class FlywayV242PrivacyRoleAdminMySqlTest {
+class FlywayV241PrivacyRoleAdminMySqlTest {
 
     private static final String OTHER_GROUPS = "SELECT CONCAT_WS(':', a.id, a.tenant_id, a.group_id, a.action_key, a.deny_flag, "
             + "a.deleted_flag, a.updated_at) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id "

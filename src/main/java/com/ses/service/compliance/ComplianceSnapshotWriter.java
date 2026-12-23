@@ -182,7 +182,7 @@ public class ComplianceSnapshotWriter {
      */
     public PrintedValues resolvePrintedValues(Contract contract, ContractComplianceProfile profile) {
         IssuerSnapshot issuer = issuerProfileService.resolve(contract.getLegalEntityId(), null);
-        DispatchOffice office = resolveDispatchOffice(profile);
+        DispatchOffice office = resolveDispatchOffice(contract, profile);
         Customer customer = contract.getCustomerId() == null ? null
                 : customerMapper.selectById(contract.getCustomerId());
         Workplace workplace = profile.getWorkplaceId() == null ? null
@@ -209,16 +209,20 @@ public class ComplianceSnapshotWriter {
 
     /**
      * 派遣元事業所を解決する。profileで選択されていればその行（無効でも過去の表示を保つ）、
-     * 未選択で有効な事業所が1件だけならその1件を既定として使う（#1020）。
+     * 未選択なら {@link DispatchOfficeSelector#defaultOf} の既定を使う（#1020）。
+     * 契約と違う法人の事業所は、選択済みでも印字しない（名称と許可番号の法人が食い違うため）。
      */
-    private DispatchOffice resolveDispatchOffice(ContractComplianceProfile profile) {
+    private DispatchOffice resolveDispatchOffice(Contract contract, ContractComplianceProfile profile) {
         if (profile.getDispatchOfficeId() != null) {
-            return dispatchOfficeMapper.selectById(profile.getDispatchOfficeId());
+            DispatchOffice selected = dispatchOfficeMapper.selectById(profile.getDispatchOfficeId());
+            return selected != null && DispatchOfficeSelector.isUsable(selected, contract.getLegalEntityId())
+                    ? selected : null;
         }
         List<DispatchOffice> active = dispatchOfficeMapper.selectList(
                 new LambdaQueryWrapper<DispatchOffice>()
-                        .eq(DispatchOffice::getStatus, "ACTIVE"));
-        return active.size() == 1 ? active.get(0) : null;
+                        .eq(DispatchOffice::getStatus, "ACTIVE")
+                        .orderByAsc(DispatchOffice::getId));
+        return DispatchOfficeSelector.defaultOf(active, contract.getLegalEntityId());
     }
 
     private static String emptyToNull(String value) {

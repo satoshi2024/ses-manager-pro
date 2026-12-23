@@ -642,7 +642,7 @@ class FlywayProdFreshInstallMySqlTest {
     /**
      * V203（FE-A01）・V204（ENT-FE-C1。開放状態と設定を作り直す）・V211（ENT-FE-C4。署名と申請の5表を消す）の後に、機能の開放の4表が空で
      * 残り、生成列と FK が無く、追記専用の履歴に UPDATE・DELETE の trigger が各1件あり、列は DEFAULT に CURRENT_TIMESTAMP を持たない。
-     * menu は管理者だけに付き、署名の data element の catalog 行は残らない。全体の trigger 件数は deploy-runbook §1.2・§3.4 の69件
+     * menu は管理者だけに付き、署名の data element の catalog 行は残らない。全体の trigger 件数は deploy-runbook §1.2・§3.4 の71件
      * （{@code DeployRunbookMigrationCountTest} が migration から数えた値と照合する）。CHECK・trigger の拒否の負例と、V211 の前の行の
      * 扱いは {@code FeatureEnablementSchemaMySqlTest}（mysql shard）が確かめる。
      */
@@ -666,7 +666,7 @@ class FlywayProdFreshInstallMySqlTest {
                         + "WHERE trigger_schema = DATABASE() AND event_object_table LIKE 't\\_feature\\_%' "
                         + "AND action_timing = 'BEFORE' ORDER BY event_object_table, CAST(event_manipulation AS CHAR)"),
                 "追記専用の履歴の BEFORE UPDATE・DELETE の trigger");
-        assertEquals(69L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
+        assertEquals(71L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
                 "trigger の総数（deploy-runbook §1.2・§3.4）");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.referential_constraints "
                 + "WHERE constraint_schema = DATABASE() AND table_name LIKE 't\\_feature\\_%'"), "機能の開放の表は FK を持たない");

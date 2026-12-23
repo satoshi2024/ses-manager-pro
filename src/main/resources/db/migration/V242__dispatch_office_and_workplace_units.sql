@@ -5,11 +5,13 @@
 --    既存の m_workplace.organization_unit の値は子の表へ写す。列は消さない
 --    （過去の snapshot と既存データのため）。
 -- 2. 派遣先からの抵触日の通知（派遣法26条4項）は追記専用の
---    t_workplace_limitation_notice に残す。更新・削除のAPIは作らない。
+--    t_workplace_limitation_notice に残す。更新・削除のAPIは作らず、triggerでも拒否する。
 -- 3. 派遣元の事業所は m_dispatch_office に持つ（許可番号・事業年度の末月を含む）。
 -- 4. profile に workplace_unit_id / dispatch_office_id、snapshot に印字値の固定列を足す。
 -- 5. 「派遣管理」メニュー（管理者とHRだけ）と dispatch-management.* の権限seed。
 --    sort_order は既存最大（265）の次。
+-- 6. 事業所・組織単位の一意制約は有効な行だけに効かせる（active_slot。論理削除した行はNULLで
+--    重複とみなさない）。削除した名前を登録し直せるようにするため。
 -- ============================================================
 
 CREATE TABLE m_workplace_unit (
@@ -26,12 +28,21 @@ CREATE TABLE m_workplace_unit (
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag  TINYINT NOT NULL DEFAULT 0,
-  UNIQUE KEY uk_workplace_unit_period (workplace_id, name, valid_from),
+  active_slot   TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END) STORED
+    COMMENT '有効な行だけを一意にするための生成列',
+  UNIQUE KEY uk_workplace_unit_period (workplace_id, name, valid_from, active_slot),
   INDEX idx_workplace_unit_workplace (workplace_id),
   CONSTRAINT chk_workplace_unit_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
   CONSTRAINT fk_workplace_unit_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
     ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='就業事業所の組織単位';
+
+-- m_workplace（V84）の一意制約も有効な行だけに効かせる。
+ALTER TABLE m_workplace
+  ADD COLUMN active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END) STORED
+    COMMENT '有効な行だけを一意にするための生成列',
+  DROP INDEX uk_workplace_period,
+  ADD UNIQUE KEY uk_workplace_period (customer_id, name, valid_from, active_slot);
 
 -- 既存の organization_unit を子の表へ写す。長の職名・電話は値が無いのでNULLのままにする。
 INSERT INTO m_workplace_unit
@@ -57,6 +68,12 @@ CREATE TABLE t_workplace_limitation_notice (
   CONSTRAINT fk_limitation_notice_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
     ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='派遣先からの抵触日の通知（派遣法26条4項、追記専用）';
+
+CREATE TRIGGER trg_workplace_limitation_notice_no_update BEFORE UPDATE ON t_workplace_limitation_notice
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 't_workplace_limitation_notice is append-only';
+
+CREATE TRIGGER trg_workplace_limitation_notice_no_delete BEFORE DELETE ON t_workplace_limitation_notice
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 't_workplace_limitation_notice is append-only';
 
 CREATE TABLE m_dispatch_office (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '派遣元事業所ID',
@@ -88,6 +105,13 @@ ALTER TABLE t_contract_compliance_profile
     REFERENCES m_workplace_unit(id) ON UPDATE CASCADE ON DELETE SET NULL,
   ADD CONSTRAINT fk_profile_dispatch_office FOREIGN KEY (dispatch_office_id)
     REFERENCES m_dispatch_office(id) ON UPDATE CASCADE ON DELETE SET NULL;
+
+-- 既存のprofileへ、写した組織単位（事業所ごとに1件）を設定する。設定しないと旧列の組織単位名が
+-- 印字され続け、画面で組織単位の名前を直しても帳票に出ない。更新日時は変えない。
+UPDATE t_contract_compliance_profile p
+JOIN m_workplace_unit u ON u.workplace_id = p.workplace_id AND u.deleted_flag = 0
+SET p.workplace_unit_id = u.id,
+    p.updated_at = p.updated_at;
 
 ALTER TABLE t_contract_compliance_snapshot
   ADD COLUMN customer_name VARCHAR(200) COMMENT '派遣先の会社名typed snapshot',

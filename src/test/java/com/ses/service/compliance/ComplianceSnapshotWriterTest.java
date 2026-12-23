@@ -198,4 +198,46 @@ class ComplianceSnapshotWriterTest {
         assertThat(snapshot.getDispatchOfficeName()).isEqualTo("東京事業所");
         assertThat(snapshot.getDispatchLicenseNumber()).isEqualTo("派13-000000");
     }
+
+    @Test
+    void 契約と違う法人の事業所は未選択でも選択済みでも印字しない() {
+        office.setLegalEntityId(99L);
+        when(dispatchOfficeMapper.selectList(any())).thenReturn(List.of(office));
+
+        assertThat(writer.resolvePrintedValues(contract, profile).dispatchLicenseNumber()).isNull();
+        profile.setDispatchOfficeId(null);
+        assertThat(writer.resolvePrintedValues(contract, profile).dispatchOfficeName()).isNull();
+
+        // 同じ法人なら使う
+        office.setLegalEntityId(5L);
+        assertThat(writer.resolvePrintedValues(contract, profile).dispatchOfficeName()).isEqualTo("東京事業所");
+    }
+
+    @Test
+    void 有効な事業所が複数なら同じ法人の既定を使い既定が無ければ選ばない() {
+        profile.setDispatchOfficeId(null);
+        DispatchOffice shared = office(41L, null, 1);
+        DispatchOffice sameA = office(42L, 5L, 0);
+        DispatchOffice sameB = office(43L, 5L, 1);
+        DispatchOffice other = office(44L, 99L, 1);
+        when(dispatchOfficeMapper.selectList(any())).thenReturn(List.of(shared, sameA, sameB, other));
+        assertThat(writer.resolvePrintedValues(contract, profile).dispatchOfficeName()).isEqualTo("事業所43");
+
+        sameB.setDefaultFlag(0);
+        assertThat(writer.resolvePrintedValues(contract, profile).dispatchOfficeName()).isNull();
+
+        // 同じ法人の事業所が無ければ、法人未設定の既定を使う
+        when(dispatchOfficeMapper.selectList(any())).thenReturn(List.of(shared, office(45L, null, 0), other));
+        assertThat(writer.resolvePrintedValues(contract, profile).dispatchOfficeName()).isEqualTo("事業所41");
+    }
+
+    private DispatchOffice office(Long id, Long legalEntityId, int defaultFlag) {
+        DispatchOffice result = new DispatchOffice();
+        result.setId(id);
+        result.setLegalEntityId(legalEntityId);
+        result.setName("事業所" + id);
+        result.setDefaultFlag(defaultFlag);
+        result.setStatus("ACTIVE");
+        return result;
+    }
 }

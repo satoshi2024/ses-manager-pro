@@ -159,6 +159,36 @@ class WorkplaceServiceImplTest {
     }
 
     @Test
+    void 削除した事業所と組織単位は同じ名前で登録し直せる() {
+        WorkplaceDto kept = service.create(customerId, workplaceRequest("残す事業所"));
+        // 2回くり返し、削除済みの行が複数あっても登録できることを確かめる
+        for (int i = 0; i < 2; i++) {
+            WorkplaceDto workplace = service.create(customerId, workplaceRequest("再登録事業所"));
+            service.delete(customerId, workplace.getId(), workplace.getVersion());
+            var unit = service.createUnit(customerId, kept.getId(), unitRequest("再登録組織"));
+            service.deleteUnit(customerId, kept.getId(), unit.getId(), unit.getVersion());
+        }
+        service.create(customerId, workplaceRequest("再登録事業所"));
+        service.createUnit(customerId, kept.getId(), unitRequest("再登録組織"));
+        // 有効な行どうしの重複は今までどおり409
+        assertEquals("error.workplace.duplicate", assertThrows(BusinessException.class,
+                () -> service.create(customerId, workplaceRequest("再登録事業所"))).getMessageKey());
+        assertEquals("error.workplace.unitDuplicate", assertThrows(BusinessException.class,
+                () -> service.createUnit(customerId, kept.getId(), unitRequest("再登録組織"))).getMessageKey());
+    }
+
+    @Test
+    void 抵触日の通知がある事業所は削除できない() {
+        WorkplaceDto workplace = service.create(customerId, workplaceRequest("通知あり事業所"));
+        service.createLimitationNotice(customerId, workplace.getId(), noticeRequest());
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.delete(customerId, workplace.getId(), workplace.getVersion()));
+        assertEquals(409, error.getCode());
+        assertEquals("error.workplace.hasLimitationNotice", error.getMessageKey());
+        assertEquals(1, service.list(customerId).get(0).getLimitationNotices().size());
+    }
+
+    @Test
     void version必須で競合したら409になり上書きされない() {
         WorkplaceDto workplace = service.create(customerId, workplaceRequest("競合事業所"));
         WorkplaceSaveRequest noVersion = workplaceRequest("版なし");
