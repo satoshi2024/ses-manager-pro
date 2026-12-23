@@ -16,6 +16,8 @@ jobs:
   # shard 2 = 残りの全部）。同じ file を includes と excludes に使うので、test の抜けと二重実行は起きない。
   fast-test:
     name: fast tests (H2 / unit / MVC) (shard ${{ matrix.shard }})
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -95,6 +97,8 @@ jobs:
 
   mysql-test:
     name: MySQL integration / Flyway (shard ${{ matrix.shard }})
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -187,6 +191,8 @@ jobs:
 
   performance-test:
     name: performance regression
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -223,6 +229,8 @@ jobs:
   # 専用profile（-Pbrowser-tests）でのみ実行し、default fast suiteへ無条件追加しない。
   browser-test:
     name: browser demo (real Chrome, T093)
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -271,6 +279,8 @@ jobs:
   # Docker が無ければ失敗する（skip/BLOCKED は認めない契約）。
   backup-integration:
     name: backup integration (real MySQL PITR)
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -303,6 +313,8 @@ jobs:
   # Docker が無ければ失敗する（skip は認めない）。
   release-artifact-guard:
     name: release artifact guard (delivered JAR / image)
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -389,6 +401,8 @@ jobs:
   # fast-test が失敗すると、この job は skipped になる（失敗にはならない）。必須の check にする時は、fast-test も必須にする。
   cloudformation-guard:
     name: CloudFormation guard (rendered task definitions)
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: windows-latest
     needs: fast-test
     timeout-minutes: 15
@@ -455,6 +469,8 @@ jobs:
   # この形は CloudFormationLintWorkflowTest が守る。
   cfn-lint:
     name: CloudFormation lint (cfn-lint)
+    # 草稿 PR（Draft）では CI を動かさない。Ready for review にした時と、main への push で動く。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
