@@ -169,9 +169,9 @@ class ExcelExportServiceTest {
         }
     }
 
-    /** 年に桁区切り（「2,026年度」）を付けず、合計の見出しは表示言語で出す（PR #1015 review）。 */
+    /** 年に桁区切り（「2,026年度」）を付けず、合計の見出しは表示言語に依らず日本語で出す（#1031）。 */
     @Test
-    void exportMonthlyRevenue_年に桁区切りを付けず合計は表示言語で出す() throws IOException {
+    void exportMonthlyRevenue_年に桁区切りを付けず合計は日本語で出す() throws IOException {
         org.springframework.context.support.ResourceBundleMessageSource messages =
                 new org.springframework.context.support.ResourceBundleMessageSource();
         messages.setBasename("messages");
@@ -181,17 +181,15 @@ class ExcelExportServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(localized, "messageSource", messages);
         List<MonthlyRevenueDto> rows = List.of(MonthlyRevenueDto.builder()
                 .label("x").sales(1L).profit(1L).isActual(true).build());
-        java.util.Map<java.util.Locale, String> totals = java.util.Map.of(
-                java.util.Locale.JAPANESE, "合計", java.util.Locale.ENGLISH, "Total",
-                java.util.Locale.SIMPLIFIED_CHINESE, "合计", java.util.Locale.KOREAN, "합계");
         try {
-            for (var expected : totals.entrySet()) {
-                org.springframework.context.i18n.LocaleContextHolder.setLocale(expected.getKey());
+            for (java.util.Locale locale : List.of(java.util.Locale.JAPANESE, java.util.Locale.ENGLISH,
+                    java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREAN)) {
+                org.springframework.context.i18n.LocaleContextHolder.setLocale(locale);
                 try (XSSFWorkbook workbook = new XSSFWorkbook(
                         new ByteArrayInputStream(localized.exportMonthlyRevenue(2026, rows)))) {
                     Sheet sheet = workbook.getSheetAt(0);
-                    assertTrue(sheet.getSheetName().contains("2026"), sheet.getSheetName());
-                    assertEquals(expected.getValue(), sheet.getRow(2).getCell(0).getStringCellValue());
+                    assertEquals("2026年度 月次売上レポート", sheet.getSheetName());
+                    assertEquals("合計", sheet.getRow(2).getCell(0).getStringCellValue());
                 }
             }
         } finally {

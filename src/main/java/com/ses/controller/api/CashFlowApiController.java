@@ -21,14 +21,15 @@ public class CashFlowApiController {
 
     private final CashFlowForecastService cashFlowForecastService;
 
-    /** CSV見出しを表示言語で出す（#1010）。未配線sliceでは日本語見出し。 */
+    /** CSV見出しに使う（#1010）。未配線sliceでは日本語見出し。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
+    /** 出力の文言。画面の表示言語に依らず日本語に固定する（#1031）。 */
     private String message(String key, String japaneseDefault) {
         return messageSource == null ? japaneseDefault
                 : messageSource.getMessage(key, null, japaneseDefault,
-                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+                        java.util.Locale.JAPANESE);
     }
 
     @GetMapping("/forecast")

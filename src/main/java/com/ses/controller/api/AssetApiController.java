@@ -39,7 +39,7 @@ public class AssetApiController {
     private final AssetLostIncidentService assetLostIncidentService;
     private final AssetScopeService assetScopeService;
 
-    /** CSV見出し・状態表示名を表示言語で出す（#1010）。未配線sliceでは画面の日本語表示名。 */
+    /** CSV見出し・状態表示名を日本語画面と同じ表示名で出す（#1010）。未配線sliceでは既定の日本語表示名。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
@@ -227,10 +227,11 @@ public class AssetApiController {
         }
     }
 
+    /** 出力の文言。画面の表示言語に依らず日本語に固定する（#1031）。 */
     private String message(String key, String japaneseDefault) {
         return messageSource == null ? japaneseDefault
                 : messageSource.getMessage(key, null, japaneseDefault,
-                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+                        java.util.Locale.JAPANESE);
     }
 
     /** 資産台帳画面（asset.js STATUS_LABELS）と同じ表示名。未知コードは画面同様「その他」。 */
