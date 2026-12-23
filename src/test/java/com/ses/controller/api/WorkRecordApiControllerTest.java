@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -182,5 +183,46 @@ public class WorkRecordApiControllerTest {
 
         verify(workRecordService).pendingApprovalSummary("2026-08", 2L, 5L);
         verify(workRecordService, never()).monthlyGrid(anyString());
+    }
+
+    // ===== #1111: 確定解除（理由必須・1件解除） =====
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void testReopenMonth_理由を本文で受けて月次解除へ渡す() throws Exception {
+        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-11")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"工数の入力誤り\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        verify(workRecordService).reopenMonth("2026-11", "工数の入力誤り");
+        verify(workRecordService, never()).reopenOne(any(), anyString(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void testReopenOne_workRecordId付きは1件解除へ渡す() throws Exception {
+        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-11")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"workRecordId\":42,\"reason\":\"工数の入力誤り\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        verify(workRecordService).reopenOne(42L, "2026-11", "工数の入力誤り");
+        verify(workRecordService, never()).reopenMonth(anyString(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void testReopen_本文なしは理由なしとしてserviceへ渡す() throws Exception {
+        // 理由必須の判定はservice側（400）。controllerは本文なしでも500にせず理由なしで渡す。
+        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-11")
+                .with(csrf()))
+                .andExpect(status().isOk());
+
+        verify(workRecordService).reopenMonth(eq("2026-11"), isNull());
     }
 }
