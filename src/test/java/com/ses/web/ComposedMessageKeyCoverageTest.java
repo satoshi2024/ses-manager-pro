@@ -282,6 +282,16 @@ class ComposedMessageKeyCoverageTest {
         registry.put("dispatch-records.js|dispatchRecord.measure.", Entry.domain(
                 Set.of("DIRECT_HIRE_REQUEST", "NEW_DISPATCH_DESTINATION", "INDEFINITE_EMPLOYMENT_SOURCE",
                         "CONTINUED_EMPLOYMENT_TRAINING", "PLANNED_INTRODUCTION_DISPATCH", "OTHER_MEASURE"), "t_employment_stability_history.measure_type の CHECK（V244）"));
+        registry.put("dispatch-margin.js|dispatchMargin.wage.source.", Entry.domain(Set.of("CSV", "MANUAL", "FREEE"),
+                "DispatchWageMonthly の SOURCE_*"));
+        registry.put("dispatch-report.js|dispatchReport.manual.", Entry.domain(Set.of("allWorkers", "contractingSales", "overseasWorkers",
+                "registeredWorkers", "registeredWorkersJune1", "plannedIntroApplications",
+                "plannedIntroDispatched", "plannedIntroIntroduced", "plannedIntroHired",
+                "specificManufacturingWorkers", "consultationDeskTotal", "consultationDeskInternal",
+                "consultationDeskExternal", "consultationDeskConcurrent", "consultationDeskConsultants",
+                "trainingCategory", "informationMethod", "informationNote",
+                "relatedExcludedRetireeHours"),
+                "dispatch-report.js の MANUAL_FIELDS"));
         registry.put("dispatch-records.js|dispatchRecord.band.", Entry.domain(
                 Set.of("A", "B", "C"), "t_employment_stability_history.expected_period_band の CHECK（V244）"));
         registry.put("dispatch-records.js|dispatchRecord.event.", Entry.domain(

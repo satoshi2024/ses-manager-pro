@@ -63,7 +63,7 @@ class FlywayV247DispatchDocumentStatutoryItemsMySqlTest {
 
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
             assertEquals(List.of(LatestMigrationVersion.LATEST), query(statement,
-                    "SELECT version FROM flyway_schema_history WHERE success = 1 "
+                    "SELECT version FROM flyway_schema_history WHERE success = 1 AND version IS NOT NULL "
                             + "ORDER BY installed_rank DESC LIMIT 1"));
             // profile の新しい5列
             assertEquals(List.of("5"), query(statement,

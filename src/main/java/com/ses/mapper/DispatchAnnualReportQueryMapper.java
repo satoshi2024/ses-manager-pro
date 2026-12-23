@@ -23,6 +23,8 @@ public interface DispatchAnnualReportQueryMapper {
     class ContractRow {
         private Long contractId;
         private String contractNo;
+        /** 契約の状態（準備中・稼動中・終了・解約）。 */
+        private String contractStatus;
         private Long engineerId;
         private String engineerName;
         private LocalDate birthDate;
@@ -45,7 +47,8 @@ public interface DispatchAnnualReportQueryMapper {
     }
 
     String CONTRACT_COLUMNS =
-            "SELECT c.id AS contract_id, c.contract_no, c.engineer_id, e.full_name AS engineer_name, "
+            "SELECT c.id AS contract_id, c.contract_no, c.status AS contract_status, c.engineer_id, "
+            + "e.full_name AS engineer_name, "
             + "e.birth_date, c.customer_id, cu.company_name AS customer_name, cu.address AS customer_address, "
             + "cu.related_dispatch_client_flag AS related_flag, c.start_date, c.end_date, c.contract_date, "
             + "p.workplace_id, w.name AS workplace_name, p.workplace_unit_id, "
@@ -64,6 +67,23 @@ public interface DispatchAnnualReportQueryMapper {
     @Select(CONTRACT_COLUMNS + "AND p.dispatch_office_id = #{officeId} ORDER BY c.start_date, c.id")
     List<ContractRow> selectOfficeContracts(@Param("tenantId") String tenantId,
                                             @Param("officeId") Long officeId);
+
+    /**
+     * 派遣元事業所が決まっていない派遣契約（profileが無い、または事業所が未設定）。
+     * どの事業所の集計にも入らないため、期間に重なるものは不足として出す。
+     */
+    @Select("SELECT c.id AS contract_id, c.contract_no, c.status AS contract_status, c.engineer_id, "
+            + "e.full_name AS engineer_name, c.customer_id, cu.company_name AS customer_name, "
+            + "c.start_date, c.end_date "
+            + "FROM t_contract c "
+            + "LEFT JOIN t_engineer e ON e.id = c.engineer_id AND e.tenant_id = #{tenantId} "
+            + "LEFT JOIN m_customer cu ON cu.id = c.customer_id "
+            + "WHERE c.tenant_id = #{tenantId} AND c.contract_type = '派遣' AND c.deleted_flag = 0 "
+            + "AND NOT EXISTS (SELECT 1 FROM t_contract_compliance_profile p "
+            + "  WHERE p.contract_id = c.id AND p.tenant_id = #{tenantId} AND p.deleted_flag = 0 "
+            + "  AND p.dispatch_office_id IS NOT NULL) "
+            + "ORDER BY c.start_date, c.id")
+    List<ContractRow> selectContractsWithoutOffice(@Param("tenantId") String tenantId);
 
     /** 事業主単位の派遣契約（関係派遣先の割合用。事業所を問わない）。 */
     @Select(CONTRACT_COLUMNS + "ORDER BY c.start_date, c.id")

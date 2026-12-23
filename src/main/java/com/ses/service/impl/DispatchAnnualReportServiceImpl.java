@@ -46,6 +46,7 @@ import com.ses.service.compliance.InsuranceSubmissionStatus;
 import com.ses.service.compliance.LimitationExemptionType;
 import com.ses.service.dispatch.DispatchAnnualReportCalculator;
 import com.ses.service.dispatch.DispatchAnnualReportExcelService;
+import com.ses.service.dispatch.DispatchWorkMonthCoverage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -163,7 +164,10 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         DispatchAnnualReportDraft draft = findDraft(officeId, fiscalYear);
         Map<String, String> manual = draft == null ? Map.of() : readManual(draft.getManualJson());
         List<Adjustment> adjustments = draft == null ? List.of() : readAdjustments(draft.getAdjustmentJson());
-        return toSummary(aggregate(officeId, fiscalYear, manual, adjustments));
+        DispatchAnnualReportDtos.Summary summary =
+                toSummary(aggregate(officeId, fiscalYear, manual, adjustments));
+        summary.setDraftVersion(draft == null ? null : draft.getVersion());
+        return summary;
     }
 
     @Override
@@ -183,7 +187,8 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
             draft.setAdjustmentJson(writeJson(request.getAdjustments()));
             draftMapper.insert(draft);
         } else {
-            if (request.getVersion() != null && !request.getVersion().equals(draft.getVersion())) {
+            // 版の無い保存も拒む（下書きが無いときに開いた画面から、先に作られた下書きを消さない）。
+            if (!Objects.equals(request.getVersion(), draft.getVersion())) {
                 throw BusinessException.of(409, "dispatchReport.error.versionConflict");
             }
             draft.setManualJson(writeJson(request.getManual()));
@@ -192,8 +197,10 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 throw BusinessException.of(409, "dispatchReport.error.versionConflict");
             }
         }
-        return toSummary(aggregate(office.getId(), request.getFiscalYear(),
-                request.getManual(), request.getAdjustments()));
+        DispatchAnnualReportDtos.Summary summary = toSummary(aggregate(office.getId(),
+                request.getFiscalYear(), request.getManual(), request.getAdjustments()));
+        summary.setDraftVersion(draft.getVersion());
+        return summary;
     }
 
     private Aggregation aggregate(Long officeId, int fiscalYear,
@@ -320,6 +327,45 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 m.setEngineerId(record.getEngineerId());
                 m.setContractId(record.getContractId());
                 m.setTargetMonth(record.getWorkMonth());
+                missing.add(m);
+            }
+        }
+        // 実績行そのものが無い月（契約ごとにまとめて出す）
+        Set<String> recordKeys = records.stream()
+                .map(r -> DispatchWorkMonthCoverage.key(r.getContractId(), r.getWorkMonth()))
+                .collect(Collectors.toSet());
+        for (ContractRow contract : contracts) {
+            List<String> months = DispatchWorkMonthCoverage.missingMonths(contract,
+                    YearMonth.from(periodStart), YearMonth.from(periodEnd), recordKeys);
+            if (!months.isEmpty()) {
+                Missing m = new Missing("MISSING_RECORD",
+                        "作業実績が未作成の月（稼働が無い月は0時間で作成）",
+                        contractLabel(contract) + " " + String.join("、", months));
+                m.setEngineerId(contract.getEngineerId());
+                m.setContractId(contract.getContractId());
+                m.setTargetMonth(months.get(0));
+                missing.add(m);
+            }
+        }
+        // 派遣元事業所が決まっていない契約（どの事業所の集計にも入らない）
+        for (ContractRow contract : queryMapper.selectContractsWithoutOffice(tenantId())) {
+            if (overlaps(contract, periodStart, periodEnd) || activeOn(contract, june1)) {
+                Missing m = new Missing("MISSING_OFFICE", "派遣元事業所の無い契約",
+                        contractLabel(contract));
+                m.setEngineerId(contract.getEngineerId());
+                m.setContractId(contract.getContractId());
+                missing.add(m);
+            }
+        }
+        // 業務の分類が決まらない賃金（業務別の平均に入れられない）
+        for (WageRow wage : wages) {
+            if (!StringUtils.hasText(wageClassification(contracts, wage))) {
+                Missing m = new Missing("WAGE_CLASSIFICATION_UNDECIDED", "業務の分類が決まらない賃金",
+                        engineerName(contracts, wage.getEngineerId()) + " " + wage.getTargetMonth()
+                                + "（賃金に契約を指定するか、契約の業務の分類を登録してください）");
+                m.setEngineerId(wage.getEngineerId());
+                m.setContractId(wage.getContractId());
+                m.setTargetMonth(wage.getTargetMonth());
                 missing.add(m);
             }
         }
@@ -564,13 +610,18 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         return result;
     }
 
+    /** 開始日から終了日まで1年以上あるか。終了日も含めて数える（4月1日〜翌年3月31日は1年）。 */
+    private static boolean coversOneYear(LocalDate start, LocalDate end) {
+        return !end.isBefore(start.plusYears(1).minusDays(1));
+    }
+
     /** 1年以上の雇用見込みか（無期、または雇用期間の終わりが年度の始めから1年以上先）。 */
     private boolean oneYearProspect(EngineerDispatchEmployment employment, LocalDate periodStart) {
         if (EngineerDispatchEmployment.TERM_INDEFINITE.equals(employment.getEmploymentTermType())) {
             return true;
         }
         return employment.getEmploymentEndDate() != null
-                && !employment.getEmploymentEndDate().isBefore(periodStart.plusYears(1));
+                && coversOneYear(periodStart, employment.getEmploymentEndDate());
     }
 
     // ---------------------------------------------------------------- 面ごとの表
@@ -994,7 +1045,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         k -> new ArrayList<>()).add(r));
         Map<String, List<WageRow>> wageByCode = new LinkedHashMap<>();
         for (WageRow wage : agg.wages()) {
-            String code = wageClassification(agg, wage);
+            String code = wageClassification(agg.contracts(), wage);
             if (StringUtils.hasText(code)) {
                 wageByCode.computeIfAbsent(code, k -> new ArrayList<>()).add(wage);
             }
@@ -1091,8 +1142,8 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
 
     private Long feeAverage(Aggregation agg, List<WorkRecordRow> rows, String termType) {
         List<WorkRecordRow> filtered = rows.stream()
-                .filter(r -> termType == null || termType.equals(termAt(agg, r.getEngineerId(),
-                        YearMonth.parse(r.getWorkMonth()).atEndOfMonth())))
+                .filter(r -> termType == null || termType.equals(termInMonth(agg, r.getEngineerId(),
+                        YearMonth.parse(r.getWorkMonth()))))
                 .toList();
         BigDecimal total = DispatchAnnualReportCalculator.taxIncluded(
                 filtered.stream().map(r -> nz(r.getBillingAmount()))
@@ -1106,11 +1157,11 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     private Long wageAverage(Aggregation agg, List<WageRow> rows, String termType,
                              Boolean agreementTargetOnly) {
         List<WageRow> filtered = rows.stream()
-                .filter(w -> termType == null || termType.equals(termAt(agg, w.getEngineerId(),
-                        YearMonth.parse(w.getTargetMonth()).atEndOfMonth())))
+                .filter(w -> termType == null || termType.equals(termInMonth(agg, w.getEngineerId(),
+                        YearMonth.parse(w.getTargetMonth()))))
                 .filter(w -> agreementTargetOnly == null || !agreementTargetOnly
-                        || agreementTargetAt(agg, w.getEngineerId(),
-                        YearMonth.parse(w.getTargetMonth()).atEndOfMonth()))
+                        || agreementTargetInMonth(agg, w.getEngineerId(),
+                        YearMonth.parse(w.getTargetMonth())))
                 .toList();
         BigDecimal total = filtered.stream().map(WageRow::getWageAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -1120,12 +1171,12 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     }
 
     /** 賃金の業務分類。契約指定が無ければ、その月に続く契約の分類が1つに決まるときだけ使う。 */
-    private String wageClassification(Aggregation agg, WageRow wage) {
+    private String wageClassification(List<ContractRow> contracts, WageRow wage) {
         if (StringUtils.hasText(wage.getClassificationCode())) {
             return wage.getClassificationCode();
         }
         LocalDate monthEnd = YearMonth.parse(wage.getTargetMonth()).atEndOfMonth();
-        Set<String> codes = agg.contracts().stream()
+        Set<String> codes = contracts.stream()
                 .filter(c -> c.getEngineerId().equals(wage.getEngineerId()))
                 .filter(c -> activeOn(c, monthEnd)
                         || overlaps(c, YearMonth.parse(wage.getTargetMonth()).atDay(1), monthEnd))
@@ -1451,7 +1502,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         if (continuousStart == null || employmentEnd == null) {
             return false;
         }
-        return !employmentEnd.isBefore(continuousStart.plusYears(1));
+        return coversOneYear(continuousStart, employmentEnd);
     }
 
     // ---------------------------------------------------------------- 期限・提出記録
@@ -1760,7 +1811,10 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         return dto;
     }
 
-    /** 元データのhash。契約・実績・賃金・記録・手入力・手修正が変われば変わる。 */
+    /**
+     * 元データのhash。契約・雇用条件・実績・賃金・記録・関係派遣先の時間・手入力・手修正が
+     * 変われば変わる。集計で新しい項目を読むときは、ここにも足す。
+     */
     private String sourceHash(Aggregation agg) {
         StringBuilder sb = new StringBuilder();
         sb.append(agg.office().getId()).append('|').append(agg.fiscalYear()).append('|')
@@ -1771,7 +1825,37 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         .append('|').append(c.getStartDate()).append('|').append(c.getEndDate())
                         .append('|').append(c.getClassificationCode()).append('|')
                         .append(c.getWorkplaceId()).append('|')
-                        .append(c.getLimitationExemptionType()).append('\n'));
+                        .append(c.getLimitationExemptionType()).append('|')
+                        .append(c.getContractDate()).append('|')
+                        .append(c.getWorkplaceUnitId()).append('|')
+                        .append(c.getWorkplaceName()).append('|')
+                        .append(c.getCustomerName()).append('|')
+                        .append(c.getCustomerAddress()).append('|')
+                        .append(c.getRelatedFlag()).append('|')
+                        .append(c.getEngineerName()).append('|')
+                        .append(c.getBirthDate()).append('|')
+                        .append(c.getAgreementTargetFlag()).append('|')
+                        .append(c.getHealthInsuranceStatus()).append('|')
+                        .append(c.getPensionInsuranceStatus()).append('|')
+                        .append(c.getEmploymentInsuranceStatus()).append('\n'));
+        agg.contracts().stream().map(ContractRow::getEngineerId).filter(Objects::nonNull)
+                .distinct().sorted()
+                .flatMap(id -> agg.employments().getOrDefault(id, List.of()).stream()
+                        .sorted(Comparator.comparing(EngineerDispatchEmployment::getId)))
+                .forEach(e -> sb.append("E|").append(e.getEngineerId()).append('|')
+                        .append(e.getValidFrom()).append('|').append(e.getValidTo()).append('|')
+                        .append(e.getEmploymentTermType()).append('|')
+                        .append(e.getEmploymentStartDate()).append('|')
+                        .append(e.getEmploymentEndDate()).append('|')
+                        .append(e.getContinuousEmploymentStartDate()).append('|')
+                        .append(e.getAgreementTargetFlag()).append('\n'));
+        sb.append("RC|").append(plain(agg.relatedClient().getTotalHours())).append('|')
+                .append(plain(agg.relatedClient().getRelatedHours())).append('\n');
+        sb.append("LA|").append(agg.agreementValidOnJune1()).append('\n');
+        if (!StringUtils.hasText(agg.manual().get("informationMethod"))) {
+            sb.append("IM|").append(informationMethodFromMargin(
+                    agg.office().getId(), agg.fiscalYear()).orElse("")).append('\n');
+        }
         agg.records().stream().sorted(Comparator.comparing(WorkRecordRow::getId))
                 .forEach(r -> sb.append("WR|").append(r.getId()).append('|')
                         .append(r.getContractId()).append('|').append(r.getWorkMonth())
@@ -1792,7 +1876,14 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                             .append(r.getMinutes()).append('|').append(r.getCategory())
                             .append('|').append(r.getMeasureType()).append('|')
                             .append(r.getImplementedOn()).append('|')
-                            .append(r.getExpectedPeriodBand()).append('\n'));
+                            .append(r.getExpectedPeriodBand()).append('|')
+                            .append(r.getContent()).append('|').append(r.getMethod())
+                            .append('|').append(r.getPaidFlag()).append('|')
+                            .append(r.getFreeFlag()).append('|').append(r.getAtHiringFlag())
+                            .append('|').append(r.getRequestedOn()).append('|')
+                            .append(r.getRecordKind()).append('|').append(r.getHearingOn())
+                            .append('|').append(r.getClientAccepted()).append('|')
+                            .append(r.getOutcome()).append('\n'));
         }
         new TreeMap<>(agg.manual()).forEach((k, v) ->
                 sb.append("M|").append(k).append('|').append(v).append('\n'));
@@ -1941,9 +2032,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     }
 
     private boolean overlaps(ContractRow contract, LocalDate from, LocalDate to) {
-        return contract.getStartDate() != null
-                && !contract.getStartDate().isAfter(to)
-                && (contract.getEndDate() == null || !contract.getEndDate().isBefore(from));
+        return DispatchWorkMonthCoverage.overlaps(contract, from, to);
     }
 
     private boolean activeOn(ContractRow contract, LocalDate date) {
@@ -2009,6 +2098,40 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 .orElse(null);
     }
 
+    /** その月の雇用条件。月末日に無ければ（月の途中の退職）、その月と重なる最新の行を使う。 */
+    private EngineerDispatchEmployment employmentInMonth(Aggregation agg, Long engineerId,
+                                                         YearMonth month) {
+        EngineerDispatchEmployment atMonthEnd =
+                employmentAt(agg.employments(), engineerId, month.atEndOfMonth());
+        if (atMonthEnd != null) {
+            return atMonthEnd;
+        }
+        return agg.employments().getOrDefault(engineerId, List.of()).stream()
+                .filter(e -> e.getValidFrom() != null
+                        && !e.getValidFrom().isAfter(month.atEndOfMonth()))
+                .filter(e -> e.getValidTo() == null
+                        || !e.getValidTo().isBefore(month.atDay(1)))
+                .max(Comparator.comparing(EngineerDispatchEmployment::getValidFrom))
+                .orElse(null);
+    }
+
+    private String termInMonth(Aggregation agg, Long engineerId, YearMonth month) {
+        EngineerDispatchEmployment employment = employmentInMonth(agg, engineerId, month);
+        return employment == null ? null : employment.getEmploymentTermType();
+    }
+
+    /** その月に協定対象か。雇用条件に無ければ、その月と重なる契約の値で決める。 */
+    private boolean agreementTargetInMonth(Aggregation agg, Long engineerId, YearMonth month) {
+        EngineerDispatchEmployment employment = employmentInMonth(agg, engineerId, month);
+        if (employment != null && employment.getAgreementTargetFlag() != null) {
+            return Integer.valueOf(1).equals(employment.getAgreementTargetFlag());
+        }
+        return agg.contracts().stream()
+                .filter(c -> c.getEngineerId().equals(engineerId))
+                .filter(c -> overlaps(c, month.atDay(1), month.atEndOfMonth()))
+                .anyMatch(c -> Integer.valueOf(1).equals(c.getAgreementTargetFlag()));
+    }
+
     private String termAt(Aggregation agg, Long engineerId, LocalDate date) {
         EngineerDispatchEmployment employment =
                 employmentAt(agg.employments(), engineerId, date);
@@ -2052,8 +2175,8 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 EngineerDispatchEmployment.TERM_INDEFINITE.equals(employment.getEmploymentTermType())
                         || (employment.getContinuousEmploymentStartDate() != null
                         && employment.getEmploymentEndDate() != null
-                        && !employment.getEmploymentEndDate().isBefore(
-                        employment.getContinuousEmploymentStartDate().plusYears(1)));
+                        && coversOneYear(employment.getContinuousEmploymentStartDate(),
+                        employment.getEmploymentEndDate()));
         if (!employmentProspect) {
             return false;
         }
@@ -2069,7 +2192,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                     .map(c -> c.getEndDate() == null ? agg.periodEnd() : c.getEndDate())
                     .max(Comparator.naturalOrder()).orElse(null);
             if (earliest != null && latestEnd != null
-                    && !latestEnd.isBefore(earliest.plusYears(1).minusDays(1))) {
+                    && coversOneYear(earliest, latestEnd)) {
                 return true;
             }
         }

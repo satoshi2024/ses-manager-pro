@@ -56,6 +56,8 @@ class DispatchMarginServiceImplTest {
         TenantTestSecurity.bindAs("default", "HR");
         // 手計算例をそのまま確かめるため税抜き表示に切り替える（初期値は税込み）。
         putConfig("dispatch.margin.fee-tax-included", "false", "試験用");
+        // 他の試験が残した派遣契約（事業所未設定）を混ぜない。rollbackで戻る。
+        jdbcTemplate.update("UPDATE t_contract SET contract_type='準委任' WHERE contract_type='派遣'");
         officeId = insertOffice("架空本社事業所1027", 3);
         otherOfficeId = insertOffice("架空支社事業所1027", 3);
         engineer1 = insertEngineer("架空要員甲1027");
@@ -69,6 +71,18 @@ class DispatchMarginServiceImplTest {
         insertWorkRecord(contract2, "2027-03", 800, 3600000, "確定");
         insertWage(engineer1, null, "2026-04", 2340000, 800);
         insertWage(engineer2, null, "2027-03", 2340000, 800);
+        // 稼働の無い月は0時間の実績と賃金を作る（実績行の無い月は未確定になる）。
+        for (java.time.YearMonth month = java.time.YearMonth.of(2026, 4);
+                !month.isAfter(java.time.YearMonth.of(2027, 3)); month = month.plusMonths(1)) {
+            if (month.getMonthValue() != 4) {
+                insertWorkRecord(contract1, month.toString(), 0, 0, "確定");
+                insertWage(engineer1, null, month.toString(), 0, 0);
+            }
+            if (month.getMonthValue() != 3) {
+                insertWorkRecord(contract2, month.toString(), 0, 0, "確定");
+                insertWage(engineer2, null, month.toString(), 0, 0);
+            }
+        }
         // 混ざってはいけないもの: 年度外・準委任・別の事業所。
         insertWorkRecord(contract1, "2026-03", 800, 9999999, "確定");
         insertWorkRecord(contract1, "2027-04", 800, 9999999, "確定");
@@ -132,7 +146,8 @@ class DispatchMarginServiceImplTest {
 
     @Test
     void 実績未確定の月が残ると確定できない() {
-        long recordId = insertWorkRecord(contract1, "2026-05", 160, 720000, "提出済");
+        jdbcTemplate.update("UPDATE t_work_record SET status='提出済' "
+                + "WHERE contract_id=? AND work_month='2026-05'", contract1);
         DispatchMarginDtos.SummaryDto summary = dispatchMarginService.summary(officeId, 2026, "LATEST");
         assertThat(summary.isConfirmable()).isFalse();
         assertThat(summary.getUnconfirmedRecords()).singleElement().satisfies(unconfirmed -> {
@@ -140,7 +155,8 @@ class DispatchMarginServiceImplTest {
             assertThat(unconfirmed.getTargetMonth()).isEqualTo("2026-05");
             assertThat(unconfirmed.getStatus()).isEqualTo("提出済");
         });
-        jdbcTemplate.update("DELETE FROM t_work_record WHERE id=?", recordId);
+        jdbcTemplate.update("UPDATE t_work_record SET status='確定' "
+                + "WHERE contract_id=? AND work_month='2026-05'", contract1);
         assertThat(dispatchMarginService.summary(officeId, 2026, "LATEST").isConfirmable()).isTrue();
     }
 
@@ -230,6 +246,67 @@ class DispatchMarginServiceImplTest {
     }
 
     @Test
+    void 実績行の無い月と派遣元事業所の無い契約が残ると確定できない() {
+        jdbcTemplate.update("DELETE FROM t_work_record WHERE contract_id=? "
+                + "AND work_month IN ('2026-06','2026-07')", contract1);
+        DispatchMarginDtos.SummaryDto summary = dispatchMarginService.summary(officeId, 2026, "LATEST");
+        assertThat(summary.isConfirmable()).isFalse();
+        assertThat(summary.getUnconfirmedRecords()).singleElement().satisfies(r -> {
+            assertThat(r.getEngineerId()).isEqualTo(engineer1);
+            assertThat(r.getTargetMonth()).isEqualTo("2026-06、2026-07");
+            assertThat(r.getStatus()).isEqualTo("未作成");
+        });
+        insertWorkRecord(contract1, "2026-06", 0, 0, "確定");
+        insertWorkRecord(contract1, "2026-07", 0, 0, "確定");
+        assertThat(dispatchMarginService.summary(officeId, 2026, "LATEST").isConfirmable()).isTrue();
+
+        long customer = insertCustomer("架空派遣先丙1027");
+        long unassigned = insertContract(engineer1, customer, "派遣", officeId);
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET dispatch_office_id=NULL "
+                + "WHERE contract_id=?", unassigned);
+        DispatchMarginDtos.SummaryDto blocked = dispatchMarginService.summary(officeId, 2026, "LATEST");
+        assertThat(blocked.isConfirmable()).isFalse();
+        assertThat(blocked.getUnassignedContracts())
+                .extracting(DispatchMarginDtos.UnassignedContract::getContractId)
+                .containsExactly(unassigned);
+        assertThatThrownBy(() -> dispatchMarginService.confirm(confirmRequest()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(409));
+    }
+
+    @Test
+    void 画面で直した行は再取込で増えず削除した行は取り込み直せる() {
+        long engineer3 = insertEngineer("架空要員丁1027");
+        byte[] csv = ("engineer_id,contract_id,target_month,wage_amount,labor_hours,note\n"
+                + engineer3 + ",,2026-04,300000,160,\n").getBytes(StandardCharsets.UTF_8);
+        assertThat(dispatchMarginService.importWagesCsv(csv).getInserted()).isEqualTo(1);
+        DispatchMarginDtos.WageDto imported = dispatchMarginService.listWages("2026-04", engineer3).get(0);
+        DispatchMarginDtos.WageSaveRequest edit = new DispatchMarginDtos.WageSaveRequest();
+        edit.setEngineerId(engineer3);
+        edit.setTargetMonth("2026-04");
+        edit.setWageAmount(new BigDecimal("310000"));
+        edit.setLaborHours(new BigDecimal("160"));
+        edit.setVersion(imported.getVersion());
+        dispatchMarginService.updateWage(imported.getId(), edit);
+
+        DispatchMarginDtos.CsvImportResult again = dispatchMarginService.importWagesCsv(csv);
+        assertThat(again.isSuccess()).isFalse();
+        assertThat(again.getErrors()).singleElement()
+                .satisfies(e -> assertThat(e.getLine()).isEqualTo(2));
+        assertThat(dispatchMarginService.listWages("2026-04", engineer3)).singleElement()
+                .satisfies(w -> assertThat(w.getWageAmount()).isEqualByComparingTo("310000"));
+
+        dispatchMarginService.deleteWage(imported.getId());
+        // 取り込んだ行を直接削除しても、同じ行を入れ直せる
+        for (int i = 0; i < 2; i++) {
+            assertThat(dispatchMarginService.importWagesCsv(csv).getInserted()).isEqualTo(1);
+            dispatchMarginService.deleteWage(
+                    dispatchMarginService.listWages("2026-04", engineer3).get(0).getId());
+        }
+        assertThat(countWages(engineer3)).isZero();
+    }
+
+    @Test
     void 賃金一覧と取込は監査ログに残るが金額は書かない() {
         dispatchMarginService.listWages("2026-04", null);
         String csv = "engineer_id,contract_id,target_month,wage_amount,labor_hours,note\n"
@@ -289,7 +366,8 @@ class DispatchMarginServiceImplTest {
         assertThat(dispatchMarginService.updateWage(created.getId(), request).getWageAmount())
                 .isEqualByComparingTo("130000");
         dispatchMarginService.deleteWage(created.getId());
-        assertThat(dispatchMarginService.listWages("2026-08", engineer1)).isEmpty();
+        assertThat(dispatchMarginService.listWages("2026-08", engineer1))
+                .noneMatch(w -> w.getId().equals(created.getId()));
 
         // 事業年度終了から1か月（設定値）を過ぎても未確定ならHRへ知らせる。
         jdbcTemplate.update("INSERT INTO sys_user (tenant_id, username, real_name, role, status, password) "

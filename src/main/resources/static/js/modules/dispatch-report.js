@@ -300,8 +300,16 @@ const DispatchReport = (function () {
         });
     }
 
+    // 画面に出している下書きの版。事業所・年度を選び直して未読込のときは送らない（サーバーが拒む）。
+    function draftVersion() {
+        if (!lastSummary || Number(lastSummary.dispatchOfficeId) !== officeId()
+            || Number(lastSummary.fiscalYear) !== fiscalYear()) return null;
+        return lastSummary.draftVersion == null ? null : lastSummary.draftVersion;
+    }
+
     function payload() {
         return {
+            version: draftVersion(),
             dispatchOfficeId: officeId(),
             fiscalYear: fiscalYear(),
             manual: collectManual(),

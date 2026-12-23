@@ -265,6 +265,13 @@ const DispatchMargin = (function () {
             });
             html += '</ul></div>';
         }
+        if (summary.unassignedContracts && summary.unassignedContracts.length > 0) {
+            html += '<div class="alert alert-danger small"><div>' + esc(t('dispatchMargin.summary.unassigned')) + '</div><ul class="mb-0">';
+            summary.unassignedContracts.forEach(function (c) {
+                html += '<li>' + esc(c.engineerName || '') + ' / ' + esc(c.customerName || '') + ' (#' + esc(c.contractId) + ')</li>';
+            });
+            html += '</ul></div>';
+        }
         $('#dm-summary-result').html(html);
         $('#dm-confirm-btn').prop('disabled', !summary.confirmable);
     }

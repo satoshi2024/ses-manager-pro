@@ -94,6 +94,14 @@ public final class DispatchMarginDtos {
         private String status;
     }
 
+    /** 派遣元事業所が決まっていない派遣契約（確定を止める理由）。 */
+    @Data
+    public static class UnassignedContract {
+        private Long contractId;
+        private String engineerName;
+        private String customerName;
+    }
+
     /** 集計の途中結果と確定可否。 */
     @Data
     public static class SummaryDto {
@@ -121,6 +129,7 @@ public final class DispatchMarginDtos {
         private BigDecimal feeTaxRatePercent;
         private List<MissingWage> missingWages = List.of();
         private List<UnconfirmedRecord> unconfirmedRecords = List.of();
+        private List<UnassignedContract> unassignedContracts = List.of();
         private boolean confirmable;
         /** 現在の労使協定（確定画面への初期値。無ければnull）。 */
         private Long suggestedLaborAgreementId;

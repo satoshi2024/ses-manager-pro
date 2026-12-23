@@ -91,7 +91,8 @@ public final class DispatchLedgerRetention {
                     continue;
                 }
                 // 間が3か月以下（終了日の翌日から3か月以内に次が始まる）なら継続。
-                if (!period.from().isAfter(chainEnd.plusMonths(3).plusDays(1))
+                // 月末の切り詰めを避けるため、抵触日の計算と同じく先に1日足す。
+                if (!period.from().isAfter(chainEnd.plusDays(1).plusMonths(3))
                         && period.to().isAfter(chainEnd)) {
                     chain.add(period);
                     chainEnd = period.to();

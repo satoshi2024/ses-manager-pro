@@ -101,6 +101,10 @@ class TreatmentCompliance1026ApiTest {
     @Autowired
     private com.ses.service.SystemConfigService systemConfigService;
     @Autowired
+    private com.ses.service.ComplianceDocumentService complianceDocumentService;
+    @Autowired
+    private com.ses.service.ContractService contractService;
+    @Autowired
     private com.ses.mapper.TreatmentExplanationHistoryMapper explanationHistoryMapper;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -446,6 +450,83 @@ class TreatmentCompliance1026ApiTest {
                 .isEqualTo(today.plusYears(2).plusYears(3).toString());
     }
 
+    private long registerTreatmentInfo(long contractId, String content) throws Exception {
+        MvcResult result = mockMvc.perform(multipart("/api/contracts/" + contractId + "/client-treatment-info")
+                        .file(new MockMultipartFile("file", "info.pdf", MediaType.APPLICATION_PDF_VALUE,
+                                ("%PDF-1.4 " + content).getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                        .param("treatmentScheme", "CLIENT_EQUAL_BALANCED")
+                        .param("receivedDate", LocalDate.now().toString())
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isOk()).andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("documentId").asLong();
+    }
+
+    private String retentionUntil(long documentId) {
+        return String.valueOf(jdbcTemplate.queryForMap(
+                "SELECT retention_until FROM t_document WHERE id=?", documentId).get("retention_until"));
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "管理者")
+    void 雇入れ時明示書の雇用主名は要員の所属法人のプロフィールから出る() {
+        systemConfigService.put("company.name", "SES株式会社", "test");
+        jdbcTemplate.update("DELETE FROM t_issuer_profile WHERE legal_entity_id=990026");
+        jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name) "
+                + "VALUES (990026, '架空法人B')");
+        jdbcTemplate.update("INSERT INTO t_engineer "
+                + "(tenant_id, legal_entity_id, full_name, employment_type, status) "
+                + "VALUES ('default', 990026, 'entity B engineer', '正社員', 'Bench')");
+        Long engineerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name='entity B engineer'", Long.class);
+        try {
+            Object target = org.springframework.test.util.AopTestUtils
+                    .getTargetObject(complianceDocumentService);
+            com.ses.service.compliance.ComplianceDocumentGenerator.TreatmentStatementData data =
+                    org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                            target, "hiringTreatmentData", engineerId);
+            assertThat(data.employerName()).isEqualTo("架空法人B");
+        } finally {
+            jdbcTemplate.update("DELETE FROM t_issuer_profile WHERE legal_entity_id=990026");
+            jdbcTemplate.update("DELETE FROM t_engineer WHERE id=?", engineerId);
+        }
+    }
+
+    @Test
+    void 契約の終了日を延ばすと受領資料の保存期限も延び短くしても縮まない() throws Exception {
+        LocalDate today = LocalDate.now();
+        long contractId = insertContract();
+        TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 1L, 1L);
+        long documentId = registerTreatmentInfo(contractId, "extend contract");
+        assertThat(retentionUntil(documentId)).isEqualTo(today.plusYears(1).plusYears(3).toString());
+
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(TenantTestSecurity.authentication(1L, "1", "default", "管理者"));
+        try {
+            changeEndDate(contractId, today.plusYears(2));
+            assertThat(retentionUntil(documentId)).isEqualTo(today.plusYears(2).plusYears(3).toString());
+            changeEndDate(contractId, today.plusMonths(3));
+            assertThat(retentionUntil(documentId)).isEqualTo(today.plusYears(2).plusYears(3).toString());
+
+            // 終了日の無い契約は期限を決めず、終了したときに決める
+            long openEnded = insertContract();
+            jdbcTemplate.update("UPDATE t_contract SET end_date=NULL WHERE id=?", openEnded);
+            long pending = registerTreatmentInfo(openEnded, "open ended");
+            assertThat(retentionUntil(pending)).isEqualTo("null");
+            changeEndDate(openEnded, today.plusMonths(6));
+            assertThat(retentionUntil(pending)).isEqualTo(today.plusMonths(6).plusYears(3).toString());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private void changeEndDate(long contractId, LocalDate endDate) {
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        com.ses.entity.Contract contract = contractService.getById(contractId);
+        contract.setEndDate(endDate);
+        contractService.updateWithBusinessRules(contract);
+    }
+
     private org.springframework.test.web.servlet.ResultActions updateValidTo(
             long agreementId, LocalDate validFrom, LocalDate validTo) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -617,6 +698,19 @@ class TreatmentCompliance1026ApiTest {
                         + "'人事部（電話 03-0000-0000）', 1, ?)",
                 engineerId, today, today, agreementId);
         seedGate();
+
+        // 必須項目が足りないときは、足りない項目の名前が画面に出る。
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET salary_raise_flag=NULL, bonus_flag=NULL "
+                + "WHERE engineer_id=?", engineerId);
+        mockMvc.perform(post("/api/engineers/" + engineerId + "/hiring-treatment-statements/generate")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"documentType\":\"HIRING_TREATMENT_STATEMENT\","
+                                + "\"deliveryMethod\":\"PORTAL\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("昇給の有無、賞与の有無")));
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET salary_raise_flag=1, bonus_flag=1 "
+                + "WHERE engineer_id=?", engineerId);
 
         MvcResult generated = mockMvc.perform(post(
                                 "/api/engineers/" + engineerId + "/hiring-treatment-statements/generate")

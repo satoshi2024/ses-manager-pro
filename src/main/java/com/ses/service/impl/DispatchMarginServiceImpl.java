@@ -1,6 +1,7 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -12,6 +13,7 @@ import com.ses.entity.DispatchWageMonthly;
 import com.ses.entity.Engineer;
 import com.ses.entity.LaborAgreement;
 import com.ses.mapper.ContractMapper;
+import com.ses.mapper.DispatchAnnualReportQueryMapper;
 import com.ses.mapper.DispatchMarginQueryMapper;
 import com.ses.mapper.DispatchMarginSnapshotMapper;
 import com.ses.mapper.DispatchOfficeMapper;
@@ -26,6 +28,7 @@ import com.ses.service.NotificationService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.compliance.ComplianceTenantResolver;
 import com.ses.service.dispatch.DispatchMarginCalculator;
+import com.ses.service.dispatch.DispatchWorkMonthCoverage;
 import com.ses.service.security.DataScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -50,6 +53,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * マージン率等の情報提供の実装（#1027）。
@@ -75,12 +79,15 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     static final String CONFIG_DEADLINE_MONTHS = "dispatch.margin.deadline-months";
 
     private static final String CONTRACT_TYPE_DISPATCH = "派遣";
+    /** 実績行が無い月の状態の表示。 */
+    private static final String RECORD_NOT_CREATED = "未作成";
     private static final DateTimeFormatter CONFIRMED_AT_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final DispatchWageMonthlyMapper wageMapper;
     private final DispatchMarginSnapshotMapper snapshotMapper;
     private final DispatchMarginQueryMapper queryMapper;
+    private final DispatchAnnualReportQueryMapper contractQueryMapper;
     private final DispatchOfficeMapper officeMapper;
     private final EngineerMapper engineerMapper;
     private final ContractMapper contractMapper;
@@ -143,7 +150,13 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteWage(Long id) {
         assertAdminOrHr();
-        wageMapper.deleteById(requireWage(id).getId());
+        DispatchWageMonthly wage = requireWage(id);
+        // 論理削除した行が自然キーを持ち続けると、同じ行をCSVで入れ直せない。
+        wageMapper.update(null, new LambdaUpdateWrapper<DispatchWageMonthly>()
+                .eq(DispatchWageMonthly::getTenantId, tenantId())
+                .eq(DispatchWageMonthly::getId, wage.getId())
+                .set(DispatchWageMonthly::getImportKey, null));
+        wageMapper.deleteById(wage.getId());
     }
 
     @Override
@@ -291,6 +304,13 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                         "同じ要員・契約・対象月の行がファイルの中で重なっています"));
                 continue;
             }
+            // CSVの自然キーを持たない行＝画面で登録・修正した行。足すと2倍になり、上書きすると直した値が消える。
+            if (hasManualWage(engineerId, contractId, targetMonth)) {
+                errors.add(new DispatchMarginDtos.CsvRowError(lineNo,
+                        "同じ要員・契約・対象月の賃金が画面で登録または修正されています"
+                                + "（CSVからこの行を除くか、画面の行を削除してから取り込んでください）"));
+                continue;
+            }
             rows.add(new ParsedWageRow(lineNo, engineerId, contractId, targetMonth,
                     wageAmount, laborHours, note));
         }
@@ -330,6 +350,21 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         }
         cols.add(current.toString());
         return cols;
+    }
+
+    /** CSV以外で入れた、または画面で直した賃金が同じ要員・契約・月にあるか。 */
+    private boolean hasManualWage(Long engineerId, Long contractId, String targetMonth) {
+        LambdaQueryWrapper<DispatchWageMonthly> wrapper = new LambdaQueryWrapper<DispatchWageMonthly>()
+                .eq(DispatchWageMonthly::getTenantId, tenantId())
+                .eq(DispatchWageMonthly::getEngineerId, engineerId)
+                .eq(DispatchWageMonthly::getTargetMonth, targetMonth)
+                .isNull(DispatchWageMonthly::getImportKey);
+        if (contractId == null) {
+            wrapper.isNull(DispatchWageMonthly::getContractId);
+        } else {
+            wrapper.eq(DispatchWageMonthly::getContractId, contractId);
+        }
+        return wageMapper.selectCount(wrapper) > 0;
     }
 
     private boolean sameWage(DispatchWageMonthly existing, ParsedWageRow row) {
@@ -426,6 +461,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                                DispatchMarginCalculator.Result result,
                                List<DispatchMarginDtos.MissingWage> missingWages,
                                List<DispatchMarginDtos.UnconfirmedRecord> unconfirmed,
+                               List<DispatchMarginDtos.UnassignedContract> unassigned,
                                int clientCount, int populationWorkerCount) {
     }
 
@@ -443,7 +479,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         List<DispatchMarginQueryMapper.WorkRecordRow> confirmed = records.stream()
                 .filter(r -> StatusConstants.WORK_RECORD_CONFIRMED.equals(r.getStatus()))
                 .toList();
-        List<DispatchMarginDtos.UnconfirmedRecord> unconfirmed = records.stream()
+        List<DispatchMarginDtos.UnconfirmedRecord> unconfirmed = new ArrayList<>(records.stream()
                 .filter(r -> !StatusConstants.WORK_RECORD_CONFIRMED.equals(r.getStatus()))
                 .map(r -> {
                     DispatchMarginDtos.UnconfirmedRecord dto = new DispatchMarginDtos.UnconfirmedRecord();
@@ -452,7 +488,37 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                     dto.setTargetMonth(r.getWorkMonth());
                     dto.setStatus(r.getStatus());
                     return dto;
-                }).toList();
+                }).toList());
+        // 実績行そのものが無い月も未確定として出す（契約ごとにまとめる）。
+        Set<String> recordKeys = records.stream()
+                .map(r -> DispatchWorkMonthCoverage.key(r.getContractId(), r.getWorkMonth()))
+                .collect(Collectors.toSet());
+        for (DispatchAnnualReportQueryMapper.ContractRow contract
+                : contractQueryMapper.selectOfficeContracts(tenantId(), officeId)) {
+            List<String> months = DispatchWorkMonthCoverage.missingMonths(
+                    contract, period[0], period[1], recordKeys);
+            if (!months.isEmpty()) {
+                DispatchMarginDtos.UnconfirmedRecord dto = new DispatchMarginDtos.UnconfirmedRecord();
+                dto.setEngineerId(contract.getEngineerId());
+                dto.setEngineerName(contract.getEngineerName());
+                dto.setTargetMonth(String.join("、", months));
+                dto.setStatus(RECORD_NOT_CREATED);
+                unconfirmed.add(dto);
+            }
+        }
+        // 派遣元事業所が決まっていない契約はどの事業所の集計にも入らないため、残る間は確定させない。
+        List<DispatchMarginDtos.UnassignedContract> unassigned =
+                contractQueryMapper.selectContractsWithoutOffice(tenantId()).stream()
+                        .filter(c -> DispatchWorkMonthCoverage.overlaps(
+                                c, period[0].atDay(1), period[1].atEndOfMonth()))
+                        .map(c -> {
+                            DispatchMarginDtos.UnassignedContract dto =
+                                    new DispatchMarginDtos.UnassignedContract();
+                            dto.setContractId(c.getContractId());
+                            dto.setEngineerName(c.getEngineerName());
+                            dto.setCustomerName(c.getCustomerName());
+                            return dto;
+                        }).toList();
 
         List<DispatchMarginQueryMapper.WageRow> wages = queryMapper.selectWages(tenantId(), officeId, from, to);
 
@@ -501,7 +567,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                 .map(DispatchMarginQueryMapper.WorkRecordRow::getEngineerId).distinct().count();
         return new Aggregation(office, period[0], period[1], records, confirmed, wages,
                 feeTotal, wageTotal, feeHours, wageHours, feeTaxIncluded, feeTaxRate, result,
-                List.copyOf(missing.values()), unconfirmed, clientCount, population);
+                List.copyOf(missing.values()), unconfirmed, unassigned, clientCount, population);
     }
 
     @Override
@@ -536,7 +602,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         dto.setFeeTaxRatePercent(agg.feeTaxRatePercent());
         dto.setMissingWages(agg.missingWages());
         dto.setUnconfirmedRecords(agg.unconfirmed());
+        dto.setUnassignedContracts(agg.unassigned());
         dto.setConfirmable(agg.missingWages().isEmpty() && agg.unconfirmed().isEmpty()
+                && agg.unassigned().isEmpty()
                 && (agg.result().noResult() || agg.result().marginRate() != null));
 
         LaborAgreement agreement = currentAgreement(officeId);
@@ -579,7 +647,8 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     public DispatchMarginDtos.SnapshotDto confirm(DispatchMarginDtos.ConfirmRequest request) {
         assertAdminOrHr();
         Aggregation agg = aggregate(request.getDispatchOfficeId(), request.getFiscalYear());
-        if (!agg.missingWages().isEmpty() || !agg.unconfirmed().isEmpty()) {
+        if (!agg.missingWages().isEmpty() || !agg.unconfirmed().isEmpty()
+                || !agg.unassigned().isEmpty()) {
             throw BusinessException.of(409, "dispatchMargin.error.notConfirmable");
         }
         if (!agg.result().noResult() && agg.result().marginRate() == null) {

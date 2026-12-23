@@ -1517,7 +1517,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         com.ses.entity.EngineerDispatchEmployment employment = applicableEmployment(engineerId, LocalDate.now());
         String employerName = null;
         if (issuerProfileService != null) {
-            com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService.resolve(null, null);
+            // 雇用主は要員の所属法人。法人のプロフィールが無いときだけ設定値へ落ちる。
+            com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService.resolve(
+                    engineer == null ? null : engineer.getLegalEntityId(), null);
             employerName = issuer == null ? null : issuer.legalName();
         }
         return new ComplianceDocumentGenerator.TreatmentStatementData(

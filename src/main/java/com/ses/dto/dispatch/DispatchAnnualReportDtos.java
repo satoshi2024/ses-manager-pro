@@ -161,6 +161,8 @@ public final class DispatchAnnualReportDtos {
         private Map<String, String> manual = new LinkedHashMap<>();
         private List<Adjustment> adjustments = new ArrayList<>();
         private boolean confirmable;
+        /** 下書きの版（下書きが無ければnull）。保存・確定のときにversionとして送り返す。 */
+        private Integer draftVersion;
         private String transcriptionNote;
     }
 
@@ -173,6 +175,7 @@ public final class DispatchAnnualReportDtos {
         private Integer fiscalYear;
         private Map<String, String> manual = new LinkedHashMap<>();
         private List<Adjustment> adjustments = new ArrayList<>();
+        /** 画面を開いたときの下書きの版。下書きがあるのに合わなければ409。 */
         private Integer version;
     }
 

@@ -60,7 +60,7 @@ class FlywayV244DispatchRecordsMySqlTest {
 
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
             assertEquals(List.of(LatestMigrationVersion.LATEST), query(statement,
-                    "SELECT version FROM flyway_schema_history WHERE success = 1 "
+                    "SELECT version FROM flyway_schema_history WHERE success = 1 AND version IS NOT NULL "
                             + "ORDER BY installed_rank DESC LIMIT 1"));
             // 新列がそろっている
             assertEquals(List.of("1"), query(statement, columnCount("t_compliance_complaint_history", "'case_id'")));

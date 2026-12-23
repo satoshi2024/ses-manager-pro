@@ -4632,10 +4632,11 @@ CREATE TABLE IF NOT EXISTS t_dispatch_report_submission (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0,
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
   CONSTRAINT chk_dispatch_report_submission_kind CHECK (report_kind IN ('FORM11', 'FORM12', 'FORM12_2'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_report_submission
-  ON t_dispatch_report_submission(tenant_id, dispatch_office_id, report_kind, fiscal_year);
+  ON t_dispatch_report_submission(tenant_id, dispatch_office_id, report_kind, fiscal_year, active_slot);
 DELETE FROM m_dispatch_business_classification WHERE tenant_id='default';
 DELETE FROM m_dispatch_report_field_layout WHERE tenant_id='default';
 INSERT INTO m_dispatch_business_classification

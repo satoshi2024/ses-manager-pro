@@ -58,6 +58,8 @@ class DispatchAnnualReportServiceImplTest {
     @BeforeEach
     void setUp() {
         TenantTestSecurity.bindAs("default", "HR");
+        // 他の試験が残した派遣契約（事業所未設定）を不足一覧に混ぜない。rollbackで戻る。
+        jdbcTemplate.update("UPDATE t_contract SET contract_type='準委任' WHERE contract_type='派遣'");
         officeId = insertOffice("架空本社事業所1028", 3);
         engineerA = insertEngineer("架空要員甲1028");
         engineerB = insertEngineer("架空要員乙1028");
@@ -84,6 +86,10 @@ class DispatchAnnualReportServiceImplTest {
         insertWage(engineerA, contractA, "2026-04", 320000, 160);
         insertWage(engineerC, contractC, "2026-04", 320000, 160);
         insertWage(engineerB, contractB, "2026-04", 160000, 160);
+        // 稼働の無い月は0時間の実績と賃金を作る（実績行の無い月は不足になる）。
+        fillZeroMonths(engineerA, contractA, "2026-05", "2027-03");
+        fillZeroMonths(engineerB, contractB, "2026-05", "2027-03");
+        fillZeroMonths(engineerC, contractC, "2026-05", "2026-09");
         // 訓練: Aのキャリアアップ2回（同じ訓練・実人数1）、Bの安全衛生、A・Bのその他
         insertTraining(contractA, engineerA, "2026-06-01", 480, "架空訓練甲1028",
                 "OFF_JT", 1, 1, "CAREER_PLAN");
@@ -121,6 +127,7 @@ class DispatchAnnualReportServiceImplTest {
         manual.put("trainingCategory", "1");
         manual.put("informationMethod", "インターネット");
         request.setManual(manual);
+        request.setVersion(service.summary(officeId, 2026).getDraftVersion());
         return request;
     }
 
@@ -312,8 +319,8 @@ class DispatchAnnualReportServiceImplTest {
         assertThat(snapshot.getVersionNo()).isEqualTo(1);
         assertThat(snapshot.getFormYear()).isEqualTo(2027);
         assertThat(snapshot.isSourceChanged()).isFalse();
-        insertWorkRecord(contractA, "2026-05", 160, 640000);
-        insertWage(engineerA, contractA, "2026-05", 320000, 160);
+        jdbcTemplate.update("UPDATE t_work_record SET actual_hours=160, billing_amount=640000 "
+                + "WHERE contract_id=? AND work_month='2026-05'", contractA);
         List<DispatchAnnualReportDtos.Snapshot> snapshots =
                 service.listSnapshots(officeId, 2026);
         assertThat(snapshots).hasSize(1);
@@ -337,6 +344,7 @@ class DispatchAnnualReportServiceImplTest {
         assertThat(summary.isNoResult()).isTrue();
         assertThat(summary.getNoResultLabel()).isEqualTo("労働者派遣事業の実績無");
         assertThat(cell(summary, "2.2.sales")).isEqualTo("0");
+        request.setVersion(summary.getDraftVersion());
         DispatchAnnualReportDtos.Snapshot snapshot = service.confirm(request);
         assertThat(snapshot.isNoResult()).isTrue();
     }
@@ -371,12 +379,13 @@ class DispatchAnnualReportServiceImplTest {
 
     @Test
     void 管理者とHR以外は403() {
+        DispatchAnnualReportDtos.SaveRequest request = request();
         for (String role : List.of("マネージャー", "営業")) {
             TenantTestSecurity.bindAs("default", role);
             assertThatThrownBy(() -> service.summary(officeId, 2026))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getCode()).isEqualTo(403));
-            assertThatThrownBy(() -> service.confirm(request()))
+            assertThatThrownBy(() -> service.confirm(request))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getCode()).isEqualTo(403));
         }
@@ -391,7 +400,7 @@ class DispatchAnnualReportServiceImplTest {
         adjustment.setValue("=1+1");
         adjustment.setReason("架空の手修正");
         request.setAdjustments(List.of(adjustment));
-        service.saveDraft(request);
+        request.setVersion(service.saveDraft(request).getDraftVersion());
         DispatchAnnualReportDtos.Snapshot snapshot = service.confirm(request);
         byte[] excel = excelService.export(service.requireSnapshotForExport(snapshot.getId()));
         try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(excel))) {
@@ -416,7 +425,167 @@ class DispatchAnnualReportServiceImplTest {
         assertThat(auditCount).isGreaterThan(0);
     }
 
+    private void assertNotConfirmable(String kind, long contractId) {
+        DispatchAnnualReportDtos.SaveRequest request = request();
+        assertThat(service.summary(officeId, 2026).getMissing()).anySatisfy(m -> {
+            assertThat(m.getKind()).isEqualTo(kind);
+            assertThat(m.getContractId()).isEqualTo(contractId);
+        });
+        assertThatThrownBy(() -> service.confirm(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey())
+                                .isEqualTo("dispatchReport.error.notConfirmable"));
+    }
+
+    @Test
+    void 派遣元事業所の無い契約とprofileの無い契約は不足に出て確定できない() {
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET dispatch_office_id=NULL "
+                + "WHERE contract_id=?", contractB);
+        assertNotConfirmable("MISSING_OFFICE", contractB);
+        jdbcTemplate.update("DELETE FROM t_contract_compliance_profile WHERE contract_id=?", contractB);
+        assertNotConfirmable("MISSING_OFFICE", contractB);
+    }
+
+    @Test
+    void 実績行の無い月は不足に出て準備中の契約は対象にしない() {
+        jdbcTemplate.update("DELETE FROM t_work_record WHERE contract_id=? "
+                + "AND work_month IN ('2026-08','2027-01')", contractA);
+        assertNotConfirmable("MISSING_RECORD", contractA);
+        assertThat(service.summary(officeId, 2026).getMissing())
+                .filteredOn(m -> "MISSING_RECORD".equals(m.getKind())).singleElement()
+                .satisfies(m -> assertThat(m.getDetail()).contains("2026-08、2027-01"));
+        jdbcTemplate.update("UPDATE t_contract SET status='準備中' WHERE id=?", contractA);
+        assertThat(service.summary(officeId, 2026).getMissing())
+                .noneMatch(m -> "MISSING_RECORD".equals(m.getKind()));
+    }
+
+    @Test
+    void 分類の決まらない賃金は不足に出て契約を指定すると消える() {
+        // 同じ月に分類の違う契約を足し、賃金の契約指定を外す
+        long workplaceY = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace WHERE customer_id=?", Long.class, customerY);
+        long second = insertContract(engineerA, customerY, workplaceY, "25",
+                "2026-04-01", "2026-04-30");
+        insertWorkRecord(second, "2026-04", 10, 10000);
+        jdbcTemplate.update("UPDATE t_dispatch_wage_monthly SET contract_id=NULL "
+                + "WHERE engineer_id=? AND target_month='2026-04'", engineerA);
+        assertThat(service.summary(officeId, 2026).getMissing())
+                .filteredOn(m -> "WAGE_CLASSIFICATION_UNDECIDED".equals(m.getKind()))
+                .singleElement().satisfies(m -> {
+                    assertThat(m.getEngineerId()).isEqualTo(engineerA);
+                    assertThat(m.getTargetMonth()).isEqualTo("2026-04");
+                });
+        jdbcTemplate.update("UPDATE t_dispatch_wage_monthly SET contract_id=? "
+                + "WHERE engineer_id=? AND target_month='2026-04'", contractA, engineerA);
+        assertThat(service.summary(officeId, 2026).getMissing())
+                .noneMatch(m -> "WAGE_CLASSIFICATION_UNDECIDED".equals(m.getKind()));
+    }
+
+    @Test
+    void 月の途中で終わった有期の人の料金と賃金が有期の平均に入る() {
+        // Cの雇用条件を4月15日で終える。分類10の有期はCだけ
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET valid_to='2026-04-15', "
+                + "employment_end_date='2026-04-15', agreement_target_flag=1 WHERE engineer_id=?",
+                engineerC);
+        DispatchAnnualReportDtos.Summary summary = summaryWithManual();
+        assertThat(cell(summary, "3.9.10.feeFixed")).isEqualTo("35200");
+        assertThat(cell(summary, "3.9.10.wageFixed")).isEqualTo("16000");
+        assertThat(cell(summary, "3.9.10.wageAgreementFixed")).isEqualTo("16000");
+    }
+
+    @Test
+    void ちょうど1年の有期雇用は1年以上の見込みに数える() {
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET employment_end_date='2027-03-31' "
+                + "WHERE engineer_id=?", engineerB);
+        DispatchAnnualReportDtos.Summary summary = summaryWithManual();
+        assertThat(summary.getTrainingShortfalls())
+                .extracting(DispatchAnnualReportDtos.TrainingShortfall::getEngineerId)
+                .contains(engineerB);
+        assertThat(cell(summary, "2.1.fixed.under1yProspect")).isEqualTo("1");
+        assertThat(cell(summary, "9.3.employment.over1y.fixed")).isEqualTo("1");
+        // 1日短ければ1年未満
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET employment_end_date='2027-03-30' "
+                + "WHERE engineer_id=?", engineerB);
+        DispatchAnnualReportDtos.Summary shorter = summaryWithManual();
+        assertThat(shorter.getTrainingShortfalls()).isEmpty();
+        assertThat(cell(shorter, "9.3.employment.over1y.fixed")).isEqualTo("0");
+    }
+
+    @Test
+    void 確定後に雇用条件や保険や関係派遣先を直すと知らせが出る() {
+        service.confirm(request());
+        assertSourceChangedBy("UPDATE t_engineer_dispatch_employment "
+                + "SET employment_term_type='FIXED_TERM' WHERE engineer_id=" + engineerA,
+                "UPDATE t_engineer_dispatch_employment "
+                + "SET employment_term_type='INDEFINITE' WHERE engineer_id=" + engineerA);
+        assertSourceChangedBy("UPDATE t_contract_compliance_profile "
+                + "SET health_insurance_status='NOT_SUBMITTED' WHERE contract_id=" + contractA,
+                "UPDATE t_contract_compliance_profile "
+                + "SET health_insurance_status='SUBMITTED' WHERE contract_id=" + contractA);
+        assertSourceChangedBy("UPDATE m_customer SET related_dispatch_client_flag=1 WHERE id=" + customerY,
+                "UPDATE m_customer SET related_dispatch_client_flag=0 WHERE id=" + customerY);
+    }
+
+    private void assertSourceChangedBy(String change, String restore) {
+        assertThat(service.listSnapshots(officeId, 2026).get(0).isSourceChanged()).isFalse();
+        jdbcTemplate.update(change);
+        assertThat(service.listSnapshots(officeId, 2026).get(0).isSourceChanged()).isTrue();
+        jdbcTemplate.update(restore);
+    }
+
+    @Test
+    void 古い版や版なしの下書き保存と確定は409で先の入力を消さない() {
+        DispatchAnnualReportDtos.SaveRequest first = request();
+        DispatchAnnualReportDtos.SaveRequest openedTogether = request();
+        assertThat(first.getVersion()).isNull();
+        first.getManual().put("allWorkers", "7");
+        DispatchAnnualReportDtos.Summary saved = service.saveDraft(first);
+        assertVersionConflict(openedTogether);
+
+        openedTogether.setVersion(saved.getDraftVersion());
+        first.setVersion(saved.getDraftVersion());
+        first.getManual().put("allWorkers", "8");
+        service.saveDraft(first);
+        assertVersionConflict(openedTogether);
+        assertThatThrownBy(() -> service.confirm(openedTogether))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThat(cell(service.summary(officeId, 2026), "2.1.all")).isEqualTo("8");
+    }
+
+    private void assertVersionConflict(DispatchAnnualReportDtos.SaveRequest request) {
+        assertThatThrownBy(() -> service.saveDraft(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey())
+                                .isEqualTo("dispatchReport.error.versionConflict"));
+    }
+
+    @Test
+    void 提出記録は取り消した後に記録し直せる() {
+        DispatchAnnualReportDtos.SubmissionRequest submission =
+                new DispatchAnnualReportDtos.SubmissionRequest();
+        submission.setDispatchOfficeId(officeId);
+        submission.setFiscalYear(2026);
+        submission.setReportKind("FORM11");
+        submission.setSubmittedDate(LocalDate.of(2027, 5, 1));
+        submission.setReceiptNumber("架空受付1");
+        for (int i = 0; i < 2; i++) {
+            service.recordSubmission(submission);
+            service.deleteSubmission(officeId, 2026, "FORM11");
+        }
+        submission.setReceiptNumber("架空受付2");
+        assertThat(service.recordSubmission(submission).getReceiptNumber()).isEqualTo("架空受付2");
+    }
+
     // ---------------------------------------------------------------- insert helpers
+
+    private void fillZeroMonths(long engineerId, long contractId, String from, String to) {
+        for (java.time.YearMonth month = java.time.YearMonth.parse(from);
+                !month.isAfter(java.time.YearMonth.parse(to)); month = month.plusMonths(1)) {
+            insertWorkRecord(contractId, month.toString(), 0, 0);
+            insertWage(engineerId, contractId, month.toString(), 0, 0);
+        }
+    }
 
     private long insertOffice(String name, int fiscalYearEndMonth) {
         jdbcTemplate.update("INSERT INTO m_dispatch_office "

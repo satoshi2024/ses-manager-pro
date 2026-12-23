@@ -44,6 +44,11 @@ class DispatchAnnualReportCalculatorTest {
 
     @Test
     void 収支決算書と関係派遣先の期限は事業年度終了から3か月() {
+        // 30日・28日で終わる月も、3か月後の月末になる
+        assertThat(DispatchAnnualReportCalculator.fiscalDeadline(2026, 9).getDayOfMonth()).isEqualTo(31);
+        assertThat(DispatchAnnualReportCalculator.fiscalDeadline(2026, 9).getMonthValue()).isEqualTo(12);
+        assertThat(DispatchAnnualReportCalculator.fiscalDeadline(2026, 2).getDayOfMonth()).isEqualTo(31);
+        assertThat(DispatchAnnualReportCalculator.fiscalDeadline(2026, 2).getMonthValue()).isEqualTo(5);
         assertThat(DispatchAnnualReportCalculator.fiscalDeadline(2026, 3))
                 .isEqualTo(LocalDate.of(2027, 6, 30));
         assertThat(DispatchAnnualReportCalculator.fiscalDeadline(2026, 12))

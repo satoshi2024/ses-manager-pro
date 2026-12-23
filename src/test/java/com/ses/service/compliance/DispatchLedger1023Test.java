@@ -285,6 +285,20 @@ class DispatchLedger1023Test {
         assertThat(notContinued.continued()).isFalse();
         assertThat(notContinued.dueDate()).isEqualTo(LocalDate.of(2030, 3, 31));
 
+        // 月末で日が切り詰められない: 2027-02-28終了なら2027-06-01開始まで、04-30終了なら08-01開始まで継続
+        for (LocalDate[] c : new LocalDate[][]{
+                {LocalDate.of(2027, 2, 28), LocalDate.of(2027, 6, 1)},
+                {LocalDate.of(2027, 4, 30), LocalDate.of(2027, 8, 1)}}) {
+            DispatchLedgerRetention.Period ended = new DispatchLedgerRetention.Period(
+                    1L, 2L, LocalDate.of(2026, 4, 1), c[0]);
+            assertThat(DispatchLedgerRetention.compute(ended, List.of(ended,
+                    new DispatchLedgerRetention.Period(1L, 2L, c[1], LocalDate.of(2028, 3, 31))),
+                    null, false, c[0]).continued()).isTrue();
+            assertThat(DispatchLedgerRetention.compute(ended, List.of(ended,
+                    new DispatchLedgerRetention.Period(1L, 2L, c[1].plusDays(1), LocalDate.of(2028, 3, 31))),
+                    null, false, c[0]).continued()).isFalse();
+        }
+
         // 違う組織単位は継続と見ない
         DispatchLedgerRetention.Period otherUnit = new DispatchLedgerRetention.Period(
                 1L, 3L, LocalDate.of(2027, 5, 1), LocalDate.of(2028, 3, 31));

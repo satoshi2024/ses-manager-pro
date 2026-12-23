@@ -46,6 +46,17 @@ public class TreatmentDocumentRegistrar {
     public Registered register(String documentType, String direction, String title,
                                LocalDate transactionDate, String targetType, Long targetId,
                                MultipartFile file) {
+        return register(documentType, direction, title, transactionDate, targetType, targetId,
+                file, false);
+    }
+
+    /**
+     * @param retentionPending 保存期間の起算日がまだ決まらない場合 true。保存期限を未設定のまま確定し、
+     *                         廃棄候補にしない（決まったときに {@code extendRetention} で設定する）
+     */
+    public Registered register(String documentType, String direction, String title,
+                               LocalDate transactionDate, String targetType, Long targetId,
+                               MultipartFile file, boolean retentionPending) {
         if (file == null || file.isEmpty()) {
             throw BusinessException.of(400, "laborAgreement.error.fileRequired");
         }
@@ -70,7 +81,11 @@ public class TreatmentDocumentRegistrar {
             throw BusinessException.of(400, "laborAgreement.error.fileRequired");
         }
         // 確定して保存期限を固定する（保存期間内は廃棄申請が拒まれる）。
-        documentService.confirmIfDraft(document.getId());
+        if (retentionPending) {
+            documentService.confirmWithRetentionUntil(document.getId(), null);
+        } else {
+            documentService.confirmIfDraft(document.getId());
+        }
         DocumentVersion version = documentVersionMapper.findLatestByDocumentId(document.getId());
         return new Registered(document.getId(), version == null ? null : version.getStorageKey());
     }

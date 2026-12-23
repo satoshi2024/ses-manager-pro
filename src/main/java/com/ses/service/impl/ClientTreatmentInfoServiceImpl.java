@@ -6,6 +6,7 @@ import com.ses.entity.ClientTreatmentInfo;
 import com.ses.entity.Contract;
 import com.ses.mapper.ClientTreatmentInfoMapper;
 import com.ses.service.ContractService;
+import com.ses.service.compliance.ClientTreatmentInfoRetentionService;
 import com.ses.service.compliance.ComplianceTenantResolver;
 import com.ses.service.compliance.TreatmentAccess;
 import com.ses.service.compliance.TreatmentDocumentRegistrar;
@@ -25,7 +26,9 @@ import java.util.List;
  * 管理者とHRだけ。変更は上書きせず新しい行を足す。
  * 受領ファイルは文書台帳（CLIENT_TREATMENT_INFO）へ入れる。
  * 保存期間は派遣の終わりから3年を初期値とし、起算日には
- * 契約の終了日（無ければ受領日）を入れる。
+ * 契約の終了日を入れる。契約の終了日が変わったら
+ * {@link ClientTreatmentInfoRetentionService} が期限を延ばす。
+ * 終了日の無い契約は期限を未設定にし、廃棄候補にしない。
  */
 @Service
 @RequiredArgsConstructor
@@ -66,12 +69,12 @@ public class ClientTreatmentInfoServiceImpl {
         info.setReceivedDate(receivedDate);
         info.setSummary(StringUtils.hasText(summary) ? summary.trim() : null);
         if (file != null && !file.isEmpty()) {
-            LocalDate retentionStart = contract.getEndDate() != null
-                    && contract.getEndDate().isAfter(receivedDate)
-                    ? contract.getEndDate() : receivedDate;
+            LocalDate retentionStart = ClientTreatmentInfoRetentionService.retentionStart(
+                    contract.getEndDate(), receivedDate);
             TreatmentDocumentRegistrar.Registered registered = documentRegistrar.register(
                     "CLIENT_TREATMENT_INFO", "INCOMING", "派遣先待遇情報",
-                    retentionStart, "CONTRACT", contractId, file);
+                    retentionStart, "CONTRACT", contractId, file,
+                    contract.getEndDate() == null);
             info.setDocumentId(registered.documentId());
             info.setFileName(registered.fileName());
         }

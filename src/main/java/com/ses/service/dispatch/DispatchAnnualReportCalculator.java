@@ -79,9 +79,10 @@ public final class DispatchAnnualReportCalculator {
         return june1;
     }
 
-    /** 収支決算書・関係派遣先派遣割合報告書の期限（事業年度の終わりから3か月）。 */
+    /** 収支決算書・関係派遣先派遣割合報告書の期限（事業年度の終わりから3か月後の月末）。 */
     public static LocalDate fiscalDeadline(int fiscalYear, int fiscalYearEndMonth) {
-        return periodEndDate(fiscalYear, fiscalYearEndMonth).plusMonths(3);
+        return YearMonth.from(periodEndDate(fiscalYear, fiscalYearEndMonth))
+                .plusMonths(3).atEndOfMonth();
     }
 
     /** 8時間あたりの平均（合計÷総労働時間×8、四捨五入）。時間が0ならnull。 */
