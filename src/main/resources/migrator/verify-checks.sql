@@ -156,6 +156,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 -- @scope fresh
 -- @expect DOCUMENT:IMPORT
 -- @expect DOCUMENT:ISSUER_IMAGE
+-- @expect DOCUMENT:LABOR_AGREEMENT
 -- @expect DOCUMENT:MANAGEMENT_REPORT
 -- @expect DOCUMENT:SERVICE_REQUEST_ATTACHMENT
 SELECT data_element_id FROM m_pii_data_element WHERE tenant_id = 'default' AND data_element_id LIKE 'DOCUMENT:%'

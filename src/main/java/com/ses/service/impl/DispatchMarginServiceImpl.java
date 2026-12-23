@@ -2,6 +2,7 @@ package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -882,7 +883,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             for (SysUser user : hrRecipients()) {
                 notificationService.publishToUser(user.getId(), "DISPATCH_MARGIN_UNCONFIRMED",
                         com.ses.common.util.MessageUtils.getMessage("dispatchMargin.notify.title"),
-                        message, "/dispatch-management",
+                        message, NotificationLinks.DISPATCH_MANAGEMENT,
                         "dispatch-margin-unconfirmed-" + office.getId() + "-" + fiscalYear,
                         "dispatch-management");
                 notified++;

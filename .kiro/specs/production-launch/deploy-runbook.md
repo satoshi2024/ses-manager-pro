@@ -58,7 +58,7 @@
   - 派遣元管理台帳の21項目: `V248__dispatch_ledger_21_items.sql`（profile/snapshotへ就業日以外の日の就業の定め、交付記録へ台帳の記録・実績hashと保存期限の列追加、台帳の様式版を2へ上げる。既存行の値は埋めない。V249適用済みの環境では out-of-order 適用が必要。#1023）。
   - マージン率等の情報提供: `V249__dispatch_margin_information.sql`（賃金月次 `t_dispatch_wage_monthly`、確定snapshot `t_dispatch_margin_snapshot` の新設、料金の税込換算と未確定通知期限の設定seed。公開ページは作らず貼り付けHTML・PDF・CSVの出力だけ。#1027）。
   - 労働者派遣事業報告書（様式第11号）の集計と年3報告の期限: `V250__dispatch_annual_report.sql`（業務分類master `m_dispatch_business_classification` と欄並び `m_dispatch_report_field_layout`、下書き `t_dispatch_annual_report_draft`、確定snapshot `t_dispatch_annual_report_snapshot`、提出記録 `t_dispatch_report_submission` の新設、profileの業務分類列 `business_classification_code` と顧客の関係派遣先の印 `related_dispatch_client_flag`。様式PDFへ直接は書かず書き写し用Excelを出す。提出済みは人が日付と受付番号を入れる。#1028）。
-  - 事業報告書の保存容量と入れ直し: `V251__dispatch_report_size_and_reentry.sql`（下書き・確定snapshotのJSON列を LONGTEXT へ、提出記録の一意制約を有効な行だけに、論理削除済みの賃金月次の `import_key` を NULL へ。#1027 / #1028）。
+  - 事業報告書の保存容量と入れ直し: `V251__dispatch_report_size_and_reentry.sql`（下書き・確定snapshotのJSON列を LONGTEXT へ、提出記録の一意制約を有効な行だけに、論理削除済みの賃金月次の `import_key` を NULL へ、労使協定書の個人データの分類を NOT_ATTRIBUTABLE へ。#1026 / #1027 / #1028）。
   - 均等・均衡待遇: `V246__labor_agreement_treatment_statements.sql`（労使協定台帳 `m_labor_agreement`、派遣先待遇情報 `t_client_treatment_info`、待遇の説明記録 `t_treatment_explanation_history`（追記専用。更新・削除を拒む trigger 2件）の新設。profile/snapshot/雇用条件/交付記録への列追加と、明示書2種・労使協定書・派遣先待遇情報・待遇説明資料の文書種別（保存3年は初期値）と catalog 行の追加。待遇方式の旧自由入力文字は変更しない。#1026）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
@@ -1038,7 +1038,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 -- IMPORT INCOMING / RESUME_INGESTION INCOMING の2行
 SELECT data_element_id FROM m_pii_data_element WHERE tenant_id = 'default' AND data_element_id LIKE 'DOCUMENT:%'
    AND subject_attribution = 'NOT_ATTRIBUTABLE' ORDER BY data_element_id;
--- DOCUMENT:IMPORT / DOCUMENT:ISSUER_IMAGE / DOCUMENT:MANAGEMENT_REPORT / DOCUMENT:SERVICE_REQUEST_ATTACHMENT の4行（本人を導出できない文書種別）
+-- DOCUMENT:IMPORT / DOCUMENT:ISSUER_IMAGE / DOCUMENT:LABOR_AGREEMENT / DOCUMENT:MANAGEMENT_REPORT / DOCUMENT:SERVICE_REQUEST_ATTACHMENT の5行（本人を導出できない文書種別）
 SELECT COUNT(*) FROM m_pii_data_element WHERE owner_state <> 'UNKNOWN' OR data_class <> 'UNKNOWN'
     OR inventory_status <> 'UNKNOWN' OR owner_ref IS NOT NULL;                                -- 0
 SELECT COUNT(*) FROM m_pii_data_element WHERE subject_attribution = 'UNKNOWN'

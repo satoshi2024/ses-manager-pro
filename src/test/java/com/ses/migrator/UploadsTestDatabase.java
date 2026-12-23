@@ -116,6 +116,11 @@ final class UploadsTestDatabase implements AutoCloseable {
                 sha256 == null ? HASH : sha256, size);
     }
 
+    void laborAgreement(long id, String key) throws SQLException {
+        update("INSERT INTO m_labor_agreement (id, valid_from, valid_to, counterparty_type, agreement_file_name) "
+                + "VALUES (?, DATE '2026-04-01', DATE '2027-03-31', 'MAJORITY_UNION', ?)", id, key);
+    }
+
     private void update(String sql, Object... values) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             for (int index = 0; index < values.length; index++) {

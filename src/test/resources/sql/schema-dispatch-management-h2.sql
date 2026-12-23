@@ -24,3 +24,9 @@ WHERE g.group_key = 'role-hr'
 
 -- V250（#1028）: 関係派遣先の印。m_customer は共有H2の基盤schemaが作るためここで列を足す。
 ALTER TABLE m_customer ADD COLUMN IF NOT EXISTS related_dispatch_client_flag TINYINT NOT NULL DEFAULT 0;
+
+-- V251（#1026）: 労使協定書の catalog の分類（V196 の seed より後に実行する）
+UPDATE m_pii_data_element
+   SET subject_attribution = 'NOT_ATTRIBUTABLE'
+ WHERE data_element_id = 'DOCUMENT:LABOR_AGREEMENT'
+   AND subject_attribution = 'ATTRIBUTABLE';

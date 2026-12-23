@@ -62,9 +62,10 @@ class Issue912TapTargetTest {
         // 提案かんばん: メール送信・スキルシート出力・見積作成の3つ
         assertThat(occurrences(read("static/js/modules/proposal-kanban.js"), "tap-target-32"))
                 .isEqualTo(3);
-        // 要員詳細: 顔写真・スキル編集・担当追加・フォロー登録・ライフサイクル一覧・所属BP変更（#984）の6つ
+        // 要員詳細: 顔写真・スキル編集・担当追加・フォロー登録・ライフサイクル一覧・所属BP変更（#984）と、
+        // 派遣の雇用条件（#1021）・雇入れ時の待遇明示書・待遇の説明の記録（#1026）の9つ
         assertThat(occurrences(read("templates/engineer/detail.html"), "tap-target-32"))
-                .isEqualTo(6);
+                .isEqualTo(9);
         // 要員詳細: 担当営業の⋯メニュー
         assertThat(occurrences(read("static/js/modules/engineer-detail.js"), "tap-target-32"))
                 .isEqualTo(1);

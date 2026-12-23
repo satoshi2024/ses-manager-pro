@@ -110,8 +110,14 @@ class TreatmentCompliance1026ApiTest {
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    private com.ses.testsupport.AddedRowsCleaner addedRows;
+
     @BeforeEach
     void setUp() {
+        addedRows = new com.ses.testsupport.AddedRowsCleaner(jdbcTemplate,
+                "t_document_link", "t_document_version", "t_document", "m_workplace", "t_issuer_profile", "sys_user",
+                "t_engineer_dispatch_employment", "t_contract_compliance_profile", "t_contract", "t_project",
+                "t_engineer", "m_customer");
         org.mockito.Mockito.when(organizationScopeService.hasFullAccess()).thenReturn(true);
         com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
         clearGateSeed();
@@ -126,6 +132,11 @@ class TreatmentCompliance1026ApiTest {
     void cleanup() {
         clearGateSeed();
         clearRenditions();
+        jdbcTemplate.update("DELETE FROM t_document_delivery");
+        jdbcTemplate.update("DELETE FROM m_labor_agreement");
+        jdbcTemplate.update("DELETE FROM t_client_treatment_info");
+        jdbcTemplate.update("DELETE FROM t_treatment_explanation_history");
+        addedRows.clean();
         com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 

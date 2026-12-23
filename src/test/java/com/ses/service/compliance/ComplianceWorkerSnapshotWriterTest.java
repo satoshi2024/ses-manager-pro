@@ -4,6 +4,7 @@ import com.ses.common.exception.BusinessException;
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.ContractComplianceWorkerSnapshot;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,8 +44,20 @@ class ComplianceWorkerSnapshotWriterTest {
     private Contract contract;
     private ContractComplianceProfile profile;
 
+    private com.ses.testsupport.AddedRowsCleaner addedRows;
+
+    @AfterEach
+    void cleanup() {
+        jdbcTemplate.update("DELETE FROM t_contract_compliance_worker_state WHERE contract_id=?", contractId);
+        addedRows.clean();
+    }
+
     @BeforeEach
     void setUp() {
+        addedRows = new com.ses.testsupport.AddedRowsCleaner(jdbcTemplate,
+                "t_contract_compliance_worker_snapshot",
+                "t_engineer_dispatch_employment", "t_contract_compliance_profile", "t_contract", "t_project",
+                "t_engineer", "m_customer");
         jdbcTemplate.update("INSERT INTO m_customer (tenant_id, legal_entity_id, company_name) "
                 + "VALUES ('default', 1, 'worker snapshot customer')");
         Long customerId = jdbcTemplate.queryForObject(

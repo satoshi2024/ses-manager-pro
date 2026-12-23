@@ -7,6 +7,8 @@
 --    （active_slot は V242 の事業所・組織単位と同じ形）。
 -- 3. 論理削除した賃金月次のCSVの自然キーを消し、同じ行を取り込み直せるようにする
 --    （以後は削除のときに app が消す）。
+-- 4. 労使協定書は特定の派遣労働者を対象としないため、個人データの catalog の分類を
+--    DocumentFileProvider の宣言と同じ NOT_ATTRIBUTABLE に直す（V246 は ATTRIBUTABLE で入れた。#1026）。
 -- ============================================================
 
 ALTER TABLE t_dispatch_annual_report_draft
@@ -30,3 +32,8 @@ UPDATE t_dispatch_wage_monthly
    SET import_key = NULL
  WHERE deleted_flag = 1
    AND import_key IS NOT NULL;
+
+UPDATE m_pii_data_element
+   SET subject_attribution = 'NOT_ATTRIBUTABLE'
+ WHERE data_element_id = 'DOCUMENT:LABOR_AGREEMENT'
+   AND subject_attribution = 'ATTRIBUTABLE';

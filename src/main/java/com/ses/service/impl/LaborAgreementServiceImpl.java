@@ -1,6 +1,7 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.dispatch.LaborAgreementDto;
@@ -183,7 +184,7 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             for (SysUser user : recipients) {
                 notificationService.publishToUser(user.getId(), "LABOR_AGREEMENT_EXPIRY",
                         "労使協定の有効期間の終わりが近づいています", message,
-                        "/dispatch-management", dedupeKey, "dispatch-management");
+                        NotificationLinks.DISPATCH_MANAGEMENT, dedupeKey, "dispatch-management");
                 sent++;
             }
         }

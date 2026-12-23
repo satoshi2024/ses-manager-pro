@@ -36,7 +36,11 @@ final class UploadReferences {
         PROJECT_MAIL("t_project_ingestion", "stored_file_name", "NULL, NULL, NULL", "source_type = 'EML' AND deleted_flag = 0"),
         RESUME("t_resume_ingestion", "stored_file_name", "NULL, NULL, NULL", "deleted_flag = 0 AND status <> '却下'"),
         AVAILABILITY("t_bp_availability_ingestion", "stored_file_name", "NULL, NULL, NULL", "file_ext <> 'PASTE' AND deleted_flag = 0"),
-        PRIVACY_PACKAGE("t_privacy_export_package", "stored_name", "NULL, size_bytes, content_sha256", "status <> 'PURGED'");
+        PRIVACY_PACKAGE("t_privacy_export_package", "stored_name", "NULL, size_bytes, content_sha256", "status <> 'PURGED'"),
+        /** 待遇の台帳の file（労使協定書・派遣先待遇情報・待遇説明資料）。保存名は文書の版の key で、実体は文書の置き場所にある。 */
+        LABOR_AGREEMENT("m_labor_agreement", "agreement_file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
+        CLIENT_TREATMENT("t_client_treatment_info", "file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
+        TREATMENT_MATERIAL("t_treatment_explanation_history", "material_file_name", "NULL, NULL, NULL", "deleted_flag = 0");
 
         private final String table;
         private final String column;
@@ -58,6 +62,11 @@ final class UploadReferences {
         /** 契約書の PDF（path で書かれている）か。 */
         boolean contract() {
             return table.equals("t_contract_document");
+        }
+
+        /** 保存名が文書の key か（{@code documents/} の下に置かれる）。 */
+        boolean documentKey() {
+            return this == DOCUMENT || this == LABOR_AGREEMENT || this == CLIENT_TREATMENT || this == TREATMENT_MATERIAL;
         }
 
         String table() {

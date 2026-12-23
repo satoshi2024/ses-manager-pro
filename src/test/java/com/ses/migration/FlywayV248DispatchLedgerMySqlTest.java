@@ -60,7 +60,6 @@ class FlywayV248DispatchLedgerMySqlTest {
         flyway().load().migrate();
 
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
-            assertEquals("249", LatestMigrationVersion.LATEST);
             assertEquals(List.of("1"), query(statement,
                     "SELECT COUNT(*) FROM flyway_schema_history "
                             + "WHERE version = '248' AND success = 1"));

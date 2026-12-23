@@ -1,6 +1,7 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -1644,7 +1645,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                                 "DISPATCH_REPORT_DEADLINE",
                                 com.ses.common.util.MessageUtils.getMessage(
                                         "dispatchReport.notify.title"),
-                                message, "/dispatch-management",
+                                message, NotificationLinks.DISPATCH_MANAGEMENT,
                                 "dispatch-report-deadline-" + office.getId() + "-"
                                         + deadline.getReportKind() + "-" + fiscalYear
                                         + "-" + days,

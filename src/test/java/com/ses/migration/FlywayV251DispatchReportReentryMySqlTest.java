@@ -18,6 +18,7 @@ import java.sql.Statement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * V251（#1027/#1028）: V250の既存行がある状態から上げ、確定snapshotに64KBを超えるJSONが入ること、
@@ -55,6 +56,13 @@ class FlywayV251DispatchReportReentryMySqlTest {
 
             flyway().load().migrate();
 
+            try (ResultSet result = statement.executeQuery(
+                    "SELECT COUNT(*), COALESCE(SUM(subject_attribution = 'NOT_ATTRIBUTABLE'), 0) "
+                            + "FROM m_pii_data_element WHERE data_element_id='DOCUMENT:LABOR_AGREEMENT'")) {
+                result.next();
+                assertTrue(result.getInt(1) > 0);
+                assertEquals(result.getInt(1), result.getInt(2));
+            }
             statement.executeUpdate(SUBMISSION);
             assertThrows(SQLException.class, () -> statement.executeUpdate(SUBMISSION));
             statement.executeUpdate(wage.formatted(0));

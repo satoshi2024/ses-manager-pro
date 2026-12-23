@@ -158,6 +158,26 @@ class UploadsVerificationTest {
                 Problem.HASH.label() + "ことが無い", Problem.AREA.label() + "ことが無い");
     }
 
+    /** 待遇の台帳の file は文書の key で書かれている。文書の版と同じ物は二度数えず、版の無い物は台帳の参照で守る。 */
+    @Test
+    void 待遇の台帳のfileは文書の置き場所で確かめて二度数えない() throws Exception {
+        document(1, "aa/both", 3L, sha256("doc"), 0);
+        file("documents/published/aa/both", "doc");
+        database.laborAgreement(1, "aa/both");
+        database.laborAgreement(2, "aa/ledger-only");
+        old(file("documents/published/aa/ledger-only", "doc"));
+
+        JsonNode uploads = run();
+
+        assertThat(failedTitles()).isEmpty();
+        assertThat(uploads.path(Extra.OLD.name().toLowerCase(Locale.ROOT)).asLong()).isZero();
+
+        document(2, "aa/missing", 3L, sha256("doc"), 0);
+        database.laborAgreement(3, "aa/missing");
+        database.laborAgreement(4, "aa/ledger-missing");
+        assertThat(run().path("missing").asLong()).isEqualTo(2);
+    }
+
     /** 保存名が版の directory の外を指す時は、開かない。 */
     @Test
     void 外を指す名前と使えない文字は開かずに誤りとして数える() throws Exception {
