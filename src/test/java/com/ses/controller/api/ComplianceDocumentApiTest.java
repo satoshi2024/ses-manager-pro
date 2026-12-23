@@ -559,7 +559,7 @@ class ComplianceDocumentApiTest {
         v.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
         v.setEffectiveTo(java.time.LocalDate.of(2026, 12, 31));
         String mappingHash = canonicalizer.computeMappingHash(v, java.util.List.of());
-        String policyHash = canonicalizer.computeReviewPolicyHash(java.util.List.of(), java.util.List.of());
+        String policyHash = com.ses.test.ComplianceAdoptionFixture.policyHash(canonicalizer);
 
         Integer mappingCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM m_compliance_mapping_version WHERE tenant_id='default' AND mapping_code='G2-MAPPING' AND status='ACTIVE' AND active_slot=1", Integer.class);

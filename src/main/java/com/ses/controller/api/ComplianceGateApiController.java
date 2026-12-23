@@ -122,6 +122,12 @@ public class ComplianceGateApiController {
                 complianceMappingService.promoteFutureToActive(id)));
     }
 
+    @PutMapping("/mappings/{id}/cancel-reservation")
+    public ApiResult<ComplianceMappingVersionDto> cancelReservation(@PathVariable Long id) {
+        return ApiResult.success(ComplianceMappingVersionDto.fromEntity(
+                complianceMappingService.cancelReservation(id)));
+    }
+
     // ===== reviewer type / assignment / approval（Phase A step 3） =====
 
     @GetMapping("/reviewer-types")

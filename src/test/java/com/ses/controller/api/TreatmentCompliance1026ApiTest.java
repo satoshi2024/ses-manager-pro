@@ -783,7 +783,7 @@ class TreatmentCompliance1026ApiTest {
         version.setEffectiveFrom(today.minusYears(1));
         version.setEffectiveTo(today.plusYears(1));
         String mappingHash = canonicalizer.computeMappingHash(version, List.of());
-        String policyHash = canonicalizer.computeReviewPolicyHash(List.of(), List.of());
+        String policyHash = com.ses.test.ComplianceAdoptionFixture.policyHash(canonicalizer);
         jdbcTemplate.update("INSERT INTO m_compliance_mapping_version "
                         + "(tenant_id, mapping_code, mapping_version, mapping_hash, review_policy_hash, "
                         + "effective_from, effective_to, status, active_slot, created_by, version) "

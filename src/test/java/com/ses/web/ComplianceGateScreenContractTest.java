@@ -128,7 +128,11 @@ class ComplianceGateScreenContractTest {
     @Test
     void 凍結と昇格は使える状態の行にだけ出し予約は保存と区別して知らせる() throws Exception {
         assertThat(function("renderMappings"))
-                .contains("${r.status === 'DRAFT' ? `<button", "${r.status === 'PROVISIONAL_REVIEWED' && r.futureSlot === 1 ? `<button");
+                .contains("${r.status === 'DRAFT' ? `<button", "${gateCanPromote(r) ? `<button", "${r.futureSlot === 1 ? `<button");
+        assertThat(function("gateCanPromote"))
+                .contains("mapping.status === 'PROVISIONAL_REVIEWED' && mapping.futureSlot === 1");
+        assertThat(js()).contains("else if (canManage && gateCanPromote(m))");
+        assertThat(function("cancelReservation")).contains("/cancel-reservation`");
         assertThat(function("activateMapping")).contains("res.data.status !== 'ACTIVE'", "compliance.gate.active.reserved");
         assertThat(function("submitVerification")).contains("prop('disabled', true)", "prop('disabled', false)");
     }

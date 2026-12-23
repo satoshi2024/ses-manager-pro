@@ -73,6 +73,16 @@ class ContractApiControllerTest {
     @MockitoBean
     private com.ses.mapper.BpOrderMapper bpOrderMapper;
 
+    /** @WebMvcTestはmapperを走査しない。他の試験の実行順に頼らず、LambdaQueryWrapperの列情報を自分で用意する。 */
+    @org.junit.jupiter.api.BeforeAll
+    static void initializeLambdaMetadata() {
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(com.ses.entity.BpOrder.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), com.ses.entity.BpOrder.class);
+        }
+    }
+
     @BeforeEach
     void allowFullScopeForExistingControllerCases() {
         AccountingTenantContextHolder.setTenantId("tenant-a");

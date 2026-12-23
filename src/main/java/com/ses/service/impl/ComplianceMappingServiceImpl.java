@@ -53,8 +53,6 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
     private final com.ses.mapper.ComplianceResponsibleAssignmentMapper assignmentMapper;
     private final com.ses.service.compliance.ComplianceMappingCanonicalizer canonicalizer;
     private final com.ses.service.compliance.ComplianceGateEvaluationService gateEvaluationService;
-    private final com.ses.mapper.ComplianceExternalReviewAdoptionEventMapper adoptionEventMapper;
-    private final com.ses.mapper.ComplianceExternalReviewerVerificationEventMapper verificationEventMapper;
     private final com.ses.mapper.SysUserMapper sysUserMapper;
     private final com.ses.service.compliance.ComplianceTenantResolver tenantResolver;
 
@@ -206,6 +204,8 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
             version.setActivatedBy(com.ses.common.util.SecurityUtils.currentUserId());
             recordStatusEvent(version, STATUS_PROVISIONAL_REVIEWED, STATUS_ACTIVE, expectedVer);
         } else {
+            // 昇格できない版に枠を取らせない
+            assertNotStartingBefore(version, activeList.get(0));
             List<ComplianceMappingVersion> futureList = versionMapper.selectList(
                     new LambdaQueryWrapper<ComplianceMappingVersion>()
                             .eq(ComplianceMappingVersion::getTenantId, tenantId())
@@ -219,6 +219,25 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
             version.setFutureSlot(1);
             // active_slotがNULLの行はstatus <> ACTIVEでなければDB CHECK違反になるためSTATUS_PROVISIONAL_REVIEWEDを維持
         }
+    }
+
+    /** 次の版の予約だけを取り消す。版の状態は変えず、もう一度有効化すれば予約し直せる。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ComplianceMappingVersion cancelReservation(Long mappingId) {
+        ComplianceMappingVersion version = versionMapper.selectById(mappingId);
+        if (version == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (!Integer.valueOf(1).equals(version.getFutureSlot())) {
+            throw BusinessException.of(400, "compliance.gate.notReserved");
+        }
+        version.setFutureSlot(null);
+        version.setUpdatedBy(com.ses.common.util.SecurityUtils.currentUserId());
+        if (versionMapper.updateById(version) == 0) {
+            throw BusinessException.of(409, "contract.compliance.versionConflict");
+        }
+        return version;
     }
 
     @Override
@@ -260,10 +279,7 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
                         .eq(ComplianceMappingVersion::getStatus, STATUS_ACTIVE)
                         .eq(ComplianceMappingVersion::getActiveSlot, 1));
         for (ComplianceMappingVersion oldActive : currentActiveList) {
-            if (oldActive.getEffectiveFrom() != null && version.getEffectiveFrom() != null
-                    && version.getEffectiveFrom().isBefore(oldActive.getEffectiveFrom())) {
-                throw BusinessException.of(400, "compliance.gate.invalidTransition");
-            }
+            assertNotStartingBefore(version, oldActive);
             Integer oldExpectedVer = oldActive.getVersion();
             oldActive.setStatus(STATUS_SUPERSEDED);
             oldActive.setActiveSlot(null);
@@ -290,6 +306,13 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
         }
         recordStatusEvent(version, beforeStatus, STATUS_ACTIVE, expectedVer, sharedOperationId, sharedCorrelationId);
         return version;
+    }
+
+    private static void assertNotStartingBefore(ComplianceMappingVersion version, ComplianceMappingVersion active) {
+        if (active.getEffectiveFrom() != null && version.getEffectiveFrom() != null
+                && version.getEffectiveFrom().isBefore(active.getEffectiveFrom())) {
+            throw BusinessException.of(400, "compliance.gate.startsBeforeActive");
+        }
     }
 
     private void assertWithinEffectivePeriod(ComplianceMappingVersion version, java.time.LocalDate asOf) {
@@ -329,7 +352,7 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
             throw BusinessException.of(400, "compliance.gate.policyHashMismatch");
         }
 
-        assertExternalReviewAdopted(version, asOf);
+        gateEvaluationService.evaluatePolicy(tenantId(), version, asOf);
 
         // assignment再解決（openかつworkplaceId一致）
         if (!isAssignmentOpen(approval)) {
@@ -345,41 +368,6 @@ public class ComplianceMappingServiceImpl implements ComplianceMappingService {
                 assignmentMapper.selectById(approval.getAssignmentId());
         return assignment != null && Integer.valueOf(1).equals(assignment.getActiveSlot())
                 && approval.getWorkplaceIdSnapshot().equals(assignment.getWorkplaceId());
-    }
-
-    /**
-     * §4-8: ACTIVE/future promote/formal generateで共通のComplianceGateEvaluationServiceを利用する。
-     * 旧ComplianceExternalReviewEvaluator（self-declared hash・latest evidence・旧APPROVED直接採用）は
-     * gate正本から除外される。gateはAPPROVED adoption event（adopted_at, id reducer）のみ採用（§3.2）。
-     */
-    private void assertExternalReviewAdopted(ComplianceMappingVersion version, java.time.LocalDate asOf) {
-        com.ses.entity.ComplianceExternalReviewAdoptionEvent latestAdoption =
-                adoptionEventMapper.selectLatestAdoptionByMapping(tenantId(), version.getId());
-        if (latestAdoption == null) {
-            throw BusinessException.of(400, "compliance.gate.externalReviewIncomplete");
-        }
-        boolean qualificationRequired = false;
-        boolean activeStatusRequired = false;
-        // frozen policyのflag（§G2-VERIFY-14・§8）: 採用typeのsnapshot flagがtrueなら該当verification必須。
-        // 実装ではadoptionが参照するAUTHORSHIP verificationのreviewer type snapshotに従う。
-        com.ses.entity.ComplianceExternalReviewerVerificationEvent authorshipVerification =
-                verificationEventMapper.selectByTenantAndId(tenantId(), latestAdoption.getAuthorshipVerificationEventId());
-        if (authorshipVerification != null) {
-            Long reviewerTypeId = authorshipVerification.getReviewerTypeId();
-            List<com.ses.entity.ComplianceMappingReviewRequirementType> frozenTypes = requirementTypeMapper.selectList(
-                    new LambdaQueryWrapper<com.ses.entity.ComplianceMappingReviewRequirementType>()
-                            .eq(com.ses.entity.ComplianceMappingReviewRequirementType::getTenantId, tenantId())
-                            .eq(com.ses.entity.ComplianceMappingReviewRequirementType::getReviewerTypeId, reviewerTypeId));
-            for (com.ses.entity.ComplianceMappingReviewRequirementType frozen : frozenTypes) {
-                if (Integer.valueOf(1).equals(frozen.getCredentialRequiredSnapshot())) {
-                    // credential_requiredは資格必須を表すため、QUALIFICATION/ACTIVE_STATUS必須として扱う
-                    qualificationRequired = true;
-                    activeStatusRequired = true;
-                }
-            }
-        }
-        gateEvaluationService.adopt(tenantId(), latestAdoption.getReviewChainId(), version, asOf,
-                qualificationRequired, activeStatusRequired);
     }
 
     /**

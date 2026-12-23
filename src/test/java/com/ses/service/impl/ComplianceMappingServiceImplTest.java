@@ -384,6 +384,98 @@ class ComplianceMappingServiceImplTest {
         assertEquals("ACTIVE", complianceMappingService.promoteFutureToActive(version.getId()).getStatus());
     }
 
+    /** requirements R7-2: グループ間はAND、グループごとに確認対象者を重複なく数える（#1059 再レビュー中2）。 */
+    @Test
+    void 全てのグループで必要な人数分の採用が揃うまで有効化できない() {
+        Long workplaceId = insertAssignedWorkplace("policy gate");
+        ComplianceMappingVersion version = complianceMappingService.create(
+                "G2-MAPPING-POLICY-GATE", "MAPPING-POLICY-GATE", currentFrom(), currentTo(), allSources());
+        setupPolicy(version.getId());
+        Long reviewerTypeId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_compliance_external_reviewer_type WHERE type_code='LABOR_CONSULTANT'", Long.class);
+        Long first = jdbcTemplate.queryForObject("SELECT id FROM m_compliance_mapping_review_requirement_group "
+                + "WHERE mapping_id=?", Long.class, version.getId());
+        Long second = complianceGateAdminService.createRequirementGroup(version.getId(), "GRP-2", "グループ2", 2).getId();
+        complianceGateAdminService.addRequirementType(second, reviewerTypeId);
+        complianceMappingService.transition(version.getId(), "PROVISIONAL_REVIEWED");
+        Long[] evidence = insertEvidenceVersion();
+        Long approvalId = complianceApprovalService.approve(
+                version.getId(), workplaceId, "確認", evidence[0], evidence[1]).getId();
+
+        com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, version.getId(), first, "SUBJ-A");
+        assertGroupShort(version.getId(), approvalId); // 2つ目のグループが0人
+        com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, version.getId(), second, "SUBJ-A");
+        com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, version.getId(), second, "SUBJ-A");
+        assertGroupShort(version.getId(), approvalId); // 同じ人の2件は1人
+        com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, version.getId(), second, "SUBJ-B");
+        assertEquals("ACTIVE", complianceMappingService.transition(version.getId(), "ACTIVE", approvalId).getStatus());
+    }
+
+    private void assertGroupShort(Long mappingId, Long approvalId) {
+        com.ses.common.exception.BusinessException rejected = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> complianceMappingService.transition(mappingId, "ACTIVE", approvalId));
+        assertEquals("compliance.gate.groupReviewersShort", rejected.getMessageKey());
+        // 文字列の引数は共通のエラー処理が「入力値」に伏せるため、番号と人数だけを渡す
+        assertEquals(List.of(2, 2), List.of(rejected.getArgs()));
+    }
+
+    /** 昇格できない版に枠を取らせず、予約は取り消せる（#1059 再レビュー中1）。 */
+    @Test
+    void 開始日が早い版は予約できず予約は取り消してやり直せる() {
+        Long workplaceId = insertAssignedWorkplace("reserve");
+        String code = "G2-MAPPING-RESERVE";
+        ComplianceMappingVersion active = reviewed(code, "RESERVE-1", currentFrom());
+        assertEquals("ACTIVE", activate(active, workplaceId).getStatus());
+
+        ComplianceMappingVersion early = reviewed(code, "RESERVE-EARLY", currentFrom().minusDays(1));
+        assertEquals("compliance.gate.startsBeforeActive", assertThrows(
+                com.ses.common.exception.BusinessException.class, () -> activate(early, workplaceId)).getMessageKey());
+        assertNull(versionMapper.selectById(early.getId()).getFutureSlot());
+
+        ComplianceMappingVersion wrong = reviewed(code, "RESERVE-WRONG", currentFrom());
+        ComplianceMappingVersion right = reviewed(code, "RESERVE-RIGHT", currentFrom());
+        assertEquals(1, activate(wrong, workplaceId).getFutureSlot());
+        complianceMappingService.cancelReservation(wrong.getId());
+        ComplianceMappingVersion cancelled = versionMapper.selectById(wrong.getId());
+        assertNull(cancelled.getFutureSlot());
+        assertEquals("PROVISIONAL_REVIEWED", cancelled.getStatus());
+        assertEquals("compliance.gate.notReserved", assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> complianceMappingService.cancelReservation(wrong.getId())).getMessageKey());
+        assertEquals(1, activate(right, workplaceId).getFutureSlot());
+
+        // 以前の動きで枠を持ったまま残った下書きも、同じ操作で空けられる
+        complianceMappingService.cancelReservation(right.getId());
+        ComplianceMappingVersion legacy = complianceMappingService.create(code, "RESERVE-LEGACY",
+                testAsOf().plusYears(1), null, allSources());
+        jdbcTemplate.update("UPDATE m_compliance_mapping_version SET future_slot=1 WHERE id=?", legacy.getId());
+        complianceMappingService.cancelReservation(legacy.getId());
+        assertEquals("DRAFT", versionMapper.selectById(legacy.getId()).getStatus());
+        assertNull(versionMapper.selectById(legacy.getId()).getFutureSlot());
+    }
+
+    private Long insertAssignedWorkplace(String name) {
+        jdbcTemplate.update("INSERT INTO m_customer (company_name) VALUES (?)", name + " customer");
+        jdbcTemplate.update("INSERT INTO m_workplace (tenant_id, customer_id, name, organization_unit) "
+                + "SELECT 'default', id, ?, '開発部' FROM m_customer WHERE company_name=?", name, name + " customer");
+        Long workplaceId = jdbcTemplate.queryForObject("SELECT id FROM m_workplace WHERE name=?", Long.class, name);
+        complianceGateAdminService.createAssignment(workplaceId, 1L, java.time.LocalDateTime.now().minusDays(1));
+        return workplaceId;
+    }
+
+    private ComplianceMappingVersion reviewed(String code, String mappingVersion, LocalDate from) {
+        ComplianceMappingVersion version = complianceMappingService.create(code, mappingVersion, from, null, allSources());
+        setupPolicy(version.getId());
+        complianceMappingService.transition(version.getId(), "PROVISIONAL_REVIEWED");
+        setupExternalReviewGate(version.getId());
+        return version;
+    }
+
+    private ComplianceMappingVersion activate(ComplianceMappingVersion version, Long workplaceId) {
+        Long[] evidence = insertEvidenceVersion();
+        return complianceMappingService.transition(version.getId(), "ACTIVE", complianceApprovalService.approve(
+                version.getId(), workplaceId, "確認", evidence[0], evidence[1]).getId());
+    }
+
     private void assertPromoteRejected(Long mappingId, String messageKey) {
         jdbcTemplate.update("UPDATE m_compliance_mapping_version SET future_slot=1 WHERE id=?", mappingId);
         assertEquals(messageKey, assertThrows(com.ses.common.exception.BusinessException.class,

@@ -176,12 +176,18 @@ function renderMappings(rows) {
             <td><code class="small">${SES.escapeHtml((r.mappingHash || '').slice(0, 12))}…</code></td>
             <td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                 ${r.status === 'DRAFT' ? `<button class="btn btn-sm btn-outline-warning" onclick="transitionMapping(${r.id}, 'PROVISIONAL_REVIEWED')">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.freeze', '凍結'))}</button>` : ''}
-                ${r.status === 'PROVISIONAL_REVIEWED' && r.futureSlot === 1 ? `<button class="btn btn-sm btn-outline-success" onclick="promoteMapping(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.promote', '昇格'))}</button>` : ''}
+                ${gateCanPromote(r) ? `<button class="btn btn-sm btn-outline-success" onclick="promoteMapping(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.promote', '昇格'))}</button>` : ''}
+                ${r.futureSlot === 1 ? `<button class="btn btn-sm btn-outline-secondary" onclick="cancelReservation(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.cancelReservation', '予約を取り消す'))}</button>` : ''}
                 <button class="btn btn-sm btn-outline-info" onclick="openMappingHistory(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.history.open', '履歴'))}</button>
             </div></td>
         </tr>`;
     });
     $body.html(html);
+}
+
+// 昇格できるのは、審査を終えて予約した次の版だけ
+function gateCanPromote(mapping) {
+    return mapping.status === 'PROVISIONAL_REVIEWED' && mapping.futureSlot === 1;
 }
 
 function statusBadge(status) {
@@ -266,6 +272,23 @@ function transitionMapping(id, toStatus) {
 function promoteMapping(id) {
     $.ajax({
         url: `/api/compliance-gate/mappings/${id}/promote`,
+        method: 'PUT',
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('js.common.saveSuccess'));
+                loadMappings();
+                loadPolicyTab();
+            } else {
+                Toast.error(res.message || SES.i18n.t('js.common.error_save'));
+            }
+        },
+        error: gateAjaxError
+    });
+}
+
+function cancelReservation(id) {
+    $.ajax({
+        url: `/api/compliance-gate/mappings/${id}/cancel-reservation`,
         method: 'PUT',
         success: function (res) {
             if (res.code === 200) {
@@ -408,7 +431,7 @@ function renderPolicy(mappingId, m) {
             <button class="btn btn-sm btn-outline-primary" onclick="createPolicyGroup(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addGroup', 'グループ追加'))}</button>
             <button class="btn btn-sm btn-outline-warning" onclick="freezeMapping(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.freezeProvisional', '仮レビューへ凍結'))}</button>
         </div>`;
-    } else if (m.status === 'PROVISIONAL_REVIEWED' || m.status === 'ACTIVE') {
+    } else if (canManage && gateCanPromote(m)) {
         html += `<button class="btn btn-sm btn-outline-success mt-2" onclick="promoteMapping(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.promoteActive', '有効版へ昇格'))}</button>`;
     }
     html += `</div>`;

@@ -22,6 +22,9 @@ public interface ComplianceMappingService {
 
     ComplianceMappingVersion promoteFutureToActive(Long mappingId);
 
+    /** 次の版の予約を取り消し、枠を空ける。 */
+    ComplianceMappingVersion cancelReservation(Long mappingId);
+
     List<ComplianceMappingVersion> list();
 
     ComplianceMappingVersion getById(Long mappingId);

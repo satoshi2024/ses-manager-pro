@@ -167,6 +167,9 @@ class ComplianceGateScreenFlowMySqlTest {
         JsonNode reserved = ok(put(API + "/mappings/" + nextId + "/transition?toStatus=ACTIVE&approvalEventId=" + approvalId), null);
         assertThat(reserved.get("status").asText()).isEqualTo("PROVISIONAL_REVIEWED");
         assertThat(reserved.get("futureSlot").asInt()).isEqualTo(1);
+        // 予約を取り消して、もう一度予約する
+        assertThat(ok(put(API + "/mappings/" + nextId + "/cancel-reservation"), null).get("futureSlot").isNull()).isTrue();
+        ok(put(API + "/mappings/" + nextId + "/transition?toStatus=ACTIVE&approvalEventId=" + approvalId), null);
         assertThat(ok(put(API + "/mappings/" + nextId + "/promote"), null).get("status").asText()).isEqualTo("ACTIVE");
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM m_compliance_mapping_version WHERE id=?",
                 String.class, oldId)).isEqualTo("SUPERSEDED");
