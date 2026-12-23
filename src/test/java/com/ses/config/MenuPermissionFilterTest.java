@@ -273,7 +273,7 @@ class MenuPermissionFilterTest {
         verify(chain, never()).doFilter(any(), any());
     }
 
-    /** NF07 W-5: privacy-admin に所属しない管理者は、管理者bypassより前の action 判定で403 JSONになる。 */
+    /** NF07 W-5: privacy の権限が無い管理者（緊急の口座・group 未割当など）は、管理者bypassより前の action 判定で403 JSONになる。 */
     @ParameterizedTest
     @CsvSource({
             "GET,/api/privacy/policies,privacy.policy.view",
@@ -281,7 +281,7 @@ class MenuPermissionFilterTest {
             "GET,/api/privacy/unknown-sub,privacy.view",
             "POST,/api/privacy/holds/7/release,privacy.hold.release"
     })
-    void privacy_admin未所属の管理者はprivacyのAPIで403_JSONになる(String method, String uri, String action)
+    void privacyの権限が無い管理者はprivacyのAPIで403_JSONになる(String method, String uri, String action)
             throws Exception {
         @SuppressWarnings("unchecked") ObjectProvider<MenuCacheService> menuProvider = mock(ObjectProvider.class);
         @SuppressWarnings("unchecked") ObjectProvider<AuthorizationService> authorizationProvider = mock(ObjectProvider.class);

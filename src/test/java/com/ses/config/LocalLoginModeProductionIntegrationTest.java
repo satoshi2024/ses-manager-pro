@@ -275,6 +275,7 @@ class LocalLoginModeProductionIntegrationTest {
 
         // 8. NF07: privacy-admin（1名以上）を、OIDC の provider と外部 ID の連携なしに数える
         assertThat(privacyValidator.currentPrivacyAdministrators().satisfied()).isTrue();
+        assertThat(privacyValidator.currentPrivacyAdministrators().count()).as("緊急の口座は数えない").isEqualTo(3);
 
         // 9. 回復コードで入った session は権限の高い操作に使えない
         MockHttpSession recovery = login(OPS_B, PASSWORD, "/mfa/challenge");
@@ -475,7 +476,9 @@ class LocalLoginModeProductionIntegrationTest {
     /** NF07 の開放の条件が LOCAL の方式で数える privacy-admin（緊急の口座と admin を除く前の照会の結果）。 */
     private List<String> localPrivacyAdministrators() {
         return applicationContext.getBean(com.ses.mapper.UserPermissionGroupMapper.class)
-                .selectEffectiveLocalPrivacyAdminUsernames("default", "管理者");
+                .selectEffectiveLocalPrivacyAdminUsernames("default", "管理者").stream()
+                // 緊急の口座（role-admin。#1017 で privacy.* を許可）は、照会の後に validator が名前で除く
+                .filter(username -> !EMERGENCY.equals(username)).toList();
     }
 
     // ---------------------------------------------------------------- helper

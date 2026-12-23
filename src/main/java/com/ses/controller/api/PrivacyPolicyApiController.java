@@ -31,10 +31,10 @@ import java.util.Map;
  *   <li>{@code GET /api/privacy/policies/{id}}: 登録情報と、その key に対する説明照会の結果</li>
  *   <li>{@code GET /api/privacy/policies/evaluate}: key を指定した説明照会</li>
  *   <li>{@code POST /api/privacy/policies}: 署名済み envelope の登録（verify-then-store。NF07-REG）</li>
- *   <li>{@code POST /api/privacy/policies/{id}/activate}: privacy-admin による current の切替（NF07-REG。既定は登録者本人も可、二人の確認を求める設定では別人が必要）</li>
+ *   <li>{@code POST /api/privacy/policies/{id}/activate}: privacy の管理者による current の切替（NF07-REG。既定は登録者本人も可、二人の確認を求める設定では別人が必要）</li>
  *   <li>{@code POST /api/privacy/policies/{id}/withdraw}: 有効化されたことの無い CANDIDATE の取下げ（NF07-REG）</li>
  * </ul>
- * 照会の action は {@code privacy.policy.view}、登録・有効化・取下げは {@code privacy.policy.manage}（どちらも privacy-admin だけが
+ * 照会の action は {@code privacy.policy.view}、登録・有効化・取下げは {@code privacy.policy.manage}（どちらも privacy-admin・role-admin の管理者だけが
  * 許可）。公開スイッチが OFF なら {@code FeatureSwitchFilter} と service 層の {@link PrivacyAccessGuard} がどちらも同じ本文の
  * 404を返す。登録・有効化・取下げは trust anchor の登録など技術の条件が揃うまで、service が存在しない URL と同じ404を
  * 返す。

@@ -55,7 +55,7 @@
 | `NF03` | `/certification-learning-skill-gap/**`、`/my/certification-learning-skill-gap/**`、`/api/certification-learning-gap/**`、`/api/my/certification-learning-gap/**` | `CertificationExpiryNotificationScheduler#dispatchToday`（日次） | menu `certification-learning-skill-gap`・`myCertificationLearningGap` |
 | `NF03_CERTIFICATION_PII` | **URL は遮断しない**。資格申請・再申請で資格番号が空欄でない要求を `EngineerCertificationServiceImpl` が書込み・lock・暗号化の前に 400（`certification.record.numberEntryDisabled`）で拒否する | なし | 本人画面（`/my/certification-learning-skill-gap`）の申請モーダルの資格番号入力欄、再申請ダイアログの資格番号入力 |
 | `NF04` | `/service-worker.js`、`/manifest.webmanifest` のみ | なし（4.4 参照） | manifest リンク、Service Worker 登録（`common.js` が既存登録と shell cache を解除） |
-| `NF07_RETENTION` | `/privacy/holds/**`、`/api/privacy/holds/**`、`/api/privacy/policies/**`、`/api/privacy/catalog`（filter と `PrivacyAccessGuard` が 404 にする。開でも `privacy-admin` 権限が要り、副入口 `HOLD_START`・`REL`・`REG` は各副入口の技術の条件が揃うまで閉じる） | なし（破壊的経路 D1〜D10 の hold gate と reconciler は閉でも動き、既存の hold を守る） | menu `privacy-retention` |
+| `NF07_RETENTION` | `/privacy/holds/**`、`/api/privacy/holds/**`、`/api/privacy/policies/**`、`/api/privacy/catalog`（filter と `PrivacyAccessGuard` が 404 にする。開でも `privacy.*` の権限（`role-admin`・`privacy-admin` の管理者。#1017）が要り、副入口 `HOLD_START`・`REL`・`REG` は各副入口の技術の条件が揃うまで閉じる） | なし（破壊的経路 D1〜D10 の hold gate と reconciler は閉でも動き、既存の hold を守る） | menu `privacy-retention` |
 | `NF10` | `/management-reports/**`、`/api/management-reports/**` | `ManagementReportScheduler#dispatchDue`（毎分。claim・生成・配布を開始しない） | menu `management-report` |
 
 手動実行・テスト用の service メソッド（`processSlaCheck`、`dispatch(asOf)` 等）はスイッチの対象外（本番画面・API の入口は上表の filter で止まる）。
@@ -68,7 +68,7 @@ NF-02（お問い合わせ窓口）・NF-05（外部連携）・NF-06（取込�
 2. app を起動し直す。止めた機能のメニュー・画面・API・定期の処理は 404 または停止になる。登録した data は消えない。
 3. 戻す時は、その環境変数を消す（既定の `true` に戻る）か `true` にして、起動し直す。
 
-- NF-07 の保持・保全を ON のまま本番で使う前に、Journal の datasource と `privacy-admin` 1 名以上を用意する（4.7。2026-12-17 の利用者決定で1名で運用できる）。用意が無い間も起動は
+- NF-07 の保持・保全を ON のまま本番で使う前に、Journal の datasource と privacy の管理者（`role-admin`・`privacy-admin`）1 名以上を用意する（4.7。2026-12-17 の利用者決定で1名で運用できる）。用意が無い間も起動は
   止めない（`PrivacyProductionConfigurationValidator` は WARN を出すだけ）が、保全の操作の一部は拒否される。
 - DB の復元（PITR）では開閉は変わらない（開閉を DB に持たないため）。
 
@@ -123,8 +123,8 @@ NF-02（お問い合わせ窓口）・NF-05（外部連携）・NF-06（取込�
 
 #### 4.7.1 閉のときの応答と常時動く保護
 
-- 登録済みの入口（`/privacy/holds/**`・`/api/privacy/holds/**`・`/api/privacy/policies/**`・`/api/privacy/catalog`）は `FeatureSwitchFilter` と `PrivacyAccessGuard` が同じ本文の 404 にする。遮断表に無い `/api/privacy/<x>` は非管理者が 403、一般管理者が 403、`privacy-admin` が Spring の 404 になる。
-- 開閉に関係なく、prod の起動時には `ProductionSecurityConfigurationValidator` が「`'*'` を持つ group（`privacy-admin` 以外）に `privacy.*` の拒否行がある」ことを常に検査し、破壊的経路（D1〜D10）の `PrivacyHoldPathGuard` は掛けた hold を守り続ける。
+- 登録済みの入口（`/privacy/holds/**`・`/api/privacy/holds/**`・`/api/privacy/policies/**`・`/api/privacy/catalog`）は `FeatureSwitchFilter` と `PrivacyAccessGuard` が同じ本文の 404 にする。遮断表に無い `/api/privacy/<x>` は privacy の権限が無い利用者（非管理者・緊急の口座・group 未割当の管理者）が 403、`role-admin`・`privacy-admin` の管理者が Spring の 404 になる。
+- 開閉に関係なく、prod の起動時には `ProductionSecurityConfigurationValidator` が「`'*'` を持つ group（`privacy-admin`・`role-admin` 以外）に `privacy.*` の拒否行がある」ことを常に検査し、破壊的経路（D1〜D10）の `PrivacyHoldPathGuard` は掛けた hold を守り続ける。
 
 #### 4.7.2 副入口と起動時の検査（prod でも起動は止めない）
 
@@ -138,9 +138,9 @@ NF-02（お問い合わせ窓口）・NF-05（外部連携）・NF-06（取込�
 
 | # | 条件 | 欠けたときの違反コード（例） |
 |---|---|---|
-| 2 | `privacy-admin` group が有効・未削除で `privacy.*` を許可し、`'*'`・`privacy.` 接頭辞の拒否行を持たない | `privacyAdminGroup.notGrantingPrivacy` |
-| 3 | `privacy-admin` の有効な管理者（OIDC の方式は OIDC でログインできる管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者で `admin` を除く。ENT-AUTH-F1。break-glass 口座と `'*'`/`privacy.` 拒否 group 所属者を除く。一時的なアカウントロック中も数える）が **1 名以上**（2026-12-17 の利用者決定。日常の管理者 2 名以上の規則は別）。`AdministratorContinuityGuard` は `NF07_RETENTION` が開いている間だけ、最後の1名を外して 0 名になる変更を拒否する（変更の対象に管理者がいる時だけ判定する。状態表を読めなければ 409 で拒否） | `privacyAdmins.insufficient[current=0;required=1]` / `privacyAdmins.oidcProviderUnavailable` |
-| 4 | `privacy-admin` 以外の有効な group が `privacy.` 接頭辞の許可行を持たない | `privacyAllow.outsidePrivacyAdmin[<group key>;…]` |
+| 2 | `privacy-admin`・`role-admin` の group の少なくとも 1 つが有効・未削除で `privacy.*` を許可し、`'*'`・`privacy.` 接頭辞の拒否行を持たない | `privacyAdminGroup.notGrantingPrivacy` |
+| 3 | privacy の有効な管理者（`privacy.*` の許可行を持つ `privacy-admin`・`role-admin` の所属者。#1017。OIDC の方式は OIDC でログインできる管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者で `admin` を除く。ENT-AUTH-F1。break-glass 口座と `'*'`/`privacy.` 拒否 group 所属者を除く。一時的なアカウントロック中も数える）が **1 名以上**（2026-12-17 の利用者決定。日常の管理者 2 名以上の規則は別）。`AdministratorContinuityGuard` は `NF07_RETENTION` が開いている間だけ、最後の1名を外して 0 名になる変更を拒否する（変更の対象に管理者がいる時だけ判定する。状態表を読めなければ 409 で拒否） | `privacyAdmins.insufficient[current=0;required=1]` / `privacyAdmins.oidcProviderUnavailable` |
+| 4 | `privacy-admin`・`role-admin` 以外の有効な group が `privacy.` 接頭辞の許可行を持たない | `privacyAllow.outsidePrivacyAdmin[<group key>;…]` |
 | 6 | 保持・保全: Journal の条件（`PrivacyJournalStartupVerifier.enablementResult`、appender 権限）が適合 | `journal.notConfigured` / `journal.privilege.missing:pj_head.INSERT` / `journal.unreachable`（評価できない類） |
 
 - **監視**: 条件が外れても自動では閉じない。副入口は WARN `errorCode=FEATURE_SUBGATE_<CLOSED|OPENED>`。
@@ -149,15 +149,18 @@ NF-02（お問い合わせ窓口）・NF-05（外部連携）・NF-06（取込�
 
 以前の組 `NF07_DECISION_BINDING`（D-01・D-06・D-09）の digest の正規形・golden vector と、`privacy.approval.*` の設定は、ENT-FE-C3 で廃止した（`PrivacyDecisionBinding` は無い）。dev・test（`source=properties`）で読む設定は `privacy.retention.enabled` である。本人請求（DSAR）の設定（`privacy.dsar.*`）は撤去した。既にある hold の Journal の event の検証（request_hash の V1 と V2 の混在）は変えていない。
 
-#### 4.7.4 使い始める前の手順と `privacy-admin` 確認 SQL
+#### 4.7.4 使い始める前の手順と privacy の管理者の確認 SQL
 
-1. **privacy-admin の割当**（1 名以上が条件。対象者は企業の責任者が決め、割当後に監査 `PRIVACY_ADMIN_GROUP_CHANGED` と通知で確かめる。`PUT /api/permission-groups/users/{id}` で `privacy-admin` **だけ**を割り当てる）:
+1. **privacy の管理者の確認**（1 名以上が条件。日常の管理者は既定の `role-admin` のままで使えるため、割当ての変更は要らない（V241、#1017）。`privacy-admin` の割当・解除には今までどおり監査 `PRIVACY_ADMIN_GROUP_CHANGED` と通知が付く）:
    ```sql
    SELECT COUNT(DISTINCT u.id) FROM t_user_permission_group upg
      JOIN m_permission_group pg ON pg.id = upg.group_id
      JOIN sys_user u ON u.id = upg.user_id
     WHERE upg.tenant_id = :tenant AND upg.deleted_flag = 0
-      AND pg.tenant_id = :tenant AND pg.group_key = 'privacy-admin' AND pg.enabled = 1 AND pg.deleted_flag = 0
+      AND pg.tenant_id = :tenant AND pg.group_key IN ('privacy-admin', 'role-admin') AND pg.enabled = 1 AND pg.deleted_flag = 0
+      AND EXISTS (SELECT 1 FROM t_permission_group_action a
+                   WHERE a.tenant_id = :tenant AND a.group_id = pg.id AND a.action_key = 'privacy.*'
+                     AND a.deny_flag = 0 AND a.deleted_flag = 0)
       AND u.tenant_id = :tenant AND u.role = '管理者' AND u.status = 1 AND u.deleted_flag = 0
       AND LOWER(TRIM(u.username)) NOT IN (:bg1, :bg2)
       AND EXISTS (SELECT 1 FROM t_user_external_identity x
@@ -179,7 +182,7 @@ NF-02（お問い合わせ窓口）・NF-05（外部連携）・NF-06（取込�
 
 #### 4.7.5 policy の登録・有効化（副入口 `REG`）と trust 文書（`REL`・`REG` 共用）
 
-- **副入口 `REG`（`POST /api/privacy/policies`・`/{id}/activate`・`/{id}/withdraw`）**: `NF07_RETENTION` が開いており、trust 文書に授権 tenant を含む有効期間内の Ed25519 `ACTIVE` anchor が 1 件以上ある間だけ開く（不足時は 404。副入口は開く・閉じる操作の単位ではないため、条件が揃った時点から使える。4.7.2 の回復の規則）。登録する人と有効にする人は同じ `privacy-admin` でよい（既定。二人の確認を求める設定 `PRIVACY_TWO_PERSON_RULE_ENABLED=true` では別の人が必要で、system が同じ人を 403 `error.privacy.policyActivationSeparation` で拒む。envelope の申請者と承認者も同じ設定に従う）。
+- **副入口 `REG`（`POST /api/privacy/policies`・`/{id}/activate`・`/{id}/withdraw`）**: `NF07_RETENTION` が開いており、trust 文書に授権 tenant を含む有効期間内の Ed25519 `ACTIVE` anchor が 1 件以上ある間だけ開く（不足時は 404。副入口は開く・閉じる操作の単位ではないため、条件が揃った時点から使える。4.7.2 の回復の規則）。登録する人と有効にする人は同じ privacy の管理者でよい（既定。二人の確認を求める設定 `PRIVACY_TWO_PERSON_RULE_ENABLED=true` では別の人が必要で、system が同じ人を 403 `error.privacy.policyActivationSeparation` で拒む。envelope の申請者と承認者も同じ設定に従う）。
 - **二人の確認の設定（`PRIVACY_TWO_PERSON_RULE_ENABLED`。機能スイッチではない）**: 既定 `false` は、保存期間の規則の登録者と有効化者・envelope の申請者と承認者・hold 解除の要求者・発行者・承認者（開始者との分離を含む）が同じ人でもよい（1名運用。2026-12-17 の利用者決定）。`true` にすると従来の別人が必要な規則に戻る。task definition では `environment` に原文の `true`・`false` だけを置ける（`validate-task-definition.ps1`）。本人請求（DSAR）の二人の確認と24時間の冷却には効かない。
 - **trust 文書（`PRIVACY_TRUST_KMS_ANCHOR_FILE`・`PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE`・任意 `PRIVACY_TRUST_KMS_RELOAD_INTERVAL`）**: EFS の読取り専用 mount（例: `/app/privacy-trust`、`deploy-runbook.md` §1.6 の 11・§4.6。mount 先に `/`・`/app`（完全一致）と、`/app/config`・`/app/uploads` とその下は使えない。`validate-task-definition.ps1` は app の container の全ての mount について、`/`・`/app` への mount（完全一致。`/app` の下の他の path には mount してよく、uploads は `/app/uploads` に mount する）、`/app/config` とその下への mount、`//`・`/./`・`/../` を含む `containerPath`、`workingDirectory` の設定も FAIL にする）に置く。設定・文書の構造的不備は起動時に ERROR `NF07_TRUST_STRUCTURE_INVALID` を出して副入口 `REL`・`REG` だけを閉じ、**prod の起動自体は止めない**（FE-C04。成否の変化は WARN と通知に出る）。**構造的な不足（起動時の検査が 20 秒で終わらない `trust.kms.document.timeout` を含む）は起動時にだけ検査するため、設定・文書を直した後に再起動するまで副入口は閉じたまま**である（`PrivacyTrustStartupValidator`）。再起動なしで戻るのは時間要因（鮮度の上限・有効な anchor の有無）と実行中の読取りの失敗だけ。順序は「trust 文書を EFS に置く → `PRIVACY_TRUST_KMS_ANCHOR_FILE`・`PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE` を設定して再起動する」（`deploy-runbook.md` §4.6）。
 

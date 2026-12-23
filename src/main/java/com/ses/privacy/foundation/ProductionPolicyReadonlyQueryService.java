@@ -15,7 +15,7 @@ import java.util.function.BooleanSupplier;
  * <p>判定順序（未知は全て拒否）:
  * <ol>
  *   <li>公開スイッチ（{@code privacy.retention.enabled}）が OFF なら、何も読まずに {@code POLICY_UNKNOWN}。</li>
- *   <li>prod profile、認証済み caller（privacy-admin の action 権限・tenant・actor）を確認する。</li>
+ *   <li>prod profile、認証済み caller（privacy の action 権限・tenant・actor）を確認する。</li>
  *   <li>catalog で binding を一意に解決し、key と照合する（法人・actor binding は第1期 tenant-wide だけ）。</li>
  *   <li>source の current snapshot を1回読み、policyId・digest を照合してから envelope を厳格に復号する。</li>
  *   <li>trust anchor・失効状態・署名・SoD・binding を {@link ProductionApprovalEnvelopeVerifier} で検証する。</li>

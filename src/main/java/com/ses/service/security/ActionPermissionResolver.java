@@ -340,7 +340,7 @@ public final class ActionPermissionResolver {
     /**
      * privacy配下は、上の6 methodなら画面を含めどのsubpathでも null でない {@code privacy.*} を返す
      * （画面の null は action判定の素通し、{@code /api/**} の null は全員403になるため。privacy配下に留めれば
-     * {@code privacy.*} の規則（privacy-admin だけ許可）がそのまま効く）。
+     * {@code privacy.*} の規則（privacy-admin・role-admin の管理者だけ許可）がそのまま効く）。
      * それ以外のmethodは null を返す: {@code /api/privacy/**} は MenuPermissionFilter が拒否し、
      * {@code /privacy/**} は SecurityConfig が許可methodを6つに限って拒否する。
      */

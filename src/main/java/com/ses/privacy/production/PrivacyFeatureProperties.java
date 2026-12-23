@@ -18,7 +18,7 @@ import java.util.function.BooleanSupplier;
  * {@link FeatureSwitchProperties#toggle} は本classの {@link #getRetention()} をそのまま返す
  * （{@code app.features.*} に別名は作らない）。
  *
- * <p>スイッチは公開可否であって権限ではない。ON でも {@code privacy.*} の action 権限（privacy-admin）が別に要る。
+ * <p>スイッチは公開可否であって権限ではない。ON でも {@code privacy.*} の action 権限（privacy-admin・role-admin の管理者）が別に要る。
  *
  * <p>{@code privacy.two-person-rule.enabled}（環境変数 {@code PRIVACY_TWO_PERSON_RULE_ENABLED}、既定 {@code false}）は
  * NF07 の業務の中の二人の確認（保存期間の規則の登録者と有効化者・envelope の申請者と承認者、保全の解除の

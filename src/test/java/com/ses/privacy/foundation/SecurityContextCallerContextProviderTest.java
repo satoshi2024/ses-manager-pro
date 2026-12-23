@@ -164,7 +164,7 @@ class SecurityContextCallerContextProviderTest {
 
     @Test
     void grantedAuthorityStringsAloneDoNotGrantPrivacyRead() {
-        // role-admin だけの管理者（privacy.* は deny）。旧方式の authority 文字列を持たせても通らない。
+        // privacy の権限が無い管理者（緊急の口座・group 未割当など）。旧方式の authority 文字列を持たせても通らない。
         when(authorizationService.isAllowed(any(), eq("privacy.policy.view"))).thenReturn(false);
         List<SimpleGrantedAuthority> legacyAuthorities = List.of(new SimpleGrantedAuthority("ROLE_ADMIN"),
                 new SimpleGrantedAuthority("PRIVACY_ADMIN_READ"), new SimpleGrantedAuthority("ROLE_管理者"));

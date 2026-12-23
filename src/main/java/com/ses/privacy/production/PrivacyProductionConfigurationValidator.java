@@ -32,14 +32,15 @@ import java.util.TreeSet;
  *
  * <p>検査の内容（固定の違反コードだけを列挙し、設定値・username は出さない）:</p>
  * <ol>
- *   <li>{@code privacy-admin} group が有効で {@code privacy.*} を許可し、privacy の拒否行を持たない。</li>
- *   <li>{@code privacy-admin} の有効な管理者（{@link UserPermissionGroupMapper#selectEffectivePrivacyAdminUsernames}。
+ *   <li>{@code privacy-admin}・{@code role-admin}（#1017）の group の少なくとも1つが有効で {@code privacy.*} を許可し、privacy の拒否行を
+ *       持たない。</li>
+ *   <li>その group に所属する有効な管理者（{@link UserPermissionGroupMapper#selectEffectivePrivacyAdminUsernames}。
  *       OIDC でログインできる管理者だけを数え、break-glass username は大文字小文字を区別せず除く。LOCAL の方式は local でログインできる
  *       管理者を数え、緊急の口座と {@code admin} を除く。{@link UserPermissionGroupMapper#selectEffectiveLocalPrivacyAdminUsernames}。
  *       ENT-AUTH-F1 裁定8）が
  *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上（1名で運用できる。2026-12-17 の利用者決定）。
  *       アカウントロックは数え方に影響しない（review P2-1）。</li>
- *   <li>{@code privacy-admin} 以外の有効な group が {@code privacy.} 接頭辞の許可行を持たない（review P3-2）。</li>
+ *   <li>{@code privacy-admin}・{@code role-admin} 以外の有効な group が {@code privacy.} 接頭辞の許可行を持たない（review P3-2）。</li>
  * </ol>
  *
  * <p>起動時の {@link #validate} は prod でも起動を止めない（WARN の log だけ。画面「機能の開放」と開放単位の評価は撤去した）。
@@ -55,7 +56,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     private static final Logger log = LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
 
-    /** NF07 保持・保全を使うのに要る privacy-admin の人数（1名でよい。2026-12-17 の利用者決定）。 */
+    /** NF07 保持・保全を使うのに要る privacy の管理者（{@code privacy-admin}・{@code role-admin} の所属者）の人数（1名でよい。2026-12-17 の利用者決定）。 */
     public static final int MIN_PRIVACY_ADMINISTRATORS = 1;
 
     /** 開いている NF07 の開放単位の条件を満たさないまま起動したことを示す固定コード（監視のlog検索用）。 */
@@ -108,7 +109,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     public void validate() {
         Report report = report();
         if (report.enabled().isEmpty()) {
-            log.info("[privacy] NF07の保持・保全が開いていないため、privacy-adminの起動検査を行いません");
+            log.info("[privacy] NF07の保持・保全が開いていないため、privacyの管理者の起動検査を行いません");
             return;
         }
         if (!report.satisfied()) {
@@ -163,7 +164,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     /**
      * 管理者の継続性guard（{@code AdministratorContinuityGuard}。RB-ADMIN-GUARD）向け: {@link #validate} と同じ照会
-     * （{@code validatePrivacyAdministrators}）で privacy-admin の有効な管理者を数える。
+     * （{@code validatePrivacyAdministrators}）で privacy の有効な管理者（privacy-admin・role-admin の所属者）を数える。
      *
      * <p>NF07 保持・保全が開いている（{@code privacy.retention.enabled}）時だけ判定し、閉じている間は
      * {@link AdministratorConditionCheck#notEvaluated}（privacy-admin の人数は起動を止める条件ではなく保持・保全を使う条件のため。
@@ -214,17 +215,17 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         try {
             count = permissionGroupMapper.countPrivacyAdminGroupsGrantingPrivacy(tenantId);
         } catch (RuntimeException e) {
-            log.error("[privacy] privacy-admin groupの状態を照会できません", e);
+            log.error("[privacy] privacyを許可するgroup（privacy-admin・role-admin）の状態を照会できません", e);
             missing.add("privacyAdminGroup.unverifiable");
             return;
         }
-        if (count == null || count != 1L) {
+        if (count == null || count < 1L) {
             missing.add("privacyAdminGroup.notGrantingPrivacy");
         }
     }
 
     /**
-     * 有効な privacy-admin の人数（OIDC でログインできる管理者。break-glass username を除く）を返す。数えられなければ -1。
+     * privacy の有効な管理者の人数（OIDC でログインできる管理者。break-glass username を除く）を返す。数えられなければ -1。
      * 「OIDC でログインできる」は {@code ProductionSecurityConfigurationValidator#validateOidcAdministrators} と同じ判定
      * （設定tenant・issuer の有効な OIDC provider に APPROVED の外部identity link を持つ）。
      */
@@ -251,7 +252,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             usernames = userPermissionGroupMapper.selectEffectivePrivacyAdminUsernames(
                     tenantId, ADMIN_ROLE, identityTenantId, provider.getId());
         } catch (RuntimeException e) {
-            log.error("[privacy] privacy-adminの所属者を照会できません", e);
+            log.error("[privacy] privacyの管理者を照会できません", e);
             missing.add(UNVERIFIABLE_PRIVACY_ADMINS);
             return -1;
         }
@@ -259,7 +260,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     }
 
     /**
-     * LOCAL の方式（ENT-AUTH-F1 裁定8）: 有効な privacy-admin のうち local でログインできる管理者（パスワードを持つ）を数える。緊急の口座と、
+     * LOCAL の方式（ENT-AUTH-F1 裁定8）: privacy の有効な管理者のうち local でログインできる管理者（パスワードを持つ）を数える。緊急の口座と、
      * 本番初回の bootstrap の口座 {@code admin} は数えない（日常の管理者の数え方 {@code ProductionSecurityConfigurationValidator} と同じ）。
      */
     private int validateLocalPrivacyAdministrators(String tenantId, List<String> missing) {
@@ -267,7 +268,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         try {
             usernames = userPermissionGroupMapper.selectEffectiveLocalPrivacyAdminUsernames(tenantId, ADMIN_ROLE);
         } catch (RuntimeException e) {
-            log.error("[privacy] privacy-adminの所属者を照会できません", e);
+            log.error("[privacy] privacyの管理者を照会できません", e);
             missing.add(UNVERIFIABLE_PRIVACY_ADMINS);
             return -1;
         }
@@ -302,7 +303,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         try {
             groupKeys = permissionGroupMapper.selectGroupKeysAllowingPrivacyOutsidePrivacyAdmin(tenantId);
         } catch (RuntimeException e) {
-            log.error("[privacy] privacy-admin以外のgroupのprivacy許可行を照会できません", e);
+            log.error("[privacy] privacy-admin・role-admin以外のgroupのprivacy許可行を照会できません", e);
             missing.add("privacyAllow.unverifiable");
             return;
         }

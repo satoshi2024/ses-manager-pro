@@ -58,12 +58,12 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         ProductionSecurityConfigurationValidator validator = validator(oidc, bootstrapMode(true));
         stubFreshInstall();
         when(permissionGroupMapper.selectWildcardGroupKeysMissingPrivacyDeny("default"))
-                .thenReturn(List.of("role-admin"));
+                .thenReturn(List.of("ops-copy"));
 
         assertThatThrownBy(validator::validate)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("privacy.*")
-                .hasMessageContaining("role-admin");
+                .hasMessageContaining("ops-copy");
     }
 
     @Test

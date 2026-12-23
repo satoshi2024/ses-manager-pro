@@ -167,7 +167,7 @@ class AuthorizationServiceImplTest {
         group.setId(1L);
         group.setEnabled(1);
         when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group));
-        // role-admin 相当: privacy.* の deny に当たる
+        // privacy.* の deny 行を持つ group に当たる
         when(permissionGroupActionMapper.selectCount(any())).thenReturn(1L);
 
         assertFalse(service().isAllowed(SecurityContextHolder.getContext().getAuthentication(), "privacy.policy.view"));
@@ -184,11 +184,28 @@ class AuthorizationServiceImplTest {
         group.setId(6L);
         group.setEnabled(1);
         when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group));
-        // 1回目: 拒否照合（0件）、2回目: 許可照合（privacy-admin の privacy.* が1件）
+        // 1回目: 拒否照合（0件）、2回目: 許可照合（privacy-admin・role-admin の privacy.* が1件）
         when(permissionGroupActionMapper.selectCount(any())).thenReturn(0L, 1L);
 
         assertTrue(service().isAllowed(SecurityContextHolder.getContext().getAuthentication(), "privacy.policy.view"));
         org.mockito.Mockito.verify(permissionGroupActionMapper, org.mockito.Mockito.times(2)).selectCount(any());
+    }
+
+    /** #1017: role-admin へ開いた後も、緊急の口座はどの group でも privacy を使えない（大文字小文字は区別しない）。 */
+    @Test
+    void 緊急の口座は明示許可のあるgroupに所属してもprivacyを使えない() {
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setTenantId("default");
+        properties.setBreakGlassUsernames(java.util.Set.of("USER-7"));
+        AuthorizationServiceImpl service = new AuthorizationServiceImpl(userPermissionGroupMapper,
+                permissionGroupActionMapper, permissionGroupMapper, properties);
+        authenticate(7L, "管理者");
+
+        for (String action : List.of("privacy.policy.view", "privacy.catalog.view", "privacy.hold.view", "privacy.hold.manage")) {
+            assertFalse(service.isAllowed(SecurityContextHolder.getContext().getAuthentication(), action), action);
+        }
+        assertTrue(service.isAllowed(SecurityContextHolder.getContext().getAuthentication(), "user.view"), "他の管理者の操作は変えない");
+        verifyNoInteractions(userPermissionGroupMapper, permissionGroupActionMapper, permissionGroupMapper);
     }
 
     @Test

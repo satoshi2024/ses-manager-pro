@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
  * 管理者の継続性guard（RB-ADMIN-GUARD、deploy-runbook §5.6）。
  *
  * <p>本番で、管理者の人数・状態に関する起動時検査（日常の管理者2名以上、緊急の口座1件（有効な管理者・
- * 認証アプリ登録済み）、privacy-adminに所属しログインできる有効な管理者1名以上。ENT-AUTH-F1）を
+ * 認証アプリ登録済み）、privacy-admin・role-admin（#1017）に所属しログインできる有効な管理者1名以上。ENT-AUTH-F1）を
  * <b>変更の前は満たし、変更の後は満たさなくなる</b>書込みを、transactionごとrollbackして拒否する。人数の不足は従来、
  * 次の再起動で初めて起動時検査が止めて分かり、復旧にDBAかbootstrapの再開（§5.7）が要った。</p>
  *
@@ -47,7 +47,7 @@ import java.util.stream.Collectors;
  *   <li><b>判定</b>: 起動時検査そのもの（{@link AdministratorStartupConditions}。{@code ProductionSecurityConfigurationValidator}・
  *       {@code PrivacyProductionConfigurationValidator}）を変更の前後に同じtransactionで呼び、条件の写しを持たない。
  *       起動時検査が判定しない条件（bootstrap中のOIDC管理者・break-glass、OIDCのtenant・issuerが未設定のOIDC管理者）は
- *       判定しない。privacy-adminは、NF07 保持・保全の設定スイッチ（{@code privacy.retention.enabled}）がONの時だけ
+ *       判定しない。privacyの管理者は、NF07 保持・保全の設定スイッチ（{@code privacy.retention.enabled}）がONの時だけ
  *       判定する（OFFの間は起動時検査が {@code notEvaluated} を返す）。</li>
  *   <li><b>前から満たさない条件では拒否しない</b>: bootstrapで人数を揃えている途中などの変更を止めない（壊れていない状態を
  *       壊す変更だけを止める）。</li>

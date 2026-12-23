@@ -83,17 +83,23 @@ SELECT code FROM m_organization_unit WHERE deleted_flag = 0;
 -- @expect 1
 SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin';
 
--- @title 個人情報の操作は、個人情報の管理者の group の外では全て拒否されている
+-- @title 個人情報の操作は、管理者の2つの group の外では全て拒否されている
 -- @scope fresh
--- @expect 5
+-- @expect 4
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1 AND g.group_key <> 'privacy-admin';
+ WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1 AND g.group_key NOT IN ('privacy-admin', 'role-admin');
 
 -- @title 個人情報の管理者の group に、個人情報の操作の許可がある
 -- @scope fresh
 -- @expect 2
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE g.group_key = 'privacy-admin' AND a.deny_flag = 0 AND a.action_key IN ('*', 'privacy.*');
+
+-- @title 管理者（標準）の group に、個人情報の操作の許可があり、拒否が無い
+-- @scope fresh
+-- @expect 1
+SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
+ WHERE g.group_key = 'role-admin' AND a.deny_flag = 0 AND a.action_key = 'privacy.*';
 
 -- @title 個人情報の管理者の group に割り当てられた利用者がいない
 -- @scope fresh

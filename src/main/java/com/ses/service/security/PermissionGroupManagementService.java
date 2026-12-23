@@ -27,7 +27,7 @@ public interface PermissionGroupManagementService {
     /** 利用者と割当の一覧（設定 tenant の、論理削除されていない利用者）。 */
     IPage<PermissionAssignmentDto> pageAssignments(long current, long size, String keyword, String role);
 
-    /** 個人情報の管理（privacy-admin）の担当の今の人数。 */
+    /** 個人情報の機能を使える管理者（privacy-admin・role-admin）の今の人数。 */
     PrivacyAdministratorCountDto privacyAdministratorCount();
 }
 

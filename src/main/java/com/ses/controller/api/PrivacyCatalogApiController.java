@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>{@code GET /api/privacy/catalog}: 登録済み provider（列 allow-list・本人の導出規則）と、catalog の data element を
  * 登録済み／未登録（理由付き、{@code PROVIDER_UNREGISTERED} 等）に分けて返す。action は {@code privacy.catalog.view}
- * （privacy-admin だけが許可）。公開スイッチが OFF なら {@code FeatureSwitchFilter} と service 層の
+ * （privacy-admin・role-admin の管理者だけが許可）。公開スイッチが OFF なら {@code FeatureSwitchFilter} と service 層の
  * {@link PrivacyAccessGuard} がどちらも同じ本文の404を返す。書き込みの入口は持たない（catalog の変更は migration と
  * Plan Review だけで行う）。
  */

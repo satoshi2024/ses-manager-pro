@@ -38,7 +38,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
      */
     private static final Set<String> ADMINISTRATOR_GRANTS =
             Set.of("*", "permission.*", "mfa.*", "import.*", "import.metadata.*", "import.metadata.manage");
-    /** NF07 privacy action の接頭辞と resource wildcard（V191 の privacy-admin だけが許可で持つ）。 */
+    /** NF07 privacy action の接頭辞と resource wildcard（V191 の privacy-admin と、V241 の role-admin だけが許可で持つ）。 */
     private static final String PRIVACY_PREFIX = "privacy.";
     private static final String PRIVACY_WILDCARD = "privacy.*";
 
@@ -52,7 +52,19 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         if (authentication == null || !authentication.isAuthenticated() || !StringUtils.hasText(actionKey)) {
             return false;
         }
+        // 緊急の口座は、どの group でも privacy を使えない（#1017 で role-admin へ開いた後も同じ）。session の判定
+        // （PrivacyAccessGuard）は prod だけなので、導線・filter も同じ結果になるようここで先に拒む。
+        if (isPrivacyAction(actionKey) && isBreakGlassAccount(authentication)) {
+            return false;
+        }
         return evaluate(SecurityUtils.currentRole(), SecurityUtils::currentUserId, actionKey);
+    }
+
+    /** 緊急の口座か。OIDC の認証の名前は IdP の subject のことがあるため、主体の username で比べる。 */
+    private boolean isBreakGlassAccount(Authentication authentication) {
+        String username = authentication.getPrincipal() instanceof com.ses.config.LoginUser principal
+                ? principal.getUsername() : authentication.getName();
+        return oidcProperties.isBreakGlassUsername(username);
     }
 
     /**
@@ -122,8 +134,8 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                         return false;
                     }
                     // privacy と one-on-one.confidential の許可候補からは全体baseline '*' を外す（多重防御）。
-                    // '*' を複製した group が deny を欠いても開かない。privacy の許可根拠は privacy-admin の
-                    // 明示 'privacy.*' だけ、confidential の許可根拠は明示割当の 'one-on-one.confidential' だけ
+                    // '*' を複製した group が deny を欠いても開かない。privacy の許可根拠は privacy-admin・
+                    // role-admin の明示 'privacy.*' だけ、confidential の許可根拠は明示割当の 'one-on-one.confidential' だけ
                     // になる（#750。role-admin の '*' だけの一般管理者は機密メモを読めない）。
                     return matches(enabledGroupIds,
                             privacyAction || confidentialAction ? explicitAllowCandidates(actionKey) : candidates, 0);
@@ -201,7 +213,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     /**
      * 明示割当だけを許可根拠にする action の許可候補（全体baseline '*' は含めない）。
      *
-     * <p>privacy は action 本体と resource wildcard（{@code privacy.*}。privacy-admin だけが持つ）。
+     * <p>privacy は action 本体と resource wildcard（{@code privacy.*}。privacy-admin と role-admin だけが持つ）。
      * {@code one-on-one.confidential} は action 本体だけとし、{@code one-on-one.*} は数えない
      * （営業・HR・マネージャーの既定 group に seed 済みのため、resource wildcard を数えると
      * その group を併せ持つ管理者へ機密メモが開いてしまう。HR は role で許可済み）。</p>

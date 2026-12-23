@@ -505,11 +505,12 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
     /**
      * NF07 W-5 の privacy deny 不変条件（production-bridge-phased-plan.md §3.1.3）。
      *
-     * <p>設定tenantの有効なgroupのうち、全体baseline {@code '*'} の許可を持つもの（{@code privacy-admin} 以外）は、
+     * <p>設定tenantの有効なgroupのうち、全体baseline {@code '*'} の許可を持つもの（{@code privacy-admin} と、#1017 で
+     * privacy.* を許可した {@code role-admin} 以外）は、
      * 全て {@code privacy.*} の拒否行を持たなければならない。1件でも欠ければ起動を止め、group keyだけを出す
      * （action行の内容や利用者は出さない）。{@code AuthorizationServiceImpl} は privacy の許可候補から {@code '*'} を
      * 外しているため欠けても privacy は開かないが、運用上の誤り（V191 の後に '*' を複製したgroup等）を早期に知らせる。
-     * {@code privacy-admin} 自体の欠落・無効は起動を止めない（flag OFF なら使わないため）。
+     * {@code privacy-admin}・{@code role-admin} の privacy の許可行の欠落・無効は起動を止めない（flag OFF なら使わないため）。
      * 照会できない場合は確認できないとして起動を止める（fail-closed）。
      */
     private void validatePrivacyDenyInvariant(List<String> errors) {
@@ -527,7 +528,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
             return;
         }
         if (!missing.isEmpty()) {
-            errors.add("全体baseline('*')を持つpermission groupにprivacy.*の拒否行がありません（privacy-admin以外は必須）: "
+            errors.add("全体baseline('*')を持つpermission groupにprivacy.*の拒否行がありません（privacy-admin・role-admin以外は必須）: "
                     + String.join(",", new java.util.TreeSet<>(missing)));
         }
     }

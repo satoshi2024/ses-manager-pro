@@ -651,12 +651,12 @@ compliance:
 # 全ての profile（prod を含む）でこの値が開閉の正本で、PRIVACY_RETENTION_ENABLED=false で閉じる。
 # OFFの間は登録済みの /api/privacy/policies が404になり（FeatureSwitchFilter と PrivacyAccessGuard）、policy source は
 # 読まずに POLICY_UNKNOWN を返す。登録していない /api/privacy/<x> には handler が無く guard も通らないため、
-# privacy-admin 以外の管理者は403（MenuPermissionFilter）、privacy-admin は Spring の404になる。
+# privacy の権限（privacy-admin・role-admin の管理者）が無い利用者は403（MenuPermissionFilter）、ある管理者は Spring の404になる。
 # 本人請求（DSAR）の画面と流れは撤去した。撤去の前に作られた開示 package は期限の後に削除する scheduler だけが残る。
 # 法的な値（保持期間等）はここへ書かない。ONでも、hold の開始は Journal の接続（PRIVACY_JOURNAL_*）と appender の権限が揃うまで
 # 409・503 で断り、hold の解除と policy の登録・有効化は trust 文書が揃うまで404になる（起動は止めない）。prod の起動時には
-# PrivacyProductionConfigurationValidator が privacy-admin の有効な管理者1名以上等の条件を検査し、満たさなければ WARN を出す
-# （2026-12-17 の利用者決定で privacy-admin は1名で運用できる）。
+# PrivacyProductionConfigurationValidator が privacy の有効な管理者（privacy-admin・role-admin）1名以上等の条件を検査し、満たさなければ WARN を出す
+# （2026-12-17 の利用者決定で1名で運用できる）。
 privacy:
   retention:
     enabled: ${PRIVACY_RETENTION_ENABLED:true}

@@ -198,7 +198,7 @@
             if (row && !row.self) { openEdit(row); }
         });
         $('#permissionGroupOptions').on('change', '.permission-group-option', function () {
-            // 「個人情報の管理」と「管理者（標準）」は同時に割り当てられないため、選んだ方だけを残す。
+            // 「個人情報の管理」と「管理者（標準）」はどちらか一方で足りる（使える機能は同じ。#1017）ため、選んだ方だけを残す。
             if (!this.checked) { return; }
             var key = $(this).attr('data-group-key');
             var opposite = key === PRIVACY_ADMIN ? 'role-admin' : (key === 'role-admin' ? PRIVACY_ADMIN : null);

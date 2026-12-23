@@ -374,14 +374,15 @@ class ActionPermissionMatrixTest {
             "privacy.unknown-sub.view");
 
     @Test
-    void privacy系actionはprivacy_admin所属の管理者だけに許可される() {
+    void privacy系actionはprivacy_adminかrole_admin所属の管理者だけに許可される() {
         for (String action : PRIVACY_ACTIONS) {
             assertTrue(authorizationService.isAllowed(authenticate(9005L, "管理者"), action),
                     "privacy-adminだけの管理者に " + action + " が拒否された");
-            assertFalse(authorizationService.isAllowed(authenticate(9007L, "管理者"), action),
-                    "role-adminだけの管理者に " + action + " が許可された");
-            assertFalse(authorizationService.isAllowed(authenticate(9008L, "管理者"), action),
-                    "role-adminとprivacy-adminの両方の管理者に " + action + " が許可された");
+            // #1017: 管理者（標準）のままで使える
+            assertTrue(authorizationService.isAllowed(authenticate(9007L, "管理者"), action),
+                    "role-adminだけの管理者に " + action + " が拒否された");
+            assertTrue(authorizationService.isAllowed(authenticate(9008L, "管理者"), action),
+                    "role-adminとprivacy-adminの両方の管理者に " + action + " が拒否された");
             assertFalse(authorizationService.isAllowed(authenticate(9000L, "管理者"), action),
                     "group未割当の管理者に " + action + " が許可された");
             assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), action));
@@ -395,8 +396,13 @@ class ActionPermissionMatrixTest {
     }
 
     @Test
-    void privacy_adminとrole_adminの両方に所属すると拒否優先でprivacyは使えない() {
-        Authentication both = authenticate(9008L, "管理者");
+    void role_adminの管理者も他のgroupの拒否行があれば拒否優先でprivacyは使えない() {
+        // 9013: 管理者を role-admin と role-sales（privacy.* の拒否行を持つ）の両方へ所属させる
+        for (int groupId : new int[]{1, 2}) {
+            jdbcTemplate.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                    + "VALUES ('default', 9013, ?, CURRENT_TIMESTAMP, 0)", groupId);
+        }
+        Authentication both = authenticate(9013L, "管理者");
         for (String action : PRIVACY_ACTIONS) {
             assertFalse(authorizationService.isAllowed(both, action), action);
         }
@@ -508,23 +514,25 @@ class ActionPermissionMatrixTest {
     }
 
     @Test
-    void privacyの権限seedはprivacy_admin以外の全groupでdenyしprivacy_adminだけが明示許可を持つ() {
-        for (int groupId : new int[]{1, 2, 3, 4, 5}) {
+    void privacyの権限seedは管理者の2group以外の全groupでdenyしprivacy_adminとrole_adminだけが明示許可を持つ() {
+        for (int groupId : new int[]{2, 3, 4, 5}) {
             assertEquals(1, jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM t_permission_group_action WHERE group_id = ? "
                             + "AND action_key = 'privacy.*' AND deny_flag = 1", Integer.class, groupId),
                     "group " + groupId + " に privacy.* の deny が必要");
         }
-        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action "
-                + "WHERE group_id = 6 AND action_key = '*' AND deny_flag = 0", Integer.class));
-        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action "
-                + "WHERE group_id = 6 AND action_key = 'privacy.*' AND deny_flag = 0", Integer.class));
+        for (int groupId : new int[]{1, 6}) {
+            for (String key : List.of("*", "privacy.*")) {
+                assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action "
+                        + "WHERE group_id = ? AND action_key = ? AND deny_flag = 0", Integer.class, groupId, key));
+            }
+        }
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action "
                 + "WHERE group_id = 6 AND deny_flag = 1", Integer.class));
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_permission_group g "
-                + "WHERE g.group_key <> 'privacy-admin' AND NOT EXISTS (SELECT 1 FROM t_permission_group_action a "
+                + "WHERE g.group_key NOT IN ('privacy-admin', 'role-admin') AND NOT EXISTS (SELECT 1 FROM t_permission_group_action a "
                 + "WHERE a.group_id = g.id AND a.action_key = 'privacy.*' AND a.deny_flag = 1)", Integer.class),
-                "privacy-admin以外で privacy.* の deny を持たない group がある");
+                "privacy-admin・role-admin以外で privacy.* の deny を持たない group がある");
         assertEquals("privacy-admin", jdbcTemplate.queryForObject(
                 "SELECT group_key FROM m_permission_group WHERE id = 6", String.class));
     }

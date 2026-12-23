@@ -13,7 +13,7 @@ INSERT INTO m_permission_group (id, tenant_id, group_key, group_name, enabled, d
   (3, 'default', 'role-hr',      'HR既定権限',           1, 0),
   (4, 'default', 'role-manager', 'マネージャー既定権限', 1, 0),
   (5, 'default', 'role-member',  '要員既定権限',         1, 0),
-  -- V191: 管理者専用 group（privacy.* の唯一の許可根拠）
+  -- V191: 管理者専用 group
   (6, 'default', 'privacy-admin', 'プライバシー管理（管理者専用）', 1, 0);
 
 -- V64の明示許可（抜粋: baselineと重なるが実DBにも残るため同じ状態にする）
@@ -113,12 +113,12 @@ INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_fla
   ('default', 3, 'certification-learning-gap.*', 0, 0),
   ('default', 4, 'certification-learning-gap.*', 0, 0);
 
--- V191: privacy.* は privacy-admin だけが許可し（'*' と privacy.* の明示許可）、他の全 group は deny する。
--- privacy の判定では '*' を許可根拠に数えないため、group 6 の許可根拠は privacy.* の行だけである。
+-- V191・V241: privacy.* は privacy-admin と role-admin が許可し（'*' と privacy.* の明示許可）、他の全 group は deny する。
+-- privacy の判定では '*' を許可根拠に数えないため、group 1・6 の許可根拠は privacy.* の行だけである。
 INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
   ('default', 6, '*', 0, 0),
   ('default', 6, 'privacy.*', 0, 0),
-  ('default', 1, 'privacy.*', 1, 0),
+  ('default', 1, 'privacy.*', 0, 0),
   ('default', 2, 'privacy.*', 1, 0),
   ('default', 3, 'privacy.*', 1, 0),
   ('default', 4, 'privacy.*', 1, 0),
@@ -144,7 +144,7 @@ INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, 
   ('default', 9003, 4, CURRENT_TIMESTAMP, 0),
   ('default', 9004, 5, CURRENT_TIMESTAMP, 0),
   -- NF07 W-5（ActionPermissionMatrixTest）: 9005=管理者・privacy-admin だけ、9006=営業・privacy-admin だけ（誤割当の再現）、
-  -- 9007=管理者・role-admin だけ、9008=管理者・privacy-admin と role-admin の両方（deny 優先で privacy は不可）。
+  -- 9007=管理者・role-admin だけ、9008=管理者・privacy-admin と role-admin の両方（どちらも privacy を許可。#1017）。
   ('default', 9005, 6, CURRENT_TIMESTAMP, 0),
   ('default', 9006, 6, CURRENT_TIMESTAMP, 0),
   ('default', 9007, 1, CURRENT_TIMESTAMP, 0),

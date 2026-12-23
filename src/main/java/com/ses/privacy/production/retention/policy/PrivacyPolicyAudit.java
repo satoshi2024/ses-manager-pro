@@ -13,7 +13,7 @@ import java.util.Objects;
  *
  * <p>本文（URI）に入れるのは行 ID・policy ID・revision・digest の先頭・authority・key・data element・action・provider と、拒否の
  * 固定 code だけで、envelope の bytes・署名・法的な値（保持期間・起算 trigger・処分方式）・subject 識別子は入れない
- * （{@code /api/audit-logs} は privacy-admin 以外の管理者も見られるため）。1行は {@value #MAX_URI} 文字以内。登録・有効化の監査は
+ * （{@code /api/audit-logs} は privacy の権限が無い管理者も見られるため）。1行は {@value #MAX_URI} 文字以内。登録・有効化の監査は
  * 状態の変更と同じ transaction で書き、記録できなければ例外を返して変更も失敗させる。
  */
 final class PrivacyPolicyAudit {

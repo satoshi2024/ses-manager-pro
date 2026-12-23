@@ -1,7 +1,7 @@
 package com.ses.dto.user;
 
 /**
- * 個人情報の管理（privacy-admin）の担当の人数。
+ * 個人情報の機能を使える管理者（privacy-admin・role-admin。#1017）の人数。
  *
  * @param available  この環境で数えるか（数える部品は本番の環境だけにある）
  * @param verifiable 照会できたか
