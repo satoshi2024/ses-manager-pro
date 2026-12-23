@@ -372,6 +372,9 @@ public final class SafeErrorPolicy {
                     safeArgs = workerEmploymentArgs(exception, source, locale);
                 }
                 if (safeArgs == null) {
+                    safeArgs = documentMissingItemArgs(exception, source, locale);
+                }
+                if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
@@ -524,6 +527,37 @@ public final class SafeErrorPolicy {
             }
             String label = source.getMessage(
                     WORKER_EMPLOYMENT_ARG_KEY + ".field." + trimmed, null, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            if (label != null && !label.isBlank()) {
+                labels.add(label);
+            }
+        }
+        return new Object[]{labels.isEmpty() ? "入力値" : String.join("、", labels)};
+    }
+
+    /**
+     * 法定帳票の必須項目不足（#1024）。差し込み値は不足項目の文言key列
+     * （サーバ固定の語彙。cpp.* / doc.* の項目名keyだけ）で、利用者入力は含まない。
+     * 表示時に項目名へ利用者の言語で解決する。カタログに無いkeyは落とす。
+     */
+    private static Object[] documentMissingItemArgs(BusinessException exception,
+                                                    org.springframework.context.MessageSource source,
+                                                    java.util.Locale locale) {
+        if (!"contract.compliance.missingDocumentItems".equals(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String keys)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String key : keys.split(",")) {
+            String trimmed = key.trim();
+            if (!trimmed.matches("(cpp|doc)\\.[A-Za-z0-9.]+")
+                    || !isAllowedMessageKey(trimmed)) {
+                continue;
+            }
+            String label = source.getMessage(trimmed, null, null,
                     locale == null ? java.util.Locale.getDefault() : locale);
             if (label != null && !label.isBlank()) {
                 labels.add(label);

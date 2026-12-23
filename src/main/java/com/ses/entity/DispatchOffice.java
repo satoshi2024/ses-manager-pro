@@ -50,6 +50,19 @@ public class DispatchOffice extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer fiscalYearEndMonth;
 
+    /**
+     * 法定帳票の長文項目の既定文（#1024）。契約詳細へ入れて契約ごとに直せる。
+     * 初期値は空で、法的な文案をシステムが勝手に決めない。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String defaultComplaintHandlingDetail;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String defaultContractTerminationStabilityDetail;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String defaultDisputePreventionDetail;
+
     /** 既定の事業所か（1: 既定）。同一法人（NULL同士も同一）で既定は1件だけ。 */
     private Integer defaultFlag;
 

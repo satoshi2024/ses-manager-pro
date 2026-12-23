@@ -159,6 +159,10 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
         office.setLicenseNumber(trimToNull(request.getLicenseNumber()));
         office.setLicenseValidTo(request.getLicenseValidTo());
         office.setFiscalYearEndMonth(request.getFiscalYearEndMonth());
+        office.setDefaultComplaintHandlingDetail(trimToNull(request.getDefaultComplaintHandlingDetail()));
+        office.setDefaultContractTerminationStabilityDetail(
+                trimToNull(request.getDefaultContractTerminationStabilityDetail()));
+        office.setDefaultDisputePreventionDetail(trimToNull(request.getDefaultDisputePreventionDetail()));
         if (request.getDefaultFlag() != null) {
             office.setDefaultFlag(Boolean.TRUE.equals(request.getDefaultFlag()) ? 1 : 0);
         } else if (!update) {

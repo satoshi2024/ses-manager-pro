@@ -71,6 +71,10 @@ public class NotificationGenerateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LaborAgreementService laborAgreementService;
 
+    /** マージン率等の未確定通知（#1027）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DispatchMarginService dispatchMarginService;
+
     public void generateAll() {
         // 通知生成はHTTP主体の暗黙tenantにも、無指定のdefaultにも依存しない。
         tenant();
@@ -90,6 +94,7 @@ public class NotificationGenerateService {
         acceptanceRejected();
         attendanceDiscrepancyWarning();
         laborAgreementExpiry();
+        dispatchMarginUnconfirmed();
     }
 
     /**
@@ -104,6 +109,21 @@ public class NotificationGenerateService {
             laborAgreementService.notifyExpiringAgreements(LocalDate.now());
         } catch (Exception e) {
             log.warn("労使協定の期限通知の生成に失敗しました: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * マージン率等の情報提供が事業年度終了から設定月数を過ぎても未確定ならHRへ通知する（#1027）。
+     * 重複防止は事業所・年度を含むdedupe keyで行う。
+     */
+    public void dispatchMarginUnconfirmed() {
+        if (dispatchMarginService == null) {
+            return;
+        }
+        try {
+            dispatchMarginService.notifyOverdueUnconfirmed();
+        } catch (Exception e) {
+            log.warn("マージン率等の未確定通知の生成に失敗しました: {}", e.getMessage());
         }
     }
 

@@ -42,6 +42,19 @@ public class DispatchOfficeSaveRequest {
     @Max(value = 12, message = "dispatchMgmt.validation.fiscalYearEndMonthRange")
     private Integer fiscalYearEndMonth;
 
+    /**
+     * 法定帳票の長文項目の既定文（#1024）。初期値は空で、
+     * 法的な文案をシステムが勝手に決めない。契約ごとに直せる。
+     */
+    @Size(max = 10000, message = "dispatchMgmt.validation.defaultTextTooLong")
+    private String defaultComplaintHandlingDetail;
+
+    @Size(max = 10000, message = "dispatchMgmt.validation.defaultTextTooLong")
+    private String defaultContractTerminationStabilityDetail;
+
+    @Size(max = 10000, message = "dispatchMgmt.validation.defaultTextTooLong")
+    private String defaultDisputePreventionDetail;
+
     /** 既定の事業所にするか。明示指定を尊重し、既定が無い状態も許す。 */
     private Boolean defaultFlag;
 

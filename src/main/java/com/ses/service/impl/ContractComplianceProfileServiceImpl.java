@@ -93,6 +93,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.compliance.LimitationDateService limitationDateService;
+    /** 複数休憩（#1024）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ComplianceBreakDetailMapper breakDetailMapper;
 
     @Override
     public ContractComplianceProfileDetailDto detail(Long contractId) {
@@ -143,6 +146,10 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         dto.setLaborAgreementValidTo("営業".equals(role) || profile == null
                 ? null : laborAgreementValidTo(profile.getLaborAgreementId()));
         dto.setLimitationAssessment(limitationAssessment(contract, profile, role));
+        dto.setBreakDetails(breakDetails(contractId, profile));
+        // 既定文は長文項目（機微）のため管理者・HRだけに返す（#1024）。
+        dto.setDispatchOfficeDefaultTexts(
+                "FULL".equals(maskLevel(role)) ? dispatchOfficeDefaultTexts() : Map.of());
         dto.setMaskLevel(maskLevel(role));
         dto.setCanEdit(!"営業".equals(role));
         return dto;
@@ -186,6 +193,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             normalizeLimitationExemption(dto, contract);
         }
         applyDefaultDispatchOffice(dto, contract);
+        syncLegacyBreakColumns(dto);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
             guardTreatmentUnchanged(dto, existing);
@@ -216,6 +224,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 throw BusinessException.of(409, "contract.compliance.versionConflict");
             }
         }
+        saveBreakDetails(contract, dto);
         return detail(contractId);
     }
 
@@ -385,7 +394,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         } else if ("営業".equals(role)) {
             Set<String> allowed = new LinkedHashSet<>(P2_ALLOWED_FIELDS);
             for (String field : editableFields()) {
-                if (!allowed.contains(field)) {
+                // 休憩の複数入力はprofileの列ではなくdetail表で持つ。就業条件として営業にも見せる。
+                if (!allowed.contains(field) && !"breakDetails".equals(field)) {
                     maskField(profile, field);
                 }
             }
@@ -468,6 +478,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         requireLength(dto.getPensionInsuranceMissingReason(), 500, "contract.compliance.tooLong.pensionInsuranceMissingReason");
         requireLength(dto.getEmploymentInsuranceStatus(), 20, "contract.compliance.tooLong.employmentInsuranceStatus");
         requireLength(dto.getEmploymentInsuranceMissingReason(), 500, "contract.compliance.tooLong.employmentInsuranceMissingReason");
+        requireLength(dto.getComplaintHandlingDetail(), 10000, "contract.compliance.tooLong.complaintHandlingDetail");
+        requireLength(dto.getContractTerminationStabilityDetail(), 10000, "contract.compliance.tooLong.contractTerminationStabilityDetail");
+        requireLength(dto.getDisputePreventionDetail(), 10000, "contract.compliance.tooLong.disputePreventionDetail");
         requireLength(dto.getInstructionRoute(), 10000, "contract.compliance.tooLong.instructionRoute");
         requireLength(dto.getAcceptanceMethod(), 255, "contract.compliance.tooLong.acceptanceMethod");
 
@@ -499,6 +512,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         requireFlag("contract.compliance.invalidFlag", dto.getBenefitsProvidedFlag());
         requireFlag("contract.compliance.invalidFlag", dto.getAgreementTargetFlag());
         requireFlag("contract.compliance.invalidFlag", dto.getSubcontractAllowed());
+        requireFlag("contract.compliance.invalidFlag", dto.getAgreementTargetOnlyFlag());
+        requireFlag("contract.compliance.invalidFlag", dto.getIndefiniteOrOver60OnlyFlag());
+        validateBreakDetails(dto);
         if (dto.getWorkplaceId() != null) {
             Workplace workplace = workplaceMapper.selectById(dto.getWorkplaceId());
             if (workplace == null) {
@@ -833,6 +849,193 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
 
     private void restoreSensitive(ContractComplianceProfile profile, Map<String, Object> values) {
         values.forEach((field, value) -> writeField(profile, field, value));
+    }
+
+
+    // ===== 休憩（複数可、#1024） =====
+
+    /** 現在の休憩（detail行の一式、無ければ旧1件の値、どちらも無ければ空）。 */
+    private List<ContractComplianceProfileSaveDto.BreakDetailDto> breakDetails(
+            Long contractId, ContractComplianceProfile profile) {
+        List<com.ses.service.compliance.ComplianceBreaks.BreakTime> breaks =
+                currentBreaks(contractId, profile);
+        if (breaks == null) {
+            return List.of();
+        }
+        return breaks.stream().map(breakTime -> {
+            ContractComplianceProfileSaveDto.BreakDetailDto dto =
+                    new ContractComplianceProfileSaveDto.BreakDetailDto();
+            dto.setStartMinute(breakTime.startMinute());
+            dto.setEndMinute(breakTime.endMinute());
+            return dto;
+        }).toList();
+    }
+
+    private List<com.ses.service.compliance.ComplianceBreaks.BreakTime> currentBreaks(
+            Long contractId, ContractComplianceProfile profile) {
+        if (breakDetailMapper != null) {
+            List<com.ses.entity.ComplianceBreakDetail> rows = breakDetailMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                            .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contractId)
+                            .orderByAsc(com.ses.entity.ComplianceBreakDetail::getId));
+            List<com.ses.service.compliance.ComplianceBreaks.BreakTime> current =
+                    com.ses.service.compliance.ComplianceBreaks.currentFromDetails(
+                            rows, profile == null ? null : profile.getWorkStartMinute());
+            if (current != null) {
+                return current;
+            }
+        }
+        if (profile == null || profile.getBreakStartMinute() == null
+                || profile.getBreakEndMinute() == null) {
+            return null;
+        }
+        return com.ses.service.compliance.ComplianceBreaks.fromLegacy(
+                profile.getBreakStartMinute(), profile.getBreakEndMinute());
+    }
+
+    /** 休憩の入力検証（件数・時刻・重なり）。 */
+    private void validateBreakDetails(ContractComplianceProfileSaveDto dto) {
+        List<ContractComplianceProfileSaveDto.BreakDetailDto> breaks = dto.getBreakDetails();
+        if (breaks == null || breaks.size() > 6) {
+            throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+        }
+        List<int[]> spans = new ArrayList<>();
+        for (ContractComplianceProfileSaveDto.BreakDetailDto breakDetail : breaks) {
+            if (breakDetail == null || breakDetail.getStartMinute() == null
+                    || breakDetail.getEndMinute() == null) {
+                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+            }
+            requireMinutes("contract.compliance.invalidBreakMinutes", breakDetail.getStartMinute());
+            requireMinutes("contract.compliance.invalidBreakMinutes", breakDetail.getEndMinute());
+            int startOffset = com.ses.service.compliance.ComplianceBreaks.offsetMinute(
+                    breakDetail.getStartMinute(), dto.getWorkStartMinute());
+            int duration = new com.ses.service.compliance.ComplianceBreaks.BreakTime(
+                    breakDetail.getStartMinute(), breakDetail.getEndMinute()).durationMinutes();
+            if (duration <= 0 || duration > 720) {
+                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+            }
+            spans.add(new int[]{startOffset, startOffset + duration});
+        }
+        spans.sort(java.util.Comparator.comparingInt(span -> span[0]));
+        for (int i = 1; i < spans.size(); i++) {
+            if (spans.get(i)[0] < spans.get(i - 1)[1]) {
+                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+            }
+        }
+    }
+
+    /** 旧1件の列は最初の休憩にそろえる（既存の読み手を壊さない）。 */
+    private void syncLegacyBreakColumns(ContractComplianceProfileSaveDto dto) {
+        List<ContractComplianceProfileSaveDto.BreakDetailDto> breaks = dto.getBreakDetails();
+        if (breaks == null || breaks.isEmpty()) {
+            dto.setBreakStartMinute(null);
+            dto.setBreakEndMinute(null);
+        } else {
+            dto.setBreakStartMinute(breaks.get(0).getStartMinute());
+            dto.setBreakEndMinute(breaks.get(0).getEndMinute());
+        }
+    }
+
+    /**
+     * 休憩を append-only の detail行へ書く。現在の一式と同じなら書かない。
+     * 空にした場合は取消の一式を書き、「休憩なし」の明示として残す。
+     */
+    private void saveBreakDetails(Contract contract, ContractComplianceProfileSaveDto dto) {
+        if (breakDetailMapper == null) {
+            return;
+        }
+        List<com.ses.service.compliance.ComplianceBreaks.BreakTime> next = dto.getBreakDetails()
+                .stream()
+                .map(b -> new com.ses.service.compliance.ComplianceBreaks.BreakTime(
+                        b.getStartMinute(), b.getEndMinute()))
+                .toList();
+        ContractComplianceProfile saved = profileMapper.selectOne(
+                new LambdaQueryWrapper<ContractComplianceProfile>()
+                        .eq(ContractComplianceProfile::getContractId, contract.getId()));
+        List<com.ses.service.compliance.ComplianceBreaks.BreakTime> current =
+                currentBreaks(contract.getId(), saved);
+        if (next.equals(current == null ? List.of() : current)
+                && (current != null || next.isEmpty())) {
+            // 旧1件の値と同じ、または未入力のまま空なら行を増やさない。
+            // ただし旧1件からの一式化は、次回以降の比較相手をdetail行にするため書く。
+            if (current != null && hasBreakDetailRows(contract.getId())) {
+                return;
+            }
+            if (next.isEmpty()) {
+                return;
+            }
+        }
+        String setId = java.util.UUID.randomUUID().toString();
+        boolean first = !hasBreakDetailRows(contract.getId());
+        String supersedes = latestBreakEventId(contract.getId());
+        java.time.LocalDateTime occurredAt = java.time.LocalDateTime.now();
+        if (next.isEmpty()) {
+            // 取消の一式（元の1件目を写す）。現在値が無い場合はここへ来ない。
+            com.ses.service.compliance.ComplianceBreaks.BreakTime previous = current.get(0);
+            insertBreakRow(contract, dto, setId, 1, previous, "CANCELLED", supersedes, occurredAt);
+            return;
+        }
+        for (int i = 0; i < next.size(); i++) {
+            insertBreakRow(contract, dto, setId, i + 1, next.get(i),
+                    first ? "CREATED" : "CORRECTED", supersedes, occurredAt);
+        }
+    }
+
+    private boolean hasBreakDetailRows(Long contractId) {
+        return breakDetailMapper.selectCount(
+                new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                        .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contractId)) > 0;
+    }
+
+    private String latestBreakEventId(Long contractId) {
+        List<com.ses.entity.ComplianceBreakDetail> rows = breakDetailMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                        .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contractId)
+                        .orderByDesc(com.ses.entity.ComplianceBreakDetail::getId)
+                        .last("LIMIT 1"));
+        return rows.isEmpty() ? null : rows.get(0).getEventId();
+    }
+
+    private void insertBreakRow(Contract contract, ContractComplianceProfileSaveDto dto,
+                                String setId, int breakNo,
+                                com.ses.service.compliance.ComplianceBreaks.BreakTime breakTime,
+                                String eventType, String supersedes,
+                                java.time.LocalDateTime occurredAt) {
+        com.ses.entity.ComplianceBreakDetail row = new com.ses.entity.ComplianceBreakDetail();
+        row.setTenantId("default");
+        row.setContractId(contract.getId());
+        row.setEventId(setId + "-" + breakNo);
+        row.setEventType(eventType);
+        row.setSupersedesEventId(supersedes);
+        if (!"CREATED".equals(eventType)) {
+            row.setCorrectionReason("契約詳細の休憩入力（#1024）");
+        }
+        row.setActorUserId(SecurityUtils.currentUserId());
+        row.setOccurredAt(occurredAt);
+        row.setEffectiveFrom(dto.getDispatchPeriodStart());
+        row.setEffectiveTo(dto.getDispatchPeriodEnd());
+        row.setBreakNo(breakNo);
+        int startOffset = com.ses.service.compliance.ComplianceBreaks.offsetMinute(
+                breakTime.startMinute(), dto.getWorkStartMinute());
+        row.setStartOffsetMinute(startOffset);
+        row.setEndOffsetMinute(startOffset + breakTime.durationMinutes());
+        breakDetailMapper.insert(row);
+    }
+
+    /** 派遣元事業所ごとの既定文（管理者・HRだけ）。既定文は空のことがある。 */
+    private Map<Long, ContractComplianceProfileDetailDto.OfficeDefaultTextsDto>
+            dispatchOfficeDefaultTexts() {
+        Map<Long, ContractComplianceProfileDetailDto.OfficeDefaultTextsDto> result =
+                new java.util.LinkedHashMap<>();
+        for (DispatchOffice office : dispatchOfficeMapper.selectList(
+                new LambdaQueryWrapper<DispatchOffice>().orderByAsc(DispatchOffice::getId))) {
+            result.put(office.getId(),
+                    new ContractComplianceProfileDetailDto.OfficeDefaultTextsDto(
+                            office.getDefaultComplaintHandlingDetail(),
+                            office.getDefaultContractTerminationStabilityDetail(),
+                            office.getDefaultDisputePreventionDetail()));
+        }
+        return result;
     }
 
     // ===== 共通 =====
