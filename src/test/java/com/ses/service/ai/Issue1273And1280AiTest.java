@@ -40,7 +40,7 @@ class Issue1273And1280AiTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"口座番号は1234567です", "みずほ銀行 渋谷支店 普通 1234567", "普通預金 1234567",
-            "口座番号：１２３４５６７", "記号 12345 番号 1234567"})
+            "口座番号：１２３４５６７", "口座: みずほ銀行 渋谷支店 1234567", "記号 12345 番号 1234567"})
     void 口座番号を伏せる(String text) {
         assertThat(AiPiiMasker.maskContacts(text)).contains("[MASKED]").doesNotContain("1234567", "12345");
     }
@@ -123,5 +123,20 @@ class Issue1273And1280AiTest {
             environment.setProperty("app.upload.base-path", value);
         }
         return new ProductionUploadPathValidator(environment);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2019-04-01 生命保険システムの保守", "2019/04/01 生成AIの検証", "2020年4月1日 生体認証の導入",
+            "銀行の口座管理システム 2019/04から参画", "証券口座開設システム 500名規模", "口座振替バッチ 1200本",
+            "普通 2020/04から参画"})
+    void 業務経歴の日付と数量は伏せない(String text) {
+        assertThat(AiPiiMasker.maskContacts(text)).isEqualTo(text);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1985年4月12日生", "1985/04/12生、男性", "(1985年4月12日生)", "1985年4月12日生の要員"})
+    void 生だけが付く生年月日も伏せる(String text) {
+        assertThat(AiPiiMasker.maskContacts(text))
+                .doesNotContain("1985").doesNotContain("12");
     }
 }
