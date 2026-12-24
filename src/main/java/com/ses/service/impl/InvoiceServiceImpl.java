@@ -110,6 +110,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired
     private CustomerContactService customerContactService;
 
+    /** 督促雛形の種別検証用（#1217）。未配線の単体テストsliceでは検証を省く（本番では配線される）。 */
+    @Autowired(required = false)
+    private com.ses.service.EmailTemplateService emailTemplateService;
+
     /** 発行法人プロフィール（#823）。テストslice等で無い場合はlegacy設定へフォールバックする。 */
     @Autowired(required = false)
     private com.ses.service.IssuerProfileService issuerProfileService;
@@ -1443,6 +1447,12 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     @Override
     public MailDispatchResult sendReminder(Long invoiceId, Long templateId, Long contactId) {
+        return sendReminder(invoiceId, templateId, contactId, false);
+    }
+
+    @Override
+    public MailDispatchResult sendReminder(Long invoiceId, Long templateId, Long contactId,
+                                           boolean useLegacyRecipient) {
         Invoice invoice = baseMapper.selectById(invoiceId);
         if (invoice == null) {
             throw BusinessException.of("error.invoice.notFound");
@@ -1455,14 +1465,21 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || !InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), today)) {
             throw BusinessException.of("error.invoice.reminderNotAllowed");
         }
+        assertReminderTemplate(templateId);
+        // 同日に督促済み（受付・送信済）なら再送しない（#1217。失敗・ドライランは再送可）。
+        if (reminderSentOn(invoiceId, today)) {
+            throw BusinessException.of(409, "error.invoice.reminderSentToday");
+        }
 
         Customer customer = customerMapper.selectById(invoice.getCustomerId());
-        String to = contactId != null && customerContactService != null
-                ? customerContactService.resolveRecipientEmail(invoice.getCustomerId(), contactId, today)
-                : customer != null ? customer.getContactEmail() : null;
-        if (to == null || to.isBlank()) {
+        if (customer == null) {
+            throw BusinessException.of("error.invoice.customerNotFound");
+        }
+        ReminderRecipient recipient = resolveReminderRecipient(invoice.getCustomerId(), customer, contactId, useLegacyRecipient, today);
+        if (recipient == null) {
             throw BusinessException.of("error.invoice.customerEmailMissing");
         }
+        String to = recipient.email();
 
         // 督促残高は部分返還を差し引いた実効請求額から入金を引く（#858-10）。
         BigDecimal balance = effectiveTotal(invoice).subtract(sumPaid(invoiceId));
@@ -1479,10 +1496,72 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         params.put("dueDate", invoice.getDueDate().toString());
         params.put("overdueDays", String.valueOf(overdueDays));
 
-        if (contactId != null) {
-            return mailService.sendWithTemplate(templateId, params, to, invoiceId, contactId, null);
+        return mailService.sendWithTemplate(templateId, params, to, invoiceId, recipient.contactId(), null,
+                com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER);
+    }
+
+    /** 督促の宛先（担当者IDは旧連絡先宛てのとき null）。 */
+    private record ReminderRecipient(Long contactId, String email) {
+    }
+
+    /**
+     * 督促の宛先決定（#1217。行督促・一括督促で共通）。
+     * 担当者明示時はその担当者、旧連絡先明示時は顧客の旧連絡先、それ以外は主担当（★）→旧連絡先の順。
+     * 旧連絡先は今の顧客画面に入力欄が無いため、主担当を先に見ることが画面で作った顧客への送信条件になる。
+     * 宛先が決まらなければ null。
+     */
+    private ReminderRecipient resolveReminderRecipient(Long customerId, Customer customer, Long contactId,
+                                                       boolean useLegacyRecipient, LocalDate asOf) {
+        if (contactId != null && customerContactService != null) {
+            return new ReminderRecipient(contactId,
+                    customerContactService.resolveRecipientEmail(customerId, contactId, asOf));
         }
-        return mailService.sendWithTemplate(templateId, params, to, invoiceId);
+        if (!useLegacyRecipient && customerContactService != null) {
+            CustomerContactService.Recipient primary =
+                    customerContactService.resolvePrimaryRecipient(customerId, asOf);
+            if (primary != null && primary.email() != null && !primary.email().isBlank()) {
+                return new ReminderRecipient(primary.contactId(), primary.email());
+            }
+        }
+        String legacy = customer.getContactEmail();
+        return legacy == null || legacy.isBlank() ? null : new ReminderRecipient(null, legacy);
+    }
+
+    /**
+     * 督促に使える雛形か検証する（#1217）。要員提案メール等を督促に使うと変数が解決できず、
+     * 解決できてしまえば誤った文面が客先へ届くため、種別「請求督促」（と旧シード名）以外は拒否する。
+     */
+    private void assertReminderTemplate(Long templateId) {
+        if (templateId == null) {
+            throw BusinessException.of(400, "error.invoice.reminderTemplateInvalid");
+        }
+        if (emailTemplateService == null) {
+            return;
+        }
+        com.ses.entity.EmailTemplate template = emailTemplateService.getById(templateId);
+        if (template == null || !template.hasInvoiceReminderType()) {
+            throw BusinessException.of(400, "error.invoice.reminderTemplateInvalid");
+        }
+    }
+
+    /**
+     * その日に督促を受け付け・送信済みか（#1217）。
+     * 判断: 注意表示ではなく拒否する。督促は客先向けで同日の二通目は誤送信の可能性が高く、
+     * 正当な再送は翌日で足りる。送信失敗（FAILED）とドライラン（DRY_RUN、実際には届いていない）は
+     * 再送を妨げない。請求書送付メールは purpose で除く。purpose 導入前の旧行は判定できない。
+     */
+    private boolean reminderSentOn(Long invoiceId, LocalDate date) {
+        if (mailDeliveryMapper == null || invoiceId == null || date == null) {
+            return false;
+        }
+        java.util.List<com.ses.entity.MailDelivery> sent = mailDeliveryMapper.selectList(
+                new QueryWrapper<com.ses.entity.MailDelivery>()
+                        .eq("invoice_id", invoiceId)
+                        .eq("purpose", com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER)
+                        .in("status", "QUEUED", "SENT")
+                        .ge("queued_at", date.atStartOfDay())
+                        .lt("queued_at", date.plusDays(1).atStartOfDay()));
+        return sent != null && !sent.isEmpty();
     }
 
     @Override
@@ -2486,20 +2565,24 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (invoiceIds == null || invoiceIds.isEmpty()) {
             return results;
         }
+        // 督促に使えない雛形は行ごとの失敗にせず、送信前に全体を拒否する（#1217）。
+        assertReminderTemplate(templateId);
         java.time.LocalDate targetDate = asOf != null ? asOf : legalEntityContextService.requireCurrentDate();
 
         // 同一リクエスト内の重複IDは冪等にSKIP。各請求は独立の短トランザクションで処理する。
-        java.util.Set<Long> seen = new java.util.HashSet<>();
+        java.util.Map<Long, String> invoiceNoById = new java.util.HashMap<>();
         for (Long id : invoiceIds) {
             if (id == null) {
                 continue;
             }
-            if (!seen.add(id)) {
+            if (invoiceNoById.containsKey(id)) {
                 results.add(new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderDuplicate", null));
+                        id, invoiceNoById.get(id), "SKIPPED", "error.invoice.reminderDuplicate", null));
                 continue;
             }
-            results.add(sendReminderInShortTx(id, templateId, targetDate));
+            com.ses.dto.mail.BulkReminderRowResult row = sendReminderInShortTx(id, templateId, targetDate);
+            invoiceNoById.put(id, row.getInvoiceNo());
+            results.add(row);
         }
         return results;
     }
@@ -2518,34 +2601,45 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     private com.ses.dto.mail.BulkReminderRowResult sendOneReminderRow(
             Long id, Long templateId, java.time.LocalDate targetDate) {
+        String invoiceNo = null;
         try {
             Invoice invoice = this.baseMapper.selectById(id);
             if (invoice == null) {
-                return new com.ses.dto.mail.BulkReminderRowResult(id, "FAILED", "error.invoice.notFound", null);
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, null, "FAILED", "error.invoice.notFound", null);
             }
+            invoiceNo = invoice.getInvoiceNo();
             assertInvoiceLegalEntity(invoice);
             assertSalesDataScopeCustomer(invoice.getCustomerId());
             if ("入金済".equals(invoice.getStatus())) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderAlreadyPaid", null);
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderAlreadyPaid", null);
             }
-            if ("RETURN".equals(invoice.getInvoiceType())) {
+            if ("RETURN".equals(invoice.getInvoiceType()) || "返還済".equals(invoice.getStatus())) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderNotAllowed", null);
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderNotAllowed", null);
             }
             if (!InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), targetDate)) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderNotOverdue", null);
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderNotOverdue", null);
+            }
+            // 同日に督促済みなら二通目を送らない（#1217。行督促と同じ判断）。
+            if (reminderSentOn(id, targetDate)) {
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderSentToday", null);
             }
             com.ses.entity.Customer customer = customerMapper.selectById(invoice.getCustomerId());
             if (customer == null) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "FAILED", "error.invoice.customerNotFound", null);
+                        id, invoiceNo, "FAILED", "error.invoice.customerNotFound", null);
             }
-            String to = customer.getContactEmail();
-            if (to == null || to.isBlank()) {
+            // 宛先は行督促と同じ決定（主担当→旧連絡先）。旧連絡先だけ見ると、画面で作った顧客
+            // （旧連絡先の入力欄が無い）には一括督促が1件も送れなかった（#1217）。
+            ReminderRecipient recipient =
+                    resolveReminderRecipient(invoice.getCustomerId(), customer, null, false, targetDate);
+            if (recipient == null) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "FAILED", "error.invoice.customerEmailMissing", null);
+                        id, invoiceNo, "FAILED", "error.invoice.customerEmailMissing", null);
             }
 
             BigDecimal paidTotal = BigDecimal.ZERO;
@@ -2556,6 +2650,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                         .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
             }
             BigDecimal balance = effectiveTotal(invoice).subtract(paidTotal);
+            if (balance.signum() <= 0) {
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderNotAllowed", null);
+            }
 
             long overdueDays = ChronoUnit.DAYS.between(invoice.getDueDate(), targetDate);
             java.util.Map<String, String> params = new java.util.HashMap<>();
@@ -2567,14 +2665,16 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             params.put("dueDate", invoice.getDueDate().toString());
             params.put("overdueDays", String.valueOf(overdueDays));
 
-            MailDispatchResult sent = mailService.sendWithTemplate(templateId, params, to, id);
+            MailDispatchResult sent = mailService.sendWithTemplate(templateId, params, recipient.email(), id,
+                    recipient.contactId(), null,
+                    com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER);
             return new com.ses.dto.mail.BulkReminderRowResult(
-                    id, sent.getStatus(), null, sent.getDeliveryId());
+                    id, invoiceNo, sent.getStatus(), null, sent.getDeliveryId());
         } catch (Exception e) {
             log.warn("一括督促の送信に失敗しました invoiceId={}", id, e);
             // 例外メッセージを画面へ返さない（業務コード / i18n キーのみ）。
             return new com.ses.dto.mail.BulkReminderRowResult(
-                    id, "FAILED", reminderFailureReason(e), null);
+                    id, invoiceNo, "FAILED", reminderFailureReason(e), null);
         }
     }
 

@@ -59,6 +59,35 @@ public final class NotificationMessageText {
     private NotificationMessageText() {
     }
 
+    /**
+     * 題名が文言keyで決まる通知種別と、そのkey（#1215）。
+     * 派遣お知らせは本文だけkey形式で、題名は定時処理の言語（JVM既定）で解決して保存していたため、
+     * 日本語画面でも英語の題名が出ていた。題名も本文と同じkey形式で保存し表示時に訳す。
+     * 保存済みの旧い題名（生成時の言語のまま）も、種別からkeyが決まるので表示時に読み替える。
+     */
+    private static final Map<String, String> TITLE_KEYS_BY_TYPE = Map.of(
+            "DISPATCH_MARGIN_UNCONFIRMED", "dispatchMargin.notify.title",
+            "DISPATCH_REPORT_DEADLINE", "dispatchReport.notify.title");
+
+    /**
+     * 保存済み通知の題名を表示文言へ解決する。本文と同じ規則（key形式は閲覧者の言語で解決、
+     * 通常の文章はそのまま）に加え、題名keyが種別で決まる通知は旧い保存値も読み替える。
+     */
+    public static String resolveTitle(String type, String title, MessageSource messageSource,
+                                      Locale locale, String unknownKeyText) {
+        if (title == null || messageSource == null) {
+            return title;
+        }
+        String titleKey = type == null ? null : TITLE_KEYS_BY_TYPE.get(type);
+        if (titleKey != null) {
+            String translated = messageSource.getMessage(titleKey, null, UNRESOLVED, locale);
+            if (!UNRESOLVED.equals(translated) && !titleKey.equals(translated)) {
+                return translated;
+            }
+        }
+        return resolve(title, messageSource, locale, unknownKeyText);
+    }
+
     public static String resolve(String message, MessageSource messageSource, Locale locale,
                                  String unknownKeyText) {
         if (message == null || messageSource == null) {

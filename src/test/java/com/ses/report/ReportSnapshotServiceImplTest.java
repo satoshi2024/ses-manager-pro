@@ -128,12 +128,16 @@ class ReportSnapshotServiceImplTest {
                         null, List.of()));
         DashboardSummaryDto.KpiDto kpi = DashboardSummaryDto.KpiDto.builder()
                 .revenue(123_456L).profitMargin(25.0).build();
+        // 実物のdashboardは4月始まりの年度chartで、機械可読なyearMonthsを併せて返す（#1214）。
+        java.util.List<YearMonth> fiscalMonths = IntStream.range(0, 12)
+                .mapToObj(i -> YearMonth.of(2026, 4).plusMonths(i)).toList();
         DashboardSummaryDto.RevenueChartDto revenue = DashboardSummaryDto.RevenueChartDto.builder()
-                .labels(IntStream.rangeClosed(1, 12).mapToObj(month -> month + "月").toList())
-                .sales(IntStream.rangeClosed(1, 12).mapToObj(month -> month == 8 ? 123_456L : 0L).toList())
-                .profit(IntStream.rangeClosed(1, 12).mapToObj(month -> month == 8 ? 30_000L : 0L).toList())
-                .isActual(IntStream.rangeClosed(1, 12).mapToObj(month -> month < 9).toList())
-                .forecast(IntStream.rangeClosed(1, 12).mapToObj(month -> month == 8 ? 123_456L : 0L).toList())
+                .labels(fiscalMonths.stream().map(ym -> ym.getMonthValue() + "月").toList())
+                .yearMonths(fiscalMonths.stream().map(YearMonth::toString).toList())
+                .sales(fiscalMonths.stream().map(ym -> ym.getMonthValue() == 8 ? 123_456L : 0L).toList())
+                .profit(fiscalMonths.stream().map(ym -> ym.getMonthValue() == 8 ? 30_000L : 0L).toList())
+                .isActual(fiscalMonths.stream().map(ym -> ym.isBefore(YearMonth.of(2026, 9))).toList())
+                .forecast(fiscalMonths.stream().map(ym -> ym.getMonthValue() == 8 ? 123_456L : 0L).toList())
                 .build();
         when(dashboardService.getSummary(anyInt())).thenReturn(
                 DashboardSummaryDto.builder().kpi(kpi)

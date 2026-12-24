@@ -13,6 +13,10 @@ import java.time.LocalDateTime;
 @Data
 @TableName("t_mail_delivery")
 public class MailDelivery {
+    /** purpose: 請求督促（#1217）。 */
+    public static final String PURPOSE_INVOICE_REMINDER = "INVOICE_REMINDER";
+    /** purpose: 請求書送付（#1217）。 */
+    public static final String PURPOSE_INVOICE_DELIVERY = "INVOICE_DELIVERY";
     @TableId(type = IdType.AUTO)
     private Long id;
     private String recipient;
@@ -23,6 +27,8 @@ public class MailDelivery {
     private Integer attemptCount;
     private String errorMessage;
     private Long invoiceId;
+    /** 送信の用途（#1217）。INVOICE_REMINDER=請求督促 / INVOICE_DELIVERY=請求書送付 / null=その他・旧行。 */
+    private String purpose;
     private Long contactId;
     private Long opportunityId;
     private LocalDateTime queuedAt;

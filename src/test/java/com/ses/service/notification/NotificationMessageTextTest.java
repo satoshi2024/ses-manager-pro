@@ -106,4 +106,50 @@ class NotificationMessageTextTest {
         assertEquals("担当者フォロー",
                 NotificationMessageText.resolve(freeText, source, Locale.JAPANESE, freeText));
     }
+
+    /**
+     * #1215: 派遣お知らせの題名はkey形式で保存され、表示時に閲覧者の言語で解決される。
+     * 生成時の言語で解決して保存していた頃は、日本語画面でも英語の題名が出ていた。
+     */
+    @Test
+    void 派遣お知らせの題名は4言語で表示時に解決される() {
+        MessageSource source = messageSource();
+        assertEquals("マージン率等の情報提供が未確定です",
+                NotificationMessageText.resolveTitle("DISPATCH_MARGIN_UNCONFIRMED",
+                        "[\"dispatchMargin.notify.title\"]", source, Locale.JAPANESE, "x"));
+        assertEquals("Margin rate disclosure not finalized",
+                NotificationMessageText.resolveTitle("DISPATCH_MARGIN_UNCONFIRMED",
+                        "[\"dispatchMargin.notify.title\"]", source, Locale.ENGLISH, "x"));
+        assertEquals("사업 보고 기한 알림",
+                NotificationMessageText.resolveTitle("DISPATCH_REPORT_DEADLINE",
+                        "[\"dispatchReport.notify.title\"]", source, Locale.KOREAN, "x"));
+        assertEquals("事业报告期限通知",
+                NotificationMessageText.resolveTitle("DISPATCH_REPORT_DEADLINE",
+                        "[\"dispatchReport.notify.title\"]", source, Locale.SIMPLIFIED_CHINESE, "x"));
+        for (Locale locale : LOCALES) {
+            String title = NotificationMessageText.resolveTitle("DISPATCH_MARGIN_UNCONFIRMED",
+                    "[\"dispatchMargin.notify.title\"]", source, locale, "x");
+            assertFalse(title.contains("dispatchMargin"), locale + ": " + title);
+        }
+    }
+
+    /** #1215: 保存済みの旧い英語題名も、種別からkeyが決まるため表示言語へ読み替えられる。 */
+    @Test
+    void 保存済みの英語題名も表示言語へ読み替えられる() {
+        MessageSource source = messageSource();
+        assertEquals("マージン率等の情報提供が未確定です",
+                NotificationMessageText.resolveTitle("DISPATCH_MARGIN_UNCONFIRMED",
+                        "Margin rate disclosure not finalized", source, Locale.JAPANESE,
+                        "Margin rate disclosure not finalized"));
+        assertEquals("事業報告の期限のお知らせ",
+                NotificationMessageText.resolveTitle("DISPATCH_REPORT_DEADLINE",
+                        "Annual report deadline notice", source, Locale.JAPANESE,
+                        "Annual report deadline notice"));
+        // 題名keyが種別で決まらない通知の通常の題名は従来どおりそのまま
+        assertEquals("承認申請が届きました",
+                NotificationMessageText.resolveTitle("APPROVAL_REQUESTED",
+                        "承認申請が届きました", source, Locale.ENGLISH, "承認申請が届きました"));
+        assertEquals(null, NotificationMessageText.resolveTitle(
+                "DISPATCH_MARGIN_UNCONFIRMED", null, source, Locale.JAPANESE, null));
+    }
 }

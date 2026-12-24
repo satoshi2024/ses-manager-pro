@@ -186,8 +186,16 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             }
             String dedupeKey = "LABOR_AGREEMENT_EXPIRY:" + agreement.getId() + ":" + stage
                     + ":" + agreement.getValidTo();
-            String message = "[\"notification.msg.LABOR_AGREEMENT_EXPIRY\", \""
-                    + agreement.getValidTo() + "\", \"" + days + "\"]";
+            // #1216: どの事業所の協定か分かるよう事業所名を入れる。事業所が付いていない
+            // 協定・事業所を解決できない場合は従来文言のまま（保存済み旧通知も読めるよう
+            // 旧keyは残し、事業所名入りの新keyを別に持つ）。
+            String officeName = officeNameOf(agreement);
+            String message = officeName == null
+                    ? "[\"notification.msg.LABOR_AGREEMENT_EXPIRY\", \""
+                            + agreement.getValidTo() + "\", \"" + days + "\"]"
+                    : "[\"notification.msg.LABOR_AGREEMENT_EXPIRY.withOffice\", \""
+                            + escapeJson(officeName) + "\", \"" + agreement.getValidTo()
+                            + "\", \"" + days + "\"]";
             for (SysUser user : recipients) {
                 notificationService.publishToUser(user.getId(), "LABOR_AGREEMENT_EXPIRY",
                         "労使協定の有効期間の終わりが近づいています", message,
@@ -196,6 +204,23 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             }
         }
         return sent;
+    }
+
+    /** 協定に付いた事業所名（#1216）。未設定・解決不可はnull。 */
+    private String officeNameOf(LaborAgreement agreement) {
+        if (agreement.getDispatchOfficeId() == null) {
+            return null;
+        }
+        DispatchOffice office = dispatchOfficeMapper.selectOne(new LambdaQueryWrapper<DispatchOffice>()
+                .eq(DispatchOffice::getTenantId, tenantId())
+                .eq(DispatchOffice::getId, agreement.getDispatchOfficeId()));
+        return office == null || !StringUtils.hasText(office.getName()) ? null : office.getName();
+    }
+
+    /** 通知本文のJSON配列へ自由文を埋めるための最小エスケープ。 */
+    private static String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", " ").replace("\r", " ");
     }
 
     /** 有効期間の終わりから3年経った協定だけ削除できる。 */

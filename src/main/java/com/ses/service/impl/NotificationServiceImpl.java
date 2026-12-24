@@ -103,6 +103,10 @@ public class NotificationServiceImpl implements NotificationService {
         }
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
+        // 題名も本文と同じく表示時に訳す（#1215。key形式の題名・旧い派遣お知らせの英語題名）。
+        dto.setTitle(com.ses.service.notification.NotificationMessageText.resolveTitle(
+                dto.getType(), dto.getTitle(), messageSource,
+                LocaleContextHolder.getLocale(), dto.getTitle()));
     }
 
     /**

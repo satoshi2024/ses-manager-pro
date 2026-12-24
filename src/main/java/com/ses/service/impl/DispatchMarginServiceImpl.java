@@ -1047,8 +1047,10 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                     + office.getName().replace("\\", "").replace("\"", "")
                     + "\", \"" + fiscalYear + "\"]";
             for (SysUser user : hrRecipients()) {
+                // 題名も本文と同じkey形式で保存し、表示時に閲覧者の言語で訳す（#1215）。
+                // 定時処理には表示言語が無く、生成時に解決するとJVM既定言語の題名が固定されてしまう。
                 notificationService.publishToUser(user.getId(), "DISPATCH_MARGIN_UNCONFIRMED",
-                        com.ses.common.util.MessageUtils.getMessage("dispatchMargin.notify.title"),
+                        "[\"dispatchMargin.notify.title\"]",
                         message, NotificationLinks.DISPATCH_MANAGEMENT,
                         "dispatch-margin-unconfirmed-" + office.getId() + "-" + fiscalYear,
                         "dispatch-management");

@@ -160,7 +160,7 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
 
     /** 分類はDB値が日本語のため、画面と同じく表示言語へ写す（未知の値はそのまま）。 */
     private String factTypeLabel(ReportSectionSnapshot section, java.util.Locale locale) {
-        String code = java.util.Map.of("実績", "ACTUAL", "予測", "FORECAST")
+        String code = java.util.Map.of("実績", "ACTUAL", "予測", "FORECAST", "未提供", "UNAVAILABLE")
                 .get(section.getFactType() == null ? "" : section.getFactType());
         return code == null ? nullToEmpty(section.getFactType())
                 : codeLabel("managementReport.factType.", code, locale);

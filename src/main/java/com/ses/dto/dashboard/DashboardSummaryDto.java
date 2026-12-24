@@ -66,6 +66,8 @@ public class DashboardSummaryDto {
     @AllArgsConstructor
     public static class RevenueChartDto {
         private List<String> labels;
+        /** labels と同じ順の対象年月（yyyy-MM）。表示言語で変わる labels を識別子に使わないための機械可読な月（#1214）。 */
+        private List<String> yearMonths;
         private List<Long> sales;
         /** 月別粗利。原価を見られない利用者には null（#626）。 */
         private List<Long> profit;

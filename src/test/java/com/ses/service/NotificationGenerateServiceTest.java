@@ -35,6 +35,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -104,6 +105,9 @@ class NotificationGenerateServiceTest {
     @Mock
     private com.ses.mapper.EngineerAccountingHistoryMapper engineerAccountingHistoryMapper;
 
+    @Mock
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     @InjectMocks
     private NotificationGenerateService notificationGenerateService;
 
@@ -127,9 +131,22 @@ class NotificationGenerateServiceTest {
         org.mockito.Mockito.lenient().when(userOrganizationMapper.selectList(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(java.util.Collections.emptyList());
         // 要員会計履歴（V62）のasOf解決（R09-P1-04）。既定は履歴なし→現在のengineer組織へフォールバック
+        // 組織scope（#1216）: 既定はマネージャー以外fullAccess・マネージャーの許可組織なし
+        org.mockito.Mockito.lenient().when(organizationScopeService.hasFullAccessFor(any()))
+                .thenAnswer(inv -> !"マネージャー".equals(inv.getArgument(0)));
+        org.mockito.Mockito.lenient().when(organizationScopeService.allowedOrganizationIdsForUsers(
+                        any(), any(), any()))
+                .thenReturn(java.util.Map.of());
         org.mockito.Mockito.lenient().when(engineerAccountingHistoryMapper.selectAt(
                         org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(null);
+        // 担当者は既定で有効ユーザー(#1219の宛先解決)。未設定・無効のケースは個別に上書きする。
+        org.mockito.Mockito.lenient().when(sysUserMapper.selectByIdAndTenant(
+                        org.mockito.ArgumentMatchers.anyLong(), eq("default")))
+                .thenAnswer(invocation -> user(invocation.getArgument(0), "営業"));
+        // 担当者不在時の管理者フォールバック宛先(#1219)
+        org.mockito.Mockito.lenient().when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default"))
+                .thenReturn(List.of(user(1L, "管理者")));
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -158,7 +175,7 @@ class NotificationGenerateServiceTest {
 
         CashFlowForecastDto forecast = new CashFlowForecastDto();
         forecast.setMonths(List.of(ok, shortfall));
-        when(cashFlowForecastService.forecast(any(), eq(2), eq(null))).thenReturn(forecast);
+        when(cashFlowForecastService.forecast(any(), eq(2), isNull())).thenReturn(forecast);
 
         SysUser admin = new SysUser();
         admin.setId(99L);
@@ -184,7 +201,7 @@ class NotificationGenerateServiceTest {
         ok.setBalance(new java.math.BigDecimal("1"));
         CashFlowForecastDto forecast = new CashFlowForecastDto();
         forecast.setMonths(List.of(ok));
-        when(cashFlowForecastService.forecast(any(), eq(1), eq(null))).thenReturn(forecast);
+        when(cashFlowForecastService.forecast(any(), eq(1), isNull())).thenReturn(forecast);
 
         notificationGenerateService.cashflowAlert();
 
@@ -205,19 +222,77 @@ class NotificationGenerateServiceTest {
         Customer c = new Customer();
         c.setCompanyName("顧客A");
         when(customerMapper.selectById(3L)).thenReturn(c);
+        when(sysUserMapper.selectList(any())).thenReturn(List.of(user(1L, "管理者")));
 
         notificationGenerateService.invoiceOverdue();
 
-        // メッセージに請求書番号・顧客名・超過日数(5日)を含み、dedupeKeyが所定形式であること
-        verify(notificationService, times(1)).publishToOrganization(
-                eq(11L),
+        // #1216: 受信者単位で1件。超過日数は数値だけ渡す（単位は文言側。旧: "5日"で二重表示）
+        verify(notificationService, times(1)).publishToUser(
+                eq(1L),
                 eq("INVOICE_OVERDUE"),
                 eq("支払期限超過"),
                 contains("INV-202605-0001"),
                 eq("/invoice?openId=7"),
-                contains("INVOICE_OVERDUE:7:"));
-        verify(notificationService, times(1)).publishToOrganization(
-                eq(11L), any(), any(), contains("5日"), any(), any());
+                contains("INVOICE_OVERDUE:7:"),
+                eq("invoice"));
+        verify(notificationService, times(1)).publishToUser(
+                eq(1L), any(), any(), contains("\"5\"]"), any(), any(), any());
+        verify(notificationService, never()).publishToOrganization(any(), any(), any(), any(), any(), any());
+    }
+
+    /** #1216: 2組織の要員が載る請求書でも同一受信者には1件だけ。組織外マネージャーには出ない。 */
+    @Test
+    void testInvoiceOverdue_複数組織でも受信者ごとに1件で組織外マネージャーには出ない() {
+        Invoice inv = new Invoice();
+        inv.setId(8L);
+        inv.setInvoiceNo("INV-202605-0002");
+        inv.setCustomerId(3L);
+        inv.setStatus("送付済");
+        inv.setDueDate(LocalDate.now().minusDays(1));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of(inv));
+        when(invoiceMapper.selectOrganizationIdsByInvoiceId(eq(8L), any())).thenReturn(List.of(11L, 12L, 11L));
+        Customer c = new Customer();
+        c.setCompanyName("顧客A");
+        when(customerMapper.selectById(3L)).thenReturn(c);
+        when(sysUserMapper.selectList(any())).thenReturn(List.of(
+                user(1L, "管理者"), user(500L, "マネージャー"), user(600L, "マネージャー"),
+                user(700L, "要員")));
+        // 500は組織11配下、600は無関係な組織99だけ
+        when(organizationScopeService.allowedOrganizationIdsForUsers(any(), eq("マネージャー"), any()))
+                .thenReturn(java.util.Map.of(
+                        500L, java.util.Set.of(11L, 12L),
+                        600L, java.util.Set.of(99L)));
+
+        notificationGenerateService.invoiceOverdue();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(1L), eq("INVOICE_OVERDUE"), any(), contains("\"1\"]"), any(), any(), any());
+        verify(notificationService, times(1)).publishToUser(
+                eq(500L), eq("INVOICE_OVERDUE"), any(), any(), any(), any(), any());
+        verify(notificationService, never()).publishToUser(
+                eq(600L), any(), any(), any(), any(), any(), any());
+        verify(notificationService, never()).publishToUser(
+                eq(700L), any(), any(), any(), any(), any(), any());
+        verify(notificationService, never()).publishToOrganization(any(), any(), any(), any(), any(), any());
+    }
+
+    /** #1216: 明細組織が解決できない請求書は全体配信へ広げず通知しない。 */
+    @Test
+    void testInvoiceOverdue_組織未解決は通知しない() {
+        Invoice inv = new Invoice();
+        inv.setId(9L);
+        inv.setInvoiceNo("INV-202605-0003");
+        inv.setCustomerId(3L);
+        inv.setStatus("送付済");
+        inv.setDueDate(LocalDate.now().minusDays(3));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of(inv));
+        when(invoiceMapper.selectOrganizationIdsByInvoiceId(eq(9L), any())).thenReturn(List.of());
+        when(sysUserMapper.selectList(any())).thenReturn(List.of(user(1L, "管理者")));
+
+        notificationGenerateService.invoiceOverdue();
+
+        verify(notificationService, never()).publishToUser(any(), any(), any(), any(), any(), any(), any());
+        verify(notificationService, never()).publishToOrganization(any(), any(), any(), any(), any(), any());
     }
 
     // ===== FR-11: フォロー期日超過通知 =====
@@ -288,32 +363,42 @@ class NotificationGenerateServiceTest {
                 eq("/customer/3"), eq("FOLLOW_UP:21:" + activity.getNextActionDate()));
     }
 
-    // ===== S4: CONTRACT_END と更新ドラフトの連動 =====
+    // ===== S4/#1219: CONTRACT_END の段階通知と更新ドラフト・担当者不在の連動 =====
 
     private com.ses.entity.Contract endingContract(Long id) {
+        return endingContract(id, 10, null);
+    }
+
+    private com.ses.entity.Contract endingContract(Long id, long daysUntilEnd, Long salesUserId) {
         com.ses.entity.Contract c = new com.ses.entity.Contract();
         c.setId(id);
         c.setEngineerId(50L);
         c.setStatus("稼動中");
-        c.setEndDate(LocalDate.now().plusDays(10));
+        c.setEndDate(LocalDate.now().plusDays(daysUntilEnd));
+        c.setSalesUserId(salesUserId);
         return c;
     }
 
-    private com.ses.entity.Contract renewalDraftOf(Long originalId) {
-        com.ses.entity.Contract d = new com.ses.entity.Contract();
-        d.setId(999L);
+    private com.ses.dto.contract.ContractDraftStatusDto draftStatusOf(Long originalId, String status) {
+        com.ses.dto.contract.ContractDraftStatusDto d = new com.ses.dto.contract.ContractDraftStatusDto();
         d.setRenewedFromContractId(originalId);
+        d.setStatus(status);
         return d;
     }
 
-    @Test
-    void testContractEnding_更新ドラフト生成済みは通知しない() {
+    private void stubContractEnding(com.ses.entity.Contract contract,
+                                    List<com.ses.dto.contract.ContractDraftStatusDto> drafts) {
         when(systemConfigService.getInt(eq("notice.contract-end-days"), any(Integer.class))).thenReturn(30);
-        // 1回目: 終了間近の契約、2回目: 更新ドラフト(renewed_from=100)
+        when(systemConfigService.getInt(eq("renewal.escalation-max-overdue-days"), any(Integer.class)))
+                .thenReturn(90);
         when(contractMapper.selectEndingForTenant(any(), any(), eq("default")))
-                .thenReturn(List.of(endingContract(100L)))
-                .thenReturn(List.of(renewalDraftOf(100L)));
-        when(contractMapper.selectRenewedOriginalIdsForTenant("default")).thenReturn(List.of(100L));
+                .thenReturn(List.of(contract));
+        when(contractMapper.selectDraftStatusesByOriginalIds(any(), eq("default"))).thenReturn(drafts);
+    }
+
+    @Test
+    void testContractEnding_更新ドラフト確定済みは通知しない() {
+        stubContractEnding(endingContract(100L), List.of(draftStatusOf(100L, "稼動中")));
 
         notificationGenerateService.contractEnding();
 
@@ -321,18 +406,125 @@ class NotificationGenerateServiceTest {
     }
 
     @Test
-    void testContractEnding_ドラフト未生成は通知する() {
-        when(systemConfigService.getInt(eq("notice.contract-end-days"), any(Integer.class))).thenReturn(30);
-        // 1回目: 終了間近の契約、2回目: ドラフトなし
-        when(contractMapper.selectEndingForTenant(any(), any(), eq("default")))
-                .thenReturn(List.of(endingContract(100L)))
-                .thenReturn(List.of());
-        when(contractMapper.selectRenewedOriginalIdsForTenant("default")).thenReturn(List.of());
+    void testContractEnding_確定待ちドラフトは確定を促すため通知する() {
+        // #1219: 以前はドラフト生成済みというだけで抑制され、確定待ちのまま放置されても無通知だった。
+        stubContractEnding(endingContract(100L, 10, 7L), List.of(draftStatusOf(100L, "準備中")));
 
         notificationGenerateService.contractEnding();
 
         verify(notificationService, times(1)).publishToUser(
-                any(), eq("CONTRACT_END"), any(), any(), eq("/contract/detail/100"), contains("CONTRACT_END:100:"));
+                eq(7L), eq("CONTRACT_END"), any(), any(), eq("/contract/detail/100"),
+                eq("CONTRACT_END:100:" + LocalDate.now().plusDays(10)));
+    }
+
+    @Test
+    void testContractEnding_ドラフト未生成は担当営業へ通知する() {
+        stubContractEnding(endingContract(100L, 10, 7L), List.of());
+
+        notificationGenerateService.contractEnding();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(7L), eq("CONTRACT_END"), any(), any(), eq("/contract/detail/100"),
+                contains("CONTRACT_END:100:"));
+    }
+
+    @Test
+    void testContractEnding_担当営業が居なければ管理者へ通知する() {
+        // #1219: 担当なし契約は宛先なしで破棄され1件も届かなかった。
+        stubContractEnding(endingContract(100L), List.of());
+
+        notificationGenerateService.contractEnding();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(1L), eq("CONTRACT_END"), any(), any(), eq("/contract/detail/100"),
+                contains("CONTRACT_END:100:"));
+        verify(notificationService, never()).publishToUser(
+                isNull(), eq("CONTRACT_END"), any(), any(), any(), any());
+    }
+
+    @Test
+    void testContractEnding_終了7日前は7d段階で通知する() {
+        stubContractEnding(endingContract(100L, 5, 7L), List.of());
+
+        notificationGenerateService.contractEnding();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(7L), eq("CONTRACT_END"), eq("稼動終了間近"), contains("notification.msg.CONTRACT_END"),
+                eq("/contract/detail/100"),
+                eq("CONTRACT_END:100:" + LocalDate.now().plusDays(5) + ":7d"));
+    }
+
+    @Test
+    void testContractEnding_終了日当日は当日段階で通知する() {
+        stubContractEnding(endingContract(100L, 0, 7L), List.of());
+
+        notificationGenerateService.contractEnding();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(7L), eq("CONTRACT_END"), eq("稼動終了日"), contains("notification.msg.CONTRACT_END_TODAY"),
+                eq("/contract/detail/100"),
+                eq("CONTRACT_END:100:" + LocalDate.now() + ":0d"));
+    }
+
+    @Test
+    void testContractEnding_終了日超過のまま稼動中なら超過段階で通知する() {
+        // 確定待ちドラフトの放置等で自動終了できていない契約を月次で知らせる。
+        stubContractEnding(endingContract(100L, -3, null), List.of(draftStatusOf(100L, "準備中")));
+
+        notificationGenerateService.contractEnding();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(1L), eq("CONTRACT_END"), eq("稼動終了日超過"),
+                contains("notification.msg.CONTRACT_END_OVERDUE"),
+                eq("/contract/detail/100"),
+                eq("CONTRACT_END:100:" + LocalDate.now().minusDays(3) + ":overdue:"
+                        + java.time.YearMonth.now()));
+    }
+
+    // ===== #1219: BENCH_LONG の担当者不在フォールバック =====
+
+    private com.ses.entity.Engineer benchEngineer(Long id) {
+        com.ses.entity.Engineer e = new com.ses.entity.Engineer();
+        e.setId(id);
+        e.setStatus("Bench");
+        e.setFullName("要員" + id);
+        e.setCreatedAt(LocalDate.now().minusDays(90).atStartOfDay());
+        return e;
+    }
+
+    @Test
+    void testBenchLong_主担当が居なければ管理者へ通知する() {
+        when(systemConfigService.getInt(eq("notice.bench-warn-days"), any(Integer.class))).thenReturn(30);
+        when(engineerMapper.selectList(any())).thenReturn(List.of(benchEngineer(50L)));
+        when(contractMapper.selectLatestByEngineerForTenant(50L, "default")).thenReturn(null);
+        when(engineerMapper.selectById(50L)).thenReturn(benchEngineer(50L));
+        when(engineerSalesMapper.selectOne(any())).thenReturn(null);
+
+        notificationGenerateService.benchLong();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(1L), eq("BENCH_LONG"), any(), any(),
+                contains("/engineer/detail?id=50"), contains("BENCH_LONG:50:"));
+        verify(notificationService, never()).publishToUser(
+                isNull(), eq("BENCH_LONG"), any(), any(), any(), any());
+    }
+
+    @Test
+    void testBenchLong_主担当が居れば主担当へ通知する() {
+        when(systemConfigService.getInt(eq("notice.bench-warn-days"), any(Integer.class))).thenReturn(30);
+        when(engineerMapper.selectList(any())).thenReturn(List.of(benchEngineer(50L)));
+        when(contractMapper.selectLatestByEngineerForTenant(50L, "default")).thenReturn(null);
+        when(engineerMapper.selectById(50L)).thenReturn(benchEngineer(50L));
+        com.ses.entity.EngineerSales primary = new com.ses.entity.EngineerSales();
+        primary.setEngineerId(50L);
+        primary.setSalesUserId(7L);
+        when(engineerSalesMapper.selectOne(any())).thenReturn(primary);
+
+        notificationGenerateService.benchLong();
+
+        verify(notificationService, times(1)).publishToUser(
+                eq(7L), eq("BENCH_LONG"), any(), any(),
+                contains("/engineer/detail?id=50"), contains("BENCH_LONG:50:"));
     }
 
     // ===== トラックA2: 勤怠未提出リマインド =====

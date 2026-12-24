@@ -17,6 +17,7 @@ CREATE TABLE t_mail_delivery (
   attempt_count INT NOT NULL DEFAULT 0,
   error_message VARCHAR(1000),
   invoice_id BIGINT,
+  purpose VARCHAR(30),
   contact_id BIGINT,
   opportunity_id BIGINT,
   queued_at DATETIME DEFAULT CURRENT_TIMESTAMP,

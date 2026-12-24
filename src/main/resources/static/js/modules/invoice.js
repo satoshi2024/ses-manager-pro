@@ -722,24 +722,81 @@ let currentReminderInvoiceId = null;
 let isBulkReminder = false;
 let selectedInvoiceIds = [];
 
+/**
+ * 督促に使える雛形だけに絞り、初期選択を決める（#1217）。
+ * サーバーも種別「請求督促」だけを返すが、画面側でも絞って要員提案メール等を並べない。
+ * 初期選択はシードの「請求督促メール」、無ければ先頭。使える雛形が無ければ null。
+ */
+function reminderTemplatesOnly(templates) {
+    return (templates || []).filter(t => t && (t.templateType === '請求督促' || t.templateName === '請求督促メール'));
+}
+
+function pickReminderTemplateId(templates) {
+    const usable = reminderTemplatesOnly(templates);
+    if (usable.length === 0) return null;
+    const seed = usable.find(t => t.templateName === '請求督促メール');
+    return (seed || usable[0]).id;
+}
+
+/** 送信先担当者の初期選択（#1217）。主担当（★）でメールのある担当者、居なければ ''（旧連絡先）。 */
+function pickReminderRecipientId(candidates) {
+    const primary = (candidates || []).find(c => c && c.primaryFlag === 1 && c.email);
+    return primary ? String(primary.id) : '';
+}
+
+/** 督促ステータスの表示名（#1217。SENT 等を英語のまま出さない）。 */
+function reminderStatusLabel(status) {
+    if (!status) return '';
+    if (SES.i18n && typeof SES.i18n.e === 'function') {
+        return SES.i18n.e('mailDeliveryStatus', status);
+    }
+    return status;
+}
+
+/** 一括督促の理由（i18nキー）の表示名（#1217。キーをそのまま出さない）。 */
+function reminderReasonLabel(reason) {
+    if (!reason) return '';
+    const messages = (typeof window !== 'undefined' && window.SES_MESSAGES) || {};
+    if (messages[reason]) return SES.i18n.t(reason);
+    return SES.i18n.t('error.invoice.reminderFailed', '督促メールの送信に失敗しました');
+}
+
+/** 督促雛形を読み込み、請求督促メールを初期選択する（行督促・一括督促で共通）。 */
+function loadReminderTemplates() {
+    const sel = document.getElementById('reminderTemplate');
+    sel.innerHTML = '';
+    fetch('/api/invoices/reminder-templates').then(res => res.json()).then(data => {
+        if (data.code !== 200) return;
+        const usable = reminderTemplatesOnly(data.data);
+        if (usable.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = SES.i18n.t('invoice.reminder.noTemplate',
+                '請求督促のテンプレートがありません。メールテンプレートで種別「請求督促」の雛形を作成してください');
+            sel.appendChild(opt);
+            return;
+        }
+        usable.forEach(t => {
+            const opt = document.createElement('option');
+            opt.value = t.id;
+            opt.textContent = t.templateName;
+            sel.appendChild(opt);
+        });
+        sel.value = String(pickReminderTemplateId(usable));
+    });
+}
+
 function openReminderModal(invoiceId, invoiceNo) {
     currentReminderInvoiceId = invoiceId;
     isBulkReminder = false;
     document.getElementById('reminderInvoiceNo').textContent = invoiceNo;
     document.getElementById('history-reminder-li').style.display = 'block';
 
-    const sel = document.getElementById('reminderTemplate');
-    sel.innerHTML = '';
-    fetch('/api/invoices/reminder-templates').then(res => res.json()).then(data => {
-        if (data.code === 200) {
-            data.data.forEach(t => {
-                const opt = document.createElement('option');
-                opt.value = t.id;
-                opt.textContent = t.templateName;
-                sel.appendChild(opt);
-            });
-        }
-    });
+    loadReminderTemplates();
+    const recipientBlock = document.getElementById('reminderRecipientBlock');
+    if (recipientBlock) recipientBlock.style.display = 'block';
+    const bulkNote = document.getElementById('reminderBulkRecipientNote');
+    if (bulkNote) bulkNote.style.display = 'none';
 
     const recipient = document.getElementById('reminderRecipient');
     if (recipient) {
@@ -752,6 +809,8 @@ function openReminderModal(invoiceId, invoiceNo) {
                     opt.textContent = `${c.name} (${c.email || '-'})${c.primaryFlag === 1 ? ' ★' : ''}`;
                     recipient.appendChild(opt);
                 });
+                // 初期選択は主担当（★）。旧連絡先は明示的に選んだときだけ使う（#1217）。
+                recipient.value = pickReminderRecipientId(data.data);
             }
         });
     }
@@ -766,7 +825,7 @@ function openReminderModal(invoiceId, invoiceNo) {
                     <td>${SES.escapeHtml(r.sentAt || r.failedAt || r.queuedAt || '')}</td>
                     <td>${SES.escapeHtml(r.recipient || '')}</td>
                     <td>${SES.escapeHtml(r.subject || '')}</td>
-                    <td>${SES.escapeHtml(r.status || '')}</td>
+                    <td>${SES.escapeHtml(reminderStatusLabel(r.status))}</td>
                     <td>${SES.escapeHtml(r.errorMessage || '')}</td>
                 `;
                 tbody.appendChild(tr);
@@ -799,7 +858,11 @@ function countBulkReminderResults(rows) {
 
 function submitReminder() {
     const templateId = document.getElementById('reminderTemplate').value;
-    if (!templateId) return;
+    if (!templateId) {
+        SES.toast.error(SES.i18n.t('invoice.reminder.noTemplate',
+            '請求督促のテンプレートがありません。メールテンプレートで種別「請求督促」の雛形を作成してください'));
+        return;
+    }
 
     // 送信中はボタンを無効化して二重督促を防ぎ、成功・失敗どちらでも finally で戻す。
     const submitButton = document.getElementById('btnSubmitReminder');
@@ -821,9 +884,9 @@ function submitReminder() {
                 data.data.forEach(r => {
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
-                        <td>${SES.escapeHtml(String(r.invoiceId))}</td>
-                        <td>${SES.escapeHtml(r.status)}</td>
-                        <td>${SES.escapeHtml(r.reason || '')}</td>
+                        <td>${SES.escapeHtml(r.invoiceNo || '—')}</td>
+                        <td>${SES.escapeHtml(reminderStatusLabel(r.status))}</td>
+                        <td>${SES.escapeHtml(reminderReasonLabel(r.reason))}</td>
                     `;
                     tbody.appendChild(tr);
                 });
@@ -843,7 +906,12 @@ function submitReminder() {
     fetch(`/api/invoices/${currentReminderInvoiceId}/reminder`, {
         method: 'POST',
         headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-        body: JSON.stringify({ templateId: Number(templateId), contactId: contactId ? Number(contactId) : null })
+        body: JSON.stringify({
+            templateId: Number(templateId),
+            contactId: contactId ? Number(contactId) : null,
+            // 担当者を選ばずに送るのは「旧連絡先を使用」の明示選択（主担当への自動切替と区別する。#1217）
+            useLegacyRecipient: !contactId
+        })
     }).then(res => res.json()).then(data => {
         if (data.code === 200) {
             bootstrap.Modal.getInstance(document.getElementById('reminderModal')).hide();
@@ -879,21 +947,17 @@ document.addEventListener('DOMContentLoaded', () => {
             selectedInvoiceIds = Array.from(checkedCbs).map(cb => Number(cb.value));
             isBulkReminder = true;
             currentReminderInvoiceId = null;
-            document.getElementById('reminderInvoiceNo').textContent = '一括 ' + selectedInvoiceIds.length + '件';
+            document.getElementById('reminderInvoiceNo').textContent =
+                SES.i18n.t('invoice.reminder.bulkTitle', [selectedInvoiceIds.length], '一括 {0}件')
+                    .replace('{0}', selectedInvoiceIds.length);
             document.getElementById('history-reminder-li').style.display = 'none';
+            // 一括は顧客ごとに主担当→旧連絡先で宛先が決まる。単一の送信先担当者は選ばせない（#1217）。
+            const recipientBlock = document.getElementById('reminderRecipientBlock');
+            if (recipientBlock) recipientBlock.style.display = 'none';
+            const bulkNote = document.getElementById('reminderBulkRecipientNote');
+            if (bulkNote) bulkNote.style.display = 'block';
 
-            const sel = document.getElementById('reminderTemplate');
-            sel.innerHTML = '';
-            fetch('/api/invoices/reminder-templates').then(res => res.json()).then(data => {
-                if (data.code === 200) {
-                    data.data.forEach(t => {
-                        const opt = document.createElement('option');
-                        opt.value = t.id;
-                        opt.textContent = t.templateName;
-                        sel.appendChild(opt);
-                    });
-                }
-            });
+            loadReminderTemplates();
 
             const sendTab = document.getElementById('send-reminder-tab');
             if(sendTab) new bootstrap.Tab(sendTab).show();

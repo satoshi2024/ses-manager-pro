@@ -28,6 +28,9 @@ public class TaskApiController {
     @Autowired
     private NotificationMapper notificationMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     /**
      * ログインユーザー関連タスク一覧
      */
@@ -158,10 +161,16 @@ public class TaskApiController {
         }
 
         Task task = new Task();
-        String notificationTitle = notification.getTitle() != null ? notification.getTitle() : "通知関連タスク";
+        // key形式で保存された題名・本文（#1215）はタスクへ写す前に表示言語で解決し、生keyを残さない。
+        java.util.Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+        String resolvedTitle = com.ses.service.notification.NotificationMessageText.resolveTitle(
+                notification.getType(), notification.getTitle(), messageSource, locale,
+                notification.getTitle());
+        String notificationTitle = resolvedTitle != null ? resolvedTitle : "通知関連タスク";
         // t_task.title は VARCHAR(255)。長い通知件名でも変換が入力エラーにならないよう切り詰める（#433）
         task.setTitle(notificationTitle.length() > 255 ? notificationTitle.substring(0, 255) : notificationTitle);
-        task.setDescription(notification.getMessage());
+        task.setDescription(com.ses.service.notification.NotificationMessageText.resolve(
+                notification.getMessage(), messageSource, locale, notification.getMessage()));
         task.setAssigneeUserId(userId);
         task.setDueDate(dueDate);
         task.setPriority("MEDIUM");

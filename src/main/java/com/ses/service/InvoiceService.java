@@ -68,6 +68,16 @@ public interface InvoiceService extends IService<Invoice> {
     default MailDispatchResult sendReminder(Long invoiceId, Long templateId, Long contactId) {
         return sendReminder(invoiceId, templateId);
     }
+
+    /**
+     * 督促メールを送信する（#1217）。
+     * contactId 明示時はその担当者、useLegacyRecipient=true のときは顧客の旧連絡先、
+     * どちらでもないときは主担当→旧連絡先の順で宛先を決める（一括督促と同じ決定）。
+     */
+    default MailDispatchResult sendReminder(Long invoiceId, Long templateId, Long contactId,
+                                            boolean useLegacyRecipient) {
+        return sendReminder(invoiceId, templateId, contactId);
+    }
     List<MailDelivery> listReminders(Long invoiceId);
     List<com.ses.dto.mail.BulkReminderRowResult> sendReminders(List<Long> invoiceIds, Long templateId, LocalDate asOf);
 

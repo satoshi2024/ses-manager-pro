@@ -95,33 +95,54 @@ public class RenewalEscalationServiceImpl implements RenewalEscalationService {
                 if (today.isBefore(escalationDate)) {
                     continue;
                 }
-                if (ROLE_SUPERIOR.equals(stage.role()) && superiors == null) {
+                if (superiors == null && (ROLE_SUPERIOR.equals(stage.role())
+                        || (ROLE_SALES.equals(stage.role()) && !isActiveSalesUser(c, tenantId)))) {
                     superiors = resolveSuperiors(tenantId);
                 }
-                notified += notifyStage(c, stage, monthKey, superiors);
+                notified += notifyStage(c, stage, monthKey, superiors, tenantId);
             }
         }
         return notified;
     }
 
     private List<SysUser> resolveSuperiors(String tenantId) {
-        return sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+        List<SysUser> superiors = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
                 .eq(SysUser::getTenantId, tenantId)
                 .in(SysUser::getRole, StatusConstants.ROLE_ADMIN, StatusConstants.ROLE_MANAGER)
                 .eq(SysUser::getStatus, 1));
+        return superiors == null ? List.of() : superiors;
     }
 
-    private int notifyStage(Contract c, Stage stage, String monthKey, List<SysUser> superiors) {
+    /** 担当営業が tenant 内の有効ユーザーかどうか（未帰属・無効化・別 tenant は false）。 */
+    private boolean isActiveSalesUser(Contract c, String tenantId) {
+        if (c.getSalesUserId() == null) {
+            return false;
+        }
+        SysUser user = sysUserMapper.selectByIdAndTenant(c.getSalesUserId(), tenantId);
+        return user != null && Integer.valueOf(1).equals(user.getStatus());
+    }
+
+    private int notifyStage(Contract c, Stage stage, String monthKey, List<SysUser> superiors,
+                            String tenantId) {
         String dedupeKey = "RENEWAL_ESCALATION:" + c.getId() + ":" + stage.days() + ":" + monthKey;
         String message = "[\"notification.msg.RENEWAL_ESCALATION\", \"" + emptyToDash(c.getContractNo()) + "\", \""
                 + stage.days() + "\", \"" + c.getEndDate() + "\"]";
         String title = "契約更新エスカレーション";
 
         if (ROLE_SALES.equals(stage.role())) {
-            // 未帰属(salesUserId=null)は全体通知にフォールバック(CONTRACT_END等と同じ規約)
-            notificationService.publishToUser(c.getSalesUserId(), "RENEWAL_ESCALATION", title, message,
-                    NotificationLinks.contractRenewal(c.getId()), dedupeKey);
-            return 1;
+            if (isActiveSalesUser(c, tenantId)) {
+                notificationService.publishToUser(c.getSalesUserId(), "RENEWAL_ESCALATION", title, message,
+                        NotificationLinks.contractRenewal(c.getId()), dedupeKey);
+                return 1;
+            }
+            // 未帰属・無効な担当営業の契約は上長(管理者/マネージャー)へ届ける。
+            // 宛先なしの publish は破棄され誰にも届かなかった(#1219。CONTRACT_END等と同じ規約)。
+            List<SysUser> recipients = superiors == null ? resolveSuperiors(tenantId) : superiors;
+            for (SysUser u : recipients) {
+                notificationService.publishToUser(u.getId(), "RENEWAL_ESCALATION", title, message,
+                        NotificationLinks.contractRenewal(c.getId()), dedupeKey);
+            }
+            return recipients.size();
         }
         if (ROLE_SUPERIOR.equals(stage.role())) {
             for (SysUser u : superiors) {

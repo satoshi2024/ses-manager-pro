@@ -453,6 +453,38 @@ public interface ContractMapper extends BaseMapper<Contract> {
                                           @org.apache.ibatis.annotations.Param("horizon") LocalDate horizon,
                                           @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /**
+     * 終了日を過ぎても「稼動中」のままの契約（#1219。日次バッチが「終了」へ遷移させる候補）。
+     *
+     * <p>更新ドラフト（{@code renewed_from_contract_id} = 当該契約）が「準備中」＝確定待ちの
+     * 契約は除く。確定すれば後続契約が稼動を引き継ぐため、元の契約を先に終了させて要員を
+     * Bench へ戻すと、確定までの間だけ待機扱いになってしまう。確定済み（稼動中/終了）・
+     * 解約・論理削除済みの後続契約は確定待ちではないので除外しない（後続が稼動中なら
+     * {@code releaseIfIdle} が要員を Bench にしない）。
+     * 1回の実行で処理する上限は1000件（時計を大きく進めた場合などの滞留は翌日以降に回る）。
+     */
+    @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "
+            + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 AND c.status = '稼動中' "
+            + "AND c.end_date IS NOT NULL AND c.end_date < #{today} "
+            + "AND NOT EXISTS (SELECT 1 FROM t_contract d WHERE d.renewed_from_contract_id = c.id "
+            + "AND d.status = '準備中' AND d.deleted_flag = 0 "
+            + "AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId})"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + " ORDER BY c.end_date, c.id LIMIT 1000")
+    List<Contract> selectExpiredActiveForTenant(@org.apache.ibatis.annotations.Param("tenantId") String tenantId,
+                                                @org.apache.ibatis.annotations.Param("today") LocalDate today);
+
+    /**
+     * 当該契約を元とする確定待ち（準備中）の更新ドラフト件数（#1219）。
+     * 自動終了の候補選定後・契約行ロック取得後に再判定するために使う
+     * （選定と遷移の間にドラフトが作られた契約を終了させない）。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract d WHERE d.renewed_from_contract_id = #{originalId} "
+            + "AND d.status = '準備中' AND d.deleted_flag = 0 "
+            + "AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId}")
+    long countPendingRenewalDraftsForTenant(@org.apache.ibatis.annotations.Param("originalId") Long originalId,
+                                            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
     @Select("SELECT DISTINCT c.renewed_from_contract_id FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "
             + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 AND c.renewed_from_contract_id IS NOT NULL"

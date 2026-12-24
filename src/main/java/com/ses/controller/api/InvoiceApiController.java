@@ -239,10 +239,12 @@ public class InvoiceApiController {
                 .body(bytes);
     }
 
-    /** 督促メール送信。body: {"templateId": N}。 */
+    /** 督促に使える雛形だけを返す（#1217。要員提案メール等を督促画面に並べない）。 */
     @GetMapping("/reminder-templates")
     public ApiResult<?> reminderTemplates() {
-        return ApiResult.success(emailTemplateService.list());
+        return ApiResult.success(emailTemplateService.list().stream()
+                .filter(com.ses.entity.EmailTemplate::hasInvoiceReminderType)
+                .toList());
     }
 
     /** 請求書の顧客に対する、基準日時点で有効な督促宛先候補。 */
@@ -258,7 +260,8 @@ public class InvoiceApiController {
     @PostMapping("/{id}/reminder")
     public ApiResult<?> sendReminder(@PathVariable Long id, @RequestBody ReminderRequest request) {
         assertInvoiceVisible(id);
-        return ApiResult.success(invoiceService.sendReminder(id, request.getTemplateId(), request.getContactId()));
+        return ApiResult.success(invoiceService.sendReminder(id, request.getTemplateId(), request.getContactId(),
+                Boolean.TRUE.equals(request.getUseLegacyRecipient())));
     }
 
     /** 請求書単位の督促履歴（宛先・件名・状態・日時・失敗理由）を返す（R3R-23）。 */
@@ -297,10 +300,14 @@ public class InvoiceApiController {
     public static class ReminderRequest {
         private Long templateId;
         private Long contactId;
+        /** 顧客の旧連絡先へ送る明示指定（#1217。未指定は主担当→旧連絡先）。 */
+        private Boolean useLegacyRecipient;
         public Long getTemplateId() { return templateId; }
         public void setTemplateId(Long templateId) { this.templateId = templateId; }
         public Long getContactId() { return contactId; }
         public void setContactId(Long contactId) { this.contactId = contactId; }
+        public Boolean getUseLegacyRecipient() { return useLegacyRecipient; }
+        public void setUseLegacyRecipient(Boolean useLegacyRecipient) { this.useLegacyRecipient = useLegacyRecipient; }
     }
 
     @GetMapping("/bp-payments")

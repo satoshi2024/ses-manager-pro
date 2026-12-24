@@ -105,6 +105,13 @@ public class MailServiceImpl implements MailService {
     @Override
     public MailDispatchResult sendWithTemplate(Long templateId, Map<String, String> params, String to,
                                                Long invoiceId, Long contactId, Long opportunityId) {
+        return sendWithTemplate(templateId, params, to, invoiceId, contactId, opportunityId, null);
+    }
+
+    @Override
+    public MailDispatchResult sendWithTemplate(Long templateId, Map<String, String> params, String to,
+                                               Long invoiceId, Long contactId, Long opportunityId,
+                                               String purpose) {
         if (!StringUtils.hasText(to) || !to.contains("@")) {
             throw com.ses.common.exception.BusinessException.of(400, "メール宛先が不正です");
         }
@@ -115,7 +122,7 @@ public class MailServiceImpl implements MailService {
         assertAllVariablesResolved(template, params);
         String subject = TemplateRenderer.render(template.getSubjectTemplate(), params);
         String body = TemplateRenderer.render(template.getBodyTemplate(), params);
-        return send(to, subject, body, invoiceId, contactId, opportunityId);
+        return sendInternal(to, subject, body, invoiceId, contactId, opportunityId, null, purpose);
     }
 
     /**
@@ -151,18 +158,28 @@ public class MailServiceImpl implements MailService {
                 || attachment.fileName() == null || attachment.fileName().isBlank()) {
             throw com.ses.common.exception.BusinessException.of(400, "error.mail.attachmentRequired");
         }
-        return sendInternal(to, subject, body, invoiceId, null, null, attachment);
+        return sendInternal(to, subject, body, invoiceId, null, null, attachment, null);
+    }
+
+    @Override
+    public MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                 Long invoiceId, MailAttachment attachment, String purpose) {
+        if (attachment == null || attachment.isEmpty()
+                || attachment.fileName() == null || attachment.fileName().isBlank()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.mail.attachmentRequired");
+        }
+        return sendInternal(to, subject, body, invoiceId, null, null, attachment, purpose);
     }
 
     @Override
     public MailDispatchResult send(String to, String subject, String body, Long invoiceId,
                                    Long contactId, Long opportunityId) {
-        return sendInternal(to, subject, body, invoiceId, contactId, opportunityId, null);
+        return sendInternal(to, subject, body, invoiceId, contactId, opportunityId, null, null);
     }
 
     private MailDispatchResult sendInternal(String to, String subject, String body, Long invoiceId,
                                             Long contactId, Long opportunityId,
-                                            MailAttachment attachment) {
+                                            MailAttachment attachment, String purpose) {
         // recipientはNOT NULL。宛先なしを制約違反（500）にせず業務エラーで返す（#668）。
         if (!StringUtils.hasText(to)) {
             throw com.ses.common.exception.BusinessException.of(400, "error.mail.recipientRequired");
@@ -179,6 +196,7 @@ public class MailServiceImpl implements MailService {
         delivery.setAttemptCount(0);
         delivery.setQueuedAt(java.time.LocalDateTime.now());
         delivery.setInvoiceId(invoiceId);
+        delivery.setPurpose(purpose);
         delivery.setContactId(contactId);
         delivery.setOpportunityId(opportunityId);
         if (mailDeliveryMapper != null) {
@@ -212,6 +230,7 @@ public class MailServiceImpl implements MailService {
         copy.setAttemptCount(source.getAttemptCount());
         copy.setErrorMessage(source.getErrorMessage());
         copy.setInvoiceId(source.getInvoiceId());
+        copy.setPurpose(source.getPurpose());
         copy.setContactId(source.getContactId());
         copy.setOpportunityId(source.getOpportunityId());
         copy.setQueuedAt(source.getQueuedAt());

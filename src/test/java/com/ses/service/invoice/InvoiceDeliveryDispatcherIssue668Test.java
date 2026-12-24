@@ -83,7 +83,8 @@ class InvoiceDeliveryDispatcherIssue668Test {
 
         dispatcher.dispatch(480L, 29L);
 
-        verify(mailService).sendWithAttachment(eq("primary@example.co.jp"), any(), any(), eq(480L), any());
+        verify(mailService).sendWithAttachment(eq("primary@example.co.jp"), any(), any(), eq(480L), any(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_DELIVERY));
     }
 
     @Test
@@ -95,6 +96,6 @@ class InvoiceDeliveryDispatcherIssue668Test {
                 () -> dispatcher.dispatch(480L, 29L));
         assertEquals(400, e.getCode());
         assertEquals("error.invoice.recipientEmailRequired", e.getMessageKey());
-        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any());
+        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any(), any());
     }
 }

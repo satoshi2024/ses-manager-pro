@@ -651,13 +651,29 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
         return timezoneResolver.resolve(currentTenant());
     }
 
-    /** Dashboardの既存chart値から対象月だけを取り出す。report側で売上式を再計算しない。 */
+    /**
+     * Dashboardの既存chart値から対象月だけを取り出す。report側で売上式を再計算しない。
+     *
+     * <p>対象月は表示ラベル（「12月」/ "Dec" / "12월" と表示言語で変わる。#756）では探さない（#1214）。
+     * 定期実行は表示言語を持たず JVM 既定言語のラベルになるため、ラベル検索では必ず失敗していた。
+     * 機械可読な {@code yearMonths}（yyyy-MM）で探し、無い旧いchart（キャッシュ・旧fixture）は
+     * 呼出側が渡す年度chart（4月始まり12か月）の位置で引く。</p>
+     */
     private JsonNode dashboardMonthValue(JsonNode source, YearMonth target, boolean forecast) {
         JsonNode revenue = source.path("charts").path("revenue");
-        List<String> labels = new ArrayList<>();
-        revenue.path("labels").forEach(node -> labels.add(node.asText()));
-        String monthLabel = target.getMonthValue() + "月";
-        int index = labels.indexOf(monthLabel);
+        List<String> yearMonths = new ArrayList<>();
+        revenue.path("yearMonths").forEach(node -> yearMonths.add(node.asText()));
+        int index;
+        if (!yearMonths.isEmpty()) {
+            index = yearMonths.indexOf(target.toString());
+        } else {
+            // 年度chartは4月始まり（dashboardFiscalYear と対）。位置が系列の範囲外なら対象月なし。
+            index = (target.getMonthValue() - 4 + 12) % 12;
+            JsonNode sales = revenue.path("sales");
+            if (!sales.isArray() || index >= sales.size()) {
+                index = -1;
+            }
+        }
         if (index < 0) {
             throw BusinessException.of(400, "error.managementReport.sourceMonthNotFound");
         }

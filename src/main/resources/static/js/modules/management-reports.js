@@ -111,7 +111,9 @@ const REPORT_VALUE_KEYS = {
 };
 // 分類（実績/予測・確定/速報）はDB値が日本語のため、表示言語に合わせて表示名へ変換する（#552）。
 const REPORT_FACT_TYPE_KEYS = {
-    '実績': 'managementReport.factType.ACTUAL', '予測': 'managementReport.factType.FORECAST'
+    '実績': 'managementReport.factType.ACTUAL', '予測': 'managementReport.factType.FORECAST',
+    // 失敗項目の分類（#1214）。英韓画面でも日本語のまま出ていた。
+    '未提供': 'managementReport.factType.UNAVAILABLE'
 };
 const REPORT_CONFIRMATION_KEYS = {
     '確定': 'managementReport.confirmation.CONFIRMED', '速報': 'managementReport.confirmation.PRELIMINARY'
@@ -126,6 +128,16 @@ function reportCutoffLabel(code) { return reportCodeLabel(REPORT_CUTOFF_KEYS, co
 function reportFreshnessLabel(code) { return reportCodeLabel(REPORT_FRESHNESS_KEYS, code || 'UNKNOWN'); }
 function reportSectionLabel(code) { return reportCodeLabel(REPORT_SECTION_KEYS, code); }
 function reportFactTypeLabel(code) { return reportCodeLabel(REPORT_FACT_TYPE_KEYS, code); }
+// 定期実行の直近の失敗は文言keyで保存される（例外文・SQLを保存しないため。#1214）。
+// keyがそのまま画面に出ないよう、保存値が既知のkeyなら表示言語で訳す。通常の文章はそのまま。
+function reportScheduleFailureLabel(message) {
+    if (!message) return '';
+    const translated = (window.SES_MESSAGES && Object.prototype.hasOwnProperty.call(window.SES_MESSAGES, message))
+        ? SES.i18n.t(message) : message;
+    return translated === message && /^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9_-]+)+$/.test(message)
+        ? SES.i18n.t('error.managementReport.scheduleGenerationFailed', '定期管理レポートの生成に失敗しました。')
+        : translated;
+}
 function reportConfirmationLabel(code) { return reportCodeLabel(REPORT_CONFIRMATION_KEYS, code); }
 function reportValueKeyLabel(code) {
     return Object.prototype.hasOwnProperty.call(REPORT_VALUE_KEYS, code) ? reportCodeLabel(REPORT_VALUE_KEYS, code) : code;
@@ -484,8 +496,9 @@ function loadReportSchedules() {
             ? '<tr><td colspan="8" class="text-muted">' + SES.i18n.t('managementReport.scheduleNone', '定期実行がありません。上のフォームから作成してください。') + '</td></tr>'
             : schedules.map(schedule => {
                 const enabled = Number(schedule.enabled) === 1;
-                const failure = schedule.lastErrorMessage
-                    ? SES.escapeHtml(schedule.failureCount ? SES.i18n.t('managementReport.scheduleFailureWithCount', schedule.lastErrorMessage, schedule.failureCount, '{0}（連続{1}回）') : schedule.lastErrorMessage)
+                const failureMessage = reportScheduleFailureLabel(schedule.lastErrorMessage);
+                const failure = failureMessage
+                    ? SES.escapeHtml(schedule.failureCount ? SES.i18n.t('managementReport.scheduleFailureWithCount', failureMessage, schedule.failureCount, '{0}（連続{1}回）') : failureMessage)
                     : (schedule.failureCount ? SES.i18n.t('managementReport.scheduleFailureCount', schedule.failureCount, '連続{0}回失敗') : SES.i18n.t('managementReport.scheduleNoFailure', 'なし'));
                 return `<tr>
                     <td>${schedule.id}</td>

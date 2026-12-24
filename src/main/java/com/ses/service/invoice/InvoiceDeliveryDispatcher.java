@@ -100,7 +100,8 @@ public class InvoiceDeliveryDispatcher {
                     "請求書送付のお知らせ" + (invoiceNo == null ? "" : "（" + invoiceNo + "）"),
                     invoiceMailBody(detail),
                     invoiceId,
-                    new MailAttachment(fileName, "application/pdf", pdf));
+                    new MailAttachment(fileName, "application/pdf", pdf),
+                    com.ses.entity.MailDelivery.PURPOSE_INVOICE_DELIVERY);
         } else {
             // PDF (手動送付等)
             // 何もしない、もしくはPDF生成タスクキューに積む

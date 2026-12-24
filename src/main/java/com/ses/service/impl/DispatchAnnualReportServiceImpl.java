@@ -98,6 +98,11 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportService {
 
+    /** 期限前通知の段階（日数）。#1218: ちょうどの日でなく「以内」で判定する。 */
+    static final List<Integer> REPORT_DEADLINE_NOTICE_DAYS = List.of(60, 30, 7);
+    /** 期限後通知を出す上限（期限の翌日からこの日数以内に1回だけ）。 */
+    static final int REPORT_DEADLINE_OVERDUE_NOTICE_DAYS = 30;
+
     private static final String CONFIG_TAX_RATE = "dispatch.margin.fee-tax-rate-percent";
     private static final DateTimeFormatter CONFIRMED_AT_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
@@ -1682,22 +1687,49 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         continue;
                     }
                     long days = ChronoUnit.DAYS.between(today, deadline.getDeadline());
-                    if (days != 60 && days != 30 && days != 7) {
+                    // #1218: ちょうど60・30・7日前の日だけ出すと、その朝に通知生成が
+                    // 止まっていた段は二度と出ない。労使協定の期限通知と同じく
+                    // 「60日以内・30日以内・7日以内」の段階で見て、最も近い段階を
+                    // dedupe key（従来の -60 / -30 / -7 を流用）で1回だけ知らせる。
+                    // 段階を複数またいで再開した場合は最も近い段階だけ出す
+                    // （過ぎた段階の通知をまとめて出しても判断材料にならないため）。
+                    // 期限後も未提出なら30日以内に限り1回だけ知らせる（-overdue）。
+                    // 期限を大きく過ぎた旧年度分まで一斉に出さないための上限で、
+                    // 提出済みを記録すれば止まる点は期限前と同じ。
+                    String stage;
+                    String messageKey;
+                    long messageDays;
+                    if (days >= 0) {
+                        Integer noticeStage = REPORT_DEADLINE_NOTICE_DAYS.stream()
+                                .filter(d -> days <= d)
+                                .min(Integer::compareTo)
+                                .orElse(null);
+                        if (noticeStage == null) {
+                            continue;
+                        }
+                        stage = String.valueOf(noticeStage);
+                        messageKey = "dispatchReport.notify.message";
+                        messageDays = days;
+                    } else if (days >= -REPORT_DEADLINE_OVERDUE_NOTICE_DAYS) {
+                        stage = "overdue";
+                        messageKey = "dispatchReport.notify.overdueMessage";
+                        messageDays = -days;
+                    } else {
                         continue;
                     }
-                    String message = "[\"dispatchReport.notify.message\", \""
+                    String message = "[\"" + messageKey + "\", \""
                             + office.getName().replace("\\", "").replace("\"", "")
                             + "\", \"" + deadline.getLabel() + "\", \""
-                            + deadline.getDeadline() + "\", \"" + days + "\"]";
+                            + deadline.getDeadline() + "\", \"" + messageDays + "\"]";
                     for (SysUser user : recipients) {
+                        // 題名も本文と同じkey形式で保存し、表示時に閲覧者の言語で訳す（#1215）。
                         notificationService.publishToUser(user.getId(),
                                 "DISPATCH_REPORT_DEADLINE",
-                                com.ses.common.util.MessageUtils.getMessage(
-                                        "dispatchReport.notify.title"),
+                                "[\"dispatchReport.notify.title\"]",
                                 message, NotificationLinks.DISPATCH_MANAGEMENT,
                                 "dispatch-report-deadline-" + office.getId() + "-"
                                         + deadline.getReportKind() + "-" + fiscalYear
-                                        + "-" + days,
+                                        + "-" + stage,
                                 "dispatch-management");
                         notified++;
                     }

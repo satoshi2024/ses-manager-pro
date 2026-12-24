@@ -14,6 +14,18 @@ import lombok.EqualsAndHashCode;
 @TableName("m_email_template")
 public class EmailTemplate extends BaseEntity {
 
+    /** テンプレート種別: 請求督促（#1217。督促画面にはこの種別だけを並べる）。 */
+    public static final String TYPE_INVOICE_REMINDER = "請求督促";
+
+    /** V40でシードした督促雛形の名前（種別が「その他」の旧行も督促雛形として扱う互換判定用）。 */
+    public static final String NAME_INVOICE_REMINDER_SEED = "請求督促メール";
+
+    /** 督促に使える雛形か（種別が請求督促、または旧シード名）。 */
+    public boolean hasInvoiceReminderType() {
+        return TYPE_INVOICE_REMINDER.equals(templateType)
+                || NAME_INVOICE_REMINDER_SEED.equals(templateName);
+    }
+
     /**
      * m_email_template には deleted_flag 列が存在しない（論理削除の対象外）ため、
      * BaseEntity 由来の論理削除カラムをマッピング対象外にする。
@@ -31,6 +43,6 @@ public class EmailTemplate extends BaseEntity {
     /** 本文テンプレート */
     private String bodyTemplate;
 
-    /** テンプレート種別: '提案','面接依頼','お礼','フォローアップ','その他' */
+    /** テンプレート種別: '提案','面接依頼','お礼','フォローアップ','請求督促','その他' */
     private String templateType;
 }

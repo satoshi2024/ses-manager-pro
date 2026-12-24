@@ -40,6 +40,7 @@ function renderTemplates(list) {
         if (t.templateType === '提案') typeBadge = 'status-primary';
         if (t.templateType === '面接依頼') typeBadge = 'status-warning';
         if (t.templateType === 'お礼') typeBadge = 'status-success';
+        if (t.templateType === '請求督促') typeBadge = 'status-danger';
 
         const tr = `
             <tr>

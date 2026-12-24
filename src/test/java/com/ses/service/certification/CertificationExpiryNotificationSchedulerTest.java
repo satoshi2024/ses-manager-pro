@@ -59,6 +59,7 @@ class CertificationExpiryNotificationSchedulerTest {
     void 復職はregularExpiryではなくreinstatementのsemanticKeyを使う() {
         EngineerCertification record = record(10L, 20L);
         record.setTenantId("default");
+        record.setCertificationId(30L);
         when(certificationMapper.selectList(any())).thenReturn(List.of(record));
         when(populationResolver.resolve("default", 20L, date())).thenReturn(
                 new CertificationNotificationPopulationResolver.Population(
@@ -69,10 +70,19 @@ class CertificationExpiryNotificationSchedulerTest {
         assertEquals(1, scheduler.dispatch(date()));
 
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(genericNotificationService).publishToUser(org.mockito.ArgumentMatchers.eq(501L),
-                org.mockito.ArgumentMatchers.eq("CERTIFICATION_REINSTATEMENT"), any(), any(), any(), key.capture(),
+                org.mockito.ArgumentMatchers.eq("CERTIFICATION_REINSTATEMENT"), any(), message.capture(), any(), key.capture(),
                 org.mockito.ArgumentMatchers.eq("engineer"));
         assertEquals("CERT_REINSTATEMENT:10:2026-08-28:501", key.getValue());
+        // #1216: 誰の・どの資格・いつまでかが本文で特定できる（名前解決beanが無い単体構成ではID表記）
+        org.junit.jupiter.api.Assertions.assertTrue(
+                message.getValue().contains("notification.msg.CERTIFICATION_REINSTATEMENT"),
+                message.getValue());
+        org.junit.jupiter.api.Assertions.assertTrue(message.getValue().contains("要員ID 20"), message.getValue());
+        org.junit.jupiter.api.Assertions.assertTrue(message.getValue().contains("資格ID 30"), message.getValue());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                message.getValue().contains(date().plusDays(90).toString()), message.getValue());
     }
 
     @Test

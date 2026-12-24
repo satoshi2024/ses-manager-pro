@@ -88,6 +88,22 @@ class EngineerStatusServiceImplTest {
     }
 
     @Test
+    void releaseIfIdle_稼動契約が無く提案だけ残れば提案中にする() {
+        // #1219: 契約満了後に進行中提案がある要員が「稼動中」のまま残っていた。
+        engineer.setStatus("稼動中");
+        when(engineerMapper.selectByIdForUpdateForTenant(eq(1L), any())).thenReturn(engineer);
+        when(proposalMapper.selectCount(any())).thenReturn(1L);
+        when(contractMapper.countActiveByEngineerForTenant(eq(1L), any())).thenReturn(0L);
+        when(contractMapper.countCancelledInPeriodByEngineerForTenant(eq(1L), any(), any()))
+                .thenReturn(0L);
+
+        engineerStatusService.releaseIfIdle(1L);
+
+        assertEquals("提案中", engineer.getStatus());
+        verify(engineerMapper).updateById(engineer);
+    }
+
+    @Test
     void testReleaseIfIdle_HasContracts() {
         when(engineerMapper.selectByIdForUpdateForTenant(eq(1L), any())).thenReturn(engineer);
         when(proposalMapper.selectCount(any())).thenReturn(0L);

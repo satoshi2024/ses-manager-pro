@@ -395,6 +395,12 @@ class DispatchAnnualReportServiceImplTest {
         // 期限2027-06-30の60日前
         int notified = service.notifyReportDeadlines(LocalDate.of(2027, 5, 1));
         assertThat(notified).isGreaterThan(0);
+        // #1215: 題名は生成時の言語で解決せず、本文と同じkey形式で保存する（表示時に訳す）。
+        java.util.List<String> titles = jdbcTemplate.queryForList(
+                "SELECT title FROM t_notification WHERE dedupe_key LIKE ?",
+                String.class, "dispatch-report-deadline-" + officeId + "-%");
+        assertThat(titles).isNotEmpty()
+                .allSatisfy(title -> assertThat(title).isEqualTo("[\"dispatchReport.notify.title\"]"));
         // 提出済みを人が記録すると、その報告の通知は止まる
         DispatchAnnualReportDtos.SubmissionRequest submission =
                 new DispatchAnnualReportDtos.SubmissionRequest();
@@ -413,6 +419,66 @@ class DispatchAnnualReportServiceImplTest {
                 Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-30");
         assertThat(form11Notifications).isZero();
         assertThat(after).isGreaterThan(0);
+    }
+
+    /**
+     * #1218: ちょうど60日前の朝に止まっていても、59日前に60日段階として1回だけ出る。
+     * 同じ段階で再実行しても増えず、30日以内に入れば30日段階が別に出る。
+     */
+    @Test
+    void 段階の日を過ぎてからでもその段階の通知が1回だけ出る() {
+        insertUser("架空管理者1218", "管理者");
+        // 期限2027-06-30（様式第11号・第12号・第12号-2とも）の59日前
+        int notified = service.notifyReportDeadlines(LocalDate.of(2027, 5, 2));
+        assertThat(notified).isGreaterThan(0);
+        Integer stage60 = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-60%");
+        assertThat(stage60).isGreaterThan(0);
+
+        // 同じ段階のうちに再実行しても増えない（dedupe keyは従来の -60 を流用）
+        service.notifyReportDeadlines(LocalDate.of(2027, 5, 3));
+        Integer stage60Again = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-60%");
+        assertThat(stage60Again).isEqualTo(stage60);
+
+        // 29日前は30日段階として別に出る
+        service.notifyReportDeadlines(LocalDate.of(2027, 6, 1));
+        Integer stage30 = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-30%");
+        assertThat(stage30).isGreaterThan(0);
+    }
+
+    /** #1218: 期限を過ぎても未提出なら30日以内に1回だけ知らせる。大きく過ぎた分は出さない。 */
+    @Test
+    void 期限後も未提出なら1回だけ知らせ大きく過ぎたら出さない() {
+        insertUser("架空管理者1218b", "管理者");
+        // 期限2027-06-30の5日後
+        service.notifyReportDeadlines(LocalDate.of(2027, 7, 5));
+        Integer overdue = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(overdue).isGreaterThan(0);
+        String message = jdbcTemplate.queryForObject(
+                "SELECT message FROM t_notification WHERE dedupe_key LIKE ? LIMIT 1",
+                String.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(message).contains("dispatchReport.notify.overdueMessage");
+
+        // 再実行しても増えない
+        service.notifyReportDeadlines(LocalDate.of(2027, 7, 6));
+        Integer overdueAgain = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(overdueAgain).isEqualTo(overdue);
+
+        // 期限から31日を過ぎた分は新たに出さない（旧年度分の一斉通知を防ぐ上限）
+        service.notifyReportDeadlines(LocalDate.of(2027, 7, 31));
+        Integer overdueLater = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(overdueLater).isEqualTo(overdue);
     }
 
     @Test

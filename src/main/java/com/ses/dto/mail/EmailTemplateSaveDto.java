@@ -28,8 +28,8 @@ public class EmailTemplateSaveDto {
     @Size(max = 21845, message = "error.emailTemplate.validation.bodyTooLong")
     private String bodyTemplate;
 
-    /** DB の ENUM('提案','面接依頼','お礼','フォローアップ','その他')。NULL（未指定）は従来どおり許容する。 */
-    @Pattern(regexp = "提案|面接依頼|お礼|フォローアップ|その他",
+    /** DB の ENUM('提案','面接依頼','お礼','フォローアップ','請求督促','その他')。NULL（未指定）は従来どおり許容する。 */
+    @Pattern(regexp = "提案|面接依頼|お礼|フォローアップ|請求督促|その他",
             message = "error.emailTemplate.validation.typeInvalid")
     private String templateType;
 }

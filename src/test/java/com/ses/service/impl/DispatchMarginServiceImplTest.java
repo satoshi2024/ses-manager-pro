@@ -475,6 +475,12 @@ class DispatchMarginServiceImplTest {
                 "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
                 Integer.class, "%dispatch-margin-unconfirmed-" + officeId + "-%");
         assertThat(rows).isGreaterThanOrEqualTo(1);
+        // #1215: 題名は生成時の言語で解決せず、本文と同じkey形式で保存する（表示時に訳す）。
+        java.util.List<String> titles = jdbcTemplate.queryForList(
+                "SELECT title FROM t_notification WHERE dedupe_key LIKE ?",
+                String.class, "%dispatch-margin-unconfirmed-" + officeId + "-%");
+        assertThat(titles).isNotEmpty()
+                .allSatisfy(title -> assertThat(title).isEqualTo("[\"dispatchMargin.notify.title\"]"));
     }
 
     @Test

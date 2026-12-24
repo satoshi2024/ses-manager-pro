@@ -177,6 +177,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         DashboardSummaryDto.RevenueChartDto revenueChart = DashboardSummaryDto.RevenueChartDto.builder()
                 .labels(monthLabels)
+                .yearMonths(targetMonths.stream().map(YearMonth::toString).toList())
                 .sales(salesData)
                 .profit(costVisible ? profitData : null)
                 .isActual(isActualData)

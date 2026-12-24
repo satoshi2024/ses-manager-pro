@@ -83,7 +83,8 @@ class InvoiceDeliveryDispatcherIssue1125Test {
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<MailAttachment> attachment = ArgumentCaptor.forClass(MailAttachment.class);
         verify(mailService).sendWithAttachment(eq("billing@example.co.jp"),
-                subject.capture(), body.capture(), eq(480L), attachment.capture());
+                subject.capture(), body.capture(), eq(480L), attachment.capture(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_DELIVERY));
         assertTrue(subject.getValue().contains("INV-202610-0004"), subject.getValue());
         assertTrue(body.getValue().contains("INV-202610-0004"), body.getValue());
         assertTrue(body.getValue().contains("¥3,067,166"), body.getValue());
@@ -101,7 +102,7 @@ class InvoiceDeliveryDispatcherIssue1125Test {
                 () -> dispatcher.dispatch(480L, 29L));
         assertEquals(409, e.getCode());
         assertEquals("error.invoice.dispatchBeforeApproval", e.getMessageKey());
-        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any());
+        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any(), any());
         verify(mailService, never()).send(any(), any(), any(), any());
     }
 
@@ -112,7 +113,7 @@ class InvoiceDeliveryDispatcherIssue1125Test {
         BusinessException e = assertThrows(BusinessException.class,
                 () -> dispatcher.dispatch(480L, 29L));
         assertEquals("error.invoice.pdfGenerateFailed", e.getMessageKey());
-        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any());
+        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -121,6 +122,6 @@ class InvoiceDeliveryDispatcherIssue1125Test {
                 .thenThrow(BusinessException.of("error.invoice.pdfGenerateFailed"));
 
         assertThrows(BusinessException.class, () -> dispatcher.dispatch(480L, 29L));
-        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any());
+        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any(), any());
     }
 }
