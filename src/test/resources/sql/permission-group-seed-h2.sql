@@ -14,7 +14,10 @@ INSERT INTO m_permission_group (id, tenant_id, group_key, group_name, enabled, d
   (4, 'default', 'role-manager', 'マネージャー既定権限', 1, 0),
   (5, 'default', 'role-member',  '要員既定権限',         1, 0),
   -- V191: 管理者専用 group
-  (6, 'default', 'privacy-admin', 'プライバシー管理（管理者専用）', 1, 0);
+  (6, 'default', 'privacy-admin', 'プライバシー管理（管理者専用）', 1, 0),
+  -- V271: 健康情報の指名group（誰にも割り当てない。テストで明示割当する）
+  (7, 'default', 'health-officer', '健康診断・面接指導の担当', 1, 0),
+  (8, 'default', 'stress-check-operator', 'ストレスチェック実施の事務', 1, 0);
 
 -- V64の明示許可（抜粋: baselineと重なるが実DBにも残るため同じ状態にする）
 INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
@@ -155,3 +158,12 @@ INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, 
   ('default', 9007, 1, CURRENT_TIMESTAMP, 0),
   ('default', 9008, 6, CURRENT_TIMESTAMP, 0),
   ('default', 9008, 1, CURRENT_TIMESTAMP, 0);
+
+-- V271: 健康情報は指名groupだけ。標準group（1〜5）には付けない。
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
+  ('default', 7, 'health-worker.*', 0, 0),
+  ('default', 7, 'health-check.*', 0, 0),
+  ('default', 7, 'doctor-interview.*', 0, 0),
+  ('default', 7, 'privacy.*', 1, 0),
+  ('default', 8, 'stress-check.*', 0, 0),
+  ('default', 8, 'privacy.*', 1, 0);
