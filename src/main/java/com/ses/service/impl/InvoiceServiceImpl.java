@@ -377,7 +377,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         invoice.setTaxRoundingMode(roundingMode.name());
         invoice.setInvoiceType("NORMAL");
         // 振替再請求の件名は実績の対象月を出す（請求月は翌開月でも何月分か分かるように）。
-        invoice.setSubject(defaultSubject(customer, billingMonth));
+        boolean hasDispatch = unbilledList.stream()
+                .anyMatch(dto -> "派遣".equals(dto.getContractType()));
+        boolean hasNonDispatch = unbilledList.stream()
+                .anyMatch(dto -> !"派遣".equals(dto.getContractType()));
+        invoice.setSubject(defaultSubject(customer, billingMonth, hasDispatch, hasNonDispatch));
         applyTaxSummary(invoice, recalcTaxSummary(items, taxRate, roundingMode));
         invoice.setStatus("未送付");
         invoice.setIssuedDate(legalEntityContextService.requireCurrentDate());
@@ -397,7 +401,129 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             }
         }
 
+        // #1145: 全額返還した原請求書への入金は、再請求したこの請求書へ振り替える。
+        // 振り替えないと受け取り済みのお金が返還済請求書に残り、新請求書が全額
+        // 未入金になって二重請求・督促の対象になる。
+        transferPaymentsFromReturnedOriginals(invoice, workRecordIds);
+
         return invoice;
+    }
+
+    /**
+     * 全額返還（返還済）した原請求書の入金を、同じ実績を再請求した新請求書へ
+     * 振り替える（#1145）。入金行そのものを移す（複製しない）ため入金合計は
+     * 二重にならない。振替額は新請求書の請求総額を上限とし、超える分は
+     * 原請求書に残す（返金対象として入金履歴に残る。次に同じ実績群を
+     * 再請求したときは残りが振り替わる）。1行の一部だけ振り替える場合は
+     * 行を分割し、振込手数料は振替分から先に充てる。銀行入金明細の消込先
+     * 請求書も一緒に移す。純粋取消（rebill_excluded）の返還は対象外。
+     * 新請求書の状態は「未送付」のままにし（訂正後の請求書を送る必要がある）、
+     * 送付承認で「送付済」へ遷移するときに入金状況へ引き直す（changeStatus）。
+     */
+    private void transferPaymentsFromReturnedOriginals(Invoice newInvoice,
+                                                       List<Long> workRecordIds) {
+        if (newInvoice.getId() == null || workRecordIds == null || workRecordIds.isEmpty()
+                || newInvoice.getTotal() == null || newInvoice.getTotal().signum() <= 0) {
+            return;
+        }
+        List<InvoiceItem> priorItems = invoiceItemMapper.selectList(
+                new QueryWrapper<InvoiceItem>()
+                        .in("work_record_id", workRecordIds)
+                        .ne("invoice_id", newInvoice.getId()));
+        if (priorItems == null || priorItems.isEmpty()) {
+            return;
+        }
+        List<Long> originalIds = priorItems.stream()
+                .map(InvoiceItem::getInvoiceId)
+                .filter(java.util.Objects::nonNull)
+                .distinct().sorted().toList();
+        BigDecimal capacity = newInvoice.getTotal();
+        BigDecimal transferred = BigDecimal.ZERO;
+        for (Long originalId : originalIds) {
+            if (capacity.signum() <= 0) {
+                break;
+            }
+            Invoice original = this.baseMapper.selectOne(new QueryWrapper<Invoice>()
+                    .eq("id", originalId)
+                    .eq("customer_id", newInvoice.getCustomerId())
+                    .eq("status", "返還済")
+                    .last("FOR UPDATE"));
+            if (original == null) {
+                continue;
+            }
+            boolean excluded = this.baseMapper.selectCount(new QueryWrapper<Invoice>()
+                    .eq("original_invoice_id", original.getId())
+                    .eq("invoice_type", "RETURN")
+                    .eq("rebill_excluded_flag", 1)) > 0;
+            if (excluded) {
+                continue;
+            }
+            List<InvoicePayment> payments = invoicePaymentMapper.selectList(
+                    new QueryWrapper<InvoicePayment>()
+                            .eq("invoice_id", original.getId())
+                            .orderByAsc("paid_date", "id"));
+            if (payments == null) {
+                continue;
+            }
+            for (InvoicePayment payment : payments) {
+                if (capacity.signum() <= 0) {
+                    break;
+                }
+                BigDecimal amount = payment.getAmount() != null ? payment.getAmount() : BigDecimal.ZERO;
+                BigDecimal fee = payment.getFee() != null ? payment.getFee() : BigDecimal.ZERO;
+                BigDecimal value = amount.add(fee);
+                if (value.signum() <= 0) {
+                    continue;
+                }
+                BigDecimal moveValue = value.min(capacity);
+                String note = "全額返還に伴う入金振替（振替元: "
+                        + (original.getInvoiceNo() == null ? original.getId() : original.getInvoiceNo())
+                        + "）";
+                if (moveValue.compareTo(value) == 0) {
+                    invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
+                            .eq("id", payment.getId())
+                            .set("invoice_id", newInvoice.getId())
+                            .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
+                } else {
+                    // 一部振替: 既存行を振替分として新請求書へ移し、残りを原請求書へ
+                    // 新規行で残す（銀行入金明細の消込は既存行＝振替分に付いたまま）。
+                    BigDecimal movedFee = fee.min(moveValue);
+                    BigDecimal movedAmount = moveValue.subtract(movedFee);
+                    InvoicePayment remainder = new InvoicePayment();
+                    remainder.setInvoiceId(original.getId());
+                    remainder.setPaidDate(payment.getPaidDate());
+                    remainder.setAmount(amount.subtract(movedAmount));
+                    remainder.setFee(fee.subtract(movedFee));
+                    remainder.setRemarks(appendPaymentNote(payment.getRemarks(),
+                            "全額返還後の再請求へ一部振替した残額（振替先: "
+                                    + newInvoice.getInvoiceNo() + "）"));
+                    invoicePaymentMapper.insert(remainder);
+                    invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
+                            .eq("id", payment.getId())
+                            .set("invoice_id", newInvoice.getId())
+                            .set("amount", movedAmount)
+                            .set("fee", movedFee)
+                            .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
+                }
+                if (bankDepositMapper != null) {
+                    bankDepositMapper.update(null,
+                            new UpdateWrapper<com.ses.entity.BankDeposit>()
+                                    .eq("matched_payment_id", payment.getId())
+                                    .set("matched_invoice_id", newInvoice.getId()));
+                }
+                capacity = capacity.subtract(moveValue);
+                transferred = transferred.add(moveValue);
+            }
+        }
+        if (transferred.signum() > 0) {
+            auditInvoiceChange("POST", newInvoice.getId(), "INVOICE_PAYMENT_TRANSFER");
+        }
+    }
+
+    /** 入金備考へ振替注記を足す（remarks は VARCHAR(300)）。 */
+    private static String appendPaymentNote(String remarks, String note) {
+        String combined = remarks == null || remarks.isBlank() ? note : remarks.trim() + " / " + note;
+        return combined.length() > 300 ? combined.substring(0, 300) : combined;
     }
 
     /**
@@ -500,10 +626,34 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     /** 件名の既定値「{対象月}分 {顧客の既定件名 or 業務委託料}」。 */
     static String defaultSubject(Customer customer, String billingMonth) {
+        return defaultSubject(customer, billingMonth, false, true);
+    }
+
+    /**
+     * 件名の既定値（#1129）。派遣契約の対価は派遣料金なので、派遣だけなら
+     * 「派遣料金」、派遣と準委任等が混ざるなら「業務委託料・派遣料金」とし、
+     * 業務委託だけと読める件名にしない。顧客の既定件名が明示設定されていれば
+     * それを尊重するが、既定件名自体が「業務委託料」のときに派遣が混ざる場合は
+     * 「・派遣料金」を補う。
+     */
+    static String defaultSubject(Customer customer, String billingMonth,
+                                 boolean hasDispatch, boolean hasNonDispatch) {
         java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth);
-        String base = customer != null && customer.getDefaultSubject() != null
+        String configured = customer != null && customer.getDefaultSubject() != null
                 && !customer.getDefaultSubject().isBlank()
-                ? customer.getDefaultSubject().trim() : "業務委託料";
+                ? customer.getDefaultSubject().trim() : null;
+        String base;
+        if (configured != null) {
+            base = hasDispatch && "業務委託料".equals(configured)
+                    ? (hasNonDispatch ? "業務委託料・派遣料金" : "派遣料金")
+                    : configured;
+        } else if (hasDispatch && hasNonDispatch) {
+            base = "業務委託料・派遣料金";
+        } else if (hasDispatch) {
+            base = "派遣料金";
+        } else {
+            base = "業務委託料";
+        }
         String subject = ym.getYear() + "年" + ym.getMonthValue() + "月分 " + base;
         return subject.length() > 200 ? subject.substring(0, 200) : subject;
     }
@@ -525,6 +675,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             return day >= 99 || day > ym.lengthOfMonth() ? ym.atEndOfMonth() : ym.atDay(Math.max(1, day));
         }
         return calcDueDate(billingMonth, rule);
+    }
+
+    /** 派遣契約か（#1129）。契約種別が引けない旧実績は従来どおり業務委託料扱い。 */
+    static boolean isDispatch(UnbilledWorkRecordDto dto) {
+        return dto != null && "派遣".equals(dto.getContractType());
     }
 
     /**
@@ -587,7 +742,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // 二重請求防止の請求権は基本行だけが持つ（超過/控除行はNULL。#824）。
         base.setActiveWorkRecordId(dto.getWorkRecordId());
         base.setLineType("BASE");
-        base.setItemName("SES業務委託料（基本）");
+        base.setItemName(isDispatch(dto) ? "派遣料金（基本）" : "SES業務委託料（基本）");
         base.setDetailText(workDetailText(dto));
         base.setQuantity(BigDecimal.ONE);
         base.setUnit("式");
@@ -611,7 +766,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (overHours != null) {
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
                     : fallbackUnitPrice(dto, baseAmount, settledHours, true);
-            result.add(settlementItem(dto, engineer, "OVER", "超過精算",
+            result.add(settlementItem(dto, engineer, "OVER",
+                    isDispatch(dto) ? "派遣料金（超過精算）" : "超過精算",
                     "実績 " + formatHours(settledHours) + " − 上限 "
                             + formatHours(dto.getSettlementHoursMax()),
                     overHours, unitPrice, residual, periodFrom, periodTo, settledHours));
@@ -619,7 +775,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
                     : fallbackUnitPrice(dto, baseAmount, settledHours, false);
             // 控除行の単価はマイナス、金額は残差（負）。
-            result.add(settlementItem(dto, engineer, "UNDER", "控除精算",
+            result.add(settlementItem(dto, engineer, "UNDER",
+                    isDispatch(dto) ? "派遣料金（控除精算）" : "控除精算",
                     "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
                             + formatHours(settledHours),
                     underHours, unitPrice.negate(), residual, periodFrom, periodTo, settledHours));
@@ -863,7 +1020,18 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of("error.invoice.statusTransitionInvalid", oldStatus, status);
         }
 
-        invoice.setStatus(status);
+        // #1145: 全額返還から振り替えた入金を持つ再請求書は、送付前は「未送付」の
+        // ままにし、送付の遷移で入金状況（一部入金／入金済）へ引き直す。
+        // 入金が無い通常の請求書では従来どおり「送付済」になる。
+        String effectiveStatus = status;
+        if ("送付済".equals(status)) {
+            BigDecimal paidTotal = sumPaid(id);
+            if (paidTotal.signum() > 0) {
+                effectiveStatus = resolvePaymentStatus(paidTotal, effectiveTotal(invoice),
+                        "送付済", returnedTotal(id).signum() != 0);
+            }
+        }
+        invoice.setStatus(effectiveStatus);
         // 送付の事実はstatusと別に刻む。入金でstatusが変わっても、入金削除時に元の送付状態へ戻せる（#622）。
         invoice.setSentAt("送付済".equals(status)
                 ? java.time.LocalDateTime.now(clock != null ? clock : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")))
@@ -1042,10 +1210,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     @Override
     public List<InvoicePaymentResponse> listPayments(Long invoiceId) {
-        return invoicePaymentMapper.selectList(new QueryWrapper<InvoicePayment>()
+        List<InvoicePayment> payments = invoicePaymentMapper.selectList(new QueryWrapper<InvoicePayment>()
                 .eq("invoice_id", invoiceId)
-                .orderByAsc("paid_date", "id"))
-                .stream().map(this::mapToResponse).collect(Collectors.toList());
+                .orderByAsc("paid_date", "id"));
+        if (payments == null) {
+            return List.of();
+        }
+        return payments.stream().map(this::mapToResponse).collect(Collectors.toList());
     }
 
     private InvoicePaymentResponse mapToResponse(InvoicePayment payment) {
@@ -2192,6 +2363,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         InvoiceDetailDto dto = new InvoiceDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(invoice, dto);
+        dto.setPaidTotal(sumPaid(id));
         dto.setReturnedTotal("RETURN".equals(invoice.getInvoiceType())
                 ? BigDecimal.ZERO : returnedTotal(id));
         dto.setEffectiveTotal(effectiveTotal(invoice));

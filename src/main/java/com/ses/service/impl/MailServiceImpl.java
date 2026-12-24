@@ -1,9 +1,10 @@
 package com.ses.service.impl;
 
 import com.ses.common.util.TemplateRenderer;
+import com.ses.dto.mail.MailAttachment;
+import com.ses.dto.mail.MailDispatchResult;
 import com.ses.entity.EmailTemplate;
 import com.ses.entity.MailDelivery;
-import com.ses.dto.mail.MailDispatchResult;
 import com.ses.mapper.MailDeliveryMapper;
 import com.ses.service.EmailTemplateService;
 import com.ses.service.MailService;
@@ -95,6 +96,7 @@ public class MailServiceImpl implements MailService {
             log.warn("メールテンプレートが見つかりません: id={}", templateId);
             throw com.ses.common.exception.BusinessException.of(400, "メールテンプレートが見つかりません: " + templateId);
         }
+        assertAllVariablesResolved(template, params);
         String subject = TemplateRenderer.render(template.getSubjectTemplate(), params);
         String body = TemplateRenderer.render(template.getBodyTemplate(), params);
         return send(to, subject, body, invoiceId);
@@ -110,9 +112,30 @@ public class MailServiceImpl implements MailService {
         if (template == null) {
             throw com.ses.common.exception.BusinessException.of(400, "メールテンプレートが見つかりません: " + templateId);
         }
+        assertAllVariablesResolved(template, params);
         String subject = TemplateRenderer.render(template.getSubjectTemplate(), params);
         String body = TemplateRenderer.render(template.getBodyTemplate(), params);
         return send(to, subject, body, invoiceId, contactId, opportunityId);
+    }
+
+    /**
+     * 未解決変数（未定義・空値）や閉じていない波括弧が残るメールは送らない（#1172）。
+     * 「{sender_name}」等の書きかけ文面が客先へ届くと取り消せないため、送信前に止めて変数名を知らせる。
+     */
+    private static void assertAllVariablesResolved(EmailTemplate template, Map<String, String> params) {
+        java.util.List<String> unresolved = com.ses.common.util.EmailTemplateVariables.unresolvedKeys(
+                template.getSubjectTemplate(), template.getBodyTemplate(), params);
+        boolean malformed = TemplateRenderer.hasMalformedBraces(template.getSubjectTemplate())
+                || TemplateRenderer.hasMalformedBraces(template.getBodyTemplate());
+        if (!unresolved.isEmpty() || malformed) {
+            java.util.List<String> names = new java.util.ArrayList<>();
+            unresolved.forEach(key -> names.add("{" + key + "}"));
+            if (malformed) {
+                names.add("{...}");
+            }
+            throw com.ses.common.exception.BusinessException.of(
+                    400, "error.mail.unresolvedVariables", String.join(", ", names));
+        }
     }
 
     @Override
@@ -121,8 +144,25 @@ public class MailServiceImpl implements MailService {
     }
 
     @Override
+    public MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                 Long invoiceId, MailAttachment attachment) {
+        // 空の添付で「添付します」だけのメールを送らない（#1125 fail closed）。
+        if (attachment == null || attachment.isEmpty()
+                || attachment.fileName() == null || attachment.fileName().isBlank()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.mail.attachmentRequired");
+        }
+        return sendInternal(to, subject, body, invoiceId, null, null, attachment);
+    }
+
+    @Override
     public MailDispatchResult send(String to, String subject, String body, Long invoiceId,
                                    Long contactId, Long opportunityId) {
+        return sendInternal(to, subject, body, invoiceId, contactId, opportunityId, null);
+    }
+
+    private MailDispatchResult sendInternal(String to, String subject, String body, Long invoiceId,
+                                            Long contactId, Long opportunityId,
+                                            MailAttachment attachment) {
         // recipientはNOT NULL。宛先なしを制約違反（500）にせず業務エラーで返す（#668）。
         if (!StringUtils.hasText(to)) {
             throw com.ses.common.exception.BusinessException.of(400, "error.mail.recipientRequired");
@@ -150,6 +190,7 @@ public class MailServiceImpl implements MailService {
         MailDispatchResult accepted = new MailDispatchResult(delivery.getId(), STATUS_QUEUED);
         MailDelivery handoff = copyForSend(delivery);
         handoff.setBody(originalBody);
+        handoff.setAttachment(attachment);
         // thisで直接呼ぶと@Asyncのproxyを通らず、呼出元のthreadでSMTP送信まで行ってしまう。
         MailService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
@@ -178,6 +219,7 @@ public class MailServiceImpl implements MailService {
         copy.setFailedAt(source.getFailedAt());
         copy.setCreatedAt(source.getCreatedAt());
         copy.setUpdatedAt(source.getUpdatedAt());
+        copy.setAttachment(source.getAttachment());
         return copy;
     }
 
@@ -207,7 +249,26 @@ public class MailServiceImpl implements MailService {
         }
         try {
             delivery.setAttemptCount(1);
-            if (emailProviderAdapter != null) {
+            if (delivery.getAttachment() != null && !delivery.getAttachment().isEmpty()) {
+                if (emailProviderAdapter != null) {
+                    // 添付を落として本文だけ送らない（#1125）。provider が添付対応するまで失敗として残す。
+                    throw new IllegalStateException("添付付きメールは外部provider経由では送れません");
+                }
+                jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
+                org.springframework.mail.javamail.MimeMessageHelper helper =
+                        new org.springframework.mail.javamail.MimeMessageHelper(
+                                message, true, java.nio.charset.StandardCharsets.UTF_8.name());
+                helper.setFrom(from);
+                helper.setTo(delivery.getRecipient());
+                helper.setSubject(delivery.getSubject());
+                helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
+                MailAttachment attachment = delivery.getAttachment();
+                helper.addAttachment(attachment.fileName(),
+                        new org.springframework.core.io.ByteArrayResource(attachment.content()),
+                        attachment.contentType() == null || attachment.contentType().isBlank()
+                                ? "application/octet-stream" : attachment.contentType());
+                sender.send(message);
+            } else if (emailProviderAdapter != null) {
                 emailProviderAdapter.send(delivery.getRecipient(), delivery.getSubject(), delivery.getBody());
             } else {
                 SimpleMailMessage message = new SimpleMailMessage();

@@ -203,7 +203,8 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                                    Labels labels, Locale locale) {
         boolean isReturn = "RETURN".equals(detail.getInvoiceType());
         String subject = StringUtils.hasText(detail.getSubject())
-                ? detail.getSubject() : defaultSubject(detail.getBillingMonth(), locale);
+                ? localizeSubject(detail.getSubject(), locale)
+                : defaultSubject(detail.getBillingMonth(), locale, detail.getItems());
         FormLayout.Header header = new FormLayout.Header(
                 isReturn ? labels.returnTitle() : labels.title(),
                 detail.getInvoiceNo(), detail.getIssuedDate(), addressee, issuer,
@@ -272,7 +273,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                 }
             }
         }
-        sb.append(name);
+        sb.append(localizeItemName(name, locale));
         if (display != null) {
             sb.append(" ").append(display);
             if (locale == null || "ja".equals(locale.getLanguage())) {
@@ -563,20 +564,141 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
     }
 
     private static String defaultSubject(String billingMonth, Locale locale) {
+        return defaultSubject(billingMonth, locale, null);
+    }
+
+    /**
+     * 件名が無い旧請求書の既定件名（#1129）。明細に派遣料金行があれば
+     * 業務委託料だけの件名にしない。
+     */
+    private static String defaultSubject(String billingMonth, Locale locale,
+                                         List<InvoiceItem> items) {
         if (StringUtils.hasText(billingMonth)) {
             try {
                 YearMonth ym = YearMonth.parse(billingMonth.trim());
+                boolean hasDispatch = items != null && items.stream().anyMatch(i ->
+                        i.getItemName() != null && i.getItemName().startsWith("派遣料金"));
+                boolean hasService = items == null || items.stream().anyMatch(i ->
+                        i.getItemName() == null || !i.getItemName().startsWith("派遣料金"));
+                String fee = feeLabel(hasDispatch, hasService, locale);
                 return switch (locale == null ? "ja" : locale.getLanguage()) {
-                    case "en" -> ym + " Service Fee";
-                    case "zh" -> ym.getYear() + "年" + ym.getMonthValue() + "月 业务委托费";
-                    case "ko" -> ym.getYear() + "년 " + ym.getMonthValue() + "월 업무위탁료";
-                    default -> ym.getYear() + "年" + ym.getMonthValue() + "月分 業務委託料";
+                    case "en" -> ym + " " + fee;
+                    case "zh" -> ym.getYear() + "年" + ym.getMonthValue() + "月 " + fee;
+                    case "ko" -> ym.getYear() + "년 " + ym.getMonthValue() + "월 " + fee;
+                    default -> ym.getYear() + "年" + ym.getMonthValue() + "月分 " + fee;
                 };
             } catch (Exception ignored) {
                 // 下の既定へ
             }
         }
         return null;
+    }
+
+    /** 対価の呼び名（#1129）。派遣のみ／混在／業務委託のみを4言語で言い分ける。 */
+    static String feeLabel(boolean hasDispatch, boolean hasService, Locale locale) {
+        String lang = locale == null ? "ja" : locale.getLanguage();
+        if (hasDispatch && hasService) {
+            return switch (lang) {
+                case "en" -> "Service Fee / Staff Dispatch Fee";
+                case "zh" -> "业务委托费・派遣费";
+                case "ko" -> "업무위탁료・파견료";
+                default -> "業務委託料・派遣料金";
+            };
+        }
+        if (hasDispatch) {
+            return switch (lang) {
+                case "en" -> "Staff Dispatch Fee";
+                case "zh" -> "派遣费";
+                case "ko" -> "파견료";
+                default -> "派遣料金";
+            };
+        }
+        return switch (lang) {
+            case "en" -> "Service Fee";
+            case "zh" -> "业务委托费";
+            case "ko" -> "업무위탁료";
+            default -> "業務委託料";
+        };
+    }
+
+    private static final java.util.regex.Pattern SYSTEM_SUBJECT =
+            java.util.regex.Pattern.compile(
+                    "^(\\d{4})年(\\d{1,2})月分 (業務委託料・派遣料金|業務委託料|派遣料金)(（返還）)?$");
+
+    /**
+     * 保存済み件名のうちシステム既定の形だけをロケール表示へ変換する（#1129）。
+     * 顧客既定件名・手編集件名は原文のまま出す。
+     */
+    static String localizeSubject(String subject, Locale locale) {
+        if (subject == null || locale == null || "ja".equals(locale.getLanguage())) {
+            return subject;
+        }
+        java.util.regex.Matcher m = SYSTEM_SUBJECT.matcher(subject.trim());
+        if (!m.matches()) {
+            return subject;
+        }
+        int year = Integer.parseInt(m.group(1));
+        int month = Integer.parseInt(m.group(2));
+        boolean hasDispatch = m.group(3).contains("派遣料金");
+        boolean hasService = m.group(3).contains("業務委託料");
+        String fee = feeLabel(hasDispatch, hasService, locale);
+        String localized = switch (locale.getLanguage()) {
+            case "en" -> String.format("%04d-%02d %s", year, month, fee);
+            case "zh" -> year + "年" + month + "月 " + fee;
+            case "ko" -> year + "년 " + month + "월 " + fee;
+            default -> subject;
+        };
+        return m.group(4) == null ? localized : localized + m.group(4);
+    }
+
+    /**
+     * システム生成の品目名だけをロケール表示へ変換する（#1129）。
+     * 手入力行の品目名は原文のまま。保存値は日本語の正本のまま変えない。
+     */
+    static String localizeItemName(String name, Locale locale) {
+        if (name == null || locale == null || "ja".equals(locale.getLanguage())) {
+            return name;
+        }
+        String lang = locale.getLanguage();
+        return switch (name) {
+            case "SES業務委託料（基本）" -> switch (lang) {
+                case "en" -> "SES Service Fee (Base)";
+                case "zh" -> "SES业务委托费（基本）";
+                case "ko" -> "SES 업무위탁료(기본)";
+                default -> name;
+            };
+            case "派遣料金（基本）" -> switch (lang) {
+                case "en" -> "Staff Dispatch Fee (Base)";
+                case "zh" -> "派遣费（基本）";
+                case "ko" -> "파견료(기본)";
+                default -> name;
+            };
+            case "超過精算" -> switch (lang) {
+                case "en" -> "Overtime Adjustment";
+                case "zh" -> "超额结算";
+                case "ko" -> "초과 정산";
+                default -> name;
+            };
+            case "控除精算" -> switch (lang) {
+                case "en" -> "Deduction Adjustment";
+                case "zh" -> "扣除结算";
+                case "ko" -> "공제 정산";
+                default -> name;
+            };
+            case "派遣料金（超過精算）" -> switch (lang) {
+                case "en" -> "Staff Dispatch Fee (Overtime Adjustment)";
+                case "zh" -> "派遣费（超额结算）";
+                case "ko" -> "파견료(초과 정산)";
+                default -> name;
+            };
+            case "派遣料金（控除精算）" -> switch (lang) {
+                case "en" -> "Staff Dispatch Fee (Deduction Adjustment)";
+                case "zh" -> "派遣费（扣除结算）";
+                case "ko" -> "파견료(공제 정산)";
+                default -> name;
+            };
+            default -> name;
+        };
     }
 
     private Labels labels(Locale locale) {

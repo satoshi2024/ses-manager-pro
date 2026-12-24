@@ -133,7 +133,7 @@ public class StaffingHeatmapServiceImpl implements StaffingHeatmapService {
             for (YearMonth month : months) {
                 StaffingCapacityService.EngineerMonthSupply supply =
                         supplyByEngineer.get(engineer.getId()).get(month);
-                BigDecimal supplyFte = supply.totalFte().setScale(2, RoundingMode.HALF_UP);
+                BigDecimal supplyFte = supplyFteOf(supply);
                 AllocationPlan attributed = attributionAllocation(engineer.getId(), allocations, month);
                 if (attributed == null || supplyFte.signum() <= 0) {
                     // bench（供給なし・または供給なし扱い）: 未割当/primarySkillグループへ
@@ -217,13 +217,21 @@ public class StaffingHeatmapServiceImpl implements StaffingHeatmapService {
             line.setEngineerId(engineer.getId());
             line.setEngineerName(engineer.getFullName());
             line.setPrimarySkill(primarySkillByEngineer.get(engineer.getId()));
-            line.setSupplyFte(supply.totalFte().setScale(2, RoundingMode.HALF_UP));
+            line.setSupplyFte(supplyFteOf(supply));
             if (!maskCost) {
                 line.setUnitPrice(engineer.getExpectedUnitPrice());
             }
             engineerLines.add(line);
         }
         return new ShortfallDrilldownDto(String.valueOf(month), dimension, group, positionLines, engineerLines);
+    }
+
+    /**
+     * capacityのFTEは配賦率(%)単位（100%=100）で返るため、人月単位へ換算する（#1165）。
+     * 換算しないと供給が100倍になり、待機分（1-供給）も常に0になる。
+     */
+    private BigDecimal supplyFteOf(StaffingCapacityService.EngineerMonthSupply supply) {
+        return supply.totalFte().divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
     }
 
     private Map<Long, Map<YearMonth, StaffingCapacityService.EngineerMonthSupply>> supplyIndex(
@@ -365,8 +373,9 @@ public class StaffingHeatmapServiceImpl implements StaffingHeatmapService {
                                          String dimension, String group) {
         return switch (dimension) {
             case "skill" -> group.equals(primarySkill);
-            case "role" -> position != null && group.equals(valueOr(position.getRoleName()));
-            case "location" -> position != null && group.equals(valueOr(position.getLocation()));
+            // ポジション未紐付け契約の供給は「—」グループに入るため、drilldownでも一致させる（#1165）
+            case "role" -> group.equals(position == null ? GROUP_UNASSIGNED : valueOr(position.getRoleName()));
+            case "location" -> group.equals(position == null ? GROUP_UNASSIGNED : valueOr(position.getLocation()));
             default -> false;
         };
     }

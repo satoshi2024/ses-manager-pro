@@ -346,7 +346,8 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、原本を見ながら手入力して一時保存できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.resume.invalidStatus");
         }
         if (dto == null) {
@@ -376,7 +377,8 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (job.getConvertedEngineerId() != null) {
             throw BusinessException.of(409, "error.resume.alreadyConfirmed");
         }
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、手入力した内容で確定できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.resume.invalidStatus");
         }
         if (job.getCandidateId() != null && (candidateOwnershipResolver == null
@@ -528,6 +530,11 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
      */
     private void assertNotesConfirmed(ResumeIngestion job, ReviewedResumeDto dto) {
         assertSubmittedNotesConfirmed(dto);
+        if (STATUS_FAILED.equals(job.getStatus()) && storedParsedTree(job) == null) {
+            // 解析に失敗して保存済みの解析結果が無い行は、全て手入力のため
+            // 照合する注記が無い（#1188）。提出側の注記確認は上で済んでいる。
+            return;
+        }
         JsonNode stored = requireStoredParsedTree(job);
         JsonNode submitted = dto == null ? null : objectMapper.valueToTree(dto);
         if (submitted == null) {
@@ -608,6 +615,11 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
      * これが無いと、中間保存を挟むだけで警告が見えなくなり、確定時の注記照合もすり抜けられる。
      */
     private void mergeStoredNotesAndWarnings(ResumeIngestion job, ReviewedResumeDto dto) {
+        if (STATUS_FAILED.equals(job.getStatus()) && storedParsedTree(job) == null) {
+            // 解析失敗で保存済みの解析結果が無い行の手入力一時保存（#1188）。
+            // 引き継ぐ警告・注記が無いため、そのまま保存する。
+            return;
+        }
         // 保存済みの解析結果が読めないまま中間保存で上書きすると、注記も警告も無い内容に
         // 洗い替えられて確定時の照合をすり抜けられるため、ここでも拒否して再解析を促す
         JsonNode stored = requireStoredParsedTree(job);

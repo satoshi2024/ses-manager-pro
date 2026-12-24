@@ -736,6 +736,10 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         if (userOrganizationMapper.insert(assignment) != 1) {
             throw BusinessException.of("error.organization.assignment.saveFailed");
         }
+        if (isPrimary(assignment) && isCurrentOrFuture(assignment)) {
+            syncEngineerOrganization(linkedEngineer, assignment.getOrganizationId(),
+                    assignment.getValidFrom());
+        }
         advanceAssignmentChange(user, linkedEngineer);
         markScopeChanged();
         return assignment;
@@ -772,9 +776,30 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         }
         assignment.setUserId(current.getUserId());
         validateAssignment(assignment, assignment.getId());
-        assignment.setVersion(expectedVersion);
-        if (userOrganizationMapper.updateById(assignment) != 1) {
+        // #1140: 終了日は明示クリア（誤って閉じた期間を再び開く訂正）を可能にするため
+        // UpdateWrapperで書く。他の列は従来どおりnull=変更なし（部分更新の呼出側を壊さない。
+        // 上長・役職のクリアはできない残留がある）。
+        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserOrganization> update =
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserOrganization>()
+                        .set("organization_id", assignment.getOrganizationId())
+                        .set(assignment.getPositionName() != null, "position_name", assignment.getPositionName())
+                        .set(assignment.getManagerUserId() != null, "manager_user_id", assignment.getManagerUserId())
+                        .set(assignment.getPrimaryFlag() != null, "primary_flag", assignment.getPrimaryFlag())
+                        .set("valid_from", assignment.getValidFrom())
+                        .set("valid_to", assignment.getValidTo())
+                        .set("version", expectedVersion + 1)
+                        .set("updated_at", java.time.LocalDateTime.now())
+                        .eq("id", assignment.getId())
+                        .eq("version", expectedVersion);
+        if (userOrganizationMapper.update(null, update) != 1) {
             throw BusinessException.of(409, "error.organization.versionConflict");
+        }
+        // #1140: 主所属の訂正（組織・期間）は要員台帳の所属へも反映する。
+        if (isPrimary(assignment) && isCurrentOrFuture(assignment)) {
+            syncEngineerOrganization(linkedEngineer, assignment.getOrganizationId(),
+                    assignment.getValidFrom());
+        } else if (isPrimary(current)) {
+            syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
         }
         if (assignmentChanged(current, assignment)) {
             advanceAssignmentChange(user, linkedEngineer);
@@ -839,6 +864,13 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         if (userOrganizationMapper.insert(assignment) != 1) {
             throw BusinessException.of("error.organization.assignment.saveFailed");
         }
+        // #1140: 異動は連携要員の台帳所属（t_engineer.organization_id）と会計履歴へも
+        // 連動させる。#782 R-43の「自動連動しない」は承認者への影響を検討しておらず、
+        // 連動しないと異動後の休暇を前の部のマネージャーが承認できてしまうため、
+        // 承認・要員一覧への影響がある主所属については本Issueの方向を優先する。
+        if (isPrimary(assignment) && isCurrentOrFuture(assignment)) {
+            syncEngineerOrganization(linkedEngineer, assignment.getOrganizationId(), transferDate);
+        }
         advanceAssignmentChange(user, linkedEngineer);
         markScopeChanged();
         return assignment;
@@ -876,9 +908,47 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         if (userOrganizationMapper.updateById(patch) != 1) {
             throw BusinessException.of(409, "error.organization.versionConflict");
         }
+        if (isPrimary(current)) {
+            syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
+        }
         if (!Objects.equals(current.getValidTo(), date)) {
             advanceAssignmentChange(user, linkedEngineer);
         }
+        markScopeChanged();
+        return true;
+    }
+
+    /**
+     * 誤登録した所属期間の削除（#1140）。lock順は解除と同じ
+     * （discovery → 3 X{本人} → 7 X{連携要員} → 8 X{所属行}）。
+     * 削除後は残りの主所属（今日時点）へ要員台帳を同期し直す。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public boolean deleteAssignmentPeriod(Long assignmentId, Integer expectedVersion) {
+        if (assignmentId == null || expectedVersion == null) {
+            throw BusinessException.of(409, "error.organization.versionConflict");
+        }
+        UserOrganization discovered = userOrganizationMapper.selectById(assignmentId);
+        if (discovered == null) {
+            throw BusinessException.of(404, "error.organization.scope.notFound");
+        }
+        SysUser user = lockSubject(discovered.getUserId(), null, true);
+        Engineer linkedEngineer = lockEngineer(linkedEngineerId(discovered.getUserId()));
+        UserOrganization current = lockedAssignment(discovered.getUserId(), assignmentId);
+        if (current == null) {
+            throw BusinessException.of(404, "error.organization.scope.notFound");
+        }
+        if (!Objects.equals(expectedVersion, current.getVersion())) {
+            throw BusinessException.of(409, "error.organization.versionConflict");
+        }
+        if (userOrganizationMapper.deleteById(assignmentId) != 1) {
+            throw BusinessException.of(409, "error.organization.versionConflict");
+        }
+        if (isPrimary(current)) {
+            syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
+        }
+        advanceAssignmentChange(user, linkedEngineer);
         markScopeChanged();
         return true;
     }
@@ -1347,6 +1417,104 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         authorizationEpochFence.advanceAll(organizationIds.stream()
                 .map(AuthorizationEpochAnchor::organization)
                 .toList());
+    }
+
+    /**
+     * 主所属の異動・訂正を連携要員の台帳所属へ同期する（#1140）。
+     *
+     * <p>会計履歴（所属の版）は有効日から新組織の版を開始し、休暇申請の組織解決
+     * （{@code AttendanceScopeResolver}は履歴を優先する）が異動日以降は新組織になる。
+     * {@code t_engineer.organization_id} は有効日が到来している場合だけ書き換える
+     * （未来日付の異動で要員一覧が先に移らないため。未来分は履歴が承認側を担い、
+     * 台帳の現在値は有効日到来後の次の所属操作・要員編集で追随する残留がある）。
+     * 有効日より後に始まる履歴版が既にある場合は、後の変更を上書きしないよう履歴は触らない。</p>
+     */
+    private void syncEngineerOrganization(Engineer linkedEngineer, Long organizationId,
+                                          LocalDate effectiveDate) {
+        if (linkedEngineer == null || organizationId == null || effectiveDate == null) {
+            return;
+        }
+        if (engineerAccountingHistoryMapper != null) {
+            List<com.ses.entity.EngineerAccountingHistory> histories =
+                    engineerAccountingHistoryMapper.selectList(
+                            new LambdaQueryWrapper<com.ses.entity.EngineerAccountingHistory>()
+                                    .eq(com.ses.entity.EngineerAccountingHistory::getEngineerId,
+                                            linkedEngineer.getId())
+                                    .orderByAsc(com.ses.entity.EngineerAccountingHistory::getValidFrom)
+                                    .orderByAsc(com.ses.entity.EngineerAccountingHistory::getId));
+            boolean laterVersionExists = histories.stream().anyMatch(history ->
+                    history.getValidFrom() != null && history.getValidFrom().isAfter(effectiveDate)
+                            && history.getValidTo() == null);
+            if (!laterVersionExists) {
+                com.ses.entity.EngineerAccountingHistory current = histories.stream()
+                        .filter(history -> history.getValidTo() == null)
+                        .reduce((first, second) -> second).orElse(null);
+                if (current == null) {
+                    engineerAccountingHistoryMapper.insert(
+                            com.ses.entity.EngineerAccountingHistory.builder()
+                                    .engineerId(linkedEngineer.getId())
+                                    .organizationId(organizationId)
+                                    .validFrom(effectiveDate).validTo(null).build());
+                } else if (!Objects.equals(current.getOrganizationId(), organizationId)) {
+                    if (current.getValidFrom() != null
+                            && !current.getValidFrom().isBefore(effectiveDate)) {
+                        // 同日・未来開始の現行版は閉じずに組織だけ差し替える（逆向き履歴を作らない）。
+                        current.setOrganizationId(organizationId);
+                        if (engineerAccountingHistoryMapper.updateById(current) != 1) {
+                            throw BusinessException.of(409, "error.organization.versionConflict");
+                        }
+                    } else {
+                        current.setValidTo(effectiveDate.minusDays(1));
+                        if (engineerAccountingHistoryMapper.updateById(current) != 1) {
+                            throw BusinessException.of(409, "error.organization.versionConflict");
+                        }
+                        engineerAccountingHistoryMapper.insert(
+                                com.ses.entity.EngineerAccountingHistory.builder()
+                                        .engineerId(linkedEngineer.getId())
+                                        .organizationId(organizationId)
+                                        .organizationHistoryStatus(current.getOrganizationHistoryStatus())
+                                        .costCenterId(current.getCostCenterId())
+                                        .expectedUnitPrice(current.getExpectedUnitPrice())
+                                        .validFrom(effectiveDate).validTo(null).build());
+                    }
+                }
+            }
+        }
+        if (engineerMapper != null && !effectiveDate.isAfter(LocalDate.now())
+                && !Objects.equals(linkedEngineer.getOrganizationId(), organizationId)) {
+            int updated = engineerMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Engineer>()
+                            .set("organization_id", organizationId)
+                            .set("version", (linkedEngineer.getVersion() == null
+                                    ? 0 : linkedEngineer.getVersion()) + 1)
+                            .eq("id", linkedEngineer.getId())
+                            .eq("version", linkedEngineer.getVersion() == null
+                                    ? 0 : linkedEngineer.getVersion()));
+            if (updated != 1) {
+                throw BusinessException.of(409, "error.organization.versionConflict");
+            }
+            linkedEngineer.setOrganizationId(organizationId);
+        }
+    }
+
+    /** 今日時点の主所属へ要員台帳を同期し直す（主所属の解除・期間削除・主所属外しの後。#1140）。 */
+    /** 終了済みの過去期間の登録・訂正で現在の台帳所属を動かさないための判定。 */
+    private boolean isCurrentOrFuture(UserOrganization assignment) {
+        return assignment.getValidTo() == null
+                || !assignment.getValidTo().isBefore(LocalDate.now());
+    }
+
+    private void syncEngineerOrganizationFromPrimary(Long userId, Engineer linkedEngineer) {
+        if (linkedEngineer == null || userId == null) {
+            return;
+        }
+        LocalDate today = LocalDate.now();
+        userOrganizationMapper.selectByUserForUpdate(userId).stream()
+                .filter(item -> isPrimary(item) && overlaps(item.getValidFrom(), item.getValidTo(),
+                        today, today))
+                .findFirst()
+                .ifPresent(primary -> syncEngineerOrganization(linkedEngineer,
+                        primary.getOrganizationId(), today));
     }
 
     /**

@@ -46,4 +46,23 @@ public interface PortalAuthService {
      * 通知設定を更新する（R4.1: email通知設定。1=通知する）。
      */
     void updatePreferences(Long portalUserId, boolean notifyEmail);
+
+    /**
+     * パスワード再設定リンクの申請（#1202）。
+     * 登録の有無・停止状態を応答で区別しない（列挙防止）。該当するACTIVE userが
+     * 居る場合だけ、1時間有効・1回限りのリンクをメール送信する。
+     */
+    void requestPasswordReset(String email, HttpServletRequest httpRequest);
+
+    /**
+     * パスワード再設定の確定（#1202）。token・email一致・期限・未使用を検証し、
+     * DB CASで一回性を保証してパスワードを更新し、全sessionを失効させる。
+     */
+    void resetPassword(com.ses.dto.portal.PortalPasswordResetConfirmRequest request);
+
+    /**
+     * ログイン中のパスワード変更（#1202）。現在のパスワード照合が必須で、
+     * 変更後は全sessionを失効させる（再ログインが必要）。
+     */
+    void changePassword(Long portalUserId, String currentPassword, String newPassword);
 }

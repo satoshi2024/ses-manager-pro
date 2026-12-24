@@ -60,7 +60,7 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
                 .title(inv.getInvoiceNo())
                 .subtitle(inv.getBillingMonth())
                 .status(inv.getStatus())
-                .url("/invoice/list?id=" + inv.getId())
+                .url("/invoice?openId=" + inv.getId())
                 .updatedAt(inv.getUpdatedAt())
                 .build()).collect(Collectors.toList());
     }

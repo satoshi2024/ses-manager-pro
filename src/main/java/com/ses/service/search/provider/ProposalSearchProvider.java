@@ -60,7 +60,7 @@ public class ProposalSearchProvider implements GlobalSearchProvider {
                 .title("提案 ID:" + p.getId())
                 .subtitle(p.getRemarks() != null ? p.getRemarks() : "提案")
                 .status(p.getStatus())
-                .url("/proposal/kanban")
+                .url("/proposal/kanban?proposalId=" + p.getId())
                 .updatedAt(p.getUpdatedAt())
                 .build()).collect(Collectors.toList());
     }

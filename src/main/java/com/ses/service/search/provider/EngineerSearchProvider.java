@@ -25,6 +25,10 @@ public class EngineerSearchProvider implements GlobalSearchProvider {
     @Autowired
     private DataScopeService dataScopeService;
 
+    /** 休職中表示（#1160）。未配線のテストでは判定を省く。 */
+    @Autowired(required = false)
+    private com.ses.service.lifecycle.EngineerOnLeaveResolver onLeaveResolver;
+
     @Override
     public String getType() {
         return "ENGINEER";
@@ -56,12 +60,22 @@ public class EngineerSearchProvider implements GlobalSearchProvider {
         wrapper.orderByDesc(Engineer::getUpdatedAt);
 
         Page<Engineer> page = engineerMapper.selectPage(new Page<>(1, maxResults), wrapper);
+        java.util.Set<Long> onLeaveIds = java.util.Set.of();
+        if (onLeaveResolver != null && !page.getRecords().isEmpty()) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+            if (tenantId == null) {
+                tenantId = com.ses.common.util.SecurityUtils.currentTenantId();
+            }
+            onLeaveIds = onLeaveResolver.onLeaveEngineerIds(tenantId,
+                    page.getRecords().stream().map(Engineer::getId).collect(Collectors.toList()));
+        }
+        java.util.Set<Long> leaveIds = onLeaveIds;
         return page.getRecords().stream().map(e -> GlobalSearchResultDTO.builder()
                 .type(getType())
                 .id(e.getId())
                 .title(e.getFullName())
                 .subtitle(e.getEmploymentType() != null ? e.getEmploymentType() : "要員")
-                .status(e.getStatus())
+                .status(leaveIds.contains(e.getId()) ? "休職中" : e.getStatus())
                 .url("/engineer/detail?id=" + e.getId())
                 .updatedAt(e.getUpdatedAt())
                 .build()).collect(Collectors.toList());

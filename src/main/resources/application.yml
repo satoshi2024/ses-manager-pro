@@ -404,6 +404,8 @@ app:
       login-per-minute: ${PORTAL_RATE_LOGIN:10}
       # 招待受諾API（IPあたり/分）
       invite-per-minute: ${PORTAL_RATE_INVITE:10}
+      # パスワード再設定API（申請・確定。IPあたり/分。#1202）
+      password-reset-per-minute: ${PORTAL_RATE_PASSWORD_RESET:5}
       # download API（userあたり/分）
       download-per-minute: ${PORTAL_RATE_DOWNLOAD:60}
       # upload API（userあたり/分）

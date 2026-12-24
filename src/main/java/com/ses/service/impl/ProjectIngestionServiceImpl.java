@@ -232,6 +232,8 @@ public class ProjectIngestionServiceImpl
                 return;
             }
             ParsedProjectDto parsed = projectParseService.parse(text);
+            parsed.setWarnings(com.ses.service.skillsheet.impl.BpAvailabilityTextSupport
+                    .sanitizeWarnings(parsed.getWarnings(), text));
             String parsedJson = objectMapper.writeValueAsString(parsed);
             if (baseMapper.saveParsedForTenant(id, tenantId, text, parsedJson,
                     aiConfig.getProvider(), aiConfig.getModel(), parsingVersion) != 1) {
@@ -265,7 +267,8 @@ public class ProjectIngestionServiceImpl
         String tenantId = requireTenant();
         ProjectIngestion job = getJobOrThrow(id, tenantId);
         assertJobLegalEntity(job);
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、原本を見ながら手入力して一時保存できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
         if (dto == null) {
@@ -295,7 +298,8 @@ public class ProjectIngestionServiceImpl
         if (job.getConvertedProjectId() != null) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、手入力した内容で確定できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
         ReviewedProjectDto.ProjectPart pp = dto == null ? null : dto.getProject();

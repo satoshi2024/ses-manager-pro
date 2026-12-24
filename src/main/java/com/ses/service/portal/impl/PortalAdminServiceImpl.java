@@ -15,13 +15,14 @@ import com.ses.mapper.PortalAccessLogMapper;
 import com.ses.mapper.PortalInvitationMapper;
 import com.ses.mapper.PortalOrganizationMapper;
 import com.ses.mapper.PortalSessionMapper;
-import com.ses.mapper.PortalTermsConsentMapper;
 import com.ses.mapper.PortalUserMapper;
 import com.ses.mapper.PortalUserPermissionMapper;
 import com.ses.service.SystemConfigService;
 import com.ses.service.portal.PortalAdminService;
 import com.ses.service.portal.PortalMailService;
+import com.ses.service.portal.PortalPasswordResetService;
 import com.ses.service.portal.PortalSessionService;
+import com.ses.service.portal.PortalTermsService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,11 +56,12 @@ public class PortalAdminServiceImpl implements PortalAdminService {
     private final PortalUserMapper userMapper;
     private final PortalInvitationMapper invitationMapper;
     private final PortalUserPermissionMapper permissionMapper;
-    private final PortalTermsConsentMapper termsConsentMapper;
     private final PortalAccessLogMapper accessLogMapper;
     private final PortalSessionMapper sessionMapper;
     private final PortalSessionService sessionService;
     private final PortalMailService mailService;
+    private final PortalTermsService termsService;
+    private final PortalPasswordResetService passwordResetService;
     private final SystemConfigService systemConfigService;
     private final com.ses.service.security.DataScopeService dataScopeService;
     private final com.ses.mapper.CustomerMapper customerMapper;
@@ -207,14 +209,31 @@ public class PortalAdminServiceImpl implements PortalAdminService {
         if ("BP".equals(type) && bpCompanyId == null) {
             throw BusinessException.of(400, "error.portal.admin.bpRequired");
         }
-        if (organizationMapper.selectByCustomerId(customerId) != null
-                || organizationMapper.selectByBpCompanyId(bpCompanyId) != null) {
+        // 無い番号はFK違反で500になっていた（#1195）。存在とtenantを確認して400で拒む。
+        // 種別と無関係な側のIDは受け付けず、組織へ混ぜない。
+        String tenantId = com.ses.common.util.SecurityUtils.currentTenantId();
+        Long targetCustomerId = "CUSTOMER".equals(type) ? customerId : null;
+        Long targetBpCompanyId = "BP".equals(type) ? bpCompanyId : null;
+        if (targetCustomerId != null) {
+            com.ses.entity.Customer customer = customerMapper.selectById(targetCustomerId);
+            if (customer == null || (tenantId != null && !sameTenant(tenantId, customer.getTenantId()))) {
+                throw BusinessException.of(400, "error.portal.admin.customerNotFound");
+            }
+        }
+        if (targetBpCompanyId != null) {
+            com.ses.entity.BpCompany bpCompany = bpCompanyMapper.selectById(targetBpCompanyId);
+            if (bpCompany == null || (tenantId != null && !bpTenantMatches(tenantId, bpCompany.getTenantId()))) {
+                throw BusinessException.of(400, "error.portal.admin.bpNotFound");
+            }
+        }
+        if (organizationMapper.selectByCustomerId(targetCustomerId) != null
+                || organizationMapper.selectByBpCompanyId(targetBpCompanyId) != null) {
             throw BusinessException.of(409, "error.portal.admin.orgAlreadyExists");
         }
         PortalOrganization org = new PortalOrganization();
         org.setType(type);
-        org.setCustomerId(customerId);
-        org.setBpCompanyId(bpCompanyId);
+        org.setCustomerId(targetCustomerId);
+        org.setBpCompanyId(targetBpCompanyId);
         org.setStatus("ACTIVE");
         organizationMapper.insert(org);
         return org;
@@ -287,6 +306,20 @@ public class PortalAdminServiceImpl implements PortalAdminService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void sendPasswordResetLink(Long userId) {
+        PortalUser user = requireUser(userId);
+        // 停止中user・停止中組織へは送らない（再設定できてもログインできないため。理由は管理者へ明示する）。
+        if (!passwordResetService.issueAndSend(user, "ADMIN")) {
+            if (!"ACTIVE".equals(user.getStatus())) {
+                throw BusinessException.of(403, "error.portal.user.suspended");
+            }
+            throw BusinessException.of(409, "error.portal.org.suspended");
+        }
+        log.info("portalパスワード再設定リンクを管理者が送信しました: userId={}", userId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void setUserOrgAdmin(Long userId, boolean orgAdmin) {
         PortalUser user = requireUser(userId);
         PortalUserPermission existing = permissionMapper.selectOne(new LambdaQueryWrapper<PortalUserPermission>()
@@ -331,18 +364,18 @@ public class PortalAdminServiceImpl implements PortalAdminService {
         invitation.setTokenHash(SecurityHashUtil.sha256(rawToken));
         invitation.setExpiresAt(LocalDateTime.now(clock).plusHours(INVITE_TTL_HOURS));
         invitationMapper.insert(invitation);
-        try {
-            mailService.sendInvitation(normalizedEmail, rawToken);
-        } catch (RuntimeException e) {
-            log.warn("招待メール送信に失敗しました: orgId={} email={}（招待は有効のまま再送可能） errorType={}",
-                    orgId, com.ses.common.util.LogRedaction.maskEmail(normalizedEmail),
-                    com.ses.common.util.LogRedaction.exceptionType(e));
-        }
+        sendInvitationMail(org, normalizedEmail, rawToken, invitation.getExpiresAt());
         return invitation;
     }
 
     @Override
-    public Page<PortalInvitation> invitations(long current, long size, Long orgId, Set<Long> allowedOrgIds) {
+    public PortalInvitation invitationById(Long invitationId) {
+        return invitationId == null ? null : invitationMapper.selectById(invitationId);
+    }
+
+    @Override
+    public Page<com.ses.dto.portal.PortalInvitationAdminDto> invitations(
+            long current, long size, Long orgId, Set<Long> allowedOrgIds) {
         if (orgId != null) {
             requireOrg(orgId);
         }
@@ -350,7 +383,105 @@ public class PortalAdminServiceImpl implements PortalAdminService {
                 .eq(orgId != null, PortalInvitation::getPortalOrgId, orgId)
                 .orderByDesc(PortalInvitation::getId);
         applyOrgScope(wrapper, allowedOrgIds, PortalInvitation::getPortalOrgId);
-        return invitationMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        Page<PortalInvitation> page = invitationMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        // 可視範囲を通過した招待についてだけ会社名を解決する（#1200。一覧に会社列を出す）。
+        // entityをそのまま返すとtokenHashが漏れるため、DTOへ変換して返す（S13-P2-03）。
+        java.util.List<PortalInvitation> invitations = page.getRecords();
+        java.util.Set<Long> orgIds = invitations.stream().map(PortalInvitation::getPortalOrgId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, PortalOrganization> orgsById = orgIds.isEmpty() ? java.util.Map.of()
+                : organizationMapper.selectBatchIds(orgIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(PortalOrganization::getId, o -> o, (a, b) -> a));
+        java.util.Map<Long, String> orgNames = organizationNames(orgsById.values());
+        LocalDateTime now = LocalDateTime.now(clock);
+        Page<com.ses.dto.portal.PortalInvitationAdminDto> dtoPage =
+                new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        dtoPage.setRecords(invitations.stream().map(invitation -> {
+            PortalOrganization org = orgsById.get(invitation.getPortalOrgId());
+            return com.ses.dto.portal.PortalInvitationAdminDto.from(invitation,
+                    orgNames.get(invitation.getPortalOrgId()),
+                    org == null ? null : org.getType(), now);
+        }).toList());
+        return dtoPage;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public com.ses.dto.portal.PortalInvitationAdminDto cancelInvitation(Long invitationId) {
+        PortalInvitation invitation = requireInvitation(invitationId);
+        int cancelled = invitationMapper.cancelIfUnused(invitationId, LocalDateTime.now(clock));
+        if (cancelled == 0) {
+            throw invitationStateConflict(invitationMapper.selectById(invitationId));
+        }
+        log.info("portal招待を取り消しました: invitationId={} orgId={} email={}",
+                invitationId, invitation.getPortalOrgId(),
+                com.ses.common.util.LogRedaction.maskEmail(invitation.getEmail()));
+        return invitationDto(invitationMapper.selectById(invitationId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public com.ses.dto.portal.PortalInvitationAdminDto resendInvitation(Long invitationId) {
+        PortalInvitation invitation = requireInvitation(invitationId);
+        PortalOrganization org = requireOrg(invitation.getPortalOrgId());
+        if (!"ACTIVE".equals(org.getStatus())) {
+            throw BusinessException.of(409, "error.portal.org.suspended");
+        }
+        // ADMIN招待は、既に組織管理者が居る組織へ送り直しても受諾時に拒否されるため、ここで止める。
+        if ("ADMIN".equals(invitation.getRole()) && hasActiveOrgAdmin(org.getId())) {
+            throw BusinessException.of(409, "error.portal.admin.orgAdminExists");
+        }
+        String rawToken = randomToken();
+        LocalDateTime expiresAt = LocalDateTime.now(clock).plusHours(INVITE_TTL_HOURS);
+        int rotated = invitationMapper.rotateTokenIfUnused(invitationId,
+                SecurityHashUtil.sha256(rawToken), expiresAt);
+        if (rotated == 0) {
+            throw invitationStateConflict(invitationMapper.selectById(invitationId));
+        }
+        // token差し替え後は旧リンクが無効。メール送信に失敗しても招待は有効のまま再送できる。
+        sendInvitationMail(org, invitation.getEmail(), rawToken, expiresAt);
+        log.info("portal招待を送り直しました: invitationId={} orgId={} email={} (tokenはログへ出さない)",
+                invitationId, org.getId(),
+                com.ses.common.util.LogRedaction.maskEmail(invitation.getEmail()));
+        return invitationDto(invitationMapper.selectById(invitationId));
+    }
+
+    /** 招待メール送信。失敗しても招待自体は有効のまま残し、再送で回復できるようにする。 */
+    private void sendInvitationMail(PortalOrganization org, String email, String rawToken,
+                                    LocalDateTime expiresAt) {
+        try {
+            mailService.sendInvitation(email, rawToken,
+                    systemConfigService.getString("company.name", ""),
+                    organizationNames(List.of(org)).get(org.getId()), expiresAt);
+        } catch (RuntimeException e) {
+            log.warn("招待メール送信に失敗しました: orgId={} email={}（招待は有効のまま再送可能） errorType={}",
+                    org.getId(), com.ses.common.util.LogRedaction.maskEmail(email),
+                    com.ses.common.util.LogRedaction.exceptionType(e));
+        }
+    }
+
+    private PortalInvitation requireInvitation(Long invitationId) {
+        PortalInvitation invitation = invitationId == null ? null : invitationMapper.selectById(invitationId);
+        if (invitation == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return invitation;
+    }
+
+    /** 取消・再送できない招待の理由（使用済み／取消済み）を409で返す。 */
+    private BusinessException invitationStateConflict(PortalInvitation invitation) {
+        if (invitation != null && invitation.getUsedAt() != null) {
+            return BusinessException.of(409, "error.portal.admin.invitationUsed");
+        }
+        return BusinessException.of(409, "error.portal.admin.invitationCancelled");
+    }
+
+    @Override
+    public com.ses.dto.portal.PortalInvitationAdminDto invitationDto(PortalInvitation invitation) {
+        PortalOrganization org = organizationMapper.selectById(invitation.getPortalOrgId());
+        String orgName = org == null ? null : organizationNames(List.of(org)).get(org.getId());
+        return com.ses.dto.portal.PortalInvitationAdminDto.from(invitation, orgName,
+                org == null ? null : org.getType(), LocalDateTime.now(clock));
     }
 
     @Override
@@ -436,24 +567,18 @@ public class PortalAdminServiceImpl implements PortalAdminService {
 
     @Override
     public String currentTermsVersion() {
-        return systemConfigService.getString("portal.terms.current-version", "1");
+        return termsService.currentVersion();
+    }
+
+    @Override
+    public com.ses.dto.portal.PortalTermsAdminDto currentTerms() {
+        return termsService.adminView();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void publishTerms(String version) {
-        if (!StringUtils.hasText(version) || !version.matches("[0-9]+")) {
-            throw BusinessException.of(400, "error.portal.admin.invalidTermsVersion");
-        }
-        String current = currentTermsVersion();
-        try {
-            if (Integer.parseInt(version) <= Integer.parseInt(current)) {
-                throw BusinessException.of(409, "error.portal.admin.termsVersionNotNewer", current);
-            }
-        } catch (NumberFormatException e) {
-            throw BusinessException.of(400, "error.portal.admin.invalidTermsVersion");
-        }
-        systemConfigService.put("portal.terms.current-version", version, "ポータル利用規約の現在の版（改定時に管理者が更新すると、未同意の利用者に再同意を求めます）");
+    public void publishTerms(String version, String body) {
+        termsService.publish(version, body, com.ses.common.util.SecurityUtils.currentUserId());
     }
 
     private PortalOrganization requireOrg(Long orgId) {

@@ -163,6 +163,17 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteMappingScoped(Long mappingId, String tenantId) {
+        String effectiveTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId : "default";
+        ExternalMapping mapping = baseMapper.selectByIdScopedToTenant(mappingId, effectiveTenant);
+        if (mapping == null) {
+            return false;
+        }
+        return removeById(mapping.getId());
+    }
+
+    @Override
     public void assertMappingVerified(Long connectionId, String objectType, String internalCode) {
         MappingCheck check = inspect(connectionId, objectType, internalCode);
         if (check.ok()) {

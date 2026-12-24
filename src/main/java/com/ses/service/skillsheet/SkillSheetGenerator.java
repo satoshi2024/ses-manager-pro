@@ -765,7 +765,8 @@ public class SkillSheetGenerator {
 
         Engineer engineer = engineerService.getById(engineerId);
         if (engineer == null) {
-            throw new IllegalArgumentException("指定されたエンジニアが見つかりません。 ID: " + engineerId);
+            // 無い要員は500ではなく404で返す（#1191）。
+            throw BusinessException.of(404, "error.engineer.notFound");
         }
 
         List<EngineerSkillDetailDto> skills = engineerSkillService.listDetail(engineerId);

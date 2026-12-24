@@ -198,14 +198,15 @@ public class NotificationServiceImpl implements NotificationService {
             case "APPROVAL_REQUESTED", "APPROVAL_RETURNED", "APPROVAL_APPROVED",
                     "APPROVAL_REJECTED", "APPROVAL_SLA_ESCALATED", "APPROVAL_CONFIG_GAP" -> "approval";
             case "ORDER_RECEIVED_PENDING", "ORDER_ACK_PENDING" -> "sales-order";
-            case "ACCEPTANCE_UNSUBMITTED", "ACCEPTANCE_OVERDUE", "ACCEPTANCE_REJECTED" -> "acceptance";
+            case "ACCEPTANCE_UNSUBMITTED", "ACCEPTANCE_OVERDUE", "ACCEPTANCE_REJECTED",
+                    "ACCEPTANCE_ACCEPTED" -> "acceptance";
             // S14 engineer-self-service-portal-v2: 本人宛のself-service通知は要員が持つメニューへ紐付ける。
             // approval engineのAPPROVAL_*通知はmenuKey=approvalのため要員には不可視であり、
             // 各featureが本人向け通知を別途発行する（T089/T091実装ガイダンス）。
-            case "CHANGE_REQUEST_APPLIED" -> "myProfile";
+            case "CHANGE_REQUEST_APPLIED", "CHANGE_REQUEST_RETURNED", "CHANGE_REQUEST_REJECTED" -> "myProfile";
             case "EXPENSE_ACCOUNTING_SENT", "EXPENSE_PAID", "EXPENSE_REJECTED", "EXPENSE_RETURNED" -> "myExpenses";
             case "LEAVE_REJECTED", "LEAVE_RETURNED" -> "myLeave";
-            case "SURVEY_CAMPAIGN" -> "mySurveys";
+            case "SURVEY_CAMPAIGN", "SURVEY_REMINDER" -> "mySurveys";
             case "CERTIFICATION_EXPIRY" -> "engineer";
             case "ASSET_OVERDUE", "ASSET_RETURN_REMINDER", "ASSET_LEASE_EXPIRING",
                     "ASSET_LOST_INCIDENT" -> "asset-management";

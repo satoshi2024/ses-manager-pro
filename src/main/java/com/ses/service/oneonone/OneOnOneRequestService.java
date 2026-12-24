@@ -53,6 +53,8 @@ public interface OneOnOneRequestService {
     record OneOnOneDto(Long id, Long engineerId, String engineerName, Long counterpartUserId,
                        String counterpartName, List<LocalDate> candidateDates, LocalDate scheduledAt,
                        String status, String employeeVisibleNote, String cancellationReason,
-                       String privateNoteRef, java.time.LocalDateTime createdAt) {
+                       String privateNoteRef, java.time.LocalDateTime createdAt,
+                       /** 機密相談欄を出してよいか（#1151追加。HR・指定管理者のみ真）。 */
+                       boolean canEditPrivateNote) {
     }
 }

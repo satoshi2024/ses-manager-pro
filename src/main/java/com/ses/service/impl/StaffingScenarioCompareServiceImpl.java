@@ -160,7 +160,11 @@ public class StaffingScenarioCompareServiceImpl implements StaffingScenarioCompa
             Set<LocalDate> dates = parseDates(allocation.getDates());
             int inDays = 0;
             for (LocalDate day : dates) {
-                if (YearMonth.from(day).equals(month)) {
+                // 分母（月の平日数）と単位を揃える: 土日を分子に入れると
+                // 1か月100%が約1.48人月になる（#1166）
+                DayOfWeek dow = day.getDayOfWeek();
+                if (YearMonth.from(day).equals(month)
+                        && dow != DayOfWeek.SATURDAY && dow != DayOfWeek.SUNDAY) {
                     inDays++;
                 }
             }

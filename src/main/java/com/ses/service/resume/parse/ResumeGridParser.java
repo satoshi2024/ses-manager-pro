@@ -107,6 +107,9 @@ public class ResumeGridParser {
             "(?<![\\d.,])(\\d{1,2}(?:[.,]\\d)?)\\s*年(?:\\s*(\\d{1,2})(?!\\d)\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月))?");
     private static final Pattern STUDY = Pattern.compile("勉強中|学習中|独学|習得中|勉強しています|学習しています");
     private static final Pattern NOT_A_NAME = Pattern.compile("\\d|[:：@]|性別|年齢|生年月日|最寄|国籍");
+    /** 「見本 花江(ミホン ハナエ)」のように氏名の後ろに括弧でふりがなが付く形（NFKC 後は半角括弧）。 */
+    private static final Pattern NAME_WITH_KANA = Pattern.compile(
+            "^(.+?)\\s*\\(([\\p{InKatakana}\\p{InHiragana}ー・ 　]+)\\)$");
 
     private final StationDictionary stations;
     private Clock clock = Clock.systemDefaultZone();
@@ -164,6 +167,14 @@ public class ResumeGridParser {
         dto.setCareers(careers);
         Located pr = values.get(Field.PR);
         dto.setSkills(buildSkills(marks, careers, pr == null ? null : pr.text(), skills, today, warnings));
+        // 表の形として読めた場合でも、スキル・経歴が空なら黙って確定させない（#1185）。
+        // AI 補完の許可がある場合は呼び出し側がこの空きを見て補う。
+        if (dto.getSkills().isEmpty()) {
+            warnings.add("スキルを読み取れませんでした。確認画面で入力してください");
+        }
+        if (careers.isEmpty()) {
+            warnings.add("業務経歴を読み取れませんでした。確認画面で入力してください");
+        }
         dto.setWarnings(warnings);
         return dto;
     }
@@ -414,8 +425,16 @@ public class ResumeGridParser {
         }
         Located nameValue = v.get(Field.NAME);
         String name = text(nameValue);
+        String kanaInName = null;
         if (name != null) {
             name = ResumeText.nfkc(name).replaceAll("\\s+", " ").replaceAll("(様|さん)$", "").strip();
+            // 「見本 花江（ミホン ハナエ）」のように氏名セルにふりがなが括弧で入っている形は分ける（#1185）。
+            // 括弧内がカナでない場合（所属・資格など）は氏名の一部として残す。
+            Matcher parenthesized = NAME_WITH_KANA.matcher(name);
+            if (parenthesized.matches()) {
+                name = parenthesized.group(1).strip();
+                kanaInName = parenthesized.group(2).replaceAll("\\s+", " ").strip();
+            }
         }
         if (name == null || name.isEmpty() || name.length() > 40 || NOT_A_NAME.matcher(name).find()) {
             warnings.add("氏名を読み取れませんでした。確認画面で入力してください");
@@ -436,6 +455,9 @@ public class ResumeGridParser {
             } else {
                 noteUnread(e, "fullNameKana", kana.text(), kana.source(), "カナ以外の文字があるため、入れませんでした");
             }
+        }
+        if (e.getFullNameKana() == null && kanaInName != null && !kanaInName.isBlank()) {
+            e.setFullNameKana(kanaInName);
         }
         Located genderValue = v.get(Field.GENDER);
         e.setGender(gender(text(genderValue)));

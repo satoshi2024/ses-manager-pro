@@ -122,6 +122,23 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     }
 
     /**
+     * 月合計の実績時間が対象月の総時間（日数×24時間）を超えていないか（#1124）。
+     * 31日の月に745時間のような物理的にあり得ない合計を保存・提出・確定させない。
+     * 小数時間も同じ上限で判定し、上限ちょうど（例: 10月の744時間）は許可する。
+     * actualHours が null の既存行（提出・承認・確定の対象）はここでは弾かない。
+     * 日次入力の合計は1日24時間以下×月内日付のため構造上この上限を超えない。
+     */
+    private void assertActualHoursWithinMonth(String workMonth, BigDecimal actualHours) {
+        if (actualHours == null) {
+            return;
+        }
+        int maxHours = com.ses.common.util.DateUtils.parseYearMonth(workMonth).lengthOfMonth() * 24;
+        if (actualHours.compareTo(BigDecimal.valueOf(maxHours)) > 0) {
+            throw BusinessException.of(400, "error.workRecord.actualHoursExceedsMonth", maxHours);
+        }
+    }
+
+    /**
      * 既存の日次行に今日より後の日が混ざっていないか（#887）。
      * 入力ガード（saveDaily）導入前に保存された未来日行や取込分が、
      * 提出・承認・月次確定を通って請求対象になるのを止める。当日の行は可。
@@ -397,6 +414,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Transactional(rollbackFor = Exception.class)
     public WorkRecord saveHours(Long contractId, String workMonth, BigDecimal actualHours, String remarks,
                                 Integer expectedVersion) {
+        // 管理者の月合計入力も日次入力・提出・確定と同じく未来月を拒否する（#1124。
+        // 従来はここだけ素通りで、未来月の「入力中」行が作れて画面から消せなかった）。
+        assertMonthNotFuture(workMonth);
+        // 対象月の総時間を超える合計も保存させない（#1124）。
+        assertActualHoursWithinMonth(workMonth, actualHours);
         checkClosing(workMonth);
         return saveHoursInternal(contractId, workMonth, actualHours, remarks, false, expectedVersion);
     }
@@ -603,6 +625,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         // 1件でもあれば月次確定全体を止め、未来日の分を請求対象にしない（#887）。
         for (WorkRecord record : records) {
             assertNoFutureDaily(record.getId());
+            // 入力ガード（#1124）導入前に保存された月総時間超過の行も確定させない。
+            assertActualHoursWithinMonth(workMonth, record.getActualHours());
         }
 
         for (WorkRecord record : records) {
@@ -1177,6 +1201,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         requireTransition(record, "提出済");
         // 未来月の実績は提出できない（#737。既存の未来月行の後始末は削除・差戻しで）。
         assertMonthNotFuture(record.getWorkMonth());
+        // 月総時間を超える既存行も提出させない（#1124）。
+        assertActualHoursWithinMonth(record.getWorkMonth(), record.getActualHours());
         // 当月でも今日より後の日の行を含む実績は提出できない（#887）。
         // 代理提出（submitOnBehalf）・月指定提出（submitByMonth）もここを通る。
         assertNoFutureDaily(workRecordId);
@@ -1273,6 +1299,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         checkClosing(record.getWorkMonth());
         // 単件承認（＝確定）も月次確定と同じく未来月を拒否する（#621）。
         assertMonthNotFuture(record.getWorkMonth());
+        // 月総時間を超える既存行も承認（確定）させない（#1124。提出済の時間は編集不可で安定）。
+        assertActualHoursWithinMonth(record.getWorkMonth(), record.getActualHours());
         // 今日より後の日の行を含む実績は承認（確定）できない（#887）。
         // 提出済の実績へ日次行は追加できないため、ここでの判定で競合しない。
         assertNoFutureDaily(workRecordId);

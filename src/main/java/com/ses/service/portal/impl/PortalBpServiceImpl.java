@@ -75,6 +75,15 @@ public class PortalBpServiceImpl implements PortalBpService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    /** 社内へのお知らせ（#1205）。slice・単体生成では未配線で、その場合は通知だけを省く。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.NotificationService>
+            notificationServiceProvider;
+
+    /** 通知の宛先（担当営業・管理者）の確認用（#1205）。未配線なら担当営業への通知だけを試みる。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+
     // ===== 空き要員 =====
 
     @Override
@@ -97,6 +106,20 @@ public class PortalBpServiceImpl implements PortalBpService {
 
     /** Bean Validationを経ない呼出しでも、必須・文字数・単価上限を400で拒否する（#470/#590）。 */
     private void validateAvailabilityRequest(PortalBpAvailabilityRequest request) {
+        validateAvailabilityRequest(request, null);
+    }
+
+    /**
+     * @param unchangedAvailableFrom 更新時に変更していない開始可能日（過去日でも、そのままなら編集を止めない。#1206）
+     */
+    private void validateAvailabilityRequest(PortalBpAvailabilityRequest request,
+                                             LocalDate unchangedAvailableFrom) {
+        // #1206: 開始可能日に過去の日は入れられない（今日は可）。
+        if (request != null && request.getAvailableFrom() != null
+                && request.getAvailableFrom().isBefore(LocalDate.now(clock))
+                && !request.getAvailableFrom().equals(unchangedAvailableFrom)) {
+            throw BusinessException.of(400, "error.portal.bp.availableFromPast");
+        }
         if (request == null || request.getInitialName() == null || request.getInitialName().isBlank()) {
             throw BusinessException.of(400, "error.portal.bp.availabilityNameRequired");
         }
@@ -156,7 +179,20 @@ public class PortalBpServiceImpl implements PortalBpService {
             throw BusinessException.of(503, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         entity.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
+        // #1206: 保存の二重押し・再送で同じ未確認の行を2件作らない。全項目が同じ未確認の行が
+        // 既にあれば、その行をそのまま返す（冪等）。内容が少しでも違う登録は通常どおり作る。
+        BpAvailability duplicate = findIdenticalPending(entity);
+        if (duplicate != null) {
+            return toAvailabilityDto(duplicate);
+        }
         availabilityMapper.insert(entity);
+        notifyInternal(company, "PORTAL_BP_AVAILABILITY",
+                "BPポータルから空き要員が提出されました",
+                (company == null || company.getLegalName() == null ? "BP会社" : company.getLegalName())
+                        + " から空き要員「" + entity.getInitialName() + "」が提出され、確認待ちです。"
+                        + "外部要員在庫の一覧で確認してください。",
+                com.ses.common.constant.NotificationLinks.bpAvailabilityPending(),
+                "PORTAL_BP_AVAILABILITY:" + entity.getId(), "bp-availability");
         return toAvailabilityDto(entity);
     }
 
@@ -165,7 +201,6 @@ public class PortalBpServiceImpl implements PortalBpService {
     public PortalBpAvailabilityDto updateAvailability(Long availabilityId, Long bpCompanyId,
                                                       PortalBpAvailabilityRequest request) {
         requireBpTenant(bpCompanyId);
-        validateAvailabilityRequest(request);
         BpAvailability existing = availabilityMapper.selectOne(new LambdaQueryWrapper<BpAvailability>()
                 .eq(BpAvailability::getId, availabilityId)
                 .eq(BpAvailability::getBpCompanyId, bpCompanyId)
@@ -173,6 +208,8 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (existing == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        // 開始可能日を変えていない編集は、元の日が過去になっていても止めない（#1206）
+        validateAvailabilityRequest(request, existing.getAvailableFrom());
         // review済み（提案可能）の行はBP側から内容変更できない（停止のみ可能）
         if (!java.util.Set.of(AVAILABILITY_PENDING, AVAILABILITY_REJECTED).contains(existing.getStatus())) {
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
@@ -207,6 +244,18 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (updated == 0) {
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
         }
+        if (AVAILABILITY_REJECTED.equals(previousStatus)) {
+            // 却下後の再提出も確認待ちとして社内へ知らせる（#1205）
+            BpCompany company = bpCompanyMapper.selectByIdForTenant(bpCompanyId, legacyTenantId());
+            notifyInternal(company, "PORTAL_BP_AVAILABILITY",
+                    "BPポータルから空き要員が再提出されました",
+                    (company == null || company.getLegalName() == null ? "BP会社" : company.getLegalName())
+                            + " から空き要員「" + existing.getInitialName() + "」が再提出され、確認待ちです。"
+                            + "外部要員在庫の一覧で確認してください。",
+                    com.ses.common.constant.NotificationLinks.bpAvailabilityPending(),
+                    "PORTAL_BP_AVAILABILITY_RESUBMIT:" + existing.getId() + ":" + clock.millis(),
+                    "bp-availability");
+        }
         return toAvailabilityDto(existing);
     }
 
@@ -237,7 +286,7 @@ public class PortalBpServiceImpl implements PortalBpService {
         Page<PortalBpPaymentDto> page = paymentMapper.selectPortalPageDto(
                 PageUtils.safePage(current, size), bpCompanyId, status);
         page.getRecords().forEach(dto -> {
-            dto.setPaymentScheduleDate(estimatePaymentDate(bpCompanyId));
+            dto.setPaymentScheduleDate(estimatePaymentDate(bpCompanyId, dto));
             dto.setSubmissionCount(documentLinkMapper.findDocumentIdsByTargetForTenant(
                     tenantId(), LINK_TARGET_BP_PAYMENT, dto.getId()).size());
         });
@@ -321,6 +370,15 @@ public class PortalBpServiceImpl implements PortalBpService {
         }
         // S13-R1-P2-04: portalはconfirmしない（DRAFTのまま。内部側のreview後に確定する）。
         // download gateはscan CLEANのみでDRAFTでも利用可能。
+        // #1205: 提出物が届いたことを社内へ知らせる。同一内容の再送は同じ文書が返り、
+        // dedupeKey（文書ID）で通知も重ならない。
+        notifyInternal(company, "PORTAL_BP_SUBMISSION",
+                "BPポータルから書類が提出されました",
+                (company == null || company.getLegalName() == null ? "BP会社" : company.getLegalName())
+                        + " から" + (scope.getWorkMonth() == null ? "" : scope.getWorkMonth() + "分の")
+                        + "書類が提出されました。法定文書台帳で確認してください。",
+                com.ses.common.constant.NotificationLinks.document(doc.getId()),
+                "PORTAL_BP_SUBMISSION:" + doc.getId(), "document-archive");
         return toSubmissionDto(doc.getId(), doc.getTitle(), originalName, true);
     }
 
@@ -401,7 +459,7 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (dto == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        dto.setPaymentScheduleDate(estimatePaymentDate(bpCompanyId));
+        dto.setPaymentScheduleDate(estimatePaymentDate(bpCompanyId, dto));
         dto.setSubmissionCount(documentLinkMapper.findDocumentIdsByTargetForTenant(
                 tenantId(), LINK_TARGET_BP_PAYMENT, paymentId).size());
         return dto;
@@ -436,7 +494,8 @@ public class PortalBpServiceImpl implements PortalBpService {
             throw BusinessException.of(400, "error.portal.bp.noSalesOwner");
         }
         approvalTargetAdapterRegistry.request(
-                "bp_bank_account.change", "BP_BANK_ACCOUNT", account.getId(), java.util.Map.of(), applicantId);
+                "bp_bank_account.change", "BP_BANK_ACCOUNT", account.getId(),
+                java.util.Map.of("source", "BP_PORTAL"), applicantId);
     }
 
     // ===== ヘルパー =====
@@ -502,20 +561,104 @@ public class PortalBpServiceImpl implements PortalBpService {
                 .build();
     }
 
-    /** 支払予定日の概算（取引条件: 締め日/オフセット/支払日。既存のBpComplianceServiceImplと同じ式）。 */
-    private String estimatePaymentDate(Long bpCompanyId) {
-        BpTerms terms = bpTermsResolver.resolveTermsAsOf(bpCompanyId, LocalDate.now(clock));
+    /** 全項目が同じ未確認の行（#1206 の二重保存の冪等判定）。無ければ null。 */
+    private BpAvailability findIdenticalPending(BpAvailability entity) {
+        return availabilityMapper.selectList(new LambdaQueryWrapper<BpAvailability>()
+                        .eq(BpAvailability::getBpCompanyId, entity.getBpCompanyId())
+                        .eq(BpAvailability::getTenantId, entity.getTenantId())
+                        .eq(BpAvailability::getStatus, AVAILABILITY_PENDING)
+                        .eq(BpAvailability::getInitialName, entity.getInitialName())
+                        .orderByAsc(BpAvailability::getId))
+                .stream()
+                .filter(row -> java.util.Objects.equals(row.getSkillsJson(), entity.getSkillsJson())
+                        && java.util.Objects.equals(row.getUnitPrice(), entity.getUnitPrice())
+                        && java.util.Objects.equals(row.getAvailableFrom(), entity.getAvailableFrom())
+                        && java.util.Objects.equals(row.getExperienceYears(), entity.getExperienceYears())
+                        && java.util.Objects.equals(row.getRemarks(), entity.getRemarks()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * BPポータルの提出を社内へ知らせる（#1205）。宛先は担当営業（今も同じtenantの有効な利用者の場合だけ）、
+     * 居なければ管理者・マネージャー全員（誰にも届かない状態を作らない。顧客ポータルの問い合わせ通知 #652 と同じ倒し方）。
+     * 通知の失敗で提出そのものを失敗させない。
+     */
+    private void notifyInternal(BpCompany company, String type, String title, String message,
+                                String link, String dedupeKey, String menuKey) {
+        com.ses.service.NotificationService notifications =
+                notificationServiceProvider == null ? null : notificationServiceProvider.getIfAvailable();
+        if (notifications == null) {
+            return;
+        }
+        try {
+            Long salesUserId = company == null ? null : company.getPrimarySalesUserId();
+            if (salesUserId != null && isActiveInternalUser(salesUserId)) {
+                notifications.publishToUser(salesUserId, type, title, message, link, dedupeKey, menuKey);
+                return;
+            }
+            if (sysUserMapper == null) {
+                if (salesUserId != null) {
+                    notifications.publishToUser(salesUserId, type, title, message, link, dedupeKey, menuKey);
+                }
+                return;
+            }
+            for (com.ses.entity.SysUser user : sysUserMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.SysUser>()
+                            .in(com.ses.entity.SysUser::getRole,
+                                    com.ses.common.constant.StatusConstants.ROLE_ADMIN,
+                                    com.ses.common.constant.StatusConstants.ROLE_MANAGER)
+                            .eq(com.ses.entity.SysUser::getTenantId, tenantId())
+                            .eq(com.ses.entity.SysUser::getStatus, 1))) {
+                notifications.publishToUser(user.getId(), type, title, message, link, dedupeKey, menuKey);
+            }
+        } catch (RuntimeException e) {
+            // 提出は成立している。通知だけの失敗で巻き戻さない（確認待ち件数の表示でも気づける）。
+        }
+    }
+
+    private boolean isActiveInternalUser(Long userId) {
+        if (sysUserMapper == null) {
+            return true;
+        }
+        com.ses.entity.SysUser user = sysUserMapper.selectById(userId);
+        return user != null && tenantId().equals(user.getTenantId())
+                && Integer.valueOf(1).equals(user.getStatus());
+    }
+
+    /**
+     * 支払予定日の概算（#1198）。基準は今日ではなく対象の作業月の締め日。
+     * 支払済には予定を出さない（null）。取引条件は作業月の締め日時点で引き、
+     * その時点で有効な条件が無ければ現在の条件で概算する（条件を後から登録した
+     * 会社で過去月が一律「未確定」にならないため）。
+     */
+    private String estimatePaymentDate(Long bpCompanyId, PortalBpPaymentDto dto) {
+        if (dto == null || dto.getPaidDate() != null
+                || "支払済".equals(dto.getStatus()) || "PAID".equalsIgnoreCase(dto.getStatus())) {
+            return null;
+        }
+        java.time.YearMonth workMonth;
+        try {
+            workMonth = java.time.YearMonth.parse(
+                    dto.getWorkMonth() == null ? "" : dto.getWorkMonth().trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+        LocalDate monthEnd = workMonth.atEndOfMonth();
+        BpTerms terms = bpTermsResolver.resolveTermsAsOf(bpCompanyId, monthEnd);
+        if (terms == null) {
+            terms = bpTermsResolver.resolveTermsAsOf(bpCompanyId, LocalDate.now(clock));
+        }
         if (terms == null || terms.getPaymentMonthOffset() == null || terms.getPaymentDay() == null) {
             return null;
         }
-        LocalDate base = LocalDate.now(clock);
         int closingDay = terms.getClosingDay() == null ? 31 : terms.getClosingDay();
         LocalDate ref = closingDay >= 28
-                ? base.withDayOfMonth(base.lengthOfMonth())
-                : base.withDayOfMonth(Math.min(closingDay, base.lengthOfMonth()));
-        LocalDate due = ref.plusMonths(terms.getPaymentMonthOffset())
-                .withDayOfMonth(Math.min(terms.getPaymentDay(),
-                        ref.plusMonths(terms.getPaymentMonthOffset()).lengthOfMonth()));
+                ? monthEnd
+                : workMonth.atDay(Math.min(closingDay, workMonth.lengthOfMonth()));
+        java.time.YearMonth dueMonth = java.time.YearMonth.from(ref)
+                .plusMonths(terms.getPaymentMonthOffset());
+        LocalDate due = dueMonth.atDay(Math.min(terms.getPaymentDay(), dueMonth.lengthOfMonth()));
         return due.toString();
     }
 }

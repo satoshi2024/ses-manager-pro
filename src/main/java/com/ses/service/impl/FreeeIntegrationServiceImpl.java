@@ -491,9 +491,14 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             return;
         }
         // 両方のrevokeが成功/既失効になるまでlocal rowを削除しない（R03-5）。
-        revokeToken(decrypt(c.getAccessTokenEncrypted()), "access_token");
-        revokeToken(decrypt(c.getRefreshTokenEncrypted()), "refresh_token");
+        revokeTokens(decrypt(c.getAccessTokenEncrypted()), decrypt(c.getRefreshTokenEncrypted()));
         connectionMapper.deleteById(c.getId());
+    }
+
+    @Override
+    public void revokeTokens(String accessToken, String refreshToken) {
+        revokeToken(accessToken, "access_token");
+        revokeToken(refreshToken, "refresh_token");
     }
 
     /**
@@ -1218,6 +1223,10 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private JsonNode executeWithRetry(String baseUrl, String path, HttpMethod method, Object body,
                                       String idempotencyKey, String correlationId,
                                       boolean retryServerErrors) {
+        if (!enabled) {
+            // #1183: 無効化後は残っているaccess tokenの期限内でもfreee（給与・人事労務）へ通信しない。
+            throw BusinessException.of(400, "error.payroll.freeeDisabled");
+        }
         if (path == null || path.isBlank()) {
             throw BusinessException.of(400, "error.payroll.invalidPath");
         }

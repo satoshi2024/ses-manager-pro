@@ -170,8 +170,11 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         // 要員はSecurityConfigのanyRequest().hasAnyRole(...)から除外されており、
         // 到達できる経路自体が本人向けに限定されている。baselineは与えず許可listで表す。
         if (ROLE_MEMBER.equals(role)) {
+            // #1173: 自分宛タスクの閲覧・ステータス更新（task.view/task.update）も許可。
+            // 作成・削除は与えない（SecurityConfigのmethod制限と二重に閉じる）。
             return actionKey.equals("file.download") || actionKey.startsWith("profile.")
-                    || actionKey.startsWith("my.") || actionKey.startsWith("notifications.");
+                    || actionKey.startsWith("my.") || actionKey.startsWith("notifications.")
+                    || actionKey.equals("task.view") || actionKey.equals("task.update");
         }
         if (!INTERNAL_ROLES.contains(role)
                 || !com.ses.service.security.ActionPermissionResolver.isKnownAction(actionKey)) {

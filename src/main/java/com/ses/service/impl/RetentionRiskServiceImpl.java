@@ -90,7 +90,7 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
         int intervalDays = systemConfigService.getInt("retention.risk.followup-interval-days", 30);
         int threshold = systemConfigService.getInt("retention.risk.threshold", 60);
 
-        Map<Long, LocalDate> latestContractEnd = loadLatestContractEnd(ids);
+        Map<Long, LocalDate> latestContractEnd = loadLatestContractEnd(ids, today);
         Map<Long, List<EngineerFollowup>> followups = loadFollowups(ids);
 
         Map<Long, RetentionRiskDto> result = new LinkedHashMap<>();
@@ -105,8 +105,14 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
         return result;
     }
 
-    /** 要員ごとの直近契約終了日（最大の end_date）。Bench継続開始日の基準になる。 */
-    private Map<Long, LocalDate> loadLatestContractEnd(List<Long> engineerIds) {
+    /**
+     * 要員ごとの直近契約終了日。Bench継続開始日の基準になる（#1156）。
+     * まだ始まっていない「準備中」契約（終了日が先）や「解約」を基準にすると
+     * 待機日数がマイナスになり長期待機の加点が付かないため、実際に働いた
+     * （開始済みの「稼動中」「終了」）契約だけを見る。稼動中契約の終了日が
+     * 未来でも待機は始まっていないので、基準日は今日で頭打ちにする。
+     */
+    private Map<Long, LocalDate> loadLatestContractEnd(List<Long> engineerIds, LocalDate today) {
         List<Contract> contracts = contractMapper.selectListForTenant(
                 new QueryWrapper<Contract>().in("engineer_id", engineerIds),
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
@@ -115,7 +121,15 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
             if (c.getEngineerId() == null || c.getEndDate() == null) {
                 continue;
             }
-            latest.merge(c.getEngineerId(), c.getEndDate(), (a, b) -> a.isAfter(b) ? a : b);
+            if (!com.ses.common.constant.StatusConstants.CONTRACT_ACTIVE.equals(c.getStatus())
+                    && !com.ses.common.constant.StatusConstants.CONTRACT_ENDED.equals(c.getStatus())) {
+                continue;
+            }
+            if (c.getStartDate() != null && c.getStartDate().isAfter(today)) {
+                continue;
+            }
+            LocalDate effectiveEnd = c.getEndDate().isAfter(today) ? today : c.getEndDate();
+            latest.merge(c.getEngineerId(), effectiveEnd, (a, b) -> a.isAfter(b) ? a : b);
         }
         return latest;
     }
@@ -140,6 +154,7 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
                     .engineerId(engineer.getId()).score(0).highRisk(false).build();
         }
         int score = 0;
+        List<RetentionRiskDto.Reason> reasons = new java.util.ArrayList<>();
 
         // 1. 長期Bench: Bench中かつ直近契約終了日(無ければ登録日)からの経過日数が基準を超えたら加点
         Long benchDays = null;
@@ -147,41 +162,49 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
             LocalDate benchSince = latestContractEnd != null ? latestContractEnd
                     : (engineer.getCreatedAt() != null ? engineer.getCreatedAt().toLocalDate() : null);
             if (benchSince != null) {
-                benchDays = ChronoUnit.DAYS.between(benchSince, today);
-                if (benchDays >= benchWarnDays * 2L) {
-                    score += 40;
-                } else if (benchDays >= benchWarnDays) {
-                    score += 20;
+                // 基準日が未来（登録日が未来等）でも待機日数をマイナスにしない（#1156）。
+                benchDays = Math.max(0L, ChronoUnit.DAYS.between(benchSince, today));
+                int points = benchDays >= benchWarnDays * 2L ? 40 : benchDays >= benchWarnDays ? 20 : 0;
+                if (points > 0) {
+                    score += points;
+                    reasons.add(new RetentionRiskDto.Reason("BENCH", benchDays, points));
                 }
             }
         }
 
+        // 未来日のフォロー記録（#1156: 実施日に未来日を保存できた既存データ）は
+        // まだ実施されていないため、満足度・最終フォロー日のどちらにも使わない。
+        List<EngineerFollowup> pastFollowups = followups.stream()
+                .filter(f -> f.getFollowupDate() == null || !f.getFollowupDate().isAfter(today))
+                .toList();
+
         // 2. 直近満足度: 記録されている中で最新のフォローの満足度が低いほど加点
         Integer lastSatisfaction = null;
-        for (EngineerFollowup f : followups) {
+        for (EngineerFollowup f : pastFollowups) {
             if (f.getSatisfaction() != null) {
                 lastSatisfaction = f.getSatisfaction();
                 break;
             }
         }
         if (lastSatisfaction != null) {
-            if (lastSatisfaction <= 2) {
-                score += 30;
-            } else if (lastSatisfaction == 3) {
-                score += 10;
+            int points = lastSatisfaction <= 2 ? 30 : lastSatisfaction == 3 ? 10 : 0;
+            if (points > 0) {
+                score += points;
+                reasons.add(new RetentionRiskDto.Reason("SATISFACTION", lastSatisfaction, points));
             }
         }
 
         // 3. フォロー間隔超過: 最終フォロー(無ければ要員登録日)からの経過日数が基準を超えたら加点
-        LocalDate lastFollowupDate = !followups.isEmpty() ? followups.get(0).getFollowupDate()
+        LocalDate lastFollowupDate = !pastFollowups.isEmpty() ? pastFollowups.get(0).getFollowupDate()
                 : (engineer.getCreatedAt() != null ? engineer.getCreatedAt().toLocalDate() : null);
         Long daysSinceLastFollowup = null;
         if (lastFollowupDate != null) {
-            daysSinceLastFollowup = ChronoUnit.DAYS.between(lastFollowupDate, today);
-            if (daysSinceLastFollowup >= intervalDays * 2L) {
-                score += 30;
-            } else if (daysSinceLastFollowup >= intervalDays) {
-                score += 15;
+            daysSinceLastFollowup = Math.max(0L, ChronoUnit.DAYS.between(lastFollowupDate, today));
+            int points = daysSinceLastFollowup >= intervalDays * 2L ? 30
+                    : daysSinceLastFollowup >= intervalDays ? 15 : 0;
+            if (points > 0) {
+                score += points;
+                reasons.add(new RetentionRiskDto.Reason("FOLLOWUP_GAP", daysSinceLastFollowup, points));
             }
         }
 
@@ -194,6 +217,7 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
                 .benchDays(benchDays)
                 .lastSatisfaction(lastSatisfaction)
                 .daysSinceLastFollowup(daysSinceLastFollowup)
+                .reasons(reasons)
                 .build();
     }
 }

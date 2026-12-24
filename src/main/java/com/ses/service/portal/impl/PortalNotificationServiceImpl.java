@@ -11,15 +11,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * portal通知の実装。同一組織×種別×日の重複送信はインメモリで抑止する（単一インスタンス運用の前提。
- * 複数インスタンス展開時は共有storeへ置き換えること）。通知送信失敗は業務を妨げない。
+ * portal通知の実装。通知は呼出元の状態遷移ごとに1回送る（#1203）。
+ * 以前は同一組織×種別×日で重複を抑止していたが、対象（契約・月・請求書）が
+ * 違っても同日の2件目が送られず、差戻しの出し直しも届かなかったため撤廃した。
+ * 二重送信の防止は呼出元の状態機械（同じ遷移を2回実行できない）が担う。
+ * 通知送信失敗は業務を妨げない。
  */
 @Slf4j
 @Service
@@ -30,9 +30,6 @@ public class PortalNotificationServiceImpl implements PortalNotificationService 
     private final PortalUserMapper userMapper;
     private final PortalMailService mailService;
     private final MessageSource messageSource;
-
-    /** dedupeキー: type:orgId:yyyyMMdd。過去日付のキーは放置（上限は組織数×種別で有界） */
-    private final Set<String> sentToday = ConcurrentHashMap.newKeySet();
 
     @Override
     public void notifyCustomerOrganization(Long customerId, String type, String subjectKey, String bodyKey,
@@ -56,11 +53,6 @@ public class PortalNotificationServiceImpl implements PortalNotificationService 
 
     private void notifyOrg(PortalOrganization org, String type, String subjectKey, String bodyKey,
                            Object[] args, String relativeLink) {
-        String dedupeKey = type + ":" + org.getId() + ":" + LocalDate.now();
-        if (!sentToday.add(dedupeKey)) {
-            log.info("portal通知の重複を抑止しました: {}", dedupeKey);
-            return;
-        }
         List<PortalUser> users = userMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PortalUser>()
                         .eq(PortalUser::getPortalOrgId, org.getId())

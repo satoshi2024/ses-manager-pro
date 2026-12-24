@@ -206,8 +206,9 @@ public class LifecycleAssigneeResolver {
 
         if (resolved == null || resolved.getUserId() == null) {
             if (tplTask.getIsMandatory() != null && tplTask.getIsMandatory() == 1) {
-                throw BusinessException.of(400, "error.lifecycle.assigneeResolutionFailed",
-                        "必須タスク(" + tplTask.getTaskName() + ")の担当者(" + rule + (ruleValue != null ? ":" + ruleValue : "") + ")を解決できませんでした");
+                // どの課題の・だれが・なぜ決まらないかと直し方を文言に含める（#1148）。
+                // 以前は引数が文言のプレースホルダと結び付かず「解決に失敗しました」だけが出ていた。
+                throw assigneeResolutionFailed(tplTask.getTaskName(), rule, ruleValue);
             }
         }
 
@@ -220,5 +221,27 @@ public class LifecycleAssigneeResolver {
         }
 
         return resolved;
+    }
+
+    /** 必須課題の担当者が決まらない理由と直し方を、担当ルールごとに言い分ける（#1148）。 */
+    static BusinessException assigneeResolutionFailed(String taskName, String rule, String ruleValue) {
+        String name = taskName == null || taskName.isBlank() ? "-" : taskName;
+        return switch (rule == null ? "" : rule) {
+            case "ENGINEER_SELF" -> BusinessException.of(400,
+                    "error.lifecycle.assigneeResolutionFailed.engineerSelf", name);
+            case "ORGANIZATION_MANAGER" -> BusinessException.of(400,
+                    "error.lifecycle.assigneeResolutionFailed.organizationManager", name);
+            case "PRIMARY_SALES" -> BusinessException.of(400,
+                    "error.lifecycle.assigneeResolutionFailed.primarySales", name);
+            case "SPECIFIC_USER" -> BusinessException.of(400,
+                    "error.lifecycle.assigneeResolutionFailed.specificUser", name);
+            case "ROLE" -> BusinessException.of(400,
+                    "error.lifecycle.assigneeResolutionFailed.role", name,
+                    ruleValue == null ? "-" : ruleValue.trim());
+            case "APPLICANT" -> BusinessException.of(400,
+                    "error.lifecycle.assigneeResolutionFailed.applicant", name);
+            default -> BusinessException.of(400, "error.lifecycle.assigneeResolutionFailed",
+                    name, rule == null ? "-" : rule);
+        };
     }
 }

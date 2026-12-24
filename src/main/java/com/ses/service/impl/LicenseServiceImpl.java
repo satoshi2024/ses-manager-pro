@@ -98,10 +98,16 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
             throw new BusinessException("このライセンスプランは現在有効ではありません。");
         }
 
-        // 2. 席数上限判定とCASインクリメント
+        // 2. 席数上限判定とCASインクリメント。プラン行はロック済みのため、
+        // 席不足と並行更新競合を区別して伝える（#1157追加コメント。汎用の競合文言にしない）。
+        int allocated = plan.getAllocatedCount() == null ? 0 : plan.getAllocatedCount();
+        int seatLimit = plan.getSeatLimit() == null ? 0 : plan.getSeatLimit();
+        if (allocated >= seatLimit) {
+            throw BusinessException.of(409, "error.license.seatFull", allocated, seatLimit);
+        }
         int updated = licensePlanMapper.incrementAllocatedCountWithCas(planId, plan.getVersion());
         if (updated == 0) {
-            throw new BusinessException(409, "ライセンス席数が上限に達しているか、並行更新競合が発生しました。上限: " + plan.getSeatLimit());
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
 
         // 3. 割当レコード登録

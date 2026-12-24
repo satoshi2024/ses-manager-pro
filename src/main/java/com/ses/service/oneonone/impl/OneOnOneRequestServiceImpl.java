@@ -537,7 +537,8 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                 request.getStatus(), request.getEmployeeVisibleNote(),
                 // 取消理由は管理側の判断記録であり、要員本人のAPI応答には含めない（#519）。
                 management ? request.getCancellationReason() : null,
-                withPrivateNote ? request.getPrivateNoteRef() : null, request.getCreatedAt());
+                withPrivateNote ? request.getPrivateNoteRef() : null, request.getCreatedAt(),
+                management && withPrivateNote);
     }
 
     private String engineerNameOf(Long engineerId) {

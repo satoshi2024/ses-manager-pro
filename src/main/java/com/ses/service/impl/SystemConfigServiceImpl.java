@@ -112,6 +112,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("company.name", ConfigSchema.string());
         SCHEMAS.put("company.representative", ConfigSchema.string());
         SCHEMAS.put("company.email", ConfigSchema.string());
+        // #1172: 提案メールの {sender_phone} 用。未設定だと送信前に止まるため設定画面で入力できるようにする。
+        SCHEMAS.put("company.phone", ConfigSchema.string());
         SCHEMAS.put("company.address", ConfigSchema.string());
         SCHEMAS.put("company.invoice-registration-number", ConfigSchema.string());
         SCHEMAS.put("company.bank-info", ConfigSchema.string());

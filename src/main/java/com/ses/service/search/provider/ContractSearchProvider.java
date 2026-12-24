@@ -62,7 +62,7 @@ public class ContractSearchProvider implements GlobalSearchProvider {
                 .title(c.getContractNo())
                 .subtitle(c.getContractType())
                 .status(c.getStatus())
-                .url("/contract/list?id=" + c.getId())
+                .url("/contract/detail/" + c.getId())
                 .updatedAt(c.getUpdatedAt())
                 .build()).collect(Collectors.toList());
     }

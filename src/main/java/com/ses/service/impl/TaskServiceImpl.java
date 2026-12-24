@@ -74,6 +74,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         if (task.getAssigneeUserId() == null) {
             throw BusinessException.of(400, "error.task.assigneeRequired");
         }
+        assertAssignableUser(task.getAssigneeUserId(), tenantId);
         if (task.getTargetType() != null && task.getTargetType().trim().length() > TARGET_TYPE_MAX_LENGTH) {
             throw BusinessException.of(400, "error.task.targetTypeTooLong");
         }
@@ -188,6 +189,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         LocalDate oldDueDate = task.getDueDate();
 
         if (newAssigneeUserId != null) {
+            assertAssignableUser(newAssigneeUserId, tenantId);
             task.setAssigneeUserId(newAssigneeUserId);
         }
         if (Boolean.TRUE.equals(clearDueDate)) {
@@ -245,6 +247,22 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
                 .lt(Task::getDueDate, asOfDate)
                 .orderByAsc(Task::getDueDate);
         return list(wrapper);
+    }
+
+    /**
+     * 担当者は同一tenantの有効ユーザーだけにする（#1173）。
+     * 存在しない/無効/他tenantのIDへ割り当てると、通知だけ飛んで誰も完了できないタスクが残る。
+     * 要員ロール自体は担当にできる（自分のタスクを /todo で見て完了できるよう開放済み）。
+     */
+    private void assertAssignableUser(Long assigneeUserId, String tenantId) {
+        if (sysUserMapper == null || assigneeUserId == null) {
+            return;
+        }
+        com.ses.entity.SysUser assignee = sysUserMapper.selectById(assigneeUserId);
+        if (assignee == null || !Integer.valueOf(1).equals(assignee.getStatus())
+                || (assignee.getTenantId() != null && !assignee.getTenantId().equals(tenantId))) {
+            throw BusinessException.of(400, "error.task.assigneeInvalid");
+        }
     }
 
     private void assertTaskOwnerOrAdmin(Task task, Long operatorUserId) {
