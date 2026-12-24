@@ -200,9 +200,11 @@ class Issue929DatePickerContractTest {
     void 再描画でフォーカスとrovingとariaを保つ() throws IOException {
         String js = read("static/js/date-picker.js");
         assertThat(js).contains(
-                "aria-haspopup", "aria-expanded", "aria-controls",
+                "aria-haspopup", "aria-controls",
                 "dataset.dpKey", "activeKey", "tabIndex",
                 "function moveDayFocus", "'dialogDate'");
+        // #1233: textbox には aria-expanded を付けられない（axe aria-allowed-attr）
+        assertThat(js).doesNotContain("setAttribute('aria-expanded'");
         // ポップアップの aria-label は「開く」動作名ではなく選択対象を示す
         assertThat(js).doesNotContain("popup.setAttribute('aria-label', msg('open'))");
     }
@@ -231,7 +233,8 @@ class Issue929DatePickerContractTest {
     @Test
     void serviceWorkerのshellにピッカー資産が入り版が上がっている() throws IOException {
         String worker = read("static/service-worker.js");
-        assertThat(worker).contains("'/css/date-picker.css'", "'/js/date-picker.js'",
-                "const CACHE_NAME = CACHE_PREFIX + 'v14'");
+        assertThat(worker).contains("'/css/date-picker.css'", "'/js/date-picker.js'");
+        // cache名は版+shell資産ハッシュ（MB-26）。ハッシュの照合はPwaAssetContractTestが行う。
+        assertThat(worker).containsPattern("const CACHE_NAME = CACHE_PREFIX \\+ 'v\\d+-[0-9a-f]{12}'");
     }
 }

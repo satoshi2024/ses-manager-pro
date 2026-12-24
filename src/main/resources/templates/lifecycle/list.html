@@ -49,7 +49,7 @@
                 <div class="card-body">
                     <form id="searchForm" onsubmit="event.preventDefault(); SES.lifecycle.loadCases();" class="row g-3 align-items-end">
                         <div class="col-md-3">
-                            <label class="form-label text-muted small" th:text="#{lifecycle.type}">種別</label>
+                            <label class="form-label text-muted small" th:text="#{lifecycle.type}" for="filterType">種別</label>
                             <select class="form-select bg-dark border-secondary text-light" id="filterType">
                                 <option value="" th:text="#{common.label.all}">すべて</option>
                                 <option value="JOIN" th:text="#{lifecycle.templateType.JOIN}">入社</option>
@@ -61,7 +61,7 @@
                             </select>
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label text-muted small" th:text="#{lifecycle.status}">ステータス</label>
+                            <label class="form-label text-muted small" th:text="#{lifecycle.status}" for="filterStatus">ステータス</label>
                             <select class="form-select bg-dark border-secondary text-light" id="filterStatus">
                                 <option value="" th:text="#{common.label.all}">すべて</option>
                                 <option value="ACTIVE" th:text="#{lifecycle.caseStatus.ACTIVE}">進行中</option>
@@ -71,11 +71,11 @@
                             </select>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label text-muted small" th:text="#{lifecycle.anchorDate}">基準日範囲</label>
+                            <label class="form-label text-muted small" th:text="#{lifecycle.anchorDate}" for="filterFromDate">基準日範囲</label>
                             <div class="input-group">
                                 <input type="date" class="form-control bg-dark border-secondary text-light" id="filterFromDate">
                                 <span class="input-group-text bg-dark border-secondary text-muted">〜</span>
-                                <input type="date" class="form-control bg-dark border-secondary text-light" id="filterToDate">
+                                <input type="date" class="form-control bg-dark border-secondary text-light" id="filterToDate" th:aria-label="#{a11y.periodEnd}">
                             </div>
                         </div>
                         <div class="col-md-2">
@@ -156,13 +156,13 @@
                     <div class="modal-body">
                         <div class="row g-3">
                             <div class="col-md-6">
-                                <label class="form-label text-light required"><th:block th:text="#{lifecycle.engineer}">対象要員</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-light required" for="createEngineerId"><th:block th:text="#{lifecycle.engineer}">対象要員</th:block> <span class="text-danger">*</span></label>
                                 <select class="form-select bg-dark border-secondary text-light" id="createEngineerId" required>
                                     <option value="" th:text="#{lifecycle.create.engineerPlaceholder}">要員を選択してください</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-light required"><th:block th:text="#{lifecycle.create.lifecycleType}">ライフサイクル種別</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-light required" for="createLifecycleType"><th:block th:text="#{lifecycle.create.lifecycleType}">ライフサイクル種別</th:block> <span class="text-danger">*</span></label>
                                 <select class="form-select bg-dark border-secondary text-light" id="createLifecycleType" required>
                                     <option value="JOIN" th:text="#{lifecycle.templateType.JOIN}">入社</option>
                                     <option value="ASSIGNMENT" th:text="#{lifecycle.templateType.ASSIGNMENT}">現場配属</option>
@@ -173,15 +173,15 @@
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-light required"><th:block th:text="#{lifecycle.anchorDate}">基準日</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-light required" for="createAnchorDate"><th:block th:text="#{lifecycle.anchorDate}">基準日</th:block> <span class="text-danger">*</span></label>
                                 <input type="date" class="form-control bg-dark border-secondary text-light" id="createAnchorDate" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-light" th:text="#{lifecycle.create.caseTitle}">案件タイトル</label>
+                                <label class="form-label text-light" th:text="#{lifecycle.create.caseTitle}" for="createTitle">案件タイトル</label>
                                 <input type="text" class="form-control bg-dark border-secondary text-light" id="createTitle" maxlength="150" th:placeholder="#{lifecycle.create.titlePlaceholder}" placeholder="未入力時は自動生成">
                             </div>
                             <div class="col-12">
-                                <label class="form-label text-light" th:text="#{lifecycle.create.remarks}">備考・特記事項</label>
+                                <label class="form-label text-light" th:text="#{lifecycle.create.remarks}" for="createRemarks">備考・特記事項</label>
                                 <textarea class="form-control bg-dark border-secondary text-light" id="createRemarks" rows="3" th:placeholder="#{lifecycle.create.remarksPlaceholder}" placeholder="引き継ぎ連絡や注意事項"></textarea>
                             </div>
                         </div>

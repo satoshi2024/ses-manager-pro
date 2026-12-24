@@ -29,6 +29,12 @@
             }).then(handleMutation).catch(showError);
         });
     });
+    // 圏外下書きが同期送信されたら表・合計を読み直す（#1241追加指摘と同型）。
+    // renderは表と状態だけを描き直し、入力フォームの値は触らない。
+    window.addEventListener('ses:pwa-synced', event => {
+        const screens = (event.detail && event.detail.screens) || [];
+        if (screens.includes('attendance')) load();
+    });
     load();
 
     function load() {
@@ -82,8 +88,8 @@
         const row = document.createElement('div');
         // 「×」が次の行へ落ちないよう1行に固定する（#959）
         row.className = 'd-flex flex-nowrap gap-1 align-items-center mb-1 break-row';
-        row.innerHTML = `<div class="flex-fill"><input type="time" class="form-control form-control-sm break-start"></div>` +
-            `<div class="flex-fill"><input type="time" class="form-control form-control-sm break-end"></div>` +
+        row.innerHTML = `<div class="flex-fill"><input type="time" class="form-control form-control-sm break-start" aria-label="${esc(t('a11y.breakStart','休憩開始'))}"></div>` +
+            `<div class="flex-fill"><input type="time" class="form-control form-control-sm break-end" aria-label="${esc(t('a11y.breakEnd','休憩終了'))}"></div>` +
             `<div class="flex-shrink-0"><button type="button" class="btn btn-sm btn-outline-danger break-remove" title="${esc(t('attendance.breakRemove','削除'))}">&times;</button></div>`;
         row.querySelector('.break-remove').addEventListener('click', () => row.remove());
         container.appendChild(row);

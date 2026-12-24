@@ -145,11 +145,150 @@ class NotificationMessageTextTest {
                 NotificationMessageText.resolveTitle("DISPATCH_REPORT_DEADLINE",
                         "Annual report deadline notice", source, Locale.JAPANESE,
                         "Annual report deadline notice"));
-        // 題名keyが種別で決まらない通知の通常の題名は従来どおりそのまま
-        assertEquals("承認申請が届きました",
+        // #1230: 題名が種別で決まる通知は、保存済みの日本語題名も閲覧者の言語へ読み替える
+        assertEquals("Approval request received",
                 NotificationMessageText.resolveTitle("APPROVAL_REQUESTED",
                         "承認申請が届きました", source, Locale.ENGLISH, "承認申請が届きました"));
+        assertEquals("承認申請が届きました",
+                NotificationMessageText.resolveTitle("APPROVAL_REQUESTED",
+                        "承認申請が届きました", source, Locale.JAPANESE, "承認申請が届きました"));
         assertEquals(null, NotificationMessageText.resolveTitle(
                 "DISPATCH_MARGIN_UNCONFIRMED", null, source, Locale.JAPANESE, null));
+    }
+
+    /**
+     * #1230: 題名は種別の汎用題名で4言語に解決される。個別情報を含む旧い題名は
+     * 日本語画面では保存値を残し、他の言語では汎用題名へ読み替える。
+     */
+    @Test
+    void 題名は種別ごとに4言語で解決される_1230() {
+        MessageSource source = messageSource();
+        assertEquals("タスクが割り当てられました", NotificationMessageText.resolveTitle(
+                "TASK_ASSIGNED", "タスクが割り当てられました", source, Locale.JAPANESE, "x"));
+        assertEquals("Task assigned", NotificationMessageText.resolveTitle(
+                "TASK_ASSIGNED", "タスクが割り当てられました", source, Locale.ENGLISH, "x"));
+        assertEquals("已分配任务", NotificationMessageText.resolveTitle(
+                "TASK_ASSIGNED", "タスクが割り当てられました", source, Locale.SIMPLIFIED_CHINESE, "x"));
+        assertEquals("작업이 할당되었습니다", NotificationMessageText.resolveTitle(
+                "TASK_ASSIGNED", "タスクが割り当てられました", source, Locale.KOREAN, "x"));
+        // 個別情報を含む旧題名: 日本語は保存値のまま、英語は汎用題名
+        String legacy = "【緊急: 資産紛失インシデント】資産「PC-1」の紛失が報告されました";
+        assertEquals(legacy, NotificationMessageText.resolveTitle(
+                "ASSET_LOST_INCIDENT", legacy, source, Locale.JAPANESE, legacy));
+        assertEquals("Lost asset incident", NotificationMessageText.resolveTitle(
+                "ASSET_LOST_INCIDENT", legacy, source, Locale.ENGLISH, legacy));
+        // key形式の題名は個別情報ごと訳せる
+        String keyTitle = NotificationMessageText.keyForm(
+                "notification.msg.ASSET_LOST_INCIDENT.title", "PC-1");
+        assertEquals("[Urgent: lost asset incident] Loss of asset \"PC-1\" was reported",
+                NotificationMessageText.resolveTitle("ASSET_LOST_INCIDENT", keyTitle, source, Locale.ENGLISH, "x"));
+        // 汎用題名が無い種別は保存値のまま
+        assertEquals("何か", NotificationMessageText.resolveTitle(
+                "UNKNOWN_TYPE_XYZ", "何か", source, Locale.ENGLISH, "何か"));
+    }
+
+    /** #1230: 日本語文で保存していた本文の種類が、key形式で4言語に解決される。 */
+    @Test
+    void 日本語保存だった本文が4言語で解決される_1230() {
+        MessageSource source = messageSource();
+        // 承認ルート設定不足: 申請種別コードは表示名へ写る
+        String gap = NotificationMessageText.keyForm("notification.msg.APPROVAL_CONFIG_GAP", "bp_bank_account.change");
+        assertEquals("「BP口座情報の変更」の承認ルートまたは承認者が解決できませんでした。設定を確認してください。",
+                NotificationMessageText.resolve(gap, source, Locale.JAPANESE, gap));
+        String gapEn = NotificationMessageText.resolve(gap, source, Locale.ENGLISH, gap);
+        assertFalse(gapEn.contains("bp_bank_account"), gapEn);
+        assertFalse(gapEn.contains("承認"), gapEn);
+        // 資産紛失・手続き完了・二者確認・ポータル問い合わせ・タスク
+        String[][] cases = {
+                {"notification.msg.ASSET_LOST_INCIDENT", "PC-1", "山田"},
+                {"notification.msg.CASE_COMPLETED", "入社手続き", "LC-1"},
+                {"notification.msg.DUAL_CONFIRMATION_PENDING", "LC-1", "書類確認"},
+                {"notification.msg.DUAL_CONFIRMATION_CONFIRMED", "LC-1", "書類確認"},
+                {"notification.msg.DUAL_CONFIRMATION_REJECTED", "LC-1", "書類確認"},
+                {"notification.msg.PORTAL_INVOICE_INQUIRY", "INV-1"},
+                {"notification.msg.TASK_ASSIGNED", "資料作成"},
+                {"notification.msg.TASK_COMPLETED", "資料作成"},
+        };
+        for (String[] c : cases) {
+            String stored = NotificationMessageText.keyForm(c[0], (Object[]) java.util.Arrays.copyOfRange(c, 1, c.length));
+            for (Locale locale : LOCALES) {
+                String text = NotificationMessageText.resolve(stored, source, locale, stored);
+                assertFalse(text.contains("notification.msg"), locale + " " + c[0] + ": " + text);
+                assertFalse(text.equals(stored), locale + " " + c[0]);
+            }
+            String en = NotificationMessageText.resolve(stored, source, Locale.ENGLISH, stored);
+            assertFalse(en.contains("が"), c[0] + ": " + en);
+        }
+        // アカウント安全（securityNotice key）もkey形式で解決される
+        String security = NotificationMessageText.keyForm("securityNotice.recoveryCodeUsed.message", 3);
+        for (Locale locale : LOCALES) {
+            String text = NotificationMessageText.resolve(security, source, locale, security);
+            assertFalse(text.contains("securityNotice"), locale + ": " + text);
+            assertTrue(text.contains("3"), locale + ": " + text);
+        }
+        // コンプライアンス期限: 指摘名の文言key引数も表示言語で解決される
+        String compliance = NotificationMessageText.keyForm("compliance.deadline.notification.message",
+                "C-1", "compliance.deadline.label.unknown", 30, "2027-01-31");
+        String complianceEn = NotificationMessageText.resolve(compliance, source, Locale.ENGLISH, compliance);
+        assertFalse(complianceEn.contains("compliance.deadline"), complianceEn);
+        assertTrue(complianceEn.contains("C-1") && complianceEn.contains("30"), complianceEn);
+        String complianceJa = NotificationMessageText.resolve(compliance, source, Locale.JAPANESE, compliance);
+        assertTrue(complianceJa.contains("コンプライアンス指摘の期限"), complianceJa);
+    }
+
+    /**
+     * 自review P2: key形式が列幅（題名200・本文500）を超えても、JSONを壊さず引数側を
+     * 「…」で切り詰める。壊れた保存値が残っていても生JSONは出さない。
+     */
+    @Test
+    void key形式は列幅へ引数側を切り詰めて収める() {
+        MessageSource source = messageSource();
+        String longTask = "あ".repeat(300);
+        String title = NotificationMessageText.keyForm("notification.msg.ASSET_LOST_INCIDENT.title", longTask);
+        String truncatedTitle = NotificationMessageText.truncateForColumn(title, 200);
+        assertTrue(truncatedTitle.codePointCount(0, truncatedTitle.length()) <= 200, truncatedTitle);
+        assertTrue(truncatedTitle.endsWith("\"]"), truncatedTitle);
+        String resolvedTitle = NotificationMessageText.resolveTitle(
+                "ASSET_LOST_INCIDENT", truncatedTitle, source, Locale.JAPANESE, "x");
+        assertFalse(resolvedTitle.contains("notification.msg"), resolvedTitle);
+        assertTrue(resolvedTitle.contains("…"), resolvedTitle);
+
+        String message = NotificationMessageText.keyForm("notification.msg.TASK_ASSIGNED", "い".repeat(600));
+        String truncatedMessage = NotificationMessageText.truncateForColumn(message, 500);
+        assertTrue(truncatedMessage.codePointCount(0, truncatedMessage.length()) <= 500, truncatedMessage);
+        String resolvedMessage = NotificationMessageText.resolve(
+                truncatedMessage, source, Locale.JAPANESE, "x");
+        assertFalse(resolvedMessage.contains("notification.msg"), resolvedMessage);
+        assertTrue(resolvedMessage.contains("…"), resolvedMessage);
+
+        // 短い引数（コード等）は残し、長い引数だけを切る。代理対も割らない。
+        String mixed = NotificationMessageText.keyForm(
+                "notification.msg.APPROVAL_CONFIG_GAP", "bp_bank_account.change");
+        assertEquals(mixed, NotificationMessageText.truncateForColumn(mixed, 500));
+        String emoji = NotificationMessageText.keyForm("notification.msg.TASK_ASSIGNED", "😀".repeat(300));
+        String truncatedEmoji = NotificationMessageText.truncateForColumn(emoji, 200);
+        assertTrue(truncatedEmoji.codePointCount(0, truncatedEmoji.length()) <= 200, truncatedEmoji);
+        assertFalse(NotificationMessageText.resolve(truncatedEmoji, source, Locale.JAPANESE, "x")
+                .contains("notification.msg"));
+
+        // 通常の文章は従来どおり末尾「…」で切り詰める。
+        assertEquals("あ".repeat(199) + "…",
+                NotificationMessageText.truncateForColumn("あ".repeat(300), 200));
+        assertEquals(null, NotificationMessageText.truncateForColumn(null, 200));
+    }
+
+    @Test
+    void 壊れたkey形式は生JSONを出さず汎用題名へ落ちる() {
+        MessageSource source = messageSource();
+        // 列幅で単純切り詰めされて壊れた保存値（末尾が欠けたJSON）。
+        String broken = "[\"notification.msg.ASSET_LOST_INCIDENT.title\",\"" + "あ".repeat(150);
+        assertEquals("汎用", NotificationMessageText.resolve(broken, source, Locale.JAPANESE, "汎用"));
+        String title = NotificationMessageText.resolveTitle(
+                "ASSET_LOST_INCIDENT", broken, source, Locale.JAPANESE, "汎用");
+        assertFalse(title.contains("notification.msg"), title);
+        assertFalse(title.startsWith("["), title);
+        // key形式でない通常の文章は従来どおりそのまま。
+        assertEquals("[重要] 確認してください",
+                NotificationMessageText.resolve("[重要] 確認してください", source, Locale.JAPANESE, "汎用"));
     }
 }

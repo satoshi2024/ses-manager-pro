@@ -1113,6 +1113,20 @@ a:hover {
     text-align: center;
 }
 
+/* #1233: 左ナビ2段目（.text-secondary は Bootstrap の #6c757d で暗背景上 3.75）。
+   content-area 外のサイドバー／ヘッダーでもテーマ色へ寄せて AA（4.5）を満たす。 */
+.sidebar .text-secondary,
+header .text-secondary {
+    color: var(--text-secondary) !important;
+}
+
+/* #1233: 横スクロール領域はキーボードで辿れるよう common.js が tabindex を付け、
+   フォーカス位置が見えるようにする。 */
+[data-a11y-scrollable]:focus-visible {
+    outline: 3px solid rgba(56, 189, 248, 0.75);
+    outline-offset: 2px;
+}
+
 :where(button, a, input, select, textarea):focus-visible {
     outline: 3px solid rgba(56, 189, 248, 0.75);
     outline-offset: 2px;

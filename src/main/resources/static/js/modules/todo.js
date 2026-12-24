@@ -62,9 +62,13 @@ async function loadTasks(page = 1) {
         if (res && res.code === 200 && res.data) {
             renderTaskTable(res.data.records || []);
             renderTaskTablePagination(res.data);
+        } else {
+            // 0件表示と区別できる失敗表示を残す（#1232）
+            SES.listLoadError.show('#task-table-body', 6, function() { loadTasks(page); });
         }
     } catch (e) {
         console.error('Failed to load tasks', e);
+        SES.listLoadError.show('#task-table-body', 6, function() { loadTasks(page); });
     }
 }
 
@@ -372,6 +376,7 @@ async function loadTodos(page) {
         }
     } catch (e) {
         console.error('Failed to load todos', e);
+        SES.listLoadError.show('#todo-table-body', 4, function() { loadTodos(page); });
     }
 }
 

@@ -50,10 +50,10 @@
             </div>
             <div class="card-body">
                 <div class="d-flex gap-2 mb-2 align-items-center flex-wrap">
-                    <label class="form-label text-muted small mb-0" th:text="#{staffing.heatmap.range}">期間</label>
+                    <label class="form-label text-muted small mb-0" th:text="#{staffing.heatmap.range}" for="hm-from">期間</label>
                     <input type="month" class="form-control form-control-sm bg-dark text-white border-secondary" style="width: 150px;" id="hm-from">
                     <span class="text-muted">〜</span>
-                    <input type="month" class="form-control form-control-sm bg-dark text-white border-secondary" style="width: 150px;" id="hm-to">
+                    <input type="month" class="form-control form-control-sm bg-dark text-white border-secondary" style="width: 150px;" id="hm-to" th:aria-label="#{a11y.periodEnd}">
                     <button type="button" class="btn btn-sm btn-outline-primary" id="hm-reload"><i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{common.reload}">再読込</span></button>
                     <span class="text-muted small ms-auto">
                         <span class="badge bg-body-secondary text-body border fw-normal me-2" th:text="#{staffing.heatmap.legendUnits}">D: 需要FTE / S: 供給FTE / BC: 待機原価</span>

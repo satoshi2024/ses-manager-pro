@@ -295,8 +295,11 @@ public class SecurityNotifier {
             log.warn("[口座の安全] 通知の宛先を照会できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
             return;
         }
-        String title = message(titleKey, args);
-        String body = message(messageKey, args);
+        // #1230: 画面の通知は日本語で解決して保存せず、題名・本文ともkey形式で保存し
+        // 表示時に閲覧者の言語で解決する。題名に引数は要らない（対象者名等を題名列へ残さない）。
+        // メールは従来どおりkeyから解決して送る（SecurityMailNotifier）。
+        String title = com.ses.service.notification.NotificationMessageText.keyForm(titleKey);
+        String body = com.ses.service.notification.NotificationMessageText.keyForm(messageKey, args);
         for (Long userId : new LinkedHashSet<>(targets)) {
             try {
                 AccountingTenantContextHolder.runWithTenant(tenantId(), () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(
@@ -357,8 +360,11 @@ public class SecurityNotifier {
             log.warn("[口座の安全] 通知の宛先を照会できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
             return;
         }
-        String title = message(titleKey, args);
-        String body = message(messageKey, args);
+        // #1230: 画面の通知は日本語で解決して保存せず、題名・本文ともkey形式で保存し
+        // 表示時に閲覧者の言語で解決する。題名に引数は要らない（対象者名等を題名列へ残さない）。
+        // メールは従来どおりkeyから解決して送る（SecurityMailNotifier）。
+        String title = com.ses.service.notification.NotificationMessageText.keyForm(titleKey);
+        String body = com.ses.service.notification.NotificationMessageText.keyForm(messageKey, args);
         for (Long userId : notifications == null ? Set.<Long>of() : recipients) {
             try {
                 // 登録だけを行い、配信は outbox の job（毎分。tenant の文脈を持つ）に任せる。ここで配信すると、commit の後の（文脈の外の）

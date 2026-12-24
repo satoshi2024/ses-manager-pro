@@ -481,8 +481,8 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         }
         String label = StringUtils.hasText(invoice.getInvoiceNo())
                 ? invoice.getInvoiceNo() : String.valueOf(invoice.getId());
-        String message = "請求書 " + label + " に顧客ポータルから問い合わせが登録されました。"
-                + "請求書一覧で内容を確認してください。";
+        // #1230: 題名・本文ともkey形式で保存する（問い合わせ本文自体は従来どおり載せない）。
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.PORTAL_INVOICE_INQUIRY", label);
         String dedupeKey = "PORTAL_INVOICE_INQUIRY:" + invoice.getId() + ":" + clock.millis();
         String link = com.ses.common.constant.NotificationLinks.invoiceMonth(invoice.getBillingMonth());
         List<Long> organizationIds = invoiceMapper.selectOrganizationIdsByInvoiceId(
@@ -490,14 +490,14 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         if (organizationIds != null && !organizationIds.isEmpty()) {
             for (Long organizationId : organizationIds) {
                 notifications.publishToOrganization(organizationId, "PORTAL_INVOICE_INQUIRY",
-                        "顧客ポータルの問い合わせ", message,
+                        com.ses.service.notification.NotificationMessageText.keyForm("notification.title.PORTAL_INVOICE_INQUIRY"), message,
                         link, dedupeKey + "#o" + organizationId);
             }
             return;
         }
         if (userCanSee(invoice.getCreatedBy(), "invoice")) {
             notifications.publishToUser(invoice.getCreatedBy(), "PORTAL_INVOICE_INQUIRY",
-                    "顧客ポータルの問い合わせ", message,
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.title.PORTAL_INVOICE_INQUIRY"), message,
                     link, dedupeKey);
             return;
         }
@@ -506,7 +506,7 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
                 .eq(SysUser::getTenantId, tenantId())
                 .eq(SysUser::getStatus, 1))) {
             notifications.publishToUser(user.getId(), "PORTAL_INVOICE_INQUIRY",
-                    "顧客ポータルの問い合わせ", message,
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.title.PORTAL_INVOICE_INQUIRY"), message,
                     link, dedupeKey);
         }
     }

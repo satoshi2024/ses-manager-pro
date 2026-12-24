@@ -15,8 +15,8 @@ function showSalesOrderError(error, fallback) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadSalesOrders(1);
-    document.getElementById('btnSearchSalesOrder').addEventListener('click', () => loadSalesOrders(1));
+    loadSalesOrders(SES.listState.page());
+    document.getElementById('btnSearchSalesOrder').addEventListener('click', () => { SES.listState.sync(1); loadSalesOrders(1); });
     document.getElementById('btnNewSalesOrder').addEventListener('click', () => openSalesOrderModal());
     document.getElementById('btnSaveSalesOrder').addEventListener('click', () => saveSalesOrder().catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.saveFailed'))));
     document.getElementById('btnAddLine').addEventListener('click', addLineRow);

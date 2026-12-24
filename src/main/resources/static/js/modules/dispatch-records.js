@@ -277,8 +277,12 @@ const DispatchRecords = (function () {
 
     function selectKind(kind, button) {
         currentKind = kind;
-        $('.dr-kind-tab').removeClass('active');
-        if (button) $(button).addClass('active');
+        $('.dr-kind-tab').removeClass('active').attr('aria-selected', 'false');
+        if (button) {
+            $(button).addClass('active').attr('aria-selected', 'true');
+            // #1233: tabpanel の名前を選択中タブへ追従させる
+            if (button.id) $('#dr-panel').attr('aria-labelledby', button.id);
+        }
         $('#dr-add-btn').text(kind === 'complaints'
             ? t('dispatchRecord.btn.addComplaint', '受付を追加')
             : t('dispatchRecord.btn.add', '追加'));

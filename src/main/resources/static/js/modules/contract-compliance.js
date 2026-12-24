@@ -156,7 +156,10 @@ const ContractCompliance = (function () {
                 && assessment.exemptionType) {
             exemptionSelect.val(assessment.exemptionType);
             if (assessment.exemptionBasis) {
-                $('#cpp-limitationExemptionBasis').val(assessment.exemptionBasis);
+                // 自動判定の根拠はサーバの日本語文ではなく理由から画面の言語で出す（#1235）。
+                // 保存時はサーバが自動判定の根拠で上書きするため、表示文を送り返しても問題ない。
+                $('#cpp-limitationExemptionBasis').val(
+                    automaticExemptionBasis(assessment.exemptionType) || assessment.exemptionBasis);
             }
         }
         renderLimitationAssessment();
@@ -592,6 +595,25 @@ const ContractCompliance = (function () {
         });
     }
 
+    // 期間制限の対象外の理由名（画面の言語。#1235）。未知コードは null（サーバ文言へ倒す）。
+    function exemptionLabel(type) {
+        const known = ['INDEFINITE_EMPLOYMENT', 'AGE_60_OR_OVER', 'FIXED_TERM_PROJECT',
+            'LOW_FREQUENCY_WORK', 'CHILDCARE_CARE_LEAVE_SUBSTITUTE'];
+        if (!type || known.indexOf(type) === -1) return null;
+        return SES.i18n.t('cpp.limitation.exemptionLabel.' + type);
+    }
+
+    // 自動判定（無期・60歳以上）の根拠文（画面の言語。#1235）。
+    function automaticExemptionBasis(type) {
+        if (type === 'INDEFINITE_EMPLOYMENT') {
+            return SES.i18n.t('cpp.limitation.exemptionBasis.indefinite', '雇用条件の登録（無期）');
+        }
+        if (type === 'AGE_60_OR_OVER') {
+            return SES.i18n.t('cpp.limitation.exemptionBasis.age60', '生年月日と派遣開始日（60歳以上）');
+        }
+        return null;
+    }
+
     // 抵触日の計算日付と理由（起点の契約・日付・数えた契約）を出す（#1025）。
     function renderLimitationAssessment() {
         const box = $('#cpp-limitation-assessment');
@@ -604,14 +626,18 @@ const ContractCompliance = (function () {
         }
         const lines = [];
         if (a.exempt) {
-            const reason = a.exemptionLabel || a.exemptionType || '';
+            // 理由・根拠はサーバの日本語文ではなく理由コードから画面の言語で出す（#1235）。
+            // 手入力の根拠（自動判定でないもの）は利用者の入力なので原文のまま出す。
+            const reason = exemptionLabel(a.exemptionType) || a.exemptionLabel || a.exemptionType || '';
+            const basis = (a.exemptionAutomatic && automaticExemptionBasis(a.exemptionType))
+                || a.exemptionBasis;
             lines.push(reason
                 ? SES.i18n.t('cpp.limitation.exempt', [reason],
                     '期間制限の対象外（' + reason + '）')
                 : SES.i18n.t('cpp.limitation.exemptNoReason', '期間制限の対象外'));
-            if (a.exemptionBasis) {
-                lines.push(SES.i18n.t('cpp.limitation.exemptionBasisLine', [a.exemptionBasis],
-                    '根拠: ' + a.exemptionBasis));
+            if (basis) {
+                lines.push(SES.i18n.t('cpp.limitation.exemptionBasisLine', [basis],
+                    '根拠: ' + basis));
             }
             box.html(lines.map(function (line) {
                 return '<div>' + SES.escapeHtml(line) + '</div>';

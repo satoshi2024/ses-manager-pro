@@ -155,7 +155,9 @@ const DispatchReport = (function () {
             head += '<p class="mb-1"><span class="badge bg-secondary">'
                 + esc(t('dispatchReport.summary.noResult')) + '</span></p>';
         }
-        head += '<p class="small text-muted mb-0">' + esc(summary.agreementAttachmentNote) + '</p>';
+        // 労使協定の注意はサーバの日本語文ではなく有無から画面の言語で出す（#1235）。
+        head += '<p class="small text-muted mb-0">' + esc(t(summary.agreementValidOnJune1
+            ? 'dispatchReport.agreement.valid' : 'dispatchReport.agreement.none')) + '</p>';
         $('#dr-summary-head').html(head);
 
         let missing = '<h6 class="fw-bold">' + esc(t('dispatchReport.missing.title')) + '</h6>';
@@ -310,10 +312,15 @@ const DispatchReport = (function () {
                         + esc(t('dispatchReport.face.reason')) + ': '
                         + esc(cell.adjustmentReason) + '</div>'
                     : '';
+                // 労使協定の写しの欄の値も画面の言語で出す（様式の欄名自体は日本語のまま。#1235）。
+                const cellValue = cell.fieldKey === '1.agreement' && lastSummary
+                    ? t(lastSummary.agreementValidOnJune1
+                        ? 'dispatchReport.agreement.attach' : 'dispatchReport.agreement.none')
+                    : cell.value;
                 return '<tr><td>' + esc(cellLabel(cell, face.title))
                     + '<div class="small text-muted">' + esc(cell.fieldKey) + '</div>'
                     + adjusted + '</td>'
-                    + '<td class="text-end text-nowrap">' + esc(formatValue(cell.value, cell.unit))
+                    + '<td class="text-end text-nowrap">' + esc(formatValue(cellValue, cell.unit))
                     + (cell.unit ? ' ' + esc(cell.unit) : '') + '</td>'
                     + '<td><details><summary class="small">'
                     + esc(t('dispatchReport.face.source')) + ' (' + esc(cell.sourceCount)

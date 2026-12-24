@@ -273,7 +273,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             } else {
                 text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
                 if (text == null || text.isBlank()) {
-                    updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。",
+                    updateFailed(id, tenantId, "error.ingestion.textExtractionFailedFile",
                             parsingVersion);
                     return;
                 }
@@ -293,14 +293,14 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             log.info("スキルシート解析完了: jobId={}", id);
         } catch (BusinessException e) {
             log.error("スキルシート解析失敗: jobId={}, msg={}", id, e.getMessage());
-            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            // keyと安全な差し込み値だけを保存し、表示時に言語を解決する（#1235）。
             updateFailed(id, tenantId,
-                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource),
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessageKey(e),
                     parsingVersion);
         } catch (OutOfMemoryError e) {
             // 巨大・細工されたファイルでメモリを使い切っても「抽出中」のまま残さない（失敗の記録自体も失敗しうるので最善努力）
             log.error("スキルシート解析でメモリ不足になりました: jobId={}", id, e);
-            updateFailed(id, tenantId, "ファイルが大きすぎるか、内容が複雑すぎるため解析できませんでした。", parsingVersion);
+            updateFailed(id, tenantId, "error.ingestion.fileTooComplex", parsingVersion);
         } catch (Throwable e) {
             // StackOverflowError 等の Error も含め、「抽出中」のまま残さない。
             // 解析対象は外から届くファイルであり、想定外の Error でジョブが止まる経路を残さない。
@@ -308,7 +308,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 Thread.currentThread().interrupt();
             }
             log.error("スキルシート解析失敗（予期しないエラー）: jobId={}", id, e);
-            updateFailed(id, tenantId, "内部エラーが発生しました。", parsingVersion);
+            updateFailed(id, tenantId, "error.ingestion.internalError", parsingVersion);
         }
     }
 

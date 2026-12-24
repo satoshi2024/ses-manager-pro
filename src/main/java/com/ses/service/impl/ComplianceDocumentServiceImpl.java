@@ -178,35 +178,145 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     }
 
     /**
-     * 派遣管理「台帳」タブの一覧（#1023）。
-     * 派遣元事業所・無期／有期・派遣先・期間で絞り、1人（1契約）ずつ出す。
-     * 管理者・HRだけ（記録を書ける人と同じ初期値）。本文は含めない。
+     * 派遣管理「台帳」タブの一覧（#1023、#1243でページ送り・名前検索・batch化）。
+     * 派遣元事業所・無期／有期・派遣先・期間・キーワード（要員名・契約番号・派遣先名）で
+     * 絞り、1人（1契約）ずつ出す。管理者・HRだけ。本文は含めない。
+     *
+     * <p>#1243: 従来は契約1件ごとに profile・要員・派遣先・事業所・雇用条件・
+     * 保存期限（履歴全件読み）・最新交付・内容hash（候補snapshot＋台帳組立）で
+     * 約10本以上のSQLを発行し、上限500件で打ち切っていた。今は絞り込み材料を
+     * IN句でまとめて読み（IDが多いときは1000件ずつ）、ページ分だけを
+     * batchで組み立てるため、SQL数は契約件数によらずほぼ一定になる。
+     * 権限（管理者・HR、compliance閲覧、dataScope）は従来どおり先に判定し、
+     * 絞り込み・ページ送りで範囲外の行が混ざらないようにする。</p>
      */
     @Override
-    public List<com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+            com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
             Long dispatchOfficeId, String employmentTermType, Long customerId,
-            LocalDate from, LocalDate to) {
+            LocalDate from, LocalDate to, String keyword, long current, long size) {
         String role = SecurityUtils.currentRole();
         if (!"管理者".equals(role) && !"HR".equals(role)) {
             throw BusinessException.of(403, "error.accessDenied");
         }
         requireComplianceAccess();
-        List<Contract> contracts = contractService.list(
-                new LambdaQueryWrapper<Contract>()
-                        .eq(Contract::getContractType, "派遣")
-                        .eq(customerId != null, Contract::getCustomerId, customerId)
-                        .orderByDesc(Contract::getStartDate)
-                        .orderByDesc(Contract::getId)
-                        .last("LIMIT 500"));
-        List<com.ses.dto.compliance.DispatchLedgerListDto> result = new ArrayList<>();
-        for (Contract contract : contracts) {
-            if (dataScopeService.isScoped()
-                    && !dataScopeService.allowedContractIds().contains(contract.getId())) {
-                continue;
-            }
-            ContractComplianceProfile profile = profileMapper.selectOne(
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+                com.ses.dto.compliance.DispatchLedgerListDto> page =
+                com.ses.common.util.PageUtils.safePage(current, size, 20L, 100L);
+
+        // キーワードは要員名・契約番号・派遣先名の部分一致（#1243）。
+        String kw = keyword == null ? null : keyword.trim();
+        List<Long> keywordEngineerIds = List.of();
+        List<Long> keywordCustomerIds = List.of();
+        if (kw != null && !kw.isEmpty()) {
+            String escaped = com.ses.common.util.LikeEscape.escape(kw);
+            keywordEngineerIds = engineerMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.Engineer>()
+                            .select(com.ses.entity.Engineer::getId)
+                            .and(wrapper -> wrapper
+                                    .like(com.ses.entity.Engineer::getFullName, escaped)
+                                    .or().like(com.ses.entity.Engineer::getFullNameKana, escaped)))
+                    .stream().map(com.ses.entity.Engineer::getId).toList();
+            keywordCustomerIds = customerMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.Customer>()
+                            .select(com.ses.entity.Customer::getId)
+                            .and(wrapper -> wrapper
+                                    .like(com.ses.entity.Customer::getCompanyName, escaped)
+                                    .or().like(com.ses.entity.Customer::getCompanyNameKana, escaped)))
+                    .stream().map(com.ses.entity.Customer::getId).toList();
+        }
+        boolean hasKeyword = kw != null && !kw.isEmpty();
+        List<Long> kwEngineers = keywordEngineerIds;
+        List<Long> kwCustomers = keywordCustomerIds;
+
+        // dataScope はSQL側のIN句で先に絞る（空なら1件も出さない。fail-closed）。
+        java.util.Set<Long> allowed = dataScopeService.isScoped()
+                ? dataScopeService.allowedContractIds() : null;
+        if (allowed != null && allowed.isEmpty()) {
+            page.setRecords(List.of());
+            page.setTotal(0);
+            return page;
+        }
+        LambdaQueryWrapper<Contract> contractQuery = new LambdaQueryWrapper<Contract>()
+                .select(Contract::getId, Contract::getContractNo, Contract::getEngineerId,
+                        Contract::getCustomerId, Contract::getStartDate, Contract::getEndDate,
+                        Contract::getContractType)
+                .eq(Contract::getContractType, "派遣")
+                .eq(customerId != null, Contract::getCustomerId, customerId)
+                .in(allowed != null, Contract::getId,
+                        allowed == null ? List.of() : allowed);
+        if (hasKeyword) {
+            contractQuery.and(wrapper -> {
+                wrapper.like(Contract::getContractNo,
+                        com.ses.common.util.LikeEscape.escape(kw));
+                if (!kwEngineers.isEmpty()) {
+                    wrapper.or().in(Contract::getEngineerId, kwEngineers);
+                }
+                if (!kwCustomers.isEmpty()) {
+                    wrapper.or().in(Contract::getCustomerId, kwCustomers);
+                }
+            });
+        }
+        List<Contract> contracts = contractService.list(contractQuery
+                .orderByDesc(Contract::getStartDate)
+                .orderByDesc(Contract::getId));
+        if (contracts.isEmpty()) {
+            page.setRecords(List.of());
+            page.setTotal(0);
+            return page;
+        }
+
+        // profile・雇用条件は候補契約ぶんをまとめて読む（契約ごとのselectOneをやめる）。
+        Map<Long, ContractComplianceProfile> profileByContract = new java.util.HashMap<>();
+        for (List<Long> chunk : idChunks(contracts.stream().map(Contract::getId).toList())) {
+            for (ContractComplianceProfile profile : profileMapper.selectList(
                     new LambdaQueryWrapper<ContractComplianceProfile>()
-                            .eq(ContractComplianceProfile::getContractId, contract.getId()));
+                            .select(ContractComplianceProfile::getContractId,
+                                    ContractComplianceProfile::getDispatchOfficeId,
+                                    ContractComplianceProfile::getWorkplaceId,
+                                    ContractComplianceProfile::getWorkplaceUnitId,
+                                    ContractComplianceProfile::getDispatchPeriodStart,
+                                    ContractComplianceProfile::getDispatchPeriodEnd,
+                                    ContractComplianceProfile::getWorkStartMinute,
+                                    ContractComplianceProfile::getWorkEndMinute,
+                                    ContractComplianceProfile::getBreakStartMinute,
+                                    ContractComplianceProfile::getBreakEndMinute)
+                            .in(ContractComplianceProfile::getContractId, chunk))) {
+                profileByContract.putIfAbsent(profile.getContractId(), profile);
+            }
+        }
+        Map<Long, List<com.ses.entity.EngineerDispatchEmployment>> employmentsByEngineer =
+                new java.util.HashMap<>();
+        if (dispatchEmploymentMapper != null) {
+            List<Long> engineerIds = contracts.stream().map(Contract::getEngineerId)
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            for (List<Long> chunk : idChunks(engineerIds)) {
+                for (com.ses.entity.EngineerDispatchEmployment row
+                        : dispatchEmploymentMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.EngineerDispatchEmployment>()
+                                .select(com.ses.entity.EngineerDispatchEmployment::getId,
+                                        com.ses.entity.EngineerDispatchEmployment::getEngineerId,
+                                        com.ses.entity.EngineerDispatchEmployment::getEmploymentTermType,
+                                        com.ses.entity.EngineerDispatchEmployment::getEmploymentEndDate,
+                                        com.ses.entity.EngineerDispatchEmployment::getValidFrom,
+                                        com.ses.entity.EngineerDispatchEmployment::getValidTo)
+                                .in(com.ses.entity.EngineerDispatchEmployment::getEngineerId, chunk)
+                                .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getValidFrom)
+                                .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getId))) {
+                    employmentsByEngineer.computeIfAbsent(row.getEngineerId(),
+                            key -> new ArrayList<>()).add(row);
+                }
+            }
+        }
+
+        // profile必須・事業所・期間・無期／有期で絞ってからページを切る（総件数を正しく出す）。
+        record Candidate(Contract contract, ContractComplianceProfile profile,
+                         com.ses.entity.EngineerDispatchEmployment employment,
+                         LocalDate dispatchFrom, LocalDate dispatchTo) {
+        }
+        List<Candidate> candidates = new ArrayList<>();
+        for (Contract contract : contracts) {
+            ContractComplianceProfile profile = profileByContract.get(contract.getId());
             if (profile == null) {
                 continue;
             }
@@ -224,64 +334,169 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             if (to != null && dispatchFrom != null && dispatchFrom.isAfter(to)) {
                 continue;
             }
-            var employment = applicableEmployment(contract.getEngineerId(),
+            var employment = applicableEmployment(
+                    employmentsByEngineer.getOrDefault(contract.getEngineerId(), List.of()),
                     dispatchFrom != null ? dispatchFrom : LocalDate.now());
             String termType = employment == null ? null : employment.getEmploymentTermType();
             if (employmentTermType != null && !employmentTermType.isBlank()
                     && !employmentTermType.equals(termType)) {
                 continue;
             }
+            candidates.add(new Candidate(contract, profile, employment, dispatchFrom, dispatchTo));
+        }
+        page.setTotal(candidates.size());
+        long offset = (page.getCurrent() - 1) * page.getSize();
+        if (offset >= candidates.size()) {
+            page.setRecords(List.of());
+            return page;
+        }
+        List<Candidate> pageCandidates = candidates.subList((int) offset,
+                (int) Math.min(candidates.size(), offset + page.getSize()));
+
+        // ここからはページ分（最大100件）だけをbatchで組み立てる。
+        Map<Long, String> workerNames = new java.util.HashMap<>();
+        List<Long> pageEngineerIds = pageCandidates.stream()
+                .map(c -> c.contract().getEngineerId())
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!pageEngineerIds.isEmpty()) {
+            engineerMapper.selectBatchIds(pageEngineerIds).forEach(engineer ->
+                    workerNames.put(engineer.getId(), engineer.getFullName()));
+        }
+        Map<Long, String> customerNames = new java.util.HashMap<>();
+        List<Long> pageCustomerIds = pageCandidates.stream()
+                .map(c -> c.contract().getCustomerId())
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!pageCustomerIds.isEmpty()) {
+            customerMapper.selectBatchIds(pageCustomerIds).forEach(customer ->
+                    customerNames.put(customer.getId(), customer.getCompanyName()));
+        }
+        Map<Long, String> officeNames = new java.util.HashMap<>();
+        if (dispatchOfficeMapper != null) {
+            List<Long> pageOfficeIds = pageCandidates.stream()
+                    .map(c -> c.profile().getDispatchOfficeId())
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            if (!pageOfficeIds.isEmpty()) {
+                dispatchOfficeMapper.selectBatchIds(pageOfficeIds).forEach(office ->
+                        officeNames.put(office.getId(), office.getName()));
+            }
+        }
+        Map<Long, DocumentDelivery> latestByContract = new java.util.HashMap<>();
+        for (List<Long> chunk : idChunks(pageCandidates.stream()
+                .map(c -> c.contract().getId()).toList())) {
+            for (DocumentDelivery delivery : deliveryMapper.selectList(
+                    new LambdaQueryWrapper<DocumentDelivery>()
+                            .select(DocumentDelivery::getId, DocumentDelivery::getContractId,
+                                    DocumentDelivery::getDeliveredAt,
+                                    DocumentDelivery::getLedgerContentHash)
+                            .in(DocumentDelivery::getContractId, chunk)
+                            .eq(DocumentDelivery::getDocumentType,
+                                    ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER)
+                            .eq(DocumentDelivery::getGenerationState, "READY")
+                            .orderByDesc(DocumentDelivery::getId))) {
+                latestByContract.putIfAbsent(delivery.getContractId(), delivery);
+            }
+        }
+
+        // 保存期限・内容hashの材料（履歴・就業実績・休憩印字値）もページ分をまとめて読む。
+        com.ses.service.compliance.DispatchLedgerAssembler.BatchContext ledgerContext =
+                ledgerAssembler == null ? null : ledgerAssembler.prepareBatch(
+                        pageCandidates.stream().map(Candidate::contract).toList());
+        Map<Long, ContractComplianceProfile> pageProfiles = new java.util.HashMap<>();
+        pageCandidates.forEach(c -> pageProfiles.put(c.contract().getId(), c.profile()));
+        Map<Long, String> breakDetails = snapshotWriter.breakDetailsSnapshots(pageProfiles);
+        LocalDate today = LocalDate.now();
+
+        List<com.ses.dto.compliance.DispatchLedgerListDto> result = new ArrayList<>();
+        for (Candidate candidate : pageCandidates) {
+            Contract contract = candidate.contract();
+            ContractComplianceProfile profile = candidate.profile();
+            var employment = candidate.employment();
             com.ses.dto.compliance.DispatchLedgerListDto dto =
                     new com.ses.dto.compliance.DispatchLedgerListDto();
             dto.setContractId(contract.getId());
             dto.setContractNo(contract.getContractNo());
             dto.setEngineerId(contract.getEngineerId());
-            dto.setWorkerName(contract.getEngineerId() == null ? null
-                    : java.util.Optional.ofNullable(engineerMapper.selectById(contract.getEngineerId()))
-                            .map(com.ses.entity.Engineer::getFullName).orElse(null));
+            dto.setWorkerName(workerNames.get(contract.getEngineerId()));
             dto.setCustomerId(contract.getCustomerId());
-            dto.setCustomerName(customerName(contract));
+            dto.setCustomerName(customerNames.get(contract.getCustomerId()));
             dto.setDispatchOfficeId(profile.getDispatchOfficeId());
-            dto.setDispatchOfficeName(profile.getDispatchOfficeId() == null
-                    || dispatchOfficeMapper == null ? null
-                    : java.util.Optional.ofNullable(
-                                    dispatchOfficeMapper.selectById(profile.getDispatchOfficeId()))
-                            .map(com.ses.entity.DispatchOffice::getName).orElse(null));
-            dto.setEmploymentTermType(termType);
-            dto.setDispatchFrom(dispatchFrom);
-            dto.setDispatchTo(dispatchTo);
-            if (ledgerAssembler != null) {
-                var retention = ledgerAssembler.retentionFor(contract, profile,
-                        employment == null ? null : employment.getEmploymentEndDate(),
-                        LocalDate.now());
+            dto.setDispatchOfficeName(officeNames.get(profile.getDispatchOfficeId()));
+            dto.setEmploymentTermType(employment == null ? null
+                    : employment.getEmploymentTermType());
+            dto.setDispatchFrom(candidate.dispatchFrom());
+            dto.setDispatchTo(candidate.dispatchTo());
+            if (ledgerContext != null) {
+                var retention = ledgerAssembler.retentionForBatch(ledgerContext, contract, profile,
+                        employment == null ? null : employment.getEmploymentEndDate(), today);
                 dto.setRetentionDueDate(retention.dueDate());
                 dto.setOngoing(retention.ongoingDispatch());
             }
-            DocumentDelivery latest = deliveryMapper.selectOne(
-                    new LambdaQueryWrapper<DocumentDelivery>()
-                            .eq(DocumentDelivery::getContractId, contract.getId())
-                            .eq(DocumentDelivery::getDocumentType,
-                                    ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER)
-                            .eq(DocumentDelivery::getGenerationState, "READY")
-                            .orderByDesc(DocumentDelivery::getId)
-                            .last("LIMIT 1"));
+            DocumentDelivery latest = latestByContract.get(contract.getId());
             if (latest != null) {
                 dto.setLatestLedgerDeliveryId(latest.getId());
                 dto.setLatestLedgerStoredAt(latest.getDeliveredAt());
-                if (ledgerAssembler != null) {
-                    ContractComplianceSnapshot candidate =
-                            snapshotWriter.candidateSnapshot(contract, profile);
-                    var workerCandidate = workerSnapshotWriter.assess(contract, profile,
-                            candidate.getPartyName(), LocalDate.now()).candidate();
-                    String currentHash = ledgerAssembler.assemble(contract, profile, candidate,
-                            workerCandidate, LocalDate.now(), true).contentHash();
+                if (ledgerContext != null) {
+                    // 内容hashは台帳組立が使う項目（派遣期間・就業時刻・休憩）だけが
+                    // 効くため、候補snapshot全体（派遣先・事業所・抵触日等の解決で
+                    // 契約ごとに複数SQL）を組み立て直さず、profileの現在値から
+                    // 同じ項目だけを渡す。保管時のhashと比べる意味は変わらない。
+                    ContractComplianceSnapshot hashSnapshot = new ContractComplianceSnapshot();
+                    hashSnapshot.setDispatchFrom(profile.getDispatchPeriodStart());
+                    hashSnapshot.setDispatchTo(profile.getDispatchPeriodEnd());
+                    hashSnapshot.setWorkStartMinute(profile.getWorkStartMinute());
+                    hashSnapshot.setWorkEndMinute(profile.getWorkEndMinute());
+                    hashSnapshot.setBreakStartMinute(profile.getBreakStartMinute());
+                    hashSnapshot.setBreakEndMinute(profile.getBreakEndMinute());
+                    hashSnapshot.setBreakDetailsSnapshot(breakDetails.get(contract.getId()));
+                    ContractComplianceWorkerSnapshot worker =
+                            new ContractComplianceWorkerSnapshot();
+                    worker.setEmploymentTo(ledgerWorkerEmploymentEnd(contract, profile,
+                            employmentsByEngineer.getOrDefault(contract.getEngineerId(),
+                                    List.of()), today));
+                    String currentHash = ledgerAssembler.assembleBatch(ledgerContext, contract,
+                            profile, hashSnapshot, worker, today, true).contentHash();
                     dto.setContentChangedAfterStored(
                             !currentHash.equals(latest.getLedgerContentHash()));
                 }
             }
             result.add(dto);
         }
-        return result;
+        page.setRecords(result);
+        return page;
+    }
+
+    /** IN句を1000件ずつに割る（#1243）。 */
+    private static List<List<Long>> idChunks(List<Long> ids) {
+        List<List<Long>> chunks = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += 1000) {
+            chunks.add(ids.subList(i, Math.min(ids.size(), i + 1000)));
+        }
+        return chunks;
+    }
+
+    /**
+     * 台帳hashの保存期限部分に効く雇用終了日（#1243）。
+     * 従来の workerSnapshotWriter.assess が選ぶ雇用条件（基準日に有効な行）と
+     * 同じ選び方を、batchで読んだ行から純粋に再現する。有期だけ終了日を持ち、
+     * 無期・未登録はnull（WorkerSnapshotAssemblerと同じ）。
+     */
+    private LocalDate ledgerWorkerEmploymentEnd(
+            Contract contract, ContractComplianceProfile profile,
+            List<com.ses.entity.EngineerDispatchEmployment> rows, LocalDate today) {
+        LocalDate start = com.ses.service.compliance.ComplianceWorkerSnapshotWriter
+                .dispatchStart(contract, profile);
+        if (contract.getEngineerId() == null || start == null) {
+            return null;
+        }
+        var employment = com.ses.service.compliance.WorkerSnapshotAssembler.selectValidAt(rows,
+                com.ses.service.compliance.ComplianceWorkerSnapshotWriter
+                        .employmentReferenceDate(contract, profile, today));
+        if (employment == null
+                || !com.ses.entity.EngineerDispatchEmployment.TERM_FIXED_TERM
+                        .equals(employment.getEmploymentTermType())) {
+            return null;
+        }
+        return employment.getEmploymentEndDate();
     }
 
     /** 今の雇用条件の worker snapshot hash（未登録なら null）。 */
@@ -1795,13 +2010,24 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         .eq(com.ses.entity.EngineerDispatchEmployment::getEngineerId, engineerId)
                         .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getValidFrom)
                         .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getId));
+        return applicableEmployment(rows, asOf);
+    }
+
+    /**
+     * batchで読んだ雇用条件の行から基準日の行を選ぶ（#1243）。
+     * rows は validFrom 降順・id 降順であること（単件版のSQLと同じ並び）。
+     */
+    private com.ses.entity.EngineerDispatchEmployment applicableEmployment(
+            List<com.ses.entity.EngineerDispatchEmployment> rows, LocalDate asOf) {
         for (com.ses.entity.EngineerDispatchEmployment row : rows) {
-            if (!row.getValidFrom().isAfter(asOf)
+            if (row.getValidFrom() != null && !row.getValidFrom().isAfter(asOf)
                     && (row.getValidTo() == null || !row.getValidTo().isBefore(asOf))) {
                 return row;
             }
         }
-        return rows.stream().filter(r -> !r.getValidFrom().isAfter(asOf)).findFirst().orElse(null);
+        return rows.stream()
+                .filter(r -> r.getValidFrom() != null && !r.getValidFrom().isAfter(asOf))
+                .findFirst().orElse(null);
     }
 
     private LocalDate laborAgreementValidTo(Long laborAgreementId) {

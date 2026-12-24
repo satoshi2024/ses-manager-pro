@@ -22,6 +22,7 @@ import java.util.Map;
 public class BpAvailabilityIngestionApiController {
 
     private final BpAvailabilityIngestionService bpAvailabilityIngestionService;
+    private final org.springframework.context.MessageSource messageSource;
 
     /**
      * ジョブ一覧を取得する。
@@ -32,7 +33,9 @@ public class BpAvailabilityIngestionApiController {
             @RequestParam(defaultValue = "10") long size,
             @RequestParam(required = false) String status) {
         Page<BpAvailabilityIngestion> page = PageUtils.safePage(current, size);
-        return ApiResult.success(bpAvailabilityIngestionService.pageForCurrentTenant(page, status));
+        Page<BpAvailabilityIngestion> result = bpAvailabilityIngestionService.pageForCurrentTenant(page, status);
+        result.getRecords().forEach(this::resolveErrorMessage);
+        return ApiResult.success(result);
     }
 
     /**
@@ -40,7 +43,7 @@ public class BpAvailabilityIngestionApiController {
      */
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResult<BpAvailabilityIngestion> upload(@RequestParam("file") MultipartFile file) {
-        return ApiResult.success(bpAvailabilityIngestionService.createJob(file));
+        return ApiResult.success(resolveErrorMessage(bpAvailabilityIngestionService.createJob(file)));
     }
 
     /**
@@ -53,7 +56,7 @@ public class BpAvailabilityIngestionApiController {
             // 空本文で取込行を作らない（#1191）。
             throw com.ses.common.exception.BusinessException.of(400, "error.bpAvailabilityIngestion.textRequired");
         }
-        return ApiResult.success(bpAvailabilityIngestionService.createJobFromPaste(text));
+        return ApiResult.success(resolveErrorMessage(bpAvailabilityIngestionService.createJobFromPaste(text)));
     }
 
     /**
@@ -61,7 +64,7 @@ public class BpAvailabilityIngestionApiController {
      */
     @GetMapping("/{id}")
     public ApiResult<BpAvailabilityIngestion> getById(@PathVariable Long id) {
-        return ApiResult.success(bpAvailabilityIngestionService.getForCurrentTenant(id));
+        return ApiResult.success(resolveErrorMessage(bpAvailabilityIngestionService.getForCurrentTenant(id)));
     }
 
     /**
@@ -105,5 +108,15 @@ public class BpAvailabilityIngestionApiController {
     public ApiResult<Boolean> reparse(@PathVariable Long id) {
         bpAvailabilityIngestionService.reparse(id);
         return ApiResult.success(true);
+    }
+
+    /** 失敗理由は保存形式（key）から利用者の言語で解決して返す（#1235。DBの値は書き換えない）。 */
+    private BpAvailabilityIngestion resolveErrorMessage(BpAvailabilityIngestion job) {
+        if (job != null) {
+            job.setErrorMessage(com.ses.common.exception.SafeErrorPolicy.resolvePersistedMessage(
+                    job.getErrorMessage(), messageSource,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale()));
+        }
+        return job;
     }
 }

@@ -110,7 +110,7 @@ SES.lifecycle = {
                     <td style="min-width: 160px;">
                         <div class="d-flex align-items-center gap-2">
                             <div class="progress flex-grow-1 bg-tertiary" style="height: 6px;">
-                                <div class="progress-bar bg-success" style="width: ${pct}%"></div>
+                                <div class="progress-bar bg-success" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${SES.escapeHtml(SES.i18n.t('lifecycle.progress', '進捗'))}" style="width: ${pct}%"></div>
                             </div>
                             <span class="small text-muted">${completed}/${total}</span>
                         </div>
@@ -360,7 +360,9 @@ SES.lifecycle = {
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
         document.getElementById('progressSummary').textContent = SES.i18n.t('lifecycle.my.progressSummary', [done, total]);
         document.getElementById('progressPercentage').textContent = `${pct}%`;
-        document.getElementById('progressBar').style.width = `${pct}%`;
+        const progressBarEl = document.getElementById('progressBar');
+        progressBarEl.style.width = `${pct}%`;
+        progressBarEl.setAttribute('aria-valuenow', String(pct));
 
         // 退社ゲート
         if (caseDto.lifecycleType === 'RESIGNATION') {

@@ -11,10 +11,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const urlParams = new URLSearchParams(window.location.search);
     const paramMonth = urlParams.get('workMonth');
     const targetAcceptanceId = urlParams.get('acceptanceId') || urlParams.get('id');
-    if (paramMonth && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(paramMonth)) {
-        document.getElementById('acceptanceWorkMonth').value = paramMonth;
-    } else {
-        document.getElementById('acceptanceWorkMonth').value = SES.util.getLocalDateString().slice(0, 7);
+    const workMonthEl = document.getElementById('acceptanceWorkMonth');
+    // f.workMonth（#1238の復元）がある場合は素workMonthで上書きしない。
+    // 当月デフォルトは空の場合のみ入れる（復元値を上書きしない）。
+    if (paramMonth && !urlParams.has('f.workMonth')
+            && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(paramMonth)) {
+        workMonthEl.value = paramMonth;
+    } else if (!workMonthEl.value) {
+        workMonthEl.value = SES.util.getLocalDateString().slice(0, 7);
     }
     loadAcceptances(1, targetAcceptanceId);
     // Enterキーでも検索できるようform送信で受ける（#415）
@@ -77,7 +81,7 @@ function loadAcceptances(page, targetAcceptanceId) {
                 <td class="text-end tabular-nums">${r.hoursSnapshot != null ? Number(r.hoursSnapshot) : '-'}</td>
                 <td class="text-end tabular-nums">${r.amountSnapshot != null ? Number(r.amountSnapshot).toLocaleString(SES.i18n.lang) : '-'}</td>
                 <td>${r.submittedAt ? new Date(r.submittedAt).toLocaleString(SES.i18n.lang) : '-'}</td>
-                <td>${actionButtons(r)}</td>
+                <td><div class="d-flex flex-wrap gap-1">${actionButtons(r)}</div></td>
             `;
             tbody.appendChild(tr);
         });
@@ -113,26 +117,26 @@ function actionButtons(r) {
     const target = ` data-target="${SES.escapeHtml([r.contractNo, r.engineerName, r.workMonth].filter(Boolean).join(' / '))}"`;
     let html = '';
     if (r.status === '未提出') {
-        html += `<button type="button" class="btn btn-sm btn-primary btn-submit"${target} data-contract="${r.contractId}" data-month="${r.workMonth}">${SES.i18n.t('acceptance.btn.submit', '提出')}</button>`;
+        html += `<button type="button" class="btn btn-sm text-nowrap btn-primary btn-submit"${target} data-contract="${r.contractId}" data-month="${r.workMonth}">${SES.i18n.t('acceptance.btn.submit', '提出')}</button>`;
     }
     if (r.status === '提出済') {
-        html += `<button type="button" class="btn btn-sm btn-success btn-accept"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.accept', '検収')}</button>`;
-        html += `<button type="button" class="btn btn-sm btn-danger btn-reject" data-id="${r.id}">${SES.i18n.t('acceptance.btn.reject', '差戻し')}</button>`;
+        html += `<button type="button" class="btn btn-sm text-nowrap btn-success btn-accept"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.accept', '検収')}</button>`;
+        html += `<button type="button" class="btn btn-sm text-nowrap btn-danger btn-reject" data-id="${r.id}">${SES.i18n.t('acceptance.btn.reject', '差戻し')}</button>`;
     }
     if (r.status === '差戻し') {
-        html += `<button type="button" class="btn btn-sm btn-primary btn-resubmit"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.resubmit', '再提出')}</button>`;
+        html += `<button type="button" class="btn btn-sm text-nowrap btn-primary btn-resubmit"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.resubmit', '再提出')}</button>`;
         if (r.rejectComment) {
             html += `<span class="text-danger small ms-1" title="${SES.escapeHtml(r.rejectComment)}">${SES.i18n.t('acceptance.table.rejectReason', '差戻し理由')}</span>`;
         }
     }
     if (r.status === '検収済') {
         if (!r.documentId) {
-            html += `<button type="button" class="btn btn-sm btn-outline-primary btn-doc-upload" data-id="${r.id}">${SES.i18n.t('acceptance.btn.docUpload', '検収書登録')}</button>`;
+            html += `<button type="button" class="btn btn-sm text-nowrap btn-outline-primary btn-doc-upload" data-id="${r.id}">${SES.i18n.t('acceptance.btn.docUpload', '検収書登録')}</button>`;
         }
         if (r.documentId) {
-            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/acceptances/${r.id}/document/download">${SES.i18n.t('acceptance.btn.docDownload', '検収書DL')}</a>`;
+            html += `<a class="btn btn-sm text-nowrap btn-outline-secondary" href="/api/acceptances/${r.id}/document/download">${SES.i18n.t('acceptance.btn.docDownload', '検収書DL')}</a>`;
         }
-        html += `<button type="button" class="btn btn-sm btn-outline-danger btn-cancel-approval"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.cancelApproval', '取消を承認申請')}</button>`;
+        html += `<button type="button" class="btn btn-sm text-nowrap btn-outline-danger btn-cancel-approval"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.cancelApproval', '取消を承認申請')}</button>`;
     }
     return html;
 }

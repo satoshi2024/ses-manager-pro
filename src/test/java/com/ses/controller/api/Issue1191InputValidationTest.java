@@ -116,12 +116,14 @@ class Issue1191InputValidationTest {
     @Test
     void 空本文の貼付取込は400で取込行を作らない() {
         ProjectIngestionApiController projectController = new ProjectIngestionApiController(
-                mock(ProjectIngestionService.class));
+                mock(ProjectIngestionService.class),
+                mock(org.springframework.context.MessageSource.class));
         assertCode(400, () -> projectController.paste(Map.of()));
         assertCode(400, () -> projectController.paste(Map.of("text", "  ")));
 
         BpAvailabilityIngestionApiController bpController = new BpAvailabilityIngestionApiController(
-                mock(BpAvailabilityIngestionService.class));
+                mock(BpAvailabilityIngestionService.class),
+                mock(org.springframework.context.MessageSource.class));
         assertCode(400, () -> bpController.paste(Map.of()));
         assertCode(400, () -> bpController.paste(Map.of("text", "")));
     }

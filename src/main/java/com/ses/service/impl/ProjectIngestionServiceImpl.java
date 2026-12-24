@@ -228,7 +228,7 @@ public class ProjectIngestionServiceImpl
                 text = documentTextExtractor.extract(storedName, ext);
             }
             if (text == null || text.isBlank()) {
-                updateFailed(id, tenantId, parsingVersion, "テキスト抽出に失敗しました。");
+                updateFailed(id, tenantId, parsingVersion, "error.ingestion.textExtractionFailed");
                 return;
             }
             ParsedProjectDto parsed = projectParseService.parse(text);
@@ -240,12 +240,12 @@ public class ProjectIngestionServiceImpl
                 log.warn("案件メール解析結果の保存が競合しました: id={}, tenantId={}", id, tenantId);
             }
         } catch (BusinessException e) {
-            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            // keyと安全な差し込み値だけを保存し、表示時に言語を解決する（#1235。モデル名は差し込み値で残る）。
             updateFailed(id, tenantId, parsingVersion,
-                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource));
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessageKey(e));
         } catch (Exception e) {
             log.error("案件メール解析失敗（予期しないエラー）: jobId={}", id, e);
-            updateFailed(id, tenantId, parsingVersion, "内部エラーが発生しました。");
+            updateFailed(id, tenantId, parsingVersion, "error.ingestion.internalError");
         }
     }
 

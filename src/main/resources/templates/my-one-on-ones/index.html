@@ -54,16 +54,16 @@
                 </div>
                 <div class="modal-body">
                     <div class="mb-2">
-                        <label class="form-label text-muted small" th:text="#{my.oneOnOne.counterpart}">相手</label>
+                        <label class="form-label text-muted small" th:text="#{my.oneOnOne.counterpart}" for="oneonone-counterpart">相手</label>
                         <select id="oneonone-counterpart" class="form-select bg-dark border-secondary text-light"></select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label text-muted small" th:text="#{my.oneOnOne.dates}">候補日（最大5件・翌日以降）</label>
+                        <label class="form-label text-muted small" th:text="#{my.oneOnOne.dates}" for="candidate-1">候補日（最大5件・翌日以降）</label>
                         <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-1">
-                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-2">
-                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-3">
-                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-4">
-                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-5">
+                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-2" th:aria-label="#{a11y.candidateDate(2)}">
+                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-3" th:aria-label="#{a11y.candidateDate(3)}">
+                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-4" th:aria-label="#{a11y.candidateDate(4)}">
+                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-5" th:aria-label="#{a11y.candidateDate(5)}">
                     </div>
                 </div>
                 <div class="modal-footer">

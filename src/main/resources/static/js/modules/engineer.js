@@ -17,7 +17,8 @@ function normalizeEngineerListStatus(status) {
 function applyEngineerListQueryFilters() {
     const params = new URLSearchParams(window.location.search);
     const status = normalizeEngineerListStatus(params.get('status'));
-    if (status) {
+    // f.status（#1238の復元）がある場合はそちらを優先し、素statusで上書きしない
+    if (status && !params.has('f.status')) {
         $('#searchStatus').val(status);
     }
 }
@@ -146,8 +147,8 @@ $(document).ready(function() {
     $('#eng-employmentType').on('change', toggleEngineerBpCompany);
     loadOrganizationOptions();
     applyEngineerListQueryFilters();
-    // Load engineers on page load
-    loadEngineers();
+    // Load engineers on page load（URLのページを復元する。#1238）
+    loadEngineers(SES.listState.page());
 
     if (window.SES && window.SES.savedView) {
         SES.savedView.init('engineer_list', function(viewData) {
@@ -162,6 +163,7 @@ $(document).ready(function() {
                 $('#searchAccountLink').val(filters.accountLinked || '');
                 $('#searchIncludeResigned').val(filters.includeResigned || '');
                 loadEngineers(1);
+                SES.listState.sync(1);
             } catch(e) { console.error(e); }
         }, function() {
             return {
@@ -516,7 +518,16 @@ function renderEngineers(records) {
     
     records.forEach(eng => {
         // Build avatar
-        const initial = SES.escapeHtml(eng.initialName || (eng.fullName ? eng.fullName.charAt(0) : '?'));
+        const initialRaw = (eng.initialName && eng.initialName.trim()) ? eng.initialName.trim()
+            : (eng.fullName ? eng.fullName.charAt(0) : '?');
+        const initial = SES.escapeHtml(initialRaw);
+        // #1237: 36pxの丸に「I.年.未」のような3つ以上のイニシャルが入ると2行に割れる。
+        // 詳細アバター（#914）と同じく折り返さず、文字数で縮小して1行に収める。
+        const initialLen = Array.from(initialRaw).length;
+        const initialFontSize = initialLen <= 3 ? '' : initialLen === 4 ? '0.8rem'
+            : initialLen === 5 ? '0.65rem' : initialLen === 6 ? '0.55rem' : '0.5rem';
+        const initialStyle = 'width: 36px; height: 36px; white-space: nowrap;'
+            + (initialFontSize ? ' font-size: ' + initialFontSize + ';' : '');
         const kana = SES.escapeHtml(eng.fullNameKana || '');
         
         // Status Badge
@@ -538,7 +549,7 @@ function renderEngineers(records) {
             <tr>
                 <td class="ps-4 engineer-name-cell">
                     <div class="d-flex align-items-center py-1">
-                        <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px;">${initial}</div>
+                        <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="${initialStyle}" title="${initial}">${initial}</div>
                         <div>
                             <div class="fw-bold">${SES.escapeHtml(eng.fullName || '-')}</div>
                             <div class="text-muted small">${kana}</div>

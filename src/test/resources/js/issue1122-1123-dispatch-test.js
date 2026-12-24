@@ -52,6 +52,7 @@ const sandbox = {
   document: { addEventListener() {}, getElementById: () => ({}) },
   SES: {
     i18n: { t: (key, fallback) => messages[key] || fallback || key },
+    pagination: { render: (id, current, pages, onClick) => { sandbox.__pagination = { id, current, pages, onClick }; } },
     escapeHtml: v => String(v == null ? '' : v)
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
@@ -68,7 +69,7 @@ const sandbox = {
         : element(selector),
     { ajax(opts) {
         requests.push(opts);
-        if (opts.url.includes('/ledgers')) opts.success({ code: 200, data: [ledgerRow] });
+        if (opts.url.includes('/ledgers')) opts.success({ code: 200, data: { records: [ledgerRow], total: 21, current: 1, size: 20, pages: 2 } });
         else if (opts.url.includes('/classifications')) {
           opts.success({ code: 200, data: { unclassifiedContracts: [] } });
         } else if (opts.url.includes('/snapshots')) opts.success({ code: 200, data: [] });
@@ -146,6 +147,23 @@ function reset() {
     'period can wrap');
   assert.ok(rowHtml.includes('今の内容を表示・印刷') && rowHtml.includes('確定して保管')
     && rowHtml.includes('保管済みPDF'), 'all actions present');
+
+  // #1243: 一覧はページ送り付きで読み、ページ送りUIへ総ページ数を渡す
+  const ledgerRequest = requests.find(r => r.url.includes('/ledgers'));
+  assert.ok(ledgerRequest.url.includes('current=1') && ledgerRequest.url.includes('size=20'),
+    'ledger list is paged: ' + ledgerRequest.url);
+  assert.deepStrictEqual(
+    { id: sandbox.__pagination.id, current: sandbox.__pagination.current, pages: sandbox.__pagination.pages },
+    { id: 'dl-pagination', current: 1, pages: 2 }, 'pagination rendered');
+
+  // #1243: キーワード（要員名・契約番号・派遣先名）を送る
+  reset();
+  element('#dl-filter-keyword')._val = '架空要員';
+  sandbox.DispatchLedger.loadList();
+  const keywordRequest = requests.find(r => r.url.includes('/ledgers'));
+  assert.ok(keywordRequest.url.includes('keyword=' + encodeURIComponent('架空要員')),
+    'keyword sent: ' + keywordRequest.url);
+  element('#dl-filter-keyword')._val = '';
 
   console.log('issue1122-1123-dispatch-test: OK');
 })().catch(err => { console.error(err); process.exit(1); });

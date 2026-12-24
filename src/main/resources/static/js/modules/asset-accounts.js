@@ -347,7 +347,7 @@ $(function () {
                             <span>${usagePercent}%</span>
                         </div>
                         <div class="progress bg-secondary" style="height: 6px;">
-                            <div class="progress-bar ${progressColor}" role="progressbar" style="width: ${usagePercent}%"></div>
+                            <div class="progress-bar ${progressColor}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${usagePercent}" aria-label="${escapeHtml(SES.i18n.t('asset.accounts.licenseSummary', '有償ライセンス席数サマリー'))}" style="width: ${usagePercent}%"></div>
                         </div>
                         <div class="d-flex justify-content-between align-items-center mt-2 small text-muted">
                             <span>${p.costPerSeat ? escapeHtml(SES.i18n.t('asset.accounts.plan.costPerSeat', [Number(p.costPerSeat).toLocaleString()], '単価: {0} 円/席')) : '-'}</span>

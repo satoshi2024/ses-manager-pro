@@ -72,6 +72,8 @@ class ContractApiControllerTest {
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
     @MockitoBean
     private com.ses.mapper.BpOrderMapper bpOrderMapper;
+    @MockitoBean
+    private com.ses.mapper.EngineerMapper engineerMapper;
 
     /** @WebMvcTestはmapperを走査しない。他の試験の実行順に頼らず、LambdaQueryWrapperの列情報を自分で用意する。 */
     @org.junit.jupiter.api.BeforeAll
@@ -344,6 +346,27 @@ class ContractApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.contractNo").value("C-202607-0001"));
+    }
+
+    // #1236: 退社済み要員の契約でも、編集画面が現在の要員を選択肢に保てるよう
+    // 詳細応答に要員名と退社済み印を含める（選択肢APIは退社済みを外す）。
+    @Test
+    void getById_退社済み要員の名前と退社済み印を返す() throws Exception {
+        Contract c = new Contract();
+        c.setId(10L);
+        c.setEngineerId(7L);
+        when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setId(7L);
+        engineer.setFullName("架空 退社要員");
+        engineer.setResignedAt(java.time.LocalDate.of(2026, 12, 1));
+        when(engineerMapper.selectByIdForTenant(7L, "tenant-a")).thenReturn(engineer);
+
+        mockMvc.perform(get("/api/contracts/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.engineerId").value(7))
+                .andExpect(jsonPath("$.data.engineerName").value("架空 退社要員"))
+                .andExpect(jsonPath("$.data.engineerResigned").value(true));
     }
 
     // #827: 契約詳細にBP注文書（最新版）の番号・受領日時を含める。未発行なら出ない。

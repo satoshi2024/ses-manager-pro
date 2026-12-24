@@ -25,6 +25,25 @@
             .dispatch-ledger-table .btn {
                 white-space: normal;
             }
+            /* #1243: 縦横ともこの枠の中で送り、見出し行（上）と先頭列
+               （派遣労働者＝名前＋契約番号、左）を固定して、横に送っても
+               どの契約の行か見失わない。先頭列・操作列の固定自体は共通の
+               table-sticky-first-col / table-sticky-actions が担い、ここでは
+               見出し行の固定と重なり順（角が最前面）を足す。 */
+            .dispatch-ledger-scroll {
+                max-height: 70vh;
+                overflow: auto;
+            }
+            .dispatch-ledger-table thead th {
+                position: sticky;
+                top: 0;
+                z-index: 3;
+                background-color: var(--bg-tertiary);
+            }
+            .dispatch-ledger-table thead th:first-child,
+            .dispatch-ledger-table thead th:last-child {
+                z-index: 4;
+            }
         </style>
     </th:block>
 </head>
@@ -234,7 +253,7 @@
                 <button type="button" class="btn btn-outline-primary" onclick="DispatchMargin.loadWages()" th:text="#{dispatchRecord.btn.filter}">絞り込む</button>
                 <a class="btn btn-outline-secondary" href="/api/dispatch-management/margin/wages/csv-template" th:text="#{dispatchMargin.wage.csvTemplate}">CSV見本をダウンロード</a>
                 <div>
-                    <input type="file" class="form-control border-theme" id="dm-wage-csv-file" accept=".csv,text/csv">
+                    <input type="file" class="form-control border-theme" id="dm-wage-csv-file" accept=".csv,text/csv" th:aria-label="#{dispatchMargin.wage.csvImport}">
                 </div>
                 <button type="button" class="btn btn-outline-primary" onclick="DispatchMargin.importCsv()" th:text="#{dispatchMargin.wage.csvImport}">CSVを取り込む</button>
                 <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="DispatchMargin.openWageModal()">
@@ -283,9 +302,9 @@
                                 <option value="JUNE1" th:text="#{dispatchMargin.basis.JUNE1}">6月1日の数</option>
                             </select>
                         </div>
-                        <div class="col-md-3 d-flex gap-2">
-                            <button type="button" class="btn btn-outline-primary" onclick="DispatchMargin.calculate()" th:text="#{dispatchMargin.btn.calculate}">集計する</button>
-                            <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm" id="dm-confirm-btn" onclick="DispatchMargin.confirm()" disabled th:text="#{dispatchMargin.btn.confirm}">確定する</button>
+                        <div class="col-md-3 d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-outline-primary text-nowrap" onclick="DispatchMargin.calculate()" th:text="#{dispatchMargin.btn.calculate}">集計する</button>
+                            <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm text-nowrap" id="dm-confirm-btn" onclick="DispatchMargin.confirm()" disabled th:text="#{dispatchMargin.btn.confirm}">確定する</button>
                         </div>
                     </div>
                     <div id="dm-summary-result" class="mt-3"></div>
@@ -350,6 +369,11 @@
             <div class="card bg-card border-theme shadow-sm mb-3">
                 <div class="card-body">
                     <form class="row g-3 align-items-end" onsubmit="event.preventDefault(); DispatchLedger.loadList();">
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="dl-filter-keyword" th:text="#{dispatchLedger.filter.keyword}">名前・契約番号・派遣先</label>
+                            <input type="search" class="form-control border-theme" id="dl-filter-keyword"
+                                   th:placeholder="#{dispatchLedger.filter.keywordPlaceholder}" placeholder="要員名・契約番号・派遣先名">
+                        </div>
                         <div class="col-md-2">
                             <label class="form-label text-muted small" for="dl-filter-office" th:text="#{dispatchLedger.filter.office}">派遣元事業所</label>
                             <select class="form-select border-theme" id="dl-filter-office">
@@ -370,6 +394,7 @@
                                 <option value="" th:text="#{dispatchLedger.filter.all}">すべて</option>
                             </select>
                         </div>
+                        <div class="w-100"></div>
                         <div class="col-md-2">
                             <label class="form-label text-muted small" for="dl-filter-from" th:text="#{dispatchLedger.filter.from}">期間（開始）</label>
                             <input type="date" class="form-control border-theme" id="dl-filter-from">
@@ -386,7 +411,7 @@
             </div>
             <div class="card bg-card border-theme shadow-sm">
                 <div class="card-body p-0">
-                    <div class="table-responsive">
+                    <div class="table-responsive dispatch-ledger-scroll">
                         <table class="table table-theme table-hover table-striped mb-0 align-middle dispatch-ledger-table table-sticky-first-col table-sticky-actions">
                             <colgroup>
                                 <col style="width: 130px;">
@@ -415,6 +440,10 @@
                     </div>
                 </div>
             </div>
+            <div class="d-flex justify-content-between align-items-center mt-3">
+                <span class="text-muted small" id="dl-total"></span>
+                <div id="dl-pagination"></div>
+            </div>
         </div>
 
         <div class="tab-pane fade" id="dispatch-report-pane" role="tabpanel"
@@ -431,10 +460,10 @@
                             <label class="form-label text-muted small" for="dr-fiscal-year" th:text="#{dispatchReport.field.fiscalYear}">事業年度（年度の始まる年）</label>
                             <input type="number" class="form-control border-theme" id="dr-fiscal-year" min="2000" max="2100" step="1" required>
                         </div>
-                        <div class="col-md-5 d-flex gap-2">
-                            <button type="button" class="btn btn-outline-primary" onclick="DispatchReport.load()" th:text="#{dispatchReport.btn.load}">集計する</button>
-                            <button type="button" class="btn btn-outline-secondary" onclick="DispatchReport.saveDraft()" th:text="#{dispatchReport.btn.saveDraft}">手入力・手修正を保存</button>
-                            <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm" id="dr-confirm-btn" onclick="DispatchReport.confirm()" disabled th:text="#{dispatchReport.btn.confirm}">確定する</button>
+                        <div class="col-md-5 d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-outline-primary text-nowrap" onclick="DispatchReport.load()" th:text="#{dispatchReport.btn.load}">集計する</button>
+                            <button type="button" class="btn btn-outline-secondary text-nowrap" onclick="DispatchReport.saveDraft()" th:text="#{dispatchReport.btn.saveDraft}">手入力・手修正を保存</button>
+                            <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm text-nowrap" id="dr-confirm-btn" onclick="DispatchReport.confirm()" disabled th:text="#{dispatchReport.btn.confirm}">確定する</button>
                         </div>
                     </div>
                     <div id="dr-summary-head" class="mt-3"></div>

@@ -31,6 +31,7 @@ public final class TemplateRenderer {
             return "";
         }
         Map<String, String> safeParams = params != null ? params : Map.of();
+        template = dropDuplicatedCompanyForm(template, safeParams);
         Matcher matcher = VAR_PATTERN.matcher(template);
         StringBuilder sb = new StringBuilder();
         while (matcher.find()) {
@@ -51,6 +52,32 @@ public final class TemplateRenderer {
         }
         matcher.appendTail(sb);
         return sb.toString();
+    }
+
+    /**
+     * 「株式会社{customer_name}」のように法人格をテンプレート側にも書いたひな形で、
+     * 差し込む会社名自体に法人格（株式会社・（株）・(株)）が入っている場合の二重化を防ぐ（#1172追加指摘）。
+     * 初期テンプレートは migration で直したが、利用者が複製・編集したひな形にも残り得るため、
+     * 差し込み時にもテンプレート側の法人格を落とす。会社名に法人格が無い場合は従来どおり付ける。
+     */
+    private static String dropDuplicatedCompanyForm(String template, Map<String, String> params) {
+        String result = template;
+        for (String key : List.of("customer_name", "customerName", "company_name", "companyName")) {
+            String value = resolve(params, key);
+            if (value == null || !(value.contains("株式会社")
+                    || value.contains("（株）") || value.contains("(株)"))) {
+                continue;
+            }
+            for (String placeholder : List.of("{" + key + "}", "{{" + key + "}}")) {
+                result = result.replace("株式会社" + placeholder, placeholder);
+                result = result.replace("（株）" + placeholder, placeholder);
+                result = result.replace("(株)" + placeholder, placeholder);
+                result = result.replace(placeholder + "株式会社", placeholder);
+                result = result.replace(placeholder + "（株）", placeholder);
+                result = result.replace(placeholder + "(株)", placeholder);
+            }
+        }
+        return result;
     }
 
     /** テンプレート中の変数キーを出現順（重複なし）で返す。 */
