@@ -95,14 +95,21 @@ public final class FormLayout {
      * 基底の日本語へ落ちてしまう。ヘッダ文言・フォントは言語コード
      * {@code zh} で簡体字として扱うため、束解決だけが日本語になる
      * 食い違いが起きていた。{@code zh} 系は一律 {@code zh_CN} に寄せる
-     * （繁体字の束・フォントは出荷していない）。それ以外はそのまま返す。
+     * （繁体字の束・フォントは出荷していない）。
+     * 対応言語（ja/en/zh/ko）以外（{@code ?lang=fr} 等）は日本語へ寄せる（#1252）。
+     * 束だけ基底の日本語へ落ちてロケール判定は非日本語のまま残ると、
+     * 法定文言の日本語併記が重なって「消費税（消費税）」になるため、
+     * 日付書式・品目名等も含めて一貫して日本語で出す。
      */
     public static Locale normalizeLocale(Locale locale) {
         if (locale == null) {
             return Locale.JAPANESE;
         }
-        return "zh".equals(locale.getLanguage())
-                ? Locale.SIMPLIFIED_CHINESE : locale;
+        return switch (locale.getLanguage()) {
+            case "ja", "en", "ko" -> locale;
+            case "zh" -> Locale.SIMPLIFIED_CHINESE;
+            default -> Locale.JAPANESE;
+        };
     }
 
     // ---- フォント ----
