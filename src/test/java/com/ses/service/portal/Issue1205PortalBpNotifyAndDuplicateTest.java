@@ -78,7 +78,8 @@ class Issue1205PortalBpNotifyAndDuplicateTest {
         ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntityContextService);
         @SuppressWarnings("unchecked")
         ObjectProvider<NotificationService> provider = org.mockito.Mockito.mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(notificationService);
+        // 二重保存・過去日では通知経路に入らないためlenientにする。
+        org.mockito.Mockito.lenient().when(provider.getIfAvailable()).thenReturn(notificationService);
         ReflectionTestUtils.setField(service, "notificationServiceProvider", provider);
         ReflectionTestUtils.setField(service, "sysUserMapper", sysUserMapper);
     }
@@ -95,7 +96,8 @@ class Issue1205PortalBpNotifyAndDuplicateTest {
         sales.setId(7L);
         sales.setTenantId("default");
         sales.setStatus(1);
-        when(sysUserMapper.selectById(7L)).thenReturn(sales);
+        // 二重保存では宛先確認まで進まないためlenientにする。
+        org.mockito.Mockito.lenient().when(sysUserMapper.selectById(7L)).thenReturn(sales);
     }
 
     private static PortalBpAvailabilityRequest request() {

@@ -112,7 +112,7 @@ class Issue941NumericColumnAlignContractTest {
                 Map.entry("static/js/modules/engineer.js", List.of(
                         "<td class=\"text-end tabular-nums text-nowrap\">${expStr}</td>",
                         "<td class=\"text-end tabular-nums text-nowrap\">${priceStr}</td>",
-                        "<td class=\"text-end tabular-nums text-nowrap\">${eng.retentionHighRisk")),
+                        "<td class=\"text-end tabular-nums\">${eng.retentionHighRisk")),
                 Map.entry("static/js/modules/analytics.js", List.of(
                         "<td class=\"py-3 text-end tabular-nums text-nowrap\">${priceStr}</td>")),
                 Map.entry("static/js/modules/certification-learning-skill-gap.js", List.of(

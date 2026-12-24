@@ -528,7 +528,13 @@ class AnalyticsServiceImplTest {
                 org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
         org.mockito.Mockito.verify(contractMapper).selectListForTenant(captor.capture(),
                 org.mockito.ArgumentMatchers.eq("tenant-a"));
-        assertTrue(captor.getValue().getParamNameValuePairs().containsValue("準備中"),
+        // in() の値はCollectionとして保持される。paramNameValuePairsはsqlSegment生成時に
+        // 埋まるため、先に生成してから平坦化して含まれるか見る
+        captor.getValue().getSqlSegment();
+        assertTrue(captor.getValue().getParamNameValuePairs().values().stream()
+                        .flatMap(v -> v instanceof java.util.Collection<?> c ? c.stream()
+                                : java.util.stream.Stream.of(v))
+                        .anyMatch("準備中"::equals),
                 "契約取得クエリのstatus条件に準備中が含まれる");
     }
 

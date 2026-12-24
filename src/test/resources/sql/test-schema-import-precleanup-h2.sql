@@ -23,3 +23,6 @@ DROP TABLE IF EXISTS t_compliance_complaint_history CASCADE;
 DROP TABLE IF EXISTS t_training_history CASCADE;
 DROP TABLE IF EXISTS t_career_consulting_history CASCADE;
 DROP TABLE IF EXISTS t_employment_stability_history CASCADE;
+-- V261（#1200）: t_portal_user へのFKを持つ再設定token表。V1が t_portal_user を
+-- 作り直す前に落とす（再初期化対策。表は schema-portal-h2.sql 等が作り直す）。
+DROP TABLE IF EXISTS t_portal_password_reset CASCADE;

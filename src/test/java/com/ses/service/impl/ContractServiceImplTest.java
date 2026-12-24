@@ -2062,7 +2062,7 @@ class ContractServiceImplTest {
 
     private com.ses.dto.compliance.ProcurementComplianceFinding bpError(String code) {
         return new com.ses.dto.compliance.ProcurementComplianceFinding(
-                code, "ERROR", code + " message", null, null);
+                code, "ERROR", code + " message", null, null, null, null, null);
     }
 
     @Test
@@ -2078,7 +2078,7 @@ class ContractServiceImplTest {
                 .thenReturn(java.util.List.of(
                         bpError("MISSING_CONTRACT_DATE"), bpError("MISSING_JOB_DESCRIPTION"),
                         new com.ses.dto.compliance.ProcurementComplianceFinding(
-                                "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+                                "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null, null, null, null)));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> contractService.validateStatusChange(2L, "稼動中", null));
@@ -2118,7 +2118,7 @@ class ContractServiceImplTest {
         // WARNING（法適用区分未確認）だけでは止めない
         when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
                 .thenReturn(java.util.List.of(new com.ses.dto.compliance.ProcurementComplianceFinding(
-                        "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+                        "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null, null, null, null)));
 
         contractService.changeStatus(2L, "稼動中", null);
 

@@ -43,13 +43,19 @@ class RetentionRiskServiceImplTest {
     private ContractMapper contractMapper;
 
     @Autowired
+    private com.ses.mapper.CustomerMapper customerMapper;
+
+    @Autowired
+    private com.ses.mapper.ProjectMapper projectMapper;
+
+    @Autowired
     private EngineerFollowupMapper engineerFollowupMapper;
 
     @Autowired
     private SystemConfigService systemConfigService;
 
     private Long insertEngineer(String status, LocalDate createdAt) {
-        Engineer e = Engineer.builder().fullName("要員").status(status).build();
+        Engineer e = Engineer.builder().tenantId("default").fullName("要員").status(status).build();
         engineerMapper.insert(e);
         if (createdAt != null) {
             e.setCreatedAt(createdAt.atStartOfDay());
@@ -58,8 +64,28 @@ class RetentionRiskServiceImplTest {
         return e.getId();
     }
 
+    /**
+     * 契約取得はownership SQL（契約・顧客・要員のtenant一致と、顧客が一致する案件の存在）を
+     * 経るため、顧客と案件も同じtenantで用意する。戻り値は {customerId, projectId}。
+     */
+    private Long[] insertCustomerAndProject() {
+        com.ses.entity.Customer customer = new com.ses.entity.Customer();
+        customer.setTenantId("default");
+        customer.setCompanyName("定着リスク検証顧客");
+        customerMapper.insert(customer);
+        com.ses.entity.Project project = new com.ses.entity.Project();
+        project.setCustomerId(customer.getId());
+        project.setProjectName("定着リスク検証案件");
+        projectMapper.insert(project);
+        return new Long[]{customer.getId(), project.getId()};
+    }
+
     private void insertContract(Long engineerId, LocalDate endDate) {
         Contract c = new Contract();
+        Long[] customerAndProject = insertCustomerAndProject();
+        c.setTenantId("default");
+        c.setCustomerId(customerAndProject[0]);
+        c.setProjectId(customerAndProject[1]);
         c.setEngineerId(engineerId);
         c.setEndDate(endDate);
         c.setStatus("終了");
@@ -161,6 +187,10 @@ class RetentionRiskServiceImplTest {
         // 実際に働いた契約は90日前に終了。準備中の契約は終了日が2年先。
         insertContract(engineerId, LocalDate.now().minusDays(90));
         Contract preparing = new Contract();
+        Long[] customerAndProject = insertCustomerAndProject();
+        preparing.setTenantId("default");
+        preparing.setCustomerId(customerAndProject[0]);
+        preparing.setProjectId(customerAndProject[1]);
         preparing.setEngineerId(engineerId);
         preparing.setStartDate(LocalDate.now().plusDays(30));
         preparing.setEndDate(LocalDate.now().plusYears(2));

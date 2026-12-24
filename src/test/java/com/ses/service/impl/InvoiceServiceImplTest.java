@@ -1214,7 +1214,13 @@ public class InvoiceServiceImplTest {
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.MailDelivery>>
                 captor = org.mockito.ArgumentCaptor.captor();
         verify(mailDeliveryMapper, atLeastOnce()).selectList(captor.capture());
-        java.util.Collection<Object> params = captor.getValue().getParamNameValuePairs().values();
+        // in() の値はCollectionとして保持される。paramNameValuePairsはsqlSegment生成時に
+        // 埋まるため、先に生成してから平坦化して見る
+        captor.getValue().getSqlSegment();
+        java.util.List<Object> params = captor.getValue().getParamNameValuePairs().values().stream()
+                .flatMap(v -> v instanceof java.util.Collection<?> c ? c.stream()
+                        : java.util.stream.Stream.of(v))
+                .toList();
         assertTrue(params.contains(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
         assertTrue(params.contains("QUEUED"));
         assertTrue(params.contains("SENT"));
@@ -2244,6 +2250,47 @@ public class InvoiceServiceImplTest {
         // 新請求総額880,000まで振替し、残額110,000は原請求書へ新規行で残す
         verify(invoicePaymentMapper, times(1)).insert(any(InvoicePayment.class));
         verify(invoicePaymentMapper, times(1)).update(isNull(), any());
+    }
+
+    @Test
+    void generate_入金日の月が締め済みなら入金振替ごと再請求を止める() {
+        var dto = unbilled("900000", "160", "900000");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dto));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenAnswer(invocation -> {
+            ((Invoice) invocation.getArgument(0)).setId(200L);
+            return 1;
+        });
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        InvoiceItem priorItem = new InvoiceItem();
+        priorItem.setInvoiceId(100L);
+        priorItem.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(priorItem));
+        Invoice original = new Invoice();
+        original.setId(100L);
+        original.setCustomerId(1L);
+        original.setStatus("返還済");
+        original.setInvoiceNo("INV-202610-0003");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(100L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+        doThrow(BusinessException.of(400, "error.closing.hardLocked"))
+                .when(monthlyClosingService).assertOpenForUpdate("2026-11");
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> invoiceService.generate(1L, "2026-10"));
+
+        assertEquals("error.closing.hardLocked", e.getMessageKey());
+        verify(invoicePaymentMapper, never()).update(isNull(), any());
+        verify(bankDepositMapper, never()).update(isNull(), any());
     }
 
     @Test

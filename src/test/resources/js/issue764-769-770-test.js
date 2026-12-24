@@ -73,7 +73,7 @@ function loadWorkRecord(linked) {
     jquery.ajax = (opts) => { ajaxCalls.push(opts); };
     const sandbox = {
         console,
-        document: {},
+        document: { getElementById: () => null },
         window: {},
         $: jquery,
         URLSearchParams,
@@ -149,6 +149,7 @@ function testWorkRecord() {
     ctx.sandbox.__render([{ ...base, status: '確定' }], '2026-12');
     assert.ok(ctx.tbody().includes('readonly'), '確定行はreadonly');
     assert.ok(!ctx.tbody().includes('onblur="saveHours(this)"'), '#764: 確定行に保存handlerを付けない');
+    assert.ok(!ctx.tbody().includes('workRecord.btn.reopenOne'), '#1111: 権限の印が無ければ確定解除ボタンを出さない');
     ctx.sandbox.__render([{ ...base, status: '提出済' }], '2026-12');
     assert.ok(!ctx.tbody().includes('onblur="saveHours(this)"'), '#764: 提出済行に保存handlerを付けない');
     ctx.sandbox.__render([{ ...base, status: '入力中' }], '2026-12');
@@ -194,7 +195,7 @@ function testApprovalDisplayName() {
     const sandbox = {
         console,
         window: {},
-        document: {},
+        document: { getElementById: () => null },
         $: jquery,
         URLSearchParams,
         SES: { i18n: { t: (key, fallback) => fallback || key }, escapeHtml }
@@ -229,7 +230,7 @@ async function testCommonForbiddenHandling() {
         URLSearchParams,
         setTimeout,
         fetch: async () => fetchResponse,
-        document: { addEventListener() {}, createElement: () => ({}), body: {}, getElementById: () => null },
+        document: { addEventListener() {}, createElement: () => ({}), body: {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
         // 403トーストは SES.i18n.t('error.http.403') で引くため、ja bundle の値を渡す
         SES_MESSAGES: { 'error.http.403': 'アクセス権限がありません。',
             'error.my.notLinked': 'ログインアカウントに要員が紐付いていません',

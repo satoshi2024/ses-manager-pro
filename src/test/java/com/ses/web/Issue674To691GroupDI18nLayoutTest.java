@@ -71,7 +71,7 @@ class Issue674To691GroupDI18nLayoutTest {
                 "compliance.gate.mapping.promote", "compliance.gate.approval.heading",
                 "compliance.gate.external.heading", "compliance.gate.verification.heading",
                 "compliance.gate.active.heading", "compliance.gate.active.condition",
-                "compliance.gate.history.externalReviews", "js.common.error_save")) {
+                "compliance.gate.history.title", "js.common.error_save")) {
             assertTrue(js.contains(key), "compliance-gate.js に無いキー: " + key);
         }
         assertFalse(js.contains("付与権限: ' + names.length"), js);

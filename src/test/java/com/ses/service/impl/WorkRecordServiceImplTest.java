@@ -91,6 +91,9 @@ class WorkRecordServiceImplTest {
         AccountingTenantContextHolder.setTenantId("default");
         // ServiceImpl の baseMapper フィールドを手動で注入
         ReflectionTestUtils.setField(workRecordService, "baseMapper", workRecordMapper);
+        // InjectMocksはコンストラクタ注入を選ぶため、任意依存のfieldへはmockが入らない。
+        // 確定解除（#1111）は監査必須で auditLogService が無いとfail-closedになるため明示注入する。
+        ReflectionTestUtils.setField(workRecordService, "auditLogService", auditLogService);
 
         // tenant-aware SQLへ移行したサービスの既存fixtureを、旧モックの期待値から明示tenant付きへ橋渡しする。
         // 実際のMapper実装では各default委譲ではなく、tenant条件付きSQLが実行される。

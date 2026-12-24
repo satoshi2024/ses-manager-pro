@@ -76,6 +76,7 @@ class Issue846PortalTermsReconsentTest {
     void ログイン画面の戻り先URLも実値が埋め込まれる() {
         java.util.Map<String, Object> param = new java.util.HashMap<>();
         param.put("accepted", null);
+        param.put("passwordReset", null);
         String html = render("portal/login",
                 Map.of("returnUrl", "/portal/customer", "param", param));
         assertThat(html).contains("returnUrl: \"\\/portal\\/customer\"");

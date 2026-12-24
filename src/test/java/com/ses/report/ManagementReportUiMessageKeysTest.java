@@ -18,8 +18,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** #368: 定期管理レポート画面の文言keyが4言語すべてに登録されていることを固定する。 */
 class ManagementReportUiMessageKeysTest {
 
+    // error.managementReport.*（サーバ側の失敗文言key）の部分文字列を画面keyと誤認しない
     private static final Pattern KEY_PATTERN =
-            Pattern.compile("managementReport\\.[A-Za-z0-9]+(?:\\.[A-Za-z0-9_-]+)?");
+            Pattern.compile("(?<![A-Za-z0-9_.])managementReport\\.[A-Za-z0-9]+(?:\\.[A-Za-z0-9_-]+)?");
 
     @Test
     void 画面が使う全keyが4言語bundleに登録されている() throws IOException {

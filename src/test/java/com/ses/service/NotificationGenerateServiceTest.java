@@ -108,12 +108,19 @@ class NotificationGenerateServiceTest {
     @Mock
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    @Mock
+    private com.ses.service.attendance.AttendanceDiscrepancyService attendanceDiscrepancyService;
+
     @InjectMocks
     private NotificationGenerateService notificationGenerateService;
 
     @org.junit.jupiter.api.BeforeEach
     void stubNewNotificationDependencies() {
         AccountingTenantContextHolder.setTenantId("default");
+        // InjectMocksはコンストラクタ注入を選ぶため、任意依存のfieldへはmockが入らない。
+        // 組織scope判定（#1216）が効くよう明示的に注入する（nullだと全員宛てになる）。
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                notificationGenerateService, "organizationScopeService", organizationScopeService);
         // 既存testが通知基盤の追加分で壊れないよう、新規通知は空を既定にする
         org.mockito.Mockito.lenient().when(salesOrderMapper.selectList(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(java.util.Collections.emptyList());

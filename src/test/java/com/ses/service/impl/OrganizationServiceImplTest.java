@@ -949,8 +949,10 @@ class OrganizationServiceImplTest {
                                 .eq(UserOrganization::getOrganizationId, source.getId()))
                 .get(0);
         UserOrganization reopen = UserOrganization.builder()
-                .id(oldPeriod.getId()).userId(member.getId()).organizationId(source.getId())
+                .userId(member.getId()).organizationId(source.getId())
                 .primaryFlag(1).validFrom(start).validTo(null).build();
+        // BaseEntity.id は @Builder 対象外のため build 後に設定する。
+        reopen.setId(oldPeriod.getId());
         assertTrue(organizationService.updateUserOrganization(reopen, oldPeriod.getVersion()));
         assertNull(userOrganizationMapper.selectById(oldPeriod.getId()).getValidTo());
         assertEquals(source.getId(), engineerMapper.selectById(engineer.getId()).getOrganizationId());

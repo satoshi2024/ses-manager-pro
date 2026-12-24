@@ -32,7 +32,9 @@ class LifecycleI18nIssue564Test {
             List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
             for (int i = 0; i < lines.size(); i++) {
                 String line = lines.get(i);
-                if (JAPANESE.matcher(line).find() && !line.contains("th:") && !line.contains("<!--")) {
+                // sec:authorize のロール名（管理者）は表示文言ではないため属性ごと除いて判定する
+                String stripped = line.replaceAll("sec:authorize=\"[^\"]*\"", "");
+                if (JAPANESE.matcher(stripped).find() && !line.contains("th:") && !line.contains("<!--")) {
                     violations.add(name + ":" + (i + 1) + " " + line.trim());
                 }
             }

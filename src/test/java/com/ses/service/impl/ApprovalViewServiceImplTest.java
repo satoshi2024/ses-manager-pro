@@ -460,6 +460,7 @@ class ApprovalViewServiceImplTest {
                 .thenReturn(request("in_review", 10L, "{}"));
         com.ses.entity.ApprovalAction action = new com.ses.entity.ApprovalAction();
         action.setId(5L);
+        action.setRequestId(1L);
         action.setStepNo(1);
         action.setApproverUserId(20L);
         action.setDelegatedFrom(30L);

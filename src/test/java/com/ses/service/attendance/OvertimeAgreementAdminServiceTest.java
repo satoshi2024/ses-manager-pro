@@ -58,7 +58,7 @@ class OvertimeAgreementAdminServiceTest {
 
     @Test
     void HRが36協定を登録できる() {
-        when(organizationUnitMapper.selectCount(any())).thenReturn(1L);
+        when(organizationUnitMapper.lockIdsByLegalEntityId(100L)).thenReturn(List.of(1L));
         when(overtimeAgreementMapper.selectList(any())).thenReturn(List.of());
         when(overtimeAgreementMapper.insert(any(OvertimeAgreement.class))).thenAnswer(invocation -> {
             OvertimeAgreement agreement = invocation.getArgument(0);
@@ -85,11 +85,13 @@ class OvertimeAgreementAdminServiceTest {
         verify(overtimeAgreementMapper).insert(captor.capture());
         assertEquals(1, captor.getValue().getSpecialClause());
         assertEquals(LocalDate.of(2026, 4, 1), captor.getValue().getValidFrom());
+        // 期間重複の確認前に法人単位のlockを取る（同時登録の直列化）
+        verify(organizationUnitMapper).lockIdsByLegalEntityId(100L);
     }
 
     @Test
     void 適用期間が重なる協定は登録できない() {
-        when(organizationUnitMapper.selectCount(any())).thenReturn(1L);
+        when(organizationUnitMapper.lockIdsByLegalEntityId(100L)).thenReturn(List.of(1L));
         OvertimeAgreement existing = new OvertimeAgreement();
         existing.setId(3L);
         existing.setLegalEntityId(100L);

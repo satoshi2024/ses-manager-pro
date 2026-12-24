@@ -69,7 +69,7 @@ class ProposalMailVariablesTest {
                 .contains("TEL: 03-0000-0000")
                 .doesNotContain("{sender_name}", "{age}", "{expected_price}");
         // 面談候補日時は提案に無いので不足として返る
-        assertThat((List<?>) data.get("missingVariables")).containsExactly("interview_date_1");
+        assertThat((List<String>) data.get("missingVariables")).containsExactly("interview_date_1");
         verify(f.mailService(), never()).send(anyString(), anyString(), anyString());
     }
 
@@ -99,6 +99,70 @@ class ProposalMailVariablesTest {
                 .contains("第1希望：2027年1月10日 10:00")
                 .contains("営業 太郎")
                 .doesNotContain("なりすまし", "{interview_date_1}");
+    }
+
+    /**
+     * PR #1110 review 中2: 自動解決値は camelCase で入るため、snake_case だけでなく
+     * 表記違い（camelCase・大文字・区切り違い）の入力でも上書きできないこと。
+     */
+    @Test
+    void sendMail_自動解決値は表記違いの入力でも上書きされない() {
+        for (String key : List.of("sender_name", "senderName", "SenderName", "SENDER_NAME",
+                "sender__name", "company_name", "companyName", "engineer_initial")) {
+            Fixture f = fixture();
+            java.util.Map<String, Object> variables = new java.util.LinkedHashMap<>();
+            variables.put("interview_date_1", "2027年1月10日 10:00");
+            variables.put(key, "なりすまし");
+
+            f.controller().sendMail(1L, Map.of(
+                    "templateId", "5",
+                    "to", "client@example.com",
+                    "variables", variables));
+
+            ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+            verify(f.mailService()).send(anyString(), anyString(), body.capture());
+            assertThat(body.getValue())
+                    .as("key=%s", key)
+                    .contains("自社株式会社の営業 太郎でございます")
+                    .doesNotContain("なりすまし");
+        }
+    }
+
+    /** 不足変数は camelCase 表記で入力しても snake_case のテンプレート変数を埋められること。 */
+    @Test
+    void sendMail_不足変数はcamelCase入力でも埋められ表記違いの後続入力で上書きされない() {
+        Fixture f = fixture();
+        java.util.Map<String, Object> variables = new java.util.LinkedHashMap<>();
+        variables.put("interviewDate1", "2027年1月10日 10:00");
+        variables.put("interview_date_1", "2027年2月20日 11:00");
+
+        f.controller().sendMail(1L, Map.of(
+                "templateId", "5",
+                "to", "client@example.com",
+                "variables", variables));
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(f.mailService()).send(anyString(), anyString(), body.capture());
+        assertThat(body.getValue())
+                .contains("第1希望：2027年1月10日 10:00")
+                .doesNotContain("2027年2月20日", "{interview_date_1}");
+    }
+
+    @Test
+    void preview_営業には性別と年齢を解決せず入力でも補えない() {
+        Fixture f = fixture();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("sales1", null,
+                        List.of(new SimpleGrantedAuthority("ROLE_営業"))));
+
+        var result = f.controller().mailPreview(1L, Map.of(
+                "templateId", "5", "to", "client@example.com",
+                "variables", Map.of("gender", "男性", "age", "30",
+                        "interview_date_1", "2027年1月10日 10:00")));
+
+        Map<String, Object> data = result.getData();
+        assertThat((String) data.get("body")).doesNotContain("男性", "30歳");
+        assertThat((List<String>) data.get("missingVariables")).contains("gender", "age");
     }
 
     private record Fixture(ProposalApiController controller, MailService mailService) {
@@ -164,8 +228,9 @@ class ProposalMailVariablesTest {
         sender.setEmail("sales@example.com");
         sender.setRole("営業");
         when(sysUserMapper.selectById(9L)).thenReturn(sender);
+        // 性別・年齢を解決できる管理者・HRで実行する（営業では伏せる。#1119）。
         var principal = new com.ses.config.LoginUser(sender,
-                List.of(new SimpleGrantedAuthority("ROLE_営業")));
+                List.of(new SimpleGrantedAuthority("ROLE_HR")));
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
 

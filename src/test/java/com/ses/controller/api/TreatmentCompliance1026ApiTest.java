@@ -542,9 +542,17 @@ class TreatmentCompliance1026ApiTest {
     private org.springframework.test.web.servlet.ResultActions updateValidTo(
             long agreementId, LocalDate validFrom, LocalDate validTo) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
+        // #1095: 完成済み協定の更新は必須項目を欠くと400になるため、登録時と同じ項目を送る
+        // （部分更新で targetScope 等が null に潰れるのも防ぐ）。
+        body.put("targetScope", "派遣労働者全員");
         body.put("validFrom", validFrom.toString());
         body.put("validTo", validTo.toString());
         body.put("counterpartyType", "MAJORITY_REPRESENTATIVE");
+        body.put("counterpartyName", "代表者 山田");
+        body.put("concludedDate", validFrom.toString());
+        body.put("notifiedDate", validFrom.toString());
+        body.put("notificationMethod", "社内掲示");
+        body.put("generalWageFiscalYear", validFrom.getYear());
         body.put("status", "ACTIVE");
         body.put("version", jdbcTemplate.queryForObject(
                 "SELECT version FROM m_labor_agreement WHERE id=?", Integer.class, agreementId));

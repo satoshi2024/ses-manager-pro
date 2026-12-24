@@ -36,6 +36,8 @@ class AccountingCsvExportServiceTest {
     private final ExpenseRequestMapper expenseRequestMapper = mock(ExpenseRequestMapper.class);
     private final CustomerMapper customerMapper = mock(CustomerMapper.class);
     private final EngineerMapper engineerMapper = mock(EngineerMapper.class);
+    private final com.ses.service.SystemConfigService systemConfigService =
+            mock(com.ses.service.SystemConfigService.class);
     private AccountingCsvExportService service;
 
     @BeforeEach
@@ -49,8 +51,9 @@ class AccountingCsvExportServiceTest {
         MessageSource messages = mock(MessageSource.class);
         when(messages.getMessage(any(), any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
         service = new AccountingCsvExportService(invoiceMapper, bpPaymentMapper, workRecordMapper,
-                expenseRequestMapper, customerMapper, engineerMapper, messages);
+                expenseRequestMapper, customerMapper, engineerMapper, messages, systemConfigService);
     }
 
     @AfterEach
@@ -63,7 +66,11 @@ class AccountingCsvExportServiceTest {
         Invoice sales = invoice(1L, "INV-1", "送付済", null, "1100000");
         Invoice returned = invoice(2L, "INV-2", "返還済", null, "550000");
         Invoice creditNote = invoice(3L, "INV-3", "送付済", "RETURN", "-550000");
-        when(invoiceMapper.selectList(any())).thenReturn(List.of(sales, returned, creditNote));
+        Invoice unsent = invoice(4L, "INV-4", "未送付", null, "220000");
+        Invoice reducedRate = invoice(5L, "INV-5", "送付済", null, "108000");
+        reducedRate.setTaxRate(new BigDecimal("0.08"));
+        when(invoiceMapper.selectList(any()))
+                .thenReturn(List.of(sales, returned, creditNote, unsent, reducedRate));
         Customer customer = new Customer();
         customer.setId(10L);
         customer.setCompanyName("顧客,株式会社");
@@ -91,12 +98,16 @@ class AccountingCsvExportServiceTest {
         String csv = service.exportMonthCsv("2026-12");
         List<String> lines = csv.lines().toList();
 
-        // ヘッダー + 請求1 + BP支払1（支払済も含む） + 経費1
-        assertThat(lines).hasSize(4);
-        assertThat(lines.get(1)).contains("INV-1").contains("1100000").contains("\"顧客,株式会社\"");
-        assertThat(lines.get(2)).contains("BP-6").contains("580000").contains("支払済");
-        assertThat(lines.get(3)).contains("EX-8").contains("12000").contains("要員 太郎");
-        assertThat(csv).doesNotContain("INV-2").doesNotContain("INV-3")
+        // ヘッダー + 請求2（未送付・返還・返還請求書は除く） + BP支払1（支払済も含む） + 経費1
+        assertThat(lines).hasSize(5);
+        assertThat(lines.get(1)).contains("INV-1").contains("1100000").contains("\"顧客,株式会社\"")
+                .contains("accounting.csv.taxSales10");
+        // 保存税率0.08は8%の税区分になる（10%に寄せない）
+        assertThat(lines.get(2)).contains("INV-5").contains("accounting.csv.taxSales8");
+        assertThat(lines.get(3)).contains("BP-6").contains("580000").contains("支払済")
+                .contains("accounting.csv.taxPurchase10");
+        assertThat(lines.get(4)).contains("EX-8").contains("12000").contains("要員 太郎");
+        assertThat(csv).doesNotContain("INV-2").doesNotContain("INV-3").doesNotContain("INV-4")
                 .doesNotContain("BP-7").doesNotContain("EX-9");
     }
 

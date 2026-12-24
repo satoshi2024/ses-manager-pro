@@ -30,6 +30,9 @@ class PortalAcceptPasswordPolicyTest {
             mock(com.ses.service.portal.PortalRateLimiter.class),
             mock(com.ses.config.PortalSecurityProperties.class),
             mock(com.ses.common.util.ClientIpResolver.class),
+            mock(com.ses.mapper.PortalPasswordResetMapper.class),
+            mock(com.ses.service.portal.PortalPasswordResetService.class),
+            mock(com.ses.service.portal.PortalTermsService.class),
             Clock.systemDefaultZone());
 
     private PortalAcceptInvitationRequest request(String password) {

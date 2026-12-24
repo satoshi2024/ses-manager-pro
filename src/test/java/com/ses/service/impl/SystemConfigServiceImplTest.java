@@ -340,4 +340,113 @@ class SystemConfigServiceImplTest {
         service.put("company.invoice-registration-number", "T1234567890123", "登録番号");
         verify(mapper, times(7)).insert(any(SystemConfig.class));
     }
+
+    @Test
+    void updateAll_既存の範囲外値を未変更で再送しても他の設定を保存できる() {
+        seed();
+        // 範囲を狭める前から残っている範囲外値（上限365に対して9999）
+        when(mapper.selectById("notice.contract-end-days"))
+                .thenReturn(new SystemConfig("notice.contract-end-days", "9999", "通知日数"));
+        when(mapper.selectById("company.name")).thenReturn(null);
+
+        service.updateAll(List.of(
+                new SystemConfig("notice.contract-end-days", "9999", "通知日数"),
+                new SystemConfig("company.name", "テスト会社", "会社名")));
+
+        verify(mapper).updateById(any(SystemConfig.class));
+        verify(mapper).insert(any(SystemConfig.class));
+    }
+
+    @Test
+    void updateAll_範囲外の既存値を別の範囲外値へ変えると400になる() {
+        seed();
+        when(mapper.selectById("notice.contract-end-days"))
+                .thenReturn(new SystemConfig("notice.contract-end-days", "9999", "通知日数"));
+
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(
+                        new SystemConfig("notice.contract-end-days", "8888", "通知日数"))));
+        assertEquals("error.config.invalidValue.range", rejected.getMessageKey());
+        verify(mapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /** 自review P2-3: grandfather救済は範囲違反だけ。選択肢違反は未変更でも400。 */
+    @Test
+    void updateAll_既存の選択肢違反を未変更で再送しても400になる() {
+        seed();
+        when(mapper.selectById("billing.payment-due-rule"))
+                .thenReturn(new SystemConfig("billing.payment-due-rule", "zzz", "支払期限ルール"));
+
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(
+                        new SystemConfig("billing.payment-due-rule", "zzz", "支払期限ルール"))));
+        assertEquals("error.config.invalidValue.choice", rejected.getMessageKey());
+        verify(mapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /** 自review P2-3: 数値でない既存値（型違反）も未変更では救済しない。 */
+    @Test
+    void updateAll_既存の数値でない値を未変更で再送しても400になる() {
+        seed();
+        when(mapper.selectById("notice.contract-end-days"))
+                .thenReturn(new SystemConfig("notice.contract-end-days", "abc", "通知日数"));
+
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(
+                        new SystemConfig("notice.contract-end-days", "abc", "通知日数"))));
+        assertEquals("error.config.invalidValue.integer", rejected.getMessageKey());
+        verify(mapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /** 自review P2-3: 文字列書式違反（登録番号）も未変更では救済しない。 */
+    @Test
+    void updateAll_既存の書式違反を未変更で再送しても400になる() {
+        seed();
+        when(mapper.selectById("company.invoice-registration-number"))
+                .thenReturn(new SystemConfig(
+                        "company.invoice-registration-number", "zzz", "登録番号"));
+
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(new SystemConfig(
+                        "company.invoice-registration-number", "zzz", "登録番号"))));
+        assertEquals("error.config.invalidValue.invoiceRegistrationNumber",
+                rejected.getMessageKey());
+        verify(mapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /** 自review P2-3: 認可キーはgrandfather救済の対象外（未変更の不正値でも400）。 */
+    @Test
+    void updateAll_認可キーの既存不正値を未変更で再送しても400になる() {
+        seed();
+        when(mapper.selectById("scope.sales-own-data-only"))
+                .thenReturn(new SystemConfig("scope.sales-own-data-only", "yes", "営業データ範囲"));
+
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(
+                        new SystemConfig("scope.sales-own-data-only", "yes", "営業データ範囲"))));
+        assertEquals(400, rejected.getCode());
+        verify(mapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /** 自review P2-3: max単独の範囲違反は従来どおり未変更なら救済する。 */
+    @Test
+    void updateAll_既存の上限超過値を未変更で再送すれば保存できる() {
+        seed();
+        when(mapper.selectById("renewal.escalation-max-overdue-days"))
+                .thenReturn(new SystemConfig(
+                        "renewal.escalation-max-overdue-days", "9999", "督促上限日数"));
+        when(mapper.selectById("company.name")).thenReturn(null);
+
+        service.updateAll(List.of(
+                new SystemConfig("renewal.escalation-max-overdue-days", "9999", "督促上限日数"),
+                new SystemConfig("company.name", "テスト会社", "会社名")));
+
+        verify(mapper).updateById(any(SystemConfig.class));
+        verify(mapper).insert(any(SystemConfig.class));
+    }
 }

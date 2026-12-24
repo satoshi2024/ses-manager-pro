@@ -77,7 +77,11 @@ class FeatureSwitchRouteCoverageTest {
             "/api/my/pwa/expenses", "既存の要員経費画面の下書き保存経路",
             "/api/my/pwa/change-requests", "既存の要員プロフィール変更申請の下書き保存経路",
             "/api/my/session-context", "上記保存経路が使うuser scope bootstrap",
-            "/api/my/pwa/restore", "ロック済み下書きの唯一の復元経路（パスワード再認証必須。止めると未同期の入力がlogoutで失われる）");
+            "/api/my/pwa/restore", "ロック済み下書きの唯一の復元経路（パスワード再認証必須。止めると未同期の入力がlogoutで失われる）",
+            // #1160: 要員一覧・候補取得は既存の中心経路。NF01の休職中判定（EngineerOnLeaveResolver、読み取り専用）を
+            // 表示と候補除外に使うだけで、NF01 OFFで遮断すると要員管理全体が止まる。休職案件の作成・完了自体は
+            // lifecycle入口側で遮断されるため、既存の完了済み休職の除外はOFF中も続ける。
+            "/api/engineers", "要員一覧・候補取得の既存経路（NF01の休職中判定は読み取り専用の表示・候補除外のみ）");
 
     /** NF配下だが意図的に機能スイッチの対象外とする静的ファイル（完全一致）と理由。 */
     private static final Map<String, String> UNGATED_STATIC_PATHS = Map.of(

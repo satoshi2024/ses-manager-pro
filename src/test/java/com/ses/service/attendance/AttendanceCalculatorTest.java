@@ -19,6 +19,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,7 +46,8 @@ class AttendanceCalculatorTest {
                 .organizationId(10L).name("法人calendar").validFrom(LocalDate.of(2026, 1, 1))
                 .status("有効").build();
         legalCalendar.setId(1L);
-        when(workCalendarMapper.selectList(any())).thenReturn(List.of(legalCalendar));
+        // 週積み上げの静的計算だけのテストではcalendarを引かないためlenientにする。
+        lenient().when(workCalendarMapper.selectList(any())).thenReturn(List.of(legalCalendar));
     }
 
     @Test

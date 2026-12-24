@@ -420,7 +420,29 @@ class ResignationGateFailureDrillTest {
     @Test
     @DisplayName("M-3: 必須ゲートタスクコード欠落によるFail-Closed検証 (LC-P0-03)")
     void testResignationBlockedByMissingRequiredTaskCode() {
-        // RESIGN_DOC_RETENTION を欠落させた不完全な退社テンプレートを作成
+        // #1072: RESIGN_DOC_RETENTION を欠落させた退社テンプレートは作成時点で拒否される
+        BusinessException createEx = assertThrows(BusinessException.class, () ->
+                templateService.createTemplate(LifecycleTemplateDto.builder()
+                        .templateType("RESIGNATION")
+                        .name("不完全退社フロー")
+                        .validFrom(LocalDate.now().minusDays(1))
+                        .tasks(List.of(
+                                LifecycleTemplateTaskDto.builder()
+                                        .taskCode("RESIGN_ASSET_RETURN")
+                                        .taskName("PC返却")
+                                        .assigneeRule("ROLE")
+                                        .assigneeRuleValue("HR")
+                                        .sortOrder(1)
+                                        .isMandatory(1)
+                                        .isBlocking(1)
+                                        .build()
+                        ))
+                        .build(), adminUser.getId()));
+        assertEquals(400, createEx.getCode());
+        assertEquals("error.lifecycle.resignationRequiredTasks", createEx.getMessageKey());
+
+        // 必須コードを揃えたテンプレートで起票し、旧データ想定で案件側の
+        // RESIGN_DOC_RETENTION タスクだけを欠落させても完了ゲートで止まること
         LifecycleTemplateDto incompleteTpl = templateService.createTemplate(LifecycleTemplateDto.builder()
                 .templateType("RESIGNATION")
                 .name("不完全退社フロー")
@@ -443,6 +465,15 @@ class ResignationGateFailureDrillTest {
                                 .sortOrder(2)
                                 .isMandatory(1)
                                 .isBlocking(1)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_DOC_RETENTION")
+                                .taskName("書類保管")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .sortOrder(3)
+                                .isMandatory(1)
+                                .isBlocking(1)
                                 .build()
                 ))
                 .build(), adminUser.getId());
@@ -458,6 +489,11 @@ class ResignationGateFailureDrillTest {
                 .anchorDate(LocalDate.now())
                 .title("不完全テンプレ退社案件")
                 .build());
+
+        // 旧データ想定: 案件側の RESIGN_DOC_RETENTION タスクを欠落させる
+        taskMapper.selectByCaseId(caseDto.getId()).stream()
+                .filter(task -> "RESIGN_DOC_RETENTION".equals(task.getTaskCode()))
+                .forEach(task -> taskMapper.deleteById(task.getId()));
 
         // 全タスクを完了
         List<LifecycleTask> tasks = taskMapper.selectByCaseId(caseDto.getId());
@@ -642,6 +678,26 @@ class ResignationGateFailureDrillTest {
                                 .sortOrder(2)
                                 .isMandatory(1)
                                 .isBlocking(0)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_ASSET_RETURN")
+                                .taskName("PC返却")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .isEngineerVisible(0)
+                                .sortOrder(4)
+                                .isMandatory(1)
+                                .isBlocking(1)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_DOC_RETENTION")
+                                .taskName("書類保管")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .isEngineerVisible(0)
+                                .sortOrder(5)
+                                .isMandatory(1)
+                                .isBlocking(1)
                                 .build(),
                         LifecycleTemplateTaskDto.builder()
                                 .taskCode("RESIGN_ENG_SURVEY")

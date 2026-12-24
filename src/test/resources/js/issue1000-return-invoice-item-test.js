@@ -16,6 +16,7 @@ function el(id) {
     if (!elements[id]) {
         elements[id] = { id, value: '', textContent: '', innerHTML: '', disabled: false,
             checked: false, style: {}, rows: [],
+            classList: { add: () => {}, remove: () => {} },
             addEventListener: () => {},
             appendChild: function (child) { this.rows.push(child); } };
     }

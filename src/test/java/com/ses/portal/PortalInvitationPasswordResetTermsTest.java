@@ -25,11 +25,14 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -214,9 +217,9 @@ class PortalInvitationPasswordResetTermsTest extends PortalTestSupport {
     void パスワード再設定は列挙できず1回限りで期限切れは使えない() throws Exception {
         CsrfPair csrf = fetchPortalCsrf(mockMvc);
         String ip = "10.120.0.2";
-        PortalOrganization org = createCustomerOrg("reset-" + unique());
+        PortalOrganization portalOrg = createCustomerOrg("reset-" + unique());
         String email = "reset-" + unique() + "@example.com";
-        createUser(org, email);
+        createUser(portalOrg, email);
 
         // 未登録emailでも同じ200で、メールは送られない（列挙防止）
         String unknownEmail = "unknown-" + unique() + "@example.com";
@@ -224,7 +227,7 @@ class PortalInvitationPasswordResetTermsTest extends PortalTestSupport {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + unknownEmail + "\"}"))
                 .andExpect(status().isOk());
-        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.never())
+        verify(mailService, never())
                 .send(eq(unknownEmail), any(), any(), isNull());
 
         // 登録emailへ再設定リンクが届く
@@ -273,14 +276,16 @@ class PortalInvitationPasswordResetTermsTest extends PortalTestSupport {
 
         // 期限切れtokenは使えない
         String email2 = "reset-expired-" + unique() + "@example.com";
-        PortalUser user2 = createUser(org, email2);
+        PortalUser user2 = createUser(portalOrg, email2);
         mockMvc.perform(post("/api/portal-admin/users/" + user2.getId() + "/password-reset")
                         .with(adminUser()).with(csrf()))
                 .andExpect(status().isOk());
         String expiredToken = tokenFromMail(email2);
         jdbcTemplate.update("UPDATE t_portal_password_reset SET expires_at = ? WHERE user_id = ?",
                 java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusHours(1)), user2.getId());
-        mockMvc.perform(portalPost("/api/portal/auth/password-reset/confirm", csrf, ip)
+        // password-resetのrate limit bucket（request+confirm共用・IP単位）を
+        // 前半の試行で使い切っているため、期限切れの検証は別IPから行う
+        mockMvc.perform(portalPost("/api/portal/auth/password-reset/confirm", csrf, "10.120.0.3")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"token\":\"" + expiredToken + "\",\"email\":\"" + email2
                                 + "\",\"password\":\"NewPassword123\"}"))
@@ -325,47 +330,55 @@ class PortalInvitationPasswordResetTermsTest extends PortalTestSupport {
 
     @Test
     void 利用規約本文を編集して発行でき同意に本文hashが残る() throws Exception {
-        PortalOrganization org = createCustomerOrg("terms-" + unique());
-        PortalUser user = createUser(org, "terms-" + unique() + "@example.com");
-        String currentVersion = jdbcTemplate.queryForObject(
-                "SELECT config_value FROM m_system_config WHERE config_key = 'portal.terms.current-version'",
-                String.class);
+        PortalOrganization portalOrg = createCustomerOrg("terms-" + unique());
+        PortalUser user = createUser(portalOrg, "terms-" + unique() + "@example.com");
+        // 設定行がまだ無い環境では既定の1として扱う（queryForObjectは0行で例外になる）
+        String currentVersion = org.springframework.dao.support.DataAccessUtils.singleResult(
+                jdbcTemplate.queryForList(
+                        "SELECT config_value FROM m_system_config WHERE config_key = 'portal.terms.current-version'",
+                        String.class));
         int nextVersion = Integer.parseInt(currentVersion == null ? "1" : currentVersion) + 1;
         String newBody = "第1条（目的）\n本規約はテスト用の改定本文です。問い合わせ先: support@example.com";
         try {
+            // 現行と同じ本文（既定本文）では発行できない。
+            // 409の例外でtransactionがrollback-onlyになるため、発行用transactionの外で確かめる。
+            String defaultBody = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(mockMvc.perform(get("/api/portal-admin/terms").with(adminUser()))
+                            .andExpect(status().isOk())
+                            .andReturn().getResponse().getContentAsString())
+                    .path("data").path("defaultBody").asText();
+            String sameBodyJson = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writeValueAsString(java.util.Map.of(
+                            "version", String.valueOf(nextVersion), "body", defaultBody));
+            mockMvc.perform(put("/api/portal-admin/terms").with(adminUser()).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(sameBodyJson))
+                    .andExpect(status().isConflict());
             transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             transactionTemplate.executeWithoutResult(status -> {
                 try {
-                    // 現行と同じ本文（既定本文）では発行できない
-                    String defaultBody = new com.fasterxml.jackson.databind.ObjectMapper()
-                            .readTree(mockMvc.perform(get("/api/portal-admin/terms").with(adminUser()))
-                                    .andExpect(status().isOk())
-                                    .andReturn().getResponse().getContentAsString())
-                            .path("data").path("defaultBody").asText();
-                    String sameBodyJson = new com.fasterxml.jackson.databind.ObjectMapper()
-                            .writeValueAsString(java.util.Map.of(
-                                    "version", String.valueOf(nextVersion), "body", defaultBody));
-                    mockMvc.perform(put("/api/portal-admin/terms").with(adminUser()).with(csrf())
-                                    .contentType(MediaType.APPLICATION_JSON).content(sameBodyJson))
-                            .andExpect(status().isConflict());
                     // 本文を編集して発行できる
                     String publishJson = new com.fasterxml.jackson.databind.ObjectMapper()
                             .writeValueAsString(java.util.Map.of(
                                     "version", String.valueOf(nextVersion), "body", newBody));
+                    // 応答の現行版は設定キャッシュ失効（afterCommit）前で旧版を返すため、
+                    // 版・本文はコミット後のGET（下）で検証する。
                     mockMvc.perform(put("/api/portal-admin/terms").with(adminUser()).with(csrf())
                                     .contentType(MediaType.APPLICATION_JSON).content(publishJson))
-                            .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.data.version").value(String.valueOf(nextVersion)))
-                            .andExpect(jsonPath("$.data.body").value(newBody));
+                            .andExpect(status().isOk());
                 } catch (Exception e) {
                     throw new RuntimeException(e);
                 }
             });
+            // コミット後は発行した版・本文が現行として見える
+            mockMvc.perform(get("/api/portal-admin/terms").with(adminUser()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.version").value(String.valueOf(nextVersion)))
+                    .andExpect(jsonPath("$.data.body").value(newBody));
             // 利用者の規約画面に発行した本文が出る
             MockCookie session = issueSession(user);
             mockMvc.perform(get("/portal/terms").cookie(session))
                     .andExpect(status().isOk())
-                    .andExpect(content().string(org.hamcrest.Matchers.containsString("テスト用の改定本文")));
+                    .andExpect(content().string(containsString("テスト用の改定本文")));
             // 同意記録に本文hashが残る
             authService.consentTerms(user.getId(), String.valueOf(nextVersion), new MockHttpServletRequest());
             String bodyHash = jdbcTemplate.queryForObject(

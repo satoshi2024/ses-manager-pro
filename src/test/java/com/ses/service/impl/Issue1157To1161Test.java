@@ -96,10 +96,16 @@ class Issue1157To1161Test {
                 () -> service.saveSystem(ExternalAccountSystem.builder().systemName("Slack").build()));
         assertEquals("error.externalAccount.systemCodeRequired", blank.getMessageKey());
 
+        // #1191: systemType必須。未指定は重複判定より前に400で断る。
+        BusinessException noType = assertThrows(BusinessException.class,
+                () -> service.saveSystem(ExternalAccountSystem.builder()
+                        .systemCode("SLACK").systemName("Slack").build()));
+        assertEquals("error.externalAccount.systemTypeRequired", noType.getMessageKey());
+
         when(systemMapper.selectCount(any())).thenReturn(1L);
         BusinessException duplicate = assertThrows(BusinessException.class,
                 () -> service.saveSystem(ExternalAccountSystem.builder()
-                        .systemCode("SLACK").systemName("Slack").build()));
+                        .systemCode("SLACK").systemName("Slack").systemType("SAAS_COLLAB").build()));
         assertEquals("error.externalAccount.systemCodeDuplicate", duplicate.getMessageKey());
         verify(systemMapper, never()).insert(any(ExternalAccountSystem.class));
     }
@@ -160,6 +166,16 @@ class Issue1157To1161Test {
         when(itemMapper.selectByRunId(1L)).thenReturn(List.of(missing));
         AssetInventoryServiceImpl service = new AssetInventoryServiceImpl(
                 runMapper, itemMapper, assetMapper, mock(AssetEventService.class));
+        // ServiceImpl.updateById は baseMapper 経由（Spring配線では自動注入される）。
+        ReflectionTestUtils.setField(service, "baseMapper", runMapper);
+        // LambdaUpdateWrapper<Asset> はMyBatis初期化済みのlambda cacheを前提にするため、
+        // Spring無しの単体テストではここで初期化する。
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(com.ses.entity.Asset.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                    com.ses.entity.Asset.class);
+        }
 
         AssetInventoryRun completed = service.completeInventoryRun(1L, 1L);
         assertEquals("COMPLETED", completed.getStatus());

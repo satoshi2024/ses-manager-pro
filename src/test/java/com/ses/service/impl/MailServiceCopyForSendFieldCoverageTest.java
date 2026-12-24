@@ -1,5 +1,6 @@
 package com.ses.service.impl;
 
+import com.ses.dto.mail.MailAttachment;
 import com.ses.entity.MailDelivery;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +79,10 @@ class MailServiceCopyForSendFieldCoverageTest {
         }
         if (type == Boolean.class || type == boolean.class) {
             return Boolean.TRUE;
+        }
+        if (type == MailAttachment.class) {
+            return new MailAttachment("value-" + field.getName() + ".pdf", "application/pdf",
+                    new byte[]{(byte) index});
         }
         return fail("MailDelivery." + field.getName() + " の型 " + type.getName()
                 + " の値の作り方をこのtestへ足すこと（copyForSend の複製漏れを検出するため）");

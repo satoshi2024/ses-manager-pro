@@ -193,12 +193,14 @@ class Issue858FormIssueTest {
     }
 
     /**
-     * #1228: zh/ko の再発行印が実際に描画されること。PdfStamper へ直接
-     * 描く方式では Noto Sans CJK サブセットの埋め込みが壊れ、漢字・
-     * ハングルだけ空白になった（数字だけ見える）。テキスト抽出は
-     * ToUnicode 経由で正しく読めるため、抽出ではなく描画画素と
-     * 埋め込みフォントの有無で固定する。本番の順序（請求書等を通常生成
-     * してキャッシュフォントを使った後に注文請書へ印を重ねる）も再現する。
+     * #1228 / PR #1110 review 中3: zh/ko の再発行印が実際に描画されること。
+     * 真因は印文中の ASCII コロンで、同梱 Noto Sans CJK サブセット
+     * （CIDキー付きCFF）の埋め込みが生成経路によらず壊れ、漢字・
+     * ハングルが □ になっていた（全角コロンで回避）。正本は PdfWriter の
+     * 取り込みページとして写し、印は直接描く。テキスト抽出は ToUnicode
+     * 経由で正しく読めるため、抽出ではなく描画画素と埋め込みフォントの
+     * 有無で固定する。本番の順序（請求書等を通常生成してキャッシュ
+     * フォントを使った後に注文請書へ印を重ねる）も再現する。
      */
     @Test
     void stampReissue_zhKoの再発行印が実際に描画される() throws Exception {
@@ -212,6 +214,84 @@ class Issue858FormIssueTest {
         assertStampRendered(original, Locale.SIMPLIFIED_CHINESE, fonts,
                 "重新发行", "CJKsc");
         assertStampRendered(original, Locale.KOREAN, fonts, "재발행", "CJKkr");
+    }
+
+    /**
+     * PR #1110 review 中3: PdfWriter 取り込み方式でも複数ページ・文書情報・
+     * 回転ページの表示を保ち、印は1ページ目だけに入ること。
+     */
+    @Test
+    void stampReissue_複数ページと文書情報を保ち印は1ページ目だけに入る() throws Exception {
+        com.ses.common.util.PdfFontUtils fonts =
+                new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        com.lowagie.text.pdf.BaseFont base = fonts.resolveCjkFont();
+        com.lowagie.text.Document document = FormLayout.newDocument();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.addTitle("注文請書");
+        document.addAuthor("自社株式会社");
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("注文請書 1ページ目",
+                new com.lowagie.text.Font(base, 18, com.lowagie.text.Font.BOLD)));
+        document.newPage();
+        document.add(new com.lowagie.text.Paragraph("注文請書 2ページ目",
+                new com.lowagie.text.Font(base, 18, com.lowagie.text.Font.BOLD)));
+        document.close();
+
+        byte[] stamped = FormLayout.stampReissue(out.toByteArray(), LocalDate.of(2026, 12, 1),
+                Locale.JAPANESE, base);
+        try (PdfReader reader = new PdfReader(stamped)) {
+            assertEquals(2, reader.getNumberOfPages());
+            assertEquals("注文請書", reader.getInfo().get("Title"));
+            assertEquals("自社株式会社", reader.getInfo().get("Author"));
+            String page1 = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(1);
+            String page2 = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(2);
+            assertTrue(page1.contains("再発行"), page1);
+            assertTrue(page1.contains("1ページ目"), page1);
+            assertTrue(page2.contains("2ページ目"), page2);
+            assertFalse(page2.contains("再発行"), page2);
+        }
+    }
+
+    /** PR #1110 review 中3: 回転した正本ページも表示向きを保って取り込むこと。 */
+    @Test
+    void stampReissue_回転ページの表示向きを保つ() throws Exception {
+        com.ses.common.util.PdfFontUtils fonts =
+                new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        byte[] original = originalPdf(fonts.resolveCjkFont());
+        // 正本1ページ目を90度回転させる（表示は横向きになる）
+        byte[] rotated;
+        try (PdfReader reader = new PdfReader(original)) {
+            reader.getPageN(1).put(com.lowagie.text.pdf.PdfName.ROTATE,
+                    new com.lowagie.text.pdf.PdfNumber(90));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            com.lowagie.text.pdf.PdfStamper stamper =
+                    new com.lowagie.text.pdf.PdfStamper(reader, out);
+            stamper.close();
+            rotated = out.toByteArray();
+        }
+
+        byte[] stamped = FormLayout.stampReissue(rotated, LocalDate.of(2026, 12, 1),
+                Locale.JAPANESE, fonts.resolveCjkFont());
+        try (org.apache.pdfbox.pdmodel.PDDocument pdf =
+                     org.apache.pdfbox.Loader.loadPDF(stamped)) {
+            assertEquals(1, pdf.getNumberOfPages());
+            // 表示サイズは横向き（幅 > 高さ）で、正本の文字と印の両方が描画される
+            assertTrue(pdf.getPage(0).getCropBox().getWidth()
+                    > pdf.getPage(0).getCropBox().getHeight());
+            BufferedImage image = new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+                    .renderImageWithDPI(0, 150);
+            long dark = darkPixels(image, 0, image.getHeight(), 0);
+            assertTrue(dark > 1500, "回転ページの正本と印が描画されていない: dark=" + dark);
+        }
+        try (PdfReader reader = new PdfReader(stamped)) {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(1);
+            assertTrue(text.contains("注文請書"), text);
+            assertTrue(text.contains("再発行"), text);
+        }
     }
 
     private void assertStampRendered(byte[] original, Locale locale,

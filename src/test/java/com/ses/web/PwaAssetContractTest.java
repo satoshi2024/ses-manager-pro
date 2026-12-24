@@ -168,8 +168,10 @@ class PwaAssetContractTest {
                 "element.textContent = T(element.getAttribute('data-pwa-text'), element.textContent)");
         assertThat(offline).contains("ses:pwa-revoked", "prepareRestore", "confirmRestore")
                 .doesNotContain("getOfflineDrafts();\n            if (!drafts.length) return");
+        // 下書きの読み出しは復元後（confirmRestore）と競合解決後の再読込だけ。初期表示では読まない
         assertThat(offline.indexOf("confirmRestore.addEventListener('click'"))
-                .isLessThan(offline.indexOf("getOfflineDrafts();"));
+                .isLessThan(offline.lastIndexOf("refreshAvailability();"));
+        assertThat(offline.split("getOfflineDrafts\\(\\);", -1)).hasSize(3);
         assertThat(offline).doesNotContain("JSON.stringify(draft.payload", "<pre>", "draft.screen} /", "draft.status}`");
     }
 
@@ -189,7 +191,8 @@ class PwaAssetContractTest {
         assertThat(queue).contains("const summary = { sent: 0, failed: 0 };",
                 "async function flush(countedIds = null)",
                 "const counted = record => !countedIds || countedIds.has(record.clientRequestId);",
-                "if (result && result.queued === false && counted(record)) summary.sent++;",
+                "if (result && result.queued === false) {",
+                "if (counted(record)) summary.sent++;",
                 "if (result && result.expired && counted(record)) summary.failed++;",
                 "while (state.flushing && state.flushPromise)",
                 "await state.flushPromise.catch(() => undefined);",

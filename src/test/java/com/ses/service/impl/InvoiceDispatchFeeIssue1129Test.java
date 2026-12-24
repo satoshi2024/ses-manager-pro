@@ -66,13 +66,13 @@ class InvoiceDispatchFeeIssue1129Test {
         var zh = InvoicePdfServiceImpl.buildModel(mixedDetail(), null, null, null,
                 InvoicePdfServiceImpl.Labels.defaults(Locale.SIMPLIFIED_CHINESE),
                 Locale.SIMPLIFIED_CHINESE);
-        assertEquals("2026年10月 业务委托费・派遣费", zh.header().subject());
+        assertEquals("2026年10月 业务委托费、派遣费", zh.header().subject());
         assertTrue(zh.rows().get(0).content().contains("派遣费（基本）"), zh.rows().get(0).content());
 
         var ko = InvoicePdfServiceImpl.buildModel(mixedDetail(), null, null, null,
                 InvoicePdfServiceImpl.Labels.defaults(Locale.KOREAN), Locale.KOREAN);
-        assertEquals("2026년 10월 업무위탁료・파견료", ko.header().subject());
-        assertTrue(ko.rows().get(0).content().contains("파견료(기본)"), ko.rows().get(0).content());
+        assertEquals("2026년 10월 업무위탁료·인력공급료", ko.header().subject());
+        assertTrue(ko.rows().get(0).content().contains("인력공급료(기본)"), ko.rows().get(0).content());
     }
 
     @Test

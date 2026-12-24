@@ -59,10 +59,17 @@ class ComplianceBug1080To1089UiContractTest {
     void 確認手法と照会元の説明と不足項目名が出る() throws Exception {
         // #1086
         String js = read("static/js/modules/compliance-gate.js");
+        // 不足項目名は接頭辞＋項目名の連結で引く（項目の値域は ComposedMessageKeyCoverageTest の台帳）
         assertThat(js).contains("compliance.gate.verification.hint",
                 "compliance.gate.verification.missingFields",
-                "compliance.gate.verification.field.method",
-                "compliance.gate.verification.field.source");
+                "'compliance.gate.verification.field.' + field[1]",
+                "'method', '確認手法コード'", "'source', '照会元コード'");
+        for (String bundle : List.of("messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties")) {
+            assertThat(read(bundle)).as(bundle).contains(
+                    "compliance.gate.verification.field.method=",
+                    "compliance.gate.verification.field.source=");
+        }
         String migration = Files.readString(Path.of(
                 "src/main/resources/db/migration/V252__compliance_verification_master_seed.sql"),
                 StandardCharsets.UTF_8);

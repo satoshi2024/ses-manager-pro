@@ -57,7 +57,7 @@ class SidebarHeaderLayout899Test {
         List<NavItem> items = new ArrayList<>();
         Matcher m = Pattern.compile("<li\\b([^>]*)>(.*?)</li>", Pattern.DOTALL).matcher(sidebar);
         while (m.find()) {
-            Matcher href = Pattern.compile("th:href="@\\{([^}]*)}"").matcher(m.group(2));
+            Matcher href = Pattern.compile("th:href=\"@\\{([^}]*)}\"").matcher(m.group(2));
             if (href.find()) {
                 items.add(new NavItem(href.group(1), m.group(1)));
             }
@@ -131,11 +131,11 @@ class SidebarHeaderLayout899Test {
     void sectionsAreCollapsible() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         // 要員3 + 通常8 = 11見出し
-        assertThat(countOccurrences(sidebar, "data-bs-toggle="collapse"")).isEqualTo(11);
+        assertThat(countOccurrences(sidebar, "data-bs-toggle=\"collapse\"")).isEqualTo(11);
         assertThat(countOccurrences(sidebar, "sidebar-section-toggle")).isEqualTo(11);
-        assertThat(sidebar).contains("aria-controls="nav-section-sales"")
-                .contains("th:attr="aria-expanded=${currentNavKey == '/project'")
-                .contains("id="nav-section-billing"");
+        assertThat(sidebar).contains("aria-controls=\"nav-section-sales\"")
+                .contains("th:attr=\"aria-expanded=${currentNavKey == '/project'")
+                .contains("id=\"nav-section-billing\"");
     }
 
     @Test
@@ -143,8 +143,8 @@ class SidebarHeaderLayout899Test {
     void headerOrderAndAccountMenu() throws IOException {
         String header = read("templates/layout/header.html");
         List<String> order = List.of(
-                "id="pwa-status"", "id="global-search-btn"", "id="quickAddDropdown"",
-                "id="notificationDropdown"", "id="profileDropdown"");
+                "id=\"pwa-status\"", "id=\"global-search-btn\"", "id=\"quickAddDropdown\"",
+                "id=\"notificationDropdown\"", "id=\"profileDropdown\"");
         int prev = -1;
         for (String token : order) {
             int idx = header.indexOf(token);
@@ -155,14 +155,14 @@ class SidebarHeaderLayout899Test {
         assertThat(header).doesNotContain("header-datetime", "languageDropdown");
         // アカウントメニューに集約（JS が使う id は残す）
         assertThat(header).contains(
-                "id="open-password-modal"", "securitySettingsAvailable",
+                "id=\"open-password-modal\"", "securitySettingsAvailable",
                 "header.account.language", "header.account.display",
-                "id="theme-toggle-btn"", "id="theme-icon-light"", "id="theme-icon-dark"",
+                "id=\"theme-toggle-btn\"", "id=\"theme-icon-light\"", "id=\"theme-icon-dark\"",
                 "currentRoleName", "@{/logout}", "menu.logout");
         // 言語は4つとも今の行き先のまま
         assertThat(countOccurrences(header, "langSwitchBase")).isEqualTo(4);
         // 通知・新規作成・検索の表示条件は今のまま
-        assertThat(header).contains("sec:authorize="!hasRole('要員')"")
+        assertThat(header).contains("sec:authorize=\"!hasRole('要員')\"")
                 .contains("allowedMenus.contains('engineer')");
     }
 
@@ -250,8 +250,8 @@ class SidebarHeaderLayout899Test {
         Map<String, String> actual = navItems(sidebar).stream()
                 .filter(i -> !i.attrs().contains("data-nav-favorite"))
                 .collect(Collectors.toMap(NavItem::href, i -> {
-                    Matcher sec = Pattern.compile("sec:authorize="([^"]*)"").matcher(i.attrs());
-                    Matcher th = Pattern.compile("th:if="([^"]*)"").matcher(i.attrs());
+                    Matcher sec = Pattern.compile("sec:authorize=\"([^\"]*)\"").matcher(i.attrs());
+                    Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
                     return (sec.find() ? sec.group(1) : "") + "|" + (th.find() ? th.group(1) : "");
                 }));
         assertThat(actual).isEqualTo(EXPECTED_CONDITIONS);
@@ -277,11 +277,11 @@ class SidebarHeaderLayout899Test {
         Map<String, String> baseThIf = navItems(sidebar).stream()
                 .filter(i -> !i.attrs().contains("data-nav-favorite"))
                 .collect(Collectors.toMap(NavItem::href, i -> {
-                    Matcher th = Pattern.compile("th:if="([^"]*)"").matcher(i.attrs());
+                    Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
                     return th.find() ? th.group(1) : "";
                 }, (a, b) -> a));
         assertThat(favorites).allSatisfy(i -> {
-            Matcher th = Pattern.compile("th:if="([^"]*)"").matcher(i.attrs());
+            Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
             assertThat(th.find() ? th.group(1) : "").isEqualTo(baseThIf.get(i.href()));
         });
         // 0件なら見出しも出ない: よく使う各ブロックの外側 th:if が中身キーOR
@@ -294,16 +294,16 @@ class SidebarHeaderLayout899Test {
     void collapseTargetsCorrespond() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         Matcher toggles = Pattern.compile(
-                "data-bs-target="#(nav-section-[a-z-]+)" aria-controls="(nav-section-[a-z-]+)""
-                        + " aria-expanded="false" th:attr="aria-expanded=\\$\\{([^}]*)}"").matcher(sidebar);
+                "data-bs-target=\"#(nav-section-[a-z-]+)\" aria-controls=\"(nav-section-[a-z-]+)\""
+                        + " aria-expanded=\"false\" th:attr=\"aria-expanded=\\$\\{([^}]*)}\"").matcher(sidebar);
         int count = 0;
         while (toggles.find()) {
             count++;
             assertThat(toggles.group(2)).isEqualTo(toggles.group(1));
             String condition = toggles.group(3);
             // 対応する collapse 本体の show 条件が aria-expanded と同じ式
-            assertThat(sidebar).contains("id="" + toggles.group(1) + "" th:classappend="${("
-                    + condition + ") ? 'show' : ''}"");
+            assertThat(sidebar).contains("id=\"" + toggles.group(1) + "\" th:classappend=\"${("
+                    + condition + ") ? 'show' : ''}\"");
         }
         assertThat(count).isEqualTo(11);
     }
@@ -313,9 +313,9 @@ class SidebarHeaderLayout899Test {
     void accountMenuInternalsAndCss() throws IOException {
         String header = read("templates/layout/header.html");
         String menu = header.substring(header.indexOf("account-menu"));
-        List<String> order = List.of("currentRoleName", "id="open-password-modal"",
+        List<String> order = List.of("currentRoleName", "id=\"open-password-modal\"",
                 "securitySettingsAvailable", "header.account.language",
-                "header.account.display", "id="theme-toggle-btn"", "@{/logout}", "menu.logout");
+                "header.account.display", "id=\"theme-toggle-btn\"", "@{/logout}", "menu.logout");
         int prev = -1;
         for (String token : order) {
             int idx = menu.indexOf(token);
@@ -325,16 +325,16 @@ class SidebarHeaderLayout899Test {
         for (String lang : List.of("'ja'", "'en'", "'zh-CN'", "'ko'")) {
             assertThat(header).contains("langSwitchBase} + " + lang);
         }
-        assertThat(header).contains("th:action="@{/logout}" method="post"")
+        assertThat(header).contains("th:action=\"@{/logout}\" method=\"post\"")
                 .contains("_csrf.parameterName")
-                .contains("data-bs-auto-close="outside"");
+                .contains("data-bs-auto-close=\"outside\"");
         String css = read("static/css/common.css");
-        assertThat(css).contains(".pwa-status[data-state="online"]")
+        assertThat(css).contains(".pwa-status[data-state=\"online\"]")
                 .contains("width: 240px")
                 .contains("@media (min-width: 992px)")
                 .contains("@media (max-width: 767.98px)")
                 .contains("width: 260px")
-                .contains("[data-bs-theme="light"] .dropdown-menu-dark .dropdown-item-text")
+                .contains("[data-bs-theme=\"light\"] .dropdown-menu-dark .dropdown-item-text")
                 // 矢印キー用の dropdown-item 併記でボタンの枠線・背景・文字色が消えないこと
                 // （Bootstrap の .dropdown-item が .btn より後で勝つため変数で戻す）
                 .contains(".top-header .account-menu .btn.dropdown-item {")
@@ -348,7 +348,7 @@ class SidebarHeaderLayout899Test {
         // 言語4つ＋表示ボタンは矢印キー移動のため dropdown-item を併記する
         assertThat(countOccurrences(header, "btn-outline-secondary flex-fill text-nowrap dropdown-item"))
                 .isEqualTo(4);
-        assertThat(header).contains("justify-content-center gap-2 dropdown-item" type="button" id="theme-toggle-btn"");
+        assertThat(header).contains("justify-content-center gap-2 dropdown-item\" type=\"button\" id=\"theme-toggle-btn\"");
         // menu.ai はバンドル側も新名称（表示はバンドルが勝つ）
         assertThat(read("messages.properties")).contains("menu.ai=AIマッチング");
         assertThat(read("messages_en.properties")).contains("menu.ai=AI Matching");
