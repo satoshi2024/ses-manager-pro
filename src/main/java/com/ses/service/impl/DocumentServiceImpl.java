@@ -1312,10 +1312,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             if (doc == null || !"LABOR_CONDITION_NOTICE".equals(doc.getDocumentType())) {
                 continue;
             }
-            if (!java.util.Objects.equals(doc.getRetentionUntil(), retentionUntil)) {
-                doc.setRetentionUntil(retentionUntil);
-                documentMapper.updateById(doc);
-            }
+            // 保存期限の書込みは窓口（DocumentEligibilityService）を通す（文書行lock・version CAS）。
+            documentEligibilityService.resetRetentionUntil(doc, retentionUntil);
         }
     }
 

@@ -304,6 +304,78 @@ class InterviewFlowIntegrationTest {
         assertTrue(notifications > 0, "本人に通知が届く");
     }
 
+    @Test
+    void イニシャル未登録でも社外メールに氏名を出さず_空で場所とメモを消せる() {
+        long sales = insertUser("営業", "sales5@example.com");
+        long engineerId = createEngineer("無名次郎", null);
+        long proposalId = createProposal(engineerId);
+        CustomerContact contact = new CustomerContact();
+        contact.setCustomerId(1L);
+        contact.setName("顧客担当2");
+        contact.setEmail("contact2@example.com");
+        contact.setValidFrom(java.time.LocalDate.now());
+        customerContactMapper.insert(contact);
+        authenticate(sales, "営業");
+
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING",
+                LocalDateTime.now().plusDays(2).withHour(10).withMinute(0),
+                List.of(participant("ENGINEER", engineerId),
+                        participant("CUSTOMER_CONTACT", contact.getId()))));
+        // 既定の下書き: イニシャルが無いときは氏名でなく「要員」。
+        InterviewService.MailPreview preview = interviewService.mailPreview(created.id(),
+                new InterviewService.MailRequest("INVITE", null, false, null, null));
+        assertFalse(preview.body().contains("無名次郎"), preview.body());
+        assertTrue(preview.body().contains("要員"), preview.body());
+        // 本文に氏名を直接書いても、社外宛ての下書きでは伏せる。
+        InterviewService.MailPreview custom = interviewService.mailPreview(created.id(),
+                new InterviewService.MailRequest("INVITE", null, false,
+                        "無名次郎様の面談", "対象は無名次郎です"));
+        assertFalse(custom.subject().contains("無名次郎"), custom.subject());
+        assertFalse(custom.body().contains("無名次郎"), custom.body());
+
+        // 場所・会議URL・メモは空で消せる（nullを書く）。
+        InterviewService.SaveRequest clearing = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                created.startAt(), created.endAt(), "ONSITE", null, null, null,
+                null, null, created.version(), null);
+        InterviewService.InterviewDto updated = interviewService.update(created.id(), clearing);
+        assertNull(updated.locationText());
+        assertNull(updated.internalMemo());
+        assertNull(interviewService.detail(created.id()).locationText());
+    }
+
+    @Test
+    void まとめて取り消すと確定済みは通知と外部カレンダー取消同期が入る() {
+        long sales = insertUser("営業", "sales5@example.com");
+        long engineerId = createEngineer("中村四郎", "N.S");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        // 参加者（本人）のカレンダー接続がある状態にする
+        jdbc.update("INSERT INTO t_user_calendar_connection "
+                + "(tenant_id, user_id, provider, external_calendar_id, status, version, deleted_flag) "
+                + "VALUES ('default', ?, 'GOOGLE', 'cal-1', 'CONNECTED', 0, 0)", sales);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING",
+                LocalDateTime.now().plusDays(2), List.of(participant("USER", sales))));
+        InterviewService.InterviewDto confirmed = interviewService.confirm(created.id(), created.version());
+        long notificationsBefore = notificationMapper.selectCount(null);
+
+        int cancelled = interviewService.cancelFuture("PROPOSAL", proposalId);
+
+        assertEquals(1, cancelled);
+        assertEquals("CANCELLED", interviewService.detail(created.id()).status());
+        assertEquals(confirmed.calendarSequence() + 1,
+                interviewService.detail(created.id()).calendarSequence());
+        assertTrue(notificationMapper.selectCount(null) > notificationsBefore, "取消の通知が届く");
+        String action = jdbc.queryForObject(
+                "SELECT action FROM t_calendar_sync_job WHERE schedule_id = ?", String.class, created.id());
+        assertEquals("CANCEL", action, "外部カレンダーの取消同期が積まれる");
+        String jobStatus = jdbc.queryForObject(
+                "SELECT status FROM t_calendar_sync_job WHERE schedule_id = ?", String.class, created.id());
+        assertEquals("PENDING", jobStatus);
+    }
+
     // ------------------------------------------------------------ helpers
 
     private InterviewService.SaveRequest request(String subjectType, Long subjectId, String kind,

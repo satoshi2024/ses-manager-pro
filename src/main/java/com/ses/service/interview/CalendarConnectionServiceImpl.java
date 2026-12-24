@@ -22,7 +22,11 @@ import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.integration.CalendarProviderAdapter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.crypto.Cipher;
@@ -65,6 +69,10 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final String encryptionKey;
     private final String baseUrl;
+
+    /** 同期jobを1件ごとのtransactionで処理するため（手動構築の試験では未配線でもよい）。 */
+    @Autowired(required = false)
+    private ObjectProvider<PlatformTransactionManager> transactionManagerProvider;
 
     public CalendarConnectionServiceImpl(UserCalendarSubscriptionMapper subscriptionMapper,
                                          UserCalendarConnectionMapper connectionMapper,
@@ -352,20 +360,38 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         job.setStatus("PENDING");
         job.setNextAttemptAt(LocalDateTime.now(clock));
         job.setLastErrorKind(null);
+        // 新しい内容の仕事として積み直すため、連続失敗回数は0から数える
+        job.setAttemptCount(0);
         if (job.getId() == null) syncJobMapper.insert(job);
         else syncJobMapper.updateById(job);
     }
 
+    /**
+     * 最大100件の外部通信を1つのtransactionで行わない。1件ごとにtransactionを分け、
+     * 1件の失敗（外部通信・DB）が他のjobの結果を巻き戻さないようにする。
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public int processSyncJobs(LocalDateTime nowTokyo) {
         List<CalendarSyncJob> due = syncJobMapper.selectList(new LambdaQueryWrapper<CalendarSyncJob>()
                 .eq(CalendarSyncJob::getStatus, "PENDING")
                 .le(CalendarSyncJob::getNextAttemptAt, nowTokyo)
                 .orderByAsc(CalendarSyncJob::getId).last("LIMIT 100"));
+        PlatformTransactionManager transactionManager = transactionManagerProvider == null
+                ? null : transactionManagerProvider.getIfAvailable();
         int processed = 0;
         for (CalendarSyncJob job : due) {
-            processJob(job, nowTokyo);
+            try {
+                if (transactionManager == null) {
+                    processJob(job, nowTokyo);
+                } else {
+                    new TransactionTemplate(transactionManager)
+                            .executeWithoutResult(status -> processJob(job, nowTokyo));
+                }
+            } catch (RuntimeException e) {
+                // 1件の失敗で残りを止めない。jobはPENDINGのまま次回に再試行される
+                log.warn("[カレンダー同期] jobの処理に失敗しました: jobId={} exceptionType={}",
+                        job.getId(), e.getClass().getSimpleName());
+            }
             processed++;
         }
         return processed;
@@ -434,11 +460,18 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         }
     }
 
+    /**
+     * jobの終端状態を記録する。attemptCount は「連続失敗回数」であり、成功では0に戻し、
+     * ここでは増やさない（増やすのは再試行可能な失敗の経路だけ。成功のたびに増えると、
+     * 更新を重ねた予定が1回の失敗で上限に達してしまう）。
+     */
     private void markJob(CalendarSyncJob job, String status, String errorKind, String externalEventId) {
         job.setStatus(status);
         job.setLastErrorKind(errorKind);
         if (externalEventId != null) job.setExternalEventId(externalEventId);
-        job.setAttemptCount((job.getAttemptCount() == null ? 0 : job.getAttemptCount()) + 1);
+        if ("SUCCEEDED".equals(status)) {
+            job.setAttemptCount(0);
+        }
         syncJobMapper.updateById(job);
     }
 

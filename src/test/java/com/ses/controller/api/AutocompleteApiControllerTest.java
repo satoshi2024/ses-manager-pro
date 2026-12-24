@@ -52,6 +52,8 @@ class AutocompleteApiControllerTest {
     @MockitoBean private CostCenterService costCenterService;
     @MockitoBean private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
     @MockitoBean private com.ses.mapper.ProjectMapper projectMapper;
+    @MockitoBean private com.ses.mapper.CandidateMapper candidateMapper;
+    @MockitoBean private com.ses.mapper.CustomerContactMapper customerContactMapper;
 
     @BeforeEach
     void bindTenant() {
@@ -128,6 +130,61 @@ class AutocompleteApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].id").value(1))
                 .andExpect(jsonPath("$.data[0].name").value("株式会社ルート"));
+    }
+
+
+    @Test
+    void engineerOptions_idとnameを持つオブジェクト配列を返す() throws Exception {
+        when(dataScopeService.isScoped()).thenReturn(false);
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        when(tenantOwnershipResolver.resolveEngineerIds("default")).thenReturn(Set.of(30L));
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setId(30L);
+        engineer.setFullName("山田太郎");
+        when(tenantOwnershipResolver.selectEngineers("default", Set.of(30L), null, null, null))
+                .thenReturn(List.of(engineer));
+
+        mockMvc.perform(get("/api/autocomplete/engineer-options").with(authentication("HR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(30))
+                .andExpect(jsonPath("$.data[0].name").value("山田太郎"));
+    }
+
+    @Test
+    void candidateOptionsとcustomerContactOptions_idとnameを返す() throws Exception {
+        when(dataScopeService.isScoped()).thenReturn(false);
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        com.ses.entity.Candidate candidate = new com.ses.entity.Candidate();
+        candidate.setId(40L);
+        candidate.setName("候補者花子");
+        when(candidateMapper.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(candidate));
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setCompanyName("株式会社テスト");
+        when(tenantOwnershipResolver.selectCustomers("default", Set.of(10L), null))
+                .thenReturn(List.of(customer));
+        com.ses.entity.CustomerContact contact = new com.ses.entity.CustomerContact();
+        contact.setId(50L);
+        contact.setCustomerId(10L);
+        contact.setName("担当次郎");
+        when(customerContactMapper.selectListForTenant(
+                org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq("default"),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(List.of(contact));
+
+        mockMvc.perform(get("/api/autocomplete/candidate-options").with(authentication("営業")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(40))
+                .andExpect(jsonPath("$.data[0].name").value("候補者花子"));
+        mockMvc.perform(get("/api/autocomplete/customer-contact-options")
+                        .with(authentication("営業")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(50))
+                .andExpect(jsonPath("$.data[0].name").value("株式会社テスト／担当次郎"));
     }
 
     private RequestPostProcessor authentication(String role) {

@@ -16,6 +16,11 @@ public final class HealthRules {
     private HealthRules() {
     }
 
+    /** 年度は4月始まり（1〜3月は前年度）。暦年で扱うと年度の計画・集計がずれる。 */
+    public static int fiscalYear(LocalDate date) {
+        return date.getMonthValue() >= 4 ? date.getYear() : date.getYear() - 1;
+    }
+
     /** 対象判定の結果。reason は画面に出す理由コード（文言は messages）。 */
     public record Eligibility(boolean eligible, boolean recommended, String reason) {
     }

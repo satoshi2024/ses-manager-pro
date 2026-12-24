@@ -72,13 +72,13 @@ public final class ActionPermissionResolver {
             Map.entry("file-quarantine", "file-quarantine"),
             Map.entry("identity-providers", "identity-provider"),
             Map.entry("invoices", "invoice"),
-            // 面談（#1254）。V268のm_menu・interview.* seedと対にする。
+            // 面談（#1254）。V269のm_menu・interview.* seedと対にする。
             Map.entry("interviews", "interview"),
             // attendance-leave-overtime-compliance(S11/T071)。未登録のままだと/api/leaveが
             // 管理者を含む全roleで403になる(CRM-R2-P1-01と同じ罠)。V98の権限seedと対にする。
             Map.entry("leave", "leave"),
             // 労働条件台帳・通知書・雇用契約期限（#1257〜#1259）。未登録のままだと
-            // /api/labor-conditions/** が管理者を含む全roleで403になる。V265の
+            // /api/labor-conditions/** が管理者を含む全roleで403になる。V266の
             // role-hr / role-manager への labor-condition.* seed と対にする。営業には付けない。
             Map.entry("labor-conditions", "labor-condition"),
             Map.entry("lifecycle", "lifecycle"),
@@ -487,7 +487,7 @@ public final class ActionPermissionResolver {
                 Map.entry("/analytics", "analytics"),
                 Map.entry("/ai", "ai"),
                 Map.entry("/lifecycle", "lifecycle"),
-                // 雇用契約の期限（#1259）の画面。V267のm_menu labor-contract-deadlinesと対にする。
+                // 雇用契約の期限（#1259）の画面。V268のm_menu labor-contract-deadlinesと対にする。
                 Map.entry("/labor-contract-deadlines", "labor-condition"),
                 // 休日の設定（V210 の m_menu work-calendar と対）
                 Map.entry("/work-calendar", "work-calendar"),

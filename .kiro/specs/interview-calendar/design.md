@@ -1,7 +1,7 @@
 # 設計
 
-- 表: V268 `t_interview_schedule/participant/history`、V269 `t_interview_slot/mail/reminder`
-  （+ `last_mail_delivery_id`、メールひな型4種、通知設定）、V270
+- 表: V269 `t_interview_schedule/participant/history`、V270 `t_interview_slot/mail/reminder`
+  （+ `last_mail_delivery_id`、メールひな型4種、通知設定）、V271
   `t_user_calendar_subscription/user_calendar_connection/calendar_sync_job`。
   各表は同じ migration で `m_pii_data_element` へ登録（DB-174〜182）。
 - API: `/api/interviews`（resource `interview`、menu `interview`、role-sales/hr/managerへ

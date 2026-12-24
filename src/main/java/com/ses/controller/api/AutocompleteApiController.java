@@ -33,6 +33,8 @@ public class AutocompleteApiController {
     private final com.ses.service.CostCenterService costCenterService;
     private final com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
     private final com.ses.mapper.ProjectMapper projectMapper;
+    private final com.ses.mapper.CandidateMapper candidateMapper;
+    private final com.ses.mapper.CustomerContactMapper customerContactMapper;
 
     @GetMapping("/engineers")
     public ApiResult<List<String>> getEngineers() {
@@ -236,6 +238,59 @@ public class AutocompleteApiController {
                 .map(user -> new com.ses.dto.organization.AssignableUserDto(
                         user.getId(), user.getUsername(), user.getRealName(), user.getRole()))
                 .collect(Collectors.toList()));
+    }
+
+    /**
+     * 要員の選択肢（id + 氏名）。面談の参加者・健康管理の対象者を
+     * 番号の手入力にしないためのもの。可視範囲は {@link #getEngineers()} と同じ。
+     */
+    @GetMapping("/engineer-options")
+    public ApiResult<List<com.ses.dto.common.OptionDto>> getEngineerOptions() {
+        java.util.Set<Long> ids = effectiveEngineerIds();
+        if (ids.isEmpty()) return ApiResult.success(List.of());
+        return ApiResult.success(tenantOwnershipResolver.selectEngineers(
+                        AccountingTenantContextHolder.requireTenantContext(), ids, null, null, null)
+                .stream()
+                .map(e -> new com.ses.dto.common.OptionDto(e.getId(), e.getFullName()))
+                .sorted(java.util.Comparator.comparing(com.ses.dto.common.OptionDto::getId))
+                .collect(Collectors.toList()));
+    }
+
+    /** 候補者の選択肢（id + 氏名）。同じtenantの候補者だけ。 */
+    @GetMapping("/candidate-options")
+    public ApiResult<List<com.ses.dto.common.OptionDto>> getCandidateOptions() {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        return ApiResult.success(candidateMapper.selectList(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                com.ses.entity.Candidate>()
+                                .eq(com.ses.entity.Candidate::getTenantId, tenantId)
+                                .orderByAsc(com.ses.entity.Candidate::getId))
+                .stream()
+                .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getName()))
+                .collect(Collectors.toList()));
+    }
+
+    /** 顧客担当者の選択肢（id + 会社名／担当者名）。見える顧客の担当者だけ。 */
+    @GetMapping("/customer-contact-options")
+    public ApiResult<List<com.ses.dto.common.OptionDto>> getCustomerContactOptions() {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        java.util.Set<Long> customerIds = effectiveCustomerIds();
+        java.util.Map<Long, String> companyNames = tenantOwnershipResolver
+                .selectCustomers(tenantId, customerIds, null).stream()
+                .collect(Collectors.toMap(Customer::getId, Customer::getCompanyName,
+                        (a, b) -> a));
+        List<com.ses.dto.common.OptionDto> options = new java.util.ArrayList<>();
+        for (Long customerId : customerIds) {
+            for (com.ses.entity.CustomerContact contact : customerContactMapper
+                    .selectListForTenant(customerId, tenantId, null, java.time.LocalDate.now(),
+                            null)) {
+                String company = companyNames.get(customerId);
+                options.add(new com.ses.dto.common.OptionDto(contact.getId(),
+                        (company == null ? "" : company + "／") + contact.getName()));
+            }
+        }
+        options.sort(java.util.Comparator.comparing(com.ses.dto.common.OptionDto::getId));
+        return ApiResult.success(options);
     }
 
     /** ログインユーザー一覧オートコンプリート。管理者のみ利用可。 */
