@@ -45,7 +45,7 @@ window.AccountingIntegration = (function () {
         TAX_SALES_0: '売上税区分 (0%)',
         TAX_PURCHASE_10: '仕入税区分 (10%)',
         SECTION: '部門',
-        CUSTOMER: '顧客取引先',
+        CUSTOMER: '顧客取引先（旧種別）',
         ACCOUNT_OUTSOURCING: '外注費勘定科目',
         TAX_EXPENSE_10: '経費税区分 (10%)',
         COST_CENTER: '原価部門'
@@ -226,7 +226,10 @@ window.AccountingIntegration = (function () {
                 select.append(`<option value="${escapeHtml(String(c.id))}">${escapeHtml(c.provider)} (${escapeHtml(c.product)}) - ${escapeHtml(c.companyName || t('disconnected'))}</option>`);
                 if (idx === 0) currentConnId = c.id;
 
-                let statusBadge = c.status === 'CONNECTED' ? `<span class="badge bg-success">${escapeHtml(t('connected'))}</span>` :
+                // #1183: freee連携が無効なら接続行が残っていても「接続中」と出さない
+                let freeeDisabled = c.providerEnabled === false;
+                let statusBadge = freeeDisabled ? `<span class="badge bg-dark">${escapeHtml(t('freeeDisabled'))}</span>` :
+                    c.status === 'CONNECTED' ? `<span class="badge bg-success">${escapeHtml(t('connected'))}</span>` :
                     c.status === 'REAUTH_REQUIRED' ? `<span class="badge bg-warning text-dark">${escapeHtml(t('reauth'))}</span>` :
                         `<span class="badge bg-secondary">${escapeHtml(t('disconnected'))}</span>`;
 
@@ -267,16 +270,22 @@ window.AccountingIntegration = (function () {
     function connectionActions(c) {
         let html = '';
         let isFreee = String(c.provider || '').toLowerCase() === 'freee';
-        if (isFreee && canManage()) {
+        let freeeDisabled = c.providerEnabled === false;
+        if (isFreee && canManage() && !freeeDisabled) {
             let hasAuthorized = c.status === 'CONNECTED' || c.status === 'REAUTH_REQUIRED';
             let label = hasAuthorized ? t('btnFreeeReconnect') : t('btnFreeeConnect');
             let btnClass = c.status === 'CONNECTED' ? 'btn-outline-primary' : 'btn-primary';
             html += `<a class="btn btn-sm ${btnClass} me-2" href="/integrations/freee/authorize?target=accounting&connectionId=${encodeURIComponent(String(c.id))}">`
                 + `<i class="bi bi-box-arrow-up-right me-1"></i>${escapeHtml(label)}</a>`;
         }
-        if (c.status === 'CONNECTED') {
+        if (c.status === 'CONNECTED' && !freeeDisabled) {
             html += `<button type="button" class="btn btn-sm btn-outline-secondary" data-health-conn-id="${escapeHtml(String(c.id))}">`
                 + `<i class="bi bi-activity me-1"></i>${escapeHtml(t('btnConnectionTest'))}</button>`;
+        }
+        // #1183: 会計接続も画面で解除できる（管理者だけ。無効構成でもローカルtokenを消せる）
+        if (isFreee && canManage() && (c.status === 'CONNECTED' || c.status === 'REAUTH_REQUIRED')) {
+            html += `<button type="button" class="btn btn-sm btn-outline-danger" data-disconnect-conn-id="${escapeHtml(String(c.id))}">`
+                + `<i class="bi bi-x-circle me-1"></i>${escapeHtml(t('btnFreeeDisconnect'))}</button>`;
         }
         return html ? `<div class="d-flex flex-wrap gap-1">${html}</div>` : '';
     }
@@ -296,6 +305,35 @@ window.AccountingIntegration = (function () {
             SES.toast.error(t('connectionUnhealthy'));
         }).always(function () {
             $btn.prop('disabled', false);
+        });
+    }
+
+    /** 会計接続の解除（#1183）。確認後にDELETEし、一覧を読み直す。 */
+    function disconnectConnection(connectionId, $btn) {
+        Swal.fire({
+            title: t('freeeDisconnectConfirmTitle'),
+            text: t('freeeDisconnectConfirmText'),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: t('btnFreeeDisconnect'),
+            cancelButtonText: t('btnCancelLabel')
+        }).then(function (result) {
+            if (!result.isConfirmed) return;
+            $btn.prop('disabled', true);
+            $.ajax({
+                url: '/api/accounting/connections/' + encodeURIComponent(connectionId),
+                type: 'DELETE'
+            }).done(function (res) {
+                if (res && res.code === 200) {
+                    SES.toast.success(t('freeeDisconnected'));
+                    loadConnections();
+                } else {
+                    SES.toast.error((res && res.message) || t('freeeDisconnectFailed'));
+                    $btn.prop('disabled', false);
+                }
+            }).fail(function () {
+                $btn.prop('disabled', false);
+            });
         });
     }
 
@@ -365,6 +403,9 @@ window.AccountingIntegration = (function () {
                         <button class="btn btn-xs btn-outline-secondary btn-edit-mapping" data-id="${m.id}" title="${escapeHtml(t('btnEdit'))}" aria-label="${escapeHtml(t('btnEdit'))}">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
                         </button>
+                        ${canManage() ? `<button class="btn btn-xs btn-outline-danger btn-delete-mapping" data-id="${m.id}" title="${escapeHtml(t('btnDelete'))}" aria-label="${escapeHtml(t('btnDelete'))}">
+                            <i class="bi bi-trash" aria-hidden="true"></i>
+                        </button>` : ''}
                     </div></td>
                 </tr>`;
                 tbody.append(tr);
@@ -397,9 +438,79 @@ window.AccountingIntegration = (function () {
                     $('#modalExternalCode').val(target.externalCode || '');
                     let modal = getMapModal();
                     if (modal) modal.show();
+                    loadMappingOptions();
                 }
             });
+
+            $('.btn-delete-mapping').on('click', function () {
+                let id = $(this).data('id');
+                Swal.fire({
+                    title: t('deleteMappingConfirmTitle'),
+                    text: t('deleteMappingConfirmText'),
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: t('btnDelete'),
+                    cancelButtonText: t('btnCancelLabel')
+                }).then(function (result) {
+                    if (!result.isConfirmed) return;
+                    $.ajax({
+                        url: '/api/accounting/mappings/' + id,
+                        type: 'DELETE'
+                    }).done(function () {
+                        SES.toast.success(t('mappingDeleted'));
+                        loadMappings(connectionId);
+                    });
+                });
+            });
         });
+    }
+
+    /**
+     * マッピング登録の候補（#1177）。内部キーは顧客・BP会社・固定キー、外部IDはfreeeマスタを
+     * 名前で選べるようにする。候補が取れない種別・未接続では選択欄を隠して手入力へ倒す。
+     */
+    function loadMappingOptions() {
+        let objectType = $('#modalObjectType').val();
+        let connectionId = $('#modalConnId').val() || currentConnId;
+        fillMappingOptions($('#modalInternalSelect'), [], null);
+        fillMappingOptions($('#modalExternalSelect'), [], null);
+        if (!canManage() || !objectType) return;
+        $.ajax({
+            url: '/api/accounting/mappings/internal-options?objectType=' + encodeURIComponent(objectType),
+            type: 'GET'
+        }).done(function (res) {
+            if (objectType !== $('#modalObjectType').val()) return;
+            fillMappingOptions($('#modalInternalSelect'), (res && res.data) || [], $('#modalInternalCode').val());
+        });
+        if (!connectionId) return;
+        $.ajax({
+            url: '/api/accounting/mappings/external-options?connectionId=' + encodeURIComponent(connectionId)
+                + '&objectType=' + encodeURIComponent(objectType),
+            type: 'GET'
+        }).done(function (res) {
+            if (objectType !== $('#modalObjectType').val()) return;
+            let options = (res && res.data) || [];
+            fillMappingOptions($('#modalExternalSelect'), options, $('#modalExternalId').val());
+            if (options.length === 0) {
+                $('#modalExternalHint').text(t('externalOptionsUnavailable'));
+            }
+        }).fail(function () {
+            $('#modalExternalHint').text(t('externalOptionsUnavailable'));
+        });
+    }
+
+    function fillMappingOptions($select, options, currentValue) {
+        if (!options || options.length === 0) {
+            $select.empty().hide();
+            return;
+        }
+        let html = `<option value="">${escapeHtml(t('selectFromList'))}</option>` + options.map(function (o) {
+            return `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label || o.value)}</option>`;
+        }).join('');
+        $select.html(html).show();
+        if (currentValue && $select.find(`option[value="${CSS.escape(currentValue)}"]`).length) {
+            $select.val(currentValue);
+        }
     }
 
     // === ジョブ一覧 ===
@@ -851,16 +962,27 @@ window.AccountingIntegration = (function () {
     }
 
     // === 月次照合 ===
+    // 月を変えて続けて実行すると応答順が入れ替わり、別の月の結果が選んだ月の見出しで出る（#1176）。
+    // 最後に始めた問い合わせの応答だけを描画し、古い応答は捨てる。
+    let reconciliationSeq = 0;
     function loadReconciliation() {
         let month = $('#reconciliationMonth').val();
         if (!month) return;
+        let seq = ++reconciliationSeq;
 
         $.ajax({
-            url: '/api/accounting/reconciliation?month=' + month,
+            url: '/api/accounting/reconciliation?month=' + encodeURIComponent(month),
             type: 'GET'
         }).done(function (res) {
+            if (seq !== reconciliationSeq || month !== $('#reconciliationMonth').val()) return;
             let data = res.data;
             if (!data) return;
+
+            let resultMonth = data.month || month;
+            let heading = (window.SES && SES.i18n)
+                ? SES.i18n.t('accounting.reconcile.resultMonth', [resultMonth], resultMonth)
+                : resultMonth;
+            $('#reconcileResultMonth').text(heading).show();
 
             $('#reconcileSummaryCards').show();
             $('#reconcileTableCard').show();
@@ -972,6 +1094,10 @@ window.AccountingIntegration = (function () {
             testConnection($(this).attr('data-health-conn-id'), $(this));
         });
 
+        $('#connectionsContainer').on('click', 'button[data-disconnect-conn-id]', function () {
+            disconnectConnection($(this).attr('data-disconnect-conn-id'), $(this));
+        });
+
         // タブ切り替え時の自動ロード
         $('button[data-bs-toggle="tab"]').on('shown.bs.tab', function (e) {
             let target = $(e.target).attr('data-bs-target');
@@ -1006,6 +1132,7 @@ window.AccountingIntegration = (function () {
             $('#modalObjectType').trigger('change');
             let modal = getMapModal();
             if (modal) modal.show();
+            // 候補の取得は上の trigger('change') 側で行う
         });
 
         // 送信ガードが参照する内部キーは種別ごとに固定。空欄または既定値のときだけ補完する。
@@ -1020,6 +1147,23 @@ window.AccountingIntegration = (function () {
             let isDefault = !current || Object.values(FIXED_INTERNAL_CODES).indexOf(current) !== -1;
             let next = FIXED_INTERNAL_CODES[$(this).val()];
             if (isDefault && next !== undefined) $code.val(next);
+            loadMappingOptions();
+        });
+
+        $('#modalInternalSelect').on('change', function () {
+            if ($(this).val()) $('#modalInternalCode').val($(this).val());
+        });
+
+        $('#modalExternalSelect').on('change', function () {
+            let value = $(this).val();
+            if (!value) return;
+            $('#modalExternalId').val(value);
+            // 名称（"名前 (ID)" の名前部分）を外部コードへ入れる
+            let label = $(this).find('option:selected').text();
+            let suffix = ' (' + value + ')';
+            if (label.endsWith(suffix)) {
+                $('#modalExternalCode').val(label.substring(0, label.length - suffix.length));
+            }
         });
 
         $('#btnSaveMapping').on('click', function () {
@@ -1049,7 +1193,8 @@ window.AccountingIntegration = (function () {
                     SES.toast.error((res && res.message) || t('loadError'));
                     return;
                 }
-                SES.toast.success(t('mappingSaved'));
+                // 保存だけでは照合済みにならない。未検証であることを明示する（#1177）
+                SES.toast.warning(t('mappingSavedUnverified'));
                 let modal = getMapModal();
                 if (modal) modal.hide();
                 loadMappings(currentConnId);
@@ -1082,6 +1227,12 @@ window.AccountingIntegration = (function () {
 
         $('#btnRunReconciliation').on('click', function () {
             loadReconciliation();
+        });
+
+        $('#btnCsvExport').on('click', function () {
+            let month = $('#reconciliationMonth').val();
+            if (!month) return;
+            window.location.href = '/api/accounting/csv-export?month=' + encodeURIComponent(month);
         });
 
         $('#btnSaveIgnore').on('click', function () {

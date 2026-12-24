@@ -35,6 +35,8 @@ const SAMPLE_FIELD_ORDER = [
     'project.startDate', 'project.endDate', 'project.requiredCount',
     'project.unitPriceMin', 'project.unitPriceMax',
     'projectSkill.skillName', 'projectSkill.isMust', 'projectSkill.skillId',
+    'projectSkill.mustSkillNames', 'projectSkill.niceSkillNames',
+    'proposal.proposedUnitPrice',
     'engineer.initialName', 'engineer.status', 'engineer.employmentType',
     'engineer.experienceYears', 'engineer.expectedUnitPrice', 'engineer.availableDate',
     'engineer.prefecture', 'engineer.nearestStation', 'engineer.railwayCompany',

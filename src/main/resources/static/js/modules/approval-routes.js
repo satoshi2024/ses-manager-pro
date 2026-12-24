@@ -9,6 +9,7 @@ $(function () {
     $('#approvalPreviewForm').on('submit', function (e) { e.preventDefault(); previewApprovalRoute(); });
     $('#approvalResponsibilityForm').on('submit', function (e) { e.preventDefault(); saveApprovalResponsibility(); });
     $('#approvalDelegationForm').on('submit', function (e) { e.preventDefault(); saveApprovalDelegation(); });
+    initApprovalStepBuilder();
 });
 
 /** 申請種別コードの業務表示名（#531）。未定義のコードは設定作業に必要なためコードのまま出す。 */
@@ -44,6 +45,9 @@ function loadApprovalRouteSelectOptions() {
     });
     $.get('/api/autocomplete/assignable-users', function (res) {
         if (res.code !== 200) return;
+        approvalRouteUsers = res.data || [];
+        refreshApprovalStepBuilderOptions();
+        if (approvalRoutesCache) renderApprovalRoutes(approvalRoutesCache);
         const options = (res.data || []).map(function (u) {
             return '<option value="' + u.id + '">' + SES.escapeHtml(approvalUserLabel(u)) + '</option>';
         }).join('');
@@ -85,7 +89,17 @@ function routeApproverTypeLabel(type) {
 /** ステップの承認者値。ROLEは日本語のロール名で保存されるため表示言語へ写す（#667）。 */
 function routeApproverValueLabel(step) {
     if (!step || !step.approverValue) return '';
-    return step.approverType === 'ROLE' ? approvalRoleLabel(step.approverValue) : step.approverValue;
+    if (step.approverType === 'ROLE') return approvalRoleLabel(step.approverValue);
+    // #1138: USERは利用者番号ではなく氏名で出す（番号は画面のどこにも出ないため）。
+    if (step.approverType === 'USER') {
+        const user = (approvalRouteUsers || []).find(function (u) { return String(u.id) === String(step.approverValue); });
+        return user ? approvalUserLabel(user) : '#' + step.approverValue;
+    }
+    if (step.approverType === 'PERMISSION_GROUP') {
+        const group = (approvalPermissionGroups || []).find(function (g) { return g.groupKey === step.approverValue; });
+        return group ? (group.groupName || group.groupKey) : step.approverValue;
+    }
+    return step.approverValue;
 }
 
 function routeNumber(value) { return value === '' ? null : Number(value); }
@@ -97,10 +111,15 @@ async function loadApprovalRoutes() {
     try { renderApprovalRoutes(await SES.api.get('/api/approval/routes')); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.fetchFail', '承認ルートの取得に失敗しました')); }
 }
 function renderApprovalRoutes(routes) {
+    approvalRoutesCache = routes;
     const body = $('#approvalRoutesBody').empty();
     // 対象ルートを選んでいない時は新規登録なので、送信ボタンの表示を切り替える（#959）
     const submitLabel = function () { $('#approvalRouteSubmit').text($('#approvalRouteIdSelect').val() ? SES.i18n.t('approval.routes.save', '新バージョンを登録') : SES.i18n.t('approval.routes.create', 'ルートを登録')); };
     $('#approvalRouteIdSelect').off('change.submitLabel').on('change.submitLabel', submitLabel);
+    $('#approvalRouteIdSelect').off('change.stepBuilder').on('change.stepBuilder', function () {
+        const route = (approvalRoutesCache || []).find(function (r) { return String(r.id) === String($(this).val()); });
+        if (route && route.steps && route.steps.length) setApprovalStepBuilderRows(route.steps);
+    });
     $('#approvalRouteForm').off('reset.submitLabel').on('reset.submitLabel', function () { setTimeout(submitLabel, 0); });
     const routeSelect = $('#approvalRouteIdSelect');
     const current = routeSelect.val();
@@ -151,7 +170,14 @@ async function deactivateApprovalRoute(id, route) {
     } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '承認ルートの無効化に失敗しました')); }
 }
 async function saveApprovalRoute() {
-    const f = $('#approvalRouteForm'); const steps = routeJson(f.find('[name=steps]').val()); if (!steps) return;
+    const f = $('#approvalRouteForm');
+    if (!approvalStepsJsonManual) syncApprovalStepsJson();
+    const steps = routeJson(f.find('[name=steps]').val()); if (!steps) return;
+    const incomplete = steps.some(function (s) {
+        return ['USER', 'ROLE', 'PERMISSION_GROUP'].indexOf(s.approverType) >= 0
+            && !(s.approverValue && String(s.approverValue).trim());
+    });
+    if (incomplete) { SES.toast.error(SES.i18n.t('approval.routes.stepApproverRequired', '承認ステップの相手を選んでください')); return; }
     const body = { routeId: routeNumber(f.find('[name=routeId]').val()), requestType: f.find('[name=requestType]').val(), applicantRoleCondition: f.find('[name=applicantRoleCondition]').val().trim() || null, organizationId: routeNumber(f.find('[name=organizationId]').val()), minAmount: routeNumber(f.find('[name=minAmount]').val()), maxAmount: routeNumber(f.find('[name=maxAmount]').val()), validFrom: f.find('[name=validFrom]').val(), validTo: routeDate(f.find('[name=validTo]').val()), steps: steps };
     try { await SES.api.post('/api/approval/routes', body); SES.toast.success(SES.i18n.t('approval.routes.saved', '承認ルートの新バージョンを登録しました')); f[0].reset(); loadApprovalRoutes(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '承認ルートの保存に失敗しました')); }
 }
@@ -268,4 +294,147 @@ async function deleteApprovalDelegation(id, row) {
         SES.toast.success(SES.i18n.t('approval.routes.delegationDeleted', '代理設定を削除しました'));
         loadApprovalDelegations();
     } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.deleteFail', '代理の削除に失敗しました')); }
+}
+
+
+/* ---- #1138 承認ステップ・ビルダー ----
+ * 段（stepNo）の小さい順に進む。同じ段の複数行は全員承認（各行が1slot）、
+ * ROLE/PERMISSION_GROUPの1行は候補の誰か1人で進む。生成JSONは従来形式のまま
+ * （parallelGroupは段番号と同値）で、JSON欄は詳細設定・互換用に残す。 */
+let approvalRouteUsers = [];
+let approvalPermissionGroups = [];
+let approvalRoutesCache = null;
+let approvalStepsJsonManual = false;
+const APPROVAL_STEP_TYPES = ['USER', 'ROLE', 'PERMISSION_GROUP', 'APPLICANT_MANAGER', 'ORGANIZATION_MANAGER', 'FINANCE_MANAGER'];
+const APPROVAL_STEP_ROLES = ['管理者', '営業', 'HR', 'マネージャー', '要員'];
+
+function approvalStepValueOptions(type, selected) {
+    const placeholder = '<option value="">' + SES.escapeHtml(SES.i18n.t('approval.routes.selectApprover', '承認者を選択...')) + '</option>';
+    if (type === 'USER') {
+        return placeholder + approvalRouteUsers.map(function (u) {
+            return '<option value="' + SES.escapeHtml(u.id) + '"' + (String(u.id) === String(selected) ? ' selected' : '') + '>'
+                + SES.escapeHtml(approvalUserLabel(u)) + '</option>';
+        }).join('');
+    }
+    if (type === 'ROLE') {
+        return placeholder + APPROVAL_STEP_ROLES.map(function (role) {
+            return '<option value="' + SES.escapeHtml(role) + '"' + (role === selected ? ' selected' : '') + '>'
+                + SES.escapeHtml(approvalRoleLabel(role)) + '</option>';
+        }).join('');
+    }
+    if (type === 'PERMISSION_GROUP') {
+        return placeholder + approvalPermissionGroups.map(function (g) {
+            return '<option value="' + SES.escapeHtml(g.groupKey) + '"' + (g.groupKey === selected ? ' selected' : '') + '>'
+                + SES.escapeHtml(g.groupName || g.groupKey) + '</option>';
+        }).join('');
+    }
+    return '<option value="">' + SES.escapeHtml(SES.i18n.t('approval.routes.approverAutoResolved', '責任者割当てから自動で決まります')) + '</option>';
+}
+
+function approvalStepRowHtml(step) {
+    const typeOptions = APPROVAL_STEP_TYPES.map(function (type) {
+        return '<option value="' + type + '"' + (type === step.approverType ? ' selected' : '') + '>'
+            + SES.escapeHtml(routeApproverTypeLabel(type)) + '</option>';
+    }).join('');
+    const valueDisabled = ['USER', 'ROLE', 'PERMISSION_GROUP'].indexOf(step.approverType) < 0 ? ' disabled' : '';
+    return '<div class="row g-2 align-items-end approval-step-row border rounded p-2 mx-0">'
+        + '<div class="col-4 col-md-2"><label class="form-label small">' + SES.escapeHtml(SES.i18n.t('approval.routes.stepNo', '段')) + '</label>'
+        + '<input type="number" min="1" class="form-control form-control-sm approval-step-no" value="' + SES.escapeHtml(step.stepNo || 1) + '"></div>'
+        + '<div class="col-8 col-md-3"><label class="form-label small">' + SES.escapeHtml(SES.i18n.t('approval.routes.approverType', '承認者の種類')) + '</label>'
+        + '<select class="form-select form-select-sm approval-step-type">' + typeOptions + '</select></div>'
+        + '<div class="col-8 col-md-4"><label class="form-label small">' + SES.escapeHtml(SES.i18n.t('approval.routes.approver', '承認者')) + '</label>'
+        + '<select class="form-select form-select-sm approval-step-value"' + valueDisabled + '>'
+        + approvalStepValueOptions(step.approverType, step.approverValue) + '</select></div>'
+        + '<div class="col-4 col-md-2"><label class="form-label small">' + SES.escapeHtml(SES.i18n.t('approval.routes.slaHours', '期限（時間）')) + '</label>'
+        + '<input type="number" min="1" class="form-control form-control-sm approval-step-sla" value="' + SES.escapeHtml(step.slaHours == null ? '' : step.slaHours) + '"></div>'
+        + '<div class="col-auto"><button type="button" class="btn btn-sm btn-outline-danger approval-step-remove">'
+        + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></div></div>';
+}
+
+function readApprovalStepBuilderRows() {
+    const rows = [];
+    $('#approvalStepBuilderRows .approval-step-row').each(function () {
+        const row = $(this);
+        const stepNo = Number(row.find('.approval-step-no').val()) || 1;
+        const sla = row.find('.approval-step-sla').val();
+        rows.push({
+            stepNo: stepNo,
+            parallelGroup: stepNo,
+            approverType: row.find('.approval-step-type').val(),
+            approverValue: row.find('.approval-step-value').val() || '',
+            slaHours: sla === '' ? null : Number(sla)
+        });
+    });
+    return rows;
+}
+
+function syncApprovalStepsJson() {
+    approvalStepsJsonManual = false;
+    $('#approvalRouteForm [name=steps]').val(JSON.stringify(readApprovalStepBuilderRows()));
+}
+
+function setApprovalStepBuilderRows(steps) {
+    const rows = (steps && steps.length ? steps : [{ stepNo: 1, approverType: 'ORGANIZATION_MANAGER', approverValue: '', slaHours: null }])
+        .slice().sort(function (a, b) { return (a.stepNo || 1) - (b.stepNo || 1); });
+    $('#approvalStepBuilderRows').html(rows.map(approvalStepRowHtml).join(''));
+    syncApprovalStepsJson();
+}
+
+function refreshApprovalStepBuilderOptions() {
+    // 利用者・権限グループの選択肢が届いたら、選択中の値を保って作り直す。
+    if ($('#approvalStepBuilderRows .approval-step-row').length) {
+        setApprovalStepBuilderRows(readApprovalStepBuilderRows());
+    }
+}
+
+function initApprovalStepBuilder() {
+    if (!$('#approvalStepBuilderRows').length) return;
+    let initial = null;
+    try { initial = JSON.parse($('#approvalRouteForm [name=steps]').val()); } catch (e) { initial = null; }
+    setApprovalStepBuilderRows(initial && initial.length && initial[0].approverValue
+        ? initial : [{ stepNo: 1, approverType: 'ORGANIZATION_MANAGER', approverValue: '', slaHours: null }]);
+    $.get('/api/permission-groups', function (res) {
+        if (res.code !== 200) return;
+        approvalPermissionGroups = (res.data || []).filter(function (g) { return g.enabled == null || g.enabled === 1; });
+        refreshApprovalStepBuilderOptions();
+        if (approvalRoutesCache) renderApprovalRoutes(approvalRoutesCache);
+    });
+    $('#approvalStepAdd').on('click', function () {
+        const rows = readApprovalStepBuilderRows();
+        const next = rows.reduce(function (max, r) { return Math.max(max, r.stepNo || 1); }, 0) + 1;
+        rows.push({ stepNo: next, approverType: 'ROLE', approverValue: '管理者', slaHours: null });
+        setApprovalStepBuilderRows(rows);
+    });
+    $('#approvalStepAddParallel').on('click', function () {
+        const rows = readApprovalStepBuilderRows();
+        const last = rows.length ? rows[rows.length - 1].stepNo : 1;
+        rows.push({ stepNo: last, approverType: 'USER', approverValue: '', slaHours: null });
+        setApprovalStepBuilderRows(rows);
+    });
+    $('#approvalStepBuilderRows').on('change input', '.approval-step-no, .approval-step-sla', syncApprovalStepsJson);
+    $('#approvalStepBuilderRows').on('change', '.approval-step-type', function () {
+        const row = $(this).closest('.approval-step-row');
+        const type = $(this).val();
+        const value = row.find('.approval-step-value');
+        value.html(approvalStepValueOptions(type, ''));
+        value.prop('disabled', ['USER', 'ROLE', 'PERMISSION_GROUP'].indexOf(type) < 0);
+        syncApprovalStepsJson();
+    });
+    $('#approvalStepBuilderRows').on('change', '.approval-step-value', syncApprovalStepsJson);
+    $('#approvalStepBuilderRows').on('click', '.approval-step-remove', function () {
+        const rows = readApprovalStepBuilderRows();
+        const index = $('#approvalStepBuilderRows .approval-step-row').index($(this).closest('.approval-step-row'));
+        rows.splice(index, 1);
+        setApprovalStepBuilderRows(rows);
+    });
+    $('#approvalRouteForm [name=steps]').on('input', function () { approvalStepsJsonManual = true; });
+    $('#approvalStepLoadJson').on('click', function () {
+        const steps = routeJson($('#approvalRouteForm [name=steps]').val());
+        if (steps) setApprovalStepBuilderRows(steps);
+    });
+    $('#approvalRouteForm').on('reset.stepBuilder', function () {
+        setTimeout(function () {
+            setApprovalStepBuilderRows([{ stepNo: 1, approverType: 'ORGANIZATION_MANAGER', approverValue: '', slaHours: null }]);
+        }, 0);
+    });
 }

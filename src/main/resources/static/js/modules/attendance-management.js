@@ -47,7 +47,7 @@
             const canReopen = flags.canReopen === 'true';
             const months = page.months || [];
             document.getElementById('attendanceManagementBody').innerHTML = months.length === 0
-                ? `<tr><td colspan="4" class="text-muted">${esc(SES.i18n.t('attendance.empty', '該当する勤怠がありません'))}</td></tr>`
+                ? `<tr><td colspan="7" class="text-muted">${esc(SES.i18n.t('attendance.empty', '該当する勤怠がありません'))}</td></tr>`
                 : months.map(row => {
                 const id = encodeURIComponent(row.engineerId);
                 const m = encodeURIComponent(month.value);
@@ -62,8 +62,12 @@
                 if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
                 const mins = Number(row.workedMinutes || 0);
                 const hoursDisplay = `${mins.toLocaleString()}${esc(SES.i18n.t('attendance.minutesUnit', '分'))} <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
+                // #1132: 承認・締めの前に月の時間外・深夜・休日が見えるようにする。
+                const overtimeDisplay = minutesWithHours(row.overtimeMinutes);
+                const lateNightDisplay = minutesWithHours(row.lateNightMinutes);
+                const holidayDisplay = minutesWithHours(row.holidayMinutes);
                 const highlighted = highlightEngineerId && String(row.engineerId) === highlightEngineerId;
-                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
+                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap">${overtimeDisplay}</td><td class="text-end text-nowrap">${lateNightDisplay}</td><td class="text-end text-nowrap">${holidayDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             const highlightedRow = document.querySelector('#attendanceManagementBody tr.table-warning');
             // 対象の要員が後ろのページにいる時は、見つかるまで順に送る（最初の1回だけ。#991）。
@@ -105,12 +109,15 @@
                 const days = data.data || [];
                 if (!body) return;
                 body.innerHTML = days.length === 0
-                    ? `<tr><td colspan="7" class="text-muted">${esc(SES.i18n.t('attendance.noRecord', 'まだ入力がありません'))}</td></tr>`
+                    ? `<tr><td colspan="10" class="text-muted">${esc(SES.i18n.t('attendance.noRecord', 'まだ入力がありません'))}</td></tr>`
                     : days.map(day => `<tr><td class="text-nowrap">${esc(day.workDate || '-')}</td>`
                         + `<td class="text-nowrap">${esc(day.clockIn || '-')}</td>`
                         + `<td class="text-nowrap">${esc(day.clockOut || '-')}</td>`
                         + `<td class="text-end">${esc(day.breakMinutes ?? 0)}</td>`
                         + `<td class="text-end">${esc(day.workedMinutes ?? 0)}</td>`
+                        + `<td class="text-end">${esc(day.overtimeMinutes ?? 0)}</td>`
+                        + `<td class="text-end">${esc(day.lateNightMinutes ?? 0)}</td>`
+                        + `<td class="text-end">${esc(day.holidayMinutes ?? 0)}</td>`
                         + `<td class="text-nowrap">${esc(workTypeLabel(day.workType))}</td>`
                         + `<td>${esc(day.remarks || '')}</td></tr>`).join('');
             }).catch(error => {
@@ -119,6 +126,10 @@
                     errorEl.classList.remove('d-none');
                 }
             });
+    }
+    function minutesWithHours(value) {
+        const mins = Number(value || 0);
+        return `${mins.toLocaleString()}${esc(SES.i18n.t('attendance.minutesUnit', '分'))} <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
     }
     function statusBadge(status) {
         const map = {
@@ -266,6 +277,12 @@
                 const providerLabel = SES.i18n.t('attendance.sync.provider.' + status.provider, status.provider || '');
                 provider.textContent = SES.i18n.t('attendance.sync.provider', '連携先') + ': ' + providerLabel
                     + (status.providerAvailable ? '' : ' (' + SES.i18n.t('attendance.sync.unavailable', '未接続・CSV出力をご利用ください') + ')');
+                // #1180: 本番で模擬連携のままでは送信・照合取得できないことを明示し、ボタンも止める
+                const mockBlocked = status.mockBlockedInProduction === true;
+                const warning = document.getElementById('attendanceSyncMockWarning');
+                if (warning) warning.classList.toggle('d-none', !mockBlocked);
+                if (syncRunPush) syncRunPush.disabled = mockBlocked;
+                if (syncRunPull) syncRunPull.disabled = mockBlocked;
                 renderResult(status.lastResult);
             }).catch(() => {});
         }

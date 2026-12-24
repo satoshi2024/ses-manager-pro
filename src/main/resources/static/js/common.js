@@ -80,6 +80,66 @@ const SES = {
     },
 
     /**
+     * 要員未紐付けアカウントの本人ポータル案内（#1192）。
+     * どの /my 画面でも同じ案内を出し、入力欄・ボタンを無効化する。
+     * 判定はサーバーの文言（error.my.notLinked / error.attendance.notLinked）で行い、
+     * 本当の権限エラー（403）を未紐付けの説明で覆わない。
+     */
+    myNotLinked: {
+        shown: false,
+        isMessage: function(message) {
+            if (!message) return false;
+            return message === SES.i18n.t('error.my.notLinked')
+                || message === SES.i18n.t('error.attendance.notLinked')
+                // MyLifecycleApiController の fallback 文言
+                || message === '要員アカウントが紐付けられていません';
+        },
+        show: function() {
+            if (!document.querySelector) return;
+            const main = document.querySelector('main.content-area') || document.querySelector('main');
+            if (!main) return;
+            if (!document.getElementById('my-not-linked-guide')) {
+                const box = document.createElement('div');
+                box.id = 'my-not-linked-guide';
+                box.className = 'alert alert-warning mb-3';
+                box.setAttribute('role', 'alert');
+                const title = document.createElement('div');
+                title.className = 'fw-bold mb-1';
+                title.textContent = SES.i18n.t('error.my.notLinked');
+                const guide = document.createElement('div');
+                guide.className = 'small';
+                guide.textContent = SES.i18n.t('my.notLinked.guide');
+                box.appendChild(title);
+                box.appendChild(guide);
+                main.insertBefore(box, main.firstChild);
+            }
+            this.shown = true;
+            // 案内だけでは入力欄が使えてしまう画面（勤怠・休暇・給与等）があるため、
+            // 本文内の入力・ボタンを止める。ナビ・ログアウトは main の外なので触らない。
+            main.querySelectorAll('input, select, textarea, button').forEach(function(el) {
+                el.disabled = true;
+            });
+            main.querySelectorAll('a.btn').forEach(function(el) {
+                el.classList.add('disabled');
+                el.setAttribute('aria-disabled', 'true');
+                el.setAttribute('tabindex', '-1');
+            });
+        },
+        /** /my 配下では最初に紐付けを確認し、未紐付けなら画面ごとのAPI結果を待たず案内する。 */
+        checkPage: function() {
+            const path = window.location.pathname || '';
+            if (path !== '/my' && path.indexOf('/my/') !== 0) return;
+            SES.api.get('/api/my/session-context', {}, { suppressForbiddenToast: true })
+                .catch(function(err) {
+                    if (err && SES.myNotLinked.isMessage(err.serverMessage)) {
+                        SES.myNotLinked.show();
+                    }
+                    // それ以外の失敗は各画面の取得結果に任せる（ここでは何も出さない）。
+                });
+        }
+    },
+
+    /**
      * API呼出ユーティリティ
      * fetch APIのラッパー。CSRF対策、共通エラーハンドリングを含む。
      */
@@ -177,22 +237,37 @@ const SES = {
                         options.stepUpRetried = true;
                         return this._fetch(url, options);
                     }
+                    let serverMessage = null;
+                    try {
+                        const errBody = await response.json();
+                        if (errBody && errBody.message) serverMessage = errBody.message;
+                    } catch (_) { /* JSONでない403は文言なしで扱う */ }
+                    // 要員未紐付け（#1192）は「アクセス権限がありません」だけにせず、
+                    // 全 /my 画面共通の案内を出して入力を止める。例外の文言も
+                    // 英語の 'Forbidden' ではなく案内の題名にして、画面側が
+                    // error.message をそのまま出しても意味が分かるようにする。
+                    if (SES.myNotLinked.isMessage(serverMessage)) {
+                        SES.myNotLinked.show();
+                        const notLinked = new Error(SES.i18n.t('error.my.notLinked'));
+                        notLinked.status = 403;
+                        notLinked.serverMessage = serverMessage;
+                        notLinked.notLinked = true;
+                        throw notLinked;
+                    }
                     if (options.suppressForbiddenToast) {
                         // 画面側が403の理由を表示する呼出し（#770）。サーバーの文言を
                         // 例外へ載せて渡し、共通トーストと二重に出さない。文言が読めない
                         // 場合も status は渡すので、画面は権限エラーとして表示できる。
-                        let serverMessage = null;
-                        try {
-                            const errBody = await response.json();
-                            if (errBody && errBody.message) serverMessage = errBody.message;
-                        } catch (_) { /* JSONでない403は文言なしで画面へ渡す */ }
                         const forbidden = new Error('Forbidden');
                         forbidden.status = 403;
                         forbidden.serverMessage = serverMessage;
                         throw forbidden;
                     }
                     SES.toast.error(SES.i18n.t('error.http.403'));
-                    throw new Error('Forbidden');
+                    const forbiddenError = new Error('Forbidden');
+                    forbiddenError.status = 403;
+                    forbiddenError.serverMessage = serverMessage;
+                    throw forbiddenError;
                 }
                 if (response.status >= 500) {
                     SES.toast.error(SES.i18n.t('error.server'));
@@ -654,7 +729,7 @@ const SES = {
             return (items || [])
                 .map(function(item) {
                     const obj = (typeof item === 'string') ? { value: item } : (item || {});
-                    return { value: obj.value == null ? '' : String(obj.value), label: obj.label || '', norm: self.normalize(obj.value) };
+                    return { value: obj.value == null ? '' : String(obj.value), label: obj.label || '', id: obj.id, norm: self.normalize(obj.value) };
                 })
                 .filter(function(item) { return item.value !== ''; });
         },
@@ -1822,6 +1897,9 @@ SES.pwa = {
 document.addEventListener('DOMContentLoaded', function() {
     // 1. サイドバー初期化（モバイルトグル等）
     SES.sidebar.init();
+
+    // 本人ポータル（/my 配下）の要員未紐付け案内（#1192）
+    SES.myNotLinked.checkPage();
     
     // 3. 通知の初期化
     SES.notification.load();

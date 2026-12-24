@@ -851,7 +851,17 @@
                 { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',
                   'datetime-local': 'yyyy-MM-ddTHH:mm' }[type]);
         }
-        input.addEventListener('focus', function () { if (!suppressOpen) open(input); });
+        // #1127: SweetAlert2は開いた直後に入力欄へ自動フォーカスするため、focusで
+        // 開くと初期値入りの日付窓（input:'date' + inputValue）でカレンダーが
+        // OK/キャンセルを隠す。Swal内の初回focusだけ開かず、欄のクリック・
+        // 下矢印・タブで離れて戻る再focusでは開く（全Swal日付窓に共通）。
+        // enhance時点で既にフォーカス済みなら自動フォーカスは済んでいるので抑止しない。
+        var suppressInitialSwalFocus = !!input.closest('.swal2-container')
+            && document.activeElement !== input;
+        input.addEventListener('focus', function () {
+            if (suppressInitialSwalFocus) { suppressInitialSwalFocus = false; return; }
+            if (!suppressOpen) open(input);
+        });
         input.addEventListener('click', function () {
             if (!popup || !current || current.input !== input) open(input);
         });

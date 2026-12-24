@@ -29,7 +29,8 @@ const APPROVAL_DIFF_VALUE_KEYS = {
     REJECTED: 'approval.diffValue.REJECTED',
     CANCELLED: 'approval.diffValue.CANCELLED',
     PENDING: 'approval.diffValue.PENDING',
-    WAIVED: 'approval.diffValue.WAIVED'
+    WAIVED: 'approval.diffValue.WAIVED',
+    'approval.diffValue.bpPortal': 'approval.diffValue.bpPortal'
 };
 
 const APPROVAL_ACTION_KEYS = {
@@ -125,6 +126,7 @@ $(function () {
             loadApprovalList(1);
         });
         $('#approvalSearchForm').on('submit', function (e) { e.preventDefault(); loadApprovalList(1); });
+        $('#approvalInboxScope').on('change', function () { loadApprovalList(1); });
     }
     if ($('#approvalDetailPage').length) {
         ensureApprovalUserMap().always(function () {
@@ -140,7 +142,9 @@ function showApprovalApiError(error, fallback) {
 
 function approvalView() {
     const page = $('.approval-page').data('approval-view');
-    return page || 'inbox';
+    if (page) return page;
+    // #1139: 受信箱は既定で自分の番のみ。全体表示へ切り替えると他人の番も見られる。
+    return $('#approvalInboxScope').val() || 'inbox';
 }
 
 async function loadApprovalList(page) {
@@ -155,7 +159,7 @@ async function loadApprovalList(page) {
 function renderApprovalList(data) {
     const body = $('#approvalTableBody').empty();
     const footer = $('#approvalPaginationInfo').closest('.card-footer');
-    const colCount = approvalView() === 'mine' ? 7 : 8;
+    const colCount = approvalView() === 'mine' ? 7 : 9;
     if (!data || !data.records || data.records.length === 0) {
         body.append('<tr><td colspan="' + colCount + '" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('approval.empty', '該当する申請はありません')) + '</td></tr>');
         $('#approvalPaginationInfo').text(''); $('#approvalPagination').empty(); footer.addClass('d-none'); return;
@@ -169,7 +173,12 @@ function renderApprovalList(data) {
         body.append('<tr><td class="text-nowrap"><a href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(r.requestNo || ('#' + r.id)) + '</a></td>'
             + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
-            + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>')
+            + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>'
+                + '<td class="text-nowrap">' + SES.escapeHtml((r.currentApproverNames || []).join(', ') || '-')
+                + (r.myTurn ? ' <span class="status-badge status-info text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.inbox.myTurn', '自分の番')) + '</span>'
+                    : (r.currentApproverNames && r.currentApproverNames.length
+                        ? ' <span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.inbox.notMyTurn', '自分の番ではありません')) + '</span>' : ''))
+                + '</td>')
             + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
             + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
     });
@@ -212,7 +221,9 @@ function renderApprovalDetail(data) {
         + summaryItem(SES.i18n.t('approval.table.status', '状態'), approvalStatusBadge(data.status))
         + summaryItem(SES.i18n.t('approval.table.amount', '金額'), SES.escapeHtml(data.amountSnapshot == null ? '-' : SES.util.formatCurrency(data.amountSnapshot)))
         + summaryItem(SES.i18n.t('approval.table.applicant', '申請者'), SES.escapeHtml(approvalUserDisplay(data.applicantId, data.applicantName)))
-        + summaryItem(SES.i18n.t('approval.table.requestedAt', '申請日時'), SES.escapeHtml(approvalFormatDateTime(data.requestedAt))));
+        + summaryItem(SES.i18n.t('approval.table.requestedAt', '申請日時'), SES.escapeHtml(approvalFormatDateTime(data.requestedAt)))
+        + summaryItem(SES.i18n.t('approval.table.currentApprover', '承認者'),
+            SES.escapeHtml((data.currentApproverNames || []).join(', ') || '-')));
     if (data.targetUrl) $('#approvalTargetLink').attr('href', data.targetUrl).removeClass('d-none'); else $('#approvalTargetLink').addClass('d-none');
     $('#approvalExportLink').attr('href', '/api/approval/requests/' + encodeURIComponent(data.id) + '/export');
     const diff = $('#approvalDiffBody').empty();
@@ -258,6 +269,14 @@ function renderApprovalActions(data) {
     if (data.canResubmit) actions.append(approvalActionButton('resubmit', 'btn-primary', 'approval.action.resubmit'));
     if (data.canApprove) actions.append(approvalActionButton('approve', 'btn-success', 'approval.action.approve'));
     if (actions.children().length) actions.find('button').on('click', function () { submitApprovalAction($(this).data('action'), data); });
+    // #1139: ボタンが無い理由（自分の番ではない等）を出す。全体表示から開いた管理者向け。
+    if (!data.canApprove && !data.canReject && !data.canReturn && !data.canWithdraw && !data.canResubmit
+            && data.status === 'in_review') {
+        const approvers = (data.currentApproverNames || []).join(', ');
+        actions.append('<div class="text-muted small">' + SES.escapeHtml(approvers
+            ? SES.i18n.t('approval.detail.notMyTurn', [approvers], 'この申請は {0} の承認待ちのため、あなたは処理できません。')
+            : SES.i18n.t('approval.detail.noAction', 'あなたが処理できる操作はありません。')) + '</div>');
+    }
 }
 
 function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, approvalCodeLabel(APPROVAL_ACTION_KEYS, action))) + '</button>'; }

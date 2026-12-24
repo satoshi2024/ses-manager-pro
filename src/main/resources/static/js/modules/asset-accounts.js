@@ -5,6 +5,8 @@ $(function () {
     'use strict';
 
     const canReRequestRevoke = document.getElementById('outbox-rerequest-permission') !== null;
+    // 登録・割当・失効確認等の書込みは管理者・HRのみ（#1194）。押しても403になるボタンは出さない。
+    const canWrite = document.getElementById('asset-accounts-write-permission') !== null;
     // 状態コードは表示言語へ写す（#729。未知のコードは値そのもの）。
     function labelOf(prefix, code) {
         if (!code) return '-';
@@ -24,6 +26,25 @@ $(function () {
     let focusDone = false;
     const accountModal = new bootstrap.Modal(document.getElementById('accountModal'));
     const planModal = new bootstrap.Modal(document.getElementById('planModal'));
+    const systemModal = new bootstrap.Modal(document.getElementById('systemModal'));
+    const seatModal = new bootstrap.Modal(document.getElementById('seatModal'));
+
+    // 割当先は番号直打ちではなく氏名で選ぶ（#1157/#1158）。
+    function loadAssigneeOptions(type, selectSelector) {
+        const select = $(selectSelector);
+        select.empty().append('<option value="">' + escapeHtml(SES.i18n.t('asset.assigneeSelectPlaceholder', '氏名で選択してください')) + '</option>');
+        const url = type === 'USER' ? '/api/autocomplete/assignable-users' : '/api/engineers/options?includeOnLeave=true';
+        $.ajax({
+            url: url, method: 'GET',
+            success: function (res) {
+                if (res.code !== 200 || !Array.isArray(res.data)) return;
+                res.data.forEach(function (o) {
+                    const name = o.name || o.realName || o.username || '';
+                    if (o.id && name) select.append('<option value="' + o.id + '">' + escapeHtml(name) + '</option>');
+                });
+            }
+        });
+    }
 
     loadSystems();
     loadPlans();
@@ -35,8 +56,122 @@ $(function () {
 
     $('#btnOpenAccountModal').on('click', function () {
         $('#accountForm')[0].reset();
+        loadAssigneeOptions($('#inputAssigneeType').val(), '#inputAssigneeId');
         accountModal.show();
     });
+
+    $('#inputAssigneeType').on('change', function () {
+        loadAssigneeOptions($(this).val(), '#inputAssigneeId');
+    });
+
+    $('#btnOpenSystemModal').on('click', function () {
+        $('#systemForm')[0].reset();
+        systemModal.show();
+    });
+
+    $('#systemForm').on('submit', function (e) {
+        e.preventDefault();
+        $.ajax({
+            url: '/api/external-accounts/systems', method: 'POST', contentType: 'application/json',
+            data: JSON.stringify({
+                systemCode: $('#inputSystemCode').val().trim(),
+                systemName: $('#inputSystemName').val().trim(),
+                systemType: $('#inputSystemType').val().trim() || null,
+                authType: $('#inputAuthType').val(), isActive: 1
+            }),
+            headers: SES.csrf.header(),
+            success: function (res) {
+                if (res.code === 200) {
+                    systemModal.hide();
+                    SES.toast.success(SES.i18n.t('asset.accounts.msg.systemSaved', '外部システムを登録しました。'));
+                    loadSystems();
+                } else {
+                    SES.toast.error(res.message || SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
+                }
+            },
+            error: function (xhr) {
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
+            }
+        });
+    });
+
+    $('#seatAssigneeType').on('change', function () {
+        loadAssigneeOptions($(this).val(), '#seatAssigneeId');
+    });
+
+    $('#seatForm').on('submit', function (e) {
+        e.preventDefault();
+        const planId = $('#seatPlanId').val();
+        $.ajax({
+            url: '/api/licenses/plans/' + planId + '/assign', method: 'POST', contentType: 'application/json',
+            data: JSON.stringify({
+                assigneeType: $('#seatAssigneeType').val(),
+                assigneeId: $('#seatAssigneeId').val(),
+                assignedDate: $('#seatAssignedDate').val() || null
+            }),
+            headers: SES.csrf.header(),
+            success: function (res) {
+                if (res.code === 200) {
+                    SES.toast.success(SES.i18n.t('asset.accounts.msg.seatAssigned', 'ライセンス席を割り当てました。'));
+                    loadSeatAssignments(planId);
+                    loadPlans();
+                } else {
+                    SES.toast.error(res.message || SES.i18n.t('asset.accounts.msg.seatAssignFailed', '席の割り当てに失敗しました。'));
+                }
+            },
+            error: function (xhr) {
+                // 席不足はサーバーの具体文言をそのまま出す（#1157追加コメント）。
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.accounts.msg.seatAssignFailed', '席の割り当てに失敗しました。'));
+            }
+        });
+    });
+
+    function loadSeatAssignments(planId) {
+        $.ajax({
+            url: '/api/licenses/plans/' + planId + '/assignments', method: 'GET',
+            success: function (res) {
+                const tbody = $('#seatAssignmentTableBody');
+                tbody.empty();
+                const rows = res.code === 200 && Array.isArray(res.data) ? res.data : [];
+                if (rows.length === 0) {
+                    tbody.append('<tr><td colspan="4" class="text-center text-muted py-3">' + escapeHtml(SES.i18n.t('asset.accounts.seatEmpty', '割り当てられている席はありません')) + '</td></tr>');
+                    return;
+                }
+                rows.forEach(function (a) {
+                    const typeText = assigneeTypeLabel(a.assigneeType);
+                    const name = a.assigneeName
+                        ? SES.i18n.t('asset.assigneeWithType', [a.assigneeName, typeText], '{0}（{1}）')
+                        : SES.i18n.t('asset.assigneeUnknown', [typeText], '{0}（名称不明）');
+                    const statusText = SES.i18n.t('asset.accounts.seatStatus.' + a.status, a.status || '-');
+                    const release = canWrite && a.status === 'ACTIVE'
+                        ? '<button type="button" class="btn btn-outline-warning btn-sm btn-seat-release" data-id="' + a.id + '">' + escapeHtml(SES.i18n.t('asset.accounts.seatRelease', '解放')) + '</button>' : '';
+                    tbody.append('<tr><td>' + escapeHtml(name) + '</td><td>' + escapeHtml(a.assignedDate || '-') + '</td>'
+                        + '<td><span class="badge bg-secondary">' + escapeHtml(statusText) + '</span></td>'
+                        + '<td class="text-end">' + release + '</td></tr>');
+                });
+                $('.btn-seat-release').on('click', function () {
+                    const assignmentId = $(this).data('id');
+                    $.ajax({
+                        url: '/api/licenses/assignments/' + assignmentId + '/release', method: 'POST',
+                        contentType: 'application/json', data: JSON.stringify({}),
+                        headers: SES.csrf.header(),
+                        success: function (res) {
+                            if (res.code === 200) {
+                                SES.toast.success(SES.i18n.t('asset.accounts.msg.seatReleased', 'ライセンス席を解放しました。'));
+                                loadSeatAssignments(planId);
+                                loadPlans();
+                            } else {
+                                SES.toast.error(res.message || SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
+                            }
+                        },
+                        error: function (xhr) {
+                            SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
+                        }
+                    });
+                });
+            }
+        });
+    }
 
     $('#btnOpenPlanModal').on('click', function () {
         $('#planForm')[0].reset();
@@ -112,6 +247,7 @@ $(function () {
         $.ajax({
             url: '/api/external-accounts/systems',
             method: 'GET',
+            data: { includeInactive: true },
             success: function (res) {
                 if (res.code === 200) {
                     systemsCache = res.data;
@@ -121,11 +257,55 @@ $(function () {
                     modalSel.empty();
 
                     res.data.forEach(function (s) {
-                        sel.append(`<option value="${s.id}">${escapeHtml(s.systemName)} (${escapeHtml(s.systemCode)})</option>`);
-                        modalSel.append(`<option value="${s.id}">${escapeHtml(s.systemName)} (${escapeHtml(s.systemCode)})</option>`);
+                        if (Number(s.isActive) === 1) {
+                            sel.append(`<option value="${s.id}">${escapeHtml(s.systemName)} (${escapeHtml(s.systemCode)})</option>`);
+                            modalSel.append(`<option value="${s.id}">${escapeHtml(s.systemName)} (${escapeHtml(s.systemCode)})</option>`);
+                        }
                     });
+                    renderSystems(res.data);
                 }
             }
+        });
+    }
+
+    function renderSystems(systems) {
+        const tbody = $('#systemTableBody');
+        tbody.empty();
+        if (!systems || systems.length === 0) {
+            tbody.append('<tr><td colspan="6" class="text-center py-4 text-muted">' + escapeHtml(SES.i18n.t('asset.accounts.systemEmpty', '登録されている外部システムはありません。まず外部システムを登録してください。')) + '</td></tr>');
+            return;
+        }
+        systems.forEach(function (s) {
+            const active = Number(s.isActive) === 1;
+            const toggle = !canWrite ? '' : active
+                ? '<button type="button" class="btn btn-outline-warning btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="0">' + escapeHtml(SES.i18n.t('asset.accounts.systemDisable', '無効化')) + '</button>'
+                : '<button type="button" class="btn btn-outline-success btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="1">' + escapeHtml(SES.i18n.t('asset.accounts.systemEnable', '有効化')) + '</button>';
+            tbody.append('<tr><td><strong class="text-info">' + escapeHtml(s.systemCode) + '</strong></td>'
+                + '<td>' + escapeHtml(s.systemName) + '</td><td>' + escapeHtml(s.systemType || '-') + '</td>'
+                + '<td>' + escapeHtml(s.authType || '-') + '</td>'
+                + '<td><span class="badge ' + (active ? 'bg-success' : 'bg-secondary') + '">' + escapeHtml(SES.i18n.t(active ? 'asset.accounts.systemActive' : 'asset.accounts.systemInactive', active ? '有効' : '無効')) + '</span></td>'
+                + '<td class="text-end">' + toggle + '</td></tr>');
+        });
+        $('.btn-system-toggle').on('click', function () {
+            const id = $(this).data('id');
+            const isActive = Number($(this).data('active'));
+            $.ajax({
+                url: '/api/external-accounts/systems', method: 'POST', contentType: 'application/json',
+                data: JSON.stringify({ id: id, isActive: isActive }),
+                headers: SES.csrf.header(),
+                success: function (res) {
+                    if (res.code === 200) {
+                        SES.toast.success(SES.i18n.t(isActive === 1 ? 'asset.accounts.msg.systemEnabled' : 'asset.accounts.msg.systemDisabled',
+                            isActive === 1 ? '外部システムを有効化しました。' : '外部システムを無効化しました。'));
+                        loadSystems();
+                    } else {
+                        SES.toast.error(res.message || SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
+                    }
+                },
+                error: function (xhr) {
+                    SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
+                }
+            });
         });
     }
 
@@ -173,10 +353,22 @@ $(function () {
                             <span>${p.costPerSeat ? escapeHtml(SES.i18n.t('asset.accounts.plan.costPerSeat', [Number(p.costPerSeat).toLocaleString()], '単価: {0} 円/席')) : '-'}</span>
                             <span class="badge ${p.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${escapeHtml(planStatusLabel(p.status))}</span>
                         </div>
+                        <div class="mt-2">
+                            ${canWrite ? `<button type="button" class="btn btn-outline-info btn-sm btn-seat-assign" data-id="${p.id}" data-name="${escapeHtml(p.planName)}">${escapeHtml(SES.i18n.t('asset.accounts.seatAssign', '席を割り当て'))}</button>` : ''}
+                        </div>
                     </div>
                 </div>
             `);
             container.append(card);
+        });
+        $('.btn-seat-assign').on('click', function () {
+            const planId = $(this).data('id');
+            $('#seatPlanId').val(planId);
+            $('#seatPlanName').text($(this).data('name'));
+            $('#seatAssignedDate').val(SES.util.getLocalDateString());
+            loadAssigneeOptions($('#seatAssigneeType').val(), '#seatAssigneeId');
+            loadSeatAssignments(planId);
+            seatModal.show();
         });
     }
 
@@ -268,7 +460,7 @@ $(function () {
                     <td class="text-nowrap"><span class="badge bg-dark">${escapeHtml(confirmationSource)}</span></td>
                     <td class="text-end text-nowrap">
                         ${reRequestButton}
-                        ${acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">${escapeHtml(SES.i18n.t('asset.accounts.action.confirmRevoke', '失効確認'))}</button>` : ''}
+                        ${canWrite && acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">${escapeHtml(SES.i18n.t('asset.accounts.action.confirmRevoke', '失効確認'))}</button>` : ''}
                     </td>
                 </tr>
             `);
