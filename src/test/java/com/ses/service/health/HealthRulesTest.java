@@ -29,6 +29,14 @@ class HealthRulesTest {
     }
 
     @Test
+    void 年度は4月始まり_1から3月は前年度() {
+        assertEquals(2025, HealthRules.fiscalYear(LocalDate.of(2026, 1, 1)));
+        assertEquals(2025, HealthRules.fiscalYear(LocalDate.of(2026, 3, 31)));
+        assertEquals(2026, HealthRules.fiscalYear(LocalDate.of(2026, 4, 1)));
+        assertEquals(2026, HealthRules.fiscalYear(LocalDate.of(2026, 12, 31)));
+    }
+
+    @Test
     void 対象判定は4分の3ちょうどで対象_2分の1で望ましい() {
         // 通常2400分。1800分=4分の3ちょうど、1200分=2分の1ちょうど。
         assertTrue(HealthRules.eligibility(worker(1800, 2400, 12, false), false, TODAY).eligible());

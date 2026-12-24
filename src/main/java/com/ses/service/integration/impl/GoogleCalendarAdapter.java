@@ -210,8 +210,10 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
                 return response.body() == null || response.body().isBlank()
                         ? objectMapper.createObjectNode() : objectMapper.readTree(response.body());
             }
-            if (status == 401 || status == 403) {
-                throw new CalendarProviderException("HTTP_" + status, true);
+            // refresh token の失効は 400 invalid_grant で返る（401/403だけでは再接続にならない）
+            if (status == 401 || status == 403 || (status == 400 && isInvalidGrant(response.body()))) {
+                throw new CalendarProviderException(
+                        status == 400 ? "INVALID_GRANT" : "HTTP_" + status, true);
             }
             throw new CalendarProviderException("HTTP_" + status, false);
         } catch (CalendarProviderException e) {
@@ -228,6 +230,20 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
 
     static LocalDateTime parse(String value) {
         return OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.of("Asia/Tokyo")).toLocalDateTime();
+    }
+
+    /** OAuth error応答が invalid_grant（許可の失効・取消）かどうか。 */
+    private boolean isInvalidGrant(String body) {
+        if (body == null || body.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode error = objectMapper.readTree(body).path("error");
+            return "invalid_grant".equals(error.isTextual() ? error.asText()
+                    : error.path("code").asText(null));
+        } catch (Exception e) {
+            return body.contains("\"invalid_grant\"");
+        }
     }
 
     private static String text(JsonNode json, String field) {

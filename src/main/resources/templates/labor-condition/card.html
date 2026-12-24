@@ -25,105 +25,46 @@
         <div class="modal-content bg-card border-dark shadow-lg">
             <div class="modal-header border-dark bg-dark">
                 <h5 class="modal-title text-white fw-bold" th:text="#{laborCondition.cardTitle}">労働条件</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" th:aria-label="#{common.close}"></button>
             </div>
             <div class="modal-body p-4">
                 <form id="labor-condition-form">
-                    <div class="row g-3">
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.reason}">理由</label>
-                            <select id="lc-revisionReason" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                <option value="HIRE" th:text="#{laborCondition.reason.HIRE}">雇入れ</option>
-                                <option value="RENEWAL" th:text="#{laborCondition.reason.RENEWAL}">更新</option>
-                                <option value="CHANGE" th:text="#{laborCondition.reason.CHANGE}">変更</option>
-                                <option value="INDEFINITE_CONVERSION" th:text="#{laborCondition.reason.INDEFINITE_CONVERSION}">無期転換</option>
-                                <option value="MIGRATION" th:text="#{laborCondition.reason.MIGRATION}">導入前からの移行</option>
-                            </select></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.contractConclusionDate}">労働契約を結ぶ日</label>
-                            <input type="date" id="lc-contractConclusionDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.termType}">期間の定め</label>
-                            <select id="lc-termType" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                <option value=""></option>
-                                <option value="INDEFINITE" th:text="#{laborCondition.term.INDEFINITE}">無期</option>
-                                <option value="FIXED_TERM" th:text="#{laborCondition.term.FIXED_TERM}">有期</option>
-                            </select></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.effectiveFrom}">適用開始日</label>
-                            <input type="date" id="lc-effectiveFrom" class="form-control form-control-dark bg-secondary text-white border-dark" required></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.effectiveTo}">適用終了日</label>
-                            <input type="date" id="lc-effectiveTo" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.contractStartDate}">契約開始日</label>
-                            <input type="date" id="lc-contractStartDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.contractEndDate}">契約終了日</label>
-                            <input type="date" id="lc-contractEndDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-6"><label class="form-label text-muted small" th:text="#{laborCondition.workplaceInitial}">就業場所（雇入れ直後）</label>
-                            <input id="lc-workplaceInitial" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-6"><label class="form-label text-muted small" th:text="#{laborCondition.workplaceScope}">就業場所（変更の範囲）</label>
-                            <input id="lc-workplaceScope" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-6"><label class="form-label text-muted small" th:text="#{laborCondition.jobInitial}">業務（雇入れ直後）</label>
-                            <input id="lc-jobInitial" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-6"><label class="form-label text-muted small" th:text="#{laborCondition.jobScope}">業務（変更の範囲）</label>
-                            <input id="lc-jobScope" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.workStartTime}">始業時刻</label>
-                            <input id="lc-workStartTime" placeholder="09:00" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.workEndTime}">終業時刻</label>
-                            <input id="lc-workEndTime" placeholder="18:00" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.breakMinutes}">休憩（分）</label>
-                            <input type="number" id="lc-breakMinutes" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-3"><label class="form-label text-muted small" th:text="#{laborCondition.weeklyScheduledHours}">週の所定労働時間</label>
-                            <input type="number" step="0.25" id="lc-weeklyScheduledHours" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.workStyle}">働き方</label>
-                            <select id="lc-workStyle" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                <option value=""></option><option value="FIXED">FIXED</option>
-                                <option value="VARIABLE">VARIABLE</option><option value="FLEX">FLEX</option>
-                                <option value="DEEMED">DEEMED</option><option value="DISCRETIONARY">DISCRETIONARY</option>
-                                <option value="SHIFT">SHIFT</option>
-                            </select></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.wageType}">基本賃金の種類</label>
-                            <select id="lc-wageType" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                <option value=""></option><option value="MONTHLY">MONTHLY</option>
-                                <option value="DAILY">DAILY</option><option value="HOURLY">HOURLY</option>
-                                <option value="ANNUAL">ANNUAL</option><option value="PIECE">PIECE</option>
-                            </select></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.wageAmount}">基本賃金の額</label>
-                            <input type="number" id="lc-wageAmount" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.overtimePremiumRate}">時間外割増率（%）</label>
-                            <input type="number" step="0.01" id="lc-overtimePremiumRate" value="25" class="form-control form-control-dark bg-secondary text-white border-dark" oninput="LaborConditionCard.checkPremium()"></div>
-                        <div class="col-md-8 d-flex align-items-end"><div class="alert alert-warning small mb-0 d-none" id="lc-premium-warning" th:text="#{laborCondition.premiumRateWarning}">法定の初期値より下げています。</div></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.renewalType}">更新の有無</label>
-                            <select id="lc-renewalType" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                <option value=""></option><option value="AUTOMATIC">AUTOMATIC</option>
-                                <option value="POSSIBLE">POSSIBLE</option><option value="NONE">NONE</option>
-                                <option value="OTHER">OTHER</option>
-                            </select></div>
-                        <div class="col-md-8"><label class="form-label text-muted small" th:text="#{laborCondition.renewalCriteria}">更新判断の基準</label>
-                            <input id="lc-renewalCriteria" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.renewalLimitType}">更新上限の種類</label>
-                            <select id="lc-renewalLimitType" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                <option value=""></option><option value="NONE">NONE</option>
-                                <option value="COUNT">COUNT</option><option value="TOTAL_YEARS">TOTAL_YEARS</option>
-                            </select></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.renewalLimitValue}">更新上限の値</label>
-                            <input type="number" step="0.5" id="lc-renewalLimitValue" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.renewalLimitExplanationDate}">上限理由の説明日</label>
-                            <input type="date" id="lc-renewalLimitExplanationDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-6"><label class="form-label text-muted small" th:text="#{laborCondition.holidaysDetail}">休日</label>
-                            <input id="lc-holidaysDetail" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-6"><label class="form-label text-muted small" th:text="#{laborCondition.leaveDetail}">休暇</label>
-                            <input id="lc-leaveDetail" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.wageClosingDay}">賃金締切日</label>
-                            <input id="lc-wageClosingDay" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.wagePaymentDay}">賃金支払日</label>
-                            <input id="lc-wagePaymentDay" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-md-4"><label class="form-label text-muted small" th:text="#{laborCondition.wagePaymentMethod}">賃金支払方法</label>
-                            <input id="lc-wagePaymentMethod" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                        <div class="col-12"><label class="form-label text-muted small" th:text="#{laborCondition.detailJson}">詳細（JSON）</label>
-                            <textarea id="lc-detailJson" rows="4" class="form-control form-control-dark bg-secondary text-white border-dark" placeholder='{"probationFlag":0,"overtimeFlag":1,"deductionFlag":1,"salaryRaiseFlag":1,"bonusFlag":1,"retirementAllowanceFlag":1,"allowances":[]}'></textarea>
-                            <div class="form-text text-muted small" th:text="#{laborCondition.detailJsonHelp}">画面に無い項目はJSONで入力できます。</div></div>
-                    </div>
+                    <div class="row g-3" id="lc-fields"></div>
+                    <div class="alert alert-warning small mt-3 d-none" id="lc-premium-warning" th:text="#{laborCondition.premiumRateWarning}">法定の初期値より下げています。</div>
+                    <h6 class="text-white fw-bold mt-4" th:text="#{laborCondition.allowances}">手当</h6>
+                    <div id="lc-allowances"></div>
+                    <button type="button" class="btn btn-sm btn-outline-info" onclick="LaborConditionCard.addAllowance()" th:text="#{laborCondition.addAllowance}">手当を追加</button>
                 </form>
             </div>
             <div class="modal-footer border-dark bg-dark">
                 <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
                 <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.save()" th:text="#{laborCondition.save}">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 新しい版を作る Modal（理由と適用開始日を選ぶ） -->
+<div class="modal fade" id="labor-condition-copy-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content bg-card border-dark shadow-lg">
+            <div class="modal-header border-dark bg-dark">
+                <h5 class="modal-title text-white fw-bold" th:text="#{laborCondition.copy}">新しい版を作る</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="mb-3"><label class="form-label text-muted small" for="lc-copy-reason" th:text="#{laborCondition.reason}">理由</label>
+                    <select id="lc-copy-reason" class="form-select form-select-dark bg-secondary text-white border-dark">
+                        <option value="RENEWAL" th:text="#{laborCondition.reason.RENEWAL}">更新</option>
+                        <option value="CHANGE" th:text="#{laborCondition.reason.CHANGE}">変更</option>
+                        <option value="INDEFINITE_CONVERSION" th:text="#{laborCondition.reason.INDEFINITE_CONVERSION}">無期転換</option>
+                    </select></div>
+                <div class="mb-3"><label class="form-label text-muted small" for="lc-copy-effectiveFrom" th:text="#{laborCondition.effectiveFrom}">適用開始日</label>
+                    <input type="date" id="lc-copy-effectiveFrom" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
+            </div>
+            <div class="modal-footer border-dark bg-dark">
+                <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
+                <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.submitCopy()" th:text="#{laborCondition.copy}">新しい版を作る</button>
             </div>
         </div>
     </div>
@@ -135,7 +76,7 @@
         <div class="modal-content bg-card border-dark shadow-lg">
             <div class="modal-header border-dark bg-dark">
                 <h5 class="modal-title text-white fw-bold" th:text="#{laborNotice.title}">労働条件通知書</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" th:aria-label="#{common.close}"></button>
             </div>
             <div class="modal-body p-4">
                 <div class="mb-3"><label class="form-label text-muted small" th:text="#{laborNotice.formType}">用紙</label>

@@ -47,16 +47,103 @@
             btn.addEventListener('click', () => openDetail(Number(btn.dataset.open))));
     }
 
-    function parseParticipants() {
-        const text = document.getElementById('iv-participants').value.trim();
-        if (!text) return [];
-        return text.split(/\n|,/).map(line => line.trim()).filter(Boolean).map(line => {
-            const parts = line.split(':');
-            if (parts[0] === 'OTHER') {
-                return { participantType: 'OTHER', participantId: null, displayName: parts[1] || '', email: parts[2] || null };
-            }
-            return { participantType: parts[0], participantId: Number(parts[1]) || null, displayName: null, email: null };
+    // 参加者は番号の手入力にせず、種別と氏名を選ぶ。
+    const PARTICIPANT_TYPES = [
+        {value: 'USER', label: 'interview.participantType.USER', url: '/api/autocomplete/assignable-users'},
+        {value: 'ENGINEER', label: 'interview.participantType.ENGINEER', url: '/api/autocomplete/engineer-options'},
+        {value: 'CANDIDATE', label: 'interview.participantType.CANDIDATE', url: '/api/autocomplete/candidate-options'},
+        {value: 'CUSTOMER_CONTACT', label: 'interview.participantType.CUSTOMER_CONTACT', url: '/api/autocomplete/customer-contact-options'},
+        {value: 'OTHER', label: 'interview.participantType.OTHER', url: null}
+    ];
+    const participantOptions = {};
+
+    function loadParticipantOptions() {
+        PARTICIPANT_TYPES.forEach(type => {
+            if (!type.url) return;
+            SES.api.get(type.url).then(rows => {
+                participantOptions[type.value] = (rows || []).map(r => ({
+                    id: r.id, name: r.name || r.realName || r.username || String(r.id)
+                }));
+                document.querySelectorAll('.iv-participant-row').forEach(fillPersonOptions);
+            }).catch(() => { participantOptions[type.value] = []; });
         });
+    }
+
+    function fillPersonOptions(row) {
+        const type = row.querySelector('.iv-participant-type').value;
+        const select = row.querySelector('.iv-participant-person');
+        const current = select.value;
+        const currentLabel = select.dataset.currentLabel || '';
+        select.innerHTML = '<option value=""></option>' + (participantOptions[type] || [])
+            .map(o => `<option value="${o.id}">${SES.escapeHtml(o.name)}</option>`).join('');
+        if (current && !(participantOptions[type] || []).some(o => String(o.id) === current)) {
+            const option = document.createElement('option');
+            option.value = current;
+            option.textContent = currentLabel || current;
+            select.appendChild(option);
+        }
+        select.value = current;
+        const other = type === 'OTHER';
+        select.classList.toggle('d-none', other);
+        row.querySelector('.iv-participant-name').classList.toggle('d-none', !other);
+        row.querySelector('.iv-participant-email').classList.toggle('d-none', !other);
+    }
+
+    function participantRow(p) {
+        p = p || {};
+        const row = document.createElement('div');
+        row.className = 'row g-2 mb-2 iv-participant-row';
+        const typeOptions = PARTICIPANT_TYPES.map(type =>
+            `<option value="${type.value}"${type.value === p.participantType ? ' selected' : ''}>`
+            + SES.escapeHtml(SES.i18n.t(type.label, type.value)) + '</option>').join('');
+        row.innerHTML = `<div class="col-md-3"><select class="form-select bg-dark border-secondary text-light iv-participant-type">${typeOptions}</select></div>`
+            + '<div class="col-md-5"><select class="form-select bg-dark border-secondary text-light iv-participant-person"></select>'
+            + `<input class="form-control bg-dark border-secondary text-light iv-participant-name d-none" value="${SES.escapeHtml(p.participantType === 'OTHER' ? (p.displayName || '') : '')}"></div>`
+            + `<div class="col-md-3"><input type="email" class="form-control bg-dark border-secondary text-light iv-participant-email d-none" value="${SES.escapeHtml(p.email || '')}"></div>`
+            + '<div class="col-md-1"><button type="button" class="btn btn-sm btn-outline-danger iv-participant-remove">'
+            + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></div>';
+        const person = row.querySelector('.iv-participant-person');
+        if (p.participantId != null) {
+            person.dataset.currentLabel = p.displayName || '';
+            const option = document.createElement('option');
+            option.value = p.participantId;
+            option.textContent = p.displayName || p.participantId;
+            person.appendChild(option);
+            person.value = p.participantId;
+        }
+        row.querySelector('.iv-participant-type').addEventListener('change', () => {
+            person.value = '';
+            person.dataset.currentLabel = '';
+            fillPersonOptions(row);
+        });
+        row.querySelector('.iv-participant-remove')
+            .addEventListener('click', () => row.remove());
+        fillPersonOptions(row);
+        return row;
+    }
+
+    function renderParticipants(participants) {
+        const container = document.getElementById('iv-participants');
+        container.innerHTML = '';
+        (participants || []).forEach(p => container.appendChild(participantRow(p)));
+    }
+
+    function parseParticipants() {
+        return Array.from(document.querySelectorAll('.iv-participant-row')).map(row => {
+            const type = row.querySelector('.iv-participant-type').value;
+            if (type === 'OTHER') {
+                return {
+                    participantType: 'OTHER', participantId: null,
+                    displayName: row.querySelector('.iv-participant-name').value.trim(),
+                    email: row.querySelector('.iv-participant-email').value.trim() || null
+                };
+            }
+            return {
+                participantType: type,
+                participantId: Number(row.querySelector('.iv-participant-person').value) || null,
+                displayName: null, email: null
+            };
+        }).filter(p => p.participantType === 'OTHER' ? p.displayName : p.participantId);
     }
 
     function payload() {
@@ -65,7 +152,7 @@
             subjectType: value('iv-subject-type'),
             subjectId: Number(value('iv-subject-id')) || null,
             kind: value('iv-kind'),
-            roundNo: 1,
+            roundNo: current && current.roundNo ? current.roundNo : 1,
             expectedContractForm: value('iv-contract-form'),
             workerRequested: document.getElementById('iv-worker-requested').checked,
             workerRequestedDate: value('iv-worker-requested-date'),
@@ -103,11 +190,29 @@
         set('iv-end', r.endAt ? String(r.endAt).substring(0, 16) : '');
         set('iv-location-type', r.locationType); set('iv-location', r.locationText);
         set('iv-meeting-url', r.meetingUrl); set('iv-internal-memo', r.internalMemo);
-        set('iv-participants', (r.participants || []).map(p =>
-            p.participantType === 'OTHER' ? `OTHER:${p.displayName}:${p.email || ''}` : `${p.participantType}:${p.participantId}`).join('\n'));
+        renderParticipants(r.participants || []);
         document.getElementById('interview-detail-actions').classList.remove('d-none');
         showWarnings(r.warnings);
         loadSlots();
+    }
+
+    // 新規登録では前の面談の入力（参加者・社内メモ等）を残さない
+    function resetForm() {
+        current = null;
+        const set = (id, v) => { document.getElementById(id).value = v; };
+        set('iv-subject-type', 'PROPOSAL'); set('iv-subject-id', '');
+        set('iv-kind', 'CLIENT_MEETING'); set('iv-contract-form', 'UNDECIDED');
+        document.getElementById('iv-worker-requested').checked = false;
+        set('iv-worker-requested-date', ''); set('iv-start', ''); set('iv-end', '');
+        set('iv-location-type', 'ONSITE'); set('iv-location', ''); set('iv-meeting-url', '');
+        renderParticipants([]); set('iv-internal-memo', ''); set('iv-slot-start', '');
+        document.getElementById('iv-mail-show-name').checked = false;
+        document.getElementById('interview-slots').innerHTML = '';
+        const preview = document.getElementById('interview-mail-preview');
+        preview.textContent = '';
+        preview.classList.add('d-none');
+        showWarnings([]);
+        document.getElementById('interview-detail-actions').classList.add('d-none');
     }
 
     function openDetail(id) {
@@ -144,9 +249,13 @@
                     .forEach(b => b.classList.toggle('active', b === btn));
                 load();
             }));
+        loadParticipantOptions();
+        renderParticipants([]);
+        document.getElementById('btn-add-participant').addEventListener('click', () => {
+            document.getElementById('iv-participants').appendChild(participantRow(null));
+        });
         document.getElementById('btn-new-interview').addEventListener('click', () => {
-            current = null;
-            document.getElementById('interview-detail-actions').classList.add('d-none');
+            resetForm();
             if (params.get('subjectType')) document.getElementById('iv-subject-type').value = params.get('subjectType');
             if (params.get('subjectId')) document.getElementById('iv-subject-id').value = params.get('subjectId');
             bootstrap.Modal.getOrCreateInstance(document.getElementById('interviewModal')).show();
@@ -212,15 +321,28 @@
         load();
     });
 
+    // 現在の段階が目標より前のときだけ確認して進める（後ろへ戻さない）。失敗は画面に出す。
     function maybeAdvanceStage(r) {
-        if (r.subjectType === 'PROPOSAL' && r.kind === 'CLIENT_MEETING'
-                && confirm(SES.i18n.t('interview.stagePrompt', '段階も進めますか？'))) {
-            SES.api.put(`/api/proposals/${r.subjectId}/status`, { status: '一次面接' }).catch(() => {});
+        const proposalStages = ['書類選考中', '一次面接', '二次面接', '結果待ち', '成約'];
+        const candidateStages = ['応募受付', '書類選考', '一次面談', '最終面談', '内定', '入社'];
+        if (r.subjectType === 'PROPOSAL' && r.kind === 'CLIENT_MEETING') {
+            SES.api.get(`/api/proposals/${r.subjectId}/detail`).then(p => {
+                const proposalIndex = proposalStages.indexOf(p.status);
+                if (proposalIndex >= 0 && proposalIndex < proposalStages.indexOf('一次面接')
+                        && confirm(SES.i18n.t('interview.stagePrompt', '段階も進めますか？'))) {
+                    return SES.api.put(`/api/proposals/${r.subjectId}/status`, { status: '一次面接' });
+                }
+            }).catch(e => alert(e.message || e));
         }
-        if (r.subjectType === 'CANDIDATE' && r.kind === 'RECRUIT_INTERVIEW'
-                && confirm(SES.i18n.t('interview.stagePrompt', '段階も進めますか？'))) {
-            SES.api.post(`/api/candidates/${r.subjectId}/activities`,
-                { stage: '一次面談', reason: null, remarks: null }).catch(() => {});
+        if (r.subjectType === 'CANDIDATE' && r.kind === 'RECRUIT_INTERVIEW') {
+            SES.api.get(`/api/candidates/${r.subjectId}`).then(c => {
+                const candidateIndex = candidateStages.indexOf(c.currentStage);
+                if (candidateIndex >= 0 && candidateIndex < candidateStages.indexOf('一次面談')
+                        && confirm(SES.i18n.t('interview.stagePrompt', '段階も進めますか？'))) {
+                    return SES.api.post(`/api/candidates/${r.subjectId}/activities`,
+                        { stage: '一次面談', reason: null, remarks: null });
+                }
+            }).catch(e => alert(e.message || e));
         }
     }
 })();

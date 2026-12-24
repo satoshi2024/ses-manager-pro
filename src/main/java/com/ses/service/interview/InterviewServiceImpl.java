@@ -209,7 +209,18 @@ public class InterviewServiceImpl implements InterviewService {
         List<InterviewSchedule> futures = scheduleMapper.selectList(futureQuery(subjectType, subjectId));
         int cancelled = 0;
         for (InterviewSchedule s : futures) {
-            if (transition(s, "CANCELLED", null, true)) cancelled++;
+            boolean wasConfirmed = "CONFIRMED".equals(s.getStatus());
+            if (wasConfirmed) {
+                s.setCalendarSequence(s.getCalendarSequence() + 1);
+            }
+            if (transition(s, "CANCELLED", null, true)) {
+                cancelled++;
+                // 単件cancelと同じく、確定済みは参加者通知と外部カレンダーの取消同期を行う
+                if (wasConfirmed) {
+                    notifyParticipants(s, "INTERVIEW_CANCELLED");
+                    enqueueSync(s, true);
+                }
+            }
         }
         return cancelled;
     }
@@ -679,7 +690,15 @@ public class InterviewServiceImpl implements InterviewService {
     public MailPreview mailPreview(Long scheduleId, MailRequest request) {
         InterviewSchedule schedule = requireVisible(scheduleId);
         List<InterviewParticipant> recipients = mailRecipients(schedule, request);
-        String[] subjectBody = subjectBody(schedule, request, recipients.isEmpty() ? null : recipients.get(0));
+        InterviewParticipant firstRecipient = recipients.isEmpty() ? null : recipients.get(0);
+        String[] subjectBody = subjectBody(schedule, request, firstRecipient);
+        if (firstRecipient != null) {
+            // 下書きでも送信時と同じく氏名を伏せる（高5）。
+            boolean showName = Boolean.TRUE.equals(request.showEngineerName());
+            subjectBody = new String[]{
+                    maskEngineerName(schedule, subjectBody[0], firstRecipient, showName),
+                    maskEngineerName(schedule, subjectBody[1], firstRecipient, showName)};
+        }
         List<String> warnings = new ArrayList<>();
         warnings.add("interview.mail.replyNotImported");
         if (!Boolean.TRUE.equals(request.showEngineerName())) {
@@ -814,9 +833,8 @@ public class InterviewServiceImpl implements InterviewService {
                 .collect(Collectors.joining("、"));
         InterviewParticipant engineer = participants.stream()
                 .filter(p -> "ENGINEER".equals(p.getParticipantType())).findFirst().orElse(null);
-        String engineerInitial = engineer == null ? ""
-                : (engineer.getInitialName() == null || engineer.getInitialName().isBlank()
-                        ? engineer.getDisplayName() : engineer.getInitialName());
+        // イニシャル未登録でも氏名を代わりに出さない（高5）。決まった語にする。
+        String engineerInitial = engineer == null ? "" : engineerLabel(engineer);
         Map<String, String> params = new LinkedHashMap<>();
         params.put("interview_datetime", formatDateTime(schedule.getStartAt())
                 + "〜" + schedule.getEndAt().format(DateTimeFormatter.ofPattern("HH:mm")));
@@ -831,10 +849,15 @@ public class InterviewServiceImpl implements InterviewService {
         return params;
     }
 
+    /** 社外向けの要員表示。イニシャルが無ければ氏名ではなく「要員」（高5）。 */
+    private String engineerLabel(InterviewParticipant participant) {
+        return participant.getInitialName() == null || participant.getInitialName().isBlank()
+                ? "要員" : participant.getInitialName();
+    }
+
     private String displayNameForMail(InterviewParticipant participant, boolean showEngineerName) {
-        if ("ENGINEER".equals(participant.getParticipantType()) && !showEngineerName
-                && participant.getInitialName() != null && !participant.getInitialName().isBlank()) {
-            return participant.getInitialName();
+        if ("ENGINEER".equals(participant.getParticipantType()) && !showEngineerName) {
+            return engineerLabel(participant);
         }
         return participant.getDisplayName();
     }
@@ -848,8 +871,8 @@ public class InterviewServiceImpl implements InterviewService {
         String result = text;
         for (InterviewParticipant p : participantsOf(schedule.getId())) {
             if ("ENGINEER".equals(p.getParticipantType()) && p.getDisplayName() != null
-                    && p.getInitialName() != null && !p.getInitialName().isBlank()) {
-                result = result.replace(p.getDisplayName(), p.getInitialName());
+                    && !p.getDisplayName().isBlank()) {
+                result = result.replace(p.getDisplayName(), engineerLabel(p));
             }
         }
         return result;

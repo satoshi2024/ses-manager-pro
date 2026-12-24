@@ -45,6 +45,43 @@
         </div>
     </div>
 </div>
+    <!-- 判断・無期転換の申込み Modal（英字コードの手入力にしない） -->
+    <div class="modal fade" id="labor-deadline-modal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-dark text-light border-secondary">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" id="labor-deadline-modal-title" th:text="#{laborDeadline.saveDecision}">判断を記録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3" id="ld-decision-row">
+                        <label class="form-label small" for="ld-decision" th:text="#{laborDeadline.colDecision}">判断</label>
+                        <select id="ld-decision" class="form-select bg-dark border-secondary text-light">
+                            <option value="RENEW" th:text="#{laborDeadline.decision.RENEW}">更新する</option>
+                            <option value="NOT_RENEW" th:text="#{laborDeadline.decision.NOT_RENEW}">更新しない</option>
+                            <option value="UNDER_REVIEW" th:text="#{laborDeadline.decision.UNDER_REVIEW}">検討中</option>
+                        </select>
+                    </div>
+                    <div class="mb-3" id="ld-reason-row">
+                        <label class="form-label small" for="ld-reason" th:text="#{laborDeadline.decisionReason}">判断の理由</label>
+                        <input id="ld-reason" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                    <div class="mb-3" id="ld-notified-row">
+                        <label class="form-label small" for="ld-notified-date" th:text="#{laborDeadline.notifiedDate}">本人へ伝えた日</label>
+                        <input type="date" id="ld-notified-date" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                    <div class="mb-3 d-none" id="ld-applied-row">
+                        <label class="form-label small" for="ld-applied-date" th:text="#{laborDeadline.appliedDate}">無期転換の申込み日</label>
+                        <input type="date" id="ld-applied-date" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="ld-submit" onclick="LaborDeadlines.submit()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/labor-contract-deadlines.js}"></script>
 </th:block>

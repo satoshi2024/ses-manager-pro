@@ -352,6 +352,36 @@ public class DocumentEligibilityService {
     }
 
     /**
+     * 保存期限を {@code retentionUntil}（null可）へそのまま揃える（状態は変えない。労働条件通知書の
+     * 退職日起算の期限を退職・再雇用に合わせて付け直す・外す用途。#1258）。早める・延ばす・空にする
+     * いずれも起算の付け直しであり、証跡利用可否は保存期限に依存しないため増分しないが、文書行の
+     * X lockで証跡readerと直列化する。既に同じ期限なら何もしない。
+     *
+     * @return 保存期限を変えた場合 true。同じ期限・snapshot の後に更新された場合は何もせず false
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public boolean resetRetentionUntil(Document snapshot, LocalDate retentionUntil) {
+        if (Objects.equals(snapshot.getRetentionUntil(), retentionUntil)) {
+            return false;
+        }
+        AuthorizationEpochAnchor.Document anchor = anchorOf(snapshot);
+        fence.lockForUpdate(anchor);
+        long version = requireVersion(snapshot);
+        LambdaUpdateWrapper<Document> update = new LambdaUpdateWrapper<Document>()
+                .eq(Document::getId, anchor.documentId())
+                .eq(Document::getTenantId, anchor.tenantId())
+                .eq(Document::getVersion, version)
+                .set(Document::getRetentionUntil, retentionUntil)
+                .set(Document::getVersion, version + 1);
+        if (snapshot.getRetentionUntil() == null) {
+            update.isNull(Document::getRetentionUntil);
+        } else {
+            update.eq(Document::getRetentionUntil, snapshot.getRetentionUntil());
+        }
+        return documentMapper.update(null, update) == 1;
+    }
+
+    /**
      * 版追加に伴い確定済み文書をAMENDEDにする（増分しない）。Spring経路の版追加は
      * {@code DocumentMetadataCommitService.commitVersion} が同じ規則で行い、本メソッドは直接生成された旧test adapter
      * （{@code DocumentServiceImpl} の metadata commit service 未注入時）だけが使う。

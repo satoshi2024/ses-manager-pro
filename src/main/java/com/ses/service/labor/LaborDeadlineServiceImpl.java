@@ -31,6 +31,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.stream.Collectors;
 
 /**
  * 雇用契約の期限・更新判断・無期転換（#1259 MR-06）。
@@ -58,10 +61,16 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         LocalDate date = today == null ? LocalDate.now() : today;
         boolean manager = StatusConstants.ROLE_MANAGER.equals(SecurityUtils.currentRole());
         Map<Long, List<LaborCondition>> byEngineer = confirmedByEngineer();
+        // 一覧で1件ごとにDBを読まない: 要員・判断・交付記録をまとめて読む
+        Map<Long, Engineer> engineers = byEngineer.isEmpty() ? Map.of()
+                : engineerMapper.selectBatchIds(byEngineer.keySet()).stream()
+                        .collect(Collectors.toMap(Engineer::getId, e -> e, (a, b) -> a));
+        Map<Long, List<LaborContractDecision>> decisions = decisionsByEngineer(byEngineer);
+        Set<Long> deliveredConditionIds = deliveredConditionIds(byEngineer);
         List<LaborDeadlineDto> result = new ArrayList<>();
         for (Map.Entry<Long, List<LaborCondition>> entry : byEngineer.entrySet()) {
             Long engineerId = entry.getKey();
-            Engineer engineer = engineerMapper.selectById(engineerId);
+            Engineer engineer = engineers.get(engineerId);
             if (engineer == null || "BP".equals(engineer.getEmploymentType())) {
                 continue;
             }
@@ -72,14 +81,18 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                     continue;
                 }
             }
-            LaborContractDecision decision = latestDecision(entry.getValue());
-            String coolingJudgment = decision == null ? null : decision.getCoolingJudgment();
-            LaborDeadlineCalculator.Result calc =
-                    LaborDeadlineCalculator.calculate(entry.getValue(), coolingJudgment);
+            List<LaborContractDecision> engineerDecisions =
+                    decisions.getOrDefault(engineerId, List.of());
+            LaborDeadlineCalculator.Result calc = LaborDeadlineCalculator.calculate(
+                    entry.getValue(), latestCoolingJudgment(engineerDecisions));
             LaborCondition latest = calc.latest();
             if (latest == null) {
                 continue;
             }
+            // 判断は今の契約の版に付いたものだけを見る。前の契約の「更新する」を
+            // 引き継ぐと、更新後の契約が判断済みに見えてしまう。
+            LaborContractDecision decision =
+                    latestDecision(engineerDecisions, entry.getValue(), latest);
             LaborDeadlineDto dto = new LaborDeadlineDto();
             dto.setLaborConditionId(latest.getId());
             dto.setEngineerId(engineerId);
@@ -96,7 +109,7 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                 dto.setConversionApplicable(calc.conversionApplicable());
                 dto.setConversionEligibleFrom(calc.conversionEligibleFrom());
                 dto.setCoolingNeedsConfirmation(calc.coolingNeedsConfirmation());
-                dto.setNoticeDelivered(isDelivered(latest.getId()));
+                dto.setNoticeDelivered(deliveredConditionIds.contains(latest.getId()));
             }
             if (latest.getContractEndDate() != null) {
                 long days = ChronoUnit.DAYS.between(date, latest.getContractEndDate());
@@ -243,19 +256,28 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
     public int runDeadlineReminders(LocalDate today) {
         LocalDate date = today == null ? LocalDate.now() : today;
         int sent = 0;
-        for (Map.Entry<Long, List<LaborCondition>> entry : confirmedByEngineer().entrySet()) {
-            Engineer engineer = engineerMapper.selectById(entry.getKey());
+        Map<Long, List<LaborCondition>> byEngineer = confirmedByEngineer();
+        Map<Long, Engineer> engineers = byEngineer.isEmpty() ? Map.of()
+                : engineerMapper.selectBatchIds(byEngineer.keySet()).stream()
+                        .collect(Collectors.toMap(Engineer::getId, e -> e, (a, b) -> a));
+        Map<Long, List<LaborContractDecision>> decisions = decisionsByEngineer(byEngineer);
+        for (Map.Entry<Long, List<LaborCondition>> entry : byEngineer.entrySet()) {
+            Engineer engineer = engineers.get(entry.getKey());
             if (engineer == null || engineer.getResignedAt() != null
                     || "BP".equals(engineer.getEmploymentType())) {
                 continue;
             }
-            LaborContractDecision decision = latestDecision(entry.getValue());
+            List<LaborContractDecision> engineerDecisions =
+                    decisions.getOrDefault(entry.getKey(), List.of());
+            LaborDeadlineCalculator.Result calc = LaborDeadlineCalculator.calculate(
+                    entry.getValue(), latestCoolingJudgment(engineerDecisions));
+            LaborCondition latest = calc.latest();
+            // 前の契約の判断で今の契約の通知を止めない。
+            LaborContractDecision decision = latest == null ? null
+                    : latestDecision(engineerDecisions, entry.getValue(), latest);
             if (decision != null && !"UNDER_REVIEW".equals(decision.getDecision())) {
                 continue;
             }
-            LaborDeadlineCalculator.Result calc = LaborDeadlineCalculator.calculate(
-                    entry.getValue(), decision == null ? null : decision.getCoolingJudgment());
-            LaborCondition latest = calc.latest();
             if (latest == null || !LaborCondition.TERM_FIXED.equals(latest.getTermType())
                     || latest.getContractEndDate() == null) {
                 continue;
@@ -314,23 +336,91 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         return byEngineer;
     }
 
-    private LaborContractDecision latestDecision(List<LaborCondition> versions) {
-        List<Long> ids = versions.stream().map(LaborCondition::getId).toList();
-        if (ids.isEmpty()) {
-            return null;
+    /**
+     * 今の契約（最新版と同じ契約期間・期間の定めの版）に付いた最新の判断。
+     * 契約の途中の変更版は同じ契約として扱い、更新・無期転換で契約が
+     * 変われば前の判断は引き継がない。判断は id 昇順で渡すこと。
+     */
+    private static LaborContractDecision latestDecision(
+            List<LaborContractDecision> decisions, List<LaborCondition> versions,
+            LaborCondition latest) {
+        Set<Long> currentContractIds = versions.stream()
+                .filter(v -> sameContract(v, latest))
+                .map(LaborCondition::getId)
+                .collect(Collectors.toCollection(HashSet::new));
+        LaborContractDecision found = null;
+        for (LaborContractDecision decision : decisions) {
+            if (currentContractIds.contains(decision.getLaborConditionId())) {
+                found = decision;
+            }
         }
-        return decisionMapper.selectOne(new LambdaQueryWrapper<LaborContractDecision>()
-                .eq(LaborContractDecision::getTenantId, tenantId())
-                .in(LaborContractDecision::getLaborConditionId, ids)
-                .orderByDesc(LaborContractDecision::getId)
-                .last("LIMIT 1"));
+        return found;
     }
 
-    private boolean isDelivered(Long conditionId) {
-        return deliveryMapper.selectCount(new LambdaQueryWrapper<DocumentDelivery>()
-                .eq(DocumentDelivery::getTenantId, tenantId())
-                .eq(DocumentDelivery::getLaborConditionId, conditionId)
-                .eq(DocumentDelivery::getDocumentType, LaborNoticeServiceImpl.TYPE)) > 0;
+    private static boolean sameContract(LaborCondition version, LaborCondition latest) {
+        if (version.getId() != null && version.getId().equals(latest.getId())) {
+            return true;
+        }
+        return latest.getContractStartDate() != null
+                && latest.getContractStartDate().equals(version.getContractStartDate())
+                && java.util.Objects.equals(latest.getContractEndDate(),
+                        version.getContractEndDate())
+                && java.util.Objects.equals(latest.getTermType(), version.getTermType());
+    }
+
+    /**
+     * クーリング判断は契約をまたぐ通算の判断なので、判断が付いた最新の版から読む。
+     * 判断は id 昇順で渡すこと。
+     */
+    private static String latestCoolingJudgment(List<LaborContractDecision> decisions) {
+        String found = null;
+        for (LaborContractDecision decision : decisions) {
+            if (decision.getCoolingJudgment() != null) {
+                found = decision.getCoolingJudgment();
+            }
+        }
+        return found;
+    }
+
+    /** 全要員の判断を1回の読取で得る（要員ごとに id 昇順）。 */
+    private Map<Long, List<LaborContractDecision>> decisionsByEngineer(
+            Map<Long, List<LaborCondition>> byEngineer) {
+        List<Long> conditionIds = byEngineer.values().stream().flatMap(List::stream)
+                .map(LaborCondition::getId).toList();
+        if (conditionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> engineerByCondition = new HashMap<>();
+        byEngineer.forEach((engineerId, versions) -> versions.forEach(
+                v -> engineerByCondition.put(v.getId(), engineerId)));
+        Map<Long, List<LaborContractDecision>> byEngineerDecisions = new HashMap<>();
+        for (LaborContractDecision decision : decisionMapper.selectList(
+                new LambdaQueryWrapper<LaborContractDecision>()
+                        .eq(LaborContractDecision::getTenantId, tenantId())
+                        .in(LaborContractDecision::getLaborConditionId, conditionIds)
+                        .orderByAsc(LaborContractDecision::getId))) {
+            Long engineerId = engineerByCondition.get(decision.getLaborConditionId());
+            if (engineerId != null) {
+                byEngineerDecisions.computeIfAbsent(engineerId, k -> new ArrayList<>())
+                        .add(decision);
+            }
+        }
+        return byEngineerDecisions;
+    }
+
+    /** 交付記録のある労働条件版の集合を1回の読取で得る。 */
+    private Set<Long> deliveredConditionIds(Map<Long, List<LaborCondition>> byEngineer) {
+        List<Long> conditionIds = byEngineer.values().stream().flatMap(List::stream)
+                .map(LaborCondition::getId).toList();
+        if (conditionIds.isEmpty()) {
+            return Set.of();
+        }
+        return deliveryMapper.selectList(new LambdaQueryWrapper<DocumentDelivery>()
+                        .eq(DocumentDelivery::getTenantId, tenantId())
+                        .in(DocumentDelivery::getLaborConditionId, conditionIds)
+                        .eq(DocumentDelivery::getDocumentType, LaborNoticeServiceImpl.TYPE))
+                .stream().map(DocumentDelivery::getLaborConditionId)
+                .collect(Collectors.toCollection(HashSet::new));
     }
 
     private LaborCondition requireCondition(Long id) {

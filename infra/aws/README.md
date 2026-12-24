@@ -394,6 +394,9 @@ parameter はありません。
 | `FreeeEnabled` | `false` | freee と連携するか |
 | `FreeeClientId` | 空 | freee の client id |
 | `FreeeRedirectUri` | 空 | freee に登録した redirect URI |
+| `CalendarGoogleEnabled` | `false` | Google カレンダーと連携するか（使う時は client id・redirect URI・secret も要る。deploy-runbook §1.0） |
+| `CalendarMicrosoftEnabled` | `false` | Microsoft カレンダーと連携するか（同上） |
+| `AppBaseUrl` | 空 | 購読URLの組み立てに使う公開 origin。購読URLを発行する前に必ず設定する（空では相対pathになり外部から開けない） |
 | `ClamavPrivateMirror` | 空 | 社内の署名の mirror（443 番） |
 | `ClamavProxyServer` | 空 | 署名の取得に使う、認証の無い proxy |
 | `ClamavProxyPort` | 空 | 上の proxy の port |

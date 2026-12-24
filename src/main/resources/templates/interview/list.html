@@ -54,11 +54,11 @@
                     <div id="interview-warnings" class="alert alert-warning d-none"></div>
                     <div class="row g-3">
                         <div class="col-md-6">
-                            <label class="form-label" for="iv-subject-type" th:text="#{interview.kind}">種類</label>
+                            <label class="form-label" for="iv-subject-type" th:text="#{interview.subject}">対象</label>
                             <select id="iv-subject-type" class="form-select bg-dark border-secondary text-light">
-                                <option value="PROPOSAL">PROPOSAL</option>
-                                <option value="CANDIDATE">CANDIDATE</option>
-                                <option value="ONE_ON_ONE">ONE_ON_ONE</option>
+                                <option value="PROPOSAL" th:text="#{interview.subjectType.PROPOSAL}">PROPOSAL</option>
+                                <option value="CANDIDATE" th:text="#{interview.subjectType.CANDIDATE}">CANDIDATE</option>
+                                <option value="ONE_ON_ONE" th:text="#{interview.subjectType.ONE_ON_ONE}">ONE_ON_ONE</option>
                             </select>
                         </div>
                         <div class="col-md-6">
@@ -116,9 +116,10 @@
                             <input id="iv-meeting-url" type="url" placeholder="https://" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-12">
-                            <label class="form-label" for="iv-participants" th:text="#{interview.participants}">参加者</label>
-                            <textarea id="iv-participants" rows="3" class="form-control bg-dark border-secondary text-light"
-                                      placeholder="USER:1 / ENGINEER:2 / CUSTOMER_CONTACT:3 / OTHER:名前:mail@example.com"></textarea>
+                            <label class="form-label" th:text="#{interview.participants}">参加者</label>
+                            <div id="iv-participants"></div>
+                            <button type="button" class="btn btn-sm btn-outline-info" id="btn-add-participant"
+                                    th:text="#{interview.addParticipant}">参加者を追加</button>
                         </div>
                         <div class="col-12">
                             <label class="form-label" for="iv-internal-memo" th:text="#{interview.internalMemo}">社内メモ</label>

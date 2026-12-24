@@ -1,5 +1,6 @@
 package com.ses.config;
 
+import com.ses.controller.api.CalendarOAuthController;
 import com.ses.controller.api.FreeeOAuthController;
 import com.ses.controller.api.MyPayrollApiController;
 import com.ses.service.pwa.PwaRestoreAuthorizationService;
@@ -41,6 +42,11 @@ public final class AuthenticationSessionAttributes {
             FreeeOAuthController.SESSION_STATE_ISSUED,
             FreeeOAuthController.SESSION_TARGET,
             FreeeOAuthController.SESSION_CONNECTION_ID,
+            // カレンダー連携の OAuth の認可の途中の state・PKCE verifier（freee と同じ扱い）
+            CalendarOAuthController.SESSION_STATE,
+            CalendarOAuthController.SESSION_ISSUED,
+            CalendarOAuthController.SESSION_PROVIDER,
+            CalendarOAuthController.SESSION_VERIFIER,
             // break-glass の incident の束縛と期限（break-glass の login では bindSession で立て直す）
             BreakGlassService.INCIDENT_ID_ATTRIBUTE,
             BreakGlassService.EXPIRES_AT_ATTRIBUTE,

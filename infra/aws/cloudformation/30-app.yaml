@@ -78,6 +78,9 @@ Metadata:
           - FreeeEnabled
           - FreeeClientId
           - FreeeRedirectUri
+          - CalendarGoogleEnabled
+          - CalendarMicrosoftEnabled
+          - AppBaseUrl
       - Label:
           default: ClamAV の署名の取得（社内の mirror・proxy を使う時だけ）
         Parameters:
@@ -392,6 +395,26 @@ Parameters:
     AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
     ConstraintDescription: https:// で始まる URL を書くか、空のままにしてください。
     Description: freee に登録した redirect URI（https）。
+  CalendarGoogleEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Google カレンダーと連携するか。true にする前に、calendar の secret に client secret を入れ、client id と redirect URI を設定します（deploy-runbook §1.0）。
+  CalendarMicrosoftEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Microsoft カレンダーと連携するか。true にする前に、calendar の secret に client secret を入れ、client id と redirect URI を設定します（deploy-runbook §1.0）。
+  AppBaseUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$
+    ConstraintDescription: https:// で始まる公開 origin（path なし）を書くか、空のままにしてください。
+    Description: 購読URLの組み立てに使う公開 origin。購読URLを発行する前に必ず設定します（空では相対pathになり外部から開けません）。
 
   # ---- ClamAV ----
   ClamavPrivateMirror:
@@ -1780,6 +1803,12 @@ Resources:
               Value: !FindInMap [Deployment, Fixed, TenantId]
             - Name: FREEE_ENABLED
               Value: !Ref FreeeEnabled
+            - Name: CALENDAR_GOOGLE_ENABLED
+              Value: !Ref CalendarGoogleEnabled
+            - Name: CALENDAR_MICROSOFT_ENABLED
+              Value: !Ref CalendarMicrosoftEnabled
+            - Name: APP_BASE_URL
+              Value: !Ref AppBaseUrl
             - !If
               - UseFreee
               - Name: FREEE_CLIENT_ID

@@ -389,4 +389,170 @@ class LaborConditionApiTest {
                 .andExpect(jsonPath("$.data.draftLaborConditionId").exists())
                 .andExpect(jsonPath("$.data.indefiniteStartDate").value("2027-04-01"));
     }
+
+    private long copyAndConfirm(long sourceId, String reason, String effectiveFrom)
+            throws Exception {
+        String copied = mockMvc.perform(post("/api/labor-conditions/" + sourceId + "/copy")
+                        .param("revisionReason", reason)
+                        .param("effectiveFrom", effectiveFrom).with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long copyId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(copied).path("data").path("id").asLong();
+        mockMvc.perform(post("/api/labor-conditions/" + copyId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"));
+        return copyId;
+    }
+
+    private String effectiveToOf(long id) {
+        return jdbcTemplate.queryForObject(
+                "SELECT CAST(effective_to AS VARCHAR) FROM t_labor_condition WHERE id=?",
+                String.class, id);
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 無期の変更版を確定すると前の版の終了日が開始日の前日になる() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        String indefinite = fullBody("engineerId", engineerId, "HIRE")
+                .replace("\"effectiveTo\":\"2027-03-31\"", "\"effectiveTo\":null")
+                .replace("\"termType\":\"FIXED_TERM\"", "\"termType\":\"INDEFINITE\"")
+                .replace("\"contractEndDate\":\"2027-03-31\"", "\"contractEndDate\":null");
+        long firstId = createAndConfirm(indefinite);
+        long changeId = copyAndConfirm(firstId, "CHANGE", "2026-10-01");
+        assertEquals("2026-09-30", effectiveToOf(firstId));
+        // 前の版は履歴として残り、その日付の版を引ける。
+        mockMvc.perform(get("/api/labor-conditions")
+                        .param("engineerId", String.valueOf(engineerId))
+                        .param("asOf", "2026-09-30"))
+                .andExpect(jsonPath("$.data.items[0].id").value(firstId));
+        mockMvc.perform(get("/api/labor-conditions")
+                        .param("engineerId", String.valueOf(engineerId))
+                        .param("asOf", "2026-10-01"))
+                .andExpect(jsonPath("$.data.items[0].id").value(changeId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 有期の途中の変更版を確定すると前の版が前日で終わる() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        copyAndConfirm(firstId, "CHANGE", "2026-10-01");
+        assertEquals("2026-09-30", effectiveToOf(firstId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 後ろの確定版と重なる版は確定できず前の版も書き換えない() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        String created = mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fullBody("engineerId", engineerId, "CHANGE")
+                                .replace("\"effectiveFrom\":\"2026-04-01\"",
+                                        "\"effectiveFrom\":\"2026-03-01\"")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long backdatedId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(created).path("data").path("id").asLong();
+        mockMvc.perform(post("/api/labor-conditions/" + backdatedId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isBadRequest());
+        assertEquals("2027-03-31", effectiveToOf(firstId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 複写した下書きに前の締結日と説明日と移行交付が残らない() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        String body = fullBody("engineerId", engineerId, "HIRE")
+                .replace("\"allowances\"",
+                        "\"renewalLimitExplanationDate\":\"2026-03-01\","
+                                + "\"migrationPaperDeliveredDate\":\"2026-03-02\","
+                                + "\"migrationDeliveryMethod\":\"書面\",\"allowances\"");
+        long firstId = createAndConfirm(body);
+        mockMvc.perform(post("/api/labor-conditions/" + firstId + "/copy")
+                        .param("revisionReason", "RENEWAL")
+                        .param("effectiveFrom", "2027-04-01").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contractConclusionDate").doesNotExist())
+                .andExpect(jsonPath("$.data.renewalLimitExplanationDate").doesNotExist())
+                .andExpect(jsonPath("$.data.migrationPaperDeliveredDate").doesNotExist())
+                .andExpect(jsonPath("$.data.migrationDeliveryMethod").doesNotExist())
+                .andExpect(jsonPath("$.data.wageAmount").value(400000));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 前の契約の更新判断は更新後の契約に引き継がない() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"laborConditionId\":" + firstId
+                                + ",\"decision\":\"RENEW\"}"))
+                .andExpect(status().isOk());
+        String copied = mockMvc.perform(post("/api/labor-conditions/" + firstId + "/copy")
+                        .param("revisionReason", "RENEWAL")
+                        .param("effectiveFrom", "2027-04-01").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long renewalId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(copied).path("data").path("id").asLong();
+        String update = fullBody("engineerId", engineerId, "RENEWAL")
+                .replace("2026-03-15", "2027-03-15")
+                .replace("2026-04-01", "2027-04-01")
+                .replace("2027-03-31", "2028-03-31")
+                .replace("\"allowances\"", "\"version\":0,\"allowances\"");
+        mockMvc.perform(put("/api/labor-conditions/" + renewalId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/labor-conditions/" + renewalId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk());
+
+        String deadlines = mockMvc.perform(get("/api/labor-conditions/deadlines"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        com.fasterxml.jackson.databind.JsonNode found = null;
+        for (com.fasterxml.jackson.databind.JsonNode node : new com.fasterxml.jackson
+                .databind.ObjectMapper().readTree(deadlines).path("data")) {
+            if (node.path("engineerId").asLong() == engineerId) {
+                found = node;
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(found);
+        assertEquals(renewalId, found.path("laborConditionId").asLong());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                found.path("decision").isMissingNode() || found.path("decision").isNull(),
+                "前の契約のRENEWが残っている: " + found);
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 通知書を再交付しても最初の交付日と方法が残る() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long id = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        String notice = mockMvc.perform(post("/api/labor-conditions/" + id + "/notice")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long deliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(notice).path("data").path("deliveryId").asLong();
+        jdbcTemplate.update("UPDATE t_document_delivery "
+                + "SET delivered_at='2026-03-20 10:00:00' WHERE id=?", deliveryId);
+        mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PORTAL\",\"formType\":\"GENERAL\","
+                                + "\"recipientWishConfirmed\":true,"
+                                + "\"recipientWishConfirmedDate\":\"2026-03-25\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deliveryId").value(deliveryId))
+                .andExpect(jsonPath("$.data.deliveryMethod").value("PAPER"))
+                .andExpect(jsonPath("$.data.deliveredAt",
+                        containsString("2026-03-20")));
+    }
 }
