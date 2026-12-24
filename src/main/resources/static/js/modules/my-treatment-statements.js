@@ -40,6 +40,14 @@
                 + 'onclick="MyTreatmentStatements.download(' + item.id + ')">'
                 + '<i class="bi bi-file-earmark-pdf me-1"></i>'
                 + SES.escapeHtml(t('my.treatmentStatements.download', '開く（PDF）')) + '</button>'
+                + (item.documentType === 'LABOR_CONDITION_NOTICE' && !item.confirmedAt
+                    ? ' <button type="button" class="btn btn-sm btn-outline-success" '
+                        + 'onclick="MyTreatmentStatements.receipt(' + item.id + ')">'
+                        + SES.escapeHtml(t('laborNotice.receipt', '受け取りました')) + '</button>'
+                        + '<div class="text-muted small mt-1">'
+                        + SES.escapeHtml(t('laborNotice.receiptNote',
+                            '受け取りの記録であって、労働条件への同意ではありません')) + '</div>'
+                    : '')
                 + '</td></tr>';
         }).join('');
     }
@@ -65,6 +73,16 @@
     window.MyTreatmentStatements = {
         download: function (deliveryId) {
             window.open('/api/my/treatment-statements/' + deliveryId + '/download', '_blank');
+        },
+        receipt: function (deliveryId) {
+            $.ajax({
+                url: '/api/my/treatment-statements/' + deliveryId + '/receipt',
+                method: 'POST',
+                success: function () { load(); },
+                error: function (err) {
+                    Toast.error((err.responseJSON && err.responseJSON.message) || 'error');
+                }
+            });
         }
     };
 

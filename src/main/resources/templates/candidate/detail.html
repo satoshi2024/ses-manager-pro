@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{candidate.detail}">候補者詳細</title>
@@ -42,6 +43,8 @@
                             <tr><th class="text-muted" th:text="#{candidate.desiredRate}">希望単価</th><td id="info-desiredRate">-</td></tr>
                             <tr><th class="text-muted" th:text="#{candidate.source}">情報源</th><td id="info-source">-</td></tr>
                             <tr><th class="text-muted" th:text="#{candidate.nextActionDate}">次アクション予定日</th><td id="info-nextActionDate">-</td></tr>
+                            <tr><th class="text-muted" th:text="#{interview.next}">次の面談</th><td><span id="info-nextInterview">-</span>
+                                <a id="link-register-interview" class="ms-2" href="/interview/list" th:text="#{interview.register}">面談を登録</a></td></tr>
                             <tr id="row-convertedEngineer" class="d-none"><th class="text-muted" th:text="#{candidate.convertedEngineerId}">変換済みエンジニアID</th><td id="info-convertedEngineerId">-</td></tr>
                         </tbody>
                     </table>
@@ -63,6 +66,12 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- 労働条件 Card（#1257。候補者画面は営業も見られるため管理者・HRだけ） -->
+    <div class="mb-4">
+        <th:block sec:authorize="hasAnyRole('管理者','HR')"
+                  th:replace="~{labor-condition/card :: card('candidate')}"></th:block>
     </div>
 
     <!-- ステージ変更履歴タイムライン -->
@@ -125,6 +134,7 @@
 
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/candidate.js}"></script>
+    <script th:src="@{/js/modules/labor-condition.js}"></script>
 </th:block>
 </body>
 </html>

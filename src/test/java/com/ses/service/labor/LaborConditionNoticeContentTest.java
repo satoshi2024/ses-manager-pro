@@ -1,0 +1,134 @@
+package com.ses.service.labor;
+
+import com.ses.common.util.PdfFontUtils;
+import com.ses.entity.LaborCondition;
+import com.ses.service.compliance.ComplianceDocumentGenerator;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** 労働条件通知書の様式項目（#1258）。一般用・派遣用、2024・2026項目。 */
+class LaborConditionNoticeContentTest {
+
+    private LaborCondition condition(boolean fixedTerm, boolean shortTime) {
+        LaborCondition c = new LaborCondition();
+        c.setRevisionReason(LaborCondition.REASON_HIRE);
+        c.setContractConclusionDate(LocalDate.of(2026, 10, 1));
+        c.setTermType(fixedTerm ? LaborCondition.TERM_FIXED : LaborCondition.TERM_INDEFINITE);
+        c.setContractStartDate(LocalDate.of(2026, 11, 1));
+        c.setContractEndDate(fixedTerm ? LocalDate.of(2027, 10, 31) : null);
+        c.setContinuousStartDate(LocalDate.of(2026, 11, 1));
+        c.setRenewalType("POSSIBLE");
+        c.setRenewalCriteria("業務量と勤務成績により判断する");
+        c.setRenewalLimitType("COUNT");
+        c.setRenewalLimitValue(new BigDecimal("4"));
+        c.setConversionOpportunityDetail("通算5年を超える契約の期間中に申し込める");
+        c.setConversionConditionChangeFlag(0);
+        c.setWorkplaceInitial("本社");
+        c.setWorkplaceScope("会社の定める事業所");
+        c.setJobInitial("システム開発");
+        c.setJobScope("会社の定める業務");
+        c.setWorkStartTime("09:00");
+        c.setWorkEndTime("18:00");
+        c.setBreakMinutes(60);
+        c.setWorkStyle("FLEX");
+        c.setWeeklyScheduledHours(new BigDecimal("40"));
+        c.setShortTimeFlag(shortTime ? 1 : 0);
+        c.setOvertimeFlag(1);
+        c.setHolidaysDetail("土日祝");
+        c.setLeaveDetail("年次有給休暇");
+        c.setWageType("MONTHLY");
+        c.setWageAmount(new BigDecimal("400000"));
+        c.setOvertimePremiumRate(new BigDecimal("25"));
+        c.setHolidayPremiumRate(new BigDecimal("35"));
+        c.setLateNightPremiumRate(new BigDecimal("25"));
+        c.setWageClosingDay("月末");
+        c.setWagePaymentDay("翌月25日");
+        c.setWagePaymentMethod("銀行振込");
+        c.setDeductionFlag(1);
+        c.setDeductionDetail("社会保険料等");
+        c.setSalaryRaiseFlag(1);
+        c.setBonusFlag(1);
+        c.setRetirementAllowanceFlag(1);
+        c.setRetirementAge(65);
+        c.setResignationNoticeDays(30);
+        c.setDismissalGroundsDetail("就業規則による");
+        c.setSocialInsuranceDetail("健康保険・厚生年金");
+        c.setEmploymentInsuranceDetail("雇用保険");
+        c.setConsultationContactDetail("人事部");
+        c.setExplanationRequestContactDetail("人事部長");
+        c.setWorkRulesLocation("社内ポータル");
+        return c;
+    }
+
+    private String text(ComplianceDocumentGenerator.Content content) {
+        StringBuilder sb = new StringBuilder();
+        content.sections().forEach(section -> {
+            sb.append(section.titleKey()).append('\n');
+            section.rows().forEach(row -> sb.append(row.labelOverride()).append('=')
+                    .append(row.value()).append('\n'));
+        });
+        return sb.toString();
+    }
+
+    @Test
+    void 一般用と派遣用に様式の全部の欄が出る() {
+        ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new com.ses.config.PdfProperties()));
+        for (String form : List.of("GENERAL", "DISPATCH")) {
+            LaborCondition c = condition(true, false);
+            boolean explanation = LaborNoticeServiceImpl.explanationRightRequired(c, form);
+            String text = text(generator.buildLaborConditionNotice(
+                    c, List.of(), "確認用要員", "確認用株式会社", "東京都", form, explanation, true));
+            for (String label : List.of("契約期間の定め", "契約の更新の有無", "更新上限の有無",
+                    "無期転換申込みの機会", "就業の場所（雇入れ直後）", "就業の場所（変更の範囲）",
+                    "従事すべき業務の内容（雇入れ直後）", "従事すべき業務の内容（変更の範囲）",
+                    "始業・終業の時刻", "休憩時間", "労働時間制", "休日", "休暇", "基本賃金",
+                    "割増賃金率", "賃金締切日", "賃金支払日", "昇給", "賞与", "退職手当",
+                    "定年制", "解雇の事由", "社会保険の加入", "雇用保険の適用", "相談窓口",
+                    "就業規則を確認できる場所", "事業主の名称", "見本")) {
+                assertTrue(text.contains(label), form + " に " + label + " が無い:\n" + text);
+            }
+            // 使わない選択肢も消さず、選んだものへ○を付ける。
+            assertTrue(text.contains("○有期") && text.contains("・無期"), text);
+            assertTrue(text.contains("○フレックスタイム制"), text);
+        }
+    }
+
+    @Test
+    void 説明を求められる旨は派遣用と一般用の短時間有期に出て無期フルタイム一般用には出ない() {
+        ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new com.ses.config.PdfProperties()));
+
+        LaborCondition indefiniteFull = condition(false, false);
+        assertFalse(LaborNoticeServiceImpl.explanationRightRequired(indefiniteFull, "GENERAL"));
+        String generalText = text(generator.buildLaborConditionNotice(
+                indefiniteFull, List.of(), "確認用要員", "確認用株式会社", "東京都",
+                "GENERAL", false, false));
+        assertFalse(generalText.contains("説明を求めることができる"), generalText);
+
+        assertTrue(LaborNoticeServiceImpl.explanationRightRequired(indefiniteFull, "DISPATCH"));
+        assertTrue(LaborNoticeServiceImpl.explanationRightRequired(condition(true, false), "GENERAL"));
+        assertTrue(LaborNoticeServiceImpl.explanationRightRequired(condition(false, true), "GENERAL"));
+
+        String dispatchText = text(generator.buildLaborConditionNotice(
+                indefiniteFull, List.of(), "確認用要員", "確認用株式会社", "東京都",
+                "DISPATCH", true, false));
+        assertTrue(dispatchText.contains("説明を求めることができる"), dispatchText);
+        assertTrue(dispatchText.contains("人事部長"), dispatchText);
+    }
+
+    @Test
+    void PDFが生成できる() {
+        ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new com.ses.config.PdfProperties()));
+        byte[] pdf = generator.toPdf(generator.buildLaborConditionNotice(
+                condition(true, false), List.of(), "確認用要員", "確認用株式会社", "東京都",
+                "GENERAL", true, true), null, "見本");
+        assertTrue(pdf.length > 1000);
+        assertTrue(new String(pdf, 0, 4, java.nio.charset.StandardCharsets.US_ASCII)
+                .startsWith("%PDF"));
+    }
+}

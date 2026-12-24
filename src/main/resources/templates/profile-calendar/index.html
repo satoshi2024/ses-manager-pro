@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <meta charset="UTF-8">
+    <title th:text="#{calendar.title}">カレンダー連携</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <h2 class="h3 mb-4 text-light"><i class="bi bi-calendar-event me-2 text-primary"></i><th:block th:text="#{calendar.title}">カレンダー連携</th:block></h2>
+
+    <div class="card bg-card border-dark shadow-sm mb-4">
+        <div class="card-body">
+            <h5 th:text="#{calendar.subscription}">購読用のURL</h5>
+            <p class="text-muted small" th:text="#{calendar.subscriptionNote}">URLは発行した直後だけ表示されます</p>
+            <div class="form-check"><input id="cal-include-customer" type="checkbox" class="form-check-input">
+                <label class="form-check-label" for="cal-include-customer" th:text="#{calendar.includeCustomerName}">顧客名を出す</label></div>
+            <div class="form-check"><input id="cal-include-engineer" type="checkbox" class="form-check-input">
+                <label class="form-check-label" for="cal-include-engineer" th:text="#{calendar.includeEngineerName}">要員名を出す</label></div>
+            <div class="form-check mb-3"><input id="cal-include-url" type="checkbox" class="form-check-input">
+                <label class="form-check-label" for="cal-include-url" th:text="#{calendar.includeMeetingUrl}">会議URLを出す</label></div>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-primary" id="btn-issue-subscription" th:text="#{calendar.subscriptionIssue}">URLを発行・作り直す</button>
+                <button type="button" class="btn btn-outline-danger" id="btn-disable-subscription" th:text="#{calendar.subscriptionDisable}">停止する</button>
+            </div>
+            <div id="subscription-url" class="alert alert-info mt-3 d-none" style="word-break:break-all"></div>
+        </div>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm">
+        <div class="card-body">
+            <div id="calendar-connections"></div>
+        </div>
+    </div>
+</div>
+<th:block layout:fragment="page-js">
+    <script src="/js/modules/profile-calendar.js" th:src="@{/js/modules/profile-calendar.js}"></script>
+</th:block>
+</body>
+</html>

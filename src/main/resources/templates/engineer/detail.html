@@ -118,6 +118,10 @@
                 </div>
             </div>
 
+            <!-- 労働条件 Card（#1257。派遣の雇用条件カードの上。営業には出さない） -->
+            <th:block sec:authorize="hasAnyRole('管理者','HR','マネージャー')"
+                      th:replace="~{labor-condition/card :: card('engineer')}"></th:block>
+
             <!-- 派遣の雇用条件 Card（#1021。編集は管理者・HR、マネージャーは参照のみ、営業には出さない） -->
             <div class="card bg-card border-dark shadow-sm mt-4" id="dispatch-employment-card"
                  sec:authorize="hasAnyRole('管理者','HR','マネージャー')">
@@ -129,6 +133,7 @@
                 <div class="card-body p-0">
                     <div class="alert alert-warning small m-3 d-none" id="dispatch-employment-bp" th:text="#{dispatchEmployment.bpNotice}">派遣できるのは自社で雇用している人だけです。</div>
                     <div class="text-muted small px-3 pt-2 d-none" id="dispatch-employment-readonly" th:text="#{dispatchEmployment.readOnlyNote}">参照のみです。</div>
+                    <div class="alert alert-warning small m-3 d-none" id="dispatch-employment-labor-difference"></div>
                     <ul class="list-group list-group-flush" id="dispatch-employment-list">
                         <li class="list-group-item bg-transparent text-muted small py-3 text-center" th:text="#{common.loading}">読み込み中...</li>
                     </ul>
@@ -863,6 +868,7 @@
     </script>
     <script th:src="@{/js/modules/ai-skillsheet.js}"></script>
     <script th:src="@{/js/modules/engineer-account-link.js}"></script>
+    <script th:src="@{/js/modules/labor-condition.js}"></script>
     <script th:src="@{/js/modules/engineer-dispatch-employment.js}"></script>
     <script th:src="@{/js/modules/staffing.js}"></script>
 </th:block>

@@ -55,6 +55,18 @@
         $('#dispatch-employment-bp').toggleClass('d-none', !isBp);
         $('#dispatch-employment-readonly').toggleClass('d-none', canEdit);
         $('#dispatch-employment-add').prop('disabled', !canEdit || isBp);
+        // 労働条件台帳（#1257）と食い違う項目をこちらの画面にも出す。自動で上書きしない。
+        $.ajax({
+            url: '/api/labor-conditions?engineerId=' + encodeURIComponent(engineerId),
+            method: 'GET',
+            success: function (res) {
+                const diffs = (res && res.data && res.data.dispatchDifferences) || [];
+                $('#dispatch-employment-labor-difference')
+                    .toggleClass('d-none', diffs.length === 0)
+                    .text(diffs.length ? t('laborCondition.dispatchDifference',
+                        '派遣の雇用条件と食い違う項目があります') + ': ' + diffs.join(', ') : '');
+            }
+        });
 
         const items = data.items || [];
         itemsById = {};

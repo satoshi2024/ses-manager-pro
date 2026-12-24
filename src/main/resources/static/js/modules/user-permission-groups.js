@@ -16,13 +16,16 @@
         'role-hr': 'permissionGroup.name.hr',
         'role-manager': 'permissionGroup.name.manager',
         'role-member': 'permissionGroup.name.member',
-        'privacy-admin': 'permissionGroup.name.privacyAdmin'
+        'privacy-admin': 'permissionGroup.name.privacyAdmin',
+        'health-officer': 'permissionGroup.name.healthOfficer',
+        'stress-check-operator': 'permissionGroup.name.stressCheckOperator'
     };
     /** 役割ごとの既定の権限グループ。 */
     var DEFAULT_GROUP_KEYS = {
         '管理者': 'role-admin', '営業': 'role-sales', 'HR': 'role-hr', 'マネージャー': 'role-manager', '要員': 'role-member'
     };
     var PRIVACY_ADMIN = 'privacy-admin';
+    var HEALTH_KEYS = ['health-officer', 'stress-check-operator'];
 
     function t(key) {
         return SES.i18n.t(key);
@@ -104,10 +107,9 @@
                     return '<span class="badge bg-secondary me-1">' + esc(name) + '</span>';
                 }).join('') || '<span class="text-warning">' + esc(t('permissionGroup.none')) + '</span>';
                 var inactive = row.status === 1 ? '' : ' <span class="badge bg-dark">' + esc(t('user.status.inactive')) + '</span>';
-                var action = row.self
-                    ? '<span class="small text-muted">' + esc(t('permissionGroup.self')) + '</span>'
-                    : '<button type="button" class="btn btn-sm btn-outline-info" data-user-id="' + row.userId + '">'
-                        + '<i class="bi bi-pencil me-1"></i>' + esc(t('permissionGroup.change')) + '</button>';
+                var action = '<button type="button" class="btn btn-sm btn-outline-info" data-user-id="' + row.userId + '">'
+                        + '<i class="bi bi-pencil me-1"></i>' + esc(t('permissionGroup.change')) + '</button>'
+                        + (row.self ? ' <span class="small text-muted">' + esc(t('permissionGroup.selfHealthOnly')) + '</span>' : '');
                 return '<tr><td class="ps-4">' + esc(row.username) + inactive + '</td><td>' + esc(row.realName || '-') + '</td><td>'
                     + esc(SES.i18n.e('userRole', row.role)) + '</td><td>' + assigned + '</td><td class="text-end pe-4">' + action + '</td></tr>';
             }).join(''));
@@ -123,6 +125,7 @@
     /** この役割の利用者に選べるか。役割の既定のグループと、管理者の「個人情報の管理」、独自に作ったグループだけ。 */
     function selectable(group, role) {
         if (group.groupKey === PRIVACY_ADMIN) { return role === '管理者'; }
+        if (HEALTH_KEYS.indexOf(group.groupKey) >= 0) { return role !== '要員'; }
         return !GROUP_NAME_KEYS[group.groupKey] || DEFAULT_GROUP_KEYS[role] === group.groupKey;
     }
 
@@ -153,6 +156,35 @@
         var row = editing;
         var ids = selected();
         if (!ids.length) { Toast.error(t('permissionGroup.required')); return; }
+        var stressGroup = groups.find(function (g) { return g.groupKey === 'stress-check-operator'; });
+        var addingStress = stressGroup && ids.indexOf(Number(stressGroup.id)) >= 0
+            && (row.groupIds || []).map(Number).indexOf(Number(stressGroup.id)) < 0;
+        if (addingStress && !window.__stressOperatorConfirmation) {
+            Swal.fire({
+                title: t('permissionGroup.stressOperator.confirmTitle'),
+                html: '<div class="text-start"><p>' + esc(t('permissionGroup.stressOperator.confirmBody')) + '</p>'
+                    + '<label class="form-check"><input class="form-check-input" type="checkbox" id="stressOperatorConfirmed"> '
+                    + esc(t('permissionGroup.stressOperator.noPersonnelAuthority')) + '</label>'
+                    + '<label class="form-label mt-2">' + esc(t('permissionGroup.stressOperator.reason')) + '</label>'
+                    + '<input class="form-control" id="stressOperatorReason"></div>',
+                showCancelButton: true,
+                confirmButtonText: t('common.btn.save'),
+                cancelButtonText: t('common.btn.cancel'),
+                preConfirm: function () {
+                    var confirmed = document.getElementById('stressOperatorConfirmed').checked;
+                    var reason = document.getElementById('stressOperatorReason').value.trim();
+                    if (!confirmed || !reason) { Swal.showValidationMessage(t('permissionGroup.stressOperator.required')); return false; }
+                    return {confirmed: confirmed, reason: reason};
+                }
+            }).then(function (answer) {
+                if (!answer.isConfirmed) { return; }
+                window.__stressOperatorConfirmation = answer.value;
+                save();
+                window.__stressOperatorConfirmation = null;
+            });
+            return;
+        }
+        var stressConfirmation = window.__stressOperatorConfirmation;
         Swal.fire({
             title: t('permissionGroup.confirm.title'),
             html: '<div class="text-start"><p>' + esc(row.realName || row.username) + '</p><p>'
@@ -168,6 +200,10 @@
             // 対象が管理者なら、server が求めた時に確認と理由を入れてやり直す（user-security.js の adminOperation。ENT-AUTH-E）
             var send = function (reason) {
                 var body = {groupIds: ids, expectedGroupIds: row.groupIds || []};
+                if (stressConfirmation) {
+                    body.stressOperatorConfirmed = stressConfirmation.confirmed;
+                    body.stressOperatorReason = stressConfirmation.reason;
+                }
                 if (reason) { body.operationReason = reason; }
                 return $.ajax({
                     url: '/api/permission-groups/users/' + row.userId, method: 'PUT', contentType: 'application/json',
@@ -195,7 +231,7 @@
         $('#permissionGroupSearchForm').on('submit', function (e) { e.preventDefault(); load(1); });
         $('#permissionGroupTableBody').on('click', 'button[data-user-id]', function () {
             var row = rows[$(this).attr('data-user-id')];
-            if (row && !row.self) { openEdit(row); }
+            if (row) { openEdit(row); }
         });
         $('#permissionGroupOptions').on('change', '.permission-group-option', function () {
             // 「個人情報の管理」と「管理者（標準）」はどちらか一方で足りる（使える機能は同じ。#1017）ため、選んだ方だけを残す。
