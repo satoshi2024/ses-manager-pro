@@ -54,6 +54,12 @@ public class BreakGlassServiceImpl implements BreakGlassService {
     private static final String ADMIN_ROLE = "管理者";
     /** NF07 privacy action の接頭辞。break-glass の許可対象にしない。 */
     private static final String PRIVACY_ACTION_PREFIX = "privacy.";
+
+    /** 健康情報の action（#1260）。緊急accessの対象にしない。 */
+    private static boolean isHealthAction(String action) {
+        return action != null && (action.startsWith("health-worker.") || action.startsWith("health-check.")
+                || action.startsWith("doctor-interview.") || action.startsWith("stress-check."));
+    }
     /**
      * 登録し直しの申請の承認の時刻と、同じ transaction で出したコードの発行の時刻の差の許容（承認の時刻は発行の直後に取り、DATETIME の
      * 列はどちらも秒に丸める）。
@@ -255,6 +261,7 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         }
         // 起票時に privacy を拒否していても、DBへ直接書かれたincidentで privacy を開かない（多重防御）。
         if (!StringUtils.hasText(action) || action.startsWith(PRIVACY_ACTION_PREFIX)
+                || isHealthAction(action)
                 || !allowedActions(incident).contains(action)) {
             return BreakGlassDecision.DENY_SCOPE;
         }
@@ -268,7 +275,7 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         }
         String tenantId = authenticatedTenant(authentication);
         if (tenantId == null || !oidcTenantMatches(tenantId) || !StringUtils.hasText(action)
-                || action.startsWith(PRIVACY_ACTION_PREFIX)) {
+                || action.startsWith(PRIVACY_ACTION_PREFIX) || isHealthAction(action)) {
             return false;
         }
         HttpSession session = request == null ? null : request.getSession(false);
@@ -512,7 +519,8 @@ public class BreakGlassServiceImpl implements BreakGlassService {
                         || "permission.manage".equals(action)
                         || action.startsWith("user.")
                         // NF07: privacy は既知resource（isKnownAction=true）だが、緊急accessの対象にしない（W-5 §6.8）。
-                        || action.startsWith(PRIVACY_ACTION_PREFIX))) {
+                        || action.startsWith(PRIVACY_ACTION_PREFIX)
+                        || isHealthAction(action))) {
             throw BusinessException.of(400, "error.breakGlass.invalidRequest");
         }
         return String.join(",", normalized);

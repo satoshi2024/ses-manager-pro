@@ -306,8 +306,8 @@ public class FileScopeValidationService {
                 }
                 throw BusinessException.of(403, "error.forbidden");
             }
-            if (java.util.Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT")
-                    .contains(documentType)) {
+            if (java.util.Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
+                    "LABOR_CONDITION_NOTICE").contains(documentType)) {
                 String role = SecurityUtils.currentRole();
                 if ("管理者".equals(role) || "HR".equals(role)) {
                     return;
@@ -322,6 +322,10 @@ public class FileScopeValidationService {
                         return;
                     }
                 }
+                throw BusinessException.of(403, "error.forbidden");
+            }
+            if (documentType != null && documentType.startsWith("HEALTH_")) {
+                // 健康の文書（#1260）は健康APIの専用経路だけ。汎用file経路からは指名者・本人も開けない。
                 throw BusinessException.of(403, "error.forbidden");
             }
             if ("CERTIFICATION_EVIDENCE".equals(documentType)) {

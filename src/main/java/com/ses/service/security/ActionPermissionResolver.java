@@ -72,9 +72,15 @@ public final class ActionPermissionResolver {
             Map.entry("file-quarantine", "file-quarantine"),
             Map.entry("identity-providers", "identity-provider"),
             Map.entry("invoices", "invoice"),
+            // 面談（#1254）。V268のm_menu・interview.* seedと対にする。
+            Map.entry("interviews", "interview"),
             // attendance-leave-overtime-compliance(S11/T071)。未登録のままだと/api/leaveが
             // 管理者を含む全roleで403になる(CRM-R2-P1-01と同じ罠)。V98の権限seedと対にする。
             Map.entry("leave", "leave"),
+            // 労働条件台帳・通知書・雇用契約期限（#1257〜#1259）。未登録のままだと
+            // /api/labor-conditions/** が管理者を含む全roleで403になる。V265の
+            // role-hr / role-manager への labor-condition.* seed と対にする。営業には付けない。
+            Map.entry("labor-conditions", "labor-condition"),
             Map.entry("lifecycle", "lifecycle"),
             Map.entry("management-accounting", "management-accounting"),
             // 定期管理レポート(NF-10)。V112のm_menu/api_prefixと対にして、
@@ -119,7 +125,12 @@ public final class ActionPermissionResolver {
             Map.entry("search", "search"),
             Map.entry("tasks", "task"),
             Map.entry("saved-views", "saved-view"),
-            Map.entry("batch-operations", "batch-operation")
+            Map.entry("batch-operations", "batch-operation"),
+            // 健康管理（#1260〜#1263）。resourceを分け、指名groupだけが到達できる。
+            Map.entry("health-workers", "health-worker"),
+            Map.entry("health-checks", "health-check"),
+            Map.entry("doctor-interviews", "doctor-interview"),
+            Map.entry("stress-checks", "stress-check")
     );
 
     private ActionPermissionResolver() {
@@ -139,6 +150,29 @@ public final class ActionPermissionResolver {
         // export.execute、.../download や .pdf が file.download に解決され、営業・要員が持つactionで通過してしまう。
         if (isPrivacyPath(uri)) {
             return resolvePrivacyAction(method, uri);
+        }
+        // 健康管理は download / export の汎用actionへ解決しない（file.download を持つ全員に開いてしまう）。
+        if (matchesPrefix(uri, "/api/health-workers")) {
+            return action("health-worker", method);
+        }
+        if (matchesPrefix(uri, "/api/health-checks")) {
+            return action("health-check", method);
+        }
+        if (matchesPrefix(uri, "/api/doctor-interviews")) {
+            return action("doctor-interview", method);
+        }
+        // 集団分析の文書は、閲覧を許可された人（health-officer・期限付きviewer）も開ける。
+        // stress-check.* を持たない許可者が入口で止まらないよう profile へ解決し、
+        // 実際の許可は service（openGroupAnalysisDocument）で確かめる。
+        if ("GET".equals(method)
+                && uri.matches("/api/stress-checks/group-analyses/\\d+/document/download")) {
+            return "profile.view";
+        }
+        if (matchesPrefix(uri, "/api/stress-checks")) {
+            return action("stress-check", method);
+        }
+        if (matchesPrefix(uri, "/api/profile/health")) {
+            return action("profile", method);
         }
         if ("/".equals(uri)) {
             return "dashboard.view";
@@ -403,6 +437,22 @@ public final class ActionPermissionResolver {
         if (!("GET".equals(method) || "HEAD".equals(method))) {
             return null;
         }
+        // 健康管理の画面（#1260）。長いprefixから先に見る。
+        if (matchesPrefix(uri, "/health/checkups")) {
+            return "health-check.view";
+        }
+        if (matchesPrefix(uri, "/health/doctor-interviews")) {
+            return "doctor-interview.view";
+        }
+        if (matchesPrefix(uri, "/health/stress-checks")) {
+            return "stress-check.view";
+        }
+        if (matchesPrefix(uri, "/health")) {
+            return "health-worker.view";
+        }
+        if ("/profile/health".equals(uri)) {
+            return "profile.view";
+        }
         String resource = switch (uri) {
             case "/dashboard" -> "dashboard";
             default -> pageResource(uri);
@@ -416,6 +466,7 @@ public final class ActionPermissionResolver {
                 Map.entry("/customer", "customer"),
                 Map.entry("/project", "project"),
                 Map.entry("/proposal", "proposal"),
+                Map.entry("/interview", "interview"),
                 Map.entry("/contract", "contract"),
                 Map.entry("/invoice", "invoice"),
                 Map.entry("/work-record", "work-record"),
@@ -436,6 +487,8 @@ public final class ActionPermissionResolver {
                 Map.entry("/analytics", "analytics"),
                 Map.entry("/ai", "ai"),
                 Map.entry("/lifecycle", "lifecycle"),
+                // 雇用契約の期限（#1259）の画面。V267のm_menu labor-contract-deadlinesと対にする。
+                Map.entry("/labor-contract-deadlines", "labor-condition"),
                 // 休日の設定（V210 の m_menu work-calendar と対）
                 Map.entry("/work-calendar", "work-calendar"),
                 // 隔離中のファイル（V210 の m_menu file-quarantine と対）

@@ -19,6 +19,12 @@ public class DocumentDelivery extends BaseEntity {
     private Long contractId;
     /** 交付先の派遣労働者（雇入れ時の明示書は契約なしでも作るため、#1026）。 */
     private Long engineerId;
+    /** 交付先の候補者（内定時の労働条件通知書、#1258。要員へ結び付けると engineer_id も入る）。 */
+    private Long candidateId;
+    /** 労働条件通知書の元になった台帳の版（#1258）。 */
+    private Long laborConditionId;
+    /** 労働条件通知書の用紙（GENERAL / DISPATCH、#1258）。 */
+    private String noticeForm;
     private Long documentId;
     private String documentType;
     private String templateVersion;

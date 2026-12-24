@@ -361,8 +361,16 @@ public class MailServiceImpl implements MailService {
             delivery.setAttemptCount(1);
             if (delivery.getAttachment() != null && !delivery.getAttachment().isEmpty()) {
                 if (emailProviderAdapter != null) {
-                    // 添付を落として本文だけ送らない（#1125）。provider が添付対応するまで失敗として残す。
-                    throw new IllegalStateException("添付付きメールは外部provider経由では送れません");
+                    // 添付を落として本文だけ送らない（#1125/#1255）。provider の添付付き送信へ委譲し、
+                    // 未対応 provider は例外→FAILEDとして残る。
+                    emailProviderAdapter.sendWithAttachment(delivery.getRecipient(), delivery.getSubject(),
+                            delivery.getBody(), delivery.getAttachment());
+                    delivery.setStatus("SENT");
+                    delivery.setSentAt(java.time.LocalDateTime.now());
+                    persistResult(delivery);
+                    log.info("メールを送信しました: deliveryId={} recipientDomain={} status=SENT",
+                            delivery.getId(), recipientDomain(delivery.getRecipient()));
+                    return;
                 }
                 jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
                 org.springframework.mail.javamail.MimeMessageHelper helper =

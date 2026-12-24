@@ -1805,7 +1805,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     private static final java.util.Set<String> MY_DOCUMENT_TYPES = java.util.Set.of(
             ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
             ComplianceDocumentGenerator.TYPE_DISPATCH_TREATMENT,
-            ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS);
+            ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS,
+            // 労働条件通知書（#1258）も同じ画面で本人が開ける。新しいメニューは増やさない。
+            ComplianceDocumentGenerator.TYPE_LABOR_CONDITION_NOTICE);
 
     @Override
     public List<ComplianceDocumentDeliveryDto> listMyDocuments(Long engineerId) {

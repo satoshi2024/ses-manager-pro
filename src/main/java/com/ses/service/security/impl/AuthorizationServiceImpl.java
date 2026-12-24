@@ -25,6 +25,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
     private static final String ROLE_ADMIN = "管理者";
     private static final String ROLE_HR = "HR";
+    private static final String ROLE_MANAGER = "マネージャー";
     private static final String ROLE_MEMBER = "要員";
     /** 既知inventoryのactionを旧menuとの積集合で維持するrole。 */
     private static final Set<String> INTERNAL_ROLES = Set.of("営業", ROLE_HR, "マネージャー");
@@ -41,6 +42,17 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     /** NF07 privacy action の接頭辞と resource wildcard（V191 の privacy-admin と、V241 の role-admin だけが許可で持つ）。 */
     private static final String PRIVACY_PREFIX = "privacy.";
     private static final String PRIVACY_WILDCARD = "privacy.*";
+    /**
+     * 健康情報の resource（#1260）。管理者も HR も役割だけでは見られず、全体 baseline '*' も
+     * 許可根拠に数えない。指名 group（health-officer / stress-check-operator）の明示割当だけが開く。
+     */
+    private static final java.util.List<String> HEALTH_PREFIXES =
+            java.util.List.of("health-worker.", "health-check.", "doctor-interview.", "stress-check.");
+
+    /** 健康情報の action か。 */
+    public static boolean isHealthAction(String actionKey) {
+        return actionKey != null && HEALTH_PREFIXES.stream().anyMatch(actionKey::startsWith);
+    }
 
     private final UserPermissionGroupMapper userPermissionGroupMapper;
     private final PermissionGroupActionMapper permissionGroupActionMapper;
@@ -54,7 +66,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         }
         // 緊急の口座は、どの group でも privacy を使えない（#1017 で role-admin へ開いた後も同じ）。session の判定
         // （PrivacyAccessGuard）は prod だけなので、導線・filter も同じ結果になるようここで先に拒む。
-        if (isPrivacyAction(actionKey) && isBreakGlassAccount(authentication)) {
+        if ((isPrivacyAction(actionKey) || isHealthAction(actionKey)) && isBreakGlassAccount(authentication)) {
             return false;
         }
         return evaluate(SecurityUtils.currentRole(), SecurityUtils::currentUserId, actionKey);
@@ -85,6 +97,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     /** {@link #isAllowed} と {@link #isAllowedForActor} の共通判定。利用者IDは従来どおりDB判定の例外処理の内側で解決する。 */
     private boolean evaluate(String role, java.util.function.Supplier<Long> userIdResolver, String actionKey) {
         boolean privacyAction = isPrivacyAction(actionKey);
+        boolean healthAction = isHealthAction(actionKey);
         boolean confidentialAction = "one-on-one.confidential".equals(actionKey);
         if (confidentialAction) {
             if (ROLE_HR.equals(role)) {
@@ -93,6 +106,8 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             if (!ROLE_ADMIN.equals(role)) {
                 return false;
             }
+        } else if (healthAction) {
+            // #1260: 管理者・HRも短絡許可しない。group評価（deny優先）へ進み、明示割当だけを許可根拠にする。
         } else if (privacyAction) {
             // NF07 W-5（production-bridge-phased-plan.md §6.2）。管理者role以外は group に関係なく拒否する
             // （privacy-admin の誤割当を data の deny だけに任せない）。管理者でも短絡許可せず、group評価（deny優先）へ進む。
@@ -138,7 +153,8 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                     // role-admin の明示 'privacy.*' だけ、confidential の許可根拠は明示割当の 'one-on-one.confidential' だけ
                     // になる（#750。role-admin の '*' だけの一般管理者は機密メモを読めない）。
                     return matches(enabledGroupIds,
-                            privacyAction || confidentialAction ? explicitAllowCandidates(actionKey) : candidates, 0);
+                            privacyAction || confidentialAction || healthAction
+                                    ? explicitAllowCandidates(actionKey) : candidates, 0);
                 }
             }
             return legacyRoleAllows(role, actionKey);
@@ -165,6 +181,10 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         // group未割当のユーザーは privacy 管理者になれない。privacy は RESOURCE_NAMES の既知resourceなので、
         // ここで拒否しないと管理者・既知action扱いで通ってしまう（break-glass も同じ commit で拒否する）。
         if (isPrivacyAction(actionKey)) {
+            return false;
+        }
+        // #1260: groupの無い利用者は健康情報を見られない（管理者・HRも同じ）。
+        if (isHealthAction(actionKey)) {
             return false;
         }
         if ("one-on-one.confidential".equals(actionKey)) {
@@ -201,6 +221,12 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         // （管理者は上の短絡で許可済みのため、ここではHRだけを通す）。
         if (actionKey.startsWith("dispatch-management.")) {
             return ROLE_HR.equals(role);
+        }
+        // 労働条件（#1257）は賃金等を扱うため管理者・HR・マネージャーだけ。
+        // group割当済みは role-hr / role-manager への labor-condition.* seed（V265）で決まり、
+        // 営業のgroupにはseedしない。groupの無い利用者もここで営業を拒む。
+        if (actionKey.startsWith("labor-condition.")) {
+            return ROLE_HR.equals(role) || ROLE_MANAGER.equals(role);
         }
         // R3.3の原価マスキング。HRは原価を参照しない。
         if (actionKey.equals("contract.cost.view")) {
@@ -239,6 +265,10 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         candidates.add(actionKey);
         if (isPrivacyAction(actionKey)) {
             candidates.add(PRIVACY_WILDCARD);
+        }
+        if (isHealthAction(actionKey)) {
+            int separator = actionKey.indexOf('.');
+            candidates.add(actionKey.substring(0, separator + 1) + "*");
         }
         return candidates;
     }

@@ -68,6 +68,12 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
+    /** 面談予定への結び付けと通知（#1255）。未配線の単体テストではnull。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.interview.InterviewService interviewService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.NotificationService notificationService;
+
     // ----------------------------------------------------------------
     // 本人
     // ----------------------------------------------------------------
@@ -126,6 +132,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                 .status(STATUS_REQUESTED)
                 .build();
         oneOnOneMapper.insert(request);
+        notifyOneOnOne(request, "ONE_ON_ONE_REQUESTED");
         return toDto(request, false, false);
     }
 
@@ -227,6 +234,8 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                     request.getStatus(), STATUS_CANCELLED);
         }
         casStatus(request, STATUS_CANCELLED);
+        if (interviewService != null) interviewService.cancelOneOnOneSchedule(id);
+        notifyOneOnOne(request, "ONE_ON_ONE_CANCELLED");
         return toDto(requireOwned(engineerId, id), false, false);
     }
 
@@ -293,7 +302,24 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        notifyOneOnOne(require(id), "ONE_ON_ONE_SCHEDULED");
         return toDto(require(id), managementScope().withPrivateNote(), true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OneOnOneDto schedule(Long id, java.time.LocalDateTime startAt, Integer durationMinutes,
+                                String locationType, String locationText, String meetingUrl) {
+        if (startAt == null) {
+            throw BusinessException.of(400, "error.oneOnOne.invalidScheduledDate");
+        }
+        OneOnOneDto dto = schedule(id, startAt.toLocalDate());
+        if (interviewService != null) {
+            int minutes = durationMinutes == null || durationMinutes <= 0 ? 60 : durationMinutes;
+            interviewService.linkOneOnOneSchedule(id, startAt, startAt.plusMinutes(minutes),
+                    locationType, locationText, meetingUrl);
+        }
+        return dto;
     }
 
     @Override
@@ -316,6 +342,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        if (interviewService != null) interviewService.completeOneOnOneSchedule(id);
         return toDto(require(id), managementScope().withPrivateNote(), true);
     }
 
@@ -346,7 +373,21 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        if (interviewService != null) interviewService.cancelOneOnOneSchedule(id);
+        notifyOneOnOne(require(id), "ONE_ON_ONE_CANCELLED");
         return toDto(require(id), managementScope().withPrivateNote(), true);
+    }
+
+    /** 本人と相手への通知。相談の中身・機密メモは通知に入れない（#1255）。 */
+    private void notifyOneOnOne(OneOnOneRequest request, String type) {
+        if (notificationService == null || request == null) return;
+        java.util.Set<Long> userIds = new java.util.HashSet<>();
+        if (request.getCounterpartUserId() != null) userIds.add(request.getCounterpartUserId());
+        Long engineerUserId = linkedUserId(request.getEngineerId());
+        if (engineerUserId != null) userIds.add(engineerUserId);
+        userIds.forEach(userId -> notificationService.publishToUser(userId, type,
+                "notification.title." + type, "1on1の状態が更新されました。",
+                "/one-on-ones", type + ":" + request.getId() + ":" + userId, "oneOnOneManagement"));
     }
 
     @Override

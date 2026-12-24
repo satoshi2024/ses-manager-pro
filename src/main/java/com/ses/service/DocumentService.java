@@ -170,6 +170,13 @@ public interface DocumentService {
     void extendRetention(Long documentId, java.time.LocalDate transactionDate);
 
     /**
+     * 退職日（resignedAt）を入れた・直した・消したときに、労働条件通知書の
+     * 保存期限を計算し直す（#1258）。在職中は期限を空に戻す。
+     */
+    default void refreshLaborNoticeRetention(Long engineerId, java.time.LocalDate resignedAt) {
+    }
+
+    /**
      * 登録済み文書を取り消す（DRAFT・CONFIRMED・AMENDED → CANCELLED）。
      *
      * <p>台帳登録は業務transactionの外で独立にcommitされるため、登録後の

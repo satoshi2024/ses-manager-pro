@@ -24,6 +24,8 @@ public final class EmailTemplateVariables {
             "resume_summary",
             "interview_date", "interview_date_1", "interview_date_2", "interview_date_3",
             "interview_format", "interview_duration",
+            "interview_datetime", "interview_location", "meeting_url",
+            "participant_name", "participant_names",
             "proposal_date", "settlement_min", "settlement_max",
             "invoice_no", "billing_month", "total", "balance", "due_date", "overdue_days");
 

@@ -38,6 +38,37 @@ public class SmtpEmailProviderAdapter implements EmailProviderAdapter {
         sender.send(message);
     }
 
+    @Override
+    public void sendWithAttachment(String recipient, String subject, String body,
+                                   com.ses.dto.mail.MailAttachment attachment) {
+        JavaMailSender sender = senderProvider.getIfAvailable();
+        if (sender == null) throw new IllegalStateException("メールプロバイダが未設定です");
+        if (attachment == null || attachment.isEmpty()) {
+            throw new IllegalStateException("添付ファイルが空です");
+        }
+        try {
+            jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
+            org.springframework.mail.javamail.MimeMessageHelper helper =
+                    new org.springframework.mail.javamail.MimeMessageHelper(
+                            message, true, java.nio.charset.StandardCharsets.UTF_8.name());
+            if (from != null && from.contains("<")) {
+                helper.setFrom(from);
+            } else {
+                helper.setFrom(from == null ? "" : from.trim(), displayName());
+            }
+            helper.setTo(recipient);
+            helper.setSubject(subject);
+            helper.setText(body == null ? "" : body);
+            helper.addAttachment(attachment.fileName(),
+                    new org.springframework.core.io.ByteArrayResource(attachment.content()),
+                    attachment.contentType() == null || attachment.contentType().isBlank()
+                            ? "application/octet-stream" : attachment.contentType());
+            sender.send(message);
+        } catch (jakarta.mail.MessagingException | java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException("添付付きメールの組み立てに失敗しました", e);
+        }
+    }
+
     /** 差出人の表示名。明示設定 → 会社名設定 company.name → 製品名（#1231）。 */
     private String displayName() {
         String name = com.ses.common.util.MailFromAddress.sanitizeDisplayName(fromName);

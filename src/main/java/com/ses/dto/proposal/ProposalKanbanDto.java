@@ -19,4 +19,6 @@ public class ProposalKanbanDto {
     private String status;
     private BigDecimal aiMatchScore;
     private java.time.LocalDateTime proposedAt;
+    /** 次の面談日時（#1254）。無ければnull。 */
+    private java.time.LocalDateTime nextInterviewAt;
 }

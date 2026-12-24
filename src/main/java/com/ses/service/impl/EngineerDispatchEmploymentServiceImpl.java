@@ -45,6 +45,10 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
 
+    /** 労働条件台帳（#1257）。派遣の雇用条件を作るときに同じ値を写す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborConditionMapper laborConditionMapper;
+
     /** 変更履歴の監査（#1077）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.AuditLogService auditLogService;
@@ -78,6 +82,7 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         lockEngineer(engineerId);
         Engineer engineer = requireEngineer(engineerId);
         assertNotBp(engineer);
+        copyFromLaborCondition(engineerId, request);
         validate(request, null, engineerId);
         EngineerDispatchEmployment entity = new EngineerDispatchEmployment();
         entity.setTenantId(tenantId());
@@ -275,6 +280,49 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
             if (startsBeforeOtherEnds && endsAfterOtherStarts) {
                 throw BusinessException.of(400, "dispatchEmployment.error.periodOverlap");
             }
+        }
+    }
+
+    /**
+     * 労働条件台帳（#1257）から同じ値を写す。空の項目だけを埋め、自動で上書きしない。
+     * 派遣の帳票が読む先は今のまま変えない。
+     */
+    private void copyFromLaborCondition(Long engineerId,
+                                        EngineerDispatchEmploymentSaveRequest request) {
+        if (laborConditionMapper == null || request == null) {
+            return;
+        }
+        java.util.List<com.ses.entity.LaborCondition> rows = laborConditionMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.LaborCondition>()
+                        .eq(com.ses.entity.LaborCondition::getTenantId, tenantId())
+                        .eq(com.ses.entity.LaborCondition::getEngineerId, engineerId)
+                        .eq(com.ses.entity.LaborCondition::getStatus,
+                                com.ses.entity.LaborCondition.STATUS_CONFIRMED)
+                        .orderByDesc(com.ses.entity.LaborCondition::getEffectiveFrom));
+        if (rows.isEmpty()) {
+            return;
+        }
+        com.ses.entity.LaborCondition c = rows.get(0);
+        if (request.getEmploymentTermType() == null) {
+            request.setEmploymentTermType(c.getTermType());
+        }
+        if (request.getEmploymentStartDate() == null) {
+            request.setEmploymentStartDate(c.getContractStartDate());
+        }
+        if (request.getEmploymentEndDate() == null) {
+            request.setEmploymentEndDate(c.getContractEndDate());
+        }
+        if (request.getContinuousEmploymentStartDate() == null) {
+            request.setContinuousEmploymentStartDate(c.getContinuousStartDate());
+        }
+        if (request.getSalaryRaiseFlag() == null) {
+            request.setSalaryRaiseFlag(c.getSalaryRaiseFlag());
+        }
+        if (request.getBonusFlag() == null) {
+            request.setBonusFlag(c.getBonusFlag());
+        }
+        if (request.getRetirementAllowanceFlag() == null) {
+            request.setRetirementAllowanceFlag(c.getRetirementAllowanceFlag());
         }
     }
 

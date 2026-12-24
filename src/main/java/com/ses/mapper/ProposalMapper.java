@@ -15,7 +15,7 @@ import java.util.List;
 public interface ProposalMapper extends BaseMapper<Proposal> {
 
     @Select("SELECT p.id, p.engineer_id, p.project_id, e.full_name AS engineerName, e.initial_name AS engineerInitial, " +
-            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score " +
+            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, (SELECT MIN(i.start_at) FROM t_interview_schedule i WHERE i.subject_type = 'PROPOSAL' AND i.subject_id = p.id AND i.deleted_flag = 0 AND (e.tenant_id IS NULL OR i.tenant_id = e.tenant_id) AND i.status IN ('ADJUSTING','CONFIRMED') AND i.start_at >= CURRENT_TIMESTAMP) AS nextInterviewAt " +
             "FROM t_proposal p " +
             "LEFT JOIN t_engineer e ON p.engineer_id = e.id " +
             "LEFT JOIN t_project pj ON p.project_id = pj.id " +
@@ -29,7 +29,7 @@ public interface ProposalMapper extends BaseMapper<Proposal> {
      */
     @Select("<script>" +
             "SELECT p.id, p.engineer_id, p.project_id, e.full_name AS engineerName, e.initial_name AS engineerInitial, " +
-            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, p.proposed_at " +
+            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, p.proposed_at, (SELECT MIN(i.start_at) FROM t_interview_schedule i WHERE i.subject_type = 'PROPOSAL' AND i.subject_id = p.id AND i.deleted_flag = 0 AND (e.tenant_id IS NULL OR i.tenant_id = e.tenant_id) AND i.status IN ('ADJUSTING','CONFIRMED') AND i.start_at >= CURRENT_TIMESTAMP) AS nextInterviewAt " +
             "FROM t_proposal p " +
             "LEFT JOIN t_engineer e ON p.engineer_id = e.id " +
             "LEFT JOIN t_project pj ON p.project_id = pj.id " +
@@ -71,7 +71,7 @@ public interface ProposalMapper extends BaseMapper<Proposal> {
 
     @Select("<script>" +
             "SELECT p.id, p.engineer_id, p.project_id, e.full_name AS engineerName, e.initial_name AS engineerInitial, " +
-            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, p.proposed_at " +
+            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, p.proposed_at, (SELECT MIN(i.start_at) FROM t_interview_schedule i WHERE i.subject_type = 'PROPOSAL' AND i.subject_id = p.id AND i.deleted_flag = 0 AND (e.tenant_id IS NULL OR i.tenant_id = e.tenant_id) AND i.status IN ('ADJUSTING','CONFIRMED') AND i.start_at >= CURRENT_TIMESTAMP) AS nextInterviewAt " +
             "FROM t_proposal p " +
             "LEFT JOIN t_engineer e ON p.engineer_id = e.id " +
             "LEFT JOIN t_project pj ON p.project_id = pj.id " +
@@ -89,7 +89,7 @@ public interface ProposalMapper extends BaseMapper<Proposal> {
 
     @Select("<script>" +
             "SELECT p.id, p.engineer_id, p.project_id, e.full_name AS engineerName, e.initial_name AS engineerInitial, " +
-            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, p.proposed_at " +
+            "pj.project_name AS projectName, c.company_name AS customerName, p.proposed_unit_price, p.status, p.ai_match_score, p.proposed_at, (SELECT MIN(i.start_at) FROM t_interview_schedule i WHERE i.subject_type = 'PROPOSAL' AND i.subject_id = p.id AND i.deleted_flag = 0 AND (e.tenant_id IS NULL OR i.tenant_id = e.tenant_id) AND i.status IN ('ADJUSTING','CONFIRMED') AND i.start_at >= CURRENT_TIMESTAMP) AS nextInterviewAt " +
             "FROM t_proposal p " +
             "LEFT JOIN t_engineer e ON p.engineer_id = e.id " +
             "LEFT JOIN t_project pj ON p.project_id = pj.id " +

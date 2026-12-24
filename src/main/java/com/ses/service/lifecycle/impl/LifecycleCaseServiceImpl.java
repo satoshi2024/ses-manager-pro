@@ -80,6 +80,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     private final com.ses.service.ExternalAccountRevocationOutbox revocationOutbox;
     private final com.ses.service.lifecycle.LifecycleNotificationService notificationService;
     private final ObjectMapper objectMapper;
+
+    /** 労働条件通知書の保存期限の再計算（#1258）。任意注入で循環を避ける。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
+            documentServiceProvider;
     /** 完了通知のafterCommit発行用。手動構築の単体テストではnullになり得る。 */
     private final PlatformTransactionManager transactionManager;
     /** 案件完了が書く行の列挙（NF01 W3-16b）。 */
@@ -88,6 +93,10 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     private final LifecycleLockExecutor lockExecutor;
     /** タスク世代の増分（NF01 W3-16b）。 */
     private final AuthorizationEpochFence authorizationEpochFence;
+
+    /** 健康管理の担当者への内容なし通知（#1261 JOIN）。手動構築の単体テストでは未注入でよい。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.health.HealthServiceImpl> healthServiceProvider;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -351,6 +360,15 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .occurredAt(LocalDateTime.now())
                 .build();
         eventMapper.insert(event);
+
+        // JOIN は雇入時健診の対象になり得る。結果はここに書かず、健康情報の担当者だけへ
+        // 内容なしで知らせる（#1261。ライフサイクルの閲覧者に健康情報を見せない）。
+        if (lifecycleType == LifecycleType.JOIN && healthServiceProvider != null) {
+            com.ses.service.health.HealthServiceImpl health = healthServiceProvider.getIfAvailable();
+            if (health != null) {
+                health.notifyJoinHealthCheckup(cmd.getEngineerId());
+            }
+        }
 
         return getCaseDetail(lcCase.getId(), applicant);
     }
@@ -971,6 +989,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             engineer.setResignedAt(resignedAt);
+            refreshLaborNoticeRetention(engineer.getId(), resignedAt);
             if (engineer.getVersion() != null) {
                 engineer.setVersion(engineer.getVersion() + 1);
             }
@@ -982,6 +1001,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             engineer.setResignedAt(null);
+            refreshLaborNoticeRetention(engineer.getId(), null);
             if (engineer.getVersion() != null) {
                 engineer.setVersion(engineer.getVersion() + 1);
             }
@@ -1239,5 +1259,16 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     private String eventConfirmationSource(Long actorUserId, SysUser actor) {
         return actorUserId != null && actor != null
                 ? ConfirmationSource.MANUAL_API.name() : ConfirmationSource.LEGACY_UNRESOLVED.name();
+    }
+
+    /** 退職日を入れた・消したときに労働条件通知書の保存期限を計算し直す（#1258）。 */
+    private void refreshLaborNoticeRetention(Long engineerId, java.time.LocalDate resignedAt) {
+        if (documentServiceProvider == null) {
+            return;
+        }
+        com.ses.service.DocumentService documentService = documentServiceProvider.getIfAvailable();
+        if (documentService != null) {
+            documentService.refreshLaborNoticeRetention(engineerId, resignedAt);
+        }
     }
 }

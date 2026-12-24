@@ -24,6 +24,19 @@ public interface PermissionGroupManagementService {
      */
     void replaceAssignments(Long userId, Set<Long> groupIds, Set<Long> expectedGroupIds, Authentication authentication);
 
+    /**
+     * 健康管理の指名（#1260）を含む置換。stress-check-operator を新しく割り当てるときは
+     * 「解雇・昇進・異動を決める権限が無い」ことの確認と理由が必須で、監査に残す。
+     */
+    default void replaceAssignments(Long userId, Set<Long> groupIds, Set<Long> expectedGroupIds,
+                                    Authentication authentication, HealthAssignmentConfirmation confirmation) {
+        replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+    }
+
+    /** stress-check-operator 割当時の確認。 */
+    record HealthAssignmentConfirmation(boolean noPersonnelAuthorityConfirmed, String reason) {
+    }
+
     /** 利用者と割当の一覧（設定 tenant の、論理削除されていない利用者）。 */
     IPage<PermissionAssignmentDto> pageAssignments(long current, long size, String keyword, String role);
 

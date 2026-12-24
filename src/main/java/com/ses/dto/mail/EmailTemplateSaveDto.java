@@ -29,7 +29,7 @@ public class EmailTemplateSaveDto {
     private String bodyTemplate;
 
     /** DB の ENUM('提案','面接依頼','お礼','フォローアップ','請求督促','その他')。NULL（未指定）は従来どおり許容する。 */
-    @Pattern(regexp = "提案|面接依頼|お礼|フォローアップ|請求督促|その他",
+    @Pattern(regexp = "提案|面接依頼|お礼|フォローアップ|請求督促|面談案内|面談変更|面談取消|採用面接案内|その他",
             message = "error.emailTemplate.validation.typeInvalid")
     private String templateType;
 }

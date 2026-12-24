@@ -65,6 +65,10 @@ public final class RequestPaths {
         if (path == null) {
             return null;
         }
+        // 購読用カレンダーのtoken（#1256）は監査・logへ平文で残さない。
+        if (path.startsWith("/calendar/feed/")) {
+            return "/calendar/feed/[redacted].ics";
+        }
         StringBuilder escaped = null;
         int i = 0;
         while (i < path.length()) {

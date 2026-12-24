@@ -11,6 +11,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,6 +31,10 @@ public class MyTreatmentStatementApiController {
     private final ComplianceDocumentService complianceDocumentService;
     private final EngineerAccountLinkService engineerAccountLinkService;
 
+    /** 労働条件通知書の受領確認（#1258）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.labor.LaborNoticeService laborNoticeService;
+
     @GetMapping
     public ApiResult<List<ComplianceDocumentDeliveryDto>> list() {
         return ApiResult.success(
@@ -45,6 +50,19 @@ public class MyTreatmentStatementApiController {
                         "attachment; filename=\"treatment-statement-" + deliveryId + ".pdf\"")
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf);
+    }
+
+    /**
+     * 「受け取りました」（#1258）。受け取りの記録であって労働条件への同意ではない。
+     * もう一度押しても変わらない。
+     */
+    @PostMapping("/{deliveryId}/receipt")
+    public ApiResult<com.ses.dto.labor.LaborNoticeDto> confirmReceipt(
+            @PathVariable Long deliveryId) {
+        if (laborNoticeService == null) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+        return ApiResult.success(laborNoticeService.confirmOwnReceipt(ownEngineerId(), deliveryId));
     }
 
     private Long ownEngineerId() {

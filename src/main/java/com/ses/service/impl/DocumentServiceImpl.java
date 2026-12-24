@@ -128,6 +128,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     /** NF07 保全hold（subject・data element 単位。正本は Journal）の判定。廃棄の申請・執行（D1・D2）で使う（A1H-2）。 */
     private final com.ses.privacy.production.retention.hold.PrivacyHoldPathGuard privacyHoldPathGuard;
 
+    /** 退職日起算の保存期限（#1258）用。単体の生成（試験等）では未配線でもよい。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerMapper engineerMapperForRetention;
+
     /** 文書種別名の表示言語解決用（#754）。単体の生成（試験等）では未配線で、マスタ名をそのまま返す。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ObjectProvider<org.springframework.context.MessageSource> messageSourceProvider;
@@ -150,7 +154,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             // 並ぶため、台帳経由は管理者・HRだけ（営業・マネージャーは契約画面の区分版）。
             "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
             "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
-            "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT");
+            "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
+            // 労働条件通知書（#1258）は管理者・HRと本人だけ。
+            "LABOR_CONDITION_NOTICE",
+            // 健康の文書（#1260）: 台帳の一覧・検索・CSVには出さず、健康APIだけが開く。
+            "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
+            "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
     /** 電子インボイス原本はtenant内でも法人を越えて共有しない。 */
     private static final Set<String> DIGITAL_INVOICE_DOCUMENT_TYPES = Set.of(
             "INVOICE_IN", "INVOICE_OUT");
@@ -1286,6 +1295,30 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
      * 法定保存期限算出。
      * 起算日が明確に確定できない場合は null を返し、勝手に LocalDate.now() へフォールバックしない。
      */
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void refreshLaborNoticeRetention(Long engineerId, LocalDate resignedAt) {
+        if (engineerId == null) {
+            return;
+        }
+        // ENGINEERリンクのある労働条件通知書の期限を、退職日の5年後（在職中は空）へ揃える。
+        List<DocumentLink> links = documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
+                .eq(DocumentLink::getTargetType, "ENGINEER")
+                .eq(DocumentLink::getTargetId, engineerId));
+        LocalDate retentionUntil = resignedAt == null ? null : resignedAt.plusYears(5);
+        for (DocumentLink link : links) {
+            Document doc = documentMapper.selectById(link.getDocumentId());
+            if (doc == null || !"LABOR_CONDITION_NOTICE".equals(doc.getDocumentType())) {
+                continue;
+            }
+            if (!java.util.Objects.equals(doc.getRetentionUntil(), retentionUntil)) {
+                doc.setRetentionUntil(retentionUntil);
+                documentMapper.updateById(doc);
+            }
+        }
+    }
+
     LocalDate computeRetentionUntil(Document doc) {
         DocumentType docType = documentTypeMapper.selectActiveByCode(doc.getDocumentType());
         if (docType == null || docType.getRetentionYears() == null) {
@@ -1296,6 +1329,14 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         String rule = docType.getRetentionStartRule();
         if ("TRANSACTION_DATE".equals(rule)) {
             startDate = doc.getTransactionDate();
+        } else if ("RESIGNATION_DATE".equals(rule)) {
+            // 労働条件通知書（#1258）: 起算は退職の日。在職中は期限が空のままで、
+            // 今の作りどおり廃棄の申請が拒まれる。
+            Long engineerId = linkedEngineerId(doc.getId());
+            if (engineerId != null && engineerMapperForRetention != null) {
+                com.ses.entity.Engineer engineer = engineerMapperForRetention.selectById(engineerId);
+                startDate = engineer == null ? null : engineer.getResignedAt();
+            }
         }
         if (startDate == null) {
             return null;
@@ -1417,7 +1458,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (!"管理者".equals(searchRole) && !"HR".equals(searchRole)) {
             wrapper.notIn(Document::getDocumentType, List.of(
                     "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL", "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
-                    "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT"));
+                    "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
+                    "LABOR_CONDITION_NOTICE"));
         }
 
         if (query.getDocumentType() != null && !query.getDocumentType().isBlank()) {
@@ -1636,7 +1678,13 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             Map.entry("DISPATCH_TREATMENT_STATEMENT", "dispatchTreatmentStatement"),
             Map.entry("LABOR_AGREEMENT", "laborAgreement"),
             Map.entry("CLIENT_TREATMENT_INFO", "clientTreatmentInfo"),
-            Map.entry("TREATMENT_EXPLANATION_MATERIAL", "treatmentExplanationMaterial"));
+            Map.entry("TREATMENT_EXPLANATION_MATERIAL", "treatmentExplanationMaterial"),
+            Map.entry("LABOR_CONDITION_NOTICE", "laborConditionNotice"),
+            Map.entry("HEALTH_POLICY", "healthPolicy"),
+            Map.entry("HEALTH_CHECKUP_RECORD", "healthCheckupRecord"),
+            Map.entry("HEALTH_DOCTOR_REPORT", "healthDoctorReport"),
+            Map.entry("HEALTH_STRESS_GROUP", "healthStressGroup"),
+            Map.entry("HEALTH_STRESS_RULE", "healthStressRule"));
 
     /**
      * 一覧・詳細の文書種別バッジ名を表示言語で解決する（#754）。
@@ -2147,6 +2195,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     public void applyDataScopeFilter(LambdaQueryWrapper<Document> wrapper) {
+        // #1260: 健康の文書は文書台帳の一覧・件数・検索・CSVのどこにも出さない（指名者も健康APIから開く）。
+        wrapper.notIn(Document::getDocumentType, "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD",
+                "HEALTH_DOCTOR_REPORT", "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
         // R1-P1-07: PRIVATE_NOTEはHR/明示権限割当管理者以外へSQL母集団で非表示にする
         // （一般管理者を含む。decision table §6.2「管理者=ただしconfidential相談は明示権限割当者のみ」）。
         if (!canAccessPrivateNote()) {
@@ -2165,6 +2216,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         if ("営業".equals(role)) {
             wrapper.ne(Document::getDocumentType, "CHANGE_REQUEST_ATTACHMENT");
+        }
+        // #1258: 労働条件通知書は管理者・HRと本人だけ。一覧・件数・検索・CSVにも
+        // 題名や元ファイル名を出さない（詳細・downloadの403だけでは漏れる）。
+        if (!"HR".equals(role)) {
+            wrapper.ne(Document::getDocumentType, "LABOR_CONDITION_NOTICE");
         }
         // #850: 取込原本はresume-ingestionメニュー保持者（管理者・HR）だけ。
         // DataScope無効でも一覧に出すと、詳細403の文書の題名・元ファイル名が漏れる。
@@ -2355,8 +2411,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             }
             throw BusinessException.of(403, "error.forbidden");
         }
-        if (Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT")
-                .contains(documentType)) {
+        if (Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
+                "LABOR_CONDITION_NOTICE").contains(documentType)) {
             String role = SecurityUtils.currentRole();
             if ("管理者".equals(role) || "HR".equals(role)) {
                 return;
@@ -2371,6 +2427,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     return;
                 }
             }
+            throw BusinessException.of(403, "error.forbidden");
+        }
+        if (documentType != null && documentType.startsWith("HEALTH_")) {
+            // 健康の文書は健康APIの専用経路だけ。台帳の詳細・downloadからは誰も開けない
+            // （集団分析の期限付き閲覧者・本人も健康APIで確かめる）。
             throw BusinessException.of(403, "error.forbidden");
         }
         if ("PRIVATE_NOTE".equals(documentType)) {
