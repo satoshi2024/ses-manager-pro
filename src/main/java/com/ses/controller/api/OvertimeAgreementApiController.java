@@ -3,6 +3,8 @@ package com.ses.controller.api;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.attendance.overtime.OvertimeAgreementDto;
 import com.ses.dto.attendance.overtime.OvertimeAgreementSaveRequest;
+import com.ses.dto.attendance.overtime.OvertimeApplicabilityDto;
+import com.ses.dto.attendance.overtime.OvertimeApplicabilityUpdateRequest;
 import com.ses.service.attendance.overtime.OvertimeAgreementAdminService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +45,18 @@ public class OvertimeAgreementApiController {
     public ApiResult<OvertimeAgreementDto> updateAgreement(
             @PathVariable Long id, @Valid @RequestBody OvertimeAgreementSaveRequest request) {
         return ApiResult.success(overtimeAgreementAdminService.updateAgreement(id, request));
+    }
+
+    /** 要員ごとの適用区分（未確認・適用対象・適用除外）。 */
+    @GetMapping("/applicability")
+    public ApiResult<List<OvertimeApplicabilityDto>> listApplicability() {
+        return ApiResult.success(overtimeAgreementAdminService.listApplicability());
+    }
+
+    @PutMapping("/applicability")
+    public ApiResult<Integer> updateApplicability(
+            @Valid @RequestBody OvertimeApplicabilityUpdateRequest request) {
+        return ApiResult.success(overtimeAgreementAdminService.updateApplicability(request));
     }
 
     @DeleteMapping("/{id}")

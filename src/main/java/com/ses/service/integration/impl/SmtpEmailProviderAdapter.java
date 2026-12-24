@@ -1,10 +1,13 @@
 package com.ses.service.integration.impl;
 
+import com.ses.dto.mail.MailAttachment;
 import com.ses.service.integration.EmailProviderAdapter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
 
 /** 現行SMTP実装。将来の外部プロバイダは同じ境界を実装する。 */
@@ -35,6 +38,34 @@ public class SmtpEmailProviderAdapter implements EmailProviderAdapter {
         message.setTo(recipient);
         message.setSubject(subject);
         message.setText(body);
+        sender.send(message);
+    }
+
+    @Override
+    public void sendWithAttachment(String recipient, String subject, String body, MailAttachment attachment) {
+        if (attachment == null || attachment.isEmpty()) {
+            throw new IllegalArgumentException("添付ファイルが空です");
+        }
+        JavaMailSender sender = senderProvider.getIfAvailable();
+        if (sender == null) throw new IllegalStateException("メールプロバイダが未設定です");
+        jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
+        try {
+            MimeMessageHelper helper = new MimeMessageHelper(
+                    message, true, java.nio.charset.StandardCharsets.UTF_8.name());
+            if (from != null && from.contains("<")) {
+                helper.setFrom(from);
+            } else {
+                helper.setFrom(from == null ? "" : from.trim(), displayName());
+            }
+            helper.setTo(recipient);
+            helper.setSubject(subject);
+            helper.setText(body == null ? "" : body);
+            helper.addAttachment(attachment.fileName(), new ByteArrayResource(attachment.content()),
+                    attachment.contentType() == null || attachment.contentType().isBlank()
+                            ? "application/octet-stream" : attachment.contentType());
+        } catch (jakarta.mail.MessagingException | java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException("添付付きメールを組み立てられません", e);
+        }
         sender.send(message);
     }
 

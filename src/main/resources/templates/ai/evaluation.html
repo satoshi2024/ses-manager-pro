@@ -36,6 +36,27 @@
             </div>
         </div>
     </div>
+    <div class="card bg-card border-dark shadow-sm mb-4 d-none" id="aiUsageCard">
+        <div class="card-header border-dark" th:text="#{ai.evaluation.usage.title}">今月の利用量と費用の目安</div>
+        <div class="card-body">
+            <p class="text-muted small mb-2" th:text="#{ai.evaluation.usage.note}">取込の解析も含みます。費用は「システム設定」の単価で計算した目安です。</p>
+            <p class="text-warning small mb-2 d-none" id="aiUsagePriceMissing" th:text="#{ai.evaluation.usage.priceMissing}">単価が未設定のため、費用を出せません。</p>
+            <div class="table-responsive" tabindex="0">
+                <table class="table table-dark table-hover mb-0" id="aiUsageTable">
+                    <thead>
+                    <tr>
+                        <th th:text="#{ai.evaluation.usage.useCase}">用途</th>
+                        <th class="text-end text-nowrap" th:text="#{ai.evaluation.usage.requests}">送信の回数</th>
+                        <th class="text-end text-nowrap" th:text="#{ai.evaluation.usage.tokenInput}">入力token</th>
+                        <th class="text-end text-nowrap" th:text="#{ai.evaluation.usage.tokenOutput}">出力token</th>
+                        <th class="text-end text-nowrap" th:text="#{ai.evaluation.col.cost}">費用（円）</th>
+                    </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
     <div class="row g-3 align-items-start">
         <div class="col-lg-4">
             <div class="card bg-card border-dark shadow-sm">
@@ -52,7 +73,7 @@
         <div class="col-lg-4">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header border-dark" th:text="#{ai.evaluation.samples}">サンプル確認</div>
-                <div class="card-body ai-eval-card-body" id="aiEvalSamples"></div>
+                <div class="card-body ai-eval-card-body" id="aiEvalSamples" tabindex="0" role="region" th:aria-label="#{ai.evaluation.samples}"></div>
             </div>
         </div>
     </div>

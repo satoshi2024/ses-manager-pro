@@ -597,4 +597,22 @@ class DispatchMarginServiceImplTest {
                 Integer.class, engineerId);
         return count == null ? 0 : count;
     }
+
+    @Test
+    void 同じ要員と月の賃金を2回登録すると409になり1行だけ残る() {
+        DispatchMarginDtos.WageSaveRequest request = new DispatchMarginDtos.WageSaveRequest();
+        request.setEngineerId(engineer1);
+        request.setTargetMonth("2027-06");
+        request.setWageAmount(new java.math.BigDecimal("300000"));
+        request.setLaborHours(new java.math.BigDecimal("160"));
+        dispatchMarginService.createWage(request);
+        assertThatThrownBy(() -> dispatchMarginService.createWage(request))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("dispatchMargin.error.duplicateWage");
+                });
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_dispatch_wage_monthly "
+                + "WHERE engineer_id=? AND target_month='2027-06' AND deleted_flag=0", Integer.class, engineer1))
+                .isEqualTo(1);
+    }
 }

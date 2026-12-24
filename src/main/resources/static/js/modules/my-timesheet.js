@@ -172,7 +172,7 @@ function renderMy(rows, engineerName) {
             <tr>
                 <td>${SES.escapeHtml(d.workDate)}</td>
                 <td>${SES.escapeHtml(d.startTime || '')}</td>
-                <td>${SES.escapeHtml(d.endTime || '')}</td>
+                <td class="text-nowrap">${SES.escapeHtml(SES.util.clockOutLabel(d.startTime, d.endTime))}</td>
                 <td>${SES.escapeHtml(String(d.breakMinutes || 0))}</td>
                 <td>${SES.escapeHtml(String(d.workedHours || ''))}</td>
                 <td>${d.remarks ? SES.escapeHtml(d.remarks) : ''}</td>
@@ -247,7 +247,7 @@ function dailyForm(contractId) {
             ${field('col-6 col-md', 'startTime', 'my.timesheet.start', '開始',
                 `<input type="time" class="form-control form-control-sm" id="${id('startTime')}" name="startTime">`)}
             ${field('col-6 col-md', 'endTime', 'my.timesheet.end', '終了',
-                `<input type="time" class="form-control form-control-sm" id="${id('endTime')}" name="endTime">`)}
+                `<input type="time" class="form-control form-control-sm" id="${id('endTime')}" name="endTime"><div class="form-text text-warning d-none" data-next-day-hint role="status">${SES.escapeHtml(SES.i18n.t('attendance.nextDayHint', '翌日の退勤として計算します'))}</div>`)}
             ${field('col-6 col-md', 'breakMinutes', 'my.timesheet.break', '休憩(分)',
                 `<input type="number" class="form-control form-control-sm" id="${id('breakMinutes')}" name="breakMinutes" value="60" min="0" max="1440">`)}
             ${field('col-6 col-md', 'remarks', 'my.timesheet.remarks', '備考',
@@ -255,6 +255,16 @@ function dailyForm(contractId) {
             <div class="col-12 col-md-auto"><button class="btn btn-sm btn-success w-100" data-action="save-daily" data-contract-id="${SES.escapeHtml(String(contractId))}">${SES.escapeHtml(SES.i18n.t('my.timesheet.add', '追加'))}</button></div>
         </div>`;
 }
+
+// 終了が開始より前の時刻なら翌日として計算されるため、入力中に示す（#1275）。
+function updateMyNextDayHint(event) {
+    const form = event.target.closest('[id^="dailyForm-"]');
+    if (!form || !['startTime', 'endTime'].includes(event.target.name)) return;
+    form.querySelector('[data-next-day-hint]').classList.toggle('d-none', !SES.util.isNextDayClockOut(
+        form.querySelector('[name=startTime]').value, form.querySelector('[name=endTime]').value));
+}
+document.addEventListener('input', updateMyNextDayHint);
+document.addEventListener('change', updateMyNextDayHint);
 
 function saveMyDaily(contractId) {
     const form = document.getElementById('dailyForm-' + contractId);

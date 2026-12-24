@@ -64,9 +64,10 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
                 // 同日の再実行では重複せず、翌日の再試行失敗では改めて知らせる。
                 try {
                     notificationServiceProvider.ifAvailable(ns -> {
-                        String title = "契約更新ドラフト作成エラー";
-                        String message = "契約 " + original.getContractNo()
-                                + " の自動更新でエラーが発生しました。";
+                        String title = com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.title.CONTRACT_RENEWAL_DRAFT_ERROR");
+                        String message = com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.msg.CONTRACT_RENEWAL_DRAFT_ERROR", original.getContractNo());
                         String link = com.ses.common.constant.NotificationLinks.contract(original.getId());
                         String dedupeKey = "CONTRACT_RENEWAL_DRAFT_ERROR:" + original.getId()
                                 + ":" + today;
@@ -104,9 +105,12 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
         // #797: 宛先未指定のpublishはSYSTEM以外破棄されるため、担当営業（ドラフトへ
         // 引き継いだ有効な営業）へ個別に送り、解決できなければtenantの管理者へ送る。
         notificationServiceProvider.ifAvailable(ns -> {
-            String title = "契約更新ドラフトを作成しました";
-            String message = "契約 " + original.getContractNo()
-                    + " の自動更新ドラフトを作成しました（開始日: " + draft.getStartDate() + "）";
+            // #1265: 表示時に閲覧者の言語で解決できるようkey形式で保存する。
+            String title = com.ses.service.notification.NotificationMessageText.keyForm(
+                    "notification.title.CONTRACT_RENEWAL_DRAFT");
+            String message = com.ses.service.notification.NotificationMessageText.keyForm(
+                    "notification.msg.CONTRACT_RENEWAL_DRAFT", original.getContractNo(),
+                    String.valueOf(draft.getStartDate()));
             String dedupeKey = "CONTRACT_RENEWAL_DRAFT:" + original.getId();
             if (draft.getSalesUserId() != null) {
                 ns.publishToUser(draft.getSalesUserId(), "CONTRACT_RENEWAL_DRAFT", title, message,

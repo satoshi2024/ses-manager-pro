@@ -17,4 +17,9 @@ public interface DispatchOfficeMapper extends BaseMapper<DispatchOffice> {
     @Select("SELECT COUNT(*) FROM t_contract_compliance_profile "
             + "WHERE tenant_id = #{tenantId} AND dispatch_office_id = #{officeId} AND deleted_flag = 0")
     long countProfileUsage(@Param("tenantId") String tenantId, @Param("officeId") Long officeId);
+
+    /** 事業所の行をlockする。労使協定の登録を事業所ごとに直列にし、二重登録を防ぐ（#1121）。 */
+    @Select("SELECT id FROM m_dispatch_office "
+            + "WHERE tenant_id = #{tenantId} AND id = #{officeId} AND deleted_flag = 0 FOR UPDATE")
+    Long lockById(@Param("tenantId") String tenantId, @Param("officeId") Long officeId);
 }

@@ -880,4 +880,13 @@ class AssetServiceTest extends BaseIntegrationTest {
                 .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
                         .isEqualTo("error.asset.disposeWhileAssigned"));
     }
+
+    @Test
+    void 廃棄の理由が空か長すぎれば断る() {
+        for (String reason : new String[]{null, " ", "あ".repeat(201)}) {
+            org.junit.jupiter.api.Assertions.assertEquals(400, org.junit.jupiter.api.Assertions.assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> assetService.disposeAsset(1L, reason, 1L, null)).getCode());
+        }
+    }
 }

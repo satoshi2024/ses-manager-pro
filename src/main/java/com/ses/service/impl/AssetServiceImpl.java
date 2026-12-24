@@ -324,6 +324,13 @@ public class AssetServiceImpl implements AssetService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Asset disposeAsset(Long assetId, String reason, Long actorUserId, Long evidenceDocId) {
+        // 廃棄の理由は必須（#1277）。履歴の要約（255文字）に収まる長さに限る。
+        if (!StringUtils.hasText(reason)) {
+            throw BusinessException.of(400, "error.asset.disposeReasonRequired");
+        }
+        if (reason.strip().length() > 200) {
+            throw BusinessException.of(400, "error.asset.disposeReasonTooLong");
+        }
         Asset asset = assetMapper.selectByIdForUpdate(assetId);
         if (asset == null) {
             throw BusinessException.of(404, "error.asset.notFound");
@@ -362,7 +369,7 @@ public class AssetServiceImpl implements AssetService {
                 fromStatus,
                 "DISPOSED",
                 evidenceDocId,
-                "資産を廃棄処分としました: " + (StringUtils.hasText(reason) ? reason : "通常廃棄"),
+                "資産を廃棄処分としました: " + reason.strip(),
                 null
         );
 

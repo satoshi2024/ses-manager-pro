@@ -16,6 +16,8 @@ public class InvoiceListDto extends Invoice {
     private java.math.BigDecimal returnedTotal;
     /** 実効請求額（原請求額＋返還額）。入金モーダルの残高はこれから数える（#999）。 */
     private java.math.BigDecimal effectiveTotal;
+    /** 最新の請求書送付メールの状態（QUEUED/SENT/FAILED/DRY_RUN。送付メールが無ければnull。#1266）。 */
+    private String deliveryStatus;
 
     public static InvoiceListDto from(Invoice invoice, String customerName) {
         InvoiceListDto dto = new InvoiceListDto();

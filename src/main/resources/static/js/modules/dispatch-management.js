@@ -182,7 +182,7 @@ function saveDispatchOffice() {
     if (!isNew) {
         data.version = Number($('#dispatch-office-version').val());
     }
-    $.ajax({
+    SES.once('dispatch-management.saveDispatchOffice', () => $.ajax({
         url: isNew ? '/api/dispatch-management/offices' : '/api/dispatch-management/offices/' + id,
         method: isNew ? 'POST' : 'PUT',
         contentType: 'application/json',
@@ -204,7 +204,7 @@ function saveDispatchOffice() {
                 loadDispatchOffices();
             }
         }
-    });
+    }));
 }
 
 function toggleDispatchOfficeStatus(id) {
@@ -437,7 +437,7 @@ function saveLaborAgreement() {
     if (id) {
         data.version = Number($('#labor-agreement-version').val());
     }
-    $.ajax({
+    SES.once('dispatch-management.saveLaborAgreement', () => $.ajax({
         url: id ? '/api/dispatch-management/labor-agreements/' + id : '/api/dispatch-management/labor-agreements',
         method: id ? 'PUT' : 'POST',
         contentType: 'application/json',
@@ -457,7 +457,7 @@ function saveLaborAgreement() {
                 loadLaborAgreements();
             }
         }
-    });
+    }));
 }
 
 function deleteLaborAgreement(id) {

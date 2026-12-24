@@ -57,7 +57,11 @@ class Issue1234UnsavedGuardAnd1235I18nTest {
                 "systemConfig.desc.compliance.template.INDIVIDUAL_CONTRACT.version",
                 "systemConfig.desc.dispatch.margin.fee-tax-included",
                 "systemConfig.desc.dispatch.margin.fee-tax-rate-percent",
-                "systemConfig.desc.dispatch.margin.deadline-months"};
+                "systemConfig.desc.dispatch.margin.deadline-months",
+                "systemConfig.desc.company.phone",
+                "systemConfig.desc.attendance.sync.timezone",
+                "systemConfig.desc.attendance.submission-closing-day",
+                "systemConfig.desc.attendance.discrepancy.threshold-minutes"};
         Properties ja = load("messages.properties");
         for (String bundle : new String[]{"messages.properties", "messages_en.properties",
                 "messages_ko.properties", "messages_zh_CN.properties"}) {

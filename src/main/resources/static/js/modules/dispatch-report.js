@@ -430,7 +430,7 @@ const DispatchReport = (function () {
             Toast.error(t('dispatchReport.error.submittedDateFuture'));
             return;
         }
-        $.ajax({
+        SES.once('dispatch-report.recordSubmission.' + reportKind, () => $.ajax({
             url: '/api/dispatch-management/annual-report/submissions',
             method: 'POST',
             contentType: 'application/json',
@@ -450,7 +450,7 @@ const DispatchReport = (function () {
                 }
             },
             error: function (err) { Toast.error(errorMessage(err)); }
-        });
+        }));
     }
 
     // 間違えた提出記録の取消し（#1115）。既存のDELETE APIを呼ぶ。
@@ -502,7 +502,7 @@ const DispatchReport = (function () {
 
     function saveDraft() {
         if (!fiscalYearValid()) return;
-        $.ajax({
+        SES.once('dispatch-report.saveDraft', () => $.ajax({
             url: '/api/dispatch-management/annual-report/draft',
             method: 'PUT',
             contentType: 'application/json',
@@ -517,7 +517,7 @@ const DispatchReport = (function () {
                 }
             },
             error: function (err) { Toast.error(errorMessage(err)); }
-        });
+        }));
     }
 
     function confirm() {

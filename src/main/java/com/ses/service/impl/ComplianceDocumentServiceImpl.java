@@ -1629,31 +1629,32 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         Contract pseudoContract = new Contract();
         pseudoContract.setEngineerId(engineerId);
         String renditionGroupId = java.util.UUID.randomUUID().toString();
-        Document fullDoc = null;
-        DocumentVersion fullVersion = null;
-        DocumentVersion maskVersion = null;
-        DocumentVersion limitedVersion = null;
+        // 登録は別transactionで文書・版を書く。1件ごとに外枠側で確定・版のFOR UPDATEまで
+        // 進めると、外枠が握ったlockを次の登録が待ち、自分自身を待ち続けて時間切れになる
+        // （#1271）。契約側の帳票と同じく、3件とも登録してから確定し、最後に版を読む。
+        Map<String, Document> documents = new java.util.LinkedHashMap<>();
         for (String level : List.of("FULL", "MASK", "LIMITED")) {
             byte[] pdf = documentGenerator.toPdf(documentGenerator.build(
                     pseudoContract, null, ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
                     level, engineer.getFullName(), null, false, treatment), messageSource);
-            Document doc = registerHiringRendition(engineer, templateVersion, treatmentHash, level, pdf);
-            documentService.confirmIfDraft(doc.getId());
-            // 初回生成の版は外枠transactionのsnapshotから見えないためcurrent readで
-            // 読む（#1106）。読めなければ交付記録を作らずに止める。
-            DocumentVersion version = documentVersionMapper
-                    .findLatestByTenantAndDocumentIdForUpdate(tenantId(), doc.getId());
-            if (version == null) {
-                throw BusinessException.of(409, "contract.compliance.versionConflict");
-            }
-            if ("FULL".equals(level)) {
-                fullDoc = doc;
-                fullVersion = version;
-            } else if ("MASK".equals(level)) {
-                maskVersion = version;
-            } else {
-                limitedVersion = version;
-            }
+            documents.put(level, registerHiringRendition(engineer, templateVersion, treatmentHash, level, pdf));
+        }
+        Document fullDoc = documents.get("FULL");
+        Document maskDoc = documents.get("MASK");
+        Document limitedDoc = documents.get("LIMITED");
+        documentService.confirmIfDraft(fullDoc.getId());
+        documentService.confirmIfDraft(maskDoc.getId());
+        documentService.confirmIfDraft(limitedDoc.getId());
+        // 初回生成の版は外枠transactionのsnapshotから見えないためcurrent readで
+        // 読む（#1106）。読めなければ交付記録を作らずに止める。
+        DocumentVersion fullVersion = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), fullDoc.getId());
+        DocumentVersion maskVersion = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), maskDoc.getId());
+        DocumentVersion limitedVersion = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), limitedDoc.getId());
+        if (fullVersion == null || maskVersion == null || limitedVersion == null) {
+            throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
 
         DocumentDelivery delivery = new DocumentDelivery();
@@ -1671,12 +1672,12 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         delivery.setDeliveryBusinessKey(businessKey);
         delivery.setGenerationState("READY");
         delivery.setRenditionGroupId(renditionGroupId);
-        delivery.setFullDocumentVersionId(fullVersion == null ? null : fullVersion.getId());
-        delivery.setFullDocumentSha256(fullVersion == null ? null : fullVersion.getSha256());
-        delivery.setMaskDocumentVersionId(maskVersion == null ? null : maskVersion.getId());
-        delivery.setMaskDocumentSha256(maskVersion == null ? null : maskVersion.getSha256());
-        delivery.setLimitedDocumentVersionId(limitedVersion == null ? null : limitedVersion.getId());
-        delivery.setLimitedDocumentSha256(limitedVersion == null ? null : limitedVersion.getSha256());
+        delivery.setFullDocumentVersionId(fullVersion.getId());
+        delivery.setFullDocumentSha256(fullVersion.getSha256());
+        delivery.setMaskDocumentVersionId(maskVersion.getId());
+        delivery.setMaskDocumentSha256(maskVersion.getSha256());
+        delivery.setLimitedDocumentVersionId(limitedVersion.getId());
+        delivery.setLimitedDocumentSha256(limitedVersion.getSha256());
         delivery.setRenderEngineVersion("1.0.0");
         try {
             deliveryMapper.insert(delivery);

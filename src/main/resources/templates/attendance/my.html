@@ -42,7 +42,7 @@
                 <form id="attendanceDayForm" class="row g-2 align-items-end">
                     <div class="col-12 col-md-4 col-xl-2"><label class="form-label" for="attendanceDate" th:text="#{attendance.date}">日付</label><input id="attendanceDate" type="date" class="form-control" required></div>
                     <div class="col-6 col-md-4 col-xl-2"><label class="form-label" for="attendanceClockIn" th:text="#{attendance.clockIn}">出勤</label><input id="attendanceClockIn" type="time" class="form-control"></div>
-                    <div class="col-6 col-md-4 col-xl-2"><label class="form-label" for="attendanceClockOut" th:text="#{attendance.clockOut}">退勤</label><input id="attendanceClockOut" type="time" class="form-control"></div>
+                    <div class="col-6 col-md-4 col-xl-2"><label class="form-label" for="attendanceClockOut" th:text="#{attendance.clockOut}">退勤</label><input id="attendanceClockOut" type="time" class="form-control"><div id="attendanceNextDayHint" class="form-text text-warning d-none" role="status" th:text="#{attendance.nextDayHint}">翌日の退勤として計算します</div></div>
                     <div class="col-12 col-xl-4">
                         <label class="form-label" th:text="#{attendance.breaks}">休憩区間</label>
                         <div id="attendanceBreaks"></div>

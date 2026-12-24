@@ -437,6 +437,10 @@ function openSkillSheetModal(proposalId) {
 }
 
 function exportSkillSheet() {
+    SES.confirmAnonymizedFreeText($('#skillsheet-anonymize').is(':checked'), doExportSkillSheet);
+}
+
+function doExportSkillSheet() {
     const proposalId = $('#skillsheet-proposalId').val();
     const anonymize = $('#skillsheet-anonymize').is(':checked');
     const template = $('#skillsheet-template').val();
@@ -632,6 +636,17 @@ function saveProposal() {
                     const statusAndDate = `${dup.status} / ${proposedAtStr}`;
                     dupMsg += SES.i18n.t('proposal.duplicate.warning', [dup.customerName, dup.projectName, statusAndDate]) + '\n';
                 });
+                // 同じ案件で提案中なら登録は必ず断られるため、「続行する」を出さない（#1274）。
+                if (checkRes.data.some(dup => String(dup.projectId) === String(projectId))) {
+                    Swal.fire({
+                        title: SES.i18n.t('proposal.duplicate.blockedTitle'),
+                        text: dupMsg + '\n' + SES.i18n.t('error.proposal.alreadyProposed'),
+                        icon: 'warning',
+                        confirmButtonText: SES.i18n.t('common.close')
+                    });
+                    $btn.prop('disabled', false);
+                    return;
+                }
                 dupMsg += '\n' + SES.i18n.t('proposal.duplicate.confirm');
                 Swal.fire({
                     title: SES.i18n.t('common.confirm'),
@@ -788,6 +803,7 @@ function generateAiDraft() {
             
             if (res.code === 200 && res.data) {
                 $('#prop-proposalEmailText').val(res.data.emailText || '');
+                $('#prop-ai-draft-notice').removeClass('d-none');
                 const fullReason = (res.data.matchReason || '') + '\n' + (res.data.sellingPoints || '');
                 $('#prop-matchReason').val(fullReason.trim());
                 $('#prop-aiMatchScore').val(res.data.matchScore || '');
@@ -948,3 +964,8 @@ function renderMailPreview(data) {
         ? SES.i18n.t('kanban.proposal.mail.confirmSend')
         : SES.i18n.t('kanban.proposal.mail.preview'));
 }
+
+// AIの下書きの注意は、作成した直後だけ出す（開き直したときは消す。#1281）。
+$(document).on('show.bs.modal', '.modal', function() {
+    $(this).find('#prop-ai-draft-notice').addClass('d-none');
+});

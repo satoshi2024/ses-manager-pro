@@ -200,6 +200,61 @@ public final class SafeErrorPolicy {
     private static final Pattern ENGINEER_NAME = Pattern.compile("[\\p{L}\\p{N}\\p{M}.\\-・'’ \u3000]{1,100}");
     private static final Pattern TERMS_VERSION = Pattern.compile("[0-9]{1,10}");
 
+    /**
+     * keyごとに、差し込み値の形を決めて通すもの（#1267）。形を決めないと、契約番号や課題名など
+     * 利用者が次に何を直すかの手掛かりまで「入力値」になる。値はサーバーがDBや固定の語彙から
+     * 作るものだけを載せ、利用者が送った自由な文字列をそのまま返すkeyは載せない。
+     * 新しいkeyで文字列を差し込むときはここへ足す（SafeErrorPolicyArgumentLedgerTest が漏れを止める）。
+     */
+    private static final Pattern ARG_CODE_LIST = Pattern.compile(
+            "[A-Za-z0-9][A-Za-z0-9_.:\\-]{0,99}(?:, ?[A-Za-z0-9][A-Za-z0-9_.:\\-]{0,99}){0,49}");
+    /** 契約番号・請求書番号・案件番号。番号が無いときの「-」と、書式設定で使える日本語も通す。 */
+    private static final Pattern ARG_DOCUMENT_NO_LIST = Pattern.compile(
+            "-|[\\p{L}\\p{N}][\\p{L}\\p{N}_./#\\-]{0,63}(?:, [\\p{L}\\p{N}][\\p{L}\\p{N}_./#\\-]{0,63}){0,99}");
+    private static final Pattern ARG_LINE_LIST = Pattern.compile("[0-9]{1,6}(?:, ?[0-9]{1,6}){0,199}(?:[ ,、]*(?:…|\\.\\.\\.))?");
+    private static final Pattern ARG_DATE_RANGE = Pattern.compile(
+            "[0-9]{4}-[0-9]{2}-[0-9]{2}(?:〜[0-9]{4}-[0-9]{2}-[0-9]{2})?");
+    private static final Pattern ARG_DECIMAL = Pattern.compile("-?[0-9]{1,12}(?:\\.[0-9]{1,6})?");
+    /** 画面で管理者が付けた名前（課題名・設問）や固定の説明。メールアドレス・長い数字列・改行は通さない。 */
+    private static final Pattern ARG_LABEL = Pattern.compile("(?!.*[0-9]{8,})[^\\p{Cntrl}@<>]{1,500}");
+    private static final Pattern ARG_VARIABLE_LIST = Pattern.compile(
+            "\\{?[\\p{L}\\p{N}_.]{1,64}}?(?:, \\{?[\\p{L}\\p{N}_.]{1,64}}?){0,49}");
+    private static final Map<String, java.util.List<Pattern>> SHAPED_ARGS_BY_KEY = Map.ofEntries(
+            Map.entry("error.lifecycle.duplicateActiveCaseSameDate", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
+            Map.entry("error.lifecycle.resignationRequiredTasks", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.contract.quotationDraftNotReusable",
+                    java.util.List.of(ARG_DOCUMENT_NO_LIST, Pattern.compile("準備中|稼動中|終了|解約"))),
+            Map.entry("error.contract.quotationDraftPriceHistory", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
+            Map.entry("error.workRecord.invoicedEdit2", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
+            Map.entry("error.workRecord.invoicedDelete2", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
+            Map.entry("error.contract.document.reconcileExternalCheckFailed", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.changeRequest.unknownField", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("contract.compliance.missingFields", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.privacy.holdPartialStart", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.survey.duplicateQuestionKey", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.survey.unknownQuestion", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.workCalendar.holidayInvalidLines", java.util.List.of(ARG_LINE_LIST)),
+            Map.entry("error.workCalendar.holidayDuplicateLines", java.util.List.of(ARG_LINE_LIST)),
+            Map.entry("error.staffing.scenarioOverAllocation", java.util.List.of(ARG_DATE_RANGE, ARG_DECIMAL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed", java.util.List.of(ARG_LABEL, ARG_LABEL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed.engineerSelf", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed.organizationManager", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed.primarySales", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed.specificUser", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed.role", java.util.List.of(ARG_LABEL, ARG_LABEL)),
+            Map.entry("error.lifecycle.assigneeResolutionFailed.applicant", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.payroll.contractError", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.survey.answerRequiredForQuestion", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.survey.invalidAnswerForQuestion", java.util.List.of(ARG_LABEL)),
+            Map.entry("error.mail.unresolvedVariables", java.util.List.of(ARG_VARIABLE_LIST)),
+            Map.entry("error.emailTemplate.unknownVariable", java.util.List.of(ARG_VARIABLE_LIST)));
+
+    private static boolean matchesShape(String messageKey, int index, Object arg) {
+        java.util.List<Pattern> shapes = messageKey == null ? null : SHAPED_ARGS_BY_KEY.get(messageKey);
+        return shapes != null && index < shapes.size() && arg instanceof String value
+                && shapes.get(index).matcher(value).matches();
+    }
+
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
             "error.accessDenied", "error.invoice.acceptFailed", "error.invoice.cancelFailed",
@@ -748,6 +803,8 @@ public final class SafeErrorPolicy {
                     && arg instanceof String value && ENGINEER_NAME.matcher(value).matches()
                     && !LONG_DIGIT_RUN.matcher(value).matches()) {
                 result[i] = value;
+            } else if (matchesShape(messageKey, i, arg)) {
+                result[i] = arg;
             } else {
                 result[i] = "入力値";
             }

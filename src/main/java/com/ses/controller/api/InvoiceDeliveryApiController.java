@@ -68,6 +68,8 @@ public class InvoiceDeliveryApiController {
         try {
             Invoice invoice = deliveryDispatcher.requireScopedInvoice(invoiceId);
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            // メール以外の顧客では送付処理が何もせず終わる。送れたと誤解させないよう断る（#1266）。
+            deliveryDispatcher.assertMailDelivery(invoice.getCustomerId());
             deliveryDispatcher.dispatch(invoiceId, invoice.getCustomerId());
             return ApiResult.success(null);
         } catch (BusinessException e) {

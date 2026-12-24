@@ -882,4 +882,17 @@ class DispatchAnnualReportServiceImplTest {
                         + "VALUES ('default', ?, 'x', ?, 1)",
                 username, role);
     }
+
+    @Test
+    void 準備中と開始前に解約した契約は人数に入らない() {
+        List<DispatchAnnualReportDtos.FaceTable> before = service.summary(officeId, 2026).getFaces();
+        for (String status : List.of("準備中", "解約")) {
+            long engineer = insertEngineer("架空要員1272" + status);
+            long workplace = insertWorkplace(customerX, "架空就業事業所1272" + status);
+            long contract = insertContract(engineer, customerX, workplace, "10", "2026-05-01", "2027-12-31");
+            jdbcTemplate.update("UPDATE t_contract SET status=?, end_date=? WHERE id=?", status,
+                    "解約".equals(status) ? "2026-04-30" : "2027-12-31", contract);
+        }
+        assertThat(service.summary(officeId, 2026).getFaces()).isEqualTo(before);
+    }
 }

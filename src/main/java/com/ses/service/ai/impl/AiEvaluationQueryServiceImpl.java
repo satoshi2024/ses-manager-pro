@@ -45,6 +45,7 @@ public class AiEvaluationQueryServiceImpl implements AiEvaluationQueryService {
     private final AiEvaluationMapper evaluationMapper;
     private final AiConfig aiConfig;
     private final ObjectMapper objectMapper;
+    private final com.ses.service.ai.AiOrdinaryUsageSummaryService usageSummaryService;
 
     @Override
     public List<AiEvaluation> listEvaluations() {
@@ -132,6 +133,11 @@ public class AiEvaluationQueryServiceImpl implements AiEvaluationQueryService {
                         .filter(v -> v != null).mapToInt(Integer::intValue).sum());
             }
             dto.getVersions().add(row);
+        }
+
+        if (admin) {
+            dto.setUsage(usageSummaryService.monthlyUsage(tenantId,
+                    java.time.LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"))));
         }
 
         Map<String, Long> reasons = feedbacks.stream()
