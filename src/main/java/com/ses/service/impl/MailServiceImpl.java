@@ -361,36 +361,30 @@ public class MailServiceImpl implements MailService {
             delivery.setAttemptCount(1);
             if (delivery.getAttachment() != null && !delivery.getAttachment().isEmpty()) {
                 if (emailProviderAdapter != null) {
-                    // 添付を落として本文だけ送らない（#1125/#1255）。provider の添付付き送信へ委譲し、
-                    // 未対応 provider は例外→FAILEDとして残る。
+                    // 添付も本文と同じ境界で送る。以前はここで必ず失敗していた（#1266）。
                     emailProviderAdapter.sendWithAttachment(delivery.getRecipient(), delivery.getSubject(),
                             delivery.getBody(), delivery.getAttachment());
-                    delivery.setStatus("SENT");
-                    delivery.setSentAt(java.time.LocalDateTime.now());
-                    persistResult(delivery);
-                    log.info("メールを送信しました: deliveryId={} recipientDomain={} status=SENT",
-                            delivery.getId(), recipientDomain(delivery.getRecipient()));
-                    return;
-                }
-                jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
-                org.springframework.mail.javamail.MimeMessageHelper helper =
-                        new org.springframework.mail.javamail.MimeMessageHelper(
-                                message, true, java.nio.charset.StandardCharsets.UTF_8.name());
-                // #1231: 差出人に会社名の表示名を付ける（アドレスだけにしない）。
-                if (from != null && from.contains("<")) {
-                    helper.setFrom(from);
                 } else {
-                    helper.setFrom(from == null ? "" : from.trim(), displayName());
+                    jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
+                    org.springframework.mail.javamail.MimeMessageHelper helper =
+                            new org.springframework.mail.javamail.MimeMessageHelper(
+                                    message, true, java.nio.charset.StandardCharsets.UTF_8.name());
+                    // #1231: 差出人に会社名の表示名を付ける（アドレスだけにしない）。
+                    if (from != null && from.contains("<")) {
+                        helper.setFrom(from);
+                    } else {
+                        helper.setFrom(from == null ? "" : from.trim(), displayName());
+                    }
+                    helper.setTo(delivery.getRecipient());
+                    helper.setSubject(delivery.getSubject());
+                    helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
+                    MailAttachment attachment = delivery.getAttachment();
+                    helper.addAttachment(attachment.fileName(),
+                            new org.springframework.core.io.ByteArrayResource(attachment.content()),
+                            attachment.contentType() == null || attachment.contentType().isBlank()
+                                    ? "application/octet-stream" : attachment.contentType());
+                    sender.send(message);
                 }
-                helper.setTo(delivery.getRecipient());
-                helper.setSubject(delivery.getSubject());
-                helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
-                MailAttachment attachment = delivery.getAttachment();
-                helper.addAttachment(attachment.fileName(),
-                        new org.springframework.core.io.ByteArrayResource(attachment.content()),
-                        attachment.contentType() == null || attachment.contentType().isBlank()
-                                ? "application/octet-stream" : attachment.contentType());
-                sender.send(message);
             } else if (emailProviderAdapter != null) {
                 emailProviderAdapter.send(delivery.getRecipient(), delivery.getSubject(), delivery.getBody());
             } else {
