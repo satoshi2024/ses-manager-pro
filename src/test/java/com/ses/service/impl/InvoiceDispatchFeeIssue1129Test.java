@@ -71,8 +71,8 @@ class InvoiceDispatchFeeIssue1129Test {
 
         var ko = InvoicePdfServiceImpl.buildModel(mixedDetail(), null, null, null,
                 InvoicePdfServiceImpl.Labels.defaults(Locale.KOREAN), Locale.KOREAN);
-        assertEquals("2026년 10월 업무위탁료·파견료", ko.header().subject());
-        assertTrue(ko.rows().get(0).content().contains("파견료(기본)"), ko.rows().get(0).content());
+        assertEquals("2026년 10월 업무위탁료·인력공급료", ko.header().subject());
+        assertTrue(ko.rows().get(0).content().contains("인력공급료(기본)"), ko.rows().get(0).content());
     }
 
     @Test
