@@ -48,7 +48,15 @@ public record DispatchLedgerData(
     /** 苦情の処理（項目12）。同じ案件の受付と処理は日付順に並ぶ。 */
     public record Complaint(LocalDate receivedAt, String complaintType, String content,
                             String action, String resolution, LocalDate notifiedAt,
-                            boolean resolved) {
+                            boolean resolved, LocalDate processedOn) {
+
+        /** 処理日の無い旧呼び出し互換。 */
+        public Complaint(LocalDate receivedAt, String complaintType, String content,
+                         String action, String resolution, LocalDate notifiedAt,
+                         boolean resolved) {
+            this(receivedAt, complaintType, content, action, resolution, notifiedAt,
+                    resolved, null);
+        }
     }
 
     /** 教育訓練（項目18）。 */

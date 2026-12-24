@@ -179,4 +179,135 @@ class InvoicePrintUiContractTest {
             Files.deleteIfExists(tmp);
         }
     }
+
+    /**
+     * #1252: 英語のlegacy明細でも定型品目「定型品目名 要員名 様 / 案件名」の
+     * 定型部分が変換され（要員名・案件名は原文）、未対応言語 fr では件名・品目・
+     * 補足・単位とも日本語の原文のまま（中国語の「（返还）」等が付かない）。
+     */
+    @Test
+    void 英語legacy明細の定型品目が変換され未対応言語frでは原文のままであること() throws Exception {
+        String en = renderPrint("en", """
+                {
+                    documentTitle: 'Invoice', invoiceNumber: 'Invoice No.', issueDate: 'Issue Date',
+                    billingMonth: 'Billing Month', dueDate: 'Due Date', customerLine: '{0}',
+                    registrationNumber: 'Registration No.', description: 'Description', amount: 'Amount',
+                    taxableSubtotal: '{0}% taxable', taxWithRate: 'Tax ({0}%)', total: 'Total',
+                    bankInfo: 'Bank', loadFailed: 'Failed', returnDocumentTitle: 'Return Invoice',
+                    subject: 'Subject', totalAmount: 'Total Amount', returnTotalAmount: 'Return Amount',
+                    itemName: 'Item', quantity: 'Qty', unit: 'Unit', unitPrice: 'Unit Price',
+                    taxCategory: 'Tax', taxExempt: 'Exempt', exemptAmount: 'Exempt', remarks: 'Remarks',
+                    tel: 'TEL', staff: 'Staff', honorific: 'Mr./Ms.',
+                    originalInvoiceNo: 'Original Invoice No.', originalTransactionDate: 'Original Date',
+                    actual: 'Actual', settlementRange: 'Settlement range', taxReduced: '8% (reduced)',
+                    itemBaseServiceFee: 'SES Service Fee (Base)',
+                    itemBaseDispatchFee: 'Staff Dispatch Fee (Base)',
+                    itemOverSettlement: 'Overtime Adjustment', itemUnderSettlement: 'Deduction Adjustment',
+                    itemOverDispatchFee: 'Staff Dispatch Fee (Overtime Adjustment)',
+                    itemUnderDispatchFee: 'Staff Dispatch Fee (Deduction Adjustment)',
+                    subjectServiceFee: 'Service Fee', subjectDispatchFee: 'Staff Dispatch Fee',
+                    subjectMixedFee: 'Service Fee / Staff Dispatch Fee',
+                    project: 'Project', period: 'Period', upperLimit: 'Upper limit',
+                    lowerLimit: 'Lower limit', unitLot: 'lot'
+                }""", """
+                {
+                    invoiceNo: 'INV-202612-0001', issuedDate: '2026-12-21', billingMonth: '2026-12',
+                    dueDate: null, subject: '2026年11月分 SES業務委託料', taxRatePercent: '10',
+                    subtotal: 951250, tax: 95125, total: 1046375,
+                    customer: { companyName: 'Customer Inc.', address: '' },
+                    issuer: { legalName: 'Issuer Inc.' }, companyName: 'Issuer Inc.',
+                    companyRegistrationNumber: '', companyBankInfo: '',
+                    items: [
+                        { description: 'SES業務委託料（基本） K.Y 様 / 基幹刷新', amount: 900000 },
+                        { description: '超過精算 K.Y 様 / 基幹刷新', amount: 51250 }
+                    ]
+                }""");
+        assertTrue(en.contains("SES Service Fee (Base) K.Y / 基幹刷新"), en);
+        assertTrue(en.contains("Overtime Adjustment K.Y / 基幹刷新"), en);
+        assertTrue(en.contains("2026-11 SES Service Fee"), en);
+        assertFalse(en.contains("SES業務委託料（基本） K.Y 様"), en);
+
+        // fr は文言束が日本語へ落ちる前提のラベルで、変換だけが走らないことを見る
+        String fr = renderPrint("fr", """
+                {
+                    documentTitle: '請求書', invoiceNumber: '請求書番号', issueDate: '発行日',
+                    billingMonth: '請求月', dueDate: 'お支払期限', customerLine: '{0} 御中',
+                    registrationNumber: '登録番号', description: '摘要', amount: '金額',
+                    taxableSubtotal: '{0}%対象 小計', taxWithRate: '消費税({0}%)', total: '合計',
+                    bankInfo: '振込先', loadFailed: '失敗', returnDocumentTitle: '返還請求書',
+                    subject: '件名', totalAmount: 'ご請求金額（税込）', returnTotalAmount: '返還金額（税込）',
+                    itemName: '品目・内容', quantity: '数量', unit: '単位', unitPrice: '単価',
+                    taxCategory: '税区分', taxExempt: '対象外', exemptAmount: '対象外', remarks: '備考',
+                    tel: 'TEL', staff: '担当', honorific: '様', originalInvoiceNo: '元請求書番号',
+                    originalTransactionDate: '元取引年月日', actual: '実績', settlementRange: '精算幅',
+                    taxReduced: '8%（軽減）',
+                    itemBaseServiceFee: 'SES業務委託料（基本）', itemBaseDispatchFee: '派遣料金（基本）',
+                    itemOverSettlement: '超過精算', itemUnderSettlement: '控除精算',
+                    itemOverDispatchFee: '派遣料金（超過精算）', itemUnderDispatchFee: '派遣料金（控除精算）',
+                    subjectServiceFee: '業務委託料', subjectDispatchFee: '派遣料金',
+                    subjectMixedFee: '業務委託料・派遣料金',
+                    project: '案件', period: '期間', upperLimit: '上限', lowerLimit: '下限', unitLot: '式'
+                }""", """
+                {
+                    invoiceType: 'RETURN', invoiceNo: 'INV-202612-0002', issuedDate: '2026-12-21',
+                    billingMonth: '2026-12', dueDate: null, subject: '2026年11月分 業務委託料（返還）',
+                    taxRatePercent: '10', subtotal: -900000, tax: -90000, total: -990000,
+                    customer: { companyName: '株式会社顧客', address: '' },
+                    issuer: { legalName: '株式会社自社' }, companyName: '株式会社自社',
+                    companyRegistrationNumber: '', companyBankInfo: '',
+                    items: [{
+                        lineType: 'BASE', itemName: 'SES業務委託料（基本）',
+                        detailText: '案件: 基幹刷新 / 実績 190.25h（精算幅 140.00h〜180.00h）',
+                        engineerDisplayName: 'K.Y', quantity: 1, unit: '式',
+                        unitPrice: -900000, amount: -900000, taxCategory: '10'
+                    }]
+                }""");
+        assertTrue(fr.contains("2026年11月分 業務委託料（返還）"), fr);
+        assertFalse(fr.contains("返还"), fr);
+        assertTrue(fr.contains("SES業務委託料（基本） K.Y 様"), fr);
+        assertTrue(fr.contains("案件: 基幹刷新 / 実績 190.25h（精算幅 140.00h〜180.00h）"), fr);
+        assertTrue(fr.contains(">式<"), fr);
+    }
+
+    /** print.html の描画スクリプトを Node で実行し、生成HTMLを返す。 */
+    private String renderPrint(String locale, String messagesJs, String dataJs) throws Exception {
+        boolean nodeAvail = false;
+        try {
+            Process check = new ProcessBuilder("node", "-v").start();
+            nodeAvail = check.waitFor(5, TimeUnit.SECONDS) && check.exitValue() == 0;
+        } catch (Exception ignored) {
+        }
+        if ("true".equals(System.getenv("CI"))) {
+            assertTrue(nodeAvail, "CI環境では Node.js が必須です");
+        } else {
+            assumeTrue(nodeAvail, "Node.js が利用できないため skip します");
+        }
+
+        String html = printHtml();
+        int scriptStart = html.lastIndexOf("<script th:inline=\"javascript\">");
+        int codeStart = html.indexOf('\n', scriptStart) + 1;
+        int codeEnd = html.indexOf("</script>", codeStart);
+        String code = html.substring(codeStart, codeEnd);
+
+        String harness = "global.window = { INVOICE_PRINT_LOCALE: '" + locale
+                + "', INVOICE_PRINT_MESSAGES: " + messagesJs + " };\n"
+                + "global.__el = {};\n"
+                + "global.document = { addEventListener: () => {},"
+                + " getElementById: () => global.__el };\n"
+                + code + "\nrenderInvoice(" + dataJs + ");\n"
+                + "console.log(global.__el.innerHTML);\n";
+
+        Path tmp = Files.createTempFile("invoice-print-test", ".js");
+        try {
+            Files.writeString(tmp, harness, StandardCharsets.UTF_8);
+            Process process = new ProcessBuilder("node", tmp.toString())
+                    .redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), output);
+            assertTrue(process.exitValue() == 0, output);
+            return output;
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
 }

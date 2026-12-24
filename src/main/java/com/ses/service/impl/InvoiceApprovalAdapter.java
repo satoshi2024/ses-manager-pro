@@ -23,6 +23,13 @@ public class InvoiceApprovalAdapter implements ApprovalTargetAdapter {
     private final ObjectMapper objectMapper;
     private final ApprovalOrganizationResolver organizationResolver;
 
+    /**
+     * 承認完了後の顧客送付（#1126）。既存のコンストラクタ互換のため任意注入とし、
+     * Spring配線時は必ず入る。未配線の単体テストsliceでは送付を行わない。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.invoice.InvoiceDeliveryDispatcher deliveryDispatcher;
+
     public InvoiceApprovalAdapter(InvoiceMapper mapper, InvoiceService service, ObjectMapper objectMapper,
                                   ApprovalOrganizationResolver organizationResolver) {
         this.mapper = mapper;
@@ -57,8 +64,20 @@ public class InvoiceApprovalAdapter implements ApprovalTargetAdapter {
     @Override public void validateBeforeRequest(ApprovalSnapshot snapshot) { }
     @Override public void applyApproved(ApprovalRequest request) {
         Map<String, Object> p = ApprovalPayloads.read(objectMapper, request.getPayloadJson());
-        if ("void".equals(ApprovalPayloads.text(p, "operation"))) service.voidInvoice(request.getTargetId());
-        else service.changeStatus(request.getTargetId(), ApprovalPayloads.text(p, "status"), parseDate(ApprovalPayloads.text(p, "paidDate")));
+        if ("void".equals(ApprovalPayloads.text(p, "operation"))) {
+            service.voidInvoice(request.getTargetId());
+            return;
+        }
+        String status = ApprovalPayloads.text(p, "status");
+        service.changeStatus(request.getTargetId(), status, parseDate(ApprovalPayloads.text(p, "paidDate")));
+        // #1126: 顧客へのメール送付は承認が完了し「送付済」へ遷移した後にだけ行う。
+        // 申請時点（画面のボタン押下）では送らない。却下・取下げではここへ来ない。
+        // EMAIL送付でPDF生成・宛先解決に失敗したら例外で承認適用ごと止める
+        // （送付済なのにメールが無い／中身のないメール、のどちらも作らない）。
+        if ("送付済".equals(status) && deliveryDispatcher != null) {
+            Invoice invoice = require(request.getTargetId());
+            deliveryDispatcher.dispatch(invoice.getId(), invoice.getCustomerId());
+        }
     }
     private Invoice require(Long id) { Invoice i = id == null ? null : mapper.selectById(id); if (i == null) throw BusinessException.of(404, "error.scope.notFound"); return i; }
     private java.time.LocalDate parseDate(String v) { return v == null || v.isBlank() ? null : java.time.LocalDate.parse(v); }

@@ -25,4 +25,11 @@ public interface CertificationLearningGapQueryService {
 
     /** managerのorg∩DataScopeを含む、指定日現在の表示可能engineer ID。 */
     Set<Long> visibleEngineerIds(LocalDate asOf);
+
+    /**
+     * 資格番号の全桁を明示操作で表示する（#1150）。一覧・詳細の応答には全桁を含めず、
+     * この操作のときだけ復号し、だれが・いつ・どの要員の番号を見たかを監査ログへ残す。
+     * 監査を残せない場合は全桁を返さない（fail-closed）。
+     */
+    String revealCertificateNumber(Long engineerId, Long recordId, Authentication authentication);
 }

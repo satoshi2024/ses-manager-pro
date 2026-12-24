@@ -1,10 +1,14 @@
 ﻿$(document).ready(function() {
+    const now = new Date();
+    const month = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    $('#profit-month').val(month);
+    $('#profit-month').on('change', loadProfitData);
     loadProfitData();
 });
 
 function loadProfitData() {
     $.ajax({
-        url: '/api/dashboard/profit-analysis',
+        url: '/api/dashboard/profit-analysis?month=' + encodeURIComponent($('#profit-month').val() || ''),
         method: 'GET',
         success: function(res) {
             if (res.code === 200) {
@@ -25,7 +29,7 @@ function renderProfitTable(data) {
     tbody.empty();
 
     if (!data || data.length === 0) {
-        tbody.append(`<tr><td colspan="7" class="text-center text-muted py-4">${SES.i18n.t('dashboard.profit.no_data')}</td></tr>`);
+        tbody.append(`<tr><td colspan="8" class="text-center text-muted py-4">${SES.i18n.t('dashboard.profit.no_data')}</td></tr>`);
         return;
     }
 
@@ -39,7 +43,8 @@ function renderProfitTable(data) {
         // 原価を見られない利用者には原価・粗利が返らない（#626）。¥0ではなく伏せ字で出す。
         html += '<td class="py-3 text-end">' + (item.costPrice != null ? '¥' + item.costPrice.toLocaleString() : '---') + '</td>';
         html += '<td class="py-3 text-end">' + (item.grossProfitAmount != null ? '¥' + item.grossProfitAmount.toLocaleString() : '---') + '</td>';
-        html += '<td class="px-4 py-3 text-end">' + (item.grossProfitRate != null ? escapeHtml(item.grossProfitRate) : '---') + '</td>';
+        html += '<td class="py-3 text-end">' + (item.grossProfitRate != null ? escapeHtml(item.grossProfitRate) : '---') + '</td>';
+        html += '<td class="px-4 py-3 text-end">' + (item.actual == null ? '---' : SES.i18n.t(item.actual ? 'dashboard.profit.actual' : 'dashboard.profit.forecast')) + '</td>';
         html += '</tr>';
     });
 

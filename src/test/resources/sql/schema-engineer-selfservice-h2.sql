@@ -123,6 +123,7 @@ CREATE TABLE t_survey_campaign (
   template_snapshot_version INT,
   period_from  DATE,
   period_to    DATE,
+  target_engineer_ids_json CLOB,
   status       VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
   created_by   BIGINT,
   created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,

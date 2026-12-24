@@ -12,6 +12,12 @@ public class ContractDetailDto {
     private Long id;
     private String contractNo;
     private Long engineerId;
+    // #1236: 編集モーダルが現在の要員を選択肢に保つための表示名と退社済み印。
+    // 要員選択肢（/api/engineers/options）は退社済み・休職中を外すため、現在の要員が
+    // 選択肢に無いと編集画面で空欄になり、別の要員を選ばないと保存できなかった。
+    // 契約自体が見える利用者に、その契約の要員名だけを返す（一覧でも同じ名前が見える）。
+    private String engineerName;
+    private boolean engineerResigned;
     private Long projectId;
     private Long positionId;
     private Long customerId;

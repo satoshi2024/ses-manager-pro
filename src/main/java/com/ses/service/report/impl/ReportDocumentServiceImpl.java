@@ -160,7 +160,7 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
 
     /** 分類はDB値が日本語のため、画面と同じく表示言語へ写す（未知の値はそのまま）。 */
     private String factTypeLabel(ReportSectionSnapshot section, java.util.Locale locale) {
-        String code = java.util.Map.of("実績", "ACTUAL", "予測", "FORECAST")
+        String code = java.util.Map.of("実績", "ACTUAL", "予測", "FORECAST", "未提供", "UNAVAILABLE")
                 .get(section.getFactType() == null ? "" : section.getFactType());
         return code == null ? nullToEmpty(section.getFactType())
                 : codeLabel("managementReport.factType.", code, locale);
@@ -229,7 +229,7 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
         if (node.isObject() || node.isArray()) {
             if (node.isEmpty()) {
                 if (!prefix.isEmpty()) {
-                    lines.add(prefix + ":");
+                    lines.add(prefix + com.ses.common.form.FormFormats.colonMark(locale));
                 }
                 return;
             }
@@ -245,7 +245,8 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
             return;
         }
         String display = scalarLabel(node, locale);
-        lines.add(prefix.isEmpty() ? display : prefix + ": " + display);
+        lines.add(prefix.isEmpty() ? display
+                : prefix + com.ses.common.form.FormFormats.labelSeparator(locale) + display);
     }
 
     private String joinPrefix(String prefix, String label) {
@@ -298,11 +299,12 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
                 document.add(new Paragraph("", font));
                 document.add(new Paragraph(sectionLabel(section, locale) + " [" + factTypeLabel(section, locale)
                         + "/" + confirmationLabel(section, locale) + "]", new Font(baseFont, 11, Font.BOLD)));
-                document.add(new Paragraph(label("managementReport.status", "状態", locale) + ": "
+                String sep = com.ses.common.form.FormFormats.labelSeparator(locale);
+                document.add(new Paragraph(label("managementReport.status", "状態", locale) + sep
                         + statusLabel(section, locale)
-                        + " / " + label("managementReport.dataAsOf", "データ基準日時", locale) + ": "
+                        + " / " + label("managementReport.dataAsOf", "データ基準日時", locale) + sep
                         + dateTimeLabel(section.getDataAsOfAt())
-                        + " / " + label("managementReport.hash", "検証コード", locale) + ": "
+                        + " / " + label("managementReport.hash", "検証コード", locale) + sep
                         + nullToEmpty(section.getSnapshotHash()), font));
                 for (String line : valueLines(section.getValueJson(), locale)) {
                     Paragraph value = new Paragraph();

@@ -40,6 +40,7 @@ public class EnumMappings {
         engineerStatus.put("退場予定", "retiring");
         engineerStatus.put("Bench", "bench");
         engineerStatus.put("提案中", "proposing");
+        engineerStatus.put("休職中", "onLeave");
         GROUPS.put("engineerStatus", engineerStatus);
 
         Map<String, String> skillCategory = new HashMap<>();
@@ -110,8 +111,18 @@ public class EnumMappings {
         emailTemplateType.put("面接依頼", "interview");
         emailTemplateType.put("お礼", "thanks");
         emailTemplateType.put("フォローアップ", "followup");
+        emailTemplateType.put("請求督促", "reminder");
         emailTemplateType.put("その他", "other");
         GROUPS.put("emailTemplateType", emailTemplateType);
+
+        // メール配信・一括督促の結果ステータス（#1217。SENT 等を英語のまま出さない）
+        Map<String, String> mailDeliveryStatus = new HashMap<>();
+        mailDeliveryStatus.put("QUEUED", "queued");
+        mailDeliveryStatus.put("SENT", "sent");
+        mailDeliveryStatus.put("FAILED", "failed");
+        mailDeliveryStatus.put("DRY_RUN", "dryRun");
+        mailDeliveryStatus.put("SKIPPED", "skipped");
+        GROUPS.put("mailDeliveryStatus", mailDeliveryStatus);
 
         Map<String, String> customerCommercialFlow = new HashMap<>();
         customerCommercialFlow.put("エンド直", "prime");

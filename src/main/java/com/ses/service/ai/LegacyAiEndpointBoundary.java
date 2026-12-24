@@ -146,13 +146,12 @@ public class LegacyAiEndpointBoundary {
         assertEndpointAllowed(useCase);
         if (contextBinder == null || contextFactory == null) throw denied();
         try {
-            return contextBinder.bind(contextFactory.create());
+            // #1184 対象・候補は法人完全一致で絞るため、法人未設定行は外れるだけ。
+            // 全表readiness（法人backfill完了）はlegacy入口では要求しない。
+            return contextBinder.bind(contextFactory.createForLegacyAi());
         } catch (BusinessException e) {
-            // #836 法人backfill未完了等のシステム側503を、権限不足・対象なしの404に隠蔽しない。
-            // BACKFILL_INCOMPLETE は CopilotExecutionContextFactory 側で
-            // error.legalEntity.backfillIncomplete（503）へ変換済みのため、
-            // ここでは5xx素通しで同じ結果になる。対象の存在を伏せる必要があるのは
-            // scope・法人contextの403系だけ。
+            // #836 システム側503を、権限不足・対象なしの404に隠蔽しない。
+            // 対象の存在を伏せる必要があるのはscope・法人contextの403系だけ。
             if (e.getCode() >= 500) {
                 throw e;
             }

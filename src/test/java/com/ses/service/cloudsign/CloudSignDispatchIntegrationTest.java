@@ -214,7 +214,7 @@ class CloudSignDispatchIntegrationTest {
         ContractDocument d = insertDocument(DispatchState.NONE, pdf, 0);
 
         ConfirmedSendRequest request = new ConfirmedSendRequest(contractNo(), 1, "マスク宛先",
-                "recipient-masked@example.invalid", "SES契約書 " + contractId, "ja");
+                "recipient-masked@example.invalid", "契約書 " + contractNo(), "ja");
         AtomicInteger accepted = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
         CountDownLatch start = new CountDownLatch(1);
@@ -260,7 +260,7 @@ class CloudSignDispatchIntegrationTest {
         ContractDocument d = insertDocument(DispatchState.NONE, pdf, 0);
 
         ConfirmedSendRequest request = new ConfirmedSendRequest(contractNo(), 1, "マスク宛先",
-                "recipient-masked@example.invalid", "SES契約書 " + contractId, "ja");
+                "recipient-masked@example.invalid", "契約書 " + contractNo(), "ja");
         AtomicInteger accepted = new AtomicInteger();
         CountDownLatch start = new CountDownLatch(1);
         Thread[] workers = new Thread[25];

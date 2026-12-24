@@ -25,7 +25,7 @@
   - NF01 B0（W3-18）: `V195__nf01_dual_confirmation_coordinator.sql`（二者確認coordinatorの7表 `t_lifecycle_dual_submission` / `_submission_document` / `_submission_org_fence` / `_confirmation` / `_projection` / `_idempotency` / `_event`。行は作らない。projection以外の不変6表へUPDATE・DELETEを拒否するtrigger 12件を追加する。冪等性keyは `ascii_bin` で、CHECK `ck_dual_idem_key` が空文字と `[A-Za-z0-9._~-]` 以外の文字を拒否する）。アプリ側は `AppendOnlyMapper`・`AppendOnlySqlInjector` で同じ6表の更新・削除を拒否する。二者確認の画面・API（W3-21a/b）は子単位 `NF01_DUAL_CONFIRMATION` が閉じる間 400 で拒否し、表は空のまま配備する。trigger件数は §1.2・§3.4 の 73件に含まれる（`DeployRunbookMigrationCountTest` がmigrationのCREATE/DROP TRIGGERから数えて照合する）。自由記述列の保存期間は企業が決める（§1.7 B の「企業が決めて画面に入れる値」。NF01計画 §12 O-8）。
   - NF07 F2（read-only provider）: `V196__nf07_privacy_data_element_catalog_seed.sql`（`m_pii_data_element` に、`sys_user` に存在する tenant ごとの data element の構造行と `subject_attribution` だけを入れる。owner・データ分類・inventory 状態は UNKNOWN のまま、保持期間は持たない。既にある行は入れない）。新規導入では tenant `default` に文書以外の固定27件＋文書種別ごとの `DOCUMENT:<code>`（`m_document_type` の全種別。V197 の2種別を含む）。catalog API `GET /api/privacy/catalog` は `NF07_RETENTION` が OFF の間 404 で、機能スイッチ（既定 ON）で開いている間に利用できる（§1.7）。外部 provider（Gemini・CloudSign・freee・mailbox・backup）は登録しない。
   - 文書種別の追加（既存不具合の修正）: `V197__resume_ingestion_and_import_document_types.sql`（`m_document_type` に `RESUME_INGESTION`（履歴・スキルシート取込）と `IMPORT`（取込センターCSV）を INCOMING で入れ、catalog に `DOCUMENT:IMPORT`（NOT_ATTRIBUTABLE。取込CSVは本人を導出できない）を足す。既にある行は入れない）。これまではどの migration も2種別を作っておらず、スキルシート取込の upload は `error.document.invalidType`（400）で毎回失敗していた。保存年数（3年・TRANSACTION_DATE）は spec に根拠が無い暫定値で、企業が決める。取込センターCSV（IMPORT）は取引日を設定しないため保存期限は NULL のままで、処分候補にはならない（保持期間は `NF06` を開く前に企業が決める）。履歴取込の副本（RESUME_INGESTION）は、取込原本を `app.resume.retention-days` で purge する日次清掃（02:00）が保存期限を当日に合わせ、02:30 の `DocumentRetentionJob` が廃棄候補（PENDING）にし、管理者の承認・執行で処分する（2026-11-16 依頼者決定。legal hold 中の副本は変えない。plan §3.4.1「D4 と文書台帳の副本」）。**企業が決めること**：この副本の保存年数と処分の方針。**決めるまでは `RESUME_INGESTION` の副本の廃棄申請を承認も執行もしない**（FINAL-FIX (a)-3）。副本の調整は廃棄候補（PENDING）を作るだけで、削除は管理者の承認と執行を経る。そのため、決定を待つために scheduler（`APP_SCHEDULING_ENABLED`。中核jobと共用）を止めなくてよい。副本の調整だけを止める停止口 `RESUME_LEDGER_COPY_ALIGNMENT_ENABLED`（既定 `true`）もある。確認の SQL、停止口、有効化後の監視（失敗の metric・ERROR log）と定期確認は §4.3。
-  - NF01 二者確認の NF07 catalog 登録（RB-NF01）: `V198__nf01_dual_confirmation_privacy_catalog.sql`（`m_pii_data_element` に、B0 の7表と自由記述2列（`business_comment`・`decision_comment`）の9件を `sys_user` に存在する tenant ごとに入れる。V196 と同じく構造行だけで、provider は未登録（NULL）、`subject_attribution`・owner・データ分類・inventory 状態は UNKNOWN、保持期間は持たない。既にある行は入れない）。新規導入では tenant `default` の文書以外の catalog 行は37件（V196 の27件＋9件＋V225 の `CERTIFICATION_PII` 1件）になる（V203 が足した2件は V211 が消すため、全ての migration の後も37件。§3.4）。値の正本は `privacy-retention-dsar/pii-inventory.md` の DB-141〜DB-147 で、保存期間等の値は企業が決める（§1.7 B）。DSAR の検索ではこの9件が「要手動確認」（`PROVIDER_UNREGISTERED`）として出る。分類が UNKNOWN のため、NF07 hold 画面の「未分類の data element」（`unclassifiedElements`）と coverage report の未分類件数（`PrivacyCoverageReport` の `unknownAttributionCount`）にもこの9件が加わり、分類を決めて catalog へ反映するまで0にならない（回帰ではない。B0 は hold の gate に接続する破壊的経路を持たないため、他の経路の判定は変わらない）。
+  - NF01 二者確認の NF07 catalog 登録（RB-NF01）: `V198__nf01_dual_confirmation_privacy_catalog.sql`（`m_pii_data_element` に、B0 の7表と自由記述2列（`business_comment`・`decision_comment`）の9件を `sys_user` に存在する tenant ごとに入れる。V196 と同じく構造行だけで、provider は未登録（NULL）、`subject_attribution`・owner・データ分類・inventory 状態は UNKNOWN、保持期間は持たない。既にある行は入れない）。新規導入では tenant `default` の文書以外の catalog 行は45件（V196 の27件＋9件＋V225 の `CERTIFICATION_PII` 1件＋V262 の派遣の8表（#1210））になる（V203 が足した2件は V211 が消すため、全ての migration の後も45件。§3.4）。値の正本は `privacy-retention-dsar/pii-inventory.md` の DB-141〜DB-147 で、保存期間等の値は企業が決める（§1.7 B）。DSAR の検索ではこの9件が「要手動確認」（`PROVIDER_UNREGISTERED`）として出る。分類が UNKNOWN のため、NF07 hold 画面の「未分類の data element」（`unclassifiedElements`）と coverage report の未分類件数（`PrivacyCoverageReport` の `unknownAttributionCount`）にもこの9件が加わり、分類を決めて catalog へ反映するまで0にならない（回帰ではない。B0 は hold の gate に接続する破壊的経路を持たないため、他の経路の判定は変わらない）。
   - NF-06 取込 stage 照合の索引（RB-NF05、FINAL review b-14）: `V200__nf06_document_version_storage_key_index.sql`（`t_document_version.storage_key` に非一意の索引 `idx_dv_storage_key` を足す。V1・V67 は変えない。行は変えない）。照合 batch（`ImportStageReconcileScheduler`、NF06 の OFF でも動く）は台帳1件ごとに同じ storage key の版を数えるため、従来は全件走査だった。V199 は欠番（RB で使わなかった予約番号）。
   - NF07 F1 の状態の CHECK（RB-NF07-HOLD）: `V201__nf07_privacy_status_check_constraints.sql`（`t_privacy_request` の `status`（`PrivacyCaseState` の全値）・`channel`・`delivery_method`（NULL 可）と `t_legal_hold.hold_kind`（hold の種類を決めるまで `UNKNOWN` だけ）に、コードの enum と同じ値の集合の CHECK を足す。行は作らない）。表は新規導入で空のため適用は失敗しない。V199 は欠番。
   - backup の書込み静止の信号表（RB-QUIESCE BWQ-001）: `V202__backup_write_quiesce_signal.sql`（静止要求 `sys_backup_quiesce_request`・app の instance `sys_backup_quiesce_instance`・応答 `sys_backup_quiesce_ack` の3表。行・trigger・routine は作らない。時刻の列は全て UTC の `DATETIME(6)` で、DEFAULT に `CURRENT_TIMESTAMP` を使わない。同時に有効な要求を1件に限る生成列 `active_slot`（STORED）と一意索引 `uk_bq_request_active` を持つ。tenant 列・個人データは持たない）。表は新規導入で空のため適用は失敗しない。backup account の表単位の権限（要求の表への `INSERT`・`UPDATE`）は V202 の適用の後（§3.4）・初回 backup（§2 の5）の前に付ける（§1.2・§3.4）。設計は `.kiro/specs/backup-write-quiesce/`。
@@ -59,6 +59,9 @@
   - マージン率等の情報提供: `V249__dispatch_margin_information.sql`（賃金月次 `t_dispatch_wage_monthly`、確定snapshot `t_dispatch_margin_snapshot` の新設、料金の税込換算と未確定通知期限の設定seed。公開ページは作らず貼り付けHTML・PDF・CSVの出力だけ。#1027）。
   - 労働者派遣事業報告書（様式第11号）の集計と年3報告の期限: `V250__dispatch_annual_report.sql`（業務分類master `m_dispatch_business_classification` と欄並び `m_dispatch_report_field_layout`、下書き `t_dispatch_annual_report_draft`、確定snapshot `t_dispatch_annual_report_snapshot`、提出記録 `t_dispatch_report_submission` の新設、profileの業務分類列 `business_classification_code` と顧客の関係派遣先の印 `related_dispatch_client_flag`。様式PDFへ直接は書かず書き写し用Excelを出す。提出済みは人が日付と受付番号を入れる。#1028）。
   - 事業報告書の保存容量と入れ直し: `V251__dispatch_report_size_and_reentry.sql`（下書き・確定snapshotのJSON列を LONGTEXT へ、提出記録の一意制約を有効な行だけに、論理削除済みの賃金月次の `import_key` を NULL へ、労使協定書の個人データの分類を NOT_ATTRIBUTABLE へ。#1026 / #1027 / #1028）。
+  - 確認手法・照会元の候補seed: `V252__compliance_verification_master_seed.sql`（#1086）。
+  - 本人の明示書画面menu: `V253__my_treatment_statements_menu.sql`（#1091）。
+  - 苦情の処理日: `V254__complaint_processed_on.sql`（#1102）。
   - 均等・均衡待遇: `V246__labor_agreement_treatment_statements.sql`（労使協定台帳 `m_labor_agreement`、派遣先待遇情報 `t_client_treatment_info`、待遇の説明記録 `t_treatment_explanation_history`（追記専用。更新・削除を拒む trigger 2件）の新設。profile/snapshot/雇用条件/交付記録への列追加と、明示書2種・労使協定書・派遣先待遇情報・待遇説明資料の文書種別（保存3年は初期値）と catalog 行の追加。待遇方式の旧自由入力文字は変更しない。#1026）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
@@ -143,7 +146,7 @@
 
 | # | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |
 |---|---|---|---|---|---|
-| 16 | `BATCH_TOKEN_SECRET`（`app.batch.token-secret`） | 一括操作のpreview tokenのHMAC鍵 | 空でない（十分な長さの乱数） | 〇 | `application-prod.yml`、`BatchOperationServiceImpl.java:46-51` |
+| 16 | `BATCH_TOKEN_SECRET`（`app.batch.token-secret`） | 一括操作のpreview tokenのHMAC鍵 | 空でなく、開発用の既定値（`dev-only` で始まる値）でない（十分な長さの乱数） | 〇 | `application-prod.yml`、`BatchOperationServiceImpl.java`（起動時検査） |
 | 17 | `PWA_CONTEXT_SECRET`（`app.pwa.context-secret`） | PWA利用者文脈のHMAC鍵（`NF04` が閉でも必要） | 空でなく、開発用の既定値でない | 〇 | `application-prod.yml`、`PwaUserContextService.java:28,39-45` |
 | 18 | `BP_BANK_ACCOUNT_ENCRYPTION_KEY`（`bp.bank-account-encryption-key`） | BP口座番号の暗号鍵（AES。UTF-8の先頭32 byteを使う） | `dev-only` で始まらない32文字以上の乱数。**検査は起動完了の直後（`ApplicationReadyEvent`）に行うため、portを開いた後に停止する**。readiness（`/actuator/health/readiness`）がUPになるのはこの検査を通った後だけである（Spring Boot は `ApplicationReadyEvent` の listener を終えてから受付可へ切り替える）。確認は §4 の readiness のUPと、起動logに `bp.bank-account-encryption-key must be configured in prod` が無いこと。検査するのは `dev-only` で始まらないことだけで、長さは見ない（32文字以上は secret を作るときに守る） | 〇 | ymlに定義なし。`BpCompanyServiceImpl.java:61-74,339` |
 
@@ -672,7 +675,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `251`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `264`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -958,7 +961,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V251（versioned 246件。SQL 245件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V264（versioned 258件。SQL 257件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -977,9 +980,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '251'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '264'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 246
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 258
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1026,10 +1029,10 @@ SELECT (SELECT COUNT(*) FROM m_retention_policy) + (SELECT COUNT(*) FROM t_legal
 SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schema = DATABASE()
    AND constraint_type = 'CHECK' AND constraint_name IN ('chk_privacy_request_status',
    'chk_privacy_request_channel', 'chk_privacy_request_delivery_method', 'chk_legal_hold_kind'); -- 4
--- NF07 F2（V196・V197）と NF01 二者確認の登録（V198）と資格番号の登録（V225）: catalog は構造行だけ。tenant default に文書以外の固定37件
--- （V196 の27件と V198 の9件と V225 の1件。V203 が入れる2件は V211 が消す）と、文書種別ごとに1件（文書種別の数に依存しない数え方にする）。owner・分類・inventory は全て UNKNOWN
+-- NF07 F2（V196・V197）と NF01 二者確認の登録（V198）と資格番号の登録（V225）と派遣の8表の登録（V262、#1210）: catalog は構造行だけ。tenant default に文書以外の固定45件
+-- （V196 の27件と V198 の9件と V225 の1件と V262 の8件。V203 が入れる2件は V211 が消す）と、文書種別ごとに1件（文書種別の数に依存しない数え方にする）。owner・分類・inventory は全て UNKNOWN
 SELECT COUNT(*) FROM m_pii_data_element
- WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';                    -- 37
+ WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';                    -- 45
 SELECT COUNT(*) FROM m_document_type dt WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
  WHERE e.tenant_id = 'default' AND e.data_element_id = CONCAT('DOCUMENT:', dt.code));      -- 0（全文書種別に catalog 行がある）
 -- 文書種別（V197）: 履歴・スキルシート取込と取込センターCSVは受領（INCOMING）として登録できる
@@ -1202,10 +1205,15 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - `-D` は `-Duser.timezone` 以外を全て FAIL にする（設定は環境変数で渡す）。`-Dfile.encoding` 等の正当な JVM の設定が必要になったら、validator の許可を変える（変更は復審を経る）。
   - validator を変えたときは、`infra/ecs/offline/test-validate-task-definition.ps1` で規則ごとの正例・負例を pwsh と Windows PowerShell 5.1 の両方で流し、`0 mismatched` を確かめる（AWS・Docker 不要。CI では動かない）。
 - 起動時schema guard: DBの `flyway_schema_history` とartifactのmigrationを照合し、一致しなければTomcatのport・schedulerを開始する前に起動を中止する。移行用の image の変更が途中で終わった印（履歴表の comment の `SES_MIGRATOR|…|APPLYING|…`）がある時も、行が一致していても起動を中止する（最初の migration の途中の強制終了では行が変わらないため。全て適用済みの印 `APPLIED` では止めない。印の読取りの失敗では今までどおり行だけで決める）。専用の Flyway job（Maven）も、同じ印があれば始めない（業務の DB は DDL 凍結の callback、Journal は `UnfinishedDatabaseChangeFlywayCallback`。`migrate` と `repair` の両方。印を読めない時も始めない）。対処は `ops/migrator/README.md` の 6 章（まず `verify`）。
-  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V251 と一致しています`
+  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V258 と一致しています`
   - 失敗: ERROR log `[schema guard] DBのschemaがartifactと一致しないため起動を中止します。...`（未適用・失敗行・artifactに無いmigration・最新versionの不一致・一度も適用されていないRepeatableを列挙する）。jobの結果（§3.4）とartifactのSHA（§1.4）を確認する。
   - guardはplaceholderを置換しないため、アプリへ初期管理者hashを渡す必要は無い。placeholderを含むRepeatable（初期管理者）は「同じscriptの成功適用が履歴にある」ことだけを確認する。jobが `db/migration-prod` を落として実行された（`-Dflyway.locations` 等の上書き）場合は、prodのRepeatableが一度も適用されていないとして起動を止める。
 - `/actuator/health/readiness` がUPであることを確認する。UPであれば §1.0 の18 の鍵検査も通っている（検査に失敗した起動はUPにならずに停止する）。
+- **暖機（#1249。readiness UP＝利用者へ開けてよい、ではない）**: 起動直後の数分はJIT・SQL準備でCPUが張り付き、75人規模の同時利用では画面表示が通常時の10倍ほど遅くなる実測がある（中央10.6秒・95% 36秒。数分使った後は中央1.2〜1.5秒）。エラーは出ないため、気付かずに全員へ開けると朝の集中で体感が大きく落ちる。次を行う。
+  1. **CPU**: app containerは2 vCPU以上を推奨する（雛形 `infra/ecs/task-definition.prod.json` のappは1024＝1 vCPU。1 vCPUのまま使う場合は、下の暖機と配備時刻の配慮を必須とし、利用者数が増えたら見直す）。task全体のCPU・memoryを上げる時はClamAV sidecar分と合わせてtask definitionを照合し直す（上のvalidator）。
+  2. **暖機してから知らせる**: readiness UPの後、利用者へ再開を知らせる前に、配備担当がログインして主な画面を一通り開く（ダッシュボード・要員一覧・案件一覧・契約一覧・勤怠・請求一覧・承認一覧など、その日に全員が使う画面）。各画面を2〜3回開き、表示が通常の速さに落ち着いたことを確かめてから再開を周知する。暖機は読み取りだけにし、業務データを作る操作（登録・提出・承認等）はしない。専用の暖機用口座を使う場合は、配備記録に残し、通常の権限groupのまま放置しない。
+  3. **流入の制御**: ALBのtarget groupへ登録するとreadiness UPで流入が始まる構成では、暖機が終わるまでtargetへ登録しない（または利用者への周知を暖機後にする）など、暖機前に全員が入らない順序を配備手順に明記する。readiness自体はDB到達性の判定であり、暖機完了の判定には使わない。
+  4. **配備時刻**: 全停止方式のため、朝の全員ログイン直前・月末の勤怠提出集中の時間帯を避けて配備し、暖機の時間を確保する。やむを得ずその時間帯に配備する場合は、最初の数分が遅いことを事前に利用者へ知らせる。
 - **readiness が UP になった後、backup の書込み静止の instance の行を確かめ、backup を再開する**（RB-QUIESCE。§4.7 の1〜4）: instance の行（1行、`RUNNING`、heartbeat が10秒以内、`gate_state = 'OPEN'`）を確かめ、`.env.backup` の `FLYWAY_VERSION` を §3.4 の最新 version にしてから §2 の0 で止めた定期起動を再開し、再開後の最初の ONLINE の checkpoint が VALID になることを確かめて配備記録に残す（初回は §1.7 の 004b）。
 - schedulerは、次の 2 つが済んだ後に `APP_SCHEDULING_ENABLED=true` で再起動して有効化する（有効化は 2026-12-17 に利用者が決定。通常運用（Steady）では有効にするのが常態で、CloudFormation の `SchedulerEnabled` の既定も `true`。Bootstrap の間は `false` の明示が要る）。この task definition は `-Phase Steady -Scheduler Enabled` で照合し、以後の常態の revision も同じく照合する。
   - **有効にする条件**: (1) bootstrap を無効にした起動である（§5.5 の 2 以後。初回起動と bootstrap の間は `-Phase Initial` が `APP_SCHEDULING_ENABLED=false` を強制するため、有効にできない）。(2) §4.7 の 1〜4 が済んでいる（backup の書込み静止の instance の行の確認、backup の定期起動の再開、最初の ONLINE の checkpoint が VALID）。両方を満たしていれば §5.5 の 2 の再起動から有効にしてよく、満たしていなければ `-Scheduler Disabled` で起動し、満たした後の再起動で有効にする。
@@ -1369,6 +1377,7 @@ held な本人・element の実体は、論理削除・却下・link の削除�
 | 業務 CRUD の明細・対応表の物理削除・置換（勤怠の休憩、作業実績の日次、請求明細、権限・スキルの対応 等） | 現在値の編集 | 対象外（業務上の編集で保持期限による消去ではない。主要 entity は論理削除で行が残り、F2 provider が論理削除済みを含めて返す） |
 | MFA・portal の資格情報の初期化（列の NULL 化） | secret | 対象外（保持する個人データではない） |
 | `LoginProtectionCleanupScheduler`（毎日 04:20 JST） | `t_login_throttle` の使われていない行と、保存期間（`ACCOUNT_RECORD_RETENTION_DAYS`、既定 400 日、90〜3650）を過ぎた `t_login_known_source`・終わった `t_user_activation`・`t_account_security_event` の物理削除（1000 行ずつ）。期限を過ぎた設定コードを終わらせる（有効なコードの行は消さない） | 対象外。節流と知っている送信元の行は鍵付きの hash・回数・日時だけで、本人の記録ではない。設定コードの行は HMAC と日時だけ。口座の安全の出来事（誰が・いつ・何を・なぜ）と設定コードの発行・使用・取消しは、同じ内容が必須の監査（`t_audit_log` の `ACCOUNT_*`。名前の変更は `ACCOUNT_USERNAME_CHANGED`）に残り、冷却の判定に使うのは24時間だけ。名前の変更の行は「最近のログイン」（90日）で前の人の記録を見せない境目にも使うため、保存期間の下限は90日。業務 record ではなく catalog に element が無い。保存期間は企業が決める（**Privacy Owner の確認は未取得**。ENT-AUTH-E2） |
+| `NotificationRetentionScheduler`（毎日 03:40 JST） | 保持期間（`NOTIFICATION_RETENTION_DAYS`、既定 180 日、最短 30 日）を過ぎた「既読」の `t_notification` の物理削除（1000 行ずつ。既読行は FK cascade）。未読・口座の安全（ACCOUNT_SECURITY）・見えるはずの利用者に未読が残る全員宛は消さない（#1248） | **残余（個人情報の責任者が知っておく）**。お知らせは業務 record の副本的な通知で、元の業務 record は別に保存される。catalog に element が無い（未登録）。接続する場合は後の batch で catalog の element と gate を足す |
 | `db/migration-prod/R__remove_v2_sample_data.sql` | V2 の見本行 | 対象外（初回・FRESH の状態でだけ動き、hold の対象のデータが存在する前） |
 
 **D14: 撤去した DSAR の開示 package の削除（NF07-A2b。gate に接続しない＝対象外）**

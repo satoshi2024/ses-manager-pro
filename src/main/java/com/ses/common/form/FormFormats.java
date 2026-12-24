@@ -21,6 +21,41 @@ public final class FormFormats {
         return locale == null ? "ja" : locale.getLanguage();
     }
 
+    /**
+     * ラベルと値の区切りコロン。zh/ko は全角 {@code ：}（後ろに空白を付けない）、
+     * ja/en・未対応言語は {@code ": "}。
+     *
+     * <p>zh/ko で ASCII コロンを使うと、同梱 Noto Sans CJK サブセットの CFF 埋め込みが
+     * 壊れて帳票全体が □ になる（{@code FormLayout} のラベル区切りと同じ理由）。
+     * システムが生成する区切りは、帳票ごとに {@code ": "} を直書きせず必ずここを通す。
+     * 利用者が入力した値の中のコロンは原文のまま（変換対象はシステム生成分だけ）。</p>
+     */
+    public static String labelSeparator(Locale locale) {
+        return switch (language(locale)) {
+            case "zh", "ko" -> "：";
+            default -> ": ";
+        };
+    }
+
+    /** 区切りコロン単体（後ろに値を続けない署名欄等）。zh/ko は全角 {@code ：}、他は {@code :}。 */
+    public static String colonMark(Locale locale) {
+        return switch (language(locale)) {
+            case "zh", "ko" -> "：";
+            default -> ":";
+        };
+    }
+
+    /**
+     * 項目同士の区切りセミコロン。zh/ko は全角 {@code ；}、ja/en・未対応言語は {@code "; "}。
+     * ASCII セミコロンも zh/ko ではコロンと同じく CFF 埋め込みを壊すため、ここを通す。
+     */
+    public static String semicolonSeparator(Locale locale) {
+        return switch (language(locale)) {
+            case "zh", "ko" -> "；";
+            default -> "; ";
+        };
+    }
+
     /** 金額: ja {@code ¥1,234,567}／en {@code JPY 1,234,567}。負数は符号を先頭に付ける。nullは0。 */
     public static String yen(BigDecimal amount, Locale locale) {
         long value = amount == null ? 0L : amount.setScale(0, RoundingMode.HALF_UP).longValue();

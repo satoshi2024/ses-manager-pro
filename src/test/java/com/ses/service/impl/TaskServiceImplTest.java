@@ -130,4 +130,40 @@ class TaskServiceImplTest {
         assertEquals("error.task.priorityInvalid", e.getMessageKey());
         assertEquals("MEDIUM", existing.getPriority());
     }
+
+    @Test
+    @EnableDefaultTenantTestContext
+    void createTask_存在しない担当者は400_1173() {
+        com.ses.mapper.SysUserMapper sysUserMapper = org.mockito.Mockito.mock(com.ses.mapper.SysUserMapper.class);
+        ReflectionTestUtils.setField(taskService, "sysUserMapper", sysUserMapper);
+        org.mockito.Mockito.when(sysUserMapper.selectById(999L)).thenReturn(null);
+
+        Task task = new Task();
+        task.setTitle("新規タスク");
+        task.setAssigneeUserId(999L);
+
+        BusinessException e = assertThrows(BusinessException.class, () -> taskService.createTask(task, 200L));
+        assertEquals(400, e.getCode());
+        assertEquals("error.task.assigneeInvalid", e.getMessageKey());
+    }
+
+    @Test
+    @EnableDefaultTenantTestContext
+    void createTask_要員担当者は登録できる_1173() {
+        com.ses.mapper.SysUserMapper sysUserMapper = org.mockito.Mockito.mock(com.ses.mapper.SysUserMapper.class);
+        ReflectionTestUtils.setField(taskService, "sysUserMapper", sysUserMapper);
+        com.ses.entity.SysUser member = new com.ses.entity.SysUser();
+        member.setId(100L);
+        member.setRole("要員");
+        member.setStatus(1);
+        member.setTenantId("default");
+        org.mockito.Mockito.when(sysUserMapper.selectById(100L)).thenReturn(member);
+
+        Task task = new Task();
+        task.setTitle("要員への依頼");
+        task.setAssigneeUserId(100L);
+
+        Task created = taskService.createTask(task, 200L);
+        assertEquals(100L, created.getAssigneeUserId());
+    }
 }

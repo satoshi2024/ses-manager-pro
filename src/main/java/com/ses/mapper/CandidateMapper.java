@@ -39,6 +39,31 @@ public interface CandidateMapper extends BaseMapper<Candidate> {
     @Select("SELECT * FROM t_candidate WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_flag = 0")
     Candidate selectByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
+    /**
+     * 重複候補の事前確認（#1149）。メールは大文字小文字と前後空白を無視し、電話は
+     * ハイフン・空白・括弧を除いた数字列で比べる。どちらか一方だけの指定でも当たる行を返す。
+     * 呼び出し側は正規化済みの値を渡す（メールは小文字化、電話は数字のみ）。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM t_candidate
+            WHERE tenant_id = #{tenantId} AND deleted_flag = 0
+            <if test="excludeId != null">AND id != #{excludeId}</if>
+            AND (
+              <if test="email != null">LOWER(TRIM(contact_email)) = #{email}</if>
+              <if test="email != null and phoneDigits != null">OR</if>
+              <if test="phoneDigits != null">
+                REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(contact_phone, '-', ''), ' ', ''), '　', ''), '(', ''), ')', '') = #{phoneDigits}
+              </if>
+            )
+            ORDER BY id ASC
+            </script>
+            """)
+    java.util.List<Candidate> selectDuplicatesForTenant(@Param("tenantId") String tenantId,
+                                                        @Param("email") String email,
+                                                        @Param("phoneDigits") String phoneDigits,
+                                                        @Param("excludeId") Long excludeId);
+
     @Select("SELECT * FROM t_candidate WHERE id = #{id} AND tenant_id = #{tenantId} "
             + "AND deleted_flag = 0 FOR UPDATE")
     Candidate selectByIdForUpdateForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);

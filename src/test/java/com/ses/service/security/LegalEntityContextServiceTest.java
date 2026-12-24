@@ -125,7 +125,7 @@ class LegalEntityContextServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.requireCurrentLegalEntityId(clock.instant(), ZoneId.of("Asia/Tokyo")));
         assertEquals(403, ex.getCode());
-        assertTrue(ex.getMessage().contains("LEGAL_ENTITY"));
+        assertEquals("error.legalEntity.notAssigned", ex.getMessage()); // #1062: 直し方を示す文言キー
     }
 
     @Test
@@ -141,7 +141,7 @@ class LegalEntityContextServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.requireCurrentLegalEntityId(clock.instant(), ZoneId.of("Asia/Tokyo")));
         assertEquals(403, ex.getCode());
-        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
+        assertEquals("error.legalEntity.notAssigned", ex.getMessage()); // #1062
     }
 
     @Test

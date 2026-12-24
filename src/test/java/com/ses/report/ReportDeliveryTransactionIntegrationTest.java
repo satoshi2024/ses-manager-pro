@@ -171,9 +171,9 @@ class ReportDeliveryTransactionIntegrationTest {
                 anyLong(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenAnswer(invocation -> {
                     String link = invocation.getArgument(4);
-                    assertThat(link).contains("/api/management-reports/deliveries/")
-                            .doesNotContain("token=")
-                            .doesNotContain("?");
+                    // #1220: 受取画面リンク（?delivery=）で、raw tokenは載せない。
+                    assertThat(link).startsWith("/management-reports?delivery=")
+                            .doesNotContain("token=");
                     return 555L;
                 });
 

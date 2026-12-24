@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * markAllReadForUser の一括既読化SQLをH2上で検証する（P8フォローアップ）。
@@ -174,6 +175,137 @@ class NotificationMapperIntegrationTest {
                 .selectPageForUserScopedByTenant(tenant, 1L, "category:approval", null, 100, 0, true, java.util.List.of())
                 .stream().map(com.ses.dto.notification.NotificationDto::getId).filter(mine::contains)
                 .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    /**
+     * #1225: 本人宛に作られる種類は、menuを持たないroleでも本人には一覧・件数・既読で出る。
+     * 他人宛・宛先なし・本人向け別通知がある却下（APPROVAL_REJECTED）は従来どおり隠れる。
+     */
+    @Test
+    void 本人宛の承認結果等はmenuの無いroleにも出て他人宛は出ない() {
+        SysUser user = new SysUser();
+        user.setUsername("notification_self_types");
+        user.setPassword("password");
+        user.setRealName("menu の無い role");
+        user.setRole("menuの無いrole");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        java.util.List<Long> mine = new java.util.ArrayList<>();
+        for (String type : java.util.List.of("APPROVAL_APPROVED", "APPROVAL_STEP_APPROVED",
+                "APPROVAL_CONFLICT", "OVERTIME_COMPLIANCE", "CERTIFICATION_EXPIRY",
+                "CERTIFICATION_REINSTATEMENT", "TASK_ASSIGNED", "TASK_DUE_CHANGED",
+                "TASK_DUE_SOON", "TASK_OVERDUE", "CASE_BLOCKED", "CASE_COMPLETED",
+                "DUAL_CONFIRMATION_PENDING", "DUAL_CONFIRMATION_CONFIRMED",
+                "DUAL_CONFIRMATION_REJECTED", "FILE_RESCAN")) {
+            mine.add(insertSelfNotification("self-" + type, user.getId(), type, "approval"));
+        }
+        insertSelfNotification("self-other", 1L, "APPROVAL_APPROVED", "approval");
+        insertSelfNotification("self-broadcast", null, "APPROVAL_APPROVED", "approval");
+        insertSelfNotification("self-rejected", user.getId(), "APPROVAL_REJECTED", "approval");
+        String tenant = notificationMapper.selectById(mine.get(0)).getTenantId();
+
+        assertEquals((long) mine.size(), notificationMapper.countUnread(user.getId()));
+        assertEquals((long) mine.size(), notificationMapper.countUnreadByTenant(tenant, user.getId()));
+        assertEquals(new java.util.HashSet<>(mine),
+                new java.util.HashSet<>(notificationMapper
+                        .selectPageForUserByTenant(tenant, user.getId(), null, true, 100, 0)
+                        .stream().map(com.ses.dto.notification.NotificationDto::getId).toList()));
+        assertEquals(1L, notificationMapper.countVisibleByTenant(tenant, mine.get(0), user.getId()));
+        assertEquals(mine.size(), notificationMapper.markAllReadForUserByTenant(tenant, user.getId()));
+        assertEquals(0L, notificationMapper.countUnread(user.getId()));
+    }
+
+    /**
+     * #1248: 保持期間を過ぎた既読だけを消す。未読・口座の安全・直近の既読・
+     * 見えるはずの利用者に未読が残る全員宛は消さない（fail-safe）。
+     */
+    @Test
+    void 古い既読だけを消し未読と口座の安全と全員宛の未読残りは消さない() {
+        String tenant = "purge-1248";
+        SysUser adminA = insertPurgeUser("purge_admin_a", tenant);
+        SysUser adminB = insertPurgeUser("purge_admin_b", tenant);
+        LocalDateTime old = LocalDateTime.now().minusDays(200);
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(180);
+
+        Long selfRead = insertPurgeNotification("purge-self-read", tenant, "CONTRACT_END",
+                adminA.getId(), old);
+        markPurgeRead(selfRead, adminA.getId());
+        Long selfUnread = insertPurgeNotification("purge-self-unread", tenant, "CONTRACT_END",
+                adminA.getId(), old);
+        Long securityRead = insertPurgeNotification("purge-security", tenant, "ACCOUNT_SECURITY",
+                adminA.getId(), old);
+        markPurgeRead(securityRead, adminA.getId());
+        Long recentRead = insertPurgeNotification("purge-recent", tenant, "CONTRACT_END",
+                adminA.getId(), LocalDateTime.now());
+        markPurgeRead(recentRead, adminA.getId());
+        Long broadcast = insertPurgeNotification("purge-broadcast", tenant, "CONTRACT_END",
+                null, old);
+        markPurgeRead(broadcast, adminA.getId());
+
+        notificationMapper.purgeReadOlderThan(cutoff, 1000);
+
+        assertNull(notificationMapper.selectById(selfRead), "古い既読の本人宛は消える");
+        assertEquals(selfUnread, notificationMapper.selectById(selfUnread).getId(), "未読は消えない");
+        assertEquals(securityRead, notificationMapper.selectById(securityRead).getId(),
+                "口座の安全は既読でも消えない");
+        assertEquals(recentRead, notificationMapper.selectById(recentRead).getId(),
+                "保持期間内の既読は消えない");
+        assertEquals(broadcast, notificationMapper.selectById(broadcast).getId(),
+                "見えるはずの利用者に未読が残る全員宛は消えない");
+
+        markPurgeRead(broadcast, adminB.getId());
+        notificationMapper.purgeReadOlderThan(cutoff, 1000);
+        assertNull(notificationMapper.selectById(broadcast),
+                "全員既読になった古い全員宛は消える");
+    }
+
+    private SysUser insertPurgeUser(String username, String tenant) {
+        SysUser user = new SysUser();
+        user.setTenantId(tenant);
+        user.setUsername(username);
+        user.setPassword("password");
+        user.setRealName(username);
+        user.setRole("管理者");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        return user;
+    }
+
+    private Long insertPurgeNotification(String dedupeKey, String tenant, String type,
+                                         Long recipientUserId, LocalDateTime createdAt) {
+        Notification n = new Notification();
+        n.setTenantId(tenant);
+        n.setType(type);
+        n.setRecipientUserId(recipientUserId);
+        n.setMenuKey("contract");
+        n.setTitle("title");
+        n.setMessage("message");
+        n.setDedupeKey(dedupeKey);
+        n.setCreatedAt(createdAt);
+        notificationMapper.insert(n);
+        return n.getId();
+    }
+
+    private void markPurgeRead(Long notificationId, Long userId) {
+        NotificationRead read = new NotificationRead();
+        read.setNotificationId(notificationId);
+        read.setUserId(userId);
+        read.setReadAt(LocalDateTime.now());
+        notificationReadMapper.insert(read);
+    }
+
+    private Long insertSelfNotification(String dedupeKey, Long recipientUserId, String type,
+                                        String menuKey) {
+        Notification n = new Notification();
+        n.setType(type);
+        n.setRecipientUserId(recipientUserId);
+        n.setMenuKey(menuKey);
+        n.setTitle("title");
+        n.setMessage("message");
+        n.setDedupeKey(dedupeKey);
+        n.setCreatedAt(LocalDateTime.now());
+        notificationMapper.insert(n);
+        return n.getId();
     }
 
     private Long insertAccountSecurity(String dedupeKey, Long recipientUserId, String type) {

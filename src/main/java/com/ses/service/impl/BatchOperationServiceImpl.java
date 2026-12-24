@@ -45,9 +45,13 @@ public class BatchOperationServiceImpl implements BatchOperationService {
 
     @PostConstruct
     void validateTokenSecretOnStartup() {
-        if (isProdProfile() && !StringUtils.hasText(tokenSecret)) {
+        // #1208: 空だけでなく、公開されている開発用の既定値（dev-only…）のままの本番起動も止める。
+        // 他の鍵（MFA・セッション・口座暗号化）と同じ判定に揃える。
+        if (isProdProfile() && (!StringUtils.hasText(tokenSecret)
+                || tokenSecret.trim().startsWith("dev-only"))) {
             throw new IllegalStateException(
-                    "Fail-fast: app.batch.token-secret (BATCH_TOKEN_SECRET) must be set in prod profile");
+                    "Fail-fast: app.batch.token-secret (BATCH_TOKEN_SECRET) must be set to a non-development"
+                            + " secret in prod profile");
         }
     }
 

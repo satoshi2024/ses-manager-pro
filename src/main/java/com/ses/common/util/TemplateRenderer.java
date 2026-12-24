@@ -1,5 +1,8 @@
 package com.ses.common.util;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,6 +31,7 @@ public final class TemplateRenderer {
             return "";
         }
         Map<String, String> safeParams = params != null ? params : Map.of();
+        template = dropDuplicatedCompanyForm(template, safeParams);
         Matcher matcher = VAR_PATTERN.matcher(template);
         StringBuilder sb = new StringBuilder();
         while (matcher.find()) {
@@ -48,6 +52,70 @@ public final class TemplateRenderer {
         }
         matcher.appendTail(sb);
         return sb.toString();
+    }
+
+    /**
+     * 「株式会社{customer_name}」のように法人格をテンプレート側にも書いたひな形で、
+     * 差し込む会社名自体に法人格（株式会社・（株）・(株)）が入っている場合の二重化を防ぐ（#1172追加指摘）。
+     * 初期テンプレートは migration で直したが、利用者が複製・編集したひな形にも残り得るため、
+     * 差し込み時にもテンプレート側の法人格を落とす。会社名に法人格が無い場合は従来どおり付ける。
+     */
+    private static String dropDuplicatedCompanyForm(String template, Map<String, String> params) {
+        String result = template;
+        for (String key : List.of("customer_name", "customerName", "company_name", "companyName")) {
+            String value = resolve(params, key);
+            if (value == null || !(value.contains("株式会社")
+                    || value.contains("（株）") || value.contains("(株)"))) {
+                continue;
+            }
+            for (String placeholder : List.of("{" + key + "}", "{{" + key + "}}")) {
+                result = result.replace("株式会社" + placeholder, placeholder);
+                result = result.replace("（株）" + placeholder, placeholder);
+                result = result.replace("(株)" + placeholder, placeholder);
+                result = result.replace(placeholder + "株式会社", placeholder);
+                result = result.replace(placeholder + "（株）", placeholder);
+                result = result.replace(placeholder + "(株)", placeholder);
+            }
+        }
+        return result;
+    }
+
+    /** テンプレート中の変数キーを出現順（重複なし）で返す。 */
+    public static List<String> variables(String template) {
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        if (template == null) {
+            return List.of();
+        }
+        Matcher matcher = VAR_PATTERN.matcher(template);
+        while (matcher.find()) {
+            keys.add(matcher.group(1) != null ? matcher.group(1) : matcher.group(2));
+        }
+        return new ArrayList<>(keys);
+    }
+
+    /**
+     * params で置き換えられない変数キー（未定義、または値が空）を返す（#1172）。
+     * 空値も「置き換えられた」とは扱わない: 「【年齢】歳」のような欠けた文面を客先へ送らないため。
+     */
+    public static List<String> unresolvedKeys(String template, Map<String, String> params) {
+        Map<String, String> safeParams = params != null ? params : Map.of();
+        List<String> unresolved = new ArrayList<>();
+        for (String key : variables(template)) {
+            String resolved = resolve(safeParams, key);
+            if (resolved == null || resolved.isBlank()) {
+                unresolved.add(key);
+            }
+        }
+        return unresolved;
+    }
+
+    /** 閉じていない波括弧など、変数として読めない波括弧が残っているか。 */
+    public static boolean hasMalformedBraces(String template) {
+        if (template == null) {
+            return false;
+        }
+        String withoutVariables = VAR_PATTERN.matcher(template).replaceAll("");
+        return withoutVariables.indexOf('{') >= 0 || withoutVariables.indexOf('}') >= 0;
     }
 
     /** 完全一致 → snake→camel → camel→snake の順で解決する。見つからなければ null。 */

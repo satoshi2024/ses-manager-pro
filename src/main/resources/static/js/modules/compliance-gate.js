@@ -426,8 +426,8 @@ function renderPolicy(mappingId, m) {
         <div id="policyGroups" class="mt-2"></div>`;
     if (canManage && isDraft) {
         html += `<div class="mt-3 d-flex gap-2 flex-wrap">
-            <input id="newGroupCode" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.groupCode', 'グループコード'))}" style="max-width:180px">
-            <input id="newGroupName" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.displayName', '表示名'))}" style="max-width:180px">
+            <input id="newGroupCode" maxlength="100" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.groupCode', 'グループコード'))}" style="max-width:180px">
+            <input id="newGroupName" maxlength="200" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.displayName', '表示名'))}" style="max-width:180px">
             <button class="btn btn-sm btn-outline-primary" onclick="createPolicyGroup(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addGroup', 'グループ追加'))}</button>
             <button class="btn btn-sm btn-outline-warning" onclick="freezeMapping(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.freezeProvisional', '仮レビューへ凍結'))}</button>
         </div>`;
@@ -561,9 +561,10 @@ function gateSelectHtml(id, labelKey, labelFallback, width) {
         + ` aria-label="${label}" title="${label}"><option value="">${SES.escapeHtml(SES.i18n.t('js.common.loading', '読み込み中...'))}</option></select>`;
 }
 
-function gateInputHtml(id, placeholderKey, placeholderFallback, width) {
+function gateInputHtml(id, placeholderKey, placeholderFallback, width, maxLength) {
     const ph = SES.escapeHtml(SES.i18n.t(placeholderKey, placeholderFallback));
-    return `<input id="${id}" class="form-control form-control-sm bg-dark text-light" placeholder="${ph}" aria-label="${ph}" style="max-width:${width || 140}px">`;
+    const max = maxLength ? ` maxlength="${maxLength}"` : '';
+    return `<input id="${id}" class="form-control form-control-sm bg-dark text-light" placeholder="${ph}" aria-label="${ph}" style="max-width:${width || 140}px"${max}>`;
 }
 
 // 先頭に「〜を選択」の空選択肢を置き、items を label で並べる。再読込時は選択中の値を保つ。
@@ -875,8 +876,8 @@ function loadExternalReviewTab() {
             ${gateSelectHtml('extMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 280)}
             ${gateSelectHtml('extGroupId', 'compliance.gate.select.group', '審査要件グループを選択', 240)}
             ${gateSelectHtml('extTypeId', 'compliance.gate.select.reviewerType', '確認者種別を選択', 240)}
-            ${gateInputHtml('extName', 'compliance.gate.external.name', '氏名', 140)}
-            ${gateInputHtml('extOrg', 'compliance.gate.external.organization', '組織', 140)}
+            ${gateInputHtml('extName', 'compliance.gate.external.name', '氏名', 140, 200)}
+            ${gateInputHtml('extOrg', 'compliance.gate.external.organization', '組織', 140, 255)}
             ${gateInputHtml('extCredential', 'compliance.gate.external.credential', '資格登録情報', 160)}
             <button class="btn btn-sm btn-outline-primary" onclick="submitExternalReview()">${SES.escapeHtml(SES.i18n.t('compliance.gate.external.submit', '提出登録'))}</button>
         </div>
@@ -955,13 +956,14 @@ function loadVerificationTab() {
                 <option value="FAILED">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.failed', '不合格'))}</option>
                 <option value="INCONCLUSIVE">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.inconclusive', '判定保留'))}</option>
             </select>
-            ${gateInputHtml('verMethod', 'compliance.gate.verification.method', '確認手法コード（候補から選択可）', 200)}
-            ${gateInputHtml('verSource', 'compliance.gate.verification.source', '照会元コード（候補から選択可）', 200)}
-            ${gateInputHtml('verSourceName', 'compliance.gate.verification.sourceName', '照会元名称', 160)}
+            ${gateInputHtml('verMethod', 'compliance.gate.verification.method', '確認手法コード（候補から選択可）', 200, 50)}
+            ${gateInputHtml('verSource', 'compliance.gate.verification.source', '照会元コード（候補から選択可）', 200, 50)}
+            ${gateInputHtml('verSourceName', 'compliance.gate.verification.sourceName', '照会元名称', 160, 200)}
             ${gateInputHtml('verRegId', 'compliance.gate.verification.registrationId', '登録識別子（任意）', 160)}
             ${gateEvidencePickerHtml('ver')}
             <button class="btn btn-sm btn-outline-primary" id="btnRecordVerification" onclick="submitVerification()">${SES.escapeHtml(SES.i18n.t('compliance.gate.verification.record', '記録'))}</button>
-        </div>`;
+        </div>
+        <p class="text-muted small">${SES.escapeHtml(SES.i18n.t('compliance.gate.verification.hint', '確認手法コードは、どう確かめたか（例 DOCUMENT_CHECK=書面で確認、OFFICIAL_REGISTRY_LOOKUP=公的登録を照会、IN_PERSON=対面で確認）。照会元コードは、どこへ照会したか（例 OFFICIAL_REGISTRY=公的登録、PROFESSIONAL_ASSOCIATION=資格団体の名簿、SUBJECT_DOCUMENT=本人が提出した書面）。候補から選ぶか、同じ意味のコードを入力してください。照会元名称には照会先の名前を入れます。'))}</p>`;
     }
     html += `<div id="verificationList" class="mt-2"></div></div>`;
     $('#verificationContent').html(html);
@@ -1110,9 +1112,20 @@ function submitVerification() {
         ...gateAuthorshipBinding(kind),
         idempotencyKey: 'UI-VERIFY-' + Date.now()
     };
-    if (!body.submittedReviewEventId || !body.reviewerSubjectId || !body.reviewerTypeId
-        || !body.methodCode || !body.authoritySourceCode || !body.evidenceDocumentId || !body.evidenceDocumentVersionId) {
-        Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
+    const missingFields = [
+        [!$('#verMappingId').val(), 'mapping', 'マッピング'],
+        [!body.submittedReviewEventId, 'submittedReview', '提出済みの外部確認'],
+        [!body.reviewerSubjectId, 'subject', '確認対象者'],
+        [!body.reviewerTypeId, 'reviewerType', '確認者種別'],
+        [!body.methodCode, 'method', '確認手法コード'],
+        [!body.authoritySourceCode, 'source', '照会元コード'],
+        [!body.evidenceDocumentId || !body.evidenceDocumentVersionId, 'evidence', '根拠文書']
+    ].filter(function (field) { return field[0]; }).map(function (field) {
+        return SES.i18n.t('compliance.gate.verification.field.' + field[1], field[2]);
+    });
+    if (missingFields.length) {
+        Toast.warning(SES.i18n.t('compliance.gate.verification.missingFields',
+            [missingFields.join('、')], '必須項目が足りません: ' + missingFields.join('、')));
         return;
     }
     // 送信中の2度押しで同じ記録が2件できないようにする
@@ -1411,6 +1424,55 @@ function openMappingHistory(mappingId) {
     }
 }
 
+// イベント履歴（#1085）。凍結・担当割当・外部確認・確認・採用・内部承認・
+// 有効化を、サーバがまとめた時系列で1つの表に出す。人と対象者は表示名。
+function gateHistoryCategoryLabel(category) {
+    return gateCodeLabel({
+        status: 'compliance.gate.history.category.status',
+        assignment: 'compliance.gate.history.category.assignment',
+        externalReview: 'compliance.gate.history.category.externalReview',
+        verification: 'compliance.gate.history.category.verification',
+        adoption: 'compliance.gate.history.category.adoption',
+        approval: 'compliance.gate.history.category.approval'
+    }, category);
+}
+
+function gateHistoryActionLabel(event) {
+    if (event.category === 'status') {
+        return gateStatusLabel(event.action);
+    }
+    if (event.category === 'verification') {
+        return gateVerificationResultLabel(event.action);
+    }
+    if (event.category === 'assignment') {
+        return gateCodeLabel({
+            ASSIGNED: 'compliance.gate.history.actionAssigned',
+            ENDED: 'compliance.gate.history.actionEnded'
+        }, event.action);
+    }
+    if (event.category === 'approval') {
+        return gateCodeLabel({
+            APPROVE: 'compliance.gate.history.actionApproved',
+            REJECT: 'compliance.gate.history.actionRejected',
+            REVOKE: 'compliance.gate.history.actionRevoked'
+        }, event.action);
+    }
+    return gateReviewActionLabel(event.action);
+}
+
+function gateHistoryDetailLabel(event) {
+    // 確認の内容は「種別 / 対象者 / 照会元」。種別だけ表示名へ直す。
+    if (event.category === 'verification' && event.detail) {
+        const parts = event.detail.split(' / ');
+        parts[0] = gateVerificationKindLabel(parts[0]);
+        return parts.join(' / ');
+    }
+    if (event.category === 'status' && event.detail) {
+        return event.detail.split(' / ').map(gateStatusLabel).join(' → ');
+    }
+    return event.detail || '';
+}
+
 function loadHistory() {
     const mappingId = $('#historyMappingId').val();
     if (!mappingId) {
@@ -1419,46 +1481,44 @@ function loadHistory() {
     }
     const $box = $('#historyList');
     $box.html('<p class="text-muted">' + SES.i18n.t('js.common.loading') + '</p>');
-    let html = '';
     $.ajax({
-        url: `/api/compliance-gate/mappings/${mappingId}/external-reviews`,
+        url: `/api/compliance-gate/mappings/${mappingId}/history`,
         method: 'GET',
         success: function (res) {
-            if (res.code === 200) {
-                const rows = res.data || [];
-                html += '<h6 class="text-info mt-2">' + SES.escapeHtml(SES.i18n.t('compliance.gate.history.externalReviews', '外部レビュー履歴')) + '</h6>';
-                if (!rows.length) {
-                    html += '<p class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>';
-                } else {
-                    html += `<div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.chain', '審査系統'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.type', '種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.name', '氏名'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.action', '操作'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.reviewedAt', '審査日時'))}</th></tr></thead><tbody>` +
-                        rows.map(r => `<tr><td>${r.id}</td><td><code>${SES.escapeHtml((r.reviewChainId || '').slice(0, 8))}…</code></td><td>${SES.escapeHtml(r.reviewerTypeCodeSnapshot || '')}</td><td>${SES.escapeHtml(r.reviewerNameSnapshot || '')}</td><td>${SES.escapeHtml(gateReviewActionLabel(r.action))}</td><td>${SES.escapeHtml(r.reviewedAt || '')}</td></tr>`).join('') +
-                        '</tbody></table></div>';
-                }
-                $box.html(html);
+            if (res.code !== 200) {
+                $box.html('<p class="text-muted">' + SES.escapeHtml(res.message || '') + '</p>');
+                return;
             }
+            const rows = res.data || [];
+            if (!rows.length) {
+                $box.html('<p class="text-muted">'
+                    + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>');
+                return;
+            }
+            const head = ['occurredAt', 'category', 'action', 'actor', 'detail'].map(function (key) {
+                const fallbacks = {
+                    occurredAt: '日時', category: '区分', action: '操作',
+                    actor: '実行者', detail: '内容'
+                };
+                return '<th>' + SES.escapeHtml(
+                    SES.i18n.t('compliance.gate.history.' + key, fallbacks[key])) + '</th>';
+            }).join('');
+            $box.html('<div class="table-responsive"><table class="table table-dark table-sm"><thead><tr>'
+                + head + '</tr></thead><tbody>'
+                + rows.map(function (event) {
+                    const when = event.occurredAt
+                        ? String(event.occurredAt).replace('T', ' ').substring(0, 16) : '';
+                    return '<tr><td>' + SES.escapeHtml(when) + '</td>'
+                        + '<td>' + SES.escapeHtml(gateHistoryCategoryLabel(event.category)) + '</td>'
+                        + '<td>' + SES.escapeHtml(gateHistoryActionLabel(event)) + '</td>'
+                        + '<td>' + SES.escapeHtml(event.actorDisplayName || '') + '</td>'
+                        + '<td>' + SES.escapeHtml(gateHistoryDetailLabel(event)) + '</td></tr>';
+                }).join('')
+                + '</tbody></table></div>');
         },
         error: function (xhr) {
-            $box.html(html + '<p class="text-muted">' + SES.escapeHtml(gateErrorMessage(xhr)) + '</p>');
+            $box.html('<p class="text-muted">' + SES.escapeHtml(gateErrorMessage(xhr)) + '</p>');
         }
-    });
-    $.ajax({
-        url: `/api/compliance-gate/mappings/${mappingId}/verifications`,
-        method: 'GET',
-        success: function (res) {
-            if (res.code === 200) {
-                const rows = res.data || [];
-                html += '<h6 class="text-info mt-2">' + SES.escapeHtml(SES.i18n.t('compliance.gate.history.verifications', '確認イベント履歴')) + '</h6>';
-                if (!rows.length) {
-                    html += '<p class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>';
-                } else {
-                    html += `<div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.verificationKind', '確認種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.result', '結果'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.subjectId', '対象者ID'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.checkedBy', '確認者'))}</th></tr></thead><tbody>` +
-                        rows.map(r => `<tr><td>${r.id}</td><td>${SES.escapeHtml(gateVerificationKindLabel(r.verificationKind))}</td><td>${SES.escapeHtml(gateVerificationResultLabel(r.result))}</td><td>${r.reviewerSubjectId || ''}</td><td>${r.checkedBy || ''}</td></tr>`).join('') +
-                        '</tbody></table></div>';
-                }
-                $box.html(html);
-            }
-        },
-        error: gateAjaxError
     });
 }
 

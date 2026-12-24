@@ -73,8 +73,9 @@ public class FreeeAccountingProvider implements AccountingProvider {
     /**
      * freee連携を使うか（{@code freee.enabled}。{@code FreeeIntegrationServiceImpl} と同じ値、prodの既定はfalse。FINAL-FIX）。
      * falseの間は、prodでもclient設定を起動時に要求せず、tokenの更新でfreeeへclient設定を送らない（認可の開始・code交換は
-     * {@code FreeeIntegrationServiceImpl} が止めるため、接続そのものが作られない）。初期値trueは、Springの外でnewした場合に
-     * 従来の挙動を保つため。
+     * {@code FreeeIntegrationServiceImpl} が止める）。接続行と有効なaccess tokenが残っていても、送信・取得・接続テストを
+     * 含む全てのfreee通信を止める（#1183。緊急停止がtoken期限まで効かない事故の防止）。
+     * 初期値trueは、Springの外でnewした場合に従来の挙動を保つため。
      */
     @Value("${freee.enabled:true}")
     private boolean freeeEnabled = true;
@@ -118,6 +119,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
      * freeeのcompany_idが欠落・不正な接続では、誤法人へのHTTP呼出しを防ぐため直ちに拒否する。
      */
     private IntegrationConnection requireAuthoritativeConnection(IntegrationConnection supplied) {
+        requireFreeeEnabled();
         if (supplied == null || supplied.getId() == null) {
             throw new IllegalStateException("freee接続情報が存在しません");
         }
@@ -128,6 +130,17 @@ public class FreeeAccountingProvider implements AccountingProvider {
                     + supplied.getId() + ")");
         }
         return authoritative;
+    }
+
+    /**
+     * #1183: freee連携が無効（freee.enabled=false / FREEE_ENABLED=false）なら、残っている
+     * access tokenの期限内でもfreeeへ一切通信しない。全ての送信・取得・接続テストは
+     * {@link #requireAuthoritativeConnection} を通るため、ここが単一の遮断点になる。
+     */
+    private void requireFreeeEnabled() {
+        if (!freeeEnabled) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.accounting.freeeDisabled");
+        }
     }
 
     @Override
@@ -612,7 +625,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
         if (externalId == null || externalId.isBlank() || objectType == null) return false;
         try {
             connection = requireAuthoritativeConnection(connection);
-        } catch (IllegalStateException e) {
+        } catch (IllegalStateException | BusinessException e) {
+            // freee無効時（#1183）はBusinessExceptionになる。boolean経路は通信せずfalse（fail-closed）。
             log.warn("freee master verification skipped: error_code=CONNECTION_COMPANY_ID_INVALID");
             return false;
         }
@@ -708,6 +722,90 @@ public class FreeeAccountingProvider implements AccountingProvider {
             log.warn("freee master verification error: error_code=EXTERNAL_API_ERROR (objectType={}, externalId={})", objectType, externalId);
             return false;
         }
+    }
+
+    /**
+     * マッピング登録用に freee マスタを名前付きで一覧する（#1177）。
+     * 取引先だけ件数が増え得るため offset で辿る（上限1,000件。超えた分は手入力で補う）。
+     * 取得失敗は例外にせず空を返し、画面を手入力へ倒す（登録自体は止めない）。
+     */
+    @Override
+    public List<ExternalMasterOption> listMasters(IntegrationConnection connection, String objectType) {
+        if (objectType == null) return List.of();
+        final IntegrationConnection authoritative;
+        try {
+            authoritative = requireAuthoritativeConnection(connection);
+        } catch (IllegalStateException e) {
+            log.warn("freee master list skipped: error_code=CONNECTION_COMPANY_ID_INVALID");
+            return List.of();
+        }
+        Long companyId = authoritative.getExternalCompanyId();
+        String basePath;
+        String arrayKey;
+        boolean paged;
+        switch (objectType) {
+            case "CUSTOMER_PARTNER", "BP_PARTNER" -> {
+                basePath = "/api/1/partners?company_id=" + companyId;
+                arrayKey = "partners";
+                paged = true;
+            }
+            case "ACCOUNT_SALES", "ACCOUNT_PURCHASE", "ACCOUNT_EXPENSE", "ACCOUNT_OUTSOURCING" -> {
+                basePath = "/api/1/account_items?company_id=" + companyId;
+                arrayKey = "account_items";
+                paged = false;
+            }
+            case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10" -> {
+                basePath = "/api/1/taxes/companies/" + companyId;
+                arrayKey = "taxes";
+                paged = false;
+            }
+            case "SECTION", "COST_CENTER" -> {
+                basePath = "/api/1/sections?company_id=" + companyId;
+                arrayKey = "sections";
+                paged = false;
+            }
+            default -> {
+                return List.of();
+            }
+        }
+        boolean tax = arrayKey.equals("taxes");
+        List<ExternalMasterOption> options = new ArrayList<>();
+        try {
+            int offset = 0;
+            while (true) {
+                String url = apiBaseUrl + basePath + (paged ? "&limit=100&offset=" + offset : "");
+                ResponseEntity<String> res = executeWith401Recovery(authoritative, headers -> {
+                    HttpEntity<?> entity = new HttpEntity<>(headers);
+                    return restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+                });
+                if (!res.getStatusCode().is2xxSuccessful() || res.getBody() == null) {
+                    return List.of();
+                }
+                JsonNode items = objectMapper.readTree(res.getBody()).get(arrayKey);
+                if (items == null || !items.isArray() || items.isEmpty()) {
+                    break;
+                }
+                for (JsonNode item : items) {
+                    JsonNode idNode = tax ? item.get("code") : item.get("id");
+                    if (idNode == null || idNode.isNull()) continue;
+                    String name = textOrNull(item.get("name"));
+                    if (name == null) name = textOrNull(item.get("name_ja"));
+                    options.add(new ExternalMasterOption(idNode.asText(), name, textOrNull(item.get("code"))));
+                }
+                if (!paged || items.size() < 100 || options.size() >= 1000) {
+                    break;
+                }
+                offset += items.size();
+            }
+        } catch (Exception e) {
+            log.warn("freee master list failed: error_code=EXTERNAL_API_ERROR (objectType={})", objectType);
+            return List.of();
+        }
+        return options;
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node == null || node.isNull() || node.asText().isBlank() ? null : node.asText();
     }
 
     // === 401 Recovery & Unknown-Outcome Pipeline ===
@@ -1104,6 +1202,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
 
     private <T> ResponseEntity<T> executeWith401Recovery(IntegrationConnection connection,
                                                          RestExecution<T> execution) {
+        requireFreeeEnabled();
         com.ses.dto.accounting.TokenSnapshot tokenSnapshot = connectionService.getTokenSnapshot(connection.getId());
         if (tokenSnapshot == null || tokenSnapshot.getAccessToken() == null || tokenSnapshot.getAccessToken().isBlank()) {
             throw new IllegalStateException("連携トークンが設定されていません (connectionId=" + connection.getId() + ")");

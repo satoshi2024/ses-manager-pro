@@ -107,7 +107,7 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title text-danger"><i class="bi bi-exclamation-triangle me-1"></i><th:block th:text="#{my.assets.lostModalTitle}">資産紛失・盗難の緊急報告</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="lostForm">
                     <div class="modal-body">
@@ -115,11 +115,11 @@
                             紛失または盗難に気づいた場合は速やかに報告してください。管理者およびセキュリティ担当へ緊急アラートが通知されます。
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><th:block th:text="#{my.assets.lostAsset}">紛失した資産</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="lostAssetSelect"><th:block th:text="#{my.assets.lostAsset}">紛失した資産</th:block> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="lostAssetSelect" required></select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><th:block th:text="#{my.assets.lostDetails}">発生日時・場所・状況詳細</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="lostIncidentDetails"><th:block th:text="#{my.assets.lostDetails}">発生日時・場所・状況詳細</th:block> <span class="text-danger">*</span></label>
                             <textarea class="form-control form-control-sm bg-dark text-white border-secondary"
                                       id="lostIncidentDetails" rows="4" maxlength="2000" required
                                       th:placeholder="#{my.assets.lostDetailsPlaceholder}" placeholder="例: 帰宅途中の電車内で紛失。警察に遺失届提出済み。"></textarea>

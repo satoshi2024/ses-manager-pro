@@ -22,4 +22,14 @@ public interface FreeeAccountingConnectService {
      * 既に別事業所へ紐付く接続は上書きしない（マッピングの外部IDが事業所固有のため）。
      */
     void completeAuthorization(Long connectionId, String code, Long userId);
+
+    /**
+     * 会計接続を解除する（#1183）。freee連携が有効ならaccess/refresh token双方をrevokeし、
+     * 成功（または既に無効）を確認できた場合だけローカルのtokenを消してDISCONNECTEDにする。
+     * 一時的なprovider障害ではローカル接続を残しBusinessExceptionを投げる（再実行可能）。
+     * freee連携が無効の間はfreeeへ通信できないため、ローカルのtoken消去だけを行う
+     * （緊急停止後に画面から確実に切り離せるようにする。freee側のtoken自体は期限で失効する）。
+     * 既に未接続なら何もしない。
+     */
+    void disconnect(Long connectionId);
 }

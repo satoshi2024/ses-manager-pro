@@ -81,8 +81,8 @@ class PwaAssetContractTest {
         String worker = read("service-worker.js");
 
         assertThat(worker).contains("const SHELL_ASSETS = [");
-        // shell資産（common.css・pwa-queue.js・offline.html）を変えたためcache版を上げ、旧shellを入れ替える（W3-09、RB-I18N P3-N4-6）。
-        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v14'");
+        // cache名は版+shell資産ハッシュ（MB-26。下のテストでハッシュを再計算して照合する）。
+        assertThat(worker).containsPattern("const CACHE_NAME = CACHE_PREFIX \\+ 'v\\d+-[0-9a-f]{12}'");
         assertThat(worker).doesNotContain("isDynamicOrSensitive");
         assertThat(worker).contains("path === '/js/i18n.js'");
         assertThat(worker).contains("request.method === 'GET'");
@@ -99,6 +99,50 @@ class PwaAssetContractTest {
         assertThat(worker).doesNotContain("caches.addAll([request])");
         assertThat(worker).doesNotContain("cache.put(request, await response");
         assertThat(worker).contains("'/js/pwa-queue.js'", "'/js/modules/my-timesheet.js'");
+    }
+
+    /**
+     * MB-26: shell資産はcache優先で配られるため、資産を変えてcache名を変え忘れると
+     * 古いJS/CSSを使い続ける。cache名末尾のハッシュ（SHELL_ASSETS全件について
+     * 「パス\n内容\n」を順にSHA-256へ入れた先頭12桁）を再計算して照合し、
+     * 資産だけ変えてハッシュを更新し忘れたらここで落とす。
+     * ハッシュを更新すれば版番号を上げ忘れてもcache名が変わり旧shellは入れ替わる。
+     */
+    @Test
+    void serviceWorkerのcache名ハッシュはshell資産の内容と一致する() throws Exception {
+        String worker = read("service-worker.js");
+
+        java.util.regex.Matcher nameMatcher = java.util.regex.Pattern
+                .compile("const CACHE_NAME = CACHE_PREFIX \\+ 'v\\d+-([0-9a-f]{12})'")
+                .matcher(worker);
+        assertThat(nameMatcher.find()).as("cache名に版+ハッシュがある").isTrue();
+        String declaredHash = nameMatcher.group(1);
+
+        int assetsStart = worker.indexOf("const SHELL_ASSETS = [");
+        int assetsEnd = worker.indexOf("];", assetsStart);
+        assertThat(assetsStart).isGreaterThanOrEqualTo(0);
+        assertThat(assetsEnd).isGreaterThan(assetsStart);
+        java.util.regex.Matcher assetMatcher = java.util.regex.Pattern
+                .compile("'(/[^']+)'")
+                .matcher(worker.substring(assetsStart, assetsEnd));
+
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        int assetCount = 0;
+        while (assetMatcher.find()) {
+            String asset = assetMatcher.group(1);
+            Path file = STATIC_ROOT.resolve(asset.substring(1));
+            assertThat(Files.exists(file)).as("shell資産が実在する: " + asset).isTrue();
+            digest.update(asset.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) '\n');
+            digest.update(Files.readAllBytes(file));
+            digest.update((byte) '\n');
+            assetCount++;
+        }
+        assertThat(assetCount).isGreaterThan(0);
+        String actualHash = java.util.HexFormat.of().formatHex(digest.digest()).substring(0, 12);
+        assertThat(declaredHash)
+                .as("shell資産を変えたらservice-worker.jsのcache名ハッシュも更新すること")
+                .isEqualTo(actualHash);
     }
 
     @Test
@@ -124,8 +168,10 @@ class PwaAssetContractTest {
                 "element.textContent = T(element.getAttribute('data-pwa-text'), element.textContent)");
         assertThat(offline).contains("ses:pwa-revoked", "prepareRestore", "confirmRestore")
                 .doesNotContain("getOfflineDrafts();\n            if (!drafts.length) return");
+        // 下書きの読み出しは復元後（confirmRestore）と競合解決後の再読込だけ。初期表示では読まない
         assertThat(offline.indexOf("confirmRestore.addEventListener('click'"))
-                .isLessThan(offline.indexOf("getOfflineDrafts();"));
+                .isLessThan(offline.lastIndexOf("refreshAvailability();"));
+        assertThat(offline.split("getOfflineDrafts\\(\\);", -1)).hasSize(3);
         assertThat(offline).doesNotContain("JSON.stringify(draft.payload", "<pre>", "draft.screen} /", "draft.status}`");
     }
 
@@ -145,7 +191,8 @@ class PwaAssetContractTest {
         assertThat(queue).contains("const summary = { sent: 0, failed: 0 };",
                 "async function flush(countedIds = null)",
                 "const counted = record => !countedIds || countedIds.has(record.clientRequestId);",
-                "if (result && result.queued === false && counted(record)) summary.sent++;",
+                "if (result && result.queued === false) {",
+                "if (counted(record)) summary.sent++;",
                 "if (result && result.expired && counted(record)) summary.failed++;",
                 "while (state.flushing && state.flushPromise)",
                 "await state.flushPromise.catch(() => undefined);",
@@ -260,7 +307,10 @@ class PwaAssetContractTest {
         assertThat(queue).contains("const DB_VERSION = 2", "const META_STORE = 'meta'",
                 "DB_VERSION", "record.conflict", "record.payload = null");
         assertThat(queue).contains("state.paused = true", "response.redirected", "text/html");
-        assertThat(queue).contains("status === 'CONFLICT'", "サーバー版", "端末版", "端末版を破棄");
+        // #1241: 競合表示は内部用語（server版・端末版・clientRequestId・JSON）を出さない。
+        assertThat(queue).contains("status === 'CONFLICT'", "サーバー（現在）", "端末（あなたの入力）",
+                "サーバーの内容を残す", "端末の内容で送り直す");
+        assertThat(queue).doesNotContain("clientRequestId: ${", "resource: ${");
         assertThat(queue).contains("FORBIDDEN_KEY", "MAX_PAYLOAD_BYTES", "validatePayload", "ArrayBuffer.isView");
         assertThat(queue).doesNotContain("record.password", "record.bankAccount", "record.receiptBlob");
         assertThat(queue).contains("/api/my/pwa/attendance/daily", "/api/my/pwa/timesheet/daily",

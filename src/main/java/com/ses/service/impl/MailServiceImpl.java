@@ -1,9 +1,10 @@
 package com.ses.service.impl;
 
 import com.ses.common.util.TemplateRenderer;
+import com.ses.dto.mail.MailAttachment;
+import com.ses.dto.mail.MailDispatchResult;
 import com.ses.entity.EmailTemplate;
 import com.ses.entity.MailDelivery;
-import com.ses.dto.mail.MailDispatchResult;
 import com.ses.mapper.MailDeliveryMapper;
 import com.ses.service.EmailTemplateService;
 import com.ses.service.MailService;
@@ -49,6 +50,19 @@ public class MailServiceImpl implements MailService {
     /** メール送信失敗通知の管理者フォールバック用（#797）。未配線sliceではnull。 */
     @Autowired(required = false)
     private com.ses.mapper.SysUserMapper sysUserMapper;
+    /** 差出人の表示名の供給元（company.name）。未配線sliceではnull（#1231）。 */
+    @Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+    /**
+     * commit後の受付失敗を配信履歴へ書くためのtransaction manager。
+     * afterCommit中のDB書込みは完了済みtransactionのresourceに参加してしまうため、
+     * REQUIRES_NEWで書く。未配線slice・単体テストではnull。
+     */
+    @Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    /** 差出人の表示名の明示設定（app.mail.from-name / MAIL_FROM_NAME）。空なら会社名設定を使う（#1231）。 */
+    @Value("${app.mail.from-name:}")
+    private String fromName;
 
     /**
      * 自分自身のproxy（{@code executeSend} の {@code @Async} を効かせるため）。Spring Framework 6.2 まで、または
@@ -95,6 +109,7 @@ public class MailServiceImpl implements MailService {
             log.warn("メールテンプレートが見つかりません: id={}", templateId);
             throw com.ses.common.exception.BusinessException.of(400, "メールテンプレートが見つかりません: " + templateId);
         }
+        assertAllVariablesResolved(template, params);
         String subject = TemplateRenderer.render(template.getSubjectTemplate(), params);
         String body = TemplateRenderer.render(template.getBodyTemplate(), params);
         return send(to, subject, body, invoiceId);
@@ -103,6 +118,13 @@ public class MailServiceImpl implements MailService {
     @Override
     public MailDispatchResult sendWithTemplate(Long templateId, Map<String, String> params, String to,
                                                Long invoiceId, Long contactId, Long opportunityId) {
+        return sendWithTemplate(templateId, params, to, invoiceId, contactId, opportunityId, null);
+    }
+
+    @Override
+    public MailDispatchResult sendWithTemplate(Long templateId, Map<String, String> params, String to,
+                                               Long invoiceId, Long contactId, Long opportunityId,
+                                               String purpose) {
         if (!StringUtils.hasText(to) || !to.contains("@")) {
             throw com.ses.common.exception.BusinessException.of(400, "メール宛先が不正です");
         }
@@ -110,9 +132,30 @@ public class MailServiceImpl implements MailService {
         if (template == null) {
             throw com.ses.common.exception.BusinessException.of(400, "メールテンプレートが見つかりません: " + templateId);
         }
+        assertAllVariablesResolved(template, params);
         String subject = TemplateRenderer.render(template.getSubjectTemplate(), params);
         String body = TemplateRenderer.render(template.getBodyTemplate(), params);
-        return send(to, subject, body, invoiceId, contactId, opportunityId);
+        return sendInternal(to, subject, body, invoiceId, contactId, opportunityId, null, purpose);
+    }
+
+    /**
+     * 未解決変数（未定義・空値）や閉じていない波括弧が残るメールは送らない（#1172）。
+     * 「{sender_name}」等の書きかけ文面が客先へ届くと取り消せないため、送信前に止めて変数名を知らせる。
+     */
+    private static void assertAllVariablesResolved(EmailTemplate template, Map<String, String> params) {
+        java.util.List<String> unresolved = com.ses.common.util.EmailTemplateVariables.unresolvedKeys(
+                template.getSubjectTemplate(), template.getBodyTemplate(), params);
+        boolean malformed = TemplateRenderer.hasMalformedBraces(template.getSubjectTemplate())
+                || TemplateRenderer.hasMalformedBraces(template.getBodyTemplate());
+        if (!unresolved.isEmpty() || malformed) {
+            java.util.List<String> names = new java.util.ArrayList<>();
+            unresolved.forEach(key -> names.add("{" + key + "}"));
+            if (malformed) {
+                names.add("{...}");
+            }
+            throw com.ses.common.exception.BusinessException.of(
+                    400, "error.mail.unresolvedVariables", String.join(", ", names));
+        }
     }
 
     @Override
@@ -121,8 +164,35 @@ public class MailServiceImpl implements MailService {
     }
 
     @Override
+    public MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                 Long invoiceId, MailAttachment attachment) {
+        // 空の添付で「添付します」だけのメールを送らない（#1125 fail closed）。
+        if (attachment == null || attachment.isEmpty()
+                || attachment.fileName() == null || attachment.fileName().isBlank()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.mail.attachmentRequired");
+        }
+        return sendInternal(to, subject, body, invoiceId, null, null, attachment, null);
+    }
+
+    @Override
+    public MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                 Long invoiceId, MailAttachment attachment, String purpose) {
+        if (attachment == null || attachment.isEmpty()
+                || attachment.fileName() == null || attachment.fileName().isBlank()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.mail.attachmentRequired");
+        }
+        return sendInternal(to, subject, body, invoiceId, null, null, attachment, purpose);
+    }
+
+    @Override
     public MailDispatchResult send(String to, String subject, String body, Long invoiceId,
                                    Long contactId, Long opportunityId) {
+        return sendInternal(to, subject, body, invoiceId, contactId, opportunityId, null, null);
+    }
+
+    private MailDispatchResult sendInternal(String to, String subject, String body, Long invoiceId,
+                                            Long contactId, Long opportunityId,
+                                            MailAttachment attachment, String purpose) {
         // recipientはNOT NULL。宛先なしを制約違反（500）にせず業務エラーで返す（#668）。
         if (!StringUtils.hasText(to)) {
             throw com.ses.common.exception.BusinessException.of(400, "error.mail.recipientRequired");
@@ -139,6 +209,7 @@ public class MailServiceImpl implements MailService {
         delivery.setAttemptCount(0);
         delivery.setQueuedAt(java.time.LocalDateTime.now());
         delivery.setInvoiceId(invoiceId);
+        delivery.setPurpose(purpose);
         delivery.setContactId(contactId);
         delivery.setOpportunityId(opportunityId);
         if (mailDeliveryMapper != null) {
@@ -150,14 +221,93 @@ public class MailServiceImpl implements MailService {
         MailDispatchResult accepted = new MailDispatchResult(delivery.getId(), STATUS_QUEUED);
         MailDelivery handoff = copyForSend(delivery);
         handoff.setBody(originalBody);
-        // thisで直接呼ぶと@Asyncのproxyを通らず、呼出元のthreadでSMTP送信まで行ってしまう。
-        MailService self = selfProvider == null ? null : selfProvider.getIfAvailable();
-        if (self != null) {
-            self.executeSend(handoff, tenantId);
-        } else {
-            executeSend(handoff, tenantId); // Springを使わない単体テスト向け（同期実行）
-        }
+        handoff.setAttachment(attachment);
+        dispatchAfterCommit(handoff, tenantId);
         return accepted;
+    }
+
+    /**
+     * 実送信（{@code executeSend}）への引き渡しを呼出元transactionのcommit後に行う
+     * （PR #1110 review 中1。請求書の承認送付が該当）。
+     *
+     * <p>宛先解決・PDF生成・配信履歴（QUEUED）のinsertは呼出元transaction内で
+     * 終わらせ、失敗すれば承認ごとrollbackする。一方、送信だけは取り消せないため、
+     * commit前に非同期送信を始めると、その後の通知処理やcommitの失敗で承認と
+     * 「送付済」がrollbackされても顧客へメールが届いてしまう。また非同期側が
+     * 未commitの配信履歴行を更新しようとして結果を記録できないこともある。
+     * commit後に引き渡せば、rollback時は送信されず、配信履歴もcommit済みの行を
+     * 更新できる。transactionが無い呼出（直接API・定時処理等）は従来どおり即時送信する。
+     *
+     * <p>commit後の非同期受付失敗（executor満杯等）は、確定済みの呼出元結果を
+     * 変えないようここで捕捉する。ただし配信履歴をQUEUEDのまま残すと、
+     * 送信待ちと区別が付かず失敗が見えないため、FAILED・失敗日時・エラー種別を
+     * 配信履歴へ書いて可視化する（再送・手動確認の対象になる）。
+     */
+    private void dispatchAfterCommit(MailDelivery handoff, String tenantId) {
+        Runnable dispatch = () -> {
+            // thisで直接呼ぶと@Asyncのproxyを通らず、呼出元のthreadでSMTP送信まで行ってしまう。
+            MailService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+            if (self != null) {
+                self.executeSend(handoff, tenantId);
+            } else {
+                executeSend(handoff, tenantId); // Springを使わない単体テスト向け（同期実行）
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isActualTransactionActive()
+                && org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    try {
+                                        dispatch.run();
+                                    } catch (RuntimeException e) {
+                                        log.error("commit後のメール送信受付に失敗しました"
+                                                        + "（配信履歴をFAILEDにします）: deliveryId={} errorType={}",
+                                                handoff.getId(), e.getClass().getSimpleName());
+                                        markDispatchFailed(handoff, e);
+                                    }
+                                }
+                            });
+        } else {
+            dispatch.run();
+        }
+    }
+
+    /**
+     * commit後の受付失敗を配信履歴へFAILEDとして書く。
+     *
+     * <p>afterCommitの時点では元のtransactionの接続はまだpoolへ返っておらず、
+     * そのままmapperを呼ぶと完了済みtransactionのresourceに参加して書込みが
+     * commitされないことがあるため、transaction managerがあればREQUIRES_NEWで書く。
+     * 書込み自体が失敗しても、確定済みの呼出元結果を変えないよう例外は外へ出さず、
+     * ログだけ残す（その場合はQUEUEDのまま残る）。本文は {@link #persistResult} が
+     * tokenを伏せてから書くので、原文がDBへ書き戻ることはない。</p>
+     */
+    private void markDispatchFailed(MailDelivery handoff, RuntimeException cause) {
+        handoff.setStatus("FAILED");
+        handoff.setFailedAt(java.time.LocalDateTime.now());
+        handoff.setErrorMessage(safeErrorMessage(cause));
+        if (mailDeliveryMapper == null) {
+            return;
+        }
+        try {
+            if (transactionManager == null) {
+                persistResult(handoff);
+                return;
+            }
+            org.springframework.transaction.support.TransactionTemplate requiresNew =
+                    new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            requiresNew.setPropagationBehavior(
+                    org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            requiresNew.executeWithoutResult(status -> persistResult(handoff));
+        } catch (RuntimeException e) {
+            log.error("メール受付失敗を配信履歴へ書けませんでした: deliveryId={} errorType={}",
+                    handoff.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /** 非同期送信へ渡す配信履歴の複製（呼出元のオブジェクトと状態を共有しない）。 */
@@ -171,6 +321,7 @@ public class MailServiceImpl implements MailService {
         copy.setAttemptCount(source.getAttemptCount());
         copy.setErrorMessage(source.getErrorMessage());
         copy.setInvoiceId(source.getInvoiceId());
+        copy.setPurpose(source.getPurpose());
         copy.setContactId(source.getContactId());
         copy.setOpportunityId(source.getOpportunityId());
         copy.setQueuedAt(source.getQueuedAt());
@@ -178,15 +329,16 @@ public class MailServiceImpl implements MailService {
         copy.setFailedAt(source.getFailedAt());
         copy.setCreatedAt(source.getCreatedAt());
         copy.setUpdatedAt(source.getUpdatedAt());
+        copy.setAttachment(source.getAttachment());
         return copy;
     }
 
-    /** 実際の SMTP 呼び出し。send() が作成した履歴を必ず結果で更新する。 */
     /** 旧呼出し口は現在の明示tenantを要求し、非同期処理には値を引数で渡す。 */
     public void executeSend(MailDelivery delivery) {
         executeSend(delivery, AccountingTenantContextHolder.requireTenantContext());
     }
 
+    /** 実際の SMTP 呼び出し。send() が作成した履歴を必ず結果で更新する。 */
     @Override
     @Async
     public void executeSend(MailDelivery delivery, String tenantId) {
@@ -207,11 +359,35 @@ public class MailServiceImpl implements MailService {
         }
         try {
             delivery.setAttemptCount(1);
-            if (emailProviderAdapter != null) {
+            if (delivery.getAttachment() != null && !delivery.getAttachment().isEmpty()) {
+                if (emailProviderAdapter != null) {
+                    // 添付を落として本文だけ送らない（#1125）。provider が添付対応するまで失敗として残す。
+                    throw new IllegalStateException("添付付きメールは外部provider経由では送れません");
+                }
+                jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
+                org.springframework.mail.javamail.MimeMessageHelper helper =
+                        new org.springframework.mail.javamail.MimeMessageHelper(
+                                message, true, java.nio.charset.StandardCharsets.UTF_8.name());
+                // #1231: 差出人に会社名の表示名を付ける（アドレスだけにしない）。
+                if (from != null && from.contains("<")) {
+                    helper.setFrom(from);
+                } else {
+                    helper.setFrom(from == null ? "" : from.trim(), displayName());
+                }
+                helper.setTo(delivery.getRecipient());
+                helper.setSubject(delivery.getSubject());
+                helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
+                MailAttachment attachment = delivery.getAttachment();
+                helper.addAttachment(attachment.fileName(),
+                        new org.springframework.core.io.ByteArrayResource(attachment.content()),
+                        attachment.contentType() == null || attachment.contentType().isBlank()
+                                ? "application/octet-stream" : attachment.contentType());
+                sender.send(message);
+            } else if (emailProviderAdapter != null) {
                 emailProviderAdapter.send(delivery.getRecipient(), delivery.getSubject(), delivery.getBody());
             } else {
                 SimpleMailMessage message = new SimpleMailMessage();
-                message.setFrom(from);
+                message.setFrom(com.ses.common.util.MailFromAddress.format(from, displayName()));
                 message.setTo(delivery.getRecipient());
                 message.setSubject(delivery.getSubject());
                 message.setText(delivery.getBody());
@@ -235,8 +411,9 @@ public class MailServiceImpl implements MailService {
             // #797: 宛先未指定のpublishはSYSTEM以外破棄されるため、tenantの管理者へ個別に送る。
             notificationServiceProvider.ifAvailable(ns ->
                     AccountingTenantContextHolder.runWithTenant(tenantId, () -> {
-                        String message = maskEmail(delivery.getRecipient())
-                                + " 宛のメール送信に失敗しました";
+                        // #1230: 本文もkey形式で保存し、表示時に閲覧者の言語で解決する。
+                        String message = com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.msg.MAIL_FAILED", maskEmail(delivery.getRecipient()));
                         String dedupeKey = "MAIL_FAILED:" + delivery.getId()
                                 + ":" + System.currentTimeMillis();
                         java.util.List<Long> adminIds = activeAdminIds(tenantId);
@@ -246,7 +423,8 @@ public class MailServiceImpl implements MailService {
                             return;
                         }
                         adminIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
-                                "メール送信失敗", message,
+                                com.ses.service.notification.NotificationMessageText.keyForm(
+                                        "notification.title.MAIL_FAILED"), message,
                                 com.ses.common.constant.NotificationLinks.AUDIT_LOG, dedupeKey));
                     }));
         }
@@ -297,6 +475,29 @@ public class MailServiceImpl implements MailService {
      */
     private String safeErrorMessage(Throwable e) {
         return e == null ? "UNKNOWN" : e.getClass().getName();
+    }
+
+    /**
+     * 差出人の表示名（#1231）。優先順は明示設定 app.mail.from-name → 会社名設定
+     * company.name（発行法人の名前。設定画面で変更できる既存設定）→ 製品名。
+     * 設定の読取に失敗しても送信自体は止めず、製品名で送る。
+     */
+    private String displayName() {
+        String name = com.ses.common.util.MailFromAddress.sanitizeDisplayName(fromName);
+        if (!name.isEmpty()) {
+            return name;
+        }
+        if (systemConfigService != null) {
+            try {
+                name = com.ses.common.util.MailFromAddress.sanitizeDisplayName(
+                        systemConfigService.getString("company.name", ""));
+            } catch (RuntimeException e) {
+                log.warn("会社名設定を読めないため差出人の表示名に製品名を使います: errorType={}",
+                        e.getClass().getName());
+                name = "";
+            }
+        }
+        return name.isEmpty() ? com.ses.common.util.MailFromAddress.FALLBACK_DISPLAY_NAME : name;
     }
 
     private String maskEmail(String email) {

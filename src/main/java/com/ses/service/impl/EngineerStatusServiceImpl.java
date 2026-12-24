@@ -78,10 +78,16 @@ public class EngineerStatusServiceImpl implements EngineerStatusService {
         long cancelledInPeriod = contractMapper.countCancelledInPeriodByEngineerForTenant(
                 engineerId, tenantId, today);
 
-        if ((proposalCount == null || proposalCount == 0L) && contractCount == 0L
-                && cancelledInPeriod == 0L) {
-            engineer.setStatus("Bench");
-            engineerMapper.updateById(engineer);
+        if (contractCount == 0L && cancelledInPeriod == 0L) {
+            if (proposalCount == null || proposalCount == 0L) {
+                engineer.setStatus("Bench");
+                engineerMapper.updateById(engineer);
+            } else if ("稼動中".equals(engineer.getStatus())) {
+                // 稼動契約は無くなったが進行中提案が残る要員は「稼動中」のままにしない（#1219）。
+                // Bench でもないため提案中へ寄せる。退場予定など他の状態は上書きしない。
+                engineer.setStatus("提案中");
+                engineerMapper.updateById(engineer);
+            }
         }
     }
 }

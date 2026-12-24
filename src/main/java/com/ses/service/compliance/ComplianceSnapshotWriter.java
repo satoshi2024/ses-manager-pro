@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -209,9 +210,13 @@ public class ComplianceSnapshotWriter {
                     "limitationAssessed=" + value(limitationAssessed),
                     "contractNo=" + value(contractNo),
                     "contractDate=" + value(contractDate),
-                    "breakDetailsSnapshot=" + value(breakDetailsSnapshot),
-                    "notificationDifferenceDetail=" + value(notificationDifferenceDetail),
-                    "individualContractSnapshotId=" + value(individualContractSnapshotId));
+                    "breakDetailsSnapshot=" + value(breakDetailsSnapshot));
+            // 個別契約書との差異（notificationDifferenceDetail）と、その比較相手の
+            // snapshot ID は内容hashに入れない（#1089）。差異は「最後に交付した
+            // 個別契約書」との比較結果であり、個別契約書を交付するたびに比較相手が
+            // 自分自身へ進むため、hashに入れると内容が同じでも毎回新しいsnapshotと
+            // 交付記録が増える。差異の印字値は派遣先通知書の生成時に現在値で
+            // 組み立て直し、交付の冪等キー側で区別する。
         }
 
         private static String value(String v) {
@@ -386,6 +391,52 @@ public class ComplianceSnapshotWriter {
             return null;
         }
         return ComplianceBreaks.format(breaks);
+    }
+
+    /**
+     * 台帳一覧（#1243）用に、複数契約の休憩印字値をまとめて解決する。
+     * 契約ごとに currentBreaks を呼ぶのと同じ値になるよう、detail行を
+     * contract_id IN で1回（1000件ずつ）だけ読む。戻り値は contractId → 印字値
+     * （null の契約はキー自体を持たない）。
+     */
+    public java.util.Map<Long, String> breakDetailsSnapshots(
+            java.util.Map<Long, ContractComplianceProfile> profileByContractId) {
+        java.util.Map<Long, List<com.ses.entity.ComplianceBreakDetail>> rowsByContract =
+                new java.util.HashMap<>();
+        if (breakDetailMapper != null && !profileByContractId.isEmpty()) {
+            List<Long> contractIds = new ArrayList<>(profileByContractId.keySet());
+            for (int i = 0; i < contractIds.size(); i += 1000) {
+                List<Long> chunk = contractIds.subList(i,
+                        Math.min(contractIds.size(), i + 1000));
+                for (com.ses.entity.ComplianceBreakDetail row : breakDetailMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                                .in(com.ses.entity.ComplianceBreakDetail::getContractId, chunk)
+                                .orderByAsc(com.ses.entity.ComplianceBreakDetail::getId))) {
+                    rowsByContract.computeIfAbsent(row.getContractId(),
+                            key -> new ArrayList<>()).add(row);
+                }
+            }
+        }
+        java.util.Map<Long, String> result = new java.util.HashMap<>();
+        profileByContractId.forEach((contractId, profile) -> {
+            List<ComplianceBreaks.BreakTime> breaks = null;
+            if (breakDetailMapper != null && contractId != null) {
+                breaks = ComplianceBreaks.currentFromDetails(
+                        rowsByContract.getOrDefault(contractId, List.of()),
+                        profile.getWorkStartMinute());
+            }
+            if (breaks == null) {
+                breaks = profile.getBreakStartMinute() == null
+                        || profile.getBreakEndMinute() == null
+                        ? null
+                        : ComplianceBreaks.fromLegacy(profile.getBreakStartMinute(),
+                                profile.getBreakEndMinute());
+            }
+            if (breaks != null) {
+                result.put(contractId, ComplianceBreaks.format(breaks));
+            }
+        });
+        return result;
     }
 
     /**

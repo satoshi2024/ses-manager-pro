@@ -17,7 +17,8 @@ function normalizeEngineerListStatus(status) {
 function applyEngineerListQueryFilters() {
     const params = new URLSearchParams(window.location.search);
     const status = normalizeEngineerListStatus(params.get('status'));
-    if (status) {
+    // f.status（#1238の復元）がある場合はそちらを優先し、素statusで上書きしない
+    if (status && !params.has('f.status')) {
         $('#searchStatus').val(status);
     }
 }
@@ -146,8 +147,8 @@ $(document).ready(function() {
     $('#eng-employmentType').on('change', toggleEngineerBpCompany);
     loadOrganizationOptions();
     applyEngineerListQueryFilters();
-    // Load engineers on page load
-    loadEngineers();
+    // Load engineers on page load（URLのページを復元する。#1238）
+    loadEngineers(SES.listState.page());
 
     if (window.SES && window.SES.savedView) {
         SES.savedView.init('engineer_list', function(viewData) {
@@ -162,6 +163,7 @@ $(document).ready(function() {
                 $('#searchAccountLink').val(filters.accountLinked || '');
                 $('#searchIncludeResigned').val(filters.includeResigned || '');
                 loadEngineers(1);
+                SES.listState.sync(1);
             } catch(e) { console.error(e); }
         }, function() {
             return {
@@ -516,7 +518,16 @@ function renderEngineers(records) {
     
     records.forEach(eng => {
         // Build avatar
-        const initial = SES.escapeHtml(eng.initialName || (eng.fullName ? eng.fullName.charAt(0) : '?'));
+        const initialRaw = (eng.initialName && eng.initialName.trim()) ? eng.initialName.trim()
+            : (eng.fullName ? eng.fullName.charAt(0) : '?');
+        const initial = SES.escapeHtml(initialRaw);
+        // #1237: 36pxの丸に「I.年.未」のような3つ以上のイニシャルが入ると2行に割れる。
+        // 詳細アバター（#914）と同じく折り返さず、文字数で縮小して1行に収める。
+        const initialLen = Array.from(initialRaw).length;
+        const initialFontSize = initialLen <= 3 ? '' : initialLen === 4 ? '0.8rem'
+            : initialLen === 5 ? '0.65rem' : initialLen === 6 ? '0.55rem' : '0.5rem';
+        const initialStyle = 'width: 36px; height: 36px; white-space: nowrap;'
+            + (initialFontSize ? ' font-size: ' + initialFontSize + ';' : '');
         const kana = SES.escapeHtml(eng.fullNameKana || '');
         
         // Status Badge
@@ -527,7 +538,9 @@ function renderEngineers(records) {
         const statusLabel = eng.status ? SES.i18n.e('engineerStatus', eng.status) : '-';
         const resignedBadge = eng.resignedAt
             ? ' <span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('engineer.resigned.badge', [eng.resignedAt])) + '</span>' : '';
-        const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>${resignedBadge}`;
+        const onLeaveBadge = eng.onLeave
+            ? ' <span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('engineer.onLeave.badge', '休職中')) + '</span>' : '';
+        const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>${onLeaveBadge}${resignedBadge}`;
 
         const priceStr = eng.expectedUnitPrice ? eng.expectedUnitPrice.toLocaleString() + SES.i18n.t('engineer.expectedPrice.currency') : '-';
         const expStr = eng.experienceYears ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-';
@@ -536,7 +549,7 @@ function renderEngineers(records) {
             <tr>
                 <td class="ps-4 engineer-name-cell">
                     <div class="d-flex align-items-center py-1">
-                        <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px;">${initial}</div>
+                        <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="${initialStyle}" title="${initial}">${initial}</div>
                         <div>
                             <div class="fw-bold">${SES.escapeHtml(eng.fullName || '-')}</div>
                             <div class="text-muted small">${kana}</div>
@@ -548,7 +561,7 @@ function renderEngineers(records) {
                 <td class="text-end tabular-nums text-nowrap">${expStr}</td>
                 <td class="text-end tabular-nums text-nowrap">${priceStr}</td>
                 <td class="text-light">${SES.escapeHtml(eng.primarySalesUserName || '-')}</td>
-                <td class="text-end tabular-nums text-nowrap">${eng.retentionHighRisk ? '<span class="badge bg-danger">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}</td>
+                <td class="text-end tabular-nums">${eng.retentionHighRisk ? '<span class="badge bg-danger text-nowrap">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}${retentionRiskReasonsHtml(eng.retentionRiskReasons)}</td>
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/engineer/detail?id=${eng.id}" class="btn btn-outline-secondary text-light border-secondary"><i class="bi bi-eye"></i></a>
@@ -563,6 +576,28 @@ function renderEngineers(records) {
     });
 }
 
+// 定着リスクの加点理由（#1156）。code→文言は i18n、value/points を差し込む。
+function retentionRiskReasonText(reason) {
+    if (!reason) return '';
+    const keys = {
+        BENCH: 'engineerFollowup.riskReason.bench',
+        SATISFACTION: 'engineerFollowup.riskReason.satisfaction',
+        FOLLOWUP_GAP: 'engineerFollowup.riskReason.followupGap'
+    };
+    const fallbacks = {
+        BENCH: '待機{0}日（+{1}）',
+        SATISFACTION: '満足度が低い（{0}）（+{1}）',
+        FOLLOWUP_GAP: '最後のフォローから{0}日（+{1}）'
+    };
+    if (!keys[reason.code]) return '';
+    return SES.i18n.t(keys[reason.code], [reason.value, reason.points], fallbacks[reason.code]);
+}
+function retentionRiskReasonsHtml(reasons) {
+    const texts = (reasons || []).map(retentionRiskReasonText).filter(Boolean);
+    if (!texts.length) return '';
+    return '<div class="text-muted small mt-1">' + texts.map(t => SES.escapeHtml(t)).join('<br>') + '</div>';
+}
+
 function editEngineer(id) {
     $.ajax({
         url: '/api/engineers/' + id,
@@ -574,6 +609,10 @@ function editEngineer(id) {
                 $('#eng-version').val(eng.version != null ? eng.version : '');
                 $('#eng-fullName').val(eng.fullName);
                 $('#eng-fullNameKana').val(eng.fullNameKana);
+                // 生年月日・性別・国籍（#1067。派遣の法定帳票の必須項目）
+                $('#eng-birthDate').val(eng.birthDate || '');
+                $('#eng-gender').val(eng.gender || '');
+                $('#eng-nationality').val(eng.nationality || '');
                 $('#eng-employmentType').val(eng.employmentType);
                 loadEngineerBpAffiliation(eng.id);
                 $('#eng-status').val(eng.status);
@@ -674,6 +713,7 @@ function saveEngineer() {
     const data = {
         fullName: fullName,
         fullNameKana: fullNameKana,
+        nationality: $('#eng-nationality').val() || null,
         initialName: computedInitial,
         employmentType: $('#eng-employmentType').val(),
         status: $('#eng-status').val(),
@@ -688,6 +728,13 @@ function saveEngineer() {
         careerSummary: $('#eng-careerSummary').val() || null,
         selfPr: $('#eng-selfPr').val() || null
     };
+
+    // 生年月日・性別は管理者・HRだけに欄が出る（#1119）。欄が無いロールは送らない
+    // （空のnullを送ると既存値が消えるため。サーバ側でも既存値を保持する）。
+    if ($('#eng-birthDate').length) {
+        data.birthDate = $('#eng-birthDate').val() || null;
+        data.gender = $('#eng-gender').val() || null;
+    }
 
     // 所属がすでにある要員では送らない（変更は要員詳細で行う）
     if (isBp && !engineerBpAffiliation) {
@@ -873,5 +920,129 @@ function deleteEngineer(id, version) {
                 }
             });
         }
+    });
+}
+
+// ---------------------------------------------------------------
+// スキルマスタ管理（#1066。要員一覧のモーダルから登録・変更・削除する）
+// ---------------------------------------------------------------
+let skillTagsCache = [];
+
+function skillCategoryLabel(category) {
+    const keys = {
+        '言語': 'skill.category.language', 'FW': 'skill.category.framework', 'DB': 'skill.category.database',
+        'クラウド': 'skill.category.cloud', 'OS': 'skill.category.os', 'ツール': 'skill.category.tool',
+        'その他': 'skill.category.other'
+    };
+    return keys[category] ? SES.i18n.t(keys[category], category) : (category || '');
+}
+
+function openSkillTagModal() {
+    resetSkillTagForm();
+    loadSkillTags();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('skillTagModal')).show();
+}
+
+function loadSkillTags() {
+    $.ajax({
+        url: '/api/skill-tags',
+        method: 'GET',
+        success: function (res) {
+            skillTagsCache = (res.code === 200 && res.data) ? res.data : [];
+            const tbody = $('#skill-tag-body').empty();
+            if (!skillTagsCache.length) {
+                tbody.append('<tr><td colspan="3" class="text-center text-muted py-3">'
+                    + SES.escapeHtml(SES.i18n.t('skill.empty', 'スキルが登録されていません')) + '</td></tr>');
+                return;
+            }
+            skillTagsCache.forEach(function (skill) {
+                tbody.append('<tr><td>' + SES.escapeHtml(skill.skillName || '') + '</td><td>'
+                    + SES.escapeHtml(skillCategoryLabel(skill.category)) + '</td>'
+                    + '<td class="text-end text-nowrap">'
+                    + '<button type="button" class="btn btn-sm btn-outline-info me-1" onclick="editSkillTag(' + skill.id + ')">'
+                    + SES.escapeHtml(SES.i18n.t('common.edit', '編集')) + '</button>'
+                    + '<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteSkillTag(' + skill.id + ')">'
+                    + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></td></tr>');
+            });
+        }
+    });
+}
+
+function resetSkillTagForm() {
+    $('#skill-tag-id').val('');
+    $('#skill-tag-name').val('');
+    $('#skill-tag-category').val('言語');
+    $('#skillTagSaveLabel').text(SES.i18n.t('common.register', '登録'));
+}
+
+function editSkillTag(id) {
+    const skill = skillTagsCache.find(function (s) { return s.id === id; });
+    if (!skill) return;
+    $('#skill-tag-id').val(skill.id);
+    $('#skill-tag-name').val(skill.skillName || '');
+    // 選択肢に無い分類（取込で増えた等）でも保存で消えないよう現在値を補う
+    const categorySelect = $('#skill-tag-category');
+    if (skill.category && !categorySelect.find('option[value="' + skill.category + '"]').length) {
+        categorySelect.append($('<option>').val(skill.category).text(skill.category));
+    }
+    categorySelect.val(skill.category || 'その他');
+    $('#skillTagSaveLabel').text(SES.i18n.t('common.update', '更新'));
+}
+
+function saveSkillTag() {
+    const name = $('#skill-tag-name').val().trim();
+    if (!name) {
+        Toast.error(SES.i18n.t('skill.nameRequired', 'スキル名を入力してください'));
+        return;
+    }
+    const id = $('#skill-tag-id').val();
+    $.ajax({
+        url: id ? '/api/skill-tags/' + id : '/api/skill-tags',
+        method: id ? 'PUT' : 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ skillName: name, category: $('#skill-tag-category').val() }),
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('common.saved', '保存しました'));
+                resetSkillTagForm();
+                loadSkillTags();
+                loadSearchSkills();
+            } else {
+                Toast.error(res.message || SES.i18n.t('error.saveFailed'));
+            }
+        },
+        error: function (err) {
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
+        }
+    });
+}
+
+function deleteSkillTag(id) {
+    Swal.fire({
+        title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+        text: SES.i18n.t('skill.deleteConfirm', 'このスキルを削除しますか？要員・案件に付いているスキルは削除できません。'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('common.delete', '削除'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(function (result) {
+        if (!result.isConfirmed) return;
+        $.ajax({
+            url: '/api/skill-tags/' + id,
+            method: 'DELETE',
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(SES.i18n.t('common.deleted', '削除しました'));
+                    resetSkillTagForm();
+                    loadSkillTags();
+                    loadSearchSkills();
+                } else {
+                    Toast.error(res.message || SES.i18n.t('error.deleteFailed'));
+                }
+            },
+            error: function (err) {
+                Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
+            }
+        });
     });
 }

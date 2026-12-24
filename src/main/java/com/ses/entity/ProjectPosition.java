@@ -8,9 +8,12 @@ import com.ses.common.base.BaseEntity;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.AccessLevel;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -45,25 +48,37 @@ public class ProjectPosition extends BaseEntity {
     private Long projectId;
 
     /** ポジション番号（案件内一意） */
-    @NotBlank(message = "ポジション番号は必須です")
+    @NotBlank(message = "error.staffing.validation.positionNoRequired")
+    @Size(max = 50, message = "error.staffing.validation.positionNoTooLong")
     private String positionNo;
 
     /** 役割名 */
-    @NotBlank(message = "役割名は必須です")
+    @NotBlank(message = "error.staffing.validation.roleNameRequired")
+    @Size(max = 200, message = "error.staffing.validation.roleNameTooLong")
     private String roleName;
 
     /** 募集人数 */
-    @NotNull(message = "募集人数は必須です")
-    @Positive(message = "募集人数は1以上で入力してください")
+    @NotNull(message = "error.staffing.validation.requiredCountRequired")
+    @Positive(message = "error.project.validation.requiredCountPositive")
     private Integer requiredCount;
 
-    /** 必須/歓迎skillのJSON配列（例: ["Java","Spring"]） */
+    /** 必須/歓迎skillのJSON配列（例: ["Java","Spring"]）。明示nullでクリア可（#1165）。 */
+    @Setter(AccessLevel.NONE)
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String skillsJson;
 
-    /** 単価帯下限（円/月） */
+    /** 単価帯下限（円/月）。明示nullでクリア可（#1166）。 */
+    @Setter(AccessLevel.NONE)
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    @PositiveOrZero(message = "error.project.validation.unitPriceMinNegative")
+    @Digits(integer = 10, fraction = 0, message = "error.project.validation.unitPriceMinDigits")
     private BigDecimal unitPriceMin;
 
-    /** 単価帯上限（円/月） */
+    /** 単価帯上限（円/月）。明示nullでクリア可（#1166）。 */
+    @Setter(AccessLevel.NONE)
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    @PositiveOrZero(message = "error.project.validation.unitPriceMaxNegative")
+    @Digits(integer = 10, fraction = 0, message = "error.project.validation.unitPriceMaxDigits")
     private BigDecimal unitPriceMax;
 
     /** 開始日（inclusive） */
@@ -82,16 +97,18 @@ public class ProjectPosition extends BaseEntity {
     @TableField(exist = false)
     private final Set<String> presentAlwaysFields = new HashSet<>();
 
-    /** 勤務地 */
+    /** 勤務地（VARCHAR(255)） */
+    @Size(max = 255, message = "error.staffing.validation.locationTooLong")
     private String location;
 
     /** 想定稼働率(%) */
-    @NotNull(message = "稼働率は必須です")
-    @DecimalMin(value = "0.01", message = "稼働率は0より大きく入力してください")
-    @DecimalMax(value = "100", message = "稼働率は100以下で入力してください")
+    @NotNull(message = "error.staffing.validation.percentRequired")
+    @DecimalMin(value = "0.01", message = "error.staffing.validation.percentTooSmall")
+    @DecimalMax(value = "100", message = "error.staffing.validation.percentTooLarge")
     private BigDecimal allocationPercent;
 
-    /** 優先度 */
+    /** 優先度（VARCHAR(20)） */
+    @Size(max = 20, message = "error.staffing.validation.priorityTooLong")
     private String priority;
 
     /** 状態（serviceの状態機械が管理するためentity側では必須検証しない） */
@@ -109,13 +126,28 @@ public class ProjectPosition extends BaseEntity {
         presentAlwaysFields.add("endDate");
     }
 
-    @AssertTrue(message = "単価上限は下限以上の値を指定してください")
+    public void setSkillsJson(String skillsJson) {
+        this.skillsJson = skillsJson;
+        presentAlwaysFields.add("skillsJson");
+    }
+
+    public void setUnitPriceMin(BigDecimal unitPriceMin) {
+        this.unitPriceMin = unitPriceMin;
+        presentAlwaysFields.add("unitPriceMin");
+    }
+
+    public void setUnitPriceMax(BigDecimal unitPriceMax) {
+        this.unitPriceMax = unitPriceMax;
+        presentAlwaysFields.add("unitPriceMax");
+    }
+
+    @AssertTrue(message = "error.project.validation.unitPriceRange")
     public boolean isUnitPriceRangeValid() {
         return unitPriceMin == null || unitPriceMax == null
                 || unitPriceMin.compareTo(unitPriceMax) <= 0;
     }
 
-    @AssertTrue(message = "終了日は開始日以降を指定してください")
+    @AssertTrue(message = "error.staffing.validation.dateRange")
     public boolean isDateRangeValid() {
         return startDate == null || endDate == null || !endDate.isBefore(startDate);
     }

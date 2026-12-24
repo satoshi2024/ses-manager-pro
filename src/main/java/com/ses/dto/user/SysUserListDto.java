@@ -21,4 +21,7 @@ public class SysUserListDto extends SysUser {
      * ログインしても `/my/timesheet` が常に403（error.my.notLinked）になり、何も操作できない。
      */
     private Boolean engineerLinked;
+
+    /** ログイン中の本人の行か。本人は無効化・削除できないため、画面でボタンを無効化する（#1193）。 */
+    private boolean selfAccount;
 }

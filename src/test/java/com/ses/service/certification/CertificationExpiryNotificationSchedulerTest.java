@@ -43,13 +43,13 @@ class CertificationExpiryNotificationSchedulerTest {
                 new CertificationNotificationPopulationResolver.Population(
                         CertificationNotificationPopulationResolver.PopulationCase.NORMAL,
                         501L, List.of(900L), List.of(), List.of(501L), false, true));
-        when(notificationService.publishIfDue(record, date(), 501L)).thenReturn(true);
+        when(notificationService.publishIfDue(record, date(), 501L, true)).thenReturn(true);
 
         CertificationExpiryNotificationScheduler scheduler = scheduler();
         assertEquals(1, scheduler.dispatch(date()));
         assertEquals(1, scheduler.dispatch(date()));
 
-        verify(notificationService, org.mockito.Mockito.times(2)).publishIfDue(record, date(), 501L);
+        verify(notificationService, org.mockito.Mockito.times(2)).publishIfDue(record, date(), 501L, true);
         // semantic keyの生成・DB unique処理はCertificationExpiryService/NotificationServiceが所有し、
         // schedulerはrevisionや旧managerを独自にkeyへ足さない。
         verify(populationResolver, org.mockito.Mockito.times(2)).resolve("default", 20L, date());
@@ -59,6 +59,7 @@ class CertificationExpiryNotificationSchedulerTest {
     void 復職はregularExpiryではなくreinstatementのsemanticKeyを使う() {
         EngineerCertification record = record(10L, 20L);
         record.setTenantId("default");
+        record.setCertificationId(30L);
         when(certificationMapper.selectList(any())).thenReturn(List.of(record));
         when(populationResolver.resolve("default", 20L, date())).thenReturn(
                 new CertificationNotificationPopulationResolver.Population(
@@ -69,10 +70,21 @@ class CertificationExpiryNotificationSchedulerTest {
         assertEquals(1, scheduler.dispatch(date()));
 
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        // #1225: 本人宛は資格管理画面（menu=engineer）ではなく本人の資格画面で出す。
         verify(genericNotificationService).publishToUser(org.mockito.ArgumentMatchers.eq(501L),
-                org.mockito.ArgumentMatchers.eq("CERTIFICATION_REINSTATEMENT"), any(), any(), any(), key.capture(),
-                org.mockito.ArgumentMatchers.eq("engineer"));
+                org.mockito.ArgumentMatchers.eq("CERTIFICATION_REINSTATEMENT"), any(), message.capture(),
+                org.mockito.ArgumentMatchers.eq("/my/certification-learning-skill-gap"), key.capture(),
+                org.mockito.ArgumentMatchers.eq("myCertificationLearningGap"));
         assertEquals("CERT_REINSTATEMENT:10:2026-08-28:501", key.getValue());
+        // #1216: 誰の・どの資格・いつまでかが本文で特定できる（名前解決beanが無い単体構成ではID表記）
+        org.junit.jupiter.api.Assertions.assertTrue(
+                message.getValue().contains("notification.msg.CERTIFICATION_REINSTATEMENT"),
+                message.getValue());
+        org.junit.jupiter.api.Assertions.assertTrue(message.getValue().contains("要員ID 20"), message.getValue());
+        org.junit.jupiter.api.Assertions.assertTrue(message.getValue().contains("資格ID 30"), message.getValue());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                message.getValue().contains(date().plusDays(90).toString()), message.getValue());
     }
 
     @Test

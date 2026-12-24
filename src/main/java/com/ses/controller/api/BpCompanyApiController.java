@@ -144,7 +144,7 @@ public class BpCompanyApiController {
         }
         bpCompany.setStatus(req.getStatus());
         if ("SUSPENDED".equalsIgnoreCase(req.getStatus())) {
-            bpCompany.setSuspensionReason(req.getReason());
+            bpCompany.setSuspensionReason(req.getReason() == null ? null : req.getReason().trim());
             bpCompany.setSuspensionStartDate(req.getStartDate());
             bpCompany.setSuspensionEndDate(req.getEndDate());
             bpCompany.setSuspensionApprovedBy(SecurityUtils.currentUserId());
@@ -304,6 +304,7 @@ public class BpCompanyApiController {
     @Data
     public static class PriceNegotiationReq {
         @jakarta.validation.constraints.NotNull(message = "error.bpPriceNegotiation.validation.requestedAmountRequired")
+        @jakarta.validation.constraints.PositiveOrZero(message = "error.bpPriceNegotiation.amountInvalid")
         @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
         private java.math.BigDecimal requestedAmount;
         @jakarta.validation.constraints.NotBlank(message = "error.bpPriceNegotiation.validation.summaryRequired")
@@ -315,6 +316,7 @@ public class BpCompanyApiController {
         @jakarta.validation.constraints.NotBlank(message = "error.bpPriceNegotiation.validation.counterpartRequired")
         @jakarta.validation.constraints.Size(max = 200, message = "error.bpPriceNegotiation.validation.counterpartTooLong")
         private String counterpartName;
+        @jakarta.validation.constraints.PositiveOrZero(message = "error.bpPriceNegotiation.amountInvalid")
         @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
         private java.math.BigDecimal currentAmount;
         private Long contractId;
@@ -325,6 +327,7 @@ public class BpCompanyApiController {
         /** RESPONDED / AGREED / REJECTED */
         @jakarta.validation.constraints.Size(max = 20, message = "error.bpPriceNegotiation.validation.statusTooLong")
         private String status;
+        @jakarta.validation.constraints.PositiveOrZero(message = "error.bpPriceNegotiation.amountInvalid")
         @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
         private java.math.BigDecimal agreedAmount;
         @jakarta.validation.constraints.Size(max = 2000, message = "error.bpPriceNegotiation.validation.summaryTooLong")

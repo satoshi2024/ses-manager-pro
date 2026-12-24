@@ -18,6 +18,8 @@ public interface ApprovalAdministrationService {
     /** ルート登録で選択できる申請種別（登録済みadapterが扱う種別）。 */
     List<String> listRequestTypes();
     ApprovalRouteView createRouteVersion(ApprovalRouteSaveRequest request, Long actorId);
+    /** ルートを無効化して今後の申請に使わせない（#1070。履歴行は残す）。 */
+    void deactivateRoute(Long id);
     ApprovalRoutePreviewView preview(ApprovalRoutePreviewRequest request);
     List<ApprovalResponsibilityView> listResponsibilities(LocalDate asOf);
     ApprovalResponsibilityView createResponsibility(ApprovalResponsibilitySaveRequest request, Long actorId);

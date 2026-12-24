@@ -126,7 +126,12 @@
 
     function detailHtml(row) {
         const certs = (row.certifications || []).map(function (item) {
-            const number = item.certificateNumber ? esc(item.certificateNumber) : esc(item.certificateNumberMasked || t('certGap.number.notRegistered'));
+            // 全桁は応答に含まれない（#1150）。末尾だけを出し、権限がある人にだけ
+            // 監査付きの「番号を表示」操作を出す。
+            const number = esc(item.certificateNumberMasked || t('certGap.number.notRegistered'))
+                + (item.canViewFullNumber && item.certificateNumberMasked
+                    ? ' <button type="button" class="btn btn-sm btn-outline-secondary" onclick="revealCertificationNumber(' + row.engineerId + ',' + item.id + ',this)">' + esc(t('certGap.number.reveal')) + '</button>'
+                    : '');
             const downloadable = item.recordState === 'ACTIVE';
             const evidences = (item.evidences || []).map(function (evidence) {
                 const label = evidence.originalName || t('certGap.col.evidence');
@@ -148,8 +153,11 @@
         }).join('');
         const plans = (row.trainings || []).map(function (item) {
             let actions = '';
-            if (item.status === 'SUBMITTED' && document.getElementById('cert-gap-training-write')) {
+            if (item.status === 'SUBMITTED' && item.canApprove && document.getElementById('cert-gap-training-write')) {
                 actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><button type="button" class="btn btn-sm btn-outline-success" onclick="approveTrainingPlan(' + item.planId + ',' + (item.version ?? 0) + ')">' + esc(t('certGap.approve')) + '</button><button type="button" class="btn btn-sm btn-outline-danger" onclick="rejectTrainingPlan(' + item.planId + ',' + (item.version ?? 0) + ')">' + esc(t('certGap.reject')) + '</button></div>';
+            } else if (item.status === 'SUBMITTED') {
+                // 承認できない人にはボタンを出さず、だれが行うかを示す（#1151）。
+                actions = '<span class="text-muted small">' + esc(t('certGap.plan.approvalByApprover')) + '</span>';
             }
             return '<tr><td>' + esc(item.title || '-') + '</td><td>' + esc(stateLabel('planState', item.status)) + '</td><td>' + esc(item.courseName || '-') + '</td><td>' + actions + '</td></tr>';
         }).join('');
@@ -223,6 +231,17 @@
             await SES.api.post('/api/certification-learning-gap/certifications/' + recordId + '/reject', { expectedVersion: version, reason: result.value });
             bootstrap.Modal.getInstance(document.getElementById('cert-gap-detail-modal')).hide(); await loadCertificationLearningGap(pageData ? pageData.current : 1);
         } catch (e) { showCertificationError(e, t('certGap.rejectCert.failed')); }
+    };
+
+    window.revealCertificationNumber = async function (engineerId, recordId, button) {
+        try {
+            const data = await SES.api.post('/api/certification-learning-gap/' + encodeURIComponent(engineerId)
+                + '/certifications/' + encodeURIComponent(recordId) + '/reveal-number', {});
+            if (button && data && data.certificateNumber) {
+                const cell = button.closest('td');
+                if (cell) cell.textContent = data.certificateNumber;
+            }
+        } catch (e) { showCertificationError(e, t('certGap.number.revealFailed')); }
     };
 
     window.approveTrainingPlan = async function (planId, version) {

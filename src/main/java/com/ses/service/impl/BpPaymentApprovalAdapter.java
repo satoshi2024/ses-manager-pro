@@ -28,6 +28,11 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
     /** 日次行の未来日判定用（#887）。未配線の単体テストでは判定を省く（本番では配線される）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.WorkRecordDailyMapper workRecordDailyMapper;
+    /** 月次締めガード（#1144）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.WorkRecordMapper workRecordMapper;
 
     public BpPaymentApprovalAdapter(BpPaymentMapper mapper, InvoiceService service, ObjectMapper objectMapper,
                                     ApprovalOrganizationResolver organizationResolver) {
@@ -40,6 +45,16 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
     @Override public Set<String> supportedRequestTypes() { return Set.of("bp_payment.confirm"); }
     @Override public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         BpPayment p = require(targetId);
+        // 締め済み月の支払状態変更は申請時点で止める（#1144）。承認適用
+        // （InvoiceServiceImpl.changeBpPaymentStatus）と同じ標準文言にする。
+        if (monthlyClosingService != null && workRecordMapper != null && p.getWorkRecordId() != null) {
+            com.ses.entity.WorkRecord workRecord = workRecordMapper.selectByIdForTenant(
+                    p.getWorkRecordId(),
+                    com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+            if (workRecord != null && workRecord.getWorkMonth() != null) {
+                monthlyClosingService.assertOpenForUpdate(workRecord.getWorkMonth());
+            }
+        }
         String requested = ApprovalPayloads.displayText(command, "status");
         String nextStatus = requested.isEmpty() ? "支払済" : requested;
         // 未来日行を含む既存確定実績の支払済化は、承認を待たず申請時点で拒否する（#887）。

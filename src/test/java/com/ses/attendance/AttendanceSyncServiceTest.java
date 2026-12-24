@@ -543,4 +543,34 @@ class AttendanceSyncServiceTest {
         assertEquals("mock", last.getProvider());
         assertEquals(1, last.getPushedCount());
     }
+
+    @Test
+    void 本番で模擬連携のままでは送信も照合取得もできない_1180() {
+        authenticate(93002L, "管理者");
+        insertMonth("承認済", "2026-08");
+        Object previous = ReflectionTestUtils.getField(attendanceSyncService, "environment");
+        try {
+            // prod profileを有効化したEnvironmentへ差し替える
+            org.springframework.mock.env.MockEnvironment prod =
+                    new org.springframework.mock.env.MockEnvironment();
+            prod.setActiveProfiles("prod");
+            ReflectionTestUtils.setField(attendanceSyncService, "environment", prod);
+
+            assertTrue(attendanceSyncService.mockBlockedInProduction());
+            assertFalse(attendanceSyncService.providerAvailable());
+            BusinessException push = assertThrows(BusinessException.class,
+                    () -> attendanceSyncService.syncPush("2026-08"));
+            assertEquals("error.attendance.sync.mockInProduction", push.getMessage());
+            BusinessException pull = assertThrows(BusinessException.class,
+                    () -> attendanceSyncService.syncPull("2026-08"));
+            assertEquals("error.attendance.sync.mockInProduction", pull.getMessage());
+            // CSV出力は模擬連携でも利用できる（fallback経路を塞がない）
+            ByteArrayOutputStream csv = new ByteArrayOutputStream();
+            attendanceSyncService.exportCsv("2026-08", csv);
+            assertTrue(csv.size() > 0);
+        } finally {
+            ReflectionTestUtils.setField(attendanceSyncService, "environment", previous);
+        }
+        assertFalse(attendanceSyncService.mockBlockedInProduction());
+    }
 }

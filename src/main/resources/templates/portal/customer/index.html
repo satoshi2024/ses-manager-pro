@@ -13,6 +13,8 @@
     <span class="portal-header-brand" th:text="#{app.title}">SES管理プロ</span>
     <span class="portal-header-user" id="portalHeaderUser"></span>
     <label class="portal-notify-toggle"><input type="checkbox" id="notifyEmailToggle"> <span th:text="#{portal.notification.preferenceLabel}">通知</span></label>
+    <a class="btn btn-sm btn-outline-secondary" th:href="@{/portal/change-password}"
+       th:text="#{portal.changePassword.link}">パスワード変更</a>
     <button type="button" class="btn btn-sm btn-outline-secondary portal-header-logout" id="logoutButton"
             th:text="#{portal.logout}">ログアウト</button>
 </header>
@@ -205,6 +207,10 @@
         'portal.currency.format': [[#{portal.currency.format}]],
         'portal.customer.acceptAction': [[#{portal.customer.acceptAction}]],
         'portal.customer.acceptanceModalTitle': [[#{portal.customer.acceptanceModalTitle}]],
+        'portal.customer.acceptance.contract': [[#{portal.customer.acceptance.contract}]],
+        'portal.customer.acceptance.engineer': [[#{portal.customer.acceptance.engineer}]],
+        'portal.customer.acceptance.hours': [[#{portal.customer.acceptance.hours}]],
+        'portal.customer.acceptance.amount': [[#{portal.customer.acceptance.amount}]],
         'portal.customer.acceptancePdf': [[#{portal.customer.acceptancePdf}]],
         'portal.customer.contractPdf': [[#{portal.customer.contractPdf}]],
         'portal.customer.empty.acceptances': [[#{portal.customer.empty.acceptances}]],

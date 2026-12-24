@@ -29,13 +29,23 @@ public record ContractDocumentDetailDto(
         String lastProviderErrorCode,
         LocalDateTime sentAt,
         LocalDateTime completedAt,
-        LocalDateTime lastSyncedAt) {
+        LocalDateTime lastSyncedAt,
+        String sendTitle,
+        String cloudsignDocumentId,
+        String declineComment,
+        String cancelKind,
+        String reconciliationResolution) {
 
     public static ContractDocumentDetailDto of(ContractDocument d) {
         return of(d, null, null);
     }
 
     public static ContractDocumentDetailDto of(ContractDocument d, String contractNo, String recipientCompany) {
+        return of(d, contractNo, recipientCompany, null);
+    }
+
+    public static ContractDocumentDetailDto of(ContractDocument d, String contractNo,
+                                               String recipientCompany, String sendTitle) {
         return new ContractDocumentDetailDto(
                 d.getId(),
                 d.getContractId(),
@@ -57,6 +67,11 @@ public record ContractDocumentDetailDto(
                 d.getLastProviderErrorCode(),
                 d.getSentAt(),
                 d.getCompletedAt(),
-                d.getLastSyncedAt());
+                d.getLastSyncedAt(),
+                sendTitle,
+                d.getCloudsignDocumentId(),
+                d.getDeclineComment(),
+                d.getCancelKind(),
+                d.getReconciliationResolution());
     }
 }

@@ -79,10 +79,13 @@ public class AssetOffboardingServiceImpl implements AssetOffboardingService {
         List<LicenseAssignment> activeLicenses = licenseAssignmentMapper.selectActiveByAssignee("ENGINEER", engineerId);
 
         List<String> blockingItems = new ArrayList<>();
+        List<String> unreturnedAssetLabels = new ArrayList<>();
         for (AssetAssignment as : activeAssignments) {
             Asset asset = assetMapper.selectById(as.getAssetId());
             String tag = asset != null ? asset.getAssetTag() + " (" + asset.getAssetName() + ")" : "ID#" + as.getAssetId();
             blockingItems.add("未返却端末: " + tag + " [貸与ID: " + as.getId() + "]");
+            unreturnedAssetLabels.add(asset != null && asset.getAssetTag() != null
+                    ? asset.getAssetTag() : tag);
         }
         for (ExternalAccountReference acc : activeAccounts) {
             if (com.ses.service.ExternalAccountRevocationStates.isUnregisterable(acc)) {
@@ -105,6 +108,7 @@ public class AssetOffboardingServiceImpl implements AssetOffboardingService {
         return OffboardingClearanceResultDto.builder()
                 .clearancePassed(passed)
                 .unreturnedAssetCount(activeAssignments.size())
+                .unreturnedAssetLabels(unreturnedAssetLabels)
                 .unrevokedAccountCount(activeAccounts.size())
                 .unregisterableAccountCount((int) activeAccounts.stream().filter(com.ses.service.ExternalAccountRevocationStates::isUnregisterable).count())
                 .registeredAccountCount((int) activeAccounts.stream().filter(a ->

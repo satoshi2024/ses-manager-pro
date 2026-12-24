@@ -36,6 +36,17 @@ class SafeErrorPolicyStatusArgIssue246Test {
     }
 
     @Test
+    void 条件差分承認の案内と操作ラベルは入力値にならない() {
+        // #1245: 下書き注文の条件差分申請は「下書き→入力値」ではなく受領確認を案内する。
+        assertEquals("条件差分の承認申請は受領確認の後に行ってください（現在の状態: 下書き）",
+                resolve(BusinessException.of(409, "error.order.conditionDiffApprovalNotReady", "下書き")));
+        // #1246: 配置の承認申請もサーバ固定の操作ラベルとして表示される。
+        String message = resolve(BusinessException.of(400, "error.staffing.invalidTransition",
+                "確定", "承認申請"));
+        assertFalse(message.contains("入力値"), message);
+    }
+
+    @Test
     void 状態名の形でない値は従来どおり入力値に置き換わる() {
         String message = resolve(BusinessException.of(409, "error.order.notEditable", "user@example.com"));
         assertEquals("この状態（入力値）では編集できません", message);

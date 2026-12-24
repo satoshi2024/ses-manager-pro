@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -22,7 +23,8 @@ public class PortalBpPaymentDto {
     private BigDecimal actualHours;
     private BigDecimal amount;
     private String status;
-    private LocalDateTime paidDate;
+    /** 支払日（日付のみ。時刻付きで返すと画面に T00:00:00 が出る #1198） */
+    private LocalDate paidDate;
     private LocalDateTime receivedConfirmedAt;
     private String workRecordStatus;
     /** 支払予定日（取引条件から算出。未確定ならnull） */

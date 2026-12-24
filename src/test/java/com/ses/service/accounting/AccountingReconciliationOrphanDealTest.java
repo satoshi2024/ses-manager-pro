@@ -211,6 +211,65 @@ class AccountingReconciliationOrphanDealTest {
         assertThat(summary.getItems()).isEmpty();
     }
 
+    @Test
+    void 返還済みの原請求書は未送信でも照合母集団に入らない() {
+        // #1178 / GE-16: 返還済みは送れないため INTERNAL_ONLY のまま残さない
+        deals();
+        Invoice returned = new Invoice();
+        returned.setId(5L);
+        returned.setInvoiceNo("INV-5");
+        returned.setBillingMonth("2026-12");
+        returned.setStatus("返還済");
+        returned.setTotal(new BigDecimal("1100000"));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of(returned));
+
+        AccountingReconciliationSummaryDto summary = service.reconcileMonth("2026-12");
+
+        assertThat(summary.getInternalOnlyCount()).isZero();
+        assertThat(summary.getItems()).noneMatch(i -> Long.valueOf(5L).equals(i.getInternalId()));
+        assertThat(summary.isReadyForClosing()).isTrue();
+    }
+
+    @Test
+    void 送信後に返還された請求書の取引は外部のみとして残る() {
+        deals("65008");
+        when(jobService.list(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(job("SALES_INVOICE_SYNC", 5L, "65008")));
+        Invoice returned = new Invoice();
+        returned.setId(5L);
+        returned.setBillingMonth("2026-12");
+        returned.setStatus("返還済");
+        when(invoiceMapper.selectById(5L)).thenReturn(returned);
+        when(invoiceMapper.selectList(any())).thenReturn(List.of(returned));
+
+        AccountingReconciliationSummaryDto summary = service.reconcileMonth("2026-12");
+
+        assertThat(summary.getExternalOnlyCount()).isEqualTo(1);
+        assertThat(summary.isReadyForClosing()).isFalse();
+    }
+
+    @Test
+    void 締め済み月の未送信は対処付きの理由になる() {
+        deals();
+        Invoice invoice = new Invoice();
+        invoice.setId(5L);
+        invoice.setInvoiceNo("INV-5");
+        invoice.setBillingMonth("2026-12");
+        invoice.setStatus("送付済");
+        invoice.setTotal(new BigDecimal("1100000"));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of(invoice));
+        com.ses.mapper.MonthlyClosingMapper closingMapper = mock(com.ses.mapper.MonthlyClosingMapper.class);
+        com.ses.entity.MonthlyClosing closing = new com.ses.entity.MonthlyClosing();
+        closing.setConfirmedAt(java.time.LocalDateTime.now());
+        when(closingMapper.selectByTenantAndMonth("default", "2026-12")).thenReturn(closing);
+        ReflectionTestUtils.setField(service, "monthlyClosingMapper", closingMapper);
+
+        AccountingReconciliationSummaryDto summary = service.reconcileMonth("2026-12");
+
+        assertThat(summary.getItems()).anyMatch(i ->
+                "accounting.reconcileReason.closedMonthNotSent".equals(i.getDiscrepancyReasonKey()));
+    }
+
     private void deals(String... dealIds) {
         List<CanonicalPaymentSync> deals = java.util.Arrays.stream(dealIds)
                 .map(id -> CanonicalPaymentSync.builder().dealId(id)

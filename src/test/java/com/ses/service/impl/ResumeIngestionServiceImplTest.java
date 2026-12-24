@@ -174,6 +174,41 @@ public class ResumeIngestionServiceImplTest {
         verify(baseMapper).confirmForTenant(jobId, "default", 99L, null, 0);
     }
 
+    /** #1188: 解析に失敗して解析結果が無い行も、手入力で一時保存・確定できる。 */
+    @Test
+    void confirmとsaveReview_失敗行から手入力で進められる() throws Exception {
+        useRealObjectMapper();
+        Long jobId = 7L;
+        ResumeIngestion job = new ResumeIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("失敗");
+        job.setParsedJson(null);
+        job.setErrorMessage("テキスト抽出に失敗しました。");
+        job.setVersion(2);
+
+        when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(baseMapper.saveReviewForTenant(eq(jobId), eq("default"), any(), any(), eq(2))).thenReturn(1);
+        when(baseMapper.confirmForTenant(jobId, "default", 99L, null, 2)).thenReturn(1);
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+
+        com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep =
+                new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
+        ep.setFullName("手入力 太郎");
+        ep.setEmploymentType("BP");
+        dto.setEngineer(ep);
+
+        resumeIngestionService.saveReview(jobId, dto);
+        assertEquals(99L, resumeIngestionService.confirm(jobId, dto));
+        verify(baseMapper).saveReviewForTenant(eq(jobId), eq("default"), any(), any(), eq(2));
+        verify(baseMapper).confirmForTenant(jobId, "default", 99L, null, 2);
+    }
+
     @Test
     void confirm_alreadyConfirmed() {
         Long jobId = 1L;

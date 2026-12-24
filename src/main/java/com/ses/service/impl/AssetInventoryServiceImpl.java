@@ -46,6 +46,13 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
         if (!StringUtils.hasText(title)) {
             throw new BusinessException("棚卸し名称は必須です。");
         }
+        // DB列長（inventory_code VARCHAR(64) / title VARCHAR(128)）超過は400（#1251）。
+        if (inventoryCode.trim().length() > 64) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.codeTooLong");
+        }
+        if (title.trim().length() > 128) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.titleTooLong");
+        }
         if (targetDate == null) {
             targetDate = LocalDate.now();
         }
@@ -102,18 +109,18 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
         // runを先にロックする。完了確定と明細更新のlock orderを一致させ、確定後の更新を防止する。
         AssetInventoryItem hint = assetInventoryItemMapper.selectById(itemId);
         if (hint == null) {
-            throw new BusinessException("指定された棚卸し明細が見つかりません。");
+            throw BusinessException.of(404, "error.asset.inventory.itemNotFound");
         }
         AssetInventoryRun run = assetInventoryRunMapper.selectByIdForUpdate(hint.getInventoryRunId());
         AssetInventoryItem item = assetInventoryItemMapper.selectByIdForUpdate(itemId);
         if (item == null) {
-            throw new BusinessException("指定された棚卸し明細が見つかりません。");
+            throw BusinessException.of(404, "error.asset.inventory.itemNotFound");
         }
         if (run == null) {
-            throw new BusinessException("指定された棚卸し計画が見つかりません。");
+            throw BusinessException.of(404, "error.asset.inventory.runNotFound");
         }
         if ("COMPLETED".equals(run.getStatus())) {
-            throw new BusinessException("完了済みの棚卸し明細は変更できません。");
+            throw BusinessException.of(409, "error.asset.inventory.completedRunItem");
         }
 
         String normalizedObservedStatus = AssetStatusPolicy.normalize(observedStatus);
@@ -124,6 +131,21 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
 
         if (!StringUtils.hasText(discrepancyType)) {
             discrepancyType = "MATCH";
+        }
+        // 差異区分は許容値のみ（長すぎる文字・未知値はDBエラー500にせず400。#1251）。
+        if (!java.util.Set.of("UNCHECKED", "MATCH", "DISCREPANCY", "MISSING", "UNREGISTERED")
+                .contains(discrepancyType)) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.discrepancyTypeInvalid");
+        }
+        // DB列長超過は400（observed_location VARCHAR(128) / 理由・是正措置 VARCHAR(500)。#1251）。
+        if (observedLocation != null && observedLocation.length() > 128) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.observedLocationTooLong");
+        }
+        if (discrepancyReason != null && discrepancyReason.length() > 500) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.discrepancyReasonTooLong");
+        }
+        if (resolutionAction != null && resolutionAction.length() > 500) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.resolutionActionTooLong");
         }
 
         item.setObservedStatus(normalizedObservedStatus);
@@ -144,14 +166,22 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
         // 明細更新と同じrun行を先にロックする。二重確定と確定中の明細変更を直列化する。
         AssetInventoryRun run = assetInventoryRunMapper.selectByIdForUpdate(runId);
         if (run == null) {
-            throw new BusinessException("指定された棚卸し計画が見つかりません。");
+            throw BusinessException.of(404, "error.asset.inventory.runNotFound");
         }
         if ("COMPLETED".equals(run.getStatus())) {
-            throw new BusinessException("既に完了済みの棚卸しです。");
+            throw BusinessException.of(409, "error.asset.inventory.alreadyCompleted");
         }
 
-        // 明細の集計
+        // 明細の集計。未確認が残る棚卸しは確定できない（#1159。未確認を
+        // 所在不明として数えて確定してしまうと、後から直せない）。
         List<AssetInventoryItem> items = assetInventoryItemMapper.selectByRunId(runId);
+        long unchecked = items.stream()
+                .filter(item -> item.getDiscrepancyType() == null
+                        || "UNCHECKED".equals(item.getDiscrepancyType()))
+                .count();
+        if (unchecked > 0) {
+            throw BusinessException.of(409, "error.asset.inventory.uncheckedRemain", unchecked);
+        }
         int matched = 0;
         int discrepancy = 0;
         int missing = 0;
@@ -162,8 +192,17 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
                 matched++;
             } else if ("DISCREPANCY".equals(type) || "UNREGISTERED".equals(type)) {
                 discrepancy++;
-            } else if ("MISSING".equals(type) || "UNCHECKED".equals(type)) {
+            } else if ("MISSING".equals(type)) {
                 missing++;
+            }
+            // 所在不明と確定した資産は台帳でも貸出不可（紛失）にする（#1159補足）。
+            // 貸与中（ASSIGNED）は返却・免除の手続が残るため状態を変えない。
+            if (("MISSING".equals(type) || "LOST".equals(item.getObservedStatus()))
+                    && item.getAssetId() != null) {
+                assetMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Asset>()
+                        .eq(Asset::getId, item.getAssetId())
+                        .in(Asset::getStatus, "IN_STOCK", "RESERVED", "UNDER_MAINTENANCE")
+                        .set(Asset::getStatus, "LOST"));
             }
         }
 

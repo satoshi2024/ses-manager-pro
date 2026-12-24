@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -7,6 +8,8 @@
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid p-4">
+    <span id="asset-inventory-view-permission" sec:authorize="hasAnyRole('管理者','HR','マネージャー')" hidden></span>
+    <div class="alert alert-warning" sec:authorize="hasRole('営業')" th:text="#{asset.inventory.noPermission}">棚卸し管理は管理者・HR・マネージャーのみ利用できます。</div>
 
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -14,7 +17,7 @@
             <h4 class="fw-bold mb-0 text-white"><i class="bi bi-clipboard-check me-2"></i><th:block th:text="#{asset.inventory.pageTitle}">資産棚卸し管理</th:block></h4>
             <p class="text-muted small mb-0" th:text="#{asset.inventory.subtitle}">現物確認・理論在庫差異照合・棚卸しスナップショット固定</p>
         </div>
-        <button class="btn btn-primary btn-sm" id="btnOpenStartModal">
+        <button class="btn btn-primary btn-sm" id="btnOpenStartModal" sec:authorize="hasAnyRole('管理者','HR')">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{asset.inventory.startNew}">新規棚卸し計画開始</th:block>
         </button>
     </div>
@@ -77,7 +80,7 @@
             </div>
             <div class="d-flex gap-2">
                 <button class="btn btn-outline-secondary btn-sm" id="btnCloseDetail" th:text="#{common.close}">閉じる</button>
-                <button class="btn btn-success btn-sm" id="btnCompleteRun">
+                <button class="btn btn-success btn-sm" id="btnCompleteRun" sec:authorize="hasAnyRole('管理者','HR')">
                     <i class="bi bi-check-all me-1"></i><th:block th:text="#{asset.inventory.completeButton}">棚卸し完了・確定</th:block>
                 </button>
             </div>
@@ -115,17 +118,17 @@
                 <form id="startForm">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.modal.code}">棚卸しコード</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="startCode"><th:block th:text="#{asset.inventory.modal.code}">棚卸しコード</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="startCode" required th:placeholder="#{asset.inventory.modal.codePlaceholder}" placeholder="例: INV-2026-H1">
+                                   id="startCode" required maxlength="64" th:placeholder="#{asset.inventory.modal.codePlaceholder}" placeholder="例: INV-2026-H1">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.modal.name}">棚卸し名称</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="startTitle"><th:block th:text="#{asset.inventory.modal.name}">棚卸し名称</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="startTitle" required th:placeholder="#{asset.inventory.modal.namePlaceholder}" placeholder="例: 2026年度上期 定期棚卸し">
+                                   id="startTitle" required maxlength="128" th:placeholder="#{asset.inventory.modal.namePlaceholder}" placeholder="例: 2026年度上期 定期棚卸し">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.modal.targetDate}">基準日</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="startDate"><th:block th:text="#{asset.inventory.modal.targetDate}">基準日</th:block> <span class="text-danger">*</span></label>
                             <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="startDate" required>
                         </div>
@@ -151,7 +154,7 @@
                     <input type="hidden" id="checkItemId">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedStatus}">実地確認ステータス</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedStatus}" for="checkObservedStatus">実地確認ステータス</label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="checkObservedStatus">
                                 <option value="IN_STOCK" th:text="#{asset.inventory.observedStatus.IN_STOCK}">保管中</option>
                                 <option value="ASSIGNED" th:text="#{asset.inventory.observedStatus.ASSIGNED}">貸与中</option>
@@ -162,12 +165,12 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedLocation}">実地確認場所</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedLocation}" for="checkObservedLocation">実地確認場所</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkObservedLocation" th:placeholder="#{asset.inventory.checkModal.observedLocationPlaceholder}" placeholder="確認した場所を入力">
+                                   id="checkObservedLocation" maxlength="128" th:placeholder="#{asset.inventory.checkModal.observedLocationPlaceholder}" placeholder="確認した場所を入力">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.checkModal.discrepancyType}">差異区分</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="checkDiscrepancyType"><th:block th:text="#{asset.inventory.checkModal.discrepancyType}">差異区分</th:block> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="checkDiscrepancyType" required>
                                 <option value="MATCH" th:text="#{asset.inventory.discrepancyOption.MATCH}">一致（問題なし）</option>
                                 <option value="DISCREPANCY" th:text="#{asset.inventory.discrepancyOption.DISCREPANCY}">差異あり（場所・状態相違）</option>
@@ -176,14 +179,14 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.discrepancyReason}">差異理由</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.discrepancyReason}" for="checkDiscrepancyReason">差異理由</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkDiscrepancyReason" th:placeholder="#{asset.inventory.checkModal.discrepancyReasonPlaceholder}" placeholder="例: 拠点間移管の未申請">
+                                   id="checkDiscrepancyReason" maxlength="500" th:placeholder="#{asset.inventory.checkModal.discrepancyReasonPlaceholder}" placeholder="例: 拠点間移管の未申請">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.resolutionAction}">是正措置</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.resolutionAction}" for="checkResolutionAction">是正措置</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkResolutionAction" th:placeholder="#{asset.inventory.checkModal.resolutionActionPlaceholder}" placeholder="例: 台帳場所更新、返却手続き">
+                                   id="checkResolutionAction" maxlength="500" th:placeholder="#{asset.inventory.checkModal.resolutionActionPlaceholder}" placeholder="例: 台帳場所更新、返却手続き">
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">

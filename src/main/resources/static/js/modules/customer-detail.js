@@ -45,14 +45,31 @@ function loadCrmContext() {
     $.ajax({
         url: '/api/customers/' + customerId + '/timeline',
         method: 'GET',
+        // 担当者・商機はCRM権限の欄（#1075）。権限の無い利用者（HR等）が顧客詳細を開くたびに
+        // 共通のエラートーストを出さず、欄の中に表示しない理由を出す。
+        sesErrorHandledByScreen: true,
         success: function(res) {
             if (res.code !== 200 || !res.data) return;
             renderContacts(res.data.contacts || []);
             renderOpportunities(res.data.opportunities || []);
             populateActivityRelations(res.data.contacts || [], res.data.opportunities || []);
             loadActivityAssignees();
+        },
+        error: function(xhr) {
+            if (xhr && xhr.status === 403) {
+                renderCrmNoPermission();
+            }
         }
     });
+}
+
+function renderCrmNoPermission() {
+    const message = SES.i18n.t('customer.crm.noPermission', '権限がないため表示しません');
+    window._crmContacts = [];
+    $('#customer-contact-table tbody').html('<tr><td colspan="5" class="text-center text-muted py-3">'
+        + SES.escapeHtml(message) + '</td></tr>');
+    $('#customer-opportunity-list').html('<div class="text-muted">' + SES.escapeHtml(message) + '</div>');
+    $('.crm-write-controls').addClass('d-none');
 }
 
 function renderContacts(contacts) {
@@ -477,6 +494,8 @@ function renderWorkplaces() {
 
 function openWorkplaceModal(id) {
     const w = id ? currentWorkplaces.find(x => x.id === id) : null;
+    // #1237: 追加のときは題も「事業所を追加」にする（静的な題は編集固定だった）。
+    $('#workplaceModalTitle').text(SES.i18n.t(w ? 'workplace.edit' : 'workplace.add'));
     $('#workplace-form')[0].reset();
     $('#workplace-id').val(w ? w.id : '');
     $('#workplace-version').val(w ? w.version : '');
@@ -586,6 +605,7 @@ function confirmWorkplaceDelete(titleKey, target, url) {
 function openWorkplaceUnitModal(workplaceId, unitId) {
     const w = currentWorkplaces.find(x => x.id === workplaceId);
     const u = (unitId && w) ? (w.units || []).find(x => x.id === unitId) : null;
+    $('#workplaceUnitModalTitle').text(SES.i18n.t(u ? 'workplace.unit.edit' : 'workplace.unit.add'));
     $('#workplace-unit-form')[0].reset();
     $('#workplace-unit-workplace-id').val(workplaceId);
     $('#workplace-unit-id').val(u ? u.id : '');

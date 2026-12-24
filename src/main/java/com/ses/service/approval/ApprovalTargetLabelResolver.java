@@ -62,6 +62,10 @@ public class ApprovalTargetLabelResolver {
     private final AllocationPlanMapper allocationPlanMapper;
     private final EngineerChangeRequestMapper changeRequestMapper;
 
+    /** 休暇と出勤記録の競合表示（#1134）。テストslice互換のため任意注入。 */
+    @Autowired(required = false)
+    private com.ses.mapper.EmployeeAttendanceMapper employeeAttendanceMapper;
+
     @Autowired
     public ApprovalTargetLabelResolver(ContractMapper contractMapper, EngineerMapper engineerMapper,
                                        CustomerMapper customerMapper, InvoiceMapper invoiceMapper,
@@ -116,6 +120,31 @@ public class ApprovalTargetLabelResolver {
         Contract contract = contractId == null ? null
                 : contractMapper.selectByIdForTenant(contractId, tenantId);
         return contract == null ? null : contract.getEndDate();
+    }
+
+    /**
+     * 休暇申請が現在の勤怠記録・承認済の月と競合している場合の理由key（#1134）。
+     * 申請後に競合が生じた場合に承認画面で見せ、承認時の拒否理由と揃える。
+     * 休暇以外の対象・競合なし・対象が引けない場合は {@code null}。
+     */
+    public String leaveAttendanceConflictKey(ApprovalRequest request, String tenantId) {
+        if (request == null || !"LEAVE_REQUEST".equalsIgnoreCase(
+                request.getTargetType() == null ? "" : request.getTargetType())
+                || request.getTargetId() == null || leaveRequestMapper == null) {
+            return null;
+        }
+        LeaveRequest leave = leaveRequestMapper.selectById(request.getTargetId());
+        if (leave == null) {
+            return null;
+        }
+        // tenant境界: 要員のtenantが現在tenantと違う休暇は出さない。
+        Engineer engineer = engineerMapper == null ? null
+                : engineerMapper.selectByIdForTenant(leave.getEngineerId(), tenantId);
+        if (engineer == null) {
+            return null;
+        }
+        return com.ses.service.leave.LeaveAttendanceConflict.conflictKey(
+                leave, employeeAttendanceMapper, attendanceMonthMapper);
     }
 
     /** 表示名。解決できない対象は {@code null}。 */

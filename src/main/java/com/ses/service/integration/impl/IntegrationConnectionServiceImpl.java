@@ -1,6 +1,7 @@
 package com.ses.service.integration.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
@@ -368,6 +369,29 @@ public class IntegrationConnectionServiceImpl
             conn.setStatus(status);
             updateById(conn);
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void clearTokens(Long connectionId) {
+        // update-strategy=not_null のため、null化はUpdateWrapperで明示する。
+        // tokenVersionを進めて、解除前に読んだtoken snapshotでの送信・refresh競合を断つ。
+        IntegrationConnection current = getById(connectionId);
+        if (current == null) {
+            return;
+        }
+        int nextVersion = (current.getTokenVersion() == null ? 1 : current.getTokenVersion()) + 1;
+        update(new LambdaUpdateWrapper<IntegrationConnection>()
+                .eq(IntegrationConnection::getId, connectionId)
+                .set(IntegrationConnection::getEncryptedTokens, null)
+                .set(IntegrationConnection::getExpiresAt, null)
+                .set(IntegrationConnection::getConnectedBy, null)
+                .set(IntegrationConnection::getConnectedAt, null)
+                .set(IntegrationConnection::getLastRefreshedAt, null)
+                .set(IntegrationConnection::getRefreshLeaseToken, null)
+                .set(IntegrationConnection::getRefreshLeaseExpiresAt, null)
+                .set(IntegrationConnection::getTokenVersion, nextVersion)
+                .set(IntegrationConnection::getStatus, "DISCONNECTED"));
     }
 
     @Override

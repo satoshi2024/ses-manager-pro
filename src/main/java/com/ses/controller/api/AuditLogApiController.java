@@ -29,16 +29,23 @@ public class AuditLogApiController {
             @RequestParam(defaultValue = "10") long size,
             @RequestParam(required = false) String username,
             @RequestParam(required = false) String method,
-            @RequestParam(required = false) String uri) {
+            @RequestParam(required = false) String uri,
+            @RequestParam(required = false) String uriKeyword,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate fromDate,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate toDate,
+            @RequestParam(required = false) String referenceType,
+            @RequestParam(required = false) Long referenceId,
+            @RequestParam(required = false) String result) {
         // size<=0 でページング無効化(全件取得)になるのを防ぐ。監査ログは全テーブル中で最も行数が伸びる。
         Page<AuditLog> safe = com.ses.common.util.PageUtils.safePage(current, size);
-        Page<AuditLog> result = uri != null && !uri.isBlank()
+        Page<AuditLog> resultPage = uri != null && !uri.isBlank()
                 ? auditLogService.pageByUri(safe.getCurrent(), safe.getSize(), uri)
-                : auditLogService.page(safe.getCurrent(), safe.getSize(), username, method);
-        if (result != null && result.getRecords() != null) {
-            result.getRecords().forEach(this::normalizeAttribution);
+                : auditLogService.page(safe.getCurrent(), safe.getSize(),
+                        criteria(username, method, uriKeyword, fromDate, toDate, referenceType, referenceId, result));
+        if (resultPage != null && resultPage.getRecords() != null) {
+            resultPage.getRecords().forEach(this::normalizeAttribution);
         }
-        return ApiResult.success(result);
+        return ApiResult.success(resultPage);
     }
 
     /**
@@ -52,7 +59,16 @@ public class AuditLogApiController {
     public void export(
             @RequestParam(required = false) String username,
             @RequestParam(required = false) String method,
+            @RequestParam(required = false) String uriKeyword,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate fromDate,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate toDate,
+            @RequestParam(required = false) String referenceType,
+            @RequestParam(required = false) Long referenceId,
+            @RequestParam(required = false) String result,
             jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        // 条件の検証（期間の前後・result値）はヘッダを書く前に済ませる（#1174）。
+        com.ses.dto.audit.AuditLogSearchCriteria criteria =
+                criteria(username, method, uriKeyword, fromDate, toDate, referenceType, referenceId, result);
         // 同時実行上限（429）は、CSVのヘッダを書く前に返す
         com.ses.service.export.ExportConcurrencyLimiter.acquire();
         try {
@@ -69,7 +85,7 @@ public class AuditLogApiController {
                 Long lastId = null;
                 while (true) {
                     java.util.List<AuditLog> records =
-                            auditLogService.exportAfter(lastId, EXPORT_PAGE_SIZE, username, method);
+                            auditLogService.exportAfter(lastId, EXPORT_PAGE_SIZE, criteria);
                     if (records == null || records.isEmpty()) {
                         break;
                     }
@@ -97,6 +113,21 @@ public class AuditLogApiController {
         } finally {
             com.ses.service.export.ExportConcurrencyLimiter.release();
         }
+    }
+
+    /** 画面の日付（終日含む）を半開区間 [from 00:00, to+1日 00:00) へ変換する（#1174）。 */
+    private static com.ses.dto.audit.AuditLogSearchCriteria criteria(
+            String username, String method, String uriKeyword,
+            java.time.LocalDate fromDate, java.time.LocalDate toDate,
+            String referenceType, Long referenceId, String result) {
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.auditLog.periodInvalid");
+        }
+        return new com.ses.dto.audit.AuditLogSearchCriteria(
+                username, method, uriKeyword,
+                fromDate != null ? fromDate.atStartOfDay() : null,
+                toDate != null ? toDate.plusDays(1).atStartOfDay() : null,
+                referenceType, referenceId, result);
     }
 
     private void normalizeAttribution(AuditLog log) {

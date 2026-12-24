@@ -23,6 +23,7 @@ import java.util.Map;
 public class ResumeIngestionApiController {
 
     private final ResumeIngestionService resumeIngestionService;
+    private final org.springframework.context.MessageSource messageSource;
 
     /**
      * ジョブ一覧を取得する（ページネーション・ステータスフィルター）。
@@ -33,7 +34,9 @@ public class ResumeIngestionApiController {
             @RequestParam(defaultValue = "10") long size,
             @RequestParam(required = false) String status) {
         Page<ResumeIngestion> page = PageUtils.safePage(current, size);
-        return ApiResult.success(resumeIngestionService.pageForCurrentTenant(page, status));
+        Page<ResumeIngestion> result = resumeIngestionService.pageForCurrentTenant(page, status);
+        result.getRecords().forEach(this::resolveErrorMessage);
+        return ApiResult.success(result);
     }
 
     /**
@@ -43,7 +46,7 @@ public class ResumeIngestionApiController {
     public ApiResult<ResumeIngestion> upload(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "candidateId", required = false) Long candidateId) {
-        return ApiResult.success(resumeIngestionService.createJob(file, candidateId));
+        return ApiResult.success(resolveErrorMessage(resumeIngestionService.createJob(file, candidateId)));
     }
 
     /**
@@ -51,7 +54,7 @@ public class ResumeIngestionApiController {
      */
     @GetMapping("/{id}")
     public ApiResult<ResumeIngestion> getById(@PathVariable Long id) {
-        return ApiResult.success(resumeIngestionService.getForCurrentTenant(id));
+        return ApiResult.success(resolveErrorMessage(resumeIngestionService.getForCurrentTenant(id)));
     }
 
     /**
@@ -95,5 +98,15 @@ public class ResumeIngestionApiController {
     public ApiResult<Boolean> reparse(@PathVariable Long id) {
         resumeIngestionService.reparse(id);
         return ApiResult.success(true);
+    }
+
+    /** 失敗理由は保存形式（key）から利用者の言語で解決して返す（#1235。DBの値は書き換えない）。 */
+    private ResumeIngestion resolveErrorMessage(ResumeIngestion job) {
+        if (job != null) {
+            job.setErrorMessage(com.ses.common.exception.SafeErrorPolicy.resolvePersistedMessage(
+                    job.getErrorMessage(), messageSource,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale()));
+        }
+        return job;
     }
 }

@@ -842,6 +842,20 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         // #869 attemptIdは予約前に決め、予約と監査ATTEMPT／RESULT行で共有する。
         // 上限集計が同じ送信を監査行と予約で二重に数えないための束縛である。
         String attemptId = UUID.randomUUID().toString();
+        // #1189 設定検査（許可host不一致・APIキー未設定等）は上限予約・送信前監査より前に行う。
+        // 未送信が確定しているのにATTEMPT/MAY_HAVE_BEEN_SENTを残したり上限を消費したりしない。
+        // 拒否は上限超過と同じくDENIED（NOT_STARTED）として残す。
+        try {
+            aiTextService.assertSendConfiguration();
+        } catch (BusinessException ex) {
+            OrdinarySendTicket denied = new OrdinarySendTicket(attemptId,
+                    ensureTraceId(request), provider.name(), model, request.getUseCase(), host,
+                    tenantId, context == null ? null : context.legalEntityId(), promptBytes, null);
+            externalSendAuditor.recordDenied(ordinaryAudit(denied,
+                    DispatchOutcome.State.NOT_STARTED.name(), "CONFIGURATION_ERROR", null,
+                    ex.getCode(), false, null));
+            throw ex;
+        }
         if (ordinaryUsageLimitGuard != null) {
             try {
                 // #819 取込は非同期threadで認証が無い。操作利用者はExecutionActorContext
@@ -913,11 +927,17 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         Integer providerHttpStatus = failure instanceof AiProviderFailureException providerFailure
                 ? providerFailure.providerHttpStatus() : null;
         boolean parseFailure = isParseFailure(failure);
+        // #1189 事前検査後に設定が変わり送信直前検査で止まった場合も未送信確定。
+        boolean notStarted = failure instanceof AiProviderFailureException providerFailure
+                && providerFailure.notStarted();
         boolean responseReceived = effectiveUsage != null || providerHttpStatus != null || parseFailure;
-        String outcome = responseReceived
+        String outcome = notStarted
+                ? DispatchOutcome.State.NOT_STARTED.name()
+                : responseReceived
                 ? DispatchOutcome.State.RESPONSE_RECEIVED.name()
                 : DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name();
-        String reason = parseFailure ? "PARSE_FAILED"
+        String reason = notStarted ? "CONFIGURATION_ERROR"
+                : parseFailure ? "PARSE_FAILED"
                 : providerHttpStatus != null ? httpErrorReason(providerHttpStatus)
                 : "PROVIDER_ERROR";
         try {

@@ -146,8 +146,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     private static final Set<String> FILE_SCOPE_SPECIAL_DOCUMENT_TYPES = Set.of(
             "PRIVATE_NOTE", "RECEIPT", "CHANGE_REQUEST_ATTACHMENT",
             // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ、
-            // 明示書は管理者・HRと本人だけ。
+            // 明示書は管理者・HRと本人だけ。法定帳票4種（#1106）は区分版が同一台帳に
+            // 並ぶため、台帳経由は管理者・HRだけ（営業・マネージャーは契約画面の区分版）。
             "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+            "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
             "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT");
     /** 電子インボイス原本はtenant内でも法人を越えて共有しない。 */
     private static final Set<String> DIGITAL_INVOICE_DOCUMENT_TYPES = Set.of(
@@ -436,15 +438,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             return doc;
 
         } catch (Exception e) {
-            log.error("[文書台帳] DB保存失敗: storageKey={} exceptionClass={} detail={}",
-                    storageKey,
-                    com.ses.common.util.LogRedaction.exceptionType(e),
-                    com.ses.common.util.LogRedaction.safeThrowableSummary(e));
             cleanupStorageAfterFailure(storageKey);
-            if (e instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
-            throw new RuntimeException("文書登録に失敗しました", e);
+            throw translateRegisterFailure("登録", storageKey, e);
         } finally {
             deleteTempFile(streamResult.tempPath());
         }
@@ -532,18 +527,42 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             return version;
 
         } catch (Exception e) {
-            log.error("[文書台帳] 版追加DB失敗: storageKey={} exceptionClass={} detail={}",
-                    storageKey,
-                    com.ses.common.util.LogRedaction.exceptionType(e),
-                    com.ses.common.util.LogRedaction.safeThrowableSummary(e));
             cleanupStorageAfterFailure(storageKey);
-            if (e instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
-            throw new RuntimeException("版追加に失敗しました", e);
+            throw translateRegisterFailure("版追加", storageKey, e);
         } finally {
             deleteTempFile(streamResult.tempPath());
         }
+    }
+
+    /**
+     * 登録・版追加の失敗を画面向け例外へ変換する（#1247）。
+     *
+     * <p>Storage書込み失敗（容量不足を含む）は DB 失敗と区別し、ログに失敗種別と元の例外
+     * （cause の文言。秘匿化済み）を残したうえで「保存場所に書き込めません、管理者へ」の
+     * 文言キーで返す。それ以外は従来どおり元の例外をそのまま返す。</p>
+     */
+    private RuntimeException translateRegisterFailure(String operation, String storageKey, Exception e) {
+        if (com.ses.service.storage.DocumentStorageException.isStorageWriteFailure(e)) {
+            log.error("[文書台帳] Storage保存失敗: operation={} storageKey={} failureKind={} "
+                            + "exceptionClass={} causeMessage={} detail={}",
+                    operation,
+                    storageKey,
+                    com.ses.service.storage.DocumentStorageException.failureKindName(e),
+                    com.ses.common.util.LogRedaction.exceptionType(e),
+                    com.ses.common.util.LogRedaction.redact(
+                            com.ses.service.storage.DocumentStorageException.rootCauseMessage(e)),
+                    com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+            return BusinessException.withCause(500, "error.file.storageWriteFailed", e);
+        }
+        log.error("[文書台帳] {}失敗: storageKey={} exceptionClass={} detail={}",
+                operation,
+                storageKey,
+                com.ses.common.util.LogRedaction.exceptionType(e),
+                com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+        if (e instanceof RuntimeException runtimeException) {
+            return runtimeException;
+        }
+        return new RuntimeException("文書" + operation + "に失敗しました", e);
     }
 
     private void claimHashIfRequired(Document doc, String sha256) {
@@ -1287,8 +1306,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     private record StreamDigestResult(Path tempPath, long sizeBytes, String sha256) {}
 
     private StreamDigestResult writeToTempAndDigest(InputStream input) {
+        Path temp = null;
         try {
-            Path temp = Files.createTempFile("doc-upload-", ".tmp");
+            temp = Files.createTempFile("doc-upload-", ".tmp");
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             long size = 0;
             try (DigestInputStream dis = new DigestInputStream(new BufferedInputStream(input), md)) {
@@ -1297,6 +1317,18 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             String sha256 = HexFormat.of().formatHex(md.digest());
             return new StreamDigestResult(temp, size, sha256);
         } catch (Exception e) {
+            deleteTempFile(temp);
+            // 一時ファイル書込みでの容量不足も保存場所の問題として画面・ログで区別する（#1247）。
+            // 入力読込の失敗まで保存失敗に化けさせないため、容量不足と判別できる場合だけ変換する。
+            if (com.ses.service.storage.DocumentStorageException.isNoSpace(e)) {
+                log.error("[文書台帳] 一時ファイル保存失敗: failureKind=NO_SPACE exceptionClass={} "
+                                + "causeMessage={} detail={}",
+                        com.ses.common.util.LogRedaction.exceptionType(e),
+                        com.ses.common.util.LogRedaction.redact(
+                                com.ses.service.storage.DocumentStorageException.rootCauseMessage(e)),
+                        com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+                throw BusinessException.withCause(500, "error.file.storageWriteFailed", e);
+            }
             throw new RuntimeException("アップロードストリーム書込・ハッシュ計算失敗", e);
         }
     }
@@ -1384,7 +1416,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         String searchRole = SecurityUtils.currentRole();
         if (!"管理者".equals(searchRole) && !"HR".equals(searchRole)) {
             wrapper.notIn(Document::getDocumentType, List.of(
-                    "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+                    "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL", "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
                     "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT"));
         }
 
@@ -2315,7 +2347,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ。
         // 明示書は管理者・HRと、紐付いた要員本人だけ。
         if (Set.of("LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO",
-                "TREATMENT_EXPLANATION_MATERIAL").contains(documentType)) {
+                "TREATMENT_EXPLANATION_MATERIAL",
+                    "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT").contains(documentType)) {
             String role = SecurityUtils.currentRole();
             if ("管理者".equals(role) || "HR".equals(role)) {
                 return;

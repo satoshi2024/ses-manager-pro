@@ -44,4 +44,15 @@ public interface AiTextService {
     default String effectiveDestinationHost() {
         return null;
     }
+
+    /**
+     * 送信前の設定検査（#1189）。外部providerはAPIキー・宛先URL・許可host等の
+     * 設定不備をここで検出し、{@link AiProviderFailureException#notStarted} で止めること。
+     * gatewayは利用上限の予約・送信前監査より前にこれを呼ぶため、設定違いでは
+     * 監査が「送信したかもしれない」にならず、上限も消費しない。
+     * {@link #generate} 側の同じ検査は二重防御として残す。
+     * local provider・test doubleは既定で何もしない。
+     */
+    default void assertSendConfiguration() {
+    }
 }

@@ -322,7 +322,9 @@ class AdminGuideTest {
     }
 
     private static String section(String text, String start, String end) {
-        int from = text.indexOf(start);
+        // 見出しは行頭で探す（#### 7. のような下位見出しや本文中の参照を章と誤認しない）
+        int from = text.indexOf("\n" + start);
+        from = from >= 0 ? from + 1 : text.indexOf(start);
         assertThat(from).as(start).isNotNegative();
         int to = text.indexOf(end, from + start.length());
         assertThat(to).as(end).isGreaterThan(from);

@@ -18,6 +18,11 @@ document.addEventListener('DOMContentLoaded', () => {
         timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
     }).formatToParts(new Date()).map(part => [part.type, part.value]));
     document.getElementById('expense-date').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
+    // 圏外下書きが同期送信されたら一覧を読み直す（#1241追加指摘と同型）。モーダルの入力は触らない。
+    window.addEventListener('ses:pwa-synced', event => {
+        const screens = (event.detail && event.detail.screens) || [];
+        if (screens.includes('expense')) loadExpenses(expensePage.current);
+    });
     loadExpenses(1);
 });
 
@@ -139,13 +144,17 @@ function isTerminalApproval(row) {
 }
 
 function receiptCellHtml(row) {
+    // #1136: 差戻しは直して再申請できるため、領収書の差替えも出す。
     const canAttach = ['下書き', '申請中'].includes(row.status)
-        && !['returned', 'conflict', 'rejected', 'withdrawn'].includes(row.approvalStatus);
+        && !['conflict', 'rejected', 'withdrawn'].includes(row.approvalStatus);
     const attachBtn = canAttach
         ? `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-action="receipt" data-id="${SES.escapeHtml(String(row.id))}" aria-label="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}" title="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}"><i class="bi bi-paperclip"></i><span class="btn-label"> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}</span></button>` : '';
     const downloadLink = row.receiptDocumentId
         ? `<a href="#" class="btn btn-sm btn-outline-info" data-download-receipt="${SES.escapeHtml(String(row.id))}" aria-label="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}" title="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}"><i class="bi bi-download"></i><span class="btn-label"> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}</span></a>` : '';
-    return attachBtn + downloadLink;
+    // #1137: 同じ領収書ファイルが他の経費でも使われていれば一覧でも注意する（申請は止めない）。
+    const duplicateWarning = row.receiptDuplicateCount > 0
+        ? `<div class="small text-warning mt-1">${SES.escapeHtml(SES.i18n.t('my.expense.receipt.duplicateWarning', [row.receiptDuplicateCount], '同じ領収書が他の経費 ' + row.receiptDuplicateCount + ' 件でも使われています'))}</div>` : '';
+    return attachBtn + downloadLink + duplicateWarning;
 }
 
 function actionCellHtml(row) {
@@ -160,6 +169,10 @@ function actionCellHtml(row) {
             buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
         }
     } else if (row.approvalStatus === 'returned' || row.approvalStatus === 'conflict') {
+        // #1136: 差戻しは編集してから再申請できる（学習計画費用は計画が正本のため出さない）。
+        if (row.approvalStatus === 'returned' && !row.learningPlanManaged) {
+            buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
+        }
         buttons.push(`<button type="button" class="btn btn-sm btn-primary me-1" data-action="resubmit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.resubmit', '再申請'))}</button>`);
         if (row.approvalStatus === 'returned' && !row.learningPlanManaged) {
             buttons.push(withdrawButtonHtml(row));
@@ -297,6 +310,11 @@ function uploadReceipt() {
         SES.toast.error(SES.i18n.t('my.expense.receipt.invalidType', '領収書はPDF・PNG・JPEG形式のファイルを選択してください'));
         return;
     }
+    // #1135: 上限（サーバーの max-file-size=10MB）超過は送る前に理由と上限を示す。
+    if (file.size > 10 * 1024 * 1024) {
+        SES.toast.error(SES.i18n.t('my.expense.receipt.tooLarge', 'ファイルは10MB以下にしてください'));
+        return;
+    }
     document.getElementById('receipt-progress').classList.remove('d-none');
     document.getElementById('receipt-upload-btn').disabled = true;
     const formData = new FormData();
@@ -305,19 +323,35 @@ function uploadReceipt() {
         method: 'POST',
         headers: SES.csrf.header(),
         body: formData
-    }).then(res => res.json()).then(data => {
+    }).then(async res => {
+        // #1135: 413等の応答はJSONでないことがあり、res.json()の失敗を握り潰すと
+        // 何も知らせずに終わる。本文をテキストで読み、JSONでなければ状態で判定する。
+        const text = await res.text();
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) { /* 非JSON応答は下で状態から判定 */ }
+        return { res, data };
+    }).then(({ res, data }) => {
         document.getElementById('receipt-progress').classList.add('d-none');
         document.getElementById('receipt-upload-btn').disabled = false;
-        if (data.code === 200) {
+        if (data && data.code === 200) {
             bootstrap.Modal.getInstance(document.getElementById('receiptModal')).hide();
             SES.toast.success(SES.i18n.t('my.expense.receipt.attached', '領収書を添付しました'));
+            // #1137: 同じ領収書が他の経費でも使われていれば添付時点で注意する（止めはしない）。
+            const duplicateCount = data.data && data.data.receiptDuplicateCount;
+            if (duplicateCount > 0) {
+                SES.toast.warning(SES.i18n.t('my.expense.receipt.duplicateWarning', [duplicateCount],
+                    '同じ領収書が他の経費 ' + duplicateCount + ' 件でも使われています'));
+            }
             loadExpenses(expensePage.current);
+        } else if (res.status === 413 || (data && data.code === 413)) {
+            SES.toast.error(SES.i18n.t('my.expense.receipt.tooLarge', 'ファイルは10MB以下にしてください'));
         } else {
-            SES.toast.error(data.message || SES.i18n.t('common.error', '処理に失敗しました'));
+            SES.toast.error((data && data.message) || SES.i18n.t('common.error', '処理に失敗しました'));
         }
     }).catch(() => {
         document.getElementById('receipt-progress').classList.add('d-none');
         document.getElementById('receipt-upload-btn').disabled = false;
+        SES.toast.error(SES.i18n.t('common.error', '処理に失敗しました'));
     });
 }
 

@@ -2,6 +2,7 @@ package com.ses.service.expense;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.entity.ApprovalRequest;
+import com.ses.entity.DocumentVersion;
 import com.ses.entity.ExpenseRequest;
 import com.ses.mapper.ApprovalRequestMapper;
 import com.ses.mapper.CustomerMapper;
@@ -37,6 +38,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -263,6 +266,81 @@ class ExpensePlanAndResubmitRulesTest {
                 .thenReturn(expense("申請中", FUTURE, "100000"));
         assertThat(adapter.snapshot(50L, Map.of()).amountSnapshot())
                 .isEqualByComparingTo("100000");
+    }
+
+    @Test
+    void 差戻し経費は編集でき申請中と承認申請の紐付けを保つ() {
+        // #1136: 差戻しは直して再申請できる。編集で下書きへ戻すと差戻し理由・履歴と
+        // 承認申請の紐付けを失うため、申請中のまま内容だけ更新しversionを進める
+        // （再申請時にengineが現在値からsnapshotを再生成する）。
+        planExpense(false);
+        ExpenseRequest expense = expense("申請中", PAST, "1280");
+        expense.setApprovalRequestId(70L);
+        expense.setReceiptDocumentId(99L);
+        when(expenseMapper.selectByIdForTenant(50L, "default")).thenReturn(expense);
+        ApprovalRequest returned = new ApprovalRequest();
+        returned.setId(70L);
+        returned.setStatus("returned");
+        when(approvalMapper.selectByIdAndTenant(70L, "default")).thenReturn(returned);
+        when(expenseMapper.update(isNull(), any())).thenReturn(1);
+
+        ExpenseRequestService.ExpenseRequestDto edited = service.updateDraft(20L, 50L,
+                new ExpenseRequestService.ExpenseDraftCommand(PAST, "交通費",
+                        new BigDecimal("1500"), null, null, "行き先を追記"));
+
+        assertThat(edited.status()).isEqualTo("申請中");
+        assertThat(edited.approvalStatus()).isEqualTo("returned");
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ExpenseRequest>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class);
+        verify(expenseMapper).update(isNull(), captor.capture());
+        assertThat(captor.getValue().getParamNameValuePairs().values())
+                .contains("申請中", "行き先を追記")
+                .doesNotContain("下書き");
+        // 承認申請との紐付けを切らない（approval_request_id=null をsetしない）
+        assertThat(captor.getValue().getSqlSet()).doesNotContain("approval_request_id");
+    }
+
+    @Test
+    void 競合経費は本人編集できない() {
+        // #1136の対象は差戻しだけ。競合（conflict）は従来どおり編集不可。
+        planExpense(false);
+        ExpenseRequest expense = expense("申請中", PAST, "1280");
+        expense.setApprovalRequestId(70L);
+        when(expenseMapper.selectByIdForTenant(50L, "default")).thenReturn(expense);
+        ApprovalRequest conflict = new ApprovalRequest();
+        conflict.setId(70L);
+        conflict.setStatus("conflict");
+        when(approvalMapper.selectByIdAndTenant(70L, "default")).thenReturn(conflict);
+
+        assertThatThrownBy(() -> service.updateDraft(20L, 50L,
+                new ExpenseRequestService.ExpenseDraftCommand(PAST, "交通費",
+                        new BigDecimal("1500"), null, null, "直した")))
+                .isInstanceOf(BusinessException.class);
+        verify(expenseMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void 同じ領収書が他の経費にあれば承認snapshotで注意する() {
+        // #1137: 領収書の最新版SHA-256が一致する他の経費があれば、承認詳細の
+        // 領収書行とpayloadに件数を出す（承認は止めない）。
+        planExpense(false);
+        ExpenseRequest expense = expense("申請中", PAST, "1280");
+        expense.setReceiptDocumentId(99L);
+        when(expenseMapper.selectByIdForTenant(50L, "default")).thenReturn(expense);
+        DocumentVersionMapper versionMapper = mock(DocumentVersionMapper.class);
+        DocumentVersion version = new DocumentVersion();
+        version.setSha256("abc123");
+        when(versionMapper.findLatestByTenantAndDocumentId("default", 99L)).thenReturn(version);
+        when(expenseMapper.countDuplicateReceiptExpenses("default", 50L, "abc123")).thenReturn(2);
+        ReflectionTestUtils.setField(adapter, "documentVersionMapper", versionMapper);
+
+        ApprovalSnapshot snapshot = adapter.snapshot(50L, Map.of());
+
+        assertThat(snapshot.payload()).containsEntry("receiptDuplicateCount", 2);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> receipt = (Map<String, Object>) snapshot.diff().get("receipt");
+        assertThat(receipt).containsEntry("after",
+                "あり（同じ領収書が他の経費 2 件でも使われています）");
     }
 
     private void planExpense(boolean planned) {

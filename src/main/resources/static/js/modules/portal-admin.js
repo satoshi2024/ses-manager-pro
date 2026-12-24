@@ -39,6 +39,11 @@
 
     let selectedOrgId = null;
 
+    // 書込み（組織作成・停止・招待・規約発行等）は管理者のみ（#1194）。営業には参照だけ出す。
+    function canAdminPortal() {
+        return $('#portalAdminCanLinkEngineer').length > 0;
+    }
+
     // ===== 組織 =====
     function renderOrgTable(orgs) {
         const rows = orgs.map(function (org) {
@@ -46,8 +51,8 @@
             const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
                 + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="' + esc(t('portalAdmin.orgs.showUsers')) + '" aria-label="' + esc(t('portalAdmin.orgs.showUsers')) + '">'
                 + t('portalAdmin.orgs.users') + '</button>'
-                + '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="' + esc(t('portalAdmin.orgs.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.orgs.changeStatus')) + '">'
-                + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button></div>';
+                + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="' + esc(t('portalAdmin.orgs.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.orgs.changeStatus')) + '">'
+                + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button>' : '') + '</div>';
             return '<tr><td>' + org.id + '</td><td>' + esc(org.organizationName || '—')
                 + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
                 + '</td><td class="text-end tabular-nums">' + esc(org.userCount == null ? 0 : org.userCount) + '</td><td class="text-end">' + actions + '</td></tr>';
@@ -116,11 +121,13 @@
             const rows = (data.records || []).map(function (user) {
                 const mfa = user.mfaEnabledAt ? t('portalAdmin.users.mfaEnabled') : t('portalAdmin.users.mfaNotConfigured');
                 const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
-                    + '<button type="button" class="btn btn-sm btn-outline-warning" data-user-status="' + user.id + '" title="' + esc(t('portalAdmin.users.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.users.changeStatus')) + '">'
+                    + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-warning" data-user-status="' + user.id + '" title="' + esc(t('portalAdmin.users.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.users.changeStatus')) + '">'
                     + (user.status === 'ACTIVE' ? t('portalAdmin.users.suspend') : t('portalAdmin.users.resume'))
                     + '</button>'
                     + '<button type="button" class="btn btn-sm btn-outline-danger" data-user-mfa="' + user.id + '" title="' + esc(t('portalAdmin.users.mfaResetTitle')) + '" aria-label="' + esc(t('portalAdmin.users.mfaResetTitle')) + '">'
                     + t('portalAdmin.users.mfaReset') + '</button>'
+                    + '<button type="button" class="btn btn-sm btn-outline-info" data-user-password-reset="' + user.id + '" title="' + esc(t('portalAdmin.users.passwordResetTitle')) + '" aria-label="' + esc(t('portalAdmin.users.passwordResetTitle')) + '">'
+                    + t('portalAdmin.users.passwordReset') + '</button>' : '')
                     + (canLinkEngineer()
                         ? '<button type="button" class="btn btn-sm btn-outline-info" data-user-engineer-link="' + user.id
                             + '" data-user-email="' + esc(user.email) + '" title="' + esc(t('portalAdmin.engineerLink.manage')) + '" aria-label="' + esc(t('portalAdmin.engineerLink.manage')) + '">'
@@ -159,6 +166,24 @@
                     SES.api.post('/api/portal-admin/users/' + userId + '/mfa-reset').then(function () {
                         Toast.success(t('common.msg.saved'));
                         loadUsers(orgId);
+                    }).catch(function (error) {
+                        reportError(error, t('common.msg.saveFail'));
+                    });
+                });
+            });
+            $('[data-user-password-reset]').on('click', function () {
+                const userId = $(this).data('user-password-reset');
+                Swal.fire({
+                    title: t('portalAdmin.users.passwordResetConfirm'),
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: t('common.btn.confirm')
+                }).then(function (result) {
+                    if (!result.isConfirmed) {
+                        return;
+                    }
+                    SES.api.post('/api/portal-admin/users/' + userId + '/password-reset').then(function () {
+                        Toast.success(t('portalAdmin.users.passwordResetSent'));
                     }).catch(function (error) {
                         reportError(error, t('common.msg.saveFail'));
                     });
@@ -245,17 +270,81 @@
     }
 
     // ===== 招待 =====
+    function invitationStatusLabel(status) {
+        const labels = {
+            ACTIVE: t('portalAdmin.invitations.status.active'),
+            USED: t('portalAdmin.invitations.status.used'),
+            EXPIRED: t('portalAdmin.invitations.status.expired'),
+            CANCELLED: t('portalAdmin.invitations.status.cancelled')
+        };
+        return labels[status] || status || '-';
+    }
+
     function loadInvitations() {
         SES.api.get('/api/portal-admin/invitations?current=1&size=100').then(function (data) {
             const rows = (data.records || []).map(function (inv) {
                 const roleLabel = inv.role === 'ADMIN'
                     ? t('portalAdmin.invitations.roleAdmin') : t('portalAdmin.invitations.roleMember');
-                return '<tr><td>' + esc(inv.email) + '</td><td>' + esc(roleLabel)
-                    + '</td><td>' + esc(portalDateTime(inv.expiresAt)) + '</td><td>' + (inv.usedAt ? t('portalAdmin.invitations.usedYes')
-                        : t('portalAdmin.invitations.usedNo')) + '</td></tr>';
+                const company = inv.organizationName
+                    ? esc(inv.organizationName) + ' <span class="text-muted small">' + esc(portalTypeLabel(inv.orgType)) + '</span>'
+                    : '—';
+                // 取消は有効な招待だけ、送り直しは有効・期限切れの招待だけに出す（#1200）
+                let actions = '';
+                if (canAdminPortal() && (inv.status === 'ACTIVE' || inv.status === 'EXPIRED')) {
+                    actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
+                        + '<button type="button" class="btn btn-sm btn-outline-info" data-invitation-resend="' + inv.id + '">'
+                        + t('portalAdmin.invitations.resend') + '</button>'
+                        + (inv.status === 'ACTIVE'
+                            ? '<button type="button" class="btn btn-sm btn-outline-warning" data-invitation-cancel="' + inv.id + '">'
+                                + t('portalAdmin.invitations.cancel') + '</button>'
+                            : '')
+                        + '</div>';
+                }
+                return '<tr><td>' + company + '</td><td>' + esc(inv.email) + '</td><td>' + esc(roleLabel)
+                    + '</td><td class="text-nowrap">' + esc(invitationStatusLabel(inv.status))
+                    + '</td><td class="text-nowrap">' + esc(portalDateTime(inv.expiresAt))
+                    + '</td><td class="text-end">' + actions + '</td></tr>';
             }).join('');
-            $('#invitationTableBody').html(rows || '<tr><td colspan="4" class="text-center text-muted">'
+            $('#invitationTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
                 + t('portalAdmin.empty') + '</td></tr>');
+            $('[data-invitation-cancel]').on('click', function () {
+                const invitationId = $(this).data('invitation-cancel');
+                Swal.fire({
+                    title: t('portalAdmin.invitations.cancelConfirm'),
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: t('common.btn.confirm')
+                }).then(function (result) {
+                    if (!result.isConfirmed) {
+                        return;
+                    }
+                    SES.api.post('/api/portal-admin/invitations/' + invitationId + '/cancel').then(function () {
+                        Toast.success(t('common.msg.saved'));
+                        loadInvitations();
+                    }).catch(function (error) {
+                        reportError(error, t('common.msg.saveFail'));
+                    });
+                });
+            });
+            $('[data-invitation-resend]').on('click', function () {
+                const invitationId = $(this).data('invitation-resend');
+                Swal.fire({
+                    title: t('portalAdmin.invitations.resendConfirm'),
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: t('common.btn.confirm')
+                }).then(function (result) {
+                    if (!result.isConfirmed) {
+                        return;
+                    }
+                    SES.api.post('/api/portal-admin/invitations/' + invitationId + '/resend').then(function () {
+                        Toast.success(t('common.msg.saved'));
+                        loadInvitations();
+                    }).catch(function (error) {
+                        reportError(error, t('common.msg.saveFail'));
+                    });
+                });
+            });
         }).catch(function (error) {
             reportError(error, t('common.msg.fetchFail'));
         });
@@ -299,9 +388,9 @@
             const rows = (data || []).map(function (s) {
                 return '<tr><td>' + s.id + '</td><td>' + esc(portalDateTime(s.issuedAt)) + '</td><td>' + esc(portalDateTime(s.lastSeenAt))
                     + '</td><td>' + esc(portalDateTime(s.expiresAt)) + '</td><td>' + esc(s.userAgent || '') + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-danger" data-session-revoke="' + s.id
+                    + '<td>' + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-danger" data-session-revoke="' + s.id
                     + '" title="' + esc(t('portalAdmin.sessions.revokeTitle')) + '" aria-label="' + esc(t('portalAdmin.sessions.revokeTitle')) + '">'
-                    + t('portalAdmin.sessions.revoke') + '</button></td></tr>';
+                    + t('portalAdmin.sessions.revoke') + '</button>' : '') + '</td></tr>';
             }).join('');
             $('#sessionTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
                 + t('portalAdmin.empty') + '</td></tr>');
@@ -356,6 +445,60 @@
     function loadTerms() {
         SES.api.get('/api/portal-admin/terms').then(function (data) {
             $('#termsCurrent').text(t('portalAdmin.terms.current') + ': ' + (data.version || ''));
+            // 現行本文を編集の起点にする。本文未登録の旧版は既定本文を出す（#1204）
+            $('#termsBody').val(data.body != null ? data.body : (data.defaultBody || ''));
+            const rows = (data.history || []).map(function (row) {
+                return '<tr><td>' + esc(row.version) + '</td><td class="text-nowrap">'
+                    + esc(portalDateTime(row.publishedAt)) + '</td><td style="white-space: pre-wrap;">'
+                    + esc(row.body || '') + '</td></tr>';
+            }).join('');
+            $('#termsHistoryTableBody').html(rows || '<tr><td colspan="3" class="text-center text-muted">'
+                + t('portalAdmin.empty') + '</td></tr>');
+        }).catch(function (error) {
+            reportError(error, t('common.msg.fetchFail'));
+        });
+    }
+
+    // ===== 組織作成の会社選択（#1195: 番号直打ちをやめ、名前で検索して選ぶ） =====
+    let orgCreateSelected = null; // {id, name}
+    let orgCreateCandidates = [];
+
+    function setOrgCreateSelected(selected) {
+        orgCreateSelected = selected;
+        const box = document.getElementById('orgCreateSelected');
+        const confirm = document.getElementById('orgCreateConfirmButton');
+        if (selected) {
+            // 確定前に、どの会社の入口を作るのか会社名で示す（番号の取り違え防止）。
+            box.textContent = SES.i18n.t('portalAdmin.orgs.selectedCompany',
+                [portalTypeLabel($('#orgCreateType').val()), selected.name]);
+            box.classList.remove('d-none');
+            confirm.disabled = false;
+        } else {
+            box.textContent = '';
+            box.classList.add('d-none');
+            confirm.disabled = true;
+        }
+    }
+
+    function loadOrgCreateCandidates() {
+        const type = $('#orgCreateType').val();
+        setOrgCreateSelected(null);
+        $('#orgCreateTarget').val('');
+        orgCreateCandidates = [];
+        const request = type === 'BP'
+            ? SES.api.get('/api/bp-companies/autocomplete')
+            : SES.api.get('/api/autocomplete/customer-options');
+        return request.then(function (rows) {
+            orgCreateCandidates = (rows || []).map(function (row) {
+                return { id: row.id, value: type === 'BP' ? row.legalName : row.name };
+            }).filter(function (row) { return row.id != null && row.value; });
+            const input = document.getElementById('orgCreateTarget');
+            SES.autocomplete.attach(input, {
+                items: orgCreateCandidates,
+                onSelect: function (item) {
+                    setOrgCreateSelected({ id: item.id, name: item.value });
+                }
+            });
         }).catch(function (error) {
             reportError(error, t('common.msg.fetchFail'));
         });
@@ -369,18 +512,31 @@
         loadTerms();
 
         // #921: 組織を作成は他モーダルと同じ Bootstrap モーダルで開く（O2: キャンセル左・確定右）
+        // #1195: 会社は番号ではなく名前で検索して候補から選ぶ。選ぶまで確定できない。
         $('#orgCreateButton').on('click', function () {
             $('#orgCreateType').val('CUSTOMER');
-            $('#orgCreateTarget').val('');
+            loadOrgCreateCandidates();
             bootstrap.Modal.getOrCreateInstance(document.getElementById('orgCreateModal')).show();
+        });
+
+        $('#orgCreateType').on('change', loadOrgCreateCandidates);
+
+        // 選択後に文字を書き換えたら選択を取り消す（表示名と送信先がずれないように）。
+        $('#orgCreateTarget').on('input', function () {
+            if (orgCreateSelected && $(this).val() !== orgCreateSelected.name) {
+                setOrgCreateSelected(null);
+            }
         });
 
         $('#orgCreateConfirmButton').on('click', function () {
             const type = $('#orgCreateType').val();
-            const target = $('#orgCreateTarget').val();
+            if (!orgCreateSelected || $('#orgCreateTarget').val() !== orgCreateSelected.name) {
+                Toast.warning(t('portalAdmin.orgs.companyRequired'));
+                return;
+            }
             const body = type === 'BP'
-                ? {type: type, bpCompanyId: Number(target)}
-                : {type: type, customerId: Number(target)};
+                ? {type: type, bpCompanyId: orgCreateSelected.id}
+                : {type: type, customerId: orgCreateSelected.id};
             SES.api.post('/api/portal-admin/orgs', body).then(function () {
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('orgCreateModal')).hide();
                 Toast.success(t('common.msg.saved'));
@@ -414,7 +570,7 @@
 
         $('#termsPublishButton').on('click', function () {
             SES.api.put('/api/portal-admin/terms',
-                { version: $('#termsVersion').val() }).then(function () {
+                { version: $('#termsVersion').val(), body: $('#termsBody').val() }).then(function () {
                 Toast.success(t('common.msg.saved'));
                 $('#termsVersion').val('');
                 loadTerms();

@@ -107,6 +107,40 @@ public class ProjectIngestionServiceImplTest {
         verify(projectService).save(any(com.ses.entity.Project.class));
     }
 
+    /** #1188: 解析に失敗した行も手入力した内容で確定できる。 */
+    @Test
+    void confirm_失敗行から手入力で確定できる() {
+        Long jobId = 2L;
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("失敗");
+        job.setVersion(3);
+        job.setErrorMessage("外部サービスを利用できません。");
+
+        when(projectIngestionMapper.selectByIdForUpdateForTenant(jobId, "default")).thenReturn(job);
+        when(projectIngestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(100L), any(), eq(3)))
+                .thenReturn(1);
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setTenantId("default");
+        when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
+        doAnswer(invocation -> {
+            com.ses.entity.Project p = invocation.getArgument(0);
+            p.setId(100L);
+            return true;
+        }).when(projectService).save(any(com.ses.entity.Project.class));
+
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
+        projectPart.setCustomerId(10L);
+        projectPart.setName("手入力案件");
+        dto.setProject(projectPart);
+
+        assertEquals(100L, service.confirm(jobId, dto));
+    }
+
     @Test
     void confirm_failsIfAlreadyConfirmed() {
         Long jobId = 1L;

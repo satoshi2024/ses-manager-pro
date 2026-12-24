@@ -15,9 +15,43 @@ window.SES_staffing = (function () {
         return (window.SES && SES.i18n && SES.i18n.t) ? SES.i18n.t(key) : fallback;
     };
 
+    /** 過配賦例外の承認状態バッジ（却下は承認待ちと区別する。#1246）。 */
+    function approvalBadge(alloc) {
+        if (alloc.approvalStatus === 'approved') {
+            return '<span class="badge bg-success text-light ms-1">' + t('staffing.timeline.approval.approved', '承認済') + '</span>';
+        }
+        if (alloc.approvalStatus === 'rejected') {
+            return '<span class="badge bg-danger text-light ms-1">' + t('staffing.timeline.approval.rejected', '却下') + '</span>';
+        }
+        if (alloc.approvalStatus === 'requested' || alloc.approvalStatus === 'in_review' || alloc.approvalStatus === 'returned') {
+            return '<span class="badge bg-warning text-dark ms-1">' + t('staffing.timeline.approval.pending', '承認待ち') + '</span>';
+        }
+        return '';
+    }
+
+    /**
+     * 過配賦例外の承認申請ボタン（#1246）。例外理由のある下書きで、未申請・却下・
+     * 取下げ・競合のときに出す。保存時点では過配賦でなくても、他の配置が先に確定
+     * すれば確定時点で過配賦になるため、保存し直さなくてもその場で（再）申請できる。
+     */
+    function btnRequestApproval(alloc, cls) {
+        const isActual = alloc.sourceContractId != null;
+        const pending = ['requested', 'in_review', 'returned'].includes(alloc.approvalStatus);
+        if (isActual || alloc.status !== STATUS_DRAFT || !alloc.exceptionReason
+                || alloc.approvalStatus === 'approved' || pending) {
+            return '';
+        }
+        const label = alloc.approvalStatus === 'rejected'
+            ? t('staffing.timeline.rerequestApproval', '再申請')
+            : t('staffing.timeline.requestApproval', '承認申請');
+        return '<button type="button" class="btn btn-sm btn-outline-warning py-0 px-1 ' + cls + '" data-alloc-id="'
+            + alloc.id + '">' + label + '</button>';
+    }
+
     // ---------------- 配置モーダル（共有） ----------------
 
     let modalEngineerId = null;   // 保存先の要員ID
+    let modalProjectId = null;    // 案件が固定されている場合の案件ID（案件詳細）
     let modalAllocationId = null; // null=新規
     let modalVersion = null;
 
@@ -27,6 +61,7 @@ window.SES_staffing = (function () {
      */
     function openAllocationModal(opts) {
         modalEngineerId = opts.engineerId;
+        modalProjectId = opts.projectId != null ? opts.projectId : null;
         modalAllocationId = opts.allocation ? opts.allocation.id : null;
         modalVersion = opts.allocation ? opts.allocation.version : null;
 
@@ -41,11 +76,15 @@ window.SES_staffing = (function () {
         $('#sa-endDate').val(alloc.endDate || '');
         $('#sa-percent').val(alloc.allocationPercent != null ? alloc.allocationPercent : '100');
         $('#sa-exceptionReason').val(alloc.exceptionReason || '');
-        $('#sa-projectId').val('');
-        $('#sa-project-wrap').toggleClass('d-none', opts.projectId != null);
+        $('#sa-projectId').empty().append($('<option>').val('').text('—'));
         $('#sa-positionId').empty();
         if (opts.projectId != null) {
             loadPositions(opts.projectId, alloc.positionId != null ? alloc.positionId : (opts.positionId != null ? opts.positionId : null));
+        } else {
+            // 要員詳細など案件が固定されていない画面では案件一覧を読み込む（#1164）。
+            // 編集時は既存配置の案件・ポジションを選択状態にする。
+            loadProjectOptions(alloc.projectId != null ? alloc.projectId : null,
+                alloc.positionId != null ? alloc.positionId : null);
         }
         onTypeChanged();
         if (opts.engineerId == null) {
@@ -57,7 +96,28 @@ window.SES_staffing = (function () {
     function onTypeChanged() {
         const type = $('#sa-type').val();
         $('#sa-position-wrap').toggleClass('d-none', type !== TYPE_PROJECT);
+        $('#sa-project-wrap').toggleClass('d-none', type !== TYPE_PROJECT || modalProjectId != null);
         $('#sa-internal-hint').toggleClass('d-none', type === TYPE_PROJECT);
+    }
+
+    /** 案件optionsをロードしてセレクトへ入れる（要員詳細用。#1164）。 */
+    function loadProjectOptions(selectedProjectId, selectedPositionId) {
+        $.ajax({
+            url: '/api/projects/options',
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200) { return; }
+                const select = $('#sa-projectId');
+                select.empty().append($('<option>').val('').text('—'));
+                (res.data || []).forEach(function (project) {
+                    $('<option>').val(project.id).text(project.name || project.id).appendTo(select);
+                });
+                if (selectedProjectId != null) {
+                    select.val(String(selectedProjectId));
+                    loadPositions(selectedProjectId, selectedPositionId);
+                }
+            }
+        });
     }
 
     /** 案件配下のポジションをロードしてセレクトへ入れる。 */
@@ -124,6 +184,10 @@ window.SES_staffing = (function () {
             Toast.error(t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください'));
             return;
         }
+        if ($('#sa-type').val() === TYPE_PROJECT && !$('#sa-positionId').val()) {
+            Toast.error(t('error.staffing.positionRequired', '案件配置にはポジションが必要です'));
+            return;
+        }
         const payload = {
             id: $('#sa-id').val() ? Number($('#sa-id').val()) : null,
             allocationType: $('#sa-type').val(),
@@ -166,6 +230,25 @@ window.SES_staffing = (function () {
                     return;
                 }
                 Toast.success(t('staffing.msg.confirmed', '配置を確定しました'));
+                reloadCurrentView();
+            },
+            error: function (xhr) {
+                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
+            }
+        });
+    }
+
+    /** 過配賦例外の承認申請（却下後の再申請を含む。#1246）。 */
+    function requestExceptionApproval(allocationId, engineerId) {
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/allocations/' + allocationId + '/exception-approval',
+            method: 'POST',
+            success: function (res) {
+                if (res.code !== 200) {
+                    Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
+                    return;
+                }
+                Toast.success(t('staffing.msg.approvalRequested', '過配賦例外の承認を申請しました。承認後に確定してください'));
                 reloadCurrentView();
             },
             error: function (xhr) {
@@ -244,6 +327,9 @@ window.SES_staffing = (function () {
                 endDate: col.position.endDate || '',
                 location: col.position.location || '',
                 allocationPercent: col.position.allocationPercent != null ? col.position.allocationPercent : 100,
+                skillsJson: col.position.skillsJson || '',
+                unitPriceMin: col.position.unitPriceMin != null ? col.position.unitPriceMin : '',
+                unitPriceMax: col.position.unitPriceMax != null ? col.position.unitPriceMax : '',
                 allocations: col.allocations || []
             };
         });
@@ -291,9 +377,8 @@ window.SES_staffing = (function () {
         const isDraft = alloc.status === STATUS_DRAFT;
         const statusClass = isActual ? 'bg-success' : (isDraft ? 'bg-warning text-dark' : 'bg-primary');
         const statusLabel = isActual ? t('staffing.timeline.actual', '実績') : (isDraft ? t('staffing.timeline.draft', '下書き') : t('staffing.timeline.plan', '計画'));
-        const approval = alloc.approvalStatus === 'approved'
-            ? '<span class="badge bg-success text-light ms-1">' + t('staffing.timeline.approval.approved', '承認済') + '</span>'
-            : (alloc.approvalStatus ? '<span class="badge bg-warning text-dark ms-1">' + t('staffing.timeline.approval.pending', '承認待ち') + '</span>' : '');
+        const approval = approvalBadge(alloc);
+        const btnApproval = btnRequestApproval(alloc, 'staff-alloc-request-approval');
         const btnEdit = isActual ? '' :
             '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 staff-alloc-edit" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.edit', '編集') + '"><i class="bi bi-pencil"></i></button>';
         const btnConfirm = isActual || !isDraft ? '' :
@@ -319,7 +404,7 @@ window.SES_staffing = (function () {
                 '    <span class="text-white fw-bold">' + SES.escapeHtml(alloc.engineerName || '—') + '</span>' +
                 '    <span class="badge ' + statusClass + ' ms-1">' + statusLabel + '</span>' + approval +
                 '  </div>' +
-                '  <div class="d-flex gap-1 flex-shrink-0">' + btnEdit + btnConfirm + btnDiscard + '</div>' +
+                '  <div class="d-flex gap-1 flex-shrink-0">' + btnApproval + btnEdit + btnConfirm + btnDiscard + '</div>' +
                 '</div>' +
                 '<div class="text-muted">' + SES.escapeHtml(alloc.allocationType || '') + ' ' +
                 (alloc.allocationPercent != null ? alloc.allocationPercent : '') + '% · ' +
@@ -408,6 +493,10 @@ window.SES_staffing = (function () {
             const alloc = cardDataOf($(this).data('alloc-id'));
             confirmAllocation(alloc.id, alloc.engineerId);
         });
+        $(document).on('click', '.staff-alloc-request-approval', function () {
+            const alloc = cardDataOf($(this).data('alloc-id'));
+            requestExceptionApproval(alloc.id, alloc.engineerId);
+        });
         $(document).on('click', '.staff-alloc-discard', function () {
             const alloc = cardDataOf($(this).data('alloc-id'));
             discardAllocation(alloc.id, alloc.engineerId);
@@ -454,7 +543,21 @@ window.SES_staffing = (function () {
         $('#sp-endDate').val(column ? (column.endDate || '') : '');
         $('#sp-location').val(column ? (column.location || '') : '');
         $('#sp-percent').val(column && column.allocationPercent != null ? column.allocationPercent : 100);
+        $('#sp-skills').val(column ? skillsTextOf(column.skillsJson) : '');
+        $('#sp-unitPriceMin').val(column ? column.unitPriceMin : '');
+        $('#sp-unitPriceMax').val(column ? column.unitPriceMax : '');
         bootstrap.Modal.getOrCreateInstance(document.getElementById('staffingPositionModal')).show();
+    }
+
+    /** skillsJson（JSON配列）をカンマ区切り表示へ。壊れた値はそのまま返す。 */
+    function skillsTextOf(skillsJson) {
+        if (!skillsJson) { return ''; }
+        try {
+            const skills = JSON.parse(skillsJson);
+            return Array.isArray(skills) ? skills.join(', ') : String(skillsJson);
+        } catch (e) {
+            return String(skillsJson);
+        }
     }
 
     function savePosition() {
@@ -473,6 +576,15 @@ window.SES_staffing = (function () {
             endDate: $('#sp-endDate').val() || null,
             location: $('#sp-location').val() || null,
             allocationPercent: Number($('#sp-percent').val() || 100),
+            // 必須スキル・単価帯（#1165/#1166補足: ヒートマップのスキル別需要と
+            // シナリオ粗利の売上に使う）。空欄はnullで明示しクリアできるようにする。
+            skillsJson: (function () {
+                const skills = ($('#sp-skills').val() || '').split(/[,、]/)
+                    .map(function (v) { return v.trim(); }).filter(function (v) { return v; });
+                return skills.length ? JSON.stringify(skills) : null;
+            })(),
+            unitPriceMin: $('#sp-unitPriceMin').val() ? Number($('#sp-unitPriceMin').val()) : null,
+            unitPriceMax: $('#sp-unitPriceMax').val() ? Number($('#sp-unitPriceMax').val()) : null,
             priority: null
         };
         const method = payload.id ? 'PUT' : 'POST';
@@ -565,9 +677,8 @@ window.SES_staffing = (function () {
             const isDraft = alloc.status === STATUS_DRAFT;
             const statusClass = isActual ? 'bg-success' : (isDraft ? 'bg-warning text-dark' : 'bg-primary');
             const statusLabel = isActual ? t('staffing.timeline.actual', '実績') : (isDraft ? t('staffing.timeline.draft', '下書き') : t('staffing.timeline.plan', '計画'));
-            const approval = alloc.approvalStatus === 'approved'
-                ? '<span class="badge bg-success text-light ms-1">' + t('staffing.timeline.approval.approved', '承認済') + '</span>'
-                : (alloc.approvalStatus ? '<span class="badge bg-warning text-dark ms-1">' + t('staffing.timeline.approval.pending', '承認待ち') + '</span>' : '');
+            const approval = approvalBadge(alloc);
+            const btnApproval = btnRequestApproval(alloc, 'st-request-approval');
             const btnEdit = isActual ? '' :
                 '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 st-edit" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.edit', '編集') + '"><i class="bi bi-pencil"></i></button>';
             const btnConfirm = isActual || !isDraft ? '' :
@@ -590,7 +701,7 @@ window.SES_staffing = (function () {
                 (alloc.exceptionReason ? ' · <span class="text-warning">' + SES.escapeHtml(alloc.exceptionReason) + '</span>' : '') +
                 '    </div>' +
                 '  </div>' +
-                '  <div class="d-flex gap-1 flex-shrink-0">' + btnEdit + btnConfirm + btnDiscard + '</div>' +
+                '  <div class="d-flex gap-1 flex-shrink-0">' + btnApproval + btnEdit + btnConfirm + btnDiscard + '</div>' +
                 '</div>'
             );
         });
@@ -600,6 +711,9 @@ window.SES_staffing = (function () {
         });
         $body.find('.st-confirm').on('click', function () {
             confirmAllocation(Number($(this).data('alloc-id')), timelineEngineerId);
+        });
+        $body.find('.st-request-approval').on('click', function () {
+            requestExceptionApproval(Number($(this).data('alloc-id')), timelineEngineerId);
         });
         $body.find('.st-discard').on('click', function () {
             discardAllocation(Number($(this).data('alloc-id')), timelineEngineerId);

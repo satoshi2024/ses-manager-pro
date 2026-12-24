@@ -46,8 +46,13 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // Fetch initial data (defaulting to those ending soon to prevent heavy rendering)
-    fetchData(true);
+    // #1175: 初期表示は全員。以前は「30日以内空き」だけが初期値で、該当0人だと
+    // 説明のない空グラフになり、絞り込みが掛かっていること自体が分からなかった。
+    fetchData(false);
+
+    document.getElementById('availabilityShowAllBtn').addEventListener('click', function() {
+        fetchData(false);
+    });
 
     filterForm.addEventListener('submit', function(e) {
         e.preventDefault();
@@ -84,11 +89,13 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(res => res.json())
             .then(response => {
                 if (response.code === 200) {
-                    let engineers = response.data.engineers;
+                    const allEngineers = response.data.engineers || [];
+                    let engineers = allEngineers;
                     if (onlyEndingSoon) {
                         engineers = engineers.filter(e => e.endingSoon);
                     }
                     currentEngineers = engineers;
+                    renderAvailabilityStatus(engineers.length, allEngineers.length, onlyEndingSoon);
                     lastFromStr = from;
                     lastToStr = to;
                     renderChart(engineers, from, to);
@@ -101,6 +108,29 @@ document.addEventListener('DOMContentLoaded', function() {
                 console.error(err);
                 Toast.error(SES.i18n.t('common.msg.networkError'));
             });
+    }
+
+    // #1175: 表示中の絞り込みと件数を常に出し、0件のときは理由と全員表示への導線を出す。
+    function renderAvailabilityStatus(count, total, onlyEndingSoon) {
+        const statusEl = document.getElementById('availabilityStatus');
+        const emptyEl = document.getElementById('availabilityEmpty');
+        const containerEl = document.getElementById('timelineContainer');
+        filterEndingSoonBtn.setAttribute('aria-pressed', onlyEndingSoon ? 'true' : 'false');
+        filterEndingSoonBtn.classList.toggle('btn-warning', onlyEndingSoon);
+        filterEndingSoonBtn.classList.toggle('btn-secondary', !onlyEndingSoon);
+        statusEl.textContent = onlyEndingSoon
+            ? SES.i18n.t('availability.calendar.showingEndingSoon', { count: count, total: total })
+            : SES.i18n.t('availability.calendar.showingAll', { count: count });
+        if (count === 0) {
+            document.getElementById('availabilityEmptyText').textContent = onlyEndingSoon
+                ? SES.i18n.t('availability.calendar.emptyEndingSoon')
+                : SES.i18n.t('availability.calendar.empty');
+            emptyEl.classList.remove('d-none');
+            containerEl.classList.add('d-none');
+        } else {
+            emptyEl.classList.add('d-none');
+            containerEl.classList.remove('d-none');
+        }
     }
 
     function renderChart(engineers, fromStr, toStr) {

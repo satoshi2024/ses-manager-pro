@@ -49,6 +49,12 @@ public final class BackupWriteGate {
      */
     public static final String REJECTED_ATTRIBUTE = BackupWriteGate.class.getName() + ".REJECTED";
 
+    /**
+     * 503 にした理由が自己フェンス（FENCED。DB 障害等）である印の request 属性（#1211）。{@code CustomErrorController} は、
+     * この属性があればバックアップ中の文言ではなく障害の文言でエラーページを描く。
+     */
+    public static final String REJECTED_FENCED_ATTRIBUTE = BackupWriteGate.class.getName() + ".REJECTED_FENCED";
+
     /** gate の状態（instance の行の {@code gate_state}、metric {@code ses_backup_quiesce_gate_state} の値）。 */
     public enum State {
         UNARMED(0), OPEN(1), CLOSING(2), CLOSED(3), FENCED(4), SHUTDOWN(5), DISABLED(6);

@@ -56,7 +56,29 @@ public class CopilotExecutionContextFactory {
     }
 
     public CopilotExecutionContext create() {
-        assertLegalEntityReady();
+        return create(true);
+    }
+
+    /**
+     * legacy AI（マッチング・提案文・チャット）用 context（#1184）。
+     *
+     * <p>経営Copilotの集計は法人未設定行を混ぜ得るため {@link #create()} の readiness
+     * （全表の法人backfill完了）を維持する。一方 legacy 入口は対象・候補の全てを
+     * context 法人との完全一致で絞る（{@code LegacyAiEndpointBoundary} の対象検査、
+     * {@code RuleMatchingEngine} の候補 {@code legal_entity_id =} 条件）ため、法人未設定
+     * （NULL）や他法人の行は候補から外れるだけで混入しない。見本データ等の法人未設定行が
+     * 1件残るだけで全員のマッチング・提案文が503になるのを避けるため、ここでは
+     * 全表 readiness を要求しない。利用者自身の法人context（tenant・法人・scope snapshot）は
+     * {@link #create()} と同じく必須であり、法人分離・権限は緩めない。</p>
+     */
+    public CopilotExecutionContext createForLegacyAi() {
+        return create(false);
+    }
+
+    private CopilotExecutionContext create(boolean requireLegalEntityReady) {
+        if (requireLegalEntityReady) {
+            assertLegalEntityReady();
+        }
         java.time.Instant asOf = clock.instant();
         String configuredTenantId = legalEntityContextService.requireTenantId();
         if (configuredTenantId == null || configuredTenantId.isBlank() || SecurityUtils.currentRole() == null) {

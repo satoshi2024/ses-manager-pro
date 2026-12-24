@@ -173,8 +173,10 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
             // フッタ（契約番号・n/全体）と末尾の甲乙署名欄を付ける（#829）。
             // 生成時点は下書きのため電子署名表示は付けない（締結済みPDFはCloudSign artifact）。
             com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+            // 署名欄ラベルは表示言語で解決するため、区切りコロンの書式も同じ言語で渡す
             ContractTemplatePdfRenderer renderer = new ContractTemplatePdfRenderer(
-                    baseFont, c.getContractNo(), signatureLabels());
+                    baseFont, c.getContractNo(), signatureLabels(),
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
             ContractTemplatePdfRenderer.Signature signature = new ContractTemplatePdfRenderer.Signature(
                     resolved.partyA(), resolved.partyB(), false, null);
             try (java.io.OutputStream out = Files.newOutputStream(pdf)) {
@@ -455,6 +457,13 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
         if (!Objects.equals(d.getTemplateVersion(), request.templateVersion())
                 || !Objects.equals(d.getRecipientName(), request.recipientName())
                 || !Objects.equals(d.getRecipientEmail(), request.recipientEmail())) {
+            throw BusinessException.of("error.contract.document.payloadChanged");
+        }
+        // 件名はサーバ規則（契約形態＋契約番号。#1182）と一致するものだけ受付ける。
+        // 画面表示と実際に送られる件名がずれないようにする。
+        String expectedTitle = com.ses.service.cloudsign.CloudSignDocumentTitle.of(
+                c.getContractType(), c.getContractNo());
+        if (!expectedTitle.equals(request.title())) {
             throw BusinessException.of("error.contract.document.payloadChanged");
         }
         // 送信直前に原本PDFの存在・正規化path・magic/終端・size・保存hash一致を検査（HFP-02-AC-03-01）

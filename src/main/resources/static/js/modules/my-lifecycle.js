@@ -32,6 +32,7 @@ SES.myLifecycle = {
             this.renderCases(cases);
         } catch (e) {
             console.error(e);
+            if (e && e.notLinked) return; // #1192: 共通案内を表示済み
             const tbody = document.getElementById('myCasesTableBody');
             if (tbody) {
                 tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">'
@@ -83,7 +84,7 @@ SES.myLifecycle = {
                     <td style="min-width: 140px;">
                         <div class="d-flex align-items-center gap-2">
                             <div class="progress flex-grow-1 bg-dark" style="height: 6px;">
-                                <div class="progress-bar bg-success" style="width: ${pct}%"></div>
+                                <div class="progress-bar bg-success" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${SES.escapeHtml(SES.i18n.t('lifecycle.progress', '進捗'))}" style="width: ${pct}%"></div>
                             </div>
                             <span class="small text-muted">${completed}/${total}</span>
                         </div>
@@ -115,6 +116,7 @@ SES.myLifecycle = {
             this.renderPendingTasks(tasks);
         } catch (e) {
             console.error(e);
+            if (e && e.notLinked) return; // #1192: 共通案内を表示済み
             const list = document.getElementById('myPendingTasksList');
             if (list) {
                 list.innerHTML = '<li class="list-group-item bg-transparent text-center py-4 text-muted">'
@@ -418,7 +420,9 @@ SES.myLifecycle = {
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
         document.getElementById('myProgressSummary').textContent = SES.i18n.t('lifecycle.my.progressSummary', [String(done), String(total)]);
         document.getElementById('myProgressPercentage').textContent = `${pct}%`;
-        document.getElementById('myProgressBar').style.width = `${pct}%`;
+        const myProgressBarEl = document.getElementById('myProgressBar');
+        myProgressBarEl.style.width = `${pct}%`;
+        myProgressBarEl.setAttribute('aria-valuenow', String(pct));
 
         this.renderDetailTasks(tasks, caseDto.status);
     },

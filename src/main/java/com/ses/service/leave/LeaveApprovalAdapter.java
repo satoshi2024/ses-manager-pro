@@ -67,6 +67,10 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
     /** 全社の月次締め（t_monthly_closing）の承認時再判定（#741）。 */
     private final MonthlyClosingService monthlyClosingService;
 
+    /** 出勤記録との競合判定（#1134）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EmployeeAttendanceMapper employeeAttendanceMapper;
+
     @Override
     public String requestType() {
         return REQUEST_TYPE;
@@ -125,6 +129,9 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         }
         // 申請後に全社の月次締めが済んだ月は承認しない（#741。締め行ロックで締め確定と直列化）。
         assertCompanyMonthOpen(leave);
+        // #1134: 申請後に出勤記録が入った日・勤怠が承認済になった月は承認しない
+        // （承認済の月のleave_minutesを後から変えず、勤怠の差戻しを先に求める）。
+        LeaveAttendanceConflict.assertNoConflict(leave, employeeAttendanceMapper, attendanceMonthMapper);
         assertBalanceAtApproval(leave);
         Map<LocalDate, Integer> byMonth = monthMinutes(leave);
         assertMinutesUnchanged(leave, byMonth);
@@ -212,7 +219,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         leaveLedgerMapper.insert(LeaveLedger.builder()
                 .engineerId(leave.getEngineerId())
                 .legalEntityId(leave.getLegalEntityId())
-                .leaveType(leave.getLeaveType())
+                // #1133: 半休・時間休の消化は有給残数から引く（申請分だけ1回）。
+                .leaveType(LeaveMinutesCalculator.balanceType(leave.getLeaveType()))
                 .ledgerType("CONSUME")
                 .amountMinutes(leave.getRequestedMinutes())
                 .entryDate(leave.getStartDate())
@@ -237,7 +245,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         // 要員ロック保持中に台帳を current read で再読込（他txのCONSUME確定後の残高を見る）
         List<LeaveLedger> rows = leaveLedgerMapper.selectList(new LambdaQueryWrapper<LeaveLedger>()
                 .eq(LeaveLedger::getEngineerId, engineerId)
-                .eq(LeaveLedger::getLeaveType, leaveType)
+                // #1133: 旧データの半休・時間休名義の台帳も有給残数へ合算する。
+                .in(LeaveLedger::getLeaveType, LeaveMinutesCalculator.balanceGroupTypes(leaveType))
                 .orderByAsc(LeaveLedger::getId)
                 .last("FOR UPDATE"));
         return rows.stream()
@@ -335,6 +344,10 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         if (CLOSED.equals(month.getStatus())) {
             throw BusinessException.of(400, "error.leave.closedMonth");
         }
+        // #1134: 承認済の勤怠月のleave_minutesは承認・取消で変えない（差戻しが先）。
+        if (LeaveAttendanceConflict.MONTH_APPROVED.equals(month.getStatus())) {
+            throw BusinessException.of(400, "error.leave.attendanceMonthApproved");
+        }
         int current = month.getLeaveMinutes() == null ? 0 : month.getLeaveMinutes();
         int next = add ? current + minutes : current - minutes;
         if (next < 0) {
@@ -373,7 +386,9 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
 
     private boolean isBalanceManaged(String leaveType) {
         String types = systemConfigService.getString("leave.balance.types", "有給,半休,時間休,代休,特別休暇");
-        return types != null && Arrays.asList(types.split(",")).contains(leaveType);
+        // #1133: 半休・時間休は有給残数の管理対象（設定に群のいずれかがあれば対象）。
+        return types != null && Arrays.asList(types.split(",")).stream()
+                .anyMatch(LeaveMinutesCalculator.balanceGroupTypes(leaveType)::contains);
     }
 
     private LeaveRequest leave(Long targetId) {

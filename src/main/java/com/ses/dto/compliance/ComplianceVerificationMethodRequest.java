@@ -1,5 +1,6 @@
 package com.ses.dto.compliance;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -9,8 +10,11 @@ import java.time.LocalDate;
  */
 @Data
 public class ComplianceVerificationMethodRequest {
+    @Size(max = 50, message = "error.compliance.validation.methodCodeTooLong")
     private String methodCode;
+    @Size(max = 200, message = "error.compliance.validation.methodNameTooLong")
     private String methodName;
+    @Size(max = 1000, message = "error.compliance.validation.descriptionTooLong")
     private String description;
     private Boolean enabled;
     private LocalDate effectiveFrom;

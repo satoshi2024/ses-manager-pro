@@ -164,9 +164,16 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
             // 超過は実績と上限だけを引数にする（RULE6は分数でなく回数。文言側で単位を持つ）。
             String message = notificationMessage(finding);
             for (Long userId : recipients) {
+                // #1225: 要員本人は雇用勤怠の管理画面（menu=work-record）を開けないため、
+                // 本人のマイ勤怠へ寄せる。上長・HR・管理者は従来どおり管理画面へ。
+                SysUser recipient = sysUserMapper.selectByIdAndTenant(userId,
+                        AccountingTenantContextHolder.requireTenantContext());
+                boolean self = recipient != null && "要員".equals(recipient.getRole());
                 notificationService.publishToUser(userId, "OVERTIME_COMPLIANCE",
                         "時間外コンプライアンス", message,
-                        com.ses.common.constant.NotificationLinks.attendance(targetMonth.toString(), engineerId), dedupeKey, MENU_KEY);
+                        self ? com.ses.common.constant.NotificationLinks.myTimesheet(targetMonth.toString())
+                                : com.ses.common.constant.NotificationLinks.attendance(targetMonth.toString(), engineerId),
+                        dedupeKey, self ? "my-timesheet" : MENU_KEY);
             }
             markNotified(engineerId, targetMonth, warningCode);
         }

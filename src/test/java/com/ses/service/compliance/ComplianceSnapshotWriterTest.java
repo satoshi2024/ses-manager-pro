@@ -147,6 +147,28 @@ class ComplianceSnapshotWriterTest {
     }
 
     @Test
+    void 個別契約書との差異と比較相手が変わってもsnapshotの内容hashは変わらない() {
+        // #1089: 差異と比較相手のsnapshot IDをhashに入れると、個別契約書を
+        // 交付するたびに比較相手が自分自身へ進み、内容が同じでも毎回
+        // 新しいsnapshotと交付記録が増える。
+        ComplianceSnapshotWriter.PrintedValues base = writer.resolvePrintedValues(contract, profile);
+        ComplianceSnapshotWriter.PrintedValues afterDelivery = new ComplianceSnapshotWriter.PrintedValues(
+                base.partyName(), base.partyAddress(), base.partyRepresentative(),
+                base.dispatchOfficeName(), base.dispatchOfficeAddress(),
+                base.dispatchOfficePhone(), base.dispatchLicenseNumber(),
+                base.customerName(), base.workplaceName(), base.workplaceAddress(),
+                base.workplacePhone(), base.organizationUnit(), base.organizationHeadTitle(),
+                base.organizationUnitPhone(), base.laborAgreementValidTo(),
+                base.workplaceLimitationDate(), base.organizationLimitationDate(),
+                base.limitationExemptionType(), base.limitationExemptionBasis(),
+                base.limitationAssessed(), base.contractNo(), base.contractDate(),
+                base.breakDetailsSnapshot(), "なし", "999");
+
+        assertThat(writer.snapshotHash(profile, afterDelivery))
+                .isEqualTo(writer.snapshotHash(profile, base));
+    }
+
+    @Test
     void 会社名変更で新版になり発行済みsnapshotは変わらない() {
         ContractComplianceSnapshot first = writer.ensureSnapshot(contract, profile);
         issuer.set(issuer("新派遣元株式会社", "代表取締役 山田"));

@@ -120,6 +120,11 @@ public interface ExternalAccountService {
      */
     List<ExternalAccountSystem> getAllSystems();
 
+    /** 無効化済みも含む外部システム一覧（管理画面で再有効化するため。#1157）。 */
+    default List<ExternalAccountSystem> getAllSystems(boolean includeInactive) {
+        return getAllSystems();
+    }
+
     /**
      * 外部システムを新規作成または更新する
      */

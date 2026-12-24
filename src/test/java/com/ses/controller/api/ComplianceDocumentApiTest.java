@@ -178,6 +178,102 @@ class ComplianceDocumentApiTest {
     }
 
     @Test
+    void 版IDが欠けた既存交付記録でも伏せ字版だけが渡り特定できなければ止まる() throws Exception {
+        // #1106: 初回生成で版IDがNULLになった既存行の再現。sha256が残っていれば
+        // 版を特定して直し、特定できなければ全項目版を渡さずに403で止める。
+        // #1100: 交付した帳票の3つの版は確定し、タイトルで版を見分けられる。
+        long contractId = insertContractWithProfile();
+        long deliveryId = generate(contractId, "EMPLOYMENT_CONDITIONS_STATEMENT", "EMAIL");
+        String download = "/api/contracts/" + contractId
+                + "/compliance-documents/" + deliveryId + "/download";
+
+        assertEquals(3, queryInt("SELECT COUNT(*) FROM t_document "
+                + "WHERE document_type='EMPLOYMENT_CONDITIONS_STATEMENT' AND status='CONFIRMED'"),
+                "交付した帳票の3つの版が確定する");
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM t_document "
+                + "WHERE document_type='EMPLOYMENT_CONDITIONS_STATEMENT' AND title LIKE '%（全項目）'"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM t_document "
+                + "WHERE document_type='EMPLOYMENT_CONDITIONS_STATEMENT' AND title LIKE '%（伏せ字）'"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM t_document "
+                + "WHERE document_type='EMPLOYMENT_CONDITIONS_STATEMENT' AND title LIKE '%（限定）'"));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_document_delivery WHERE id=" + deliveryId
+                + " AND (full_document_version_id IS NULL OR mask_document_version_id IS NULL"
+                + " OR limited_document_version_id IS NULL)"),
+                "生成直後から3つの版IDが入る");
+
+        byte[] adminPdf = mockMvc.perform(get(download))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+
+        // 版IDだけが欠けた既存行: sha256から直して伏せ字版・限定版を渡す
+        jdbcTemplate.update("UPDATE t_document_delivery SET full_document_version_id=NULL,"
+                + " mask_document_version_id=NULL, limited_document_version_id=NULL WHERE id=?",
+                deliveryId);
+        byte[] managerPdf = mockMvc.perform(get(download)
+                        .with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(managerPdf).isNotEqualTo(adminPdf);
+        byte[] salesPdf = mockMvc.perform(get(download)
+                        .with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(salesPdf).isNotEqualTo(adminPdf);
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_document_delivery WHERE id=" + deliveryId
+                + " AND (full_document_version_id IS NULL OR mask_document_version_id IS NULL"
+                + " OR limited_document_version_id IS NULL)"),
+                "欠けていた版IDが直る");
+
+        // sha256も無く版を特定できない行: 伏せ字対象者には全項目版を渡さない
+        jdbcTemplate.update("UPDATE t_document_delivery SET mask_document_version_id=NULL,"
+                + " mask_document_sha256=NULL, limited_document_version_id=NULL,"
+                + " limited_document_sha256=NULL WHERE id=?", deliveryId);
+        mockMvc.perform(get(download).with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(download).with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(download)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 待遇明示書は契約画面から営業とマネージャーが一覧もダウンロードもできない() throws Exception {
+        // #1106追加指摘: 派遣時の待遇明示書は管理者・HRと本人だけ（#1026）。
+        // 区分版（伏せ字・限定）でも営業・マネージャーには渡さず、一覧にも出さない。
+        long contractId = insertContractWithProfile();
+        long deliveryId = generate(contractId, "EMPLOYMENT_CONDITIONS_STATEMENT", "EMAIL");
+        // 生成済み交付行を派遣時の待遇明示書として扱う（版・PDFはそのまま使う）。
+        jdbcTemplate.update("UPDATE t_document_delivery SET document_type='DISPATCH_TREATMENT_STATEMENT'"
+                + " WHERE id=?", deliveryId);
+        String list = "/api/contracts/" + contractId + "/compliance-documents";
+        String download = list + "/" + deliveryId + "/download";
+
+        // 管理者・HRは一覧・ダウンロード可
+        mockMvc.perform(get(list)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mockMvc.perform(get(list).with(tenantAuthentication(4L, "HR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mockMvc.perform(get(download)).andExpect(status().isOk());
+        mockMvc.perform(get(download).with(tenantAuthentication(4L, "HR")))
+                .andExpect(status().isOk());
+
+        // マネージャー・営業は一覧に出ず、直接URLでも403
+        mockMvc.perform(get(list).with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mockMvc.perform(get(list).with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mockMvc.perform(get(download).with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(download).with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isForbidden());
+        // 未知のroleも403（fail-closed。全項目版へ落とさない）
+        mockMvc.perform(get(download).with(tenantAuthentication(5L, "監査")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     @WithMockUser(username = "1", roles = "営業")
     void 営業は一覧とmaskedDownloadができ生成は403() throws Exception {
         long contractId = insertContractWithProfile();

@@ -105,6 +105,8 @@ public class FeatureSwitchFilter extends OncePerRequestFilter {
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("X-Frame-Options", "DENY");
         response.setHeader("X-XSS-Protection", "0");
+        // security chain を通らない遮断応答にも全応答共通の Referrer-Policy を付ける（#1187 追加指摘）
+        response.setHeader("Referrer-Policy", "no-referrer");
         if (request.isSecure()) {
             response.setHeader("Strict-Transport-Security", "max-age=31536000 ; includeSubDomains");
         }

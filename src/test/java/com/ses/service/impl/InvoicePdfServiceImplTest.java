@@ -296,6 +296,24 @@ class InvoicePdfServiceImplTest {
         assertEquals(1, occurrences(over, "2026年11月1日"), over);
     }
 
+    /** #1252: 埋込み済み旧明細を英語で出すと定型語が英語になり、開き括弧「（」が消えない。 */
+    @Test
+    void buildModel_埋込み済み旧明細の英語でも開き括弧と定型語が保たれること() {
+        var model = InvoicePdfServiceImpl.buildModel(embeddedDetail(), null, null, null,
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.ENGLISH),
+                java.util.Locale.ENGLISH);
+
+        String base = model.rows().get(0).content();
+        assertTrue(base.contains("SES Service Fee (Base) K.Y"), base);
+        assertTrue(base.contains("Project: 基幹刷新 / Period 2026/11/1〜2026/11/30"
+                + " / Actual 190.25h（Settlement range 140.00h〜180.00h）"), base);
+        assertFalse(base.contains("190.25hSettlement"), base);
+        assertEquals("lot", model.rows().get(0).unit());
+        String over = model.rows().get(1).content();
+        assertTrue(over.contains("Overtime Adjustment K.Y"), over);
+        assertTrue(over.contains("Actual 190.25h − Upper limit 180.00h"), over);
+    }
+
     /** 中1: 新規detail「案件: {案件名}」に期間・実績・精算幅の語を含んでも専用列を消さない。 */
     @Test
     void buildModel_案件名に期間実績精算幅を含んでも専用列が出ること() {
@@ -413,5 +431,136 @@ class InvoicePdfServiceImplTest {
         } finally {
             reader.close();
         }
+    }
+
+    /** #1252: 英語PDFでは定型品目・単位・精算説明・定型件名も英語になる（自由入力は原文）。 */
+    @Test
+    void buildModel_英語では定型品目と単位と精算説明と件名が英語になること() {
+        InvoiceDetailDto detail = sampleDetail();
+        detail.setSubject("2026年11月分 SES業務委託料");
+        detail.setTaxable10(new BigDecimal("950000"));
+        detail.setTax10(new BigDecimal("95000"));
+        InvoiceItem base = newItem(1, "BASE", "SES業務委託料（基本）", "1", "式", "900000", "900000", "10");
+        base.setDetailText("案件: 基幹刷新");
+        base.setWorkPeriodFrom(LocalDate.of(2026, 11, 1));
+        base.setWorkPeriodTo(LocalDate.of(2026, 11, 30));
+        base.setActualHours(new BigDecimal("190"));
+        base.setSettlementMin(new BigDecimal("140"));
+        base.setSettlementMax(new BigDecimal("180"));
+        InvoiceItem over = newItem(2, "OVER", "超過精算", "10", "h", "5000", "50000", "10");
+        over.setDetailText("実績 190.00h − 上限 180.00h");
+        InvoiceItem under = newItem(3, "UNDER", "控除精算", "10", "h", "-5000", "-50000", "10");
+        under.setDetailText("下限 140.00h − 実績 130.00h");
+        InvoiceItem manual = newItem(4, "EXPENSE", "自由入力品目", "1", "回", "12000", "12000", "EXEMPT");
+        manual.setDetailText("自由な補足");
+        detail.setItems(List.of(base, over, under, manual));
+
+        var model = InvoicePdfServiceImpl.buildModel(detail, null, null, null,
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.ENGLISH),
+                java.util.Locale.ENGLISH);
+
+        assertEquals("2026-11 SES Service Fee", model.header().subject());
+        String baseContent = model.rows().get(0).content();
+        assertTrue(baseContent.contains("SES Service Fee (Base)"), baseContent);
+        assertTrue(baseContent.contains("Project: 基幹刷新"), baseContent);
+        assertTrue(baseContent.contains("Actual 190.00h"), baseContent);
+        assertTrue(baseContent.contains("Settlement range 140h〜180h"), baseContent);
+        assertEquals("lot", model.rows().get(0).unit());
+        String overContent = model.rows().get(1).content();
+        assertTrue(overContent.contains("Overtime Adjustment"), overContent);
+        assertTrue(overContent.contains("Actual 190.00h − Upper limit 180.00h"), overContent);
+        String underContent = model.rows().get(2).content();
+        assertTrue(underContent.contains("Deduction Adjustment"), underContent);
+        assertTrue(underContent.contains("Lower limit 140.00h − Actual 130.00h"), underContent);
+        // 自由入力の品目・補足・単位は勝手に翻訳しない
+        assertTrue(model.rows().get(3).content().contains("自由入力品目"), model.rows().get(3).content());
+        assertTrue(model.rows().get(3).content().contains("自由な補足"), model.rows().get(3).content());
+        assertEquals("回", model.rows().get(3).unit());
+        // 法定文言の日本語併記は1回だけ
+        assertTrue(model.totalLines().stream().anyMatch(line -> line.contains("Tax（消費税）")),
+                model.totalLines().toString());
+        assertTrue(model.totalLines().stream().noneMatch(line -> line.contains("消費税（消費税）")),
+                model.totalLines().toString());
+    }
+
+    /** #1252: 未対応言語（fr）は一貫して日本語へ倒れ、税行が「消費税（消費税）」にならない。 */
+    @Test
+    void buildModel_未対応言語frでは日本語に倒れて税行が二重にならないこと() {
+        InvoiceDetailDto detail = sampleDetail();
+        detail.setSubject("2026年11月分 SES業務委託料");
+        detail.setTaxable10(new BigDecimal("900000"));
+        detail.setTax10(new BigDecimal("90000"));
+        detail.setExemptAmount(new BigDecimal("12000"));
+        InvoiceItem base = newItem(1, "BASE", "SES業務委託料（基本）", "1", "式", "900000", "900000", "10");
+        base.setDetailText("案件: 基幹刷新");
+        InvoiceItem over = newItem(2, "OVER", "超過精算", "10", "h", "5000", "50000", "10");
+        over.setDetailText("実績 190.00h − 上限 180.00h");
+        detail.setItems(List.of(base, over));
+
+        java.util.Locale fr = java.util.Locale.forLanguageTag("fr");
+        var model = InvoicePdfServiceImpl.buildModel(detail, null, null, null,
+                InvoicePdfServiceImpl.Labels.defaults(fr), fr);
+
+        assertEquals("2026年11月分 SES業務委託料", model.header().subject());
+        assertTrue(model.rows().get(0).content().contains("SES業務委託料（基本）"),
+                model.rows().get(0).content());
+        assertTrue(model.rows().get(0).content().contains("案件: 基幹刷新"),
+                model.rows().get(0).content());
+        assertEquals("式", model.rows().get(0).unit());
+        assertTrue(model.rows().get(1).content().contains("実績 190.00h − 上限 180.00h"),
+                model.rows().get(1).content());
+        assertTrue(model.totalLines().stream().anyMatch(line -> line.contains("消費税:")),
+                model.totalLines().toString());
+        assertTrue(model.totalLines().stream().noneMatch(line -> line.contains("消費税（消費税）")),
+                model.totalLines().toString());
+        assertTrue(model.totalLines().stream().noneMatch(line -> line.contains("対象外（対象外）")),
+                model.totalLines().toString());
+    }
+
+    /**
+     * #1252: legacy明細の品目「定型品目名 要員名 様 / 案件名」
+     * （システム生成 description の書式）は英語でも定型部分だけ変換され、
+     * 要員名・案件名は原文のまま。自由入力品目は変換しない。
+     */
+    @Test
+    void buildModel_legacy明細の要員名と案件名付き定型品目は定型部分だけ英語になること() {
+        InvoiceDetailDto detail = sampleDetail();
+        InvoiceItem base = new InvoiceItem();
+        base.setDescription("SES業務委託料（基本） K.Y 様 / 基幹刷新");
+        base.setAmount(new BigDecimal("900000"));
+        InvoiceItem over = new InvoiceItem();
+        over.setDescription("超過精算 K.Y 様 / 基幹刷新");
+        over.setAmount(new BigDecimal("51250"));
+        InvoiceItem dispatch = new InvoiceItem();
+        dispatch.setDescription("派遣料金（基本） K.Y 様");
+        dispatch.setAmount(new BigDecimal("800000"));
+        InvoiceItem manual = new InvoiceItem();
+        manual.setDescription("自由入力品目 山田 様 / 基幹刷新");
+        manual.setAmount(new BigDecimal("12000"));
+        detail.setItems(List.of(base, over, dispatch, manual));
+
+        var model = InvoicePdfServiceImpl.buildModel(detail, null, null, null,
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.ENGLISH),
+                java.util.Locale.ENGLISH);
+
+        assertEquals("SES Service Fee (Base) K.Y / 基幹刷新", model.rows().get(0).content());
+        assertEquals("Overtime Adjustment K.Y / 基幹刷新", model.rows().get(1).content());
+        assertEquals("Staff Dispatch Fee (Base) K.Y", model.rows().get(2).content());
+        assertEquals("自由入力品目 山田 様 / 基幹刷新", model.rows().get(3).content());
+    }
+
+    /** #1252: 未対応言語（fr）は変換関数を直接呼んでも原文のまま（様落ち・返還の二重付けなし）。 */
+    @Test
+    void localize_未対応言語frでは件名品目補足単位とも原文のままであること() {
+        java.util.Locale fr = java.util.Locale.forLanguageTag("fr");
+        assertEquals("2026年11月分 業務委託料（返還）",
+                InvoicePdfServiceImpl.localizeSubject("2026年11月分 業務委託料（返還）", fr));
+        assertEquals("SES業務委託料（基本） K.Y 様 / 基幹刷新",
+                InvoicePdfServiceImpl.localizeItemName("SES業務委託料（基本） K.Y 様 / 基幹刷新", fr));
+        assertEquals("実績 190.25h（精算幅 140.00h〜180.00h）",
+                InvoicePdfServiceImpl.localizeDetail("実績 190.25h（精算幅 140.00h〜180.00h）",
+                        InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.ENGLISH), fr));
+        assertEquals("式", InvoicePdfServiceImpl.localizeUnit("式",
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.ENGLISH), fr));
     }
 }

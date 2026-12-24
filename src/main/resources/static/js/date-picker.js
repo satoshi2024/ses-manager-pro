@@ -280,12 +280,12 @@
     function close() {
         if (popup) popup.remove();
         popup = null;
+        // #1233: 入力欄は textbox のままなので aria-expanded は付けられない
+        // (aria-allowed-attr)。開閉は aria-haspopup / aria-controls で示す。
         if (current) {
-            current.input.setAttribute('aria-expanded', 'false');
             current.input.removeAttribute('aria-controls');
         }
         if (lastInput) {
-            lastInput.setAttribute('aria-expanded', 'false');
             lastInput.removeAttribute('aria-controls');
         }
         current = null;
@@ -330,6 +330,11 @@
         }
         input.value = value;
         setValidity(input, '');
+        // 合成イベントは未保存判定（isTrusted）に見えないため、利用者の確定として明示する。
+        // モーダルの外では何もしない（common.jsが無い画面でも壊れない）。
+        if (window.SES && SES.unsavedGuard && SES.unsavedGuard.markTouched) {
+            SES.unsavedGuard.markTouched(input);
+        }
         fireInputChange(input);
         return true;
     }
@@ -826,7 +831,6 @@
         // Tab 到達でき、モーダルより背面に隠れない。位置は fixed のまま。
         var host = input.closest('.swal2-container') || input.closest('.modal') || document.body;
         host.appendChild(popup);
-        input.setAttribute('aria-expanded', 'true');
         input.setAttribute('aria-controls', POPUP_ID);
         render();
         document.addEventListener('mousedown', onOutside, true);
@@ -845,13 +849,22 @@
         // （0930 / 202612220930 等）を受け付けるため numeric のままでよい。
         input.setAttribute('inputmode', 'numeric');
         input.setAttribute('aria-haspopup', 'dialog');
-        input.setAttribute('aria-expanded', 'false');
         if (!input.getAttribute('placeholder')) {
             input.setAttribute('placeholder',
                 { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',
                   'datetime-local': 'yyyy-MM-ddTHH:mm' }[type]);
         }
-        input.addEventListener('focus', function () { if (!suppressOpen) open(input); });
+        // #1127: SweetAlert2は開いた直後に入力欄へ自動フォーカスするため、focusで
+        // 開くと初期値入りの日付窓（input:'date' + inputValue）でカレンダーが
+        // OK/キャンセルを隠す。Swal内の初回focusだけ開かず、欄のクリック・
+        // 下矢印・タブで離れて戻る再focusでは開く（全Swal日付窓に共通）。
+        // enhance時点で既にフォーカス済みなら自動フォーカスは済んでいるので抑止しない。
+        var suppressInitialSwalFocus = !!input.closest('.swal2-container')
+            && document.activeElement !== input;
+        input.addEventListener('focus', function () {
+            if (suppressInitialSwalFocus) { suppressInitialSwalFocus = false; return; }
+            if (!suppressOpen) open(input);
+        });
         input.addEventListener('click', function () {
             if (!popup || !current || current.input !== input) open(input);
         });

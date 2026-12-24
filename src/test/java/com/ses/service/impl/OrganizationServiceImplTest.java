@@ -59,6 +59,9 @@ class OrganizationServiceImplTest {
     @Autowired
     private EngineerAccountingHistoryMapper engineerAccountingHistoryMapper;
 
+    @Autowired
+    private com.ses.mapper.EngineerAccountLinkMapper engineerAccountLinkMapper;
+
     @Test
     void 親子登録と子孫取得ができる() {
         OrganizationUnit division = organization("DIV-01", "開発事業部", null,
@@ -886,6 +889,73 @@ class OrganizationServiceImplTest {
         OrganizationUnit newChild = organization("INACTIVE-NEW", "新しい子", parent.getId(),
                 LocalDate.of(2026, 1, 1), null);
         assertThrows(BusinessException.class, () -> organizationService.save(newChild));
+    }
+
+    @Test
+    void 異動は連携要員の台帳所属と会計履歴へ連動し期間削除で戻せる() {
+        // #1140: 連動しないと異動後の休暇を前の部のマネージャーが承認できてしまう。
+        OrganizationUnit source = organization("TRANSFER-SYNC-SRC", "開発1部", null,
+                LocalDate.of(2026, 1, 1), null);
+        organizationService.save(source);
+        OrganizationUnit target = organization("TRANSFER-SYNC-DST", "開発2部", null,
+                LocalDate.of(2026, 1, 1), null);
+        organizationService.save(target);
+
+        SysUser member = new SysUser();
+        member.setUsername("transfer-sync-member");
+        member.setPassword("pass");
+        member.setRealName("異動要員");
+        member.setRole("要員");
+        member.setStatus(1);
+        sysUserMapper.insert(member);
+        Engineer engineer = Engineer.builder()
+                .fullName("異動要員").employmentType("正社員").status("Bench")
+                .organizationId(source.getId()).build();
+        engineerMapper.insert(engineer);
+        com.ses.entity.EngineerAccountLink link = new com.ses.entity.EngineerAccountLink();
+        link.setEngineerId(engineer.getId());
+        link.setSysUserId(member.getId());
+        engineerAccountLinkMapper.insert(link);
+        engineerAccountingHistoryMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(engineer.getId()).organizationId(source.getId())
+                .validFrom(LocalDate.of(2026, 1, 1)).validTo(null).build());
+
+        LocalDate start = LocalDate.now().minusDays(30);
+        organizationService.assignUser(UserOrganization.builder()
+                .userId(member.getId()).organizationId(source.getId()).primaryFlag(1)
+                .validFrom(start).build());
+        UserOrganization current = organizationService
+                .listUserOrganizations(member.getId(), LocalDate.now()).get(0);
+
+        LocalDate transferDate = LocalDate.now().minusDays(1);
+        UserOrganization transferred = organizationService.transferUser(
+                UserOrganization.builder().userId(member.getId()).organizationId(target.getId())
+                        .primaryFlag(1).validFrom(transferDate).build(), current.getVersion());
+
+        assertEquals(target.getId(), engineerMapper.selectById(engineer.getId()).getOrganizationId());
+        EngineerAccountingHistory atTransfer =
+                engineerAccountingHistoryMapper.selectAt(engineer.getId(), transferDate);
+        assertEquals(target.getId(), atTransfer.getOrganizationId());
+        EngineerAccountingHistory beforeTransfer =
+                engineerAccountingHistoryMapper.selectAt(engineer.getId(), transferDate.minusDays(1));
+        assertEquals(source.getId(), beforeTransfer.getOrganizationId());
+
+        // 開始日を間違えた期間は削除でき、旧期間を再び開くと台帳も戻る。
+        UserOrganization mistaken = userOrganizationMapper.selectById(transferred.getId());
+        assertTrue(organizationService.deleteAssignmentPeriod(mistaken.getId(), mistaken.getVersion()));
+        UserOrganization oldPeriod = userOrganizationMapper.selectList(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserOrganization>()
+                                .eq(UserOrganization::getUserId, member.getId())
+                                .eq(UserOrganization::getOrganizationId, source.getId()))
+                .get(0);
+        UserOrganization reopen = UserOrganization.builder()
+                .userId(member.getId()).organizationId(source.getId())
+                .primaryFlag(1).validFrom(start).validTo(null).build();
+        // BaseEntity.id は @Builder 対象外のため build 後に設定する。
+        reopen.setId(oldPeriod.getId());
+        assertTrue(organizationService.updateUserOrganization(reopen, oldPeriod.getVersion()));
+        assertNull(userOrganizationMapper.selectById(oldPeriod.getId()).getValidTo());
+        assertEquals(source.getId(), engineerMapper.selectById(engineer.getId()).getOrganizationId());
     }
 
     private OrganizationUnit organization(String code, String name, Long parentId,

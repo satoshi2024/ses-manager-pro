@@ -28,6 +28,8 @@ import com.ses.service.ai.MatchScoreCalculator;
 import com.ses.service.ai.ResumeParseService;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
 import com.ses.service.resume.parse.ResumeGridParser;
+import com.ses.service.resume.parse.TextGridBuilder;
+import com.ses.service.resume.parse.WorkbookGrid;
 import com.ses.service.resume.parse.SkillVocabularyProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -37,6 +39,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -257,6 +260,62 @@ class AiRuleFirstMatchingResumeTest {
         // 規則が読めた氏名にはAI注記を付けない
         assertThat(result.getEngineer().getNotes())
                 .noneSatisfy(note -> assertThat(note.getField()).isEqualTo("fullName"));
+    }
+
+    /** #1185: 表の形で読めてもスキル等が空なら、許可がある時は AI で補う。 */
+    @Test
+    void 表形式で読めてもスキルが空ならAIで補う() {
+        AiExecutionGateway gw = mock(AiExecutionGateway.class);
+        when(gw.execute(any())).thenReturn(new AiGatewayResult("""
+                {"engineer":{"fullNameKana":"ミホン ハナエ"},
+                 "skills":[{"name":"AWS"},{"name":"SQL"},{"name":"Java"}],
+                 "careers":[{"projectName":"AI案件"}],
+                 "warnings":[]}
+                """, "t", null, ""));
+        // 規則は氏名だけ読めて、ふりがな・スキル・経歴が空（表形式 PDF の再現）
+        ParsedResumeDto rule = ruleResume("見本 花江", false);
+        rule.getWarnings().add("スキルを読み取れませんでした。確認画面で入力してください");
+        DocumentGridExtractor extractor = mock(DocumentGridExtractor.class);
+        WorkbookGrid grid = TextGridBuilder.build("氏名\t見本 花江");
+        when(extractor.extractGrid("resume2.pdf", "pdf")).thenReturn(Optional.of(grid));
+        ResumeGridParser gridParser = mock(ResumeGridParser.class);
+        when(gridParser.parse(any(), any())).thenReturn(rule);
+        GeminiResumeParseServiceImpl service = new GeminiResumeParseServiceImpl(
+                extractor, gridParser, mock(SkillVocabularyProvider.class),
+                gw, config("gemini", false, true), new ObjectMapper()
+                        .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule()));
+
+        var document = service.parseDocument("resume2.pdf", "pdf").orElseThrow();
+
+        assertThat(document.parsed().getEngineer().getFullName()).isEqualTo("見本 花江");
+        assertThat(document.parsed().getEngineer().getFullNameKana()).isEqualTo("ミホン ハナエ");
+        assertThat(document.parsed().getSkills())
+                .extracting(ParsedResumeDto.SkillPart::getName)
+                .containsExactly("AWS", "SQL", "Java");
+        assertThat(document.parsed().getWarnings().get(0)).contains("AI 解析で補いました");
+        assertThat(service.providerLabel()).isNull();
+    }
+
+    /** #1185: 許可が無ければ表形式でも外部送信せず、空き項目の警告を残す。 */
+    @Test
+    void 表形式でスキルが空でも許可が無ければ外部送信しない() {
+        ParsedResumeDto rule = ruleResume("見本 花江", false);
+        rule.getWarnings().add("スキルを読み取れませんでした。確認画面で入力してください");
+        DocumentGridExtractor extractor = mock(DocumentGridExtractor.class);
+        WorkbookGrid grid = TextGridBuilder.build("氏名\t見本 花江");
+        when(extractor.extractGrid("resume2.pdf", "pdf")).thenReturn(Optional.of(grid));
+        ResumeGridParser gridParser = mock(ResumeGridParser.class);
+        when(gridParser.parse(any(), any())).thenReturn(rule);
+        GeminiResumeParseServiceImpl service = new GeminiResumeParseServiceImpl(
+                extractor, gridParser, mock(SkillVocabularyProvider.class),
+                gateway, config("gemini", false, false), new ObjectMapper());
+
+        var document = service.parseDocument("resume2.pdf", "pdf").orElseThrow();
+
+        verify(gateway, never()).execute(any());
+        assertThat(document.parsed().getWarnings())
+                .anyMatch(w -> w.contains("スキルを読み取れませんでした"));
+        assertThat(service.providerLabel()).isEqualTo(RuleBasedResumeParseServiceImpl.PROVIDER);
     }
 
     @Test

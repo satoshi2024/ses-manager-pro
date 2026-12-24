@@ -55,7 +55,7 @@
                     <span class="text-primary fw-bold" id="progressPercentage">0%</span>
                 </div>
                 <div class="progress bg-dark" style="height: 10px;">
-                    <div class="progress-bar bg-success progress-bar-striped progress-bar-animated" role="progressbar" id="progressBar" style="width: 0%;"></div>
+                    <div class="progress-bar bg-success progress-bar-striped progress-bar-animated" role="progressbar" id="progressBar" style="width: 0%;" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" th:aria-label="#{lifecycle.my.progressLabel}"></div>
                 </div>
             </div>
         </div>
@@ -150,14 +150,14 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title"><i class="bi bi-check2-circle me-2 text-success"></i><th:block th:text="#{lifecycle.complete.title}">タスク完了確認</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="completeTaskForm" onsubmit="event.preventDefault(); SES.lifecycle.submitCompleteTask();">
                     <div class="modal-body">
                         <input type="hidden" id="completeTaskId">
                         <input type="hidden" id="completeEvidenceType">
                         <div class="mb-3">
-                            <label class="form-label text-light" th:text="#{lifecycle.complete.comment}">完了コメント・確認メモ</label>
+                            <label class="form-label text-light" th:text="#{lifecycle.complete.comment}" for="completeComment">完了コメント・確認メモ</label>
                             <textarea class="form-control bg-dark border-secondary text-light" id="completeComment" rows="3" th:placeholder="#{lifecycle.complete.commentPlaceholder}" placeholder="確認内容や連絡事項"></textarea>
                         </div>
                         <div class="mb-3" id="evidenceSection" style="display: none;">
@@ -196,13 +196,13 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title text-warning"><i class="bi bi-exclamation-triangle me-2"></i><th:block th:text="#{lifecycle.waive.title}">タスク例外免除</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="waiveTaskForm" onsubmit="event.preventDefault(); SES.lifecycle.submitWaiveTask();">
                     <div class="modal-body">
                         <input type="hidden" id="waiveTaskId">
                         <div class="mb-3">
-                            <label class="form-label text-light required"><th:block th:text="#{lifecycle.waive.reason}">免除理由</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-light required" for="waiveReason"><th:block th:text="#{lifecycle.waive.reason}">免除理由</th:block> <span class="text-danger">*</span></label>
                             <textarea class="form-control bg-dark border-secondary text-light" id="waiveReason" rows="3" required th:placeholder="#{lifecycle.waive.reasonPlaceholder}" placeholder="業務上または顧客都合による免除根拠を入力"></textarea>
                         </div>
                         <div class="mb-3">
@@ -221,7 +221,7 @@
                             <div class="form-text text-muted" th:text="#{lifecycle.waive.requestHelp}">免除には承認済みの例外申請が必要です。</div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-light" th:text="#{lifecycle.waive.approvalId}">承認申請ID</label>
+                            <label class="form-label text-light" th:text="#{lifecycle.waive.approvalId}" for="waiveApprovalId">承認申請ID</label>
                             <input type="number" class="form-control bg-dark border-secondary text-light" id="waiveApprovalId" th:placeholder="#{lifecycle.waive.approvalIdPlaceholder}" placeholder="承認連携時の申請ID (任意)">
                         </div>
                     </div>
@@ -240,7 +240,7 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title"><i class="bi bi-person-gear me-2 text-info"></i><th:block th:text="#{lifecycle.reassign.title}">タスク担当者変更</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="reassignTaskForm" onsubmit="event.preventDefault(); SES.lifecycle.submitReassignTask();">
                     <div class="modal-body">
@@ -253,7 +253,7 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-light" th:text="#{lifecycle.reassign.reason}">変更理由</label>
+                            <label class="form-label text-light" th:text="#{lifecycle.reassign.reason}" for="reassignReason">変更理由</label>
                             <input type="text" class="form-control bg-dark border-secondary text-light" id="reassignReason" th:placeholder="#{lifecycle.reassign.reasonPlaceholder}" placeholder="不在・引継ぎ等">
                         </div>
                     </div>
@@ -274,7 +274,7 @@
             <div class="modal-content bg-card text-theme border-theme">
                 <div class="modal-header border-theme">
                     <h5 class="modal-title" id="dualConfirmModalTitle"><i class="bi bi-people me-2 text-info"></i><span th:text="#{lifecycle.dual.modal.title}">二者確認</span></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <div class="fw-bold mb-2" id="dualTaskName"></div>

@@ -94,6 +94,16 @@ public class PositionServiceImpl implements PositionService {
         if (present == null || !present.contains("endDate")) {
             incoming.setEndDate(existing.getEndDate());
         }
+        // 必須スキル・単価帯も未出現なら既存値を保持し、明示nullのときだけクリアする（#1165/#1166）
+        if (present == null || !present.contains("skillsJson")) {
+            incoming.setSkillsJson(existing.getSkillsJson());
+        }
+        if (present == null || !present.contains("unitPriceMin")) {
+            incoming.setUnitPriceMin(existing.getUnitPriceMin());
+        }
+        if (present == null || !present.contains("unitPriceMax")) {
+            incoming.setUnitPriceMax(existing.getUnitPriceMax());
+        }
     }
 
     @Override

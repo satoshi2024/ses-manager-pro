@@ -99,12 +99,15 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
         return generateWithUsage(prompt, maxOutputTokens, false);
     }
 
-    /** JSONモード（AI-07）と用途別token上限・usage（AI-06）を1回のrequestで両立させる。 */
+    /**
+     * 送信前の設定検査（#1189）。APIキー未設定・URL/モデル/許可host不足・
+     * {@code AI_ALLOWED_HOST} とURL hostの不一致は、送る前に NOT_STARTED として止める。
+     */
     @Override
-    public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens, boolean requireJson) {
+    public void assertSendConfiguration() {
         String apiKey = aiConfig.getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
-            throw BusinessException.of("error.ai.apiKeyNotSet");
+            throw AiProviderFailureException.notStarted(400, "error.ai.apiKeyNotSet");
         }
         String apiUrl = aiConfig.getApiUrl();
         String model = aiConfig.getModel();
@@ -113,14 +116,25 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                 || allowedHost == null || allowedHost.isBlank()) {
             // URL・モデル・許可ホストのどれが欠けても送らない。値は出さない。
             log.error("OpenAI互換AIの設定が不足しています（ai.api-url / ai.model / ai.allowed-host）");
-            throw BusinessException.of(500, "error.ai.endpointNotAllowed");
+            throw AiProviderFailureException.notStarted(500, "error.ai.endpointNotAllowed");
         }
         try {
             outboundUrlGuard.validateExactHostHttpsUrl(apiUrl.strip(), Set.of(allowedHost.strip()));
         } catch (OutboundUrlException e) {
             log.error("AIエンドポイントURLが許可allowlistに適合しません: reason={}", e.getMessage());
-            throw BusinessException.of(500, "error.ai.endpointNotAllowed");
+            throw AiProviderFailureException.notStarted(500, "error.ai.endpointNotAllowed");
         }
+    }
+
+    /** JSONモード（AI-07）と用途別token上限・usage（AI-06）を1回のrequestで両立させる。 */
+    @Override
+    public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens, boolean requireJson) {
+        // gatewayの事前検査後も設定が変わり得るため、送信直前に同じ検査を繰り返す（二重防御）。
+        assertSendConfiguration();
+        String apiKey = aiConfig.getApiKey();
+        String apiUrl = aiConfig.getApiUrl();
+        String model = aiConfig.getModel();
+        String allowedHost = aiConfig.getAllowedHost();
 
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("model", model.strip());

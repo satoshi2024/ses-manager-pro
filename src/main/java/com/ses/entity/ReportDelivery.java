@@ -23,6 +23,9 @@ public class ReportDelivery extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long notificationOutboxId;
     private Long recipientUserId;
+    /** 一覧表示用の宛先氏名（#1220。DB列ではない）。 */
+    @TableField(exist = false)
+    private String recipientName;
     private Long organizationId;
     private String recipientScopeJson;
     private String recipientScopeHash;

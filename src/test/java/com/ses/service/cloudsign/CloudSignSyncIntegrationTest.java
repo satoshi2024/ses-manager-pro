@@ -185,7 +185,7 @@ class CloudSignSyncIntegrationTest {
 
         // pollが古いversion/状態でSENTへ戻そうとしてもCASで0件（逆戻りなし）
         int reversed = mapper.casStatusSync(d.getId(), 0, DispatchState.SENT.name(),
-                DispatchState.SENT.name(), 1, "先方確認中", LocalDateTime.now());
+                DispatchState.SENT.name(), 1, "先方確認中", LocalDateTime.now(), null, null);
         assertEquals(0, reversed, "version/state CASが逆戻りを拒否");
         assertEquals(DispatchState.COMPLETED.name(), mapper.selectById(d.getId()).getDispatchState());
     }
@@ -327,5 +327,108 @@ class CloudSignSyncIntegrationTest {
         ContractDocument after = mapper.selectById(d.getId());
         assertEquals(DispatchState.RECONCILIATION_REQUIRED.name(), after.getDispatchState());
         assertTrue(after.getLastProviderErrorCode().startsWith("VERIFY_MISMATCH"));
+    }
+
+    // ---------- #1182: 却下理由と取消・却下の区分 ----------
+
+    @Test
+    void status3で却下理由があれば保存し却下として区別する() {
+        ContractDocument d = insert(DispatchState.SENT, DOC_ID, 1);
+        CloudSignDocument declined = new CloudSignDocument(DOC_ID, "準委任契約書 CON-1", 3,
+                null, null, "金額が違います",
+                List.of(new CloudSignFile(FILE_ID, "document-1.pdf", 0L, 1L)),
+                List.of(new CloudSignParticipant("p1", "sync-masked@example.invalid",
+                        "マスク宛先", null, 0L, 9)));
+        when(api.getDocument(DOC_ID)).thenReturn(declined);
+
+        syncService.syncDocument(d.getId());
+
+        ContractDocument after = mapper.selectById(d.getId());
+        assertEquals(DispatchState.CANCELED.name(), after.getDispatchState());
+        assertEquals("金額が違います", after.getDeclineComment(), "却下理由を保存する");
+        assertEquals("DECLINED", after.getCancelKind(), "却下として区別できる");
+    }
+
+    @Test
+    void status3で理由が無ければ理由登録なしとして区別する() {
+        ContractDocument d = insert(DispatchState.SENT, DOC_ID, 1);
+        when(api.getDocument(DOC_ID)).thenReturn(remote(3));
+
+        syncService.syncDocument(d.getId());
+
+        ContractDocument after = mapper.selectById(d.getId());
+        assertEquals(DispatchState.CANCELED.name(), after.getDispatchState());
+        assertNull(after.getDeclineComment());
+        assertEquals("CANCELED_OR_DECLINED_NO_COMMENT", after.getCancelKind());
+    }
+
+    // ---------- #1181: 結果不明（外部ID不明）の手動引き継ぎ／送り直し ----------
+
+    private ContractDocument insertReconciliationWithoutExternalId() {
+        ContractDocument d = insert(DispatchState.RECONCILIATION_REQUIRED, null, null);
+        jdbcTemplate.update("UPDATE t_contract_document SET cloudsign_file_id = NULL WHERE id = ?",
+                d.getId());
+        return mapper.selectById(d.getId());
+    }
+
+    @Test
+    void 結果不明の外部書類を引き継ぐと配送工程を再開できる() {
+        ContractDocument d = insertReconciliationWithoutExternalId();
+        CloudSignDocument draft = new CloudSignDocument(DOC_ID, "準委任契約書 CON-1", 0,
+                null, null, null, List.of(), List.of(), "op:" + d.getOperationId());
+        when(api.getDocument(DOC_ID)).thenReturn(draft);
+
+        syncService.reconcileAttach(d.getId(), DOC_ID);
+
+        ContractDocument after = mapper.selectById(d.getId());
+        assertEquals(DOC_ID, after.getCloudsignDocumentId());
+        assertEquals(DispatchState.DOCUMENT_CREATED.name(), after.getDispatchState(),
+                "下書きの引き継ぎ後はupload工程から再開できる");
+        assertEquals("ATTACHED_EXTERNAL_ID", after.getReconciliationResolution());
+        assertNotNull(after.getReconciledAt());
+    }
+
+    @Test
+    void 別操作の外部書類は引き継げない() {
+        ContractDocument d = insertReconciliationWithoutExternalId();
+        CloudSignDocument other = new CloudSignDocument(DOC_ID, "準委任契約書 CON-1", 0,
+                null, null, null, List.of(), List.of(), "op:other-operation");
+        when(api.getDocument(DOC_ID)).thenReturn(other);
+
+        com.ses.common.exception.BusinessException ex = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> syncService.reconcileAttach(d.getId(), DOC_ID));
+
+        assertEquals("error.contract.document.reconcileExternalMismatch", ex.getMessageKey());
+        ContractDocument after = mapper.selectById(d.getId());
+        assertEquals(DispatchState.RECONCILIATION_REQUIRED.name(), after.getDispatchState());
+        assertNull(after.getCloudsignDocumentId());
+    }
+
+    @Test
+    void 外部に無いことを確認すると送り直しできる状態に戻る() {
+        ContractDocument d = insertReconciliationWithoutExternalId();
+
+        syncService.reconcileAbandon(d.getId(), true);
+
+        ContractDocument after = mapper.selectById(d.getId());
+        assertEquals(DispatchState.NONE.name(), after.getDispatchState());
+        assertEquals("下書き", after.getStatus());
+        assertNull(after.getOperationId(), "旧operationを破棄して再queueできる");
+        assertEquals("CONFIRMED_ABSENT_RESEND", after.getReconciliationResolution());
+        assertNotNull(after.getReconciledAt());
+    }
+
+    @Test
+    void 確認表明なしでは送り直し状態に戻せない() {
+        ContractDocument d = insertReconciliationWithoutExternalId();
+
+        com.ses.common.exception.BusinessException ex = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> syncService.reconcileAbandon(d.getId(), false));
+
+        assertEquals("error.contract.document.reconcileConfirmRequired", ex.getMessageKey());
+        assertEquals(DispatchState.RECONCILIATION_REQUIRED.name(),
+                mapper.selectById(d.getId()).getDispatchState());
     }
 }

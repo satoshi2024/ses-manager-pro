@@ -12,11 +12,11 @@
         <div class="card-body">
             <div class="row g-2 mb-3">
                 <div class="col-md-3">
-                    <label class="form-label" th:text="#{common.month}">対象月</label>
+                    <label class="form-label" th:text="#{common.month}" for="payrollMonth">対象月</label>
                     <input type="month" id="payrollMonth" class="form-control">
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label" th:text="#{my.payroll.type}">種別</label>
+                    <label class="form-label" th:text="#{my.payroll.type}" for="payrollType">種別</label>
                     <select id="payrollType" class="form-select">
                         <option value="salary" th:text="#{my.payroll.type.salary}">給与</option>
                         <option value="bonus" th:text="#{my.payroll.type.bonus}">賞与</option>
@@ -66,7 +66,7 @@
                 <div class="modal-body">
                     <div class="text-muted small mb-2" th:text="#{my.payroll.reauth.guide}">給与明細の表示にはログインパスワードの再入力が必要です（10分間有効）。</div>
                     <input type="password" id="reauthPassword" class="form-control" autocomplete="current-password"
-                           th:placeholder="#{my.payroll.reauth.password}">
+                           th:placeholder="#{my.payroll.reauth.password}" th:aria-label="#{my.payroll.reauth.password}">
                     <div id="reauthError" class="text-danger small mt-1 d-none"></div>
                 </div>
                 <div class="modal-footer">

@@ -15,6 +15,12 @@ public class AttendancePageController {
         return "attendance/my";
     }
 
+    /** 36協定の登録画面（#1131）。管理者/HRだけにサイドバーで出し、API側でも判定する。 */
+    @GetMapping("/work-record/overtime-agreements")
+    public String overtimeAgreements() {
+        return "attendance/overtime-agreements";
+    }
+
     @GetMapping("/work-record/attendance")
     public String management(Model model) {
         model.addAttribute("attendanceMode", "management");

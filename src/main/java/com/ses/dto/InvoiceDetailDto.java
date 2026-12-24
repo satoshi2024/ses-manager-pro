@@ -40,4 +40,6 @@ public class InvoiceDetailDto extends Invoice {
     private java.math.BigDecimal returnedTotal;
     /** 実効請求額（原請求額＋返還額。#858-10） */
     private java.math.BigDecimal effectiveTotal;
+    /** 入金合計（amount+fee。#1145 返還時の入金振替の案内に使う） */
+    private java.math.BigDecimal paidTotal;
 }

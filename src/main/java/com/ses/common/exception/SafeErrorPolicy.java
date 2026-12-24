@@ -53,6 +53,7 @@ public final class SafeErrorPolicy {
             "error.contract.statusTransitionInvalid", "error.quotation.statusTransitionInvalid",
             "error.workRecord.statusTransitionInvalid", "error.opportunity.statusTransitionInvalid",
             "error.order.statusTransitionInvalid", "error.order.notEditable",
+            "error.order.conditionDiffApprovalNotReady",
             "error.order.deleteNotAllowed", "error.order.contractNotAllowed", "error.order.ackNotAllowed",
             "error.acceptance.statusTransitionInvalid", "error.attendance.invalidTransition",
             "error.leave.invalidTransition", "error.staffing.invalidTransition",
@@ -74,6 +75,8 @@ public final class SafeErrorPolicy {
             "準備中", "終了", "解約",
             "応募受付", "書類選考", "一次面談", "最終面談", "内定", "内定辞退", "入社", "不採用",
             "下書き", "受領確認", "注文請提出", "契約化", "完了", "取消",
+            // サーバ固定の操作ラベル（状態遷移の到達先として差し込む。#1245・#1246）
+            "条件差分承認", "承認申請",
             "入力中", "提出済", "差戻し", "確定", "検収済", "未提出",
             // 請求・見積・商談・提案
             "一部入金", "入金済", "支払済", "未払", "未消込", "未送付", "送付済", "発行済", "一部返還", "返還済",
@@ -133,7 +136,8 @@ public final class SafeErrorPolicy {
             "MISSING_CONTRACT_DATE", "MISSING_SERVICE_PERIOD", "MISSING_JOB_DESCRIPTION",
             "MISSING_WORK_LOCATION", "MISSING_INSPECTION_DUE_DATE", "MISSING_PAYMENT_METHOD",
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
-            "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING");
+            "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING",
+            "BP_COMPANY_SUSPENDED");
     /**
      * 派遣労働者の雇用条件未登録（#1021）。差し込み値は不足項目 code 列
      * （サーバ固定の語彙）だけで、利用者入力は含まない。表示時に code を
@@ -413,6 +417,118 @@ public final class SafeErrorPolicy {
         return resolveBusinessMessage(exception, source, java.util.Locale.JAPANESE);
     }
 
+    /** 保存形式の区切り（key と安全な差し込み値の間。表示文には現れない制御文字）。 */
+    private static final String PERSISTED_ARG_SEPARATOR = "\u001f";
+
+    /**
+     * 取込ジョブの {@code error_message} へ保存する値（#1235）。
+     * 以前は日本語の解決済み文言を保存していたため、後から表示言語を変えても
+     * 失敗理由だけ日本語のまま残った。message key と安全な差し込み値だけを保存し、
+     * 表示時に {@link #resolvePersistedMessage} が利用者の言語で解決する。
+     * key を解決できない例外は status 別の key に倒す（生文言は保存しない）。
+     */
+    public static String persistedBusinessMessageKey(BusinessException exception) {
+        if (exception == null || !isAllowedMessageKey(exception.getMessageKey())) {
+            return "error.http." + safeHttpCode(exception == null ? 500 : exception.getCode());
+        }
+        String key = exception.getMessageKey();
+        Object[] safe = safeArgs(key, exception.getArgs());
+        if (safe == null || safe.length == 0) {
+            return key;
+        }
+        StringBuilder stored = new StringBuilder(key);
+        for (Object arg : safe) {
+            stored.append(PERSISTED_ARG_SEPARATOR).append(String.valueOf(arg));
+        }
+        return stored.toString();
+    }
+
+    /**
+     * 旧形式（日本語の解決済み文言で保存された失敗理由）から key への対応（#1235）。
+     * 取込3経路で実際に保存され得た固定文言だけを持つ。未知の文言は原文のまま返す
+     * （値を消さない。ただし新規保存は key 形式なので増えない）。
+     */
+    private static final Map<String, String> LEGACY_PERSISTED_MESSAGE_KEYS = Map.ofEntries(
+            Map.entry("外部サービスを利用できません。", "error.http.503"),
+            Map.entry("外部サービスとの連携に失敗しました。", "error.http.502"),
+            Map.entry("システムエラーが発生しました。", "error.http.500"),
+            Map.entry("入力内容を確認してください。", "error.http.400"),
+            Map.entry("認証が必要です。", "error.http.401"),
+            Map.entry("アクセス権限がありません。", "error.http.403"),
+            Map.entry("対象が見つかりません。", "error.http.404"),
+            Map.entry("他の操作と競合しました。再読み込みして再試行してください。", "error.http.409"),
+            Map.entry("AIによる解析に失敗しました。", "error.projectIngestion.aiFailed"),
+            Map.entry("AI解析に失敗しました。再解析をお試しください", "error.resume.aiFailed"),
+            Map.entry("テキストの抽出に失敗しました。", "error.projectIngestion.extractFailed"),
+            Map.entry("テキストの抽出に失敗しました", "error.resume.extractFailed"),
+            Map.entry("テキスト抽出に失敗しました。", "error.ingestion.textExtractionFailed"),
+            Map.entry("テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。",
+                    "error.ingestion.textExtractionFailedFile"),
+            Map.entry("内部エラーが発生しました。", "error.ingestion.internalError"),
+            Map.entry("解析に失敗しました。原本を見ながら手入力してください。",
+                    "error.ingestion.parseFailedManual"),
+            Map.entry("ファイルが大きすぎるか、内容が複雑すぎるため解析できませんでした。",
+                    "error.ingestion.fileTooComplex"),
+            Map.entry("AIサービスに接続できません", "error.ai.unavailable"),
+            Map.entry("AI利用上限に達しました", "error.ai.quota"),
+            Map.entry("AI機能は現在無効化されています", "error.ai.disabled"),
+            Map.entry("AIのAPIキーが設定されていません", "error.ai.apiKeyNotSet"),
+            Map.entry("AI APIクライアントエラーが発生しました", "error.ai.clientError"),
+            Map.entry("AI APIサーバーが一時的に利用できません", "error.ai.serverError"),
+            Map.entry("AI APIへの接続に失敗しました", "error.ai.networkError"),
+            Map.entry("AI呼び出し中に予期しないエラーが発生しました", "error.ai.unexpected"),
+            Map.entry("AI応答の解析に失敗しました", "error.ai.parseError"),
+            Map.entry("AIエンドポイントURLが許可されていません", "error.ai.endpointNotAllowed"),
+            Map.entry("AI APIの認証に失敗しました。管理者はAPIキーと利用権限をご確認ください。",
+                    "error.ai.authError"));
+
+    /** 旧形式のモデル不可文言（model名入り）から model名だけを取り出す。 */
+    private static final Pattern LEGACY_MODEL_UNAVAILABLE = Pattern.compile(
+            "AIモデル（(.{1,128})）が利用できません。モデル名の誤り、または提供終了の可能性があります。"
+                    + "管理者は ai\\.model の設定をご確認ください。");
+
+    /**
+     * 保存済みの失敗理由を利用者の言語で表示する文言にする（#1235）。
+     * key 形式（新規）と日本語文言形式（旧）の両方を受ける。差し込み値は
+     * 保存時と同じ安全判定を通し直し、通らない値は「入力値」に倒す。
+     */
+    public static String resolvePersistedMessage(String stored,
+                                                 org.springframework.context.MessageSource source,
+                                                 java.util.Locale locale) {
+        if (stored == null || stored.isBlank() || source == null) {
+            return stored;
+        }
+        String key = null;
+        Object[] args = null;
+        String[] parts = stored.split(PERSISTED_ARG_SEPARATOR, -1);
+        if (isAllowedMessageKey(parts[0])) {
+            key = parts[0];
+            if (parts.length > 1) {
+                Object[] raw = new Object[parts.length - 1];
+                System.arraycopy(parts, 1, raw, 0, raw.length);
+                args = safeArgs(key, raw);
+            }
+        } else if (LEGACY_PERSISTED_MESSAGE_KEYS.containsKey(stored)) {
+            key = LEGACY_PERSISTED_MESSAGE_KEYS.get(stored);
+        } else {
+            java.util.regex.Matcher matcher = LEGACY_MODEL_UNAVAILABLE.matcher(stored);
+            if (matcher.matches() && AI_MODEL_ID.matcher(matcher.group(1)).matches()) {
+                key = AI_MODEL_UNAVAILABLE_KEY;
+                args = new Object[]{matcher.group(1)};
+            }
+        }
+        if (key == null) {
+            return stored;
+        }
+        try {
+            String resolved = source.getMessage(key, args, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            return resolved == null || resolved.isBlank() ? stored : LogRedaction.redact(resolved);
+        } catch (RuntimeException ignored) {
+            return stored;
+        }
+    }
+
     /** メッセージ本文を直接許可せず、設定済みリソースのキーだけを応答へ使う。 */
     private static boolean isConfiguredMessageKey(String key,
                                                    org.springframework.context.MessageSource source,
@@ -463,12 +579,31 @@ public final class SafeErrorPolicy {
         java.util.List<String> labels = new java.util.ArrayList<>();
         for (String code : codes.split(",")) {
             String trimmed = code.trim();
+            // 日数超過は CODE@起算日>支払日>上限日数 の形で詳細が付く（#1141）。
+            // 日付・日数の形をした値だけを通し、それ以外は項目名だけに倒す。
+            String detail = null;
+            int at = trimmed.indexOf('@');
+            if (at > 0) {
+                detail = trimmed.substring(at + 1);
+                trimmed = trimmed.substring(0, at);
+            }
             if (!KNOWN_BP_COMPLIANCE_FINDING_CODES.contains(trimmed)) {
                 continue;
             }
-            String label = source.getMessage(
-                    "error.contract.bpCompliance.finding." + trimmed, null, null,
-                    locale == null ? java.util.Locale.getDefault() : locale);
+            String label = null;
+            if (detail != null && "EXCEEDS_MAX_PAYMENT_DAYS".equals(trimmed)
+                    && detail.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}>[0-9]{4}-[0-9]{2}-[0-9]{2}>[0-9]{1,4}")) {
+                String[] parts = detail.split(">");
+                label = source.getMessage(
+                        "error.contract.bpCompliance.finding.EXCEEDS_MAX_PAYMENT_DAYS.detail",
+                        new Object[]{parts[0], parts[1], parts[2]}, null,
+                        locale == null ? java.util.Locale.getDefault() : locale);
+            }
+            if (label == null || label.isBlank()) {
+                label = source.getMessage(
+                        "error.contract.bpCompliance.finding." + trimmed, null, null,
+                        locale == null ? java.util.Locale.getDefault() : locale);
+            }
             if (label != null && !label.isBlank()) {
                 labels.add(label);
             }

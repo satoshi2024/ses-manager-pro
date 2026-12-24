@@ -31,9 +31,15 @@ const tick = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve
 
 async function oneOnOne() {
   const elements = {};
-  const element = id => elements[id] || (elements[id] = {
-    id, innerHTML: '', value: '', querySelectorAll: () => [], addEventListener() {}
-  });
+  const element = id => {
+    if (!elements[id]) {
+      const el = { id, innerHTML: '', value: '', querySelectorAll: () => [], addEventListener() {},
+        classes: new Set() };
+      el.classList = { toggle(cls, force) { if (force) el.classes.add(cls); else el.classes.delete(cls); } };
+      elements[id] = el;
+    }
+    return elements[id];
+  };
   let detail = {};
   const posts = [];
   const toasts = [];
@@ -74,6 +80,13 @@ async function oneOnOne() {
   assert.ok(element('oneonone-body').innerHTML.includes('>Scheduled<'));
   assert.ok(element('oneonone-body').innerHTML.includes('>HR only<'));
   assert.ok(!element('oneonone-body').innerHTML.includes('日程確定'));
+  // #1151: 機密相談を保存できない行だけなら見出し列も隠す。保存できる行があれば出す。
+  assert.ok(element('oneonone-private-note-header').classes.has('d-none'),
+    '保存できない人には機密相談の列見出しを出さない');
+  sandbox.render([{ id: 2, engineerName: 'A', counterpartName: 'B', candidateDates: [],
+    status: '日程確定', privateNoteRef: '9', canEditPrivateNote: true }]);
+  assert.ok(!element('oneonone-private-note-header').classes.has('d-none'),
+    '保存できる人には機密相談の列見出しを出す');
 
   // #519・#675: 取消済の詳細に取消ボタンは無く、見出し・状態・理由が英語で出る。
   detail = { id: 1, engineerName: 'A', counterpartName: 'B', candidateDates: ['2026-12-20'],

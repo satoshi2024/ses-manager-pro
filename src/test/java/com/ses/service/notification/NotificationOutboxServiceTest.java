@@ -90,6 +90,53 @@ class NotificationOutboxServiceTest {
         verify(dispatcher).dispatchOne(31L);
     }
 
+    /** #1244: 即時配達は呼び出し元threadで実行せず、executorへ渡してtenantを引き継ぐ。 */
+    @Test
+    void dispatchOneAsyncは別threadへ渡しtenantを引き継ぐ() {
+        java.util.List<Runnable> submitted = new java.util.ArrayList<>();
+        NotificationOutboxService asyncService =
+                new NotificationOutboxService(outboxMapper, dispatcher, submitted::add);
+
+        asyncService.dispatchOneAsync(31L);
+
+        // 投入しただけでは配達しない（request threadは接続をすぐ返せる）。
+        assertEquals(1, submitted.size());
+        org.mockito.Mockito.verifyNoInteractions(dispatcher);
+
+        // worker thread相当: tenant文脈が無い状態で実行しても、投入時のtenantで配達する。
+        AccountingTenantContextHolder.clear();
+        java.util.concurrent.atomic.AtomicReference<String> tenantInWorker =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(dispatcher.dispatchOne(31L)).thenAnswer(invocation -> {
+            tenantInWorker.set(AccountingTenantContextHolder.requireTenantContext());
+            return true;
+        });
+        submitted.get(0).run();
+
+        assertEquals("default", tenantInWorker.get());
+        verify(dispatcher).dispatchOne(31L);
+    }
+
+    /** #1244: queue満杯でも呼び出し元で実行せず、定時配達に任せて例外も出さない。 */
+    @Test
+    void dispatchOneAsyncは投入失敗時に呼び出し元で実行しない() {
+        NotificationOutboxService rejectingService = new NotificationOutboxService(outboxMapper, dispatcher,
+                task -> {
+                    throw new java.util.concurrent.RejectedExecutionException("queue full");
+                });
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> rejectingService.dispatchOneAsync(31L));
+        org.mockito.Mockito.verifyNoInteractions(dispatcher);
+    }
+
+    /** #1244: executorが無い構成でも同期配達へ戻らず、定時配達に任せる。 */
+    @Test
+    void dispatchOneAsyncはexecutor無しでは同期配達しない() {
+        service.dispatchOneAsync(31L);
+
+        org.mockito.Mockito.verifyNoInteractions(dispatcher);
+    }
+
     @Test
     void dispatchDueは上限を正規化し各行をworkerへ渡す() {
         NotificationOutbox first = NotificationOutbox.builder().id(31L).build();

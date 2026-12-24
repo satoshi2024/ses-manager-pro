@@ -28,6 +28,7 @@ import com.ses.service.DispatchMarginService;
 import com.ses.service.NotificationService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.dispatch.DispatchFiscalYear;
 import com.ses.service.dispatch.DispatchMarginCalculator;
 import com.ses.service.dispatch.DispatchWorkMonthCoverage;
 import com.ses.service.security.DataScopeService;
@@ -38,6 +39,10 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -80,6 +85,12 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     static final String CONFIG_DEADLINE_MONTHS = "dispatch.margin.deadline-months";
 
     private static final String CONTRACT_TYPE_DISPATCH = "派遣";
+    /** 賃金CSVの上限（画面の案内と合わせる。超えたら理由を出して止め、500にしない #1108）。 */
+    static final int WAGE_CSV_MAX_BYTES = 2 * 1024 * 1024;
+    /** 備考の上限。手入力（DTOの@Size・画面のmaxlength）と同じ2000文字。 */
+    static final int WAGE_NOTE_MAX_CHARS = 2000;
+    /** 日本語版Excelの「CSV（コンマ区切り）」はMS932（Shift_JIS系）で保存される（#1107）。 */
+    private static final Charset WAGE_CSV_SHIFT_JIS = Charset.forName("MS932");
     /** 実績行が無い月の状態の表示。 */
     private static final String RECORD_NOT_CREATED = "未作成";
     private static final DateTimeFormatter CONFIRMED_AT_FORMAT =
@@ -101,6 +112,17 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     private final DataScopeService dataScopeService;
     private final Clock clock;
 
+    /** 月次締めガード（#1143）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+
+    /** 締め済み月の賃金月次変更を標準文言で止める（#1143。マージン率の元数字を守る）。 */
+    private void assertMonthOpenForUpdate(String targetMonth) {
+        if (monthlyClosingService != null && StringUtils.hasText(targetMonth)) {
+            monthlyClosingService.assertOpenForUpdate(targetMonth.trim());
+        }
+    }
+
     // ---------------------------------------------------------------- 賃金月次
 
     @Override
@@ -118,6 +140,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchMarginDtos.WageDto createWage(DispatchMarginDtos.WageSaveRequest request) {
         assertAdminOrHr();
+        assertMonthOpenForUpdate(request.getTargetMonth());
         validateWageTarget(request.getEngineerId(), request.getContractId());
         DispatchWageMonthly wage = new DispatchWageMonthly();
         wage.setTenantId(tenantId());
@@ -134,6 +157,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     public DispatchMarginDtos.WageDto updateWage(Long id, DispatchMarginDtos.WageSaveRequest request) {
         assertAdminOrHr();
         DispatchWageMonthly wage = requireWage(id);
+        // 変更前・変更後のどちらの月が締め済みでも止める（月を移す編集で逃げられない）。
+        assertMonthOpenForUpdate(wage.getTargetMonth());
+        assertMonthOpenForUpdate(request.getTargetMonth());
         if (request.getVersion() == null || !request.getVersion().equals(wage.getVersion())) {
             throw BusinessException.of(409, "dispatchMargin.error.versionConflict");
         }
@@ -152,6 +178,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     public void deleteWage(Long id) {
         assertAdminOrHr();
         DispatchWageMonthly wage = requireWage(id);
+        assertMonthOpenForUpdate(wage.getTargetMonth());
         // 論理削除した行が自然キーを持ち続けると、同じ行をCSVで入れ直せない。
         wageMapper.update(null, new LambdaUpdateWrapper<DispatchWageMonthly>()
                 .eq(DispatchWageMonthly::getTenantId, tenantId())
@@ -163,10 +190,12 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Override
     public String wageCsvTemplate() {
         assertAdminOrHr();
-        // 見本。2行目は書き方の例で、要員ID・契約IDは実際の値に置き換える。
+        // 見本（#1109）。見出しは日本語で、先頭に要員の名前の列を置く（確認用。空欄でもよい）。
+        // 2行目は書き方の例で、要員・要員ID・契約IDは実際の値に置き換える。
         // 賞与は支払った月に入れ、派遣の分だけを入れる（自動で按分しない）。
-        return "engineer_id,contract_id,target_month,wage_amount,labor_hours,note\n"
-                + "1,,2026-04,300000,160,見本（この行は消して入力してください。賞与は支払月・派遣の分だけ）\n";
+        // BOM付きUTF-8にして、Excelで開いても日本語の見出しが化けないようにする。
+        return "\uFEFF要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考\n"
+                + "見本 太郎,1,,2026-04,300000,160,見本（この行は消して入力してください。賞与は支払月・派遣の分だけ）\n";
     }
 
     @Override
@@ -181,6 +210,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             auditImport(0, result.getErrors().size());
             return result;
         }
+        // 締め済み月を含む取込は、1行も入れずに標準文言で止める（#1143）。
+        rows.stream().map(ParsedWageRow::targetMonth).distinct().sorted()
+                .forEach(this::assertMonthOpenForUpdate);
         int inserted = 0;
         int updated = 0;
         int unchanged = 0;
@@ -242,13 +274,24 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             result.setErrors(errors);
             return rows;
         }
-        String text = new String(content, StandardCharsets.UTF_8);
-        if (text.startsWith("\uFEFF")) {
-            text = text.substring(1);
+        // #1108: 大きすぎるファイルは、読む前に理由を出して止める（DBの切り捨てで500にしない）。
+        if (content.length > WAGE_CSV_MAX_BYTES) {
+            errors.add(new DispatchMarginDtos.CsvRowError(0,
+                    "ファイルが大きすぎます（2MB以内のCSVを使ってください）"));
+            result.setErrors(errors);
+            return rows;
+        }
+        String text = decodeWageCsv(content);
+        if (text == null) {
+            // #1107: 化けたまま保存しない。読めない文字コードは理由を出して止める。
+            errors.add(new DispatchMarginDtos.CsvRowError(0,
+                    "文字コードを読み取れませんでした（UTF-8またはShift_JISのCSVを使ってください）"));
+            result.setErrors(errors);
+            return rows;
         }
         String[] lines = text.split("\\r?\\n", -1);
         Set<String> seenKeys = new HashSet<>();
-        boolean headerSeen = false;
+        Map<String, Integer> columns = null;
         for (int i = 0; i < lines.length; i++) {
             int lineNo = i + 1;
             String line = lines[i].trim();
@@ -256,29 +299,38 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                 continue;
             }
             List<String> cols = splitCsvLine(line);
-            if (!headerSeen) {
-                headerSeen = true;
-                if (cols.size() < 5 || !"engineer_id".equals(cols.get(0).trim())) {
+            if (columns == null) {
+                columns = wageCsvColumns(cols);
+                if (columns == null) {
                     errors.add(new DispatchMarginDtos.CsvRowError(lineNo,
                             "見出し行が正しくありません（見本CSVの見出しを使ってください）"));
+                    result.setErrors(errors);
+                    return rows;
                 }
                 continue;
             }
-            if (cols.size() < 5 || cols.size() > 6) {
+            if (cols.size() > columns.size()) {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, "列の数が正しくありません"));
                 continue;
             }
-            Long engineerId = parseLongOrNull(cols.get(0));
-            Long contractId = cols.get(1).isBlank() ? null : parseLongOrNull(cols.get(1));
-            String targetMonth = cols.get(2).trim();
-            BigDecimal wageAmount = parseDecimalOrNull(cols.get(3));
-            BigDecimal laborHours = parseDecimalOrNull(cols.get(4));
-            String note = cols.size() == 6 && StringUtils.hasText(cols.get(5)) ? cols.get(5).trim() : null;
+            // 末尾の任意列（契約ID・備考など）は省略できる。足りない分は空欄として読む。
+            while (cols.size() < columns.size()) {
+                cols.add("");
+            }
+            String engineerName = cell(cols, columns, "engineerName");
+            Long engineerId = parseLongOrNull(cell(cols, columns, "engineerId"));
+            String contractIdText = cell(cols, columns, "contractId");
+            Long contractId = contractIdText.isBlank() ? null : parseLongOrNull(contractIdText);
+            String targetMonth = cell(cols, columns, "targetMonth").trim();
+            BigDecimal wageAmount = parseDecimalOrNull(cell(cols, columns, "wageAmount"));
+            BigDecimal laborHours = parseDecimalOrNull(cell(cols, columns, "laborHours"));
+            String noteText = cell(cols, columns, "note");
+            String note = StringUtils.hasText(noteText) ? noteText.trim() : null;
             if (engineerId == null) {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, "要員IDが正しくありません"));
                 continue;
             }
-            if (!cols.get(1).isBlank() && contractId == null) {
+            if (!contractIdText.isBlank() && contractId == null) {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, "契約IDが正しくありません"));
                 continue;
             }
@@ -286,15 +338,25 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, "対象月はYYYY-MMで入力してください"));
                 continue;
             }
-            if (wageAmount == null || wageAmount.signum() < 0) {
+            // DECIMAL(14,2) / DECIMAL(10,2) を超える値はDBで切り捨て・エラーになる前に行の誤りにする。
+            if (wageAmount == null || wageAmount.signum() < 0 || wageAmount.scale() > 2
+                    || wageAmount.compareTo(new BigDecimal("999999999999.99")) > 0) {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, "賃金の総額が正しくありません"));
                 continue;
             }
-            if (laborHours == null || laborHours.signum() < 0) {
+            if (laborHours == null || laborHours.signum() < 0 || laborHours.scale() > 2
+                    || laborHours.compareTo(new BigDecimal("99999999.99")) > 0) {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, "対象の労働時間が正しくありません"));
                 continue;
             }
-            String targetError = wageTargetError(engineerId, contractId);
+            // #1108: 備考が長すぎる行は、行番号と理由を出して止める（TEXT列の切り捨てで500にしない）。
+            if (note != null && note.length() > WAGE_NOTE_MAX_CHARS) {
+                errors.add(new DispatchMarginDtos.CsvRowError(lineNo,
+                        "備考は" + WAGE_NOTE_MAX_CHARS + "文字以内で入力してください（この行は"
+                                + note.length() + "文字です）"));
+                continue;
+            }
+            String targetError = wageTargetError(engineerId, contractId, engineerName);
             if (targetError != null) {
                 errors.add(new DispatchMarginDtos.CsvRowError(lineNo, targetError));
                 continue;
@@ -315,11 +377,91 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             rows.add(new ParsedWageRow(lineNo, engineerId, contractId, targetMonth,
                     wageAmount, laborHours, note));
         }
-        if (!headerSeen) {
+        if (columns == null) {
             errors.add(new DispatchMarginDtos.CsvRowError(0, "見出し行がありません"));
         }
         result.setErrors(errors);
         return rows;
+    }
+
+    private static String cell(List<String> cols, Map<String, Integer> columns, String key) {
+        Integer index = columns.get(key);
+        return index == null ? "" : cols.get(index);
+    }
+
+    /**
+     * 見出し行を列の対応に直す（#1109）。新しい日本語の見出しと、旧い英語の内部名の
+     * どちらも受ける。要員の名前の列（要員／要員名）は任意で、無くてもよい。
+     * 知らない列・重なった列・必須列の欠けは見出しの誤りとしてnullを返す。
+     */
+    private static Map<String, Integer> wageCsvColumns(List<String> header) {
+        Map<String, String> aliases = Map.ofEntries(
+                Map.entry("要員", "engineerName"),
+                Map.entry("要員名", "engineerName"),
+                Map.entry("engineer_name", "engineerName"),
+                Map.entry("engineer", "engineerName"),
+                Map.entry("要員ID", "engineerId"),
+                Map.entry("engineer_id", "engineerId"),
+                Map.entry("契約ID", "contractId"),
+                Map.entry("契約ID(任意)", "contractId"),
+                Map.entry("contract_id", "contractId"),
+                Map.entry("対象月", "targetMonth"),
+                Map.entry("target_month", "targetMonth"),
+                Map.entry("賃金の総額(円)", "wageAmount"),
+                Map.entry("賃金の総額", "wageAmount"),
+                Map.entry("wage_amount", "wageAmount"),
+                Map.entry("対象の労働時間(時間)", "laborHours"),
+                Map.entry("対象の労働時間", "laborHours"),
+                Map.entry("labor_hours", "laborHours"),
+                Map.entry("備考", "note"),
+                Map.entry("note", "note"));
+        Map<String, Integer> columns = new HashMap<>();
+        for (int i = 0; i < header.size(); i++) {
+            // 空白と全角括弧の違いは吸収する（Excelで直した見出しでも読めるように）。
+            String name = header.get(i).trim()
+                    .replace("（", "(").replace("）", ")")
+                    .replaceAll("[\\s　]+", "");
+            String key = aliases.get(name);
+            if (key == null || columns.putIfAbsent(key, i) != null) {
+                return null;
+            }
+        }
+        if (!columns.keySet().containsAll(List.of("engineerId", "targetMonth", "wageAmount", "laborHours"))) {
+            return null;
+        }
+        return columns;
+    }
+
+    /**
+     * 賃金CSVの文字コードを判定して読む（#1107）。
+     * BOM付き・BOM無しのUTF-8を厳密に読み、読めなければShift_JIS（MS932）として厳密に読む。
+     * どちらでも読めない、または既に化けた文字（置換文字・NUL）を含む場合はnullを返し、
+     * 化けたまま保存しない。置き換えでごまかさないため、両方ともREPORTで読む。
+     */
+    private static String decodeWageCsv(byte[] content) {
+        int offset = content.length >= 3
+                && (content[0] & 0xFF) == 0xEF && (content[1] & 0xFF) == 0xBB && (content[2] & 0xFF) == 0xBF
+                ? 3 : 0;
+        String text = decodeStrict(content, offset, StandardCharsets.UTF_8);
+        if (text == null && offset == 0) {
+            text = decodeStrict(content, 0, WAGE_CSV_SHIFT_JIS);
+        }
+        if (text == null || text.indexOf('\uFFFD') >= 0 || text.indexOf('\0') >= 0) {
+            return null;
+        }
+        return text;
+    }
+
+    private static String decodeStrict(byte[] content, int offset, Charset charset) {
+        try {
+            return charset.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(content, offset, content.length - offset))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            return null;
+        }
     }
 
     /** 引用符付きの列に対応する簡易CSV分割（列の中の改行は扱わない）。 */
@@ -399,12 +541,24 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         }
     }
 
-    /** 要員・契約の存在と組み合わせの確認。問題なければnull。 */
     private String wageTargetError(Long engineerId, Long contractId) {
+        return wageTargetError(engineerId, contractId, null);
+    }
+
+    /**
+     * 要員・契約の存在と組み合わせの確認。問題なければnull。
+     * CSVの要員の名前の列（#1109）は確認用で、書いてあれば要員IDの要員と合うか確かめる
+     * （空欄はそのまま受ける。IDの打ち間違いを名前で気づけるようにするため）。
+     */
+    private String wageTargetError(Long engineerId, Long contractId, String engineerName) {
         Engineer engineer = engineerMapper.selectOne(new LambdaQueryWrapper<Engineer>()
                 .eq(Engineer::getTenantId, tenantId()).eq(Engineer::getId, engineerId));
         if (engineer == null) {
             return "要員が見つかりません";
+        }
+        if (StringUtils.hasText(engineerName)
+                && !normalizePersonName(engineerName).equals(normalizePersonName(engineer.getFullName()))) {
+            return "要員の名前が要員IDの要員と一致しません（名前は確認用です。IDか名前を直してください）";
         }
         if (contractId != null) {
             Contract contract = contractMapper.selectOne(new LambdaQueryWrapper<Contract>()
@@ -420,6 +574,11 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             }
         }
         return null;
+    }
+
+    /** 氏名の照合用に空白（全角含む）を取り除く。 */
+    private static String normalizePersonName(String name) {
+        return name == null ? "" : name.replaceAll("[\\s　]+", "");
     }
 
     private DispatchWageMonthly requireWage(Long id) {
@@ -467,6 +626,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     }
 
     private Aggregation aggregate(Long officeId, int fiscalYear) {
+        // 事業年度は画面の入力範囲（2000〜2100）だけ受け付ける（#1117）。
+        DispatchFiscalYear.requireInRange(fiscalYear,
+                "dispatchMargin.error.fiscalYearRange");
         DispatchOffice office = requireOffice(officeId);
         if (office.getFiscalYearEndMonth() == null) {
             // 事業年度の末月が無いと年度の範囲を決められない。推測で埋めない。
@@ -647,6 +809,8 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchMarginDtos.SnapshotDto confirm(DispatchMarginDtos.ConfirmRequest request) {
         assertAdminOrHr();
+        DispatchFiscalYear.requireInRange(request.getFiscalYear(),
+                "dispatchMargin.error.fiscalYearRange");
         Aggregation agg = aggregate(request.getDispatchOfficeId(), request.getFiscalYear());
         if (!agg.missingWages().isEmpty() || !agg.unconfirmed().isEmpty()
                 || !agg.unassigned().isEmpty()) {
@@ -710,6 +874,8 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Override
     public List<DispatchMarginDtos.SnapshotDto> listSnapshots(Long officeId, Integer fiscalYear) {
         assertAdminOrHr();
+        DispatchFiscalYear.requireInRangeIfPresent(fiscalYear,
+                "dispatchMargin.error.fiscalYearRange");
         LambdaQueryWrapper<DispatchMarginSnapshot> wrapper = new LambdaQueryWrapper<DispatchMarginSnapshot>()
                 .eq(DispatchMarginSnapshot::getTenantId, tenantId())
                 .orderByDesc(DispatchMarginSnapshot::getFiscalYear)
@@ -881,8 +1047,10 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
                     + office.getName().replace("\\", "").replace("\"", "")
                     + "\", \"" + fiscalYear + "\"]";
             for (SysUser user : hrRecipients()) {
+                // 題名も本文と同じkey形式で保存し、表示時に閲覧者の言語で訳す（#1215）。
+                // 定時処理には表示言語が無く、生成時に解決するとJVM既定言語の題名が固定されてしまう。
                 notificationService.publishToUser(user.getId(), "DISPATCH_MARGIN_UNCONFIRMED",
-                        com.ses.common.util.MessageUtils.getMessage("dispatchMargin.notify.title"),
+                        "[\"dispatchMargin.notify.title\"]",
                         message, NotificationLinks.DISPATCH_MANAGEMENT,
                         "dispatch-margin-unconfirmed-" + office.getId() + "-" + fiscalYear,
                         "dispatch-management");

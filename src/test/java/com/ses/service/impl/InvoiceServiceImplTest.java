@@ -92,6 +92,12 @@ public class InvoiceServiceImplTest {
     @Mock
     private com.ses.service.IssuerProfileService issuerProfileService;
 
+    @Mock
+    private com.ses.service.EmailTemplateService emailTemplateService;
+
+    @Mock
+    private com.ses.mapper.MailDeliveryMapper mailDeliveryMapper;
+
     @InjectMocks
     private InvoiceServiceImpl invoiceService;
 
@@ -105,6 +111,13 @@ public class InvoiceServiceImplTest {
         lenient().when(organizationScopeService.hasFullAccess()).thenReturn(true);
         lenient().when(legalEntityContextService.requireCurrentLegalEntityId()).thenReturn(1L);
         lenient().when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.now());
+        // 督促雛形は種別「請求督促」が既定（#1217）。種別違いの検査は個別テストで上書きする。
+        com.ses.entity.EmailTemplate reminderTemplate = new com.ses.entity.EmailTemplate();
+        reminderTemplate.setTemplateName("請求督促メール");
+        reminderTemplate.setTemplateType(com.ses.entity.EmailTemplate.TYPE_INVOICE_REMINDER);
+        lenient().when(emailTemplateService.getById(any())).thenReturn(reminderTemplate);
+        // 同日に督促済みの履歴は無いのが既定（#1217）。
+        lenient().when(mailDeliveryMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
         Customer customer = new Customer();
         customer.setId(1L);
         customer.setLegalEntityId(1L);
@@ -642,12 +655,13 @@ public class InvoiceServiceImplTest {
                 .companyName("客A").contactEmail("ap@example.com").legalEntityId(1L).build();
         when(customerMapper.selectById(5L)).thenReturn(c);
         when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
-        when(mailService.sendWithTemplate(any(), any(), any(), any()))
+        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new com.ses.dto.mail.MailDispatchResult(1L, "QUEUED"));
 
         var result = invoiceService.sendReminder(invoiceId, 7L);
         assertEquals("QUEUED", result.getStatus());
-        verify(mailService, times(1)).sendWithTemplate(eq(7L), any(), eq("ap@example.com"), eq(1L));
+        verify(mailService, times(1)).sendWithTemplate(eq(7L), any(), eq("ap@example.com"), eq(1L), isNull(), isNull(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
     }
 
     @Test
@@ -667,12 +681,13 @@ public class InvoiceServiceImplTest {
         when(customerContactService.resolveRecipientEmail(5L, 88L, LocalDate.now()))
                 .thenReturn("current@example.com");
         when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
-        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any()))
+        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new com.ses.dto.mail.MailDispatchResult(2L, "QUEUED"));
 
         var result = invoiceService.sendReminder(invoiceId, 7L, 88L);
         assertEquals("QUEUED", result.getStatus());
-        verify(mailService).sendWithTemplate(eq(7L), any(), eq("current@example.com"), eq(invoiceId), eq(88L), isNull());
+        verify(mailService).sendWithTemplate(eq(7L), any(), eq("current@example.com"), eq(invoiceId), eq(88L), isNull(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
     }
 
     @Test
@@ -1038,7 +1053,7 @@ public class InvoiceServiceImplTest {
         when(customerMapper.selectById(5L)).thenReturn(com.ses.entity.Customer.builder()
                 .companyName("客A").contactEmail("ap@example.com").legalEntityId(1L).build());
         when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
-        when(mailService.sendWithTemplate(any(), any(), any(), any()))
+        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("SMTP host secret leaked"));
 
         var results = invoiceService.sendReminders(java.util.List.of(11L), 7L, LocalDate.now());
@@ -1072,7 +1087,7 @@ public class InvoiceServiceImplTest {
         when(customerMapper.selectById(5L)).thenReturn(com.ses.entity.Customer.builder()
                 .companyName("客B").contactEmail("b@example.com").legalEntityId(1L).build());
         when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
-        when(mailService.sendWithTemplate(any(), any(), any(), any()))
+        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new com.ses.dto.mail.MailDispatchResult(99L, "QUEUED"));
 
         var results = invoiceService.sendReminders(java.util.List.of(1L, 2L, 2L), 7L, LocalDate.now());
@@ -1081,9 +1096,12 @@ public class InvoiceServiceImplTest {
         assertEquals("SKIPPED", results.get(0).getStatus());
         assertEquals("error.invoice.reminderAlreadyPaid", results.get(0).getReason());
         assertEquals("QUEUED", results.get(1).getStatus());
+        assertEquals("INV-R-2", results.get(1).getInvoiceNo());
         assertEquals("SKIPPED", results.get(2).getStatus());
+        assertEquals("INV-R-2", results.get(2).getInvoiceNo());
         assertEquals("error.invoice.reminderDuplicate", results.get(2).getReason());
-        verify(mailService, times(1)).sendWithTemplate(eq(7L), any(), eq("b@example.com"), eq(2L));
+        verify(mailService, times(1)).sendWithTemplate(eq(7L), any(), eq("b@example.com"), eq(2L), isNull(), isNull(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
     }
 
     @Test
@@ -1094,6 +1112,121 @@ public class InvoiceServiceImplTest {
                 InvoiceServiceImpl.reminderFailureReason(BusinessException.of("error.invoice.notFound")));
     }
 
+
+
+    // ===== #1217: 一括督促の宛先（主担当→旧連絡先）・雛形種別・同日重複 =====
+
+    private Invoice overdueInvoiceForReminder(Long id, Long customerId, String invoiceNo) {
+        Invoice invoice = new Invoice();
+        invoice.setId(id);
+        invoice.setStatus("送付済");
+        invoice.setCustomerId(customerId);
+        invoice.setLegalEntityId(1L);
+        invoice.setInvoiceNo(invoiceNo);
+        invoice.setBillingMonth("2026-07");
+        invoice.setTotal(new BigDecimal("110000"));
+        invoice.setDueDate(LocalDate.now().minusDays(10));
+        return invoice;
+    }
+
+    /** 旧連絡先が無く主担当だけ居る顧客（画面で作った顧客）へ一括督促が送れること。 */
+    @Test
+    void sendReminders_usesPrimaryContactWhenLegacyEmailMissing() {
+        when(invoiceMapper.selectById(21L)).thenReturn(overdueInvoiceForReminder(21L, 5L, "INV-202607-0021"));
+        when(customerMapper.selectById(5L)).thenReturn(com.ses.entity.Customer.builder()
+                .companyName("客A").legalEntityId(1L).build());
+        when(customerContactService.resolvePrimaryRecipient(5L, LocalDate.now()))
+                .thenReturn(new com.ses.service.CustomerContactService.Recipient(88L, "primary@example.com"));
+        when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new com.ses.dto.mail.MailDispatchResult(31L, "QUEUED"));
+
+        var results = invoiceService.sendReminders(java.util.List.of(21L), 7L, LocalDate.now());
+
+        assertEquals("QUEUED", results.get(0).getStatus());
+        // 結果行は内部IDではなく請求書番号を持つ（#1217）
+        assertEquals("INV-202607-0021", results.get(0).getInvoiceNo());
+        verify(mailService).sendWithTemplate(eq(7L), any(), eq("primary@example.com"), eq(21L), eq(88L), isNull(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
+    }
+
+    /** 行督促の既定宛先も主担当。旧連絡先は明示指定のときだけ使う。 */
+    @Test
+    void sendReminder_defaultsToPrimaryAndHonoursLegacyExplicitChoice() {
+        when(invoiceMapper.selectById(22L)).thenReturn(overdueInvoiceForReminder(22L, 5L, "INV-202607-0022"));
+        when(customerMapper.selectById(5L)).thenReturn(com.ses.entity.Customer.builder()
+                .companyName("客A").contactEmail("legacy@example.com").legalEntityId(1L).build());
+        when(customerContactService.resolvePrimaryRecipient(5L, LocalDate.now()))
+                .thenReturn(new com.ses.service.CustomerContactService.Recipient(88L, "primary@example.com"));
+        when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        when(mailService.sendWithTemplate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new com.ses.dto.mail.MailDispatchResult(32L, "QUEUED"));
+
+        invoiceService.sendReminder(22L, 7L);
+        verify(mailService).sendWithTemplate(eq(7L), any(), eq("primary@example.com"), eq(22L), eq(88L), isNull(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
+
+        invoiceService.sendReminder(22L, 7L, null, true);
+        verify(mailService).sendWithTemplate(eq(7L), any(), eq("legacy@example.com"), eq(22L), isNull(), isNull(),
+                eq(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
+    }
+
+    /** 要員提案メール等の督促に使えない雛形は、行督促・一括督促とも送信前に拒否する。 */
+    @Test
+    void reminder_rejectsNonReminderTemplate() {
+        com.ses.entity.EmailTemplate proposal = new com.ses.entity.EmailTemplate();
+        proposal.setTemplateName("要員提案メール");
+        proposal.setTemplateType("提案");
+        when(emailTemplateService.getById(7L)).thenReturn(proposal);
+        when(invoiceMapper.selectById(23L)).thenReturn(overdueInvoiceForReminder(23L, 5L, "INV-202607-0023"));
+
+        BusinessException single = assertThrows(BusinessException.class,
+                () -> invoiceService.sendReminder(23L, 7L));
+        assertTrue(single.getMessage().contains("error.invoice.reminderTemplateInvalid"));
+        BusinessException bulk = assertThrows(BusinessException.class,
+                () -> invoiceService.sendReminders(java.util.List.of(23L), 7L, LocalDate.now()));
+        assertTrue(bulk.getMessage().contains("error.invoice.reminderTemplateInvalid"));
+        verifyNoInteractions(mailService);
+    }
+
+    /** 同日に督促済み（受付・送信済）なら行督促は409、一括督促はSKIPで二通目を送らない。 */
+    @Test
+    void reminder_rejectsSecondSendOnSameDay() {
+        when(invoiceMapper.selectById(24L)).thenReturn(overdueInvoiceForReminder(24L, 5L, "INV-202607-0024"));
+        com.ses.entity.MailDelivery sentToday = new com.ses.entity.MailDelivery();
+        sentToday.setInvoiceId(24L);
+        sentToday.setPurpose(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER);
+        sentToday.setStatus("SENT");
+        when(mailDeliveryMapper.selectList(any())).thenReturn(java.util.List.of(sentToday));
+
+        BusinessException single = assertThrows(BusinessException.class,
+                () -> invoiceService.sendReminder(24L, 7L));
+        assertEquals(409, single.getCode());
+        assertTrue(single.getMessage().contains("error.invoice.reminderSentToday"));
+
+        var results = invoiceService.sendReminders(java.util.List.of(24L), 7L, LocalDate.now());
+        assertEquals("SKIPPED", results.get(0).getStatus());
+        assertEquals("error.invoice.reminderSentToday", results.get(0).getReason());
+        assertEquals("INV-202607-0024", results.get(0).getInvoiceNo());
+        verifyNoInteractions(mailService);
+
+        // 判定は督促用途・受付/送信済だけを見る（請求書送付メール・失敗・ドライランで妨げない）
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.MailDelivery>>
+                captor = org.mockito.ArgumentCaptor.captor();
+        verify(mailDeliveryMapper, atLeastOnce()).selectList(captor.capture());
+        // in() の値はCollectionとして保持される。paramNameValuePairsはsqlSegment生成時に
+        // 埋まるため、先に生成してから平坦化して見る
+        captor.getValue().getSqlSegment();
+        java.util.List<Object> params = captor.getValue().getParamNameValuePairs().values().stream()
+                .flatMap(v -> v instanceof java.util.Collection<?> c ? c.stream()
+                        : java.util.stream.Stream.of(v))
+                .toList();
+        assertTrue(params.contains(com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER));
+        assertTrue(params.contains("QUEUED"));
+        assertTrue(params.contains("SENT"));
+        assertFalse(params.contains("FAILED"));
+        assertFalse(params.contains("DRY_RUN"));
+    }
 
     // ===== #824 基本／超過／控除明細・税率別集計・手入力・返還 =====
 
@@ -1982,5 +2115,202 @@ public class InvoiceServiceImplTest {
         customer.setId(id);
         customer.setLegalEntityId(1L);
         return customer;
+    }
+
+    // ===== #1129 派遣料金 =====
+
+    @Test
+    void buildWorkRecordItems_派遣契約は派遣料金の品目になる() {
+        var dto = unbilled("900000", "190", "950000");
+        dto.setContractType("派遣");
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 10));
+        assertEquals("派遣料金（基本）", items.get(0).getItemName());
+        assertEquals("派遣料金（超過精算）", items.get(1).getItemName());
+        assertTrue(items.get(0).getDescription().startsWith("派遣料金（基本）"));
+    }
+
+    @Test
+    void defaultSubject_派遣のみ混在業務委託のみで言い分ける() {
+        Customer customer = new Customer();
+        assertEquals("2026年10月分 派遣料金",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, false));
+        assertEquals("2026年10月分 業務委託料・派遣料金",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, true));
+        assertEquals("2026年10月分 業務委託料",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", false, true));
+        // 顧客既定件名が「業務委託料」でも派遣が混ざれば補う。独自件名は尊重する。
+        customer.setDefaultSubject("業務委託料");
+        assertEquals("2026年10月分 業務委託料・派遣料金",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, true));
+        customer.setDefaultSubject("システム開発費");
+        assertEquals("2026年10月分 システム開発費",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, true));
+    }
+
+    @Test
+    void generate_派遣と準委任が混ざる請求書の件名と品目() {
+        var dispatch = unbilled("900000", "160", "900000");
+        dispatch.setWorkRecordId(10L);
+        dispatch.setContractType("派遣");
+        var quasi = unbilled("800000", "160", "800000");
+        quasi.setWorkRecordId(11L);
+        quasi.setContractType("準委任");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dispatch, quasi));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-10");
+
+        assertEquals("2026年10月分 業務委託料・派遣料金", invoice.getSubject());
+        var items = capturedItems();
+        assertEquals("派遣料金（基本）", items.get(0).getItemName());
+        assertEquals("SES業務委託料（基本）", items.get(1).getItemName());
+    }
+
+    // ===== #1145 全額返還後の再請求への入金振替 =====
+
+    @Test
+    void generate_全額返還した原請求書の入金を再請求へ振り替える() {
+        var dto = unbilled("900000", "160", "900000");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dto));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenAnswer(invocation -> {
+            ((Invoice) invocation.getArgument(0)).setId(200L);
+            return 1;
+        });
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        // 原請求書（返還済）の明細が同じ実績を持つ
+        InvoiceItem priorItem = new InvoiceItem();
+        priorItem.setInvoiceId(100L);
+        priorItem.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(priorItem));
+        Invoice original = new Invoice();
+        original.setId(100L);
+        original.setCustomerId(1L);
+        original.setStatus("返還済");
+        original.setInvoiceNo("INV-202610-0003");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(100L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-10");
+
+        assertEquals(200L, invoice.getId());
+        assertEquals("未送付", invoice.getStatus(), "訂正後の請求書を送れるよう未送付のまま");
+        // 入金行そのものを新請求書へ移す（複製しないので二重にならない）
+        verify(invoicePaymentMapper, times(1)).update(isNull(), any());
+        verify(invoicePaymentMapper, never()).insert(any(InvoicePayment.class));
+        verify(bankDepositMapper, times(1)).update(isNull(), any());
+    }
+
+    @Test
+    void generate_再請求額を超える入金は残額を原請求書に残す() {
+        var dto = unbilled("800000", "160", "800000");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dto));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenAnswer(invocation -> {
+            ((Invoice) invocation.getArgument(0)).setId(200L);
+            return 1;
+        });
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        InvoiceItem priorItem = new InvoiceItem();
+        priorItem.setInvoiceId(100L);
+        priorItem.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(priorItem));
+        Invoice original = new Invoice();
+        original.setId(100L);
+        original.setCustomerId(1L);
+        original.setStatus("返還済");
+        original.setInvoiceNo("INV-202610-0003");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(100L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+
+        invoiceService.generate(1L, "2026-10");
+
+        // 新請求総額880,000まで振替し、残額110,000は原請求書へ新規行で残す
+        verify(invoicePaymentMapper, times(1)).insert(any(InvoicePayment.class));
+        verify(invoicePaymentMapper, times(1)).update(isNull(), any());
+    }
+
+    @Test
+    void generate_入金日の月が締め済みなら入金振替ごと再請求を止める() {
+        var dto = unbilled("900000", "160", "900000");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dto));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenAnswer(invocation -> {
+            ((Invoice) invocation.getArgument(0)).setId(200L);
+            return 1;
+        });
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        InvoiceItem priorItem = new InvoiceItem();
+        priorItem.setInvoiceId(100L);
+        priorItem.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(priorItem));
+        Invoice original = new Invoice();
+        original.setId(100L);
+        original.setCustomerId(1L);
+        original.setStatus("返還済");
+        original.setInvoiceNo("INV-202610-0003");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(100L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+        doThrow(BusinessException.of(400, "error.closing.hardLocked"))
+                .when(monthlyClosingService).assertOpenForUpdate("2026-11");
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> invoiceService.generate(1L, "2026-10"));
+
+        assertEquals("error.closing.hardLocked", e.getMessageKey());
+        verify(invoicePaymentMapper, never()).update(isNull(), any());
+        verify(bankDepositMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void changeStatus_振替入金で完済の再請求書は送付遷移で入金済になる() {
+        Invoice invoice = editableInvoice();
+        invoice.setTotal(new BigDecimal("990000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(1L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of());
+        when(invoiceMapper.updateById(any(Invoice.class))).thenReturn(1);
+
+        invoiceService.changeStatus(1L, "送付済", null);
+
+        assertEquals("入金済", invoice.getStatus());
+        assertNotNull(invoice.getSentAt());
     }
 }

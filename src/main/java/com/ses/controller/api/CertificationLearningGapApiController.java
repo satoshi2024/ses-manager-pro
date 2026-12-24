@@ -213,6 +213,15 @@ public class CertificationLearningGapApiController {
                 lifecycleState, certificationState, asOf, projectId, demandSource), authentication));
     }
 
+    /** 資格番号の全桁表示（#1150）。明示操作でのみ復号し、監査ログへ残す。 */
+    @PostMapping("/{engineerId}/certifications/{recordId}/reveal-number")
+    public ApiResult<java.util.Map<String, String>> revealCertificateNumber(
+            @PathVariable Long engineerId, @PathVariable Long recordId,
+            Authentication authentication) {
+        return ApiResult.success(java.util.Map.of("certificateNumber",
+                queryService.revealCertificateNumber(engineerId, recordId, authentication)));
+    }
+
     @PostMapping("/training-plans/{planId}/approve")
     public ApiResult<TrainingPlanManagementView> approveTrainingPlan(@PathVariable Long planId,
                                                                      @RequestBody(required = false) ApprovalCommand command,

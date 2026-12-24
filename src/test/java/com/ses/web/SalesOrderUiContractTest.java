@@ -138,8 +138,12 @@ class SalesOrderUiContractTest {
     void 同型のJS生成表もtableResponsiveでラップされている() throws Exception {
         // #866 横掃: モーダル/タブ内でJS生成される表は全てラップ済みであること。
         // payroll の従業員・明細一覧はテンプレート側コンテナが .table-responsive のため対象外。
-        assertTrue(countOccurrences(resource("static/js/modules/compliance-gate.js"),
-                "<div class=\"table-responsive\"><table") >= 3);
+        // 履歴の統一（#1085）で表は2つになった。全ての表がラップされていることまで固定する
+        String gateJs = resource("static/js/modules/compliance-gate.js");
+        assertTrue(countOccurrences(gateJs, "<div class=\"table-responsive\"><table") >= 2);
+        assertTrue(countOccurrences(gateJs, "<table")
+                == countOccurrences(gateJs, "<div class=\"table-responsive\"><table"),
+                "compliance-gate.js の表は全て .table-responsive でラップすること");
         assertTrue(countOccurrences(resource("static/js/modules/engineer-change-requests.js"),
                 "<div class=\"table-responsive\"><table") >= 2);
         for (String module : java.util.List.of("invoice", "organization", "payroll")) {

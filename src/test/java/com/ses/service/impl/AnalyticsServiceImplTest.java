@@ -503,6 +503,41 @@ class AnalyticsServiceImplTest {
         org.junit.jupiter.api.Assertions.assertFalse(edto.isEndingSoon(), "Has next contract, so not endingSoon");
     }
 
+
+    @Test
+    void getAvailabilityTimeline_準備中契約だけでも稼働バーになる_1175() {
+        // #1175補足: ダッシュボードは準備中契約を開始日以降「稼働」に数える。
+        // タイムラインが準備中を除外すると同じ要員が「空き/待機」に見えて食い違う。
+        initService();
+        Engineer e1 = createEngineer(1L, "Eng1", "稼動中", LocalDate.now().minusDays(30).atStartOfDay());
+        when(engineerMapper.selectList(any())).thenReturn(List.of(e1));
+        Contract c1 = createContract(1L, "準備中", LocalDate.now().minusDays(5), LocalDate.now().plusMonths(3));
+        c1.setId(100L);
+        when(contractMapper.selectList(any())).thenReturn(List.of(c1));
+        when(systemConfigService.getInt(any(), any(Integer.class))).thenReturn(30);
+
+        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline(
+                YearMonth.now().minusMonths(1).toString(), YearMonth.now().plusMonths(5).toString(), null, null);
+
+        com.ses.dto.analytics.EngineerTimelineDto edto = result.getEngineers().get(0);
+        assertEquals("contracted", edto.getBars().get(0).getType(),
+                "準備中契約は稼働バーとして出る（空きバーだけにならない）");
+        assertEquals(c1.getStartDate(), edto.getBars().get(0).getStart());
+        // SQL側のstatus絞り込みにも準備中が含まれること（mockは絞り込みを実行しないため条件を直接見る）
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        org.mockito.Mockito.verify(contractMapper).selectListForTenant(captor.capture(),
+                org.mockito.ArgumentMatchers.eq("tenant-a"));
+        // in() の値はCollectionとして保持される。paramNameValuePairsはsqlSegment生成時に
+        // 埋まるため、先に生成してから平坦化して含まれるか見る
+        captor.getValue().getSqlSegment();
+        assertTrue(captor.getValue().getParamNameValuePairs().values().stream()
+                        .flatMap(v -> v instanceof java.util.Collection<?> c ? c.stream()
+                                : java.util.stream.Stream.of(v))
+                        .anyMatch("準備中"::equals),
+                "契約取得クエリのstatus条件に準備中が含まれる");
+    }
+
     @Test
     void getAvailabilityTimeline_開始月が終了月より後は入力エラー() {
         initService();

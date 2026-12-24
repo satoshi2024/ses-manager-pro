@@ -111,7 +111,9 @@ const REPORT_VALUE_KEYS = {
 };
 // 分類（実績/予測・確定/速報）はDB値が日本語のため、表示言語に合わせて表示名へ変換する（#552）。
 const REPORT_FACT_TYPE_KEYS = {
-    '実績': 'managementReport.factType.ACTUAL', '予測': 'managementReport.factType.FORECAST'
+    '実績': 'managementReport.factType.ACTUAL', '予測': 'managementReport.factType.FORECAST',
+    // 失敗項目の分類（#1214）。英韓画面でも日本語のまま出ていた。
+    '未提供': 'managementReport.factType.UNAVAILABLE'
 };
 const REPORT_CONFIRMATION_KEYS = {
     '確定': 'managementReport.confirmation.CONFIRMED', '速報': 'managementReport.confirmation.PRELIMINARY'
@@ -126,6 +128,16 @@ function reportCutoffLabel(code) { return reportCodeLabel(REPORT_CUTOFF_KEYS, co
 function reportFreshnessLabel(code) { return reportCodeLabel(REPORT_FRESHNESS_KEYS, code || 'UNKNOWN'); }
 function reportSectionLabel(code) { return reportCodeLabel(REPORT_SECTION_KEYS, code); }
 function reportFactTypeLabel(code) { return reportCodeLabel(REPORT_FACT_TYPE_KEYS, code); }
+// 定期実行の直近の失敗は文言keyで保存される（例外文・SQLを保存しないため。#1214）。
+// keyがそのまま画面に出ないよう、保存値が既知のkeyなら表示言語で訳す。通常の文章はそのまま。
+function reportScheduleFailureLabel(message) {
+    if (!message) return '';
+    const translated = (window.SES_MESSAGES && Object.prototype.hasOwnProperty.call(window.SES_MESSAGES, message))
+        ? SES.i18n.t(message) : message;
+    return translated === message && /^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9_-]+)+$/.test(message)
+        ? SES.i18n.t('error.managementReport.scheduleGenerationFailed', '定期管理レポートの生成に失敗しました。')
+        : translated;
+}
 function reportConfirmationLabel(code) { return reportCodeLabel(REPORT_CONFIRMATION_KEYS, code); }
 function reportValueKeyLabel(code) {
     return Object.prototype.hasOwnProperty.call(REPORT_VALUE_KEYS, code) ? reportCodeLabel(REPORT_VALUE_KEYS, code) : code;
@@ -160,7 +172,61 @@ $(function () {
     loadReportTemplates();
     loadRunHistory();
     loadReportSchedules();
+    // #1220: お知らせ（/management-reports?delivery={id}）から来たら再認証の窓を出す。
+    $('#report-reauth-submit').on('click', submitReportReauth);
+    $('#report-reauth-password').on('keydown', function (event) {
+        if (event.key === 'Enter') submitReportReauth();
+    });
+    const deliveryId = new URLSearchParams(window.location.search).get('delivery');
+    if (deliveryId && /^\d+$/.test(deliveryId)) {
+        openReportReauth(Number(deliveryId));
+    }
 });
+
+// 配布レポートの受取（#1220）。給与明細と同じく、パスワード再認証の窓を出してから落とす。
+// download APIへ直接遷移すると、再認証前は403のJSONだけの画面になる。
+let reportReauthDeliveryId = null;
+let reportReauthModal = null;
+
+function openReportReauth(deliveryId) {
+    reportReauthDeliveryId = deliveryId;
+    $('#report-reauth-password').val('');
+    $('#report-reauth-error').addClass('d-none').text('');
+    if (!reportReauthModal) {
+        reportReauthModal = new bootstrap.Modal(document.getElementById('report-reauth-modal'));
+    }
+    reportReauthModal.show();
+    $('#report-reauth-password').trigger('focus');
+}
+
+function submitReportReauth() {
+    if (!reportReauthDeliveryId) return;
+    const button = $('#report-reauth-submit');
+    if (button.prop('disabled')) return;
+    button.prop('disabled', true);
+    fetch(`/api/management-reports/deliveries/${reportReauthDeliveryId}/reauthenticate`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+        body: JSON.stringify({ password: $('#report-reauth-password').val() })
+    }).then(response => response.json()).then(data => {
+        if (data.code === 200) {
+            reportReauthModal.hide();
+            $('#report-reauth-password').val('');
+            const deliveryId = reportReauthDeliveryId;
+            reportReauthDeliveryId = null;
+            SES.download(`/api/management-reports/deliveries/${deliveryId}/download`, 'management-report.pdf');
+            return;
+        }
+        $('#report-reauth-error')
+            .text(data.message || SES.i18n.t('managementReport.reauthFailed', 'パスワードが正しくありません。'))
+            .removeClass('d-none');
+    }).catch(() => {
+        $('#report-reauth-error')
+            .text(SES.i18n.t('managementReport.reauthFailed', 'パスワードが正しくありません。'))
+            .removeClass('d-none');
+    }).finally(() => button.prop('disabled', false));
+}
 
 function loadReportTemplates() {
     $.get('/api/management-reports/templates', function (res) {
@@ -240,7 +306,7 @@ function loadDeliveries(runId) {
         const deliveries = res.data || [];
         if (deliveries.length === 0) return;
         const admin = isReportAdmin();
-        const rows = deliveries.map(d => `<div class="small text-muted">${SES.i18n.t('managementReport.deliveryLabel', d.id, '配布 {0}')}: ${SES.escapeHtml(reportStatusLabel(d.deliveryStatus))} / ${SES.i18n.t('managementReport.recipientLabel', d.recipientUserId, '受信者: ユーザーID {0}')}
+        const rows = deliveries.map(d => `<div class="small text-muted">${SES.i18n.t('managementReport.deliveryLabel', d.id, '配布 {0}')}: ${SES.escapeHtml(reportStatusLabel(d.deliveryStatus))} / ${SES.escapeHtml(SES.i18n.t('managementReport.recipientLabel', d.recipientName || d.recipientUserId, '受信者: {0}'))}
             ${admin && d.deliveryStatus !== 'CANCELLED' ? `<button class="btn btn-outline-danger btn-sm ms-2" onclick="cancelDelivery(${d.id}, ${runId})">${SES.i18n.t('managementReport.cancelDelivery', '取消')}</button>` : ''}</div>`).join('');
         $('#runResult').append(`<div class="mt-2">${rows}</div>`);
     });
@@ -376,7 +442,7 @@ function deliverRun(runId) {
             if (preview.code !== 200) { Toast.error(preview.message); return; }
             const allowed = (preview.data.recipients || []).filter(r => r.scopeDecision === 'ALLOW');
             const denied = (preview.data.recipients || []).filter(r => r.scopeDecision !== 'ALLOW');
-            const lines = allowed.map(r => SES.escapeHtml(SES.i18n.t('managementReport.recipientLine', r.recipientUserId, r.recipientRole || '', '・ユーザーID {0}（{1}）'))).join('<br>');
+            const lines = allowed.map(r => SES.escapeHtml(SES.i18n.t('managementReport.recipientLine', r.recipientName || r.recipientUserId, r.recipientRole || '', '・{0}（{1}）'))).join('<br>');
             const deniedText = denied.length > 0 ? `<div class="text-muted small mt-2">${SES.escapeHtml(SES.i18n.t('managementReport.deniedRecipients', denied.length, '権限範囲外のため配布されない受信者: {0}件'))}</div>` : '';
             Swal.fire({
                 title: SES.i18n.t('managementReport.deliverConfirmTitle', '受信者を確認して配布しますか？'),
@@ -484,8 +550,9 @@ function loadReportSchedules() {
             ? '<tr><td colspan="8" class="text-muted">' + SES.i18n.t('managementReport.scheduleNone', '定期実行がありません。上のフォームから作成してください。') + '</td></tr>'
             : schedules.map(schedule => {
                 const enabled = Number(schedule.enabled) === 1;
-                const failure = schedule.lastErrorMessage
-                    ? SES.escapeHtml(schedule.failureCount ? SES.i18n.t('managementReport.scheduleFailureWithCount', schedule.lastErrorMessage, schedule.failureCount, '{0}（連続{1}回）') : schedule.lastErrorMessage)
+                const failureMessage = reportScheduleFailureLabel(schedule.lastErrorMessage);
+                const failure = failureMessage
+                    ? SES.escapeHtml(schedule.failureCount ? SES.i18n.t('managementReport.scheduleFailureWithCount', failureMessage, schedule.failureCount, '{0}（連続{1}回）') : failureMessage)
                     : (schedule.failureCount ? SES.i18n.t('managementReport.scheduleFailureCount', schedule.failureCount, '連続{0}回失敗') : SES.i18n.t('managementReport.scheduleNoFailure', 'なし'));
                 return `<tr>
                     <td>${schedule.id}</td>

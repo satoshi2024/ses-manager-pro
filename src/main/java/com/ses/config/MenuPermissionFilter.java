@@ -43,6 +43,10 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
     private final ObjectProvider<AuthorizationService> authorizationServiceProvider;
     private final ObjectProvider<com.ses.service.AuditLogService> auditLogServiceProvider;
 
+    /** 403の文言の表示言語解決（#1075）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
@@ -95,6 +99,12 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
 
             allowedMenuKeys = role == null ? List.of() : menuCacheService.getMenuKeysByRole(role);
         } catch (Exception e) {
+            if (com.ses.common.util.InfrastructureFailures.isInfrastructureFailure(e)) {
+                // #1244: 接続が取れない等の基盤障害は「権限なし」ではない。503で返す。
+                log.warn("メニュー権限の判定が基盤障害で失敗しました: uri={}", RequestPaths.forAudit(uri), e);
+                unavailable(request, response);
+                return;
+            }
             log.warn("メニュー権限の判定に失敗したためアクセスを拒否します: uri={}", RequestPaths.forAudit(uri), e);
             deny(request, response);
             return;
@@ -139,6 +149,27 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * 権限判定そのものが基盤障害（DB接続不可等）でできなかった時の応答（#1244）。
+     * アクセスは許可しないが、403「アクセス権限がありません」にはしない。
+     * 監査のDB書込みも同じ接続待ちで詰まるため、ここではlogだけに残す。
+     */
+    private void unavailable(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String uri = RequestPaths.pathWithinApplication(request);
+        if (uri.startsWith("/api/")) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            response.setContentType("application/json;charset=UTF-8");
+            String message = messageSource == null ? "一時的に利用できません。しばらくしてから再度お試しください。"
+                    : messageSource.getMessage("error.permissionCheckUnavailable", null,
+                            "一時的に利用できません。しばらくしてから再度お試しください。",
+                            org.springframework.context.i18n.LocaleContextHolder.getLocale());
+            response.getWriter().write("{\"code\":503,\"message\":\""
+                    + message.replace("\\", "\\\\").replace("\"", "\\\"") + "\",\"data\":null}");
+        } else {
+            response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        }
+    }
+
     private void deny(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String uri = RequestPaths.pathWithinApplication(request);
         // 監査へは制御文字・書式文字を%XXへ戻した表記で残す（FWD-SANITIZE P3-4）。
@@ -169,7 +200,12 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
         if (uri.startsWith("/api/")) {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"code\":403,\"message\":\"このactionへのアクセス権限がありません\",\"data\":null}");
+            // 内部用語（action）を出さず、表示言語の文言で返す（#1075）。
+            String message = messageSource == null ? "アクセス権限がありません"
+                    : messageSource.getMessage("error.accessDenied", null, "アクセス権限がありません",
+                            org.springframework.context.i18n.LocaleContextHolder.getLocale());
+            response.getWriter().write("{\"code\":403,\"message\":\""
+                    + message.replace("\\", "\\\\").replace("\"", "\\\"") + "\",\"data\":null}");
         } else {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
         }
@@ -197,6 +233,14 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
                 return true;
             }
         } catch (RuntimeException e) {
+            if (com.ses.common.util.InfrastructureFailures.isInfrastructureFailure(e)) {
+                // #1244: 接続pool枯渇で権限判定SQLが失敗した時は403にせず503で返す
+                // （権限のある利用者に「アクセス権限がありません」と出さない）。
+                log.warn("action権限の判定が基盤障害で失敗しました: uri={}, action={}",
+                        RequestPaths.auditPath(request), actionKey, e);
+                unavailable(request, response);
+                return false;
+            }
             log.warn("action権限の判定に失敗したためアクセスを拒否します: uri={}, action={}",
                     RequestPaths.auditPath(request), actionKey, e);
         }

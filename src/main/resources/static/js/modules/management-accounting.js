@@ -294,11 +294,14 @@
     window.exportManagementAccounting = exportManagementAccounting;
 
     $(function () {
-        var now = new Date();
         // 既定は前月。当月は月次締め前でsnapshotが無く、部門損益が見込みだけになるため。
-        now.setDate(1);
-        now.setMonth(now.getMonth() - 1);
-        $('#accountingMonth').val(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
+        // 空の場合のみ入れる（f.accountingMonthの復元値を上書きしない。#1238）
+        if (!$('#accountingMonth').val()) {
+            var now = new Date();
+            now.setDate(1);
+            now.setMonth(now.getMonth() - 1);
+            $('#accountingMonth').val(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
+        }
         $('#btnBudgetEdit').on('click', openBudgetModal);
         $('#budgetMonth, #budgetCostCenterId').on('change', loadBudget);
         $('#budgetOrganizationId').on('change', function () { fillBudgetCostCenters(''); loadBudget(); });

@@ -73,7 +73,7 @@ public class TreatmentRecordApiController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate explainedDate,
             @RequestParam(required = false) String explainerName,
             @RequestParam(required = false) String content,
-            @RequestParam String correctionReason,
+            @RequestParam(required = false) String correctionReason,
             @RequestParam(required = false) MultipartFile materialFile) {
         return ApiResult.success(treatmentExplanationService.correct(
                 engineerId, historyId, requestedDate, explainedDate, explainerName, content,

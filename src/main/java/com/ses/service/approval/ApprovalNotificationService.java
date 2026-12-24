@@ -42,10 +42,10 @@ public class ApprovalNotificationService {
         }
         String dedupeKey = "approval-config-gap-" + command.requestType() + "-" + command.organizationId();
         for (Long adminId : adminIds) {
+            // #1230: 題名・本文ともkey形式で保存し、閲覧者の言語で解決する（申請種別はコードのまま）。
             notificationService.publishToUser(adminId, "APPROVAL_CONFIG_GAP",
-                    "承認ルート設定不足",
-                    "「" + requestTypeLabel(command.requestType())
-                            + "」の承認ルートまたは承認者が解決できませんでした。設定を確認してください。",
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.title.APPROVAL_CONFIG_GAP"),
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.APPROVAL_CONFIG_GAP", command.requestType()),
                     NotificationLinks.APPROVAL_ROUTES, dedupeKey, "approval");
         }
     }

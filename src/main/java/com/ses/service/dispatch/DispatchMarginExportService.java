@@ -35,8 +35,15 @@ public class DispatchMarginExportService {
 
     private final PdfFontUtils pdfFontUtils;
 
-    /** 出力の行（項目名と値）。HTML・PDF・CSVで共用する。 */
-    record Row(String label, String value) {
+    /**
+     * 出力の行（項目名と値）。HTML・PDF・CSVで共用する。
+     * placeholder は空欄の代わりにプログラムが入れた「-」で、CSVの数式化防止の
+     * 「'」を付けない（#1114）。入力された文字は placeholder にしない。
+     */
+    record Row(String label, String value, boolean placeholder) {
+        Row(String label, String value) {
+            this(label, value, false);
+        }
     }
 
     List<Row> rows(DispatchMarginSnapshot snapshot) {
@@ -51,24 +58,25 @@ public class DispatchMarginExportService {
         rows.add(new Row("派遣先の数", snapshot.getClientCount() + "件"));
         boolean noResult = Integer.valueOf(1).equals(snapshot.getNoResultFlag());
         String taxLabel = Integer.valueOf(1).equals(snapshot.getFeeTaxIncludedFlag()) ? "税込み" : "税抜き";
-        rows.add(new Row("派遣料金の平均額（1人1日8時間換算・" + taxLabel + "）",
-                noResult ? "実績なし" : yen(snapshot.getFeeAverage())));
-        rows.add(new Row("派遣労働者の賃金の平均額（1人1日8時間換算）",
-                noResult ? "実績なし" : yen(snapshot.getWageAverage())));
+        rows.add(amountRow("派遣料金の平均額（1人1日8時間換算・" + taxLabel + "）",
+                noResult, snapshot.getFeeAverage()));
+        rows.add(amountRow("派遣労働者の賃金の平均額（1人1日8時間換算）",
+                noResult, snapshot.getWageAverage()));
         rows.add(new Row("マージン率",
                 noResult ? "実績なし" : snapshot.getMarginRate().toPlainString() + "%"));
         if (Integer.valueOf(1).equals(snapshot.getAgreementFlag())) {
             rows.add(new Row("労使協定の締結の有無", "有"));
-            rows.add(new Row("労使協定の対象の範囲", textOrDash(snapshot.getAgreementScope())));
-            rows.add(new Row("労使協定の有効期間の末日",
-                    snapshot.getAgreementValidTo() == null ? "-"
-                            : snapshot.getAgreementValidTo().format(DATE_FORMAT)));
+            rows.add(textRow("労使協定の対象の範囲", snapshot.getAgreementScope()));
+            rows.add(snapshot.getAgreementValidTo() == null
+                    ? new Row("労使協定の有効期間の末日", "-", true)
+                    : new Row("労使協定の有効期間の末日",
+                            snapshot.getAgreementValidTo().format(DATE_FORMAT)));
         } else {
             rows.add(new Row("労使協定の締結の有無", "無"));
         }
-        rows.add(new Row("教育訓練の内容", textOrDash(snapshot.getTrainingContent())));
-        rows.add(new Row("キャリアコンサルティングの相談窓口", textOrDash(snapshot.getConsultationContact())));
-        rows.add(new Row("その他参考になる事項", textOrDash(snapshot.getOtherNote())));
+        rows.add(textRow("教育訓練の内容", snapshot.getTrainingContent()));
+        rows.add(textRow("キャリアコンサルティングの相談窓口", snapshot.getConsultationContact()));
+        rows.add(textRow("その他参考になる事項", snapshot.getOtherNote()));
         return rows;
     }
 
@@ -91,7 +99,8 @@ public class DispatchMarginExportService {
         StringBuilder csv = new StringBuilder();
         csv.append("項目,内容\n");
         for (Row row : rows(snapshot)) {
-            csv.append(escapeCsv(row.label())).append(',').append(escapeCsv(row.value())).append('\n');
+            csv.append(escapeCsv(row.label(), false)).append(',')
+                    .append(escapeCsv(row.value(), row.placeholder())).append('\n');
         }
         // Excelで開いても文字化けしないようBOMを付ける。
         byte[] body = csv.toString().getBytes(StandardCharsets.UTF_8);
@@ -140,10 +149,11 @@ public class DispatchMarginExportService {
                 .replace("'", "&#39;");
     }
 
-    private String escapeCsv(String value) {
+    private String escapeCsv(String value, boolean placeholder) {
         String text = value == null ? "" : value;
-        // 表計算ソフトで数式として動かないようにする。
-        if (!text.isEmpty() && "=+-@\t\r".indexOf(text.charAt(0)) >= 0) {
+        // 表計算ソフトで数式として動かないようにする。ただし空欄の代わりに
+        // プログラムが入れた「-」には付けない（公開資料に「'-」と出るため。#1114）。
+        if (!placeholder && !text.isEmpty() && "=+-@\t\r".indexOf(text.charAt(0)) >= 0) {
             text = "'" + text;
         }
         if (text.contains(",") || text.contains("\"") || text.contains("\n")) {
@@ -152,14 +162,22 @@ public class DispatchMarginExportService {
         return text;
     }
 
-    private String yen(Long amount) {
-        if (amount == null) {
-            return "-";
+    /** 金額の行。実績なし・金額なしはプログラムの表示なので placeholder にする。 */
+    private Row amountRow(String label, boolean noResult, Long amount) {
+        if (noResult) {
+            return new Row(label, "実績なし", true);
         }
-        return NumberFormat.getNumberInstance(Locale.JAPAN).format(amount) + "円";
+        if (amount == null) {
+            return new Row(label, "-", true);
+        }
+        return new Row(label,
+                NumberFormat.getNumberInstance(Locale.JAPAN).format(amount) + "円");
     }
 
-    private String textOrDash(String value) {
-        return StringUtils.hasText(value) ? value.trim() : "-";
+    /** 入力文の行。空欄のときだけプログラムの「-」を placeholder として出す。 */
+    private Row textRow(String label, String value) {
+        return StringUtils.hasText(value)
+                ? new Row(label, value.trim())
+                : new Row(label, "-", true);
     }
 }

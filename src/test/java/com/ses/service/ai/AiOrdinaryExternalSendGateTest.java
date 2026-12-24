@@ -294,6 +294,66 @@ class AiOrdinaryExternalSendGateTest {
     }
 
     @Test
+    void 許可host不一致等の設定検査で止まれば未送信として記録し送信しない() {
+        // #1189 AI_ALLOWED_HOST不一致は送る前に止まる。ATTEMPT/MAY_HAVE_BEEN_SENTを
+        // 残さず、上限予約より前のDENIED（NOT_STARTED）だけを記録する。
+        List<String> prompts = new ArrayList<>();
+        AiTextService misconfigured = new AiTextService() {
+            @Override
+            public String providerId() {
+                return "openai-compatible";
+            }
+
+            @Override
+            public void assertSendConfiguration() {
+                throw AiProviderFailureException.notStarted(500, "error.ai.endpointNotAllowed");
+            }
+
+            @Override
+            public String generate(String prompt) {
+                prompts.add(prompt);
+                return "unreachable";
+            }
+        };
+        AiConfig config = config("openai-compatible");
+        permitAll(config);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> execute(gateway(config, misconfigured), request(AiGatewayRequest.USE_CHAT)));
+        assertEquals(500, ex.getCode());
+        assertEquals("error.ai.endpointNotAllowed", ex.getMessageKey());
+        assertTrue(prompts.isEmpty());
+        assertEquals(1, audits.size());
+        assertEquals(AiExternalSendAuditor.APPLICATION_DENIED, audits.get(0).getApplicationCode());
+        assertTrue(audits.get(0).getAfterState().contains("outcome=NOT_STARTED"),
+                audits.get(0).getAfterState());
+        assertTrue(audits.get(0).getAfterState().contains("reason=CONFIGURATION_ERROR"),
+                audits.get(0).getAfterState());
+
+        // 事前検査後に設定が変わり送信直前検査で止まった場合もRESULTはNOT_STARTED。
+        audits.clear();
+        AiTextService changedAfterCheck = new AiTextService() {
+            @Override
+            public String providerId() {
+                return "openai-compatible";
+            }
+
+            @Override
+            public String generate(String prompt) {
+                throw AiProviderFailureException.notStarted(500, "error.ai.endpointNotAllowed");
+            }
+        };
+        assertThrows(BusinessException.class,
+                () -> execute(gateway(config, changedAfterCheck), request(AiGatewayRequest.USE_CHAT)));
+        assertEquals(2, audits.size());
+        AuditLog result = audits.get(1);
+        assertEquals(AiExternalSendAuditor.APPLICATION_RESULT, result.getApplicationCode());
+        assertTrue(result.getAfterState().contains("outcome=NOT_STARTED"), result.getAfterState());
+        assertTrue(result.getAfterState().contains("reason=CONFIGURATION_ERROR"),
+                result.getAfterState());
+        assertEquals("CONFIGURATION_ERROR", result.getErrorCode());
+    }
+
+    @Test
     void 取込と通常の許可は互いに開かない() {
         StubProvider stub = new StubProvider("gemini");
         AiConfig config = config("gemini");

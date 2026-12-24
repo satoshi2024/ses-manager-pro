@@ -177,6 +177,8 @@ public interface ContractDocumentMapper extends BaseMapper<ContractDocument> {
             + "sent_at = COALESCE(sent_at, #{sentAt}), "
             + "completed_at = CASE WHEN #{to} = 'COMPLETED' THEN COALESCE(completed_at, NOW()) ELSE completed_at END, "
             + "last_synced_at = NOW(), last_provider_error_code = NULL, "
+            + "decline_comment = COALESCE(#{declineComment}, decline_comment), "
+            + "cancel_kind = COALESCE(#{cancelKind}, cancel_kind), "
             + "claimed_at = NULL, claim_owner = NULL, version = version + 1, updated_at = NOW() "
             + "WHERE id = #{id} AND deleted_flag = 0 AND dispatch_state = #{from} "
             + "AND version = #{expectedVersion}")
@@ -186,7 +188,67 @@ public interface ContractDocumentMapper extends BaseMapper<ContractDocument> {
                       @Param("to") String to,
                       @Param("status") Integer status,
                       @Param("businessStatus") String businessStatus,
-                      @Param("sentAt") java.time.LocalDateTime sentAt);
+                      @Param("sentAt") java.time.LocalDateTime sentAt,
+                      @Param("declineComment") String declineComment,
+                      @Param("cancelKind") String cancelKind);
+
+    /** 同じ外部書類IDを既に引き継いでいる他行の数（#1181: 二重引き継ぎ防止）。 */
+    @Select("SELECT COUNT(*) FROM t_contract_document WHERE deleted_flag = 0 "
+            + "AND cloudsign_document_id = #{documentId} AND id <> #{excludeId}")
+    int countByCloudsignDocumentId(@Param("documentId") String documentId,
+                                   @Param("excludeId") Long excludeId);
+
+    /**
+     * 結果不明（CREATE中断で外部ID不明）の手動引き継ぎCAS（#1181）。
+     * 外部ID未設定のRECONCILIATION_REQUIRED行にだけ、確認済み外部書類を紐付けて
+     * その状態に応じた工程へ進める。解消方法と日時も記録する。
+     */
+    @Update("UPDATE t_contract_document SET dispatch_state = #{to}, status = #{businessStatus}, "
+            + "cloudsign_document_id = #{documentId}, cloudsign_status = #{status}, "
+            + "cloudsign_file_id = COALESCE(#{fileId}, cloudsign_file_id), "
+            + "cloudsign_participant_id = COALESCE(#{participantId}, cloudsign_participant_id), "
+            + "decline_comment = COALESCE(#{declineComment}, decline_comment), "
+            + "cancel_kind = COALESCE(#{cancelKind}, cancel_kind), "
+            + "sent_at = CASE WHEN #{to} IN ('SENT','COMPLETED','CANCELED') "
+            + "THEN COALESCE(sent_at, NOW()) ELSE sent_at END, "
+            + "completed_at = CASE WHEN #{to} = 'COMPLETED' THEN COALESCE(completed_at, NOW()) "
+            + "ELSE completed_at END, "
+            + "last_synced_at = NOW(), last_provider_error_code = NULL, next_attempt_at = NULL, "
+            + "claimed_at = NULL, claim_owner = NULL, "
+            + "reconciliation_resolution = 'ATTACHED_EXTERNAL_ID', reconciled_at = NOW(), "
+            + "version = version + 1, updated_at = NOW() "
+            + "WHERE id = #{id} AND deleted_flag = 0 "
+            + "AND dispatch_state = 'RECONCILIATION_REQUIRED' "
+            + "AND (cloudsign_document_id IS NULL OR cloudsign_document_id = '') "
+            + "AND version = #{expectedVersion}")
+    int casAttachExternalId(@Param("id") Long id,
+                            @Param("expectedVersion") int expectedVersion,
+                            @Param("documentId") String documentId,
+                            @Param("to") String to,
+                            @Param("status") Integer status,
+                            @Param("businessStatus") String businessStatus,
+                            @Param("declineComment") String declineComment,
+                            @Param("cancelKind") String cancelKind,
+                            @Param("fileId") String fileId,
+                            @Param("participantId") String participantId);
+
+    /**
+     * 結果不明の「外部に無かった」確認による送り直しCAS（#1181）。
+     * 外部ID未設定の行だけを未送信へ戻し、operation/payloadを破棄して再queue可能にする。
+     * 解消方法と日時は再queue後も残す（確認記録）。
+     */
+    @Update("UPDATE t_contract_document SET dispatch_state = 'NONE', status = '下書き', "
+            + "operation_id = NULL, send_payload_sha256 = NULL, dispatch_attempt_count = 0, "
+            + "next_attempt_at = NULL, claimed_at = NULL, claim_owner = NULL, "
+            + "last_provider_error_code = NULL, "
+            + "reconciliation_resolution = 'CONFIRMED_ABSENT_RESEND', reconciled_at = NOW(), "
+            + "version = version + 1, updated_at = NOW() "
+            + "WHERE id = #{id} AND deleted_flag = 0 "
+            + "AND dispatch_state = 'RECONCILIATION_REQUIRED' "
+            + "AND (cloudsign_document_id IS NULL OR cloudsign_document_id = '') "
+            + "AND version = #{expectedVersion}")
+    int casAbandonReconciliation(@Param("id") Long id,
+                                 @Param("expectedVersion") int expectedVersion);
 
     /**
      * 安全側の要確認記録CAS: dispatch状態は維持したまま、provider raw status・業務status・

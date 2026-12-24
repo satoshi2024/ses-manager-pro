@@ -28,6 +28,8 @@ public class AiProposalController {
     public static class ProposalDraftRequest {
         private Long engineerId;
         private Long projectId;
+        /** 画面で入力した提案単価（#1213）。未入力は null で、単価に触れない文になる。 */
+        private java.math.BigDecimal proposedUnitPrice;
     }
 
     /**
@@ -42,7 +44,8 @@ public class AiProposalController {
         CopilotExecutionContext context = endpointBoundary.createContext(com.ses.service.ai.AiGatewayRequest.USE_PROPOSAL_DRAFT);
         endpointBoundary.assertSameLegalEntity(request.getEngineerId(), request.getProjectId(), context);
         ProposalDraftDto draft = proposalDraftService.generateDraft(
-                request.getEngineerId(), request.getProjectId(), context);
+                request.getEngineerId(), request.getProjectId(), context,
+                request.getProposedUnitPrice());
         return ApiResult.success(draft);
     }
 }

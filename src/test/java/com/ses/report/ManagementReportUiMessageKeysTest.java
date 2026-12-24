@@ -18,8 +18,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** #368: 定期管理レポート画面の文言keyが4言語すべてに登録されていることを固定する。 */
 class ManagementReportUiMessageKeysTest {
 
+    // error.managementReport.*（サーバ側の失敗文言key）の部分文字列を画面keyと誤認しない
     private static final Pattern KEY_PATTERN =
-            Pattern.compile("managementReport\\.[A-Za-z0-9]+(?:\\.[A-Za-z0-9_-]+)?");
+            Pattern.compile("(?<![A-Za-z0-9_.])managementReport\\.[A-Za-z0-9]+(?:\\.[A-Za-z0-9_-]+)?");
 
     @Test
     void 画面が使う全keyが4言語bundleに登録されている() throws IOException {
@@ -46,6 +47,31 @@ class ManagementReportUiMessageKeysTest {
                         .as("%s に %s が登録されていること", bundle, key)
                         .isNotBlank();
             }
+        }
+    }
+
+    /**
+     * #1214付随: 失敗項目の分類「未提供」と、定期実行の直近の失敗（文言keyで保存）が
+     * 表示言語で訳されること。key・日本語がそのまま英韓画面に出ていた。
+     */
+    @Test
+    void 失敗項目の分類と直近の失敗が表示言語で訳される() throws IOException {
+        String js = Files.readString(
+                Path.of("src/main/resources/static/js/modules/management-reports.js"),
+                StandardCharsets.UTF_8);
+        assertThat(js).contains("'未提供': 'managementReport.factType.UNAVAILABLE'")
+                .contains("reportScheduleFailureLabel(schedule.lastErrorMessage)");
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            Properties properties = new Properties();
+            try (var reader = new InputStreamReader(
+                    Files.newInputStream(Path.of("src/main/resources", bundle)), StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            assertThat(properties.getProperty("managementReport.factType.UNAVAILABLE"))
+                    .as("%s に未提供の分類文言があること", bundle).isNotBlank();
+            assertThat(properties.getProperty("error.managementReport.scheduleGenerationFailed"))
+                    .as("%s に直近の失敗の文言があること", bundle).isNotBlank();
         }
     }
 

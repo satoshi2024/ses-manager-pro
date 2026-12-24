@@ -31,6 +31,9 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -59,21 +62,153 @@ public class DispatchLedgerAssembler {
     private final ContractComplianceProfileMapper profileMapper;
     private final ComplianceTenantResolver tenantResolver;
 
-    public DispatchLedgerData assemble(Contract contract, ContractComplianceProfile profile,
-                                       ContractComplianceSnapshot snapshot,
-                                       ContractComplianceWorkerSnapshot worker,
-                                       LocalDate today, boolean stored) {
-        Long contractId = contract.getId();
-        Long workerId = contract.getEngineerId();
-        String tenantId = tenantResolver.currentTenantId();
+    /**
+     * 一覧（#1243）用の事前読込。契約件数によらず、履歴4種・就業実績・
+     * 日次・同要員の他契約・その profile を各1回（IDが多いときは1000件ずつ）
+     * まとめて読む。単件の assemble / retentionFor も同じ経路を使う。
+     * 履歴は訂正・取消（supersedes）の判定を従来どおり保つため tenant 全体を
+     * 1回だけ読む（従来は契約ごとに全体を読んでいた）。
+     */
+    public static final class BatchContext {
+        private final List<ComplianceComplaintHistory> complaints;
+        private final List<TrainingHistory> trainings;
+        private final List<CareerConsultingHistory> consultings;
+        private final List<EmploymentStabilityHistory> stability;
+        private final Map<Long, List<WorkRecord>> workRecordsByContract;
+        private final Map<Long, List<WorkRecordDaily>> dailiesByRecordId;
+        private final Map<Long, List<Contract>> contractsByEngineer;
+        private final Map<Long, ContractComplianceProfile> profileByContractId;
 
-        List<ComplianceComplaintHistory> complaintRows = effective(
+        private BatchContext(List<ComplianceComplaintHistory> complaints,
+                             List<TrainingHistory> trainings,
+                             List<CareerConsultingHistory> consultings,
+                             List<EmploymentStabilityHistory> stability,
+                             Map<Long, List<WorkRecord>> workRecordsByContract,
+                             Map<Long, List<WorkRecordDaily>> dailiesByRecordId,
+                             Map<Long, List<Contract>> contractsByEngineer,
+                             Map<Long, ContractComplianceProfile> profileByContractId) {
+            this.complaints = complaints;
+            this.trainings = trainings;
+            this.consultings = consultings;
+            this.stability = stability;
+            this.workRecordsByContract = workRecordsByContract;
+            this.dailiesByRecordId = dailiesByRecordId;
+            this.contractsByEngineer = contractsByEngineer;
+            this.profileByContractId = profileByContractId;
+        }
+    }
+
+    private static final int IN_CHUNK = 1000;
+
+    private static <T> List<List<T>> chunks(Collection<T> values) {
+        List<T> list = new ArrayList<>(values);
+        List<List<T>> result = new ArrayList<>();
+        for (int i = 0; i < list.size(); i += IN_CHUNK) {
+            result.add(list.subList(i, Math.min(list.size(), i + IN_CHUNK)));
+        }
+        return result;
+    }
+
+    /** 対象契約ぶんの記録・就業実績・保存期限の材料をまとめて読む（#1243）。 */
+    public BatchContext prepareBatch(Collection<Contract> contracts) {
+        String tenantId = tenantResolver.currentTenantId();
+        List<ComplianceComplaintHistory> complaints = effective(
                 complaintMapper.selectList(new LambdaQueryWrapper<ComplianceComplaintHistory>()
                         .eq(ComplianceComplaintHistory::getTenantId, tenantId)
                         .orderByAsc(ComplianceComplaintHistory::getId)),
                 ComplianceComplaintHistory::getEventId,
                 ComplianceComplaintHistory::getSupersedesEventId,
-                ComplianceComplaintHistory::getEventType).stream()
+                ComplianceComplaintHistory::getEventType);
+        List<TrainingHistory> trainings = effective(
+                trainingMapper.selectList(new LambdaQueryWrapper<TrainingHistory>()
+                        .eq(TrainingHistory::getTenantId, tenantId)
+                        .orderByAsc(TrainingHistory::getId)),
+                TrainingHistory::getEventId, TrainingHistory::getSupersedesEventId,
+                TrainingHistory::getEventType);
+        List<CareerConsultingHistory> consultings = effective(
+                consultingMapper.selectList(new LambdaQueryWrapper<CareerConsultingHistory>()
+                        .eq(CareerConsultingHistory::getTenantId, tenantId)
+                        .orderByAsc(CareerConsultingHistory::getId)),
+                CareerConsultingHistory::getEventId, CareerConsultingHistory::getSupersedesEventId,
+                CareerConsultingHistory::getEventType);
+        List<EmploymentStabilityHistory> stability = effective(
+                stabilityMapper.selectList(new LambdaQueryWrapper<EmploymentStabilityHistory>()
+                        .eq(EmploymentStabilityHistory::getTenantId, tenantId)
+                        .orderByAsc(EmploymentStabilityHistory::getId)),
+                EmploymentStabilityHistory::getEventId,
+                EmploymentStabilityHistory::getSupersedesEventId,
+                EmploymentStabilityHistory::getEventType);
+
+        Set<Long> contractIds = contracts.stream().map(Contract::getId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, List<WorkRecord>> workRecordsByContract = new HashMap<>();
+        List<Long> workRecordIds = new ArrayList<>();
+        for (List<Long> chunk : chunks(contractIds)) {
+            for (WorkRecord record : workRecordMapper.selectList(
+                    new LambdaQueryWrapper<WorkRecord>()
+                            .in(WorkRecord::getContractId, chunk)
+                            .eq(WorkRecord::getStatus, StatusConstants.WORK_RECORD_CONFIRMED))) {
+                workRecordsByContract.computeIfAbsent(record.getContractId(),
+                        key -> new ArrayList<>()).add(record);
+                workRecordIds.add(record.getId());
+            }
+        }
+        Map<Long, List<WorkRecordDaily>> dailiesByRecordId = new HashMap<>();
+        for (List<Long> chunk : chunks(workRecordIds)) {
+            for (WorkRecordDaily daily : workRecordDailyMapper.selectList(
+                    new LambdaQueryWrapper<WorkRecordDaily>()
+                            .in(WorkRecordDaily::getWorkRecordId, chunk)
+                            .orderByAsc(WorkRecordDaily::getWorkDate))) {
+                dailiesByRecordId.computeIfAbsent(daily.getWorkRecordId(),
+                        key -> new ArrayList<>()).add(daily);
+            }
+        }
+
+        Set<Long> engineerIds = contracts.stream().map(Contract::getEngineerId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, List<Contract>> contractsByEngineer = new HashMap<>();
+        Set<Long> otherContractIds = new java.util.HashSet<>(contractIds);
+        for (List<Long> chunk : chunks(engineerIds)) {
+            for (Contract other : contractMapper.selectList(
+                    new LambdaQueryWrapper<Contract>()
+                            .in(Contract::getEngineerId, chunk)
+                            .eq(Contract::getContractType, "派遣"))) {
+                contractsByEngineer.computeIfAbsent(other.getEngineerId(),
+                        key -> new ArrayList<>()).add(other);
+                otherContractIds.add(other.getId());
+            }
+        }
+        Map<Long, ContractComplianceProfile> profileByContractId = new HashMap<>();
+        for (List<Long> chunk : chunks(otherContractIds)) {
+            for (ContractComplianceProfile profile : profileMapper.selectList(
+                    new LambdaQueryWrapper<ContractComplianceProfile>()
+                            .in(ContractComplianceProfile::getContractId, chunk))) {
+                profileByContractId.putIfAbsent(profile.getContractId(), profile);
+            }
+        }
+        return new BatchContext(complaints, trainings, consultings, stability,
+                workRecordsByContract, dailiesByRecordId, contractsByEngineer,
+                profileByContractId);
+    }
+
+    public DispatchLedgerData assemble(Contract contract, ContractComplianceProfile profile,
+                                       ContractComplianceSnapshot snapshot,
+                                       ContractComplianceWorkerSnapshot worker,
+                                       LocalDate today, boolean stored) {
+        return assembleBatch(prepareBatch(List.of(contract)), contract, profile, snapshot,
+                worker, today, stored);
+    }
+
+    /** prepareBatch 済みの材料で1契約ぶんを組み立てる（追加SQLなし、#1243）。 */
+    public DispatchLedgerData assembleBatch(BatchContext context, Contract contract,
+                                            ContractComplianceProfile profile,
+                                            ContractComplianceSnapshot snapshot,
+                                            ContractComplianceWorkerSnapshot worker,
+                                            LocalDate today, boolean stored) {
+        Long contractId = contract.getId();
+        Long workerId = contract.getEngineerId();
+
+        List<ComplianceComplaintHistory> complaintRows = context.complaints.stream()
                 .filter(row -> belongs(row.getContractId(), row.getWorkerId(), contractId, workerId))
                 .sorted(Comparator.comparing(ComplianceComplaintHistory::getReceivedAt,
                                 Comparator.nullsLast(Comparator.naturalOrder()))
@@ -88,15 +223,11 @@ public class DispatchLedgerAssembler {
                 .map(row -> new DispatchLedgerData.Complaint(row.getReceivedAt(),
                         row.getComplaintType(), row.getContent(), row.getAction(),
                         row.getResolution(), row.getNotifiedAt(),
-                        row.getCaseId() != null && resolvedCases.contains(row.getCaseId())))
+                        row.getCaseId() != null && resolvedCases.contains(row.getCaseId()),
+                        row.getProcessedOn()))
                 .toList();
 
-        List<DispatchLedgerData.Training> trainings = effective(
-                trainingMapper.selectList(new LambdaQueryWrapper<TrainingHistory>()
-                        .eq(TrainingHistory::getTenantId, tenantId)
-                        .orderByAsc(TrainingHistory::getId)),
-                TrainingHistory::getEventId, TrainingHistory::getSupersedesEventId,
-                TrainingHistory::getEventType).stream()
+        List<DispatchLedgerData.Training> trainings = context.trainings.stream()
                 .filter(row -> belongs(row.getContractId(), row.getWorkerId(), contractId, workerId))
                 .sorted(Comparator.comparing(TrainingHistory::getStartedAt,
                                 Comparator.nullsLast(Comparator.naturalOrder()))
@@ -106,12 +237,7 @@ public class DispatchLedgerAssembler {
                         row.getPaidFlag(), row.getFreeFlag(), row.getAtHiringFlag()))
                 .toList();
 
-        List<DispatchLedgerData.Consulting> consultings = effective(
-                consultingMapper.selectList(new LambdaQueryWrapper<CareerConsultingHistory>()
-                        .eq(CareerConsultingHistory::getTenantId, tenantId)
-                        .orderByAsc(CareerConsultingHistory::getId)),
-                CareerConsultingHistory::getEventId, CareerConsultingHistory::getSupersedesEventId,
-                CareerConsultingHistory::getEventType).stream()
+        List<DispatchLedgerData.Consulting> consultings = context.consultings.stream()
                 .filter(row -> belongs(row.getContractId(), row.getWorkerId(), contractId, workerId))
                 .sorted(Comparator.comparing(CareerConsultingHistory::getConsultingDate,
                                 Comparator.nullsLast(Comparator.naturalOrder()))
@@ -121,13 +247,7 @@ public class DispatchLedgerAssembler {
                         row.getContent()))
                 .toList();
 
-        List<EmploymentStabilityHistory> stabilityRows = effective(
-                stabilityMapper.selectList(new LambdaQueryWrapper<EmploymentStabilityHistory>()
-                        .eq(EmploymentStabilityHistory::getTenantId, tenantId)
-                        .orderByAsc(EmploymentStabilityHistory::getId)),
-                EmploymentStabilityHistory::getEventId,
-                EmploymentStabilityHistory::getSupersedesEventId,
-                EmploymentStabilityHistory::getEventType).stream()
+        List<EmploymentStabilityHistory> stabilityRows = context.stability.stream()
                 .filter(row -> belongs(row.getContractId(), row.getWorkerId(), contractId, workerId))
                 .toList();
         List<DispatchLedgerData.Hearing> hearings = stabilityRows.stream()
@@ -149,8 +269,8 @@ public class DispatchLedgerAssembler {
                         row.getResponseAt(), row.getResponseContent()))
                 .toList();
 
-        List<DispatchLedgerData.WorkMonth> workMonths = workMonths(contract, snapshot, today);
-        DispatchLedgerRetention.Result retention = retention(contract, profile, worker,
+        List<DispatchLedgerData.WorkMonth> workMonths = workMonths(context, contract, snapshot, today);
+        DispatchLedgerRetention.Result retention = retention(context, contract, profile, worker,
                 !trainings.isEmpty() || !consultings.isEmpty(), today);
         String hash = contentHash(complaints, trainings, consultings, hearings, measures,
                 workMonths, retention);
@@ -181,7 +301,7 @@ public class DispatchLedgerAssembler {
      * 就業実績の月表。確定した月の日ごとの記録だけを使い、
      * 記録が無い月は合計から作り出さない。
      */
-    private List<DispatchLedgerData.WorkMonth> workMonths(Contract contract,
+    private List<DispatchLedgerData.WorkMonth> workMonths(BatchContext context, Contract contract,
                                                           ContractComplianceSnapshot snapshot,
                                                           LocalDate today) {
         LocalDate from = snapshot != null && snapshot.getDispatchFrom() != null
@@ -195,10 +315,8 @@ public class DispatchLedgerAssembler {
         if (last.isBefore(from)) {
             last = from;
         }
-        List<WorkRecord> records = workRecordMapper.selectList(
-                new LambdaQueryWrapper<WorkRecord>()
-                        .eq(WorkRecord::getContractId, contract.getId())
-                        .eq(WorkRecord::getStatus, StatusConstants.WORK_RECORD_CONFIRMED));
+        List<WorkRecord> records = context.workRecordsByContract
+                .getOrDefault(contract.getId(), List.of());
         java.util.Map<String, WorkRecord> byMonth = records.stream()
                 .collect(Collectors.toMap(WorkRecord::getWorkMonth, Function.identity(),
                         (a, b) -> a));
@@ -208,9 +326,7 @@ public class DispatchLedgerAssembler {
              !month.isAfter(YearMonth.from(last)); month = month.plusMonths(1)) {
             WorkRecord record = byMonth.get(month.toString());
             List<WorkRecordDaily> dailies = record == null ? List.of()
-                    : workRecordDailyMapper.selectList(new LambdaQueryWrapper<WorkRecordDaily>()
-                            .eq(WorkRecordDaily::getWorkRecordId, record.getId())
-                            .orderByAsc(WorkRecordDaily::getWorkDate));
+                    : context.dailiesByRecordId.getOrDefault(record.getId(), List.of());
             if (dailies.isEmpty()) {
                 months.add(new DispatchLedgerData.WorkMonth(month, false, List.of(), 0, null));
                 continue;
@@ -295,35 +411,34 @@ public class DispatchLedgerAssembler {
                                                        ContractComplianceProfile profile,
                                                        LocalDate employmentEnd,
                                                        LocalDate today) {
-        boolean hasTrainingOrConsulting = hasEffectiveRecord(contract);
-        ContractComplianceWorkerSnapshot worker = new ContractComplianceWorkerSnapshot();
-        worker.setEmploymentTo(employmentEnd);
-        return retention(contract, profile, worker, hasTrainingOrConsulting, today);
+        return retentionForBatch(prepareBatch(List.of(contract)), contract, profile,
+                employmentEnd, today);
     }
 
-    private boolean hasEffectiveRecord(Contract contract) {
-        String tenantId = tenantResolver.currentTenantId();
-        List<TrainingHistory> trainings = trainingMapper.selectList(
-                new LambdaQueryWrapper<TrainingHistory>()
-                        .eq(TrainingHistory::getTenantId, tenantId));
-        boolean training = effective(trainings, TrainingHistory::getEventId,
-                TrainingHistory::getSupersedesEventId, TrainingHistory::getEventType).stream()
+    /** prepareBatch 済みの材料で保存期限を出す（追加SQLなし、#1243）。 */
+    public DispatchLedgerRetention.Result retentionForBatch(BatchContext context, Contract contract,
+                                                            ContractComplianceProfile profile,
+                                                            LocalDate employmentEnd,
+                                                            LocalDate today) {
+        boolean hasTrainingOrConsulting = hasEffectiveRecord(context, contract);
+        ContractComplianceWorkerSnapshot worker = new ContractComplianceWorkerSnapshot();
+        worker.setEmploymentTo(employmentEnd);
+        return retention(context, contract, profile, worker, hasTrainingOrConsulting, today);
+    }
+
+    private boolean hasEffectiveRecord(BatchContext context, Contract contract) {
+        boolean training = context.trainings.stream()
                 .anyMatch(row -> belongs(row.getContractId(), row.getWorkerId(),
                         contract.getId(), contract.getEngineerId()));
         if (training) {
             return true;
         }
-        List<CareerConsultingHistory> consultings = consultingMapper.selectList(
-                new LambdaQueryWrapper<CareerConsultingHistory>()
-                        .eq(CareerConsultingHistory::getTenantId, tenantId));
-        return effective(consultings, CareerConsultingHistory::getEventId,
-                CareerConsultingHistory::getSupersedesEventId,
-                CareerConsultingHistory::getEventType).stream()
+        return context.consultings.stream()
                 .anyMatch(row -> belongs(row.getContractId(), row.getWorkerId(),
                         contract.getId(), contract.getEngineerId()));
     }
 
-    private DispatchLedgerRetention.Result retention(Contract contract,
+    private DispatchLedgerRetention.Result retention(BatchContext context, Contract contract,
                                                      ContractComplianceProfile profile,
                                                      ContractComplianceWorkerSnapshot worker,
                                                      boolean hasTrainingOrConsulting,
@@ -332,18 +447,13 @@ public class DispatchLedgerAssembler {
         List<DispatchLedgerRetention.Period> periods = new ArrayList<>();
         periods.add(current);
         if (contract.getEngineerId() != null) {
-            List<Contract> contracts = contractMapper.selectList(
-                    new LambdaQueryWrapper<Contract>()
-                            .eq(Contract::getEngineerId, contract.getEngineerId())
-                            .eq(Contract::getContractType, "派遣"));
+            List<Contract> contracts = context.contractsByEngineer
+                    .getOrDefault(contract.getEngineerId(), List.of());
             for (Contract other : contracts) {
                 if (Objects.equals(other.getId(), contract.getId())) {
                     continue;
                 }
-                ContractComplianceProfile otherProfile = profileMapper.selectOne(
-                        new LambdaQueryWrapper<ContractComplianceProfile>()
-                                .eq(ContractComplianceProfile::getContractId, other.getId()));
-                periods.add(period(other, otherProfile));
+                periods.add(period(other, context.profileByContractId.get(other.getId())));
             }
         }
         LocalDate employmentEnd = worker == null ? null : worker.getEmploymentTo();

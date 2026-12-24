@@ -119,6 +119,36 @@ class StaffingCapacityServiceTest {
     }
 
     @Test
+    void ポジション未紐付けの稼働契約も供給に数える() {
+        // #1165: 契約画面で作った契約はpositionIdが無くactual配置も無いが、
+        // ヒートマップで全員待機にならないよう契約そのものを供給に数える
+        Contract contract = new Contract();
+        contract.setEngineerId(engineerId);
+        contract.setProjectId(projectId);
+        contract.setCustomerId(jdbcTemplate.queryForObject(
+                "SELECT customer_id FROM t_project WHERE id = ?", Long.class, projectId));
+        contract.setContractType("準委任");
+        contract.setStartDate(LocalDate.of(2026, 9, 1));
+        contract.setEndDate(LocalDate.of(2026, 9, 30));
+        contract.setSellingPrice(new BigDecimal("800000"));
+        contract.setCostPrice(new BigDecimal("600000"));
+        contract.setPositionId(null);
+        contract.setAutoRenew(0);
+        contractService.saveWithBusinessRules(contract);
+
+        StaffingCapacityService.EngineerMonthSupply supply =
+                capacityService.supply(engineer, SEPT, LocalDate.of(2026, 8, 1));
+        assertEquals(0, new BigDecimal("100").compareTo(supply.actualFte()));
+        assertEquals(0, new BigDecimal("100").compareTo(supply.totalFte()));
+
+        // batch経路（ヒートマップ）でも同じく数える
+        List<StaffingCapacityService.EngineerMonthSupply> batch =
+                capacityService.supplyBatch(List.of(engineer), SEPT, SEPT, LocalDate.of(2026, 8, 1));
+        assertEquals(1, batch.size());
+        assertEquals(0, new BigDecimal("100").compareTo(batch.get(0).actualFte()));
+    }
+
+    @Test
     void 更新済契約は終了日以降もactualとして供給される() {
         // renewalDecision は DTO に無い ALWAYS 列のため、無引数 updateWithBusinessRules では
         // old から補完され上書きできない。単列更新 API を使う。

@@ -521,6 +521,56 @@ class ApprovalAdministrationServiceTest {
         assertEquals(String.valueOf(approver1Id), listed.steps().get(1).approverValue());
     }
 
+    @Test
+    void 終了日つき改版は旧無期限版を閉じ終了後は復活しない() {
+        String type = "expense.request";
+        BigDecimal bandMin = uniqueBandMin();
+        LocalDate today = LocalDate.now();
+        ApprovalRouteView first = administrationService.createRouteVersion(
+                routeInBand(type, null, approver1Id, today.minusDays(30), bandMin), applicantId);
+        // 同条件で開始日が新版以後の旧版（将来版）は、期間を反転させず無効化される
+        ApprovalRouteView futureOld = administrationService.createRouteVersion(
+                routeInBand(type, first.id(), approver1Id, today.plusDays(5), bandMin), applicantId);
+
+        ApprovalRouteView bounded = administrationService.createRouteVersion(new ApprovalRouteSaveRequest(
+                first.id(), type, null, bandMin, bandMin.add(BigDecimal.valueOf(1000)),
+                today, today.plusDays(10), null,
+                List.of(new ApprovalRouteStepRequest(1, 1, "USER", String.valueOf(approver2Id), null))), applicantId);
+
+        assertEquals(today.minusDays(1), routeMapper.selectById(first.id()).getValidTo(),
+                "旧無期限版は新版開始日の前日で閉じる");
+        assertEquals(0, routeMapper.selectById(futureOld.id()).getActiveFlag(),
+                "新版期間内に始まる旧版は無効化される");
+        assertEquals(bounded.id(), administrationService.preview(new ApprovalRoutePreviewRequest(
+                type, null, bandMin.add(BigDecimal.ONE), applicantId, today.plusDays(10))).routeId());
+        // 終了日の翌日は旧版が復活せず、解決できない
+        assertThrows(BusinessException.class, () -> administrationService.preview(
+                new ApprovalRoutePreviewRequest(type, null, bandMin.add(BigDecimal.ONE),
+                        applicantId, today.plusDays(11))));
+    }
+
+    @Test
+    void ルート無効化は解決対象から外し冪等で不存在は404() {
+        String type = "invoice.send";
+        BigDecimal bandMin = uniqueBandMin();
+        ApprovalRouteView route = administrationService.createRouteVersion(
+                routeInBand(type, null, approver1Id, LocalDate.now().minusDays(1), bandMin), applicantId);
+        assertEquals(route.id(), administrationService.preview(new ApprovalRoutePreviewRequest(
+                type, null, bandMin.add(BigDecimal.ONE), applicantId, LocalDate.now())).routeId());
+
+        administrationService.deactivateRoute(route.id());
+        assertEquals(0, routeMapper.selectById(route.id()).getActiveFlag());
+        assertThrows(BusinessException.class, () -> administrationService.preview(
+                new ApprovalRoutePreviewRequest(type, null, bandMin.add(BigDecimal.ONE),
+                        applicantId, LocalDate.now())));
+        // 履歴は一覧に残り、再実行しても変わらない
+        assertTrue(administrationService.listRoutes(null).stream()
+                .anyMatch(r -> r.id().equals(route.id()) && Integer.valueOf(0).equals(r.activeFlag())));
+        administrationService.deactivateRoute(route.id());
+        assertBusinessFailure(() -> administrationService.deactivateRoute(999999999L),
+                404, "error.approval.routeNotFound");
+    }
+
     private void assertBusinessFailure(Runnable action, int expectedCode, String expectedMessageKey) {
         BusinessException exception = assertThrows(BusinessException.class, action::run);
         assertEquals(expectedCode, exception.getCode());

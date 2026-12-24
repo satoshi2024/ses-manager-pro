@@ -18,5 +18,6 @@ public record ApprovalRequestView(Long id, String requestNo, String requestType,
                                   List<ApprovalDiffItem> diff, List<ApprovalActionView> actions,
                                   Map<String, Object> payload, boolean canApprove,
                                   boolean canReject, boolean canReturn, boolean canWithdraw,
-                                  boolean canResubmit, String requestTypeLabel, String targetLabel, String applicantName) {
+                                  boolean canResubmit, String requestTypeLabel, String targetLabel, String applicantName,
+                                  java.util.List<String> currentApproverNames, boolean myTurn) {
 }

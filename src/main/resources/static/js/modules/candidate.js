@@ -112,7 +112,7 @@ function renderCandidates(records) {
     tbody.empty();
 
     if (!records || records.length === 0) {
-        tbody.append('<tr><td colspan="7" class="text-center text-muted py-4">' + SES.i18n.t('common.noData') + '</td></tr>');
+        tbody.append('<tr><td colspan="8" class="text-center text-muted py-4">' + SES.i18n.t('common.noData') + '</td></tr>');
         return;
     }
 
@@ -131,6 +131,7 @@ function renderCandidates(records) {
                     <a href="/candidate/detail?id=${c.id}" class="text-light text-decoration-none fw-bold">${SES.escapeHtml(c.name || '-')}</a>
                 </td>
                 <td><span class="status-badge ${stageBadgeClass(c.currentStage)}">${SES.escapeHtml(stageLabel(c.currentStage))}</span></td>
+                <td class="text-truncate" style="max-width: 220px;">${SES.escapeHtml(c.contactEmail || '-')}</td>
                 <td class="text-truncate" style="max-width: 260px;">${SES.escapeHtml(c.skillSummary || '-')}</td>
                 <td class="text-end tabular-nums text-nowrap">${c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-'}</td>
                 <td>${SES.escapeHtml(c.source || '-')}</td>
@@ -255,6 +256,57 @@ function saveCandidate() {
         data.expectedVersion = candidateVersion;
     }
 
+    checkCandidateDuplicateThenSave(data, isUpdate, id, url, method);
+}
+
+/**
+ * 同じ連絡先メール・電話番号の候補者がいれば警告して確認を取る（#1149、BP会社の#317と同じ形）。
+ * 自動統合も登録拒否もせず、確認後にそのまま登録できる。
+ * 確認APIが失敗した場合は登録を止めない（警告は補助機能のため）。
+ */
+function checkCandidateDuplicateThenSave(data, isUpdate, id, url, method) {
+    if (!data.contactEmail && !data.contactPhone) {
+        submitCandidate(data, isUpdate, url, method);
+        return;
+    }
+    $.ajax({
+        url: '/api/candidates/duplicate-candidates',
+        method: 'GET',
+        data: {
+            contactEmail: data.contactEmail || undefined,
+            contactPhone: data.contactPhone || undefined,
+            excludeId: id || undefined
+        },
+        success: function(res) {
+            const duplicates = (res.code === 200 && Array.isArray(res.data)) ? res.data : [];
+            if (duplicates.length === 0) {
+                submitCandidate(data, isUpdate, url, method);
+                return;
+            }
+            const names = duplicates.map(d => SES.escapeHtml(d.name || '-')).join('、');
+            Swal.fire({
+                title: SES.i18n.t('candidate.duplicate.title'),
+                html: SES.i18n.t('candidate.duplicate.warning', [names]),
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: SES.i18n.t('candidate.duplicate.confirm'),
+                cancelButtonText: SES.i18n.t('common.cancel')
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    submitCandidate(data, isUpdate, url, method);
+                } else {
+                    candidateSaving = false;
+                    $('#candidateSaveBtn').prop('disabled', false);
+                }
+            });
+        },
+        error: function() {
+            submitCandidate(data, isUpdate, url, method);
+        }
+    });
+}
+
+function submitCandidate(data, isUpdate, url, method) {
     $.ajax({
         url: url,
         method: method,

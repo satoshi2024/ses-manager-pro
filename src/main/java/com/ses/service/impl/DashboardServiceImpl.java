@@ -177,6 +177,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         DashboardSummaryDto.RevenueChartDto revenueChart = DashboardSummaryDto.RevenueChartDto.builder()
                 .labels(monthLabels)
+                .yearMonths(targetMonths.stream().map(YearMonth::toString).toList())
                 .sales(salesData)
                 .profit(costVisible ? profitData : null)
                 .isActual(isActualData)
@@ -677,6 +678,15 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     @Override
+    public List<ContractProfitDto> getProfitAnalysis(YearMonth month) {
+        if (month == null) {
+            return getProfitAnalysis();
+        }
+        // 対象月末時点のscopeで、その月の契約別粗利を出す（#1163）
+        return getProfitAnalysisAt(month.atEndOfMonth(), null, null, month);
+    }
+
+    @Override
     public List<ContractProfitDto> getProfitAnalysis(
             CopilotExecutionContext context) {
         EffectiveScopeSnapshot snapshot = requireSnapshot(context);
@@ -693,9 +703,34 @@ public class DashboardServiceImpl implements DashboardService {
 
     private List<ContractProfitDto> getProfitAnalysisAt(LocalDate asOf, Long legalEntityId,
                                                         EffectiveScopeSnapshot scopeSnapshot) {
-        AccountingTenantContextHolder.requireTenantContext();
-        List<Contract> contracts = scopedContracts(new QueryWrapper<Contract>()
-                .in("status", "稼動中", "終了"), asOf, legalEntityId, scopeSnapshot);
+        return getProfitAnalysisAt(asOf, legalEntityId, scopeSnapshot, null);
+    }
+
+    private List<ContractProfitDto> getProfitAnalysisAt(LocalDate asOf, Long legalEntityId,
+                                                        EffectiveScopeSnapshot scopeSnapshot,
+                                                        YearMonth targetMonth) {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        // 月指定時は締めた月の終了・解約契約も対象になるためstatusで絞らず、
+        // 共通集計基準（MonthlyRevenueCalcService）で対象月該当を判定する（#1163）
+        QueryWrapper<Contract> query = targetMonth == null
+                ? new QueryWrapper<Contract>().in("status", "稼動中", "終了")
+                : new QueryWrapper<Contract>();
+        List<Contract> contracts = scopedContracts(query, asOf, legalEntityId, scopeSnapshot);
+        Map<Long, MonthlyRevenueCalcService.ContractAmount> amountByContract = Collections.emptyMap();
+        if (targetMonth != null) {
+            List<Long> contractIds = contracts.stream().map(Contract::getId)
+                    .filter(Objects::nonNull).toList();
+            Map<Long, WorkRecord> confirmed = contractIds.isEmpty() ? Collections.emptyMap()
+                    : workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(
+                            List.of(targetMonth.toString()), contractIds, tenantId)
+                            .stream().collect(Collectors.toMap(WorkRecord::getContractId, w -> w, (w1, w2) -> w1));
+            contracts = contracts.stream()
+                    .filter(c -> monthlyRevenueCalcService.isTargetInMonthWithActual(
+                            c, targetMonth, confirmed.get(c.getId())))
+                    .collect(Collectors.toList());
+            amountByContract = monthlyRevenueCalcService.resolveContractAmountBatch(
+                    contracts, confirmed, targetMonth);
+        }
         List<ContractProfitDto> result = new ArrayList<>();
 
         List<Long> engineerIds = contracts.stream()
@@ -728,8 +763,11 @@ public class DashboardServiceImpl implements DashboardService {
             Engineer e = c.getEngineerId() != null ? engineerMap.get(c.getEngineerId()) : null;
             Project p = c.getProjectId() != null ? projectMap.get(c.getProjectId()) : null;
 
-            long sell = c.getSellingPrice() != null ? c.getSellingPrice().longValue() : 0L;
-            long cost = c.getCostPrice() != null ? c.getCostPrice().longValue() : 0L;
+            MonthlyRevenueCalcService.ContractAmount amount = amountByContract.get(c.getId());
+            long sell = amount != null ? amount.getSales().longValue()
+                    : (c.getSellingPrice() != null ? c.getSellingPrice().longValue() : 0L);
+            long cost = amount != null ? amount.getCost().longValue()
+                    : (c.getCostPrice() != null ? c.getCostPrice().longValue() : 0L);
             long grossProfit = sell - cost;
             String rateStr = "N/A";
 
@@ -747,6 +785,10 @@ public class DashboardServiceImpl implements DashboardService {
             dto.setGrossProfitAmount(grossProfit);
             dto.setGrossProfitRate(rateStr);
             dto.setStartDate(c.getStartDate());
+            if (targetMonth != null) {
+                dto.setTargetMonth(targetMonth.toString());
+                dto.setActual(amount != null && amount.isActual());
+            }
 
             result.add(dto);
         }

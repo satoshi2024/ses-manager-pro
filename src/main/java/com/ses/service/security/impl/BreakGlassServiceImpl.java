@@ -200,6 +200,7 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         HttpSession session = request.getSession(true);
         session.setAttribute(INCIDENT_ID_ATTRIBUTE, incident.getId());
         session.setAttribute(EXPIRES_AT_ATTRIBUTE, incident.getEnabledUntil());
+        session.setAttribute(TICKET_ATTRIBUTE, incident.getCorrelationId());
         return true;
     }
 
@@ -232,6 +233,13 @@ public class BreakGlassServiceImpl implements BreakGlassService {
             return revokeAndReject(request, authentication, "BREAK_GLASS_INCIDENT_EXPIRED");
         }
         if (isAuthenticationInfrastructure(request) || isPassiveInfrastructure(request)) {
+            return BreakGlassDecision.ALLOW;
+        }
+        // #1209: ログイン直後・第二要素の後の着地（GET /）は、使える画面への振り分け
+        // （LoginPageController）だけを行うため通す。/ 自体は dashboard.view に解決され、
+        // ここで断ると「入れたのに403」になる。
+        if ("GET".equals(request.getMethod())
+                && "/".equals(RequestPaths.pathWithinApplication(request))) {
             return BreakGlassDecision.ALLOW;
         }
         // 初回パスワード変更が必要なsessionだけ、変更画面のGETと変更APIのPUTをincident scope外でも許す。

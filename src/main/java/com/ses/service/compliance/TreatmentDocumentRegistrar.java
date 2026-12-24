@@ -86,7 +86,16 @@ public class TreatmentDocumentRegistrar {
         } else {
             documentService.confirmIfDraft(document.getId());
         }
-        DocumentVersion version = documentVersionMapper.findLatestByDocumentId(document.getId());
-        return new Registered(document.getId(), version == null ? null : version.getStorageKey());
+        // #1094: registerReceived は NOT_SUPPORTED＋REQUIRES_NEW で独立コミットされるため、
+        // 呼出元の外枠transaction（REPEATABLE READ snapshot）内の通常SELECTでは
+        // 新しい版行が見えず fileName が null になっていた。FOR UPDATE の
+        // current read で読む（DocumentServiceImpl.confirm と同じ対処、#411）。
+        DocumentVersion version = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(document.getTenantId(), document.getId());
+        if (version == null || version.getStorageKey() == null) {
+            // 保存名が取れないまま成功扱いにすると台帳の参照が空になるため止める。
+            throw BusinessException.of(500, "treatmentDocument.error.registerFailed");
+        }
+        return new Registered(document.getId(), version.getStorageKey());
     }
 }

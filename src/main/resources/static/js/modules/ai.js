@@ -386,7 +386,15 @@ function appendMessage(sender, text, parseMarkdown = true, onDone) {
 
 function sanitizeHtml(html) {
     if (window.DOMPurify) {
-        return DOMPurify.sanitize(html);
+        // #1187 AI回答は外部入力。画像等の自動読込要素を残すと、回答中の外部URLへ
+        // ブラウザが通信し、URL経由で画面内容を持ち出す道になる。外部host禁止方針に
+        // 合わせ、自動読込する要素とstyle経由の読込を全て除去する（自サイト画像も含め
+        // AI回答に画像は不要）。CSPのimg-src（SecurityConfig）と二重に止める。
+        return DOMPurify.sanitize(html, {
+            FORBID_TAGS: ['img', 'video', 'audio', 'source', 'track', 'iframe', 'object',
+                'embed', 'link', 'meta', 'base', 'form', 'input', 'button'],
+            FORBID_ATTR: ['style', 'srcset', 'poster', 'background', 'ping']
+        });
     }
     return escapeHtml(html);
 }

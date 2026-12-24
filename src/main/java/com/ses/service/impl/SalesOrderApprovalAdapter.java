@@ -61,8 +61,10 @@ public class SalesOrderApprovalAdapter implements ApprovalTargetAdapter {
             }
         } else if ("conditionDiff".equals(operation)) {
             if (!java.util.Set.of("受領確認", "注文請提出", "契約化").contains(order.getStatus())) {
-                throw BusinessException.of(409, "error.order.statusTransitionInvalid",
-                        order.getStatus(), "条件差分承認");
+                // 下書き等では申請できない。状態遷移の内部表現（「下書き→入力値」）ではなく、
+                // 次に何をすればよいか（受領確認）が分かる文言で返す（#1245）。
+                throw BusinessException.of(409, "error.order.conditionDiffApprovalNotReady",
+                        order.getStatus());
             }
             // 差分が無い注文を承認対象にできない
             if (service.computeDiffs(order).isEmpty()) {

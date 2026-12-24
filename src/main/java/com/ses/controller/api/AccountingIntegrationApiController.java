@@ -71,9 +71,25 @@ public class AccountingIntegrationApiController {
     private final com.ses.mapper.InvoiceMapper invoiceMapper;
     private final com.ses.mapper.IntegrationJobMapper integrationJobMapper;
 
+    /** freee連携を使うか（freee.enabled。#1183）。falseなら接続行が残っていても使わない構成として表示する。 */
+    @org.springframework.beans.factory.annotation.Value("${freee.enabled:true}")
+    private boolean freeeEnabled = true;
+
+    /** 会計接続の解除（#1183）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.accounting.FreeeAccountingConnectService freeeAccountingConnectService;
+
     /** 実績→契約の確認（#638）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.WorkRecordMapper workRecordMapper;
+
+    /** マッピング内部キー候補のBP会社一覧（#1177）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+
+    /** 月次仕訳CSV（#1179）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.accounting.AccountingCsvExportService csvExportService;
 
     /**
      * scope中の連携ジョブ境界へ渡す条件（#638）。
@@ -183,6 +199,10 @@ public class AccountingIntegrationApiController {
         }
         for (IntegrationConnection c : list) {
             c.setEncryptedTokens(null); // セキュリティのため確実にマスク
+            if ("freee".equalsIgnoreCase(c.getProvider())) {
+                // #1183: 無効化後は「接続中」と出さず、使わない構成であることを画面へ伝える
+                c.setProviderEnabled(freeeEnabled);
+            }
         }
         return ApiResult.success(list);
     }
@@ -194,7 +214,11 @@ public class AccountingIntegrationApiController {
         java.util.Set<Long> allowedLegalEntities = allowedLegalEntityIds(allowedOrgIdsOrNull());
         IntegrationConnection conn = connectionService.getByIdScoped(connectionId, tenantId, allowedLegalEntities);
         if (conn == null) {
-            return ApiResult.error(404, "接続マスタが見つかりません");
+            throw BusinessException.of(404, "error.accounting.connectionNotFound");
+        }
+        if (!freeeEnabled && "freee".equalsIgnoreCase(conn.getProvider())) {
+            // #1183: 無効化後は接続テストでもfreeeへ通信しない
+            throw BusinessException.of(400, "error.accounting.freeeDisabled");
         }
         try {
             AccountingProvider provider = providerFactory.getProvider(conn);
@@ -214,9 +238,24 @@ public class AccountingIntegrationApiController {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         IntegrationConnection conn = connectionService.getByIdScoped(connectionId, tenantId, null);
         if (conn == null) {
-            return ApiResult.error(404, "接続マスタが見つかりません");
+            throw BusinessException.of(404, "error.accounting.connectionNotFound");
         }
         connectionService.updateStatus(connectionId, status);
+        return ApiResult.success(null);
+    }
+
+    /**
+     * 会計接続の解除（#1183。管理者だけ）。freee連携が有効ならtokenをrevokeしてから
+     * ローカルのtokenを消す。無効の間は通信せずローカル消去だけを行う。
+     */
+    @DeleteMapping("/connections/{id}")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<Void> disconnectConnection(@PathVariable("id") Long connectionId) {
+        if (freeeAccountingConnectService == null) {
+            throw BusinessException.of(500, "error.accounting.disconnectUnavailable");
+        }
+        // tenant境界の検証はrequireConnectable（disconnect内）が行う
+        freeeAccountingConnectService.disconnect(connectionId);
         return ApiResult.success(null);
     }
 
@@ -260,12 +299,12 @@ public class AccountingIntegrationApiController {
     public ApiResult<Void> saveMapping(@RequestBody ExternalMappingSaveDto request) {
         // R1-P1-06: 管理者も current tenant に属する接続のマッピングのみ変更可 (他tenantは404)
         if (request.getConnectionId() == null) {
-            return ApiResult.error(400, "接続IDが必要です");
+            throw BusinessException.of(400, "error.accounting.connectionIdRequired");
         }
         IntegrationConnection conn = connectionService.getByIdScoped(
                 request.getConnectionId(), AccountingTenantContextHolder.requireTenantContext(), null);
         if (conn == null) {
-            return ApiResult.error(404, "接続マスタが見つかりません");
+            throw BusinessException.of(404, "error.accounting.connectionNotFound");
         }
         // externalCode/internalId の未送信と明示クリアを区別する（#604）。画面は常に
         // externalCode を送るため、画面で消した値は従来どおりクリアされる。
@@ -283,8 +322,8 @@ public class AccountingIntegrationApiController {
                 mappingId, AccountingTenantContextHolder.requireTenantContext());
         return switch (outcome) {
             case VERIFIED -> ApiResult.success(null);
-            // 他tenant・不存在は従来どおり HTTP 200 + code 404（tenant境界テストの契約）
-            case NOT_FOUND -> ApiResult.error(404, "マッピングが見つかりません");
+            // 他tenant・不存在は404（#1191: HTTP 200 + 本文code 404にしない）
+            case NOT_FOUND -> throw BusinessException.of(404, "error.accounting.mappingNotFound");
             case UNSUPPORTED_TYPE -> throw BusinessException.of(400, "error.accounting.mappingTypeUnsupported");
             case REJECTED -> {
                 ExternalMapping mapping = mappingService.getById(mappingId);
@@ -293,6 +332,115 @@ public class AccountingIntegrationApiController {
                 throw BusinessException.of(400, "error.accounting.mappingVerifyFailed", typeArg);
             }
         };
+    }
+
+    /** マッピング登録の選択肢1件。value がそのまま内部キー／外部システムIDになる。 */
+    public record MappingOption(String value, String label) {}
+
+    /**
+     * freeeマスタを名前で選ぶための一覧（#1177、管理者のみ）。
+     * 未接続・取得失敗は空を返し、画面は手入力へ倒す。
+     */
+    @GetMapping("/mappings/external-options")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<List<MappingOption>> listExternalMappingOptions(
+            @RequestParam("connectionId") Long connectionId,
+            @RequestParam("objectType") String objectType) {
+        IntegrationConnection conn = connectionService.getByIdScoped(
+                connectionId, AccountingTenantContextHolder.requireTenantContext(), null);
+        if (conn == null) {
+            throw BusinessException.of(404, "error.accounting.connectionNotFound");
+        }
+        if (com.ses.service.accounting.AccountingMappingType.parse(objectType).isEmpty()) {
+            throw BusinessException.of(400, "error.accounting.mappingTypeUnsupported");
+        }
+        AccountingProvider provider = providerFactory.getProvider(conn);
+        return ApiResult.success(provider.listMasters(conn, objectType).stream()
+                .map(o -> new MappingOption(o.externalId(),
+                        o.name() != null ? o.name() + " (" + o.externalId() + ")" : o.externalId()))
+                .toList());
+    }
+
+    /**
+     * 内部キーを名前で選ぶための一覧（#1177、管理者のみ）。
+     * 顧客・BP会社は実在の会社から、勘定科目・税区分は送信ガードが参照する固定キーを返す。
+     * 部門・原価センタは固定キーが無いため空（手入力）。
+     */
+    @GetMapping("/mappings/internal-options")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<List<MappingOption>> listInternalMappingOptions(
+            @RequestParam("objectType") String objectType) {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        switch (objectType == null ? "" : objectType) {
+            case "CUSTOMER_PARTNER" -> {
+                return ApiResult.success(customerService.page(
+                                PageUtils.safePage(1, 1000),
+                                new LambdaQueryWrapper<Customer>()
+                                        .eq(Customer::getTenantId, tenantId)
+                                        .orderByAsc(Customer::getCompanyName))
+                        .getRecords().stream()
+                        .map(c -> new MappingOption("CUST-" + c.getId(),
+                                c.getCompanyName() + " (CUST-" + c.getId() + ")"))
+                        .toList());
+            }
+            case "BP_PARTNER" -> {
+                if (bpCompanyMapper == null) {
+                    return ApiResult.success(List.of());
+                }
+                // m_bp_company.tenant_id は旧来の数値tenant（既定1）。数値でない会計tenantは1へ倒す。
+                Long bpTenantId;
+                try {
+                    bpTenantId = Long.valueOf(tenantId);
+                } catch (NumberFormatException e) {
+                    bpTenantId = 1L;
+                }
+                return ApiResult.success(bpCompanyMapper.selectPage(
+                                PageUtils.safePage(1, 1000),
+                                new LambdaQueryWrapper<com.ses.entity.BpCompany>()
+                                        .eq(com.ses.entity.BpCompany::getTenantId, bpTenantId)
+                                        .orderByAsc(com.ses.entity.BpCompany::getLegalName))
+                        .getRecords().stream()
+                        .map(b -> new MappingOption("BP-" + b.getId(),
+                                b.getLegalName() + " (BP-" + b.getId() + ")"))
+                        .toList());
+            }
+            case "ACCOUNT_SALES" -> {
+                return ApiResult.success(List.of(new MappingOption("SALES_DEFAULT", "SALES_DEFAULT")));
+            }
+            case "ACCOUNT_PURCHASE" -> {
+                return ApiResult.success(List.of(new MappingOption("PURCHASE_DEFAULT", "PURCHASE_DEFAULT")));
+            }
+            case "ACCOUNT_EXPENSE" -> {
+                return ApiResult.success(List.of(new MappingOption("EXPENSE_DEFAULT", "EXPENSE_DEFAULT")));
+            }
+            case "TAX_SALES_10" -> {
+                return ApiResult.success(List.of(new MappingOption("TAX_10", "TAX_10")));
+            }
+            case "TAX_SALES_8" -> {
+                return ApiResult.success(List.of(new MappingOption("TAX_8", "TAX_8")));
+            }
+            case "TAX_SALES_0" -> {
+                return ApiResult.success(List.of(new MappingOption("TAX_0", "TAX_0")));
+            }
+            case "TAX_PURCHASE_10" -> {
+                return ApiResult.success(List.of(new MappingOption("TAX_PURCHASE_10", "TAX_PURCHASE_10")));
+            }
+            default -> {
+                return ApiResult.success(List.of());
+            }
+        }
+    }
+
+    /** 使わなくなったマッピングの削除（#1177、管理者のみ。他tenantは404）。 */
+    @DeleteMapping("/mappings/{id}")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<Void> deleteMapping(@PathVariable("id") Long mappingId) {
+        boolean deleted = mappingService.deleteMappingScoped(
+                mappingId, AccountingTenantContextHolder.requireTenantContext());
+        if (!deleted) {
+            throw BusinessException.of(404, "error.accounting.mappingNotFound");
+        }
+        return ApiResult.success(null);
     }
 
     // === 3. ジョブ (Job) API ===
@@ -352,7 +500,7 @@ public class AccountingIntegrationApiController {
             job = jobService.getOne(query);
         }
         if (job == null) {
-            return ApiResult.error(404, "ジョブが見つかりません");
+            throw BusinessException.of(404, "error.accounting.jobNotFound");
         }
         List<IntegrationJobEvent> events = jobService.listEvents(jobId);
         return ApiResult.success(new IntegrationJobDetailDto(job, events));
@@ -369,7 +517,7 @@ public class AccountingIntegrationApiController {
         }
         IntegrationJob job = jobService.getOne(query);
         if (job == null) {
-            return ApiResult.error(404, "ジョブが見つかりません");
+            throw BusinessException.of(404, "error.accounting.jobNotFound");
         }
 
         jobService.resetForManualRetry(jobId);
@@ -388,7 +536,7 @@ public class AccountingIntegrationApiController {
         }
         IntegrationJob job = jobService.getOne(query);
         if (job == null) {
-            return ApiResult.error(404, "ジョブが見つかりません");
+            throw BusinessException.of(404, "error.accounting.jobNotFound");
         }
 
         // P1-11: 取消理由は機械可読コード (design §8.3)。未知・日本語入力は REASON_OTHER へ正規化
@@ -423,12 +571,12 @@ public class AccountingIntegrationApiController {
                 ? invoiceMapper.selectForPreviewScoped(invoiceId, new java.util.ArrayList<>(allowedOrgIds))
                 : invoiceService.getById(invoiceId);
         if (invoice == null) {
-            return ApiResult.error(404, "請求書が見つかりません");
+            throw BusinessException.of(404, "error.invoice.notFound");
         }
         // 原価センタ／担当営業の所属で入った請求書も、他の一覧と同じ業務母集団を必要条件にする（#638）。
         if (allowedOrgIds != null
                 && !organizationScopeService.allowedInvoiceIds(java.time.LocalDate.now()).contains(invoice.getId())) {
-            return ApiResult.error(404, "請求書が見つかりません");
+            throw BusinessException.of(404, "error.invoice.notFound");
         }
         return ApiResult.success(salesIntegrationService.previewSalesSync(invoice.getId()));
     }
@@ -441,14 +589,14 @@ public class AccountingIntegrationApiController {
                 ? bpPaymentMapper.selectForPreviewScoped(bpPaymentId, new java.util.ArrayList<>(allowedOrgIds))
                 : bpPaymentMapper.selectByIdForTenant(bpPaymentId, AccountingTenantContextHolder.requireTenantContext());
         if (bp == null) {
-            return ApiResult.error(404, "BP支払レコードが見つかりません");
+            throw BusinessException.of(404, "error.accounting.bpPaymentNotFound");
         }
         if (allowedOrgIds != null) {
             com.ses.entity.WorkRecord workRecord = workRecordMapper == null || bp.getWorkRecordId() == null
                     ? null : workRecordMapper.selectById(bp.getWorkRecordId());
             if (workRecord == null || !organizationScopeService
                     .allowedContractIds(java.time.LocalDate.now()).contains(workRecord.getContractId())) {
-                return ApiResult.error(404, "BP支払レコードが見つかりません");
+                throw BusinessException.of(404, "error.accounting.bpPaymentNotFound");
             }
         }
         return ApiResult.success(purchaseIntegrationService.previewBpPurchaseSync(bp.getId()));
@@ -464,12 +612,12 @@ public class AccountingIntegrationApiController {
                 new java.util.ArrayList<>(allowedOrgIds), tenantId)
                 : expenseRequestMapper.selectByIdForTenant(expenseRequestId, tenantId);
         if (exp == null) {
-            return ApiResult.error(404, "経費申請レコードが見つかりません");
+            throw BusinessException.of(404, "error.accounting.expenseNotFound");
         }
         Engineer eng = exp.getEngineerId() != null
                 ? engineerMapper.selectByIdForTenant(exp.getEngineerId(), tenantId) : null;
         if (exp.getEngineerId() != null && eng == null) {
-            return ApiResult.error(404, "経費申請レコードが見つかりません");
+            throw BusinessException.of(404, "error.accounting.expenseNotFound");
         }
         return ApiResult.success(purchaseIntegrationService.previewExpenseSync(exp.getId()));
     }
@@ -541,7 +689,7 @@ public class AccountingIntegrationApiController {
                 .eq(IntegrationJob::getId, jobId)
                 .eq(IntegrationJob::getTenantId, AccountingTenantContextHolder.requireTenantContext()));
         if (job == null) {
-            return ApiResult.error(404, "ジョブが見つかりません");
+            throw BusinessException.of(404, "error.accounting.jobNotFound");
         }
         if (!"SALES_INVOICE_SYNC".equals(job.getJobType()) || !"SUCCEEDED".equals(job.getStatus())
                 || job.getExternalId() == null) {
@@ -600,6 +748,26 @@ public class AccountingIntegrationApiController {
                 actorId
         );
         return ApiResult.success(null);
+    }
+
+    /**
+     * 対象月の請求・BP支払・経費の仕訳CSV（#1179、管理者のみ）。
+     * freeeを使わない会社向け。全社の金額を含むためマネージャーのscope閲覧とは分ける。
+     */
+    @GetMapping("/csv-export")
+    @PreAuthorize("hasRole('管理者')")
+    public org.springframework.http.ResponseEntity<byte[]> exportCsv(
+            @RequestParam("month") String month) {
+        if (csvExportService == null) {
+            throw new BusinessException(500, "CSV出力が利用できません");
+        }
+        String csv = csvExportService.exportMonthCsv(month);
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=accounting-" + month + ".csv")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body((com.ses.common.util.CsvUtils.UTF8_BOM + csv)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     public record IgnoreRequest(String month, String category, String externalDealId, Long internalId, String reason) {}

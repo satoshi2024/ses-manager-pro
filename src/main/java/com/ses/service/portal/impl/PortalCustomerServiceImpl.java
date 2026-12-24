@@ -209,7 +209,21 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
             return new Page<>(empty.getCurrent(), empty.getSize(), 0);
         }
         String tenantId = tenantId();
-        return contractMapper.selectPortalPageDto(PageUtils.safePage(current, size), customerId, status, tenantId);
+        Page<PortalContractDto> page = contractMapper.selectPortalPageDto(
+                PageUtils.safePage(current, size), customerId, status, tenantId);
+        // #1197: 一覧のesignStatusはCloudSignのprovider番号（1/2/3）のまま返っていた。
+        // 詳細と同じく業務状態（先方確認中・締結済・取消・却下）へ変換する。
+        // 電子署名の記録が無い契約はnullのままにし、画面の「未実施」表示を保つ。
+        page.getRecords().forEach(dto -> dto.setEsignStatus(toBusinessEsignStatus(dto.getEsignStatus())));
+        return page;
+    }
+
+    /** provider番号の文字列を業務状態へ変換する。記録が無ければnull（未実施）。 */
+    private String toBusinessEsignStatus(String providerStatus) {
+        if (providerStatus == null || providerStatus.isBlank()) {
+            return null;
+        }
+        return cloudSignStatusMapper.businessStatus(parseProviderStatus(providerStatus));
     }
 
     @Override
@@ -219,8 +233,7 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         if (dto == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        dto.setEsignStatus(cloudSignStatusMapper.businessStatus(dto.getEsignStatus() == null
-                ? null : parseProviderStatus(dto.getEsignStatus())));
+        dto.setEsignStatus(toBusinessEsignStatus(dto.getEsignStatus()));
         return dto;
     }
 
@@ -231,8 +244,11 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         if (dto == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        List<Long> documentIds = documentLinkMapper.findDocumentIdsByTargetForTenant(
-                tenantId(), "CONTRACT", contractId);
+        // #1207: 契約へリンクされた文書を種別を見ずに返すと、就業条件明示書・
+        // 派遣元管理台帳・待遇情報の根拠資料など顧客へ渡してはいけない文書が渡る。
+        // 渡してよい種別・状態・相手先だけに絞る専用クエリ（fail-closed）を使う。
+        List<Long> documentIds = documentLinkMapper.findPortalCustomerContractDocumentIds(
+                tenantId, contractId, customerId);
         if (documentIds.isEmpty()) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
@@ -263,13 +279,78 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Acceptance portalAccept(Long acceptanceId, Long customerContactId, Long customerId) {
-        return acceptanceService.portalAccept(acceptanceId, customerContactId, customerId);
+        Acceptance acceptance = acceptanceService.portalAccept(acceptanceId, customerContactId, customerId);
+        notifyInternalAcceptanceResult(acceptance, true);
+        return acceptance;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Acceptance portalReject(Long acceptanceId, String comment, Long customerId) {
-        return acceptanceService.portalReject(acceptanceId, comment, customerId);
+        Acceptance acceptance = acceptanceService.portalReject(acceptanceId, comment, customerId);
+        notifyInternalAcceptanceResult(acceptance, false);
+        return acceptance;
+    }
+
+    /**
+     * 顧客ポータルでの検収・差戻しを社内へ知らせる（#1196）。
+     * 宛先は契約の担当営業と検収を提出した人（提出者列が無い旧データは作成者）。
+     * どちらも今は見られない（退職・無効化・別tenant・検収menuなし）場合は
+     * 管理者・マネージャーへ倒し、誰にも届かない状態を作らない（#652と同じ考え方）。
+     * 差戻し理由の本文は通知へ載せない（webhook等の外部配送へ顧客の文面を出さない。
+     * 理由はリンク先の検収画面で見る）。
+     * dedupeは検収のversion（差戻し・検収のたびに進む）で切り、再提出後の
+     * 再差戻しでも新しい通知が出る。定期の差戻し通知（NotificationGenerateService）も
+     * 同じdedupeを使うため二重にはならない。
+     */
+    private void notifyInternalAcceptanceResult(Acceptance acceptance, boolean accepted) {
+        NotificationService notifications = notificationServiceProvider.getIfAvailable();
+        if (notifications == null || acceptance == null) {
+            return;
+        }
+        Contract contract = contractMapper.selectByIdForTenant(acceptance.getContractId(), tenantId());
+        String contractNo = contract != null && StringUtils.hasText(contract.getContractNo())
+                ? contract.getContractNo() : String.valueOf(acceptance.getContractId());
+        String type = accepted ? "ACCEPTANCE_ACCEPTED" : "ACCEPTANCE_REJECTED";
+        String title = accepted ? "検収完了" : "検収差戻し";
+        String messageKey = accepted
+                ? "notification.msg.ACCEPTANCE_PORTAL_ACCEPTED"
+                : "notification.msg.ACCEPTANCE_PORTAL_REJECTED";
+        String message = "[\"" + messageKey + "\", \"" + escapeJson(contractNo)
+                + "\", \"" + escapeJson(acceptance.getWorkMonth()) + "\"]";
+        String link = com.ses.common.constant.NotificationLinks.acceptance(
+                acceptance.getWorkMonth(), acceptance.getId());
+        String dedupeKey = type + ":" + acceptance.getId() + ":v" + acceptance.getVersion();
+
+        java.util.LinkedHashSet<Long> recipients = new java.util.LinkedHashSet<>();
+        if (contract != null && userCanSee(contract.getSalesUserId(), "acceptance")) {
+            recipients.add(contract.getSalesUserId());
+        }
+        Long submitter = acceptance.getSubmittedBy() != null
+                ? acceptance.getSubmittedBy() : acceptance.getCreatedBy();
+        if (userCanSee(submitter, "acceptance")) {
+            recipients.add(submitter);
+        }
+        if (recipients.isEmpty()) {
+            for (SysUser user : sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                    .in(SysUser::getRole, StatusConstants.ROLE_ADMIN, StatusConstants.ROLE_MANAGER)
+                    .eq(SysUser::getTenantId, tenantId())
+                    .eq(SysUser::getStatus, 1))) {
+                recipients.add(user.getId());
+            }
+        }
+        for (Long userId : recipients) {
+            notifications.publishToUser(userId, type, title, message, link, dedupeKey + "#u" + userId);
+        }
+    }
+
+    /** 通知本文（JSON配列形式）へ埋める値の最小限のescape。 */
+    private static String escapeJson(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
     @Override
@@ -400,8 +481,8 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         }
         String label = StringUtils.hasText(invoice.getInvoiceNo())
                 ? invoice.getInvoiceNo() : String.valueOf(invoice.getId());
-        String message = "請求書 " + label + " に顧客ポータルから問い合わせが登録されました。"
-                + "請求書一覧で内容を確認してください。";
+        // #1230: 題名・本文ともkey形式で保存する（問い合わせ本文自体は従来どおり載せない）。
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.PORTAL_INVOICE_INQUIRY", label);
         String dedupeKey = "PORTAL_INVOICE_INQUIRY:" + invoice.getId() + ":" + clock.millis();
         String link = com.ses.common.constant.NotificationLinks.invoiceMonth(invoice.getBillingMonth());
         List<Long> organizationIds = invoiceMapper.selectOrganizationIdsByInvoiceId(
@@ -409,14 +490,14 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         if (organizationIds != null && !organizationIds.isEmpty()) {
             for (Long organizationId : organizationIds) {
                 notifications.publishToOrganization(organizationId, "PORTAL_INVOICE_INQUIRY",
-                        "顧客ポータルの問い合わせ", message,
+                        com.ses.service.notification.NotificationMessageText.keyForm("notification.title.PORTAL_INVOICE_INQUIRY"), message,
                         link, dedupeKey + "#o" + organizationId);
             }
             return;
         }
-        if (creatorCanSeeInvoices(invoice.getCreatedBy())) {
+        if (userCanSee(invoice.getCreatedBy(), "invoice")) {
             notifications.publishToUser(invoice.getCreatedBy(), "PORTAL_INVOICE_INQUIRY",
-                    "顧客ポータルの問い合わせ", message,
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.title.PORTAL_INVOICE_INQUIRY"), message,
                     link, dedupeKey);
             return;
         }
@@ -425,31 +506,31 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
                 .eq(SysUser::getTenantId, tenantId())
                 .eq(SysUser::getStatus, 1))) {
             notifications.publishToUser(user.getId(), "PORTAL_INVOICE_INQUIRY",
-                    "顧客ポータルの問い合わせ", message,
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.title.PORTAL_INVOICE_INQUIRY"), message,
                     link, dedupeKey);
         }
     }
 
     /**
-     * 作成者が今も請求書一覧を見られるか（#652）。同じtenant・有効（status=1）で、
+     * その利用者が今も対象画面を見られるか（#652・#1196）。同じtenant・有効（status=1）で、
      * 管理者（menu設定によらず遮断されない。MenuPermissionFilterと同じ）か、
-     * 役割に {@code invoice} menuがある場合だけtrue。行が無い・判定できない場合はfalseで、
+     * 役割に対象menuがある場合だけtrue。行が無い・判定できない場合はfalseで、
      * 管理者・マネージャーへのfallbackに倒す。
      */
-    private boolean creatorCanSeeInvoices(Long createdBy) {
-        if (createdBy == null) {
+    private boolean userCanSee(Long userId, String menuKey) {
+        if (userId == null) {
             return false;
         }
-        SysUser creator = sysUserMapper.selectById(createdBy);
-        if (creator == null || !tenantId().equals(creator.getTenantId())
-                || !Integer.valueOf(1).equals(creator.getStatus())) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || !tenantId().equals(user.getTenantId())
+                || !Integer.valueOf(1).equals(user.getStatus())) {
             return false;
         }
-        if (StatusConstants.ROLE_ADMIN.equals(creator.getRole())) {
+        if (StatusConstants.ROLE_ADMIN.equals(user.getRole())) {
             return true;
         }
-        List<String> menus = menuCacheService == null ? null : menuCacheService.getMenuKeysByRole(creator.getRole());
-        return menus != null && menus.contains("invoice");
+        List<String> menus = menuCacheService == null ? null : menuCacheService.getMenuKeysByRole(user.getRole());
+        return menus != null && menus.contains(menuKey);
     }
 
     // ===== ヘルパー =====

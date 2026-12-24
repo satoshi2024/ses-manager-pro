@@ -39,7 +39,7 @@ public class AttendanceCalculator {
 
     public AttendanceCalculation calculate(LocalDate workDate, Long engineerId, Long legalEntityId,
                                            Long organizationId, LocalTime clockIn, LocalTime clockOut,
-                                           List<BreakInterval> breaks, int priorWeekMinutes) {
+                                           List<BreakInterval> breaks, int priorWeekLegalMinutes) {
         WorkCalendar calendar = resolveCalendar(workDate, engineerId, legalEntityId, organizationId);
         WorkCalendarDay day = workCalendarDayMapper.selectOne(new LambdaQueryWrapper<WorkCalendarDay>()
                 .eq(WorkCalendarDay::getCalendarId, calendar.getId())
@@ -82,7 +82,7 @@ public class AttendanceCalculator {
         } else {
             int dailyLegal = Math.min(worked, LEGAL_DAILY_MINUTES);
             int dailyOvertime = Math.max(0, worked - LEGAL_DAILY_MINUTES);
-            int weeklyOvertime = incrementalWeeklyOvertime(priorWeekMinutes, dailyLegal);
+            int weeklyOvertime = incrementalWeeklyOvertime(priorWeekLegalMinutes, dailyLegal);
             regular = dailyLegal - weeklyOvertime;
             overtime = dailyOvertime + weeklyOvertime;
         }
@@ -224,8 +224,24 @@ public class AttendanceCalculator {
                 .orElseThrow(() -> BusinessException.of(400, "error.attendance.calendarUnknown"));
     }
 
-    private int incrementalWeeklyOvertime(int priorWeekMinutes, int dailyLegalMinutes) {
-        int prior = Math.max(0, priorWeekMinutes);
+    /**
+     * 保存済みの1日分から、週40時間へ積み上げる「1日8時間以内の時間」を返す（#1130）。
+     * 日の時間外（8時間超）まで積むと週40時間の判定で二重に数えるため、
+     * 通常日は通常＋時間外を8時間で頭打ちにする。所定休日・法定休日の時間は
+     * 既に全て時間外・休日として数えているので積み上げない。
+     */
+    public static int weeklyAccumulationMinutes(String workType, Integer regularMinutes,
+                                                Integer overtimeMinutes) {
+        if ("所定休日".equals(workType) || "法定休日".equals(workType)) {
+            return 0;
+        }
+        int regular = regularMinutes == null ? 0 : Math.max(0, regularMinutes);
+        int overtime = overtimeMinutes == null ? 0 : Math.max(0, overtimeMinutes);
+        return Math.min(regular + overtime, LEGAL_DAILY_MINUTES);
+    }
+
+    private int incrementalWeeklyOvertime(int priorWeekLegalMinutes, int dailyLegalMinutes) {
+        int prior = Math.max(0, priorWeekLegalMinutes);
         return Math.max(0, prior + dailyLegalMinutes - LEGAL_WEEKLY_MINUTES)
                 - Math.max(0, prior - LEGAL_WEEKLY_MINUTES);
     }

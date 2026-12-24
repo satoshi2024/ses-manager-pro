@@ -7,6 +7,10 @@ const DispatchMargin = (function () {
     let currentSnapshots = [];
     let lastSummary = null;
     let suggestedAgreementId = null;
+    // 賃金CSVの上限（サーバ側 DispatchMarginServiceImpl.WAGE_CSV_MAX_BYTES と合わせる #1108）。
+    const WAGE_CSV_MAX_BYTES = 2 * 1024 * 1024;
+    let engineerLookupSeq = 0;
+    let contractLookupSeq = 0;
 
     function t(key) { return SES.i18n.t(key); }
     function esc(value) { return SES.escapeHtml(value == null ? '' : String(value)); }
@@ -20,8 +24,15 @@ const DispatchMargin = (function () {
 
     function init() {
         if (!document.getElementById('dispatch-margin-pane')) return;
-        wageModal = new bootstrap.Modal(document.getElementById('dispatchMarginWageModal'));
-        publicationModal = new bootstrap.Modal(document.getElementById('dispatchMarginPublicationModal'));
+        // #1061: モーダルが画面に無いと new bootstrap.Modal(null) が例外になり、
+        // 後続の事業所・賃金・確定版の読込まで止まる。無い場合は初期化を続ける。
+        const wageModalEl = document.getElementById('dispatchMarginWageModal');
+        const publicationModalEl = document.getElementById('dispatchMarginPublicationModal');
+        wageModal = wageModalEl ? new bootstrap.Modal(wageModalEl) : null;
+        publicationModal = publicationModalEl ? new bootstrap.Modal(publicationModalEl) : null;
+        // #1109: IDを入れたら、だれの・どの契約か名前で確かめられるようにする。
+        $('#dm-wage-engineer-id').on('input change', function () { lookupEngineerName(); });
+        $('#dm-wage-contract-id').on('input change', function () { lookupContractName(); });
         const now = new Date();
         $('#dm-fiscal-year').val(now.getFullYear() - 1);
         loadOffices();
@@ -87,8 +98,10 @@ const DispatchMargin = (function () {
         $('#dm-wage-form')[0].reset();
         $('#dm-wage-id').val('');
         $('#dm-wage-version').val('');
+        $('#dm-wage-engineer-name').text('');
+        $('#dm-wage-contract-name').text('');
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.new'));
-        wageModal.show();
+        wageModal && wageModal.show();
     }
 
     function editWage(id) {
@@ -102,13 +115,63 @@ const DispatchMargin = (function () {
         $('#dm-wage-amount').val(wage.wageAmount);
         $('#dm-wage-hours').val(wage.laborHours);
         $('#dm-wage-note').val(wage.note || '');
+        $('#dm-wage-engineer-name').text(wage.engineerName || '');
+        $('#dm-wage-contract-name').text('');
+        if (wage.contractId != null) lookupContractName();
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.edit'));
-        wageModal.show();
+        wageModal && wageModal.show();
+    }
+
+    function lookupEngineerName() {
+        const seq = ++engineerLookupSeq;
+        const id = $('#dm-wage-engineer-id').val();
+        const box = $('#dm-wage-engineer-name');
+        if (!id) { box.text(''); return; }
+        const known = currentWages.find(function (w) { return String(w.engineerId) === String(id) && w.engineerName; });
+        if (known) { box.text(known.engineerName); return; }
+        $.ajax({
+            url: '/api/engineers/' + encodeURIComponent(id),
+            method: 'GET',
+            success: function (res) {
+                if (seq !== engineerLookupSeq) return;
+                box.text(res.code === 200 && res.data ? (res.data.fullName || '') : t('dispatchMargin.wage.engineerNotFound'));
+            },
+            error: function () {
+                if (seq === engineerLookupSeq) box.text(t('dispatchMargin.wage.engineerNotFound'));
+            }
+        });
+    }
+
+    function lookupContractName() {
+        const seq = ++contractLookupSeq;
+        const id = $('#dm-wage-contract-id').val();
+        const box = $('#dm-wage-contract-name');
+        if (!id) { box.text(''); return; }
+        $.ajax({
+            url: '/api/contracts/' + encodeURIComponent(id),
+            method: 'GET',
+            success: function (res) {
+                if (seq !== contractLookupSeq) return;
+                if (res.code === 200 && res.data) {
+                    box.text(res.data.contractNo || ('#' + res.data.id));
+                } else {
+                    box.text(t('dispatchMargin.wage.contractNotFound'));
+                }
+            },
+            error: function () {
+                if (seq === contractLookupSeq) box.text(t('dispatchMargin.wage.contractNotFound'));
+            }
+        });
     }
 
     function saveWage() {
         if (!$('#dm-wage-form')[0].checkValidity()) {
             $('#dm-wage-form')[0].reportValidity();
+            return;
+        }
+        const wageAmount = Number($('#dm-wage-amount').val());
+        if (!(wageAmount >= 0 && wageAmount <= 999999999999.99)) {
+            Toast.error(t('dispatchMargin.validation.wageMax'));
             return;
         }
         const id = $('#dm-wage-id').val();
@@ -117,7 +180,7 @@ const DispatchMargin = (function () {
             engineerId: Number($('#dm-wage-engineer-id').val()),
             contractId: contractId === '' ? null : Number(contractId),
             targetMonth: $('#dm-wage-month').val(),
-            wageAmount: Number($('#dm-wage-amount').val()),
+            wageAmount: wageAmount,
             laborHours: Number($('#dm-wage-hours').val()),
             note: $('#dm-wage-note').val() || null
         };
@@ -130,7 +193,7 @@ const DispatchMargin = (function () {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(t('dispatchMargin.msg.saved'));
-                    wageModal.hide();
+                    wageModal && wageModal.hide();
                     loadWages();
                 } else {
                     Toast.error(res.message || t('common.msg.saveFail'));
@@ -171,6 +234,11 @@ const DispatchMargin = (function () {
             Toast.error(t('dispatchMargin.wage.csvImport'));
             return;
         }
+        // #1108: 上限を超えるファイルは送る前に理由を出す（サーバ側でも同じ上限で止める）。
+        if (fileInput.files[0].size > WAGE_CSV_MAX_BYTES) {
+            renderImportResult({ success: false, errors: [{ line: 0, message: t('dispatchMargin.wage.csvTooLarge') }] });
+            return;
+        }
         const formData = new FormData();
         formData.append('file', fileInput.files[0]);
         $.ajax({
@@ -209,10 +277,18 @@ const DispatchMargin = (function () {
 
     // ------------------------------------------------------------ 集計・確定
 
+    // 事業年度は2000〜2100だけ受け付ける（#1117。サーバーでも同じ確認をする）。
+    function fiscalYearValid() {
+        const year = Number($('#dm-fiscal-year').val());
+        if (Number.isInteger(year) && year >= 2000 && year <= 2100) return true;
+        Toast.error(t('dispatchMargin.error.fiscalYearRange'));
+        return false;
+    }
+
     function calculate() {
         const officeId = $('#dm-office').val();
         const fiscalYear = $('#dm-fiscal-year').val();
-        if (!officeId || !fiscalYear) return;
+        if (!officeId || !fiscalYearValid()) return;
         $.ajax({
             url: '/api/dispatch-management/margin/summary?officeId=' + officeId
                 + '&fiscalYear=' + fiscalYear
@@ -282,6 +358,7 @@ const DispatchMargin = (function () {
 
     function confirm() {
         if (!lastSummary || !lastSummary.confirmable) return;
+        if (!fiscalYearValid()) return;
         // 人数が少ないときは確定の前に注意を出す（隠すことはシステムが決めない）。
         const message = lastSummary.smallPopulationWarning
             ? t('dispatchMargin.summary.smallWarning') + '\n' + t('dispatchMargin.summary.confirmMsg')
@@ -387,7 +464,7 @@ const DispatchMargin = (function () {
         $('#dm-publication-version').val(snapshot.version);
         $('#dm-published-date').val(snapshot.publishedDate || '');
         $('#dm-published-url').val(snapshot.publishedUrl || '');
-        publicationModal.show();
+        publicationModal && publicationModal.show();
     }
 
     function savePublication() {
@@ -405,7 +482,7 @@ const DispatchMargin = (function () {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(t('dispatchMargin.msg.saved'));
-                    publicationModal.hide();
+                    publicationModal && publicationModal.hide();
                     loadSnapshots();
                 } else {
                     Toast.error(res.message || t('common.msg.saveFail'));

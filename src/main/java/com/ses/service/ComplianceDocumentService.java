@@ -18,19 +18,23 @@ public interface ComplianceDocumentService {
     List<ComplianceDocumentDeliveryDto> list(Long contractId);
 
     /**
-     * 派遣管理「台帳」タブの一覧（#1023）。派遣元事業所・無期／有期・派遣先・期間で絞る。
-     * 管理者・HRだけ。本文は含めない。
+     * 派遣管理「台帳」タブの一覧（#1023、#1243）。
+     * 派遣元事業所・無期／有期・派遣先・期間・キーワード（要員名・契約番号・派遣先名）で
+     * 絞り、ページ送りで返す（sizeは最大100）。管理者・HRだけ。本文は含めない。
      */
-    java.util.List<com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+            com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
             Long dispatchOfficeId, String employmentTermType, Long customerId,
-            java.time.LocalDate from, java.time.LocalDate to);
+            java.time.LocalDate from, java.time.LocalDate to, String keyword,
+            long current, long size);
 
     ComplianceDocumentDeliveryDto generate(Long contractId, ComplianceDocumentGenerateRequest request);
 
     /** プレビューPDFを返す（透かし付き・DB保存なし・§9.6）。 */
     byte[] preview(Long contractId, ComplianceDocumentGenerateRequest request);
 
-    ComplianceDocumentDeliveryDto confirm(Long contractId, Long deliveryId, String note);
+    ComplianceDocumentDeliveryDto confirm(Long contractId, Long deliveryId, String note,
+                                          java.time.LocalDate receivedDate);
 
     /** 生成済みPDFを返す（scanStatus CLEAN確認・アクセスログ記録済み）。 */
     byte[] download(Long contractId, Long deliveryId);
@@ -43,7 +47,13 @@ public interface ComplianceDocumentService {
             Long engineerId, ComplianceDocumentGenerateRequest request);
 
     ComplianceDocumentDeliveryDto confirmHiringTreatmentStatement(
-            Long engineerId, Long deliveryId, String note);
+            Long engineerId, Long deliveryId, String note, java.time.LocalDate receivedDate);
+
+    /** 本人に交付された明示書の一覧（#1091。本人だけ、管理者・HRは全件）。 */
+    java.util.List<ComplianceDocumentDeliveryDto> listMyDocuments(Long engineerId);
+
+    /** 本人の明示書PDF（#1091）。他人の交付行・本人向けでない種別は404。 */
+    byte[] downloadMyDocument(Long engineerId, Long deliveryId);
 
     /** 本人の明示書は本人だけ（管理者・HRは全件）。 */
     byte[] downloadHiringTreatmentStatement(Long engineerId, Long deliveryId);

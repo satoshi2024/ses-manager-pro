@@ -43,6 +43,13 @@ public interface AuditLogService {
     /** 監査ログを条件検索する（username部分一致・method完全一致、created_at降順）。 */
     Page<AuditLog> page(long current, long size, String username, String method);
 
+    /** 期間・URI・対象・成功/失敗を含む条件検索（#1174）。 */
+    default Page<AuditLog> page(long current, long size, com.ses.dto.audit.AuditLogSearchCriteria criteria) {
+        return page(current, size,
+                criteria != null ? criteria.username() : null,
+                criteria != null ? criteria.method() : null);
+    }
+
     /** 対象のURIが一致する記録だけの一覧（通知から開く時。#991）。 */
     Page<AuditLog> pageByUri(long current, long size, String uri);
 
@@ -54,6 +61,14 @@ public interface AuditLogService {
      */
     default java.util.List<AuditLog> exportAfter(Long lastId, long size, String username, String method) {
         throw new UnsupportedOperationException("キーセット方式の監査ログ出力に対応していません");
+    }
+
+    /** 条件検索（#1174）と同じ条件でCSV出力するキーセット取得。 */
+    default java.util.List<AuditLog> exportAfter(Long lastId, long size,
+                                                 com.ses.dto.audit.AuditLogSearchCriteria criteria) {
+        return exportAfter(lastId, size,
+                criteria != null ? criteria.username() : null,
+                criteria != null ? criteria.method() : null);
     }
 
     /**

@@ -16,6 +16,9 @@ public class EngineerListDto extends Engineer {
     /** 定着リスク高判定 */
     private Boolean retentionHighRisk;
 
+    /** 定着リスクの加点理由（#1156。一覧でも点の理由が分かるようにする） */
+    private java.util.List<com.ses.dto.engineerfollowup.RetentionRiskDto.Reason> retentionRiskReasons;
+
     /**
      * ログインアカウントが紐付いているか。
      *
@@ -23,4 +26,7 @@ public class EngineerListDto extends Engineer {
      * 一覧では警告表示せず、絞り込みで探せるようにするための項目である。
      */
     private Boolean accountLinked;
+
+    /** 休職手続が完了し復職していないか（#1160。一覧で「休職中」と示す）。 */
+    private Boolean onLeave;
 }

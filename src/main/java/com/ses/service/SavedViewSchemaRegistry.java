@@ -34,7 +34,9 @@ public class SavedViewSchemaRegistry {
                 "fullName", "fullNameKana", "initialName", "gender", "employmentType",
                 "expectedUnitPrice", "experienceYears", "prefecture", "railwayCompany",
                 "salesUserId", "skill", "unitPrice", "contractStatus", "availabilityDate",
-                "costCenterId", "organizationId", "skills", "remarks", "riskLevel", "skillId"
+                "costCenterId", "organizationId", "skills", "remarks", "riskLevel", "skillId",
+                // 要員一覧の検索条件（engineer.js が常時送信する。無いと保存が常に400になる #1171）
+                "accountLinked", "includeResigned"
         ));
         Set<String> unmodifiableEngineer = Collections.unmodifiableSet(engineerFields);
         ALLOWED_FIELDS_BY_PAGE.put("engineer", unmodifiableEngineer);

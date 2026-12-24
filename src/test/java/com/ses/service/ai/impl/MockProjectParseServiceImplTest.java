@@ -35,4 +35,13 @@ public class MockProjectParseServiceImplTest {
         assertTrue(result.getSkills().stream().anyMatch(s -> s.getName().equals("Spring Boot")));
         assertTrue(result.getSkills().stream().anyMatch(s -> s.getName().equals("MySQL")));
     }
+
+    /** #1190 と同種: 案件名が読めなければ作り物の名前を入れず空欄にする。 */
+    @Test
+    void parse_案件名が無ければ空欄にする() {
+        ParsedProjectDto result = service.parse("Javaの案件です。単価は70万円です。");
+
+        assertNull(result.getProject().getName());
+        assertTrue(result.getWarnings().stream().anyMatch(w -> w.contains("自動解析なし（手入力）")));
+    }
 }

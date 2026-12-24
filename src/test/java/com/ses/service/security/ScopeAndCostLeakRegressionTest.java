@@ -355,7 +355,7 @@ class ScopeAndCostLeakRegressionTest {
         profit.setGrossProfitRate("37.5%");
         when(dashboard.getProfitAnalysis()).thenReturn(List.of(profit));
 
-        var profitRow = dashboardController.getProfitAnalysis(hr()).getData().get(0);
+        var profitRow = dashboardController.getProfitAnalysis(null, hr()).getData().get(0);
         assertNull(profitRow.getCostPrice());
         assertNull(profitRow.getGrossProfitAmount());
         assertNull(profitRow.getGrossProfitRate());
@@ -390,7 +390,8 @@ class ScopeAndCostLeakRegressionTest {
                 mock(com.ses.service.RenewalCalendarService.class), contractMapper, data, org, costDenied(),
                 mock(org.springframework.context.MessageSource.class),
                 mock(com.ses.service.approval.ApprovalTargetAdapterRegistry.class),
-                mock(com.ses.mapper.BpOrderMapper.class));
+                mock(com.ses.mapper.BpOrderMapper.class),
+                mock(com.ses.mapper.EngineerMapper.class));
         Contract existing = new Contract();
         existing.setId(5L);
         existing.setCostPrice(new BigDecimal("500000"));
@@ -437,6 +438,6 @@ class ScopeAndCostLeakRegressionTest {
 
         var advice = new com.ses.config.GlobalControllerAdvice(menuProvider, authorizationProvider);
 
-        assertEquals(List.of("dashboard"), advice.allowedMenus(hr()));
+        assertEquals(List.of("dashboard"), advice.allowedMenus(hr(), new org.springframework.mock.web.MockHttpServletRequest()));
     }
 }

@@ -89,6 +89,7 @@ public class SurveyServiceImpl implements SurveyService {
                                       List<QuestionDef> questions) {
         requireManagementRole();
         validateTemplate(templateKey, title, questions);
+        assertDescriptionLength(description);
         // 重複キーは一意制約違反の500ではなく業務エラーで返す（#289）。
         // 論理削除済み行との衝突は事前確認をすり抜けるため、下の catch でも同じエラーにする。
         Long existing = templateMapper.selectCount(new LambdaQueryWrapper<SurveyTemplate>()
@@ -123,6 +124,7 @@ public class SurveyServiceImpl implements SurveyService {
             throw BusinessException.of(400, "error.survey.templateNotDraft");
         }
         validateTemplate(template.getTemplateKey(), title, questions);
+        assertDescriptionLength(description);
         int version = template.getVersion() == null ? 0 : template.getVersion();
         int updated = templateMapper.update(null, new UpdateWrapper<SurveyTemplate>()
                 .eq("id", id).eq("version", version)
@@ -149,14 +151,16 @@ public class SurveyServiceImpl implements SurveyService {
         Page<CampaignDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream()
                 .map(c -> new CampaignDto(c.getId(), c.getTemplateId(), c.getTitle(), c.getPeriodFrom(),
-                        c.getPeriodTo(), c.getStatus(), templateVersionOf(c.getTemplateId()), false))
+                        c.getPeriodTo(), c.getStatus(), templateVersionOf(c.getTemplateId()), false,
+                        targetEngineerIds(c)))
                 .toList());
         return result;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public CampaignDto createCampaign(Long templateId, String title, LocalDate periodFrom, LocalDate periodTo) {
+    public CampaignDto createCampaign(Long templateId, String title, LocalDate periodFrom, LocalDate periodTo,
+                                      List<Long> targetEngineerIds) {
         requireManagementRole();
         SurveyTemplate template = requireTemplate(templateId);
         if (!"ACTIVE".equals(template.getStatus()) && !"DRAFT".equals(template.getStatus())) {
@@ -165,9 +169,14 @@ public class SurveyServiceImpl implements SurveyService {
         if (title == null || title.isBlank()) {
             throw BusinessException.of(400, "error.survey.titleRequired");
         }
+        // t_survey_campaign.title は VARCHAR(200)。超過は500にせず項目別400（#1251）。
+        if (title.trim().length() > 200) {
+            throw BusinessException.of(400, "error.survey.validation.titleTooLong");
+        }
         if (periodFrom != null && periodTo != null && periodFrom.isAfter(periodTo)) {
             throw BusinessException.of(400, "error.survey.invalidPeriod");
         }
+        List<Long> targets = normalizeTargetEngineerIds(targetEngineerIds);
         SurveyCampaign campaign = SurveyCampaign.builder()
                 .templateId(templateId)
                 .title(title.trim())
@@ -175,6 +184,7 @@ public class SurveyServiceImpl implements SurveyService {
                 .periodTo(periodTo)
                 .templateSnapshotJson(template.getQuestionsJson())
                 .templateSnapshotVersion(template.getVersion())
+                .targetEngineerIdsJson(targets.isEmpty() ? null : writeJson(targets))
                 .status("DRAFT")
                 .createdBy(SecurityUtils.currentUserId())
                 .build();
@@ -245,11 +255,13 @@ public class SurveyServiceImpl implements SurveyService {
                                         campaigns.stream().map(SurveyCampaign::getId).toList()))
                         .stream().map(SurveyResponse::getCampaignId).collect(Collectors.toSet());
         return campaigns.stream()
+                // 対象指定キャンペーンは対象外の要員の一覧に出さない（#1155）。
+                .filter(c -> isTarget(c, engineerId))
                 .map(c -> {
                     CampaignDto dto = toCampaignDto(c);
                     return new CampaignDto(dto.id(), dto.templateId(), dto.title(), dto.periodFrom(),
                             dto.periodTo(), dto.status(), dto.templateVersion(),
-                            answeredCampaignIds.contains(c.getId()));
+                            answeredCampaignIds.contains(c.getId()), dto.targetEngineerIds());
                 })
                 .toList();
     }
@@ -258,6 +270,9 @@ public class SurveyServiceImpl implements SurveyService {
     @Transactional(readOnly = true)
     public MyCampaignDetail myCampaignDetail(Long engineerId, Long campaignId) {
         SurveyCampaign campaign = requireCampaign(campaignId);
+        if (!isTarget(campaign, engineerId)) {
+            throw BusinessException.of(403, "error.survey.notTarget");
+        }
         if (!"ACTIVE".equals(campaign.getStatus())) {
             throw BusinessException.of(400, "error.survey.notActive");
         }
@@ -294,6 +309,9 @@ public class SurveyServiceImpl implements SurveyService {
     @Transactional(rollbackFor = Exception.class)
     public void submitAnswers(Long engineerId, Long campaignId, boolean consent, List<AnswerInput> answers) {
         SurveyCampaign campaign = requireCampaign(campaignId);
+        if (!isTarget(campaign, engineerId)) {
+            throw BusinessException.of(403, "error.survey.notTarget");
+        }
         if (!"ACTIVE".equals(campaign.getStatus())) {
             throw BusinessException.of(400, "error.survey.notActive");
         }
@@ -389,7 +407,7 @@ public class SurveyServiceImpl implements SurveyService {
         Set<Long> visibleEngineerIds = visibleEngineers(tenantId);
         if (visibleEngineerIds != null && visibleEngineerIds.isEmpty()) {
             return new AggregateResult(campaignId, campaign.getTitle(), List.of(), List.of(), minAnswers,
-                    new RetentionRiskSummary(0, 0, null, List.of(), true));
+                    new RetentionRiskSummary(0, 0, null, List.of(), true), 0, 0L, null);
         }
 
         LambdaQueryWrapper<SurveyResponse> responseQuery = new LambdaQueryWrapper<SurveyResponse>()
@@ -405,26 +423,188 @@ public class SurveyServiceImpl implements SurveyService {
             orgOfEngineer.put(id, e == null || e.getOrganizationId() == null ? 0L : e.getOrganizationId());
         });
 
-        List<QuestionAggregate> overall = aggregateQuestions(questions, responses, confidentialVisible, minAnswers);
+        // 自由記述本文は全体集計でのみHR/管理者へ（#1154。組織segmentには付けない）。
+        List<QuestionAggregate> overall = new ArrayList<>(
+                aggregateQuestions(questions, responses, confidentialVisible, minAnswers, confidentialVisible));
 
         // 組織segmentごとの集計（マネージャーは配下のみ表示。design §5の匿名閾値適用）
         Map<Long, List<SurveyResponse>> byOrg = responses.stream()
                 .collect(Collectors.groupingBy(r -> orgOfEngineer.getOrDefault(r.getEngineerId(), 0L)));
-        List<OrganizationSegment> segments = byOrg.entrySet().stream()
+        List<SegmentWork> work = byOrg.entrySet().stream()
                 .map(e -> {
-                    long answeredEngineers = e.getValue().stream().map(SurveyResponse::getEngineerId).distinct().count();
-                    boolean hidden = answeredEngineers < minAnswers;
-                    return new OrganizationSegment(e.getKey(), organizationName(e.getKey()), hidden,
-                            hidden ? 0 : answeredEngineers,
-                            hidden ? List.of() : aggregateQuestions(questions, e.getValue(), confidentialVisible, minAnswers));
+                    long answeredEngineers = e.getValue().stream()
+                            .map(SurveyResponse::getEngineerId).distinct().count();
+                    SegmentWork seg = new SegmentWork();
+                    seg.organizationId = e.getKey();
+                    seg.organizationName = organizationName(e.getKey());
+                    seg.answeredEngineers = answeredEngineers;
+                    seg.hidden = answeredEngineers < minAnswers;
+                    seg.responses = e.getValue();
+                    seg.questions = new ArrayList<>(aggregateQuestions(
+                            questions, e.getValue(), confidentialVisible, minAnswers, false));
+                    return seg;
                 })
-                .sorted(Comparator.comparing(OrganizationSegment::organizationId))
+                .sorted(Comparator.comparingLong(seg -> seg.organizationId))
+                .collect(Collectors.toCollection(ArrayList::new));
+
+        applyComplementarySuppression(questions, overall, work, responses, confidentialVisible, minAnswers);
+
+        List<OrganizationSegment> segments = work.stream()
+                .map(seg -> new OrganizationSegment(seg.organizationId, seg.organizationName, seg.hidden,
+                        seg.hidden ? 0 : seg.answeredEngineers,
+                        seg.hidden ? List.of() : List.copyOf(seg.questions)))
                 .toList();
 
-        // リテンションリスク集計（R1-P1-10）
-        RetentionRiskSummary retentionRisk = computeRetentionRisk(questions, responses, minAnswers, confidentialVisible);
+        // リテンションリスク集計（R1-P1-10）。ただし隠したsegment／設問があるときは、
+        // 全設問を混ぜた平均・人数から引き算で隠した分の合計が復元できるため出さない（#1153）。
+        boolean anySuppressed = work.stream().anyMatch(seg -> seg.hidden
+                || seg.questions.stream().anyMatch(q -> q.hidden()
+                        && overall.stream().anyMatch(o -> o.questionKey().equals(q.questionKey()) && !o.hidden())));
+        RetentionRiskSummary retentionRisk = anySuppressed
+                ? new RetentionRiskSummary(0, 0, null, List.of(), true)
+                : computeRetentionRisk(questions, responses, minAnswers, confidentialVisible);
 
-        return new AggregateResult(campaignId, campaign.getTitle(), overall, segments, minAnswers, retentionRisk);
+        // 回答率（#1155）: 回答要員数 / 対象人数。マネージャーは組織scope内だけで数える。
+        // 隠した組織の人数が「全体 − 見えている組織」で閾値未満まで絞れる場合は
+        // 回答要員数と回答率を伏せる（#1153。相補的非表示後も残りが閾値未満なのは
+        // 見えている組織が無い場合だけ）。
+        long answered = responses.stream().map(SurveyResponse::getEngineerId).distinct().count();
+        long visibleSegmentEngineers = work.stream()
+                .filter(seg -> !seg.hidden).mapToLong(seg -> seg.answeredEngineers).sum();
+        long residualEngineers = answered - visibleSegmentEngineers;
+        boolean answeredSuppressed = work.stream().anyMatch(seg -> seg.hidden)
+                && residualEngineers > 0 && residualEngineers < minAnswers;
+        Long answeredCount = answeredSuppressed ? null : answered;
+        long targetCount = targetCount(campaign, visibleEngineerIds, tenantId);
+        BigDecimal responseRate = targetCount == 0 || answeredCount == null ? null
+                : BigDecimal.valueOf(answered * 100L)
+                        .divide(BigDecimal.valueOf(targetCount), 1, RoundingMode.HALF_UP);
+
+        return new AggregateResult(campaignId, campaign.getTitle(), List.copyOf(overall), segments, minAnswers,
+                retentionRisk, targetCount, answeredCount, responseRate);
+    }
+
+    /** 集計途中の組織segment（相補的非表示で後から隠すため可変）。 */
+    private static final class SegmentWork {
+        private long organizationId;
+        private String organizationName;
+        private boolean hidden;
+        private long answeredEngineers;
+        private List<SurveyResponse> responses = List.of();
+        private List<QuestionAggregate> questions = List.of();
+    }
+
+    /**
+     * 相補的非表示（#1153）: 閾値未満で隠した組織があっても、全体と見えている組織の
+     * 平均・件数から引き算すれば隠した組織（残りが1人ならその人）の回答が分かる。
+     * 残り（全体 − 見えている分）が閾値未満の間は、見えている最小の組織／設問も
+     * 追加で隠し、残りが閾値以上か、隠すものが無ければ全体側を隠す。
+     * 組織の回答要員数についても同じ引き算が成り立つため、segment単位でも行う。
+     */
+    private void applyComplementarySuppression(List<QuestionDef> questions, List<QuestionAggregate> overall,
+                                               List<SegmentWork> work, List<SurveyResponse> responses,
+                                               boolean confidentialVisible, int minAnswers) {
+        // segment単位: 全体の回答要員数 − 見えているsegmentの合計 = 隠した組織の人数。
+        long totalEngineers = responses.stream().map(SurveyResponse::getEngineerId).distinct().count();
+        while (work.stream().anyMatch(seg -> seg.hidden)) {
+            long residual = totalEngineers - work.stream()
+                    .filter(seg -> !seg.hidden).mapToLong(seg -> seg.answeredEngineers).sum();
+            if (residual == 0 || residual >= minAnswers) {
+                break;
+            }
+            SegmentWork smallest = work.stream().filter(seg -> !seg.hidden)
+                    .min(Comparator.comparingLong((SegmentWork seg) -> seg.answeredEngineers)
+                            .thenComparingLong(seg -> seg.organizationId))
+                    .orElse(null);
+            if (smallest == null) {
+                break; // 全体自体が閾値未満で、設問・リテンション側は既に非表示。
+            }
+            smallest.hidden = true;
+        }
+
+        // 設問単位: 回答件数・コメント件数の引き算（segmentは見えていても、その設問だけ
+        // 閾値未満で隠れている場合も残りに含まれる）。
+        for (int qi = 0; qi < questions.size(); qi++) {
+            QuestionDef def = questions.get(qi);
+            if (overall.get(qi).hidden()) {
+                continue;
+            }
+            long overallAnswered = rawAnsweredCount(responses, def.key());
+            long overallComments = rawCommentCount(responses, def.key(), confidentialVisible);
+            while (true) {
+                long visibleAnswered = 0;
+                long visibleComments = 0;
+                for (SegmentWork seg : work) {
+                    if (seg.hidden || seg.questions.get(qi).hidden()) {
+                        continue;
+                    }
+                    visibleAnswered += rawAnsweredCount(seg.responses, def.key());
+                    visibleComments += rawCommentCount(seg.responses, def.key(), confidentialVisible);
+                }
+                long residualAnswered = overallAnswered - visibleAnswered;
+                long residualComments = overallComments - visibleComments;
+                boolean answeredDeficient = residualAnswered > 0 && residualAnswered < minAnswers;
+                boolean commentsDeficient = residualComments > 0 && residualComments < minAnswers;
+                if (!answeredDeficient && !commentsDeficient) {
+                    break;
+                }
+                // 不足している側に寄与している、見えている最小のsegment設問を追加で隠す。
+                final int index = qi;
+                SegmentWork candidate = work.stream()
+                        .filter(seg -> !seg.hidden && !seg.questions.get(index).hidden())
+                        .filter(seg -> answeredDeficient
+                                ? rawAnsweredCount(seg.responses, def.key()) > 0
+                                : rawCommentCount(seg.responses, def.key(), confidentialVisible) > 0)
+                        .min(Comparator.comparingLong((SegmentWork seg) -> answeredDeficient
+                                        ? rawAnsweredCount(seg.responses, def.key())
+                                        : rawCommentCount(seg.responses, def.key(), confidentialVisible))
+                                .thenComparingLong(seg -> seg.organizationId))
+                        .orElse(null);
+                if (candidate == null) {
+                    // 隠せるsegmentが無ければ全体のその設問を隠す（本文・件数・平均を出さない）。
+                    overall.set(qi, hiddenQuestion(overall.get(qi)));
+                    break;
+                }
+                candidate.questions.set(qi, hiddenQuestion(candidate.questions.get(qi)));
+            }
+        }
+    }
+
+    private QuestionAggregate hiddenQuestion(QuestionAggregate q) {
+        return new QuestionAggregate(q.questionKey(), q.text(), q.confidential(), true, 0, null, 0,
+                q.type(), HIDDEN_INSUFFICIENT_ANSWERS, List.of());
+    }
+
+    private long rawAnsweredCount(List<SurveyResponse> responses, String questionKey) {
+        return responses.stream()
+                .filter(r -> r.getQuestionKey().equals(questionKey) && r.getAnswerValue() != null)
+                .count();
+    }
+
+    private long rawCommentCount(List<SurveyResponse> responses, String questionKey, boolean confidentialVisible) {
+        return responses.stream()
+                .filter(r -> r.getQuestionKey().equals(questionKey)
+                        && r.getComment() != null && !r.getComment().isBlank()
+                        && (confidentialVisible || !"CONFIDENTIAL".equals(r.getCommentVisibility())))
+                .count();
+    }
+
+    /** 対象人数（#1155）。対象指定が無ければアカウント連携済み要員数。scope内だけ数える。 */
+    private long targetCount(SurveyCampaign campaign, Set<Long> visibleEngineerIds, String tenantId) {
+        List<Long> targets = targetEngineerIds(campaign);
+        Set<Long> targetIds;
+        if (!targets.isEmpty()) {
+            targetIds = new java.util.HashSet<>(targets);
+        } else {
+            targetIds = accountLinkMapper.selectAllForTenant(tenantId).stream()
+                    .map(EngineerAccountLink::getEngineerId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+        }
+        if (visibleEngineerIds != null) {
+            targetIds.retainAll(visibleEngineerIds);
+        }
+        return targetIds.size();
     }
 
     private RetentionRiskSummary computeRetentionRisk(List<QuestionDef> questions, List<SurveyResponse> responses,
@@ -469,13 +649,14 @@ public class SurveyServiceImpl implements SurveyService {
     }
 
     private List<QuestionAggregate> aggregateQuestions(List<QuestionDef> questions, List<SurveyResponse> responses,
-                                                       boolean confidentialVisible, int minAnswers) {
+                                                       boolean confidentialVisible, int minAnswers,
+                                                       boolean includeCommentBodies) {
         List<QuestionAggregate> result = new ArrayList<>();
         for (QuestionDef def : questions) {
             boolean confidential = def.confidential();
             if (confidential && !confidentialVisible) {
                 result.add(new QuestionAggregate(def.key(), def.text(), true, true, 0, null, 0,
-                        def.type(), HIDDEN_CONFIDENTIAL));
+                        def.type(), HIDDEN_CONFIDENTIAL, List.of()));
                 continue;
             }
             List<SurveyResponse> answered = responses.stream()
@@ -495,10 +676,22 @@ public class SurveyServiceImpl implements SurveyService {
                 average = BigDecimal.valueOf(answered.stream().mapToInt(SurveyResponse::getAnswerValue).sum())
                         .divide(BigDecimal.valueOf(answered.size()), 2, RoundingMode.HALF_UP);
             }
+            // 自由記述本文（#1154）: 全体集計でHR/管理者のときだけ、閾値を満たした場合に
+            // 名前なしで返す。送信順から書いた人を推測されないよう順序は混ぜる。
+            List<String> comments = List.of();
+            if (includeCommentBodies && !hidden) {
+                List<String> bodies = responses.stream()
+                        .filter(r -> r.getQuestionKey().equals(def.key())
+                                && r.getComment() != null && !r.getComment().isBlank())
+                        .map(r -> r.getComment().trim())
+                        .collect(Collectors.toCollection(ArrayList::new));
+                java.util.Collections.shuffle(bodies);
+                comments = List.copyOf(bodies);
+            }
             // 匿名閾値未満では実件数も伏せる（機密分岐と同様。画面は hidden 時に件数を表示しない）。
             result.add(new QuestionAggregate(def.key(), def.text(), confidential, hidden,
                     hidden ? 0 : answered.size(), average, hidden ? 0 : commentCount, def.type(),
-                    hidden ? HIDDEN_INSUFFICIENT_ANSWERS : null));
+                    hidden ? HIDDEN_INSUFFICIENT_ANSWERS : null, comments));
         }
         return result;
     }
@@ -535,12 +728,23 @@ public class SurveyServiceImpl implements SurveyService {
     // 内部
     // ----------------------------------------------------------------
 
+    /** m_survey_template.description は VARCHAR(1000)（#1251）。 */
+    private void assertDescriptionLength(String description) {
+        if (description != null && description.trim().length() > 1000) {
+            throw BusinessException.of(400, "error.survey.validation.descriptionTooLong");
+        }
+    }
+
     private void validateTemplate(String templateKey, String title, List<QuestionDef> questions) {
         if (templateKey == null || templateKey.isBlank() || templateKey.length() > 50) {
             throw BusinessException.of(400, "error.survey.templateKeyRequired");
         }
         if (title == null || title.isBlank()) {
             throw BusinessException.of(400, "error.survey.titleRequired");
+        }
+        // m_survey_template.title は VARCHAR(200)（#1251）。
+        if (title.trim().length() > 200) {
+            throw BusinessException.of(400, "error.survey.validation.titleTooLong");
         }
         if (questions == null || questions.isEmpty() || questions.size() > MAX_QUESTIONS) {
             throw BusinessException.of(400, "error.survey.questionsRequired");
@@ -629,10 +833,81 @@ public class SurveyServiceImpl implements SurveyService {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         List<EngineerAccountLink> links = accountLinkMapper.selectAllForTenant(tenantId);
         for (EngineerAccountLink link : links) {
+            // 対象指定時は対象要員だけへ配信する（#1155）。
+            if (!isTarget(campaign, link.getEngineerId())) {
+                continue;
+            }
             String message = "[\"notification.msg.SURVEY_CAMPAIGN\", \"" + campaign.getTitle() + "\"]";
             notificationService.publishToUser(link.getSysUserId(), "SURVEY_CAMPAIGN", "サーベイの回答をお願いします",
                     message, com.ses.common.constant.NotificationLinks.mySurvey(campaign.getId()), "survey-campaign:" + campaign.getId(), "mySurveys");
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int remindNonRespondents(Long campaignId) {
+        requireManagementRole();
+        SurveyCampaign campaign = requireCampaign(campaignId);
+        if (!"ACTIVE".equals(campaign.getStatus())) {
+            throw BusinessException.of(400, "error.survey.notActive");
+        }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        Set<Long> answered = responseMapper.selectList(new LambdaQueryWrapper<SurveyResponse>()
+                        .eq(SurveyResponse::getCampaignId, campaignId))
+                .stream().map(SurveyResponse::getEngineerId).collect(Collectors.toSet());
+        // 催促のたびに届くよう dedupe キーには送信時刻を含める（配信開始の通知とは別）。
+        String dedupeSuffix = ":" + java.time.LocalDateTime.now(clock);
+        int sent = 0;
+        for (EngineerAccountLink link : accountLinkMapper.selectAllForTenant(tenantId)) {
+            if (!isTarget(campaign, link.getEngineerId()) || answered.contains(link.getEngineerId())) {
+                continue;
+            }
+            String message = "[\"notification.msg.SURVEY_REMINDER\", \"" + campaign.getTitle() + "\"]";
+            notificationService.publishToUser(link.getSysUserId(), "SURVEY_REMINDER",
+                    "サーベイの回答をお願いします", message,
+                    com.ses.common.constant.NotificationLinks.mySurvey(campaign.getId()),
+                    "survey-reminder:" + campaign.getId() + dedupeSuffix, "mySurveys");
+            sent++;
+        }
+        return sent;
+    }
+
+    /** 対象要員ID（#1155）。未指定（NULL/空/壊れたJSON）は空リスト = 全員対象として扱う。 */
+    private List<Long> targetEngineerIds(SurveyCampaign campaign) {
+        String json = campaign.getTargetEngineerIdsJson();
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Long> ids = objectMapper.readValue(json, new TypeReference<>() {
+            });
+            return ids == null ? List.of() : ids.stream().filter(Objects::nonNull).distinct().toList();
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private boolean isTarget(SurveyCampaign campaign, Long engineerId) {
+        List<Long> targets = targetEngineerIds(campaign);
+        return targets.isEmpty() || (engineerId != null && targets.contains(engineerId));
+    }
+
+    private List<Long> normalizeTargetEngineerIds(List<Long> targetEngineerIds) {
+        if (targetEngineerIds == null || targetEngineerIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> targets = targetEngineerIds.stream()
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        if (targets.isEmpty() || targets.size() > 5000) {
+            throw BusinessException.of(400, "error.survey.invalidTarget");
+        }
+        // 他tenant・存在しない要員を対象に混ぜない（fail-closed）。
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        Set<Long> owned = engineerMapper.selectOwnedEngineerIds(tenantId);
+        if (owned == null || !owned.containsAll(targets)) {
+            throw BusinessException.of(400, "error.survey.invalidTarget");
+        }
+        return targets;
     }
 
     private String trimToNull(String value) {
@@ -676,7 +951,7 @@ public class SurveyServiceImpl implements SurveyService {
                 : templateVersionOf(campaign.getTemplateId());
         return new CampaignDto(campaign.getId(), campaign.getTemplateId(), campaign.getTitle(),
                 campaign.getPeriodFrom(), campaign.getPeriodTo(), campaign.getStatus(),
-                version, false);
+                version, false, targetEngineerIds(campaign));
     }
 
     private List<QuestionDef> readQuestions(String json) {

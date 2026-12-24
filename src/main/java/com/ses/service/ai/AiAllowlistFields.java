@@ -21,15 +21,34 @@ public final class AiAllowlistFields {
     }
 
     public static Map<String, Object> engineer(Engineer engineer, List<EngineerSkillDetailDto> skills) {
+        return engineer(engineer, skills, false);
+    }
+
+    /**
+     * 客先向け提案文用の要員項目（#1213）。希望単価と社内状態（Bench／提案中 等）は
+     * 客先メールへ出てはならないため、ここでは最初から入れない（除去漏れに倒れないよう
+     * 内部向け {@link #engineer} とは別に組み立てる）。
+     */
+    public static Map<String, Object> engineerForClientProposal(Engineer engineer,
+                                                                List<EngineerSkillDetailDto> skills) {
+        return engineer(engineer, skills, true);
+    }
+
+    private static Map<String, Object> engineer(Engineer engineer, List<EngineerSkillDetailDto> skills,
+                                                boolean clientFacing) {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (engineer == null) {
             return fields;
         }
         put(fields, "engineer.initialName", engineer.getInitialName());
         put(fields, "engineer.experienceYears", engineer.getExperienceYears());
-        put(fields, "engineer.expectedUnitPrice", engineer.getExpectedUnitPrice());
+        if (!clientFacing) {
+            put(fields, "engineer.expectedUnitPrice", engineer.getExpectedUnitPrice());
+        }
         put(fields, "engineer.availableDate", engineer.getAvailableDate());
-        put(fields, "engineer.status", engineer.getStatus());
+        if (!clientFacing) {
+            put(fields, "engineer.status", engineer.getStatus());
+        }
         put(fields, "engineer.employmentType", engineer.getEmploymentType());
         put(fields, "engineer.prefecture", engineer.getPrefecture());
         put(fields, "engineer.nearestStation", engineer.getNearestStation());
@@ -50,6 +69,19 @@ public final class AiAllowlistFields {
      * customerIdから解決した会社名・フリガナを渡すこと（解決できない場合は空）。
      */
     public static Map<String, Object> project(Project project, String... customerNames) {
+        return project(project, false, customerNames);
+    }
+
+    /**
+     * 客先向け提案文用の案件項目（#1213）。案件単価の上限・下限は交渉上の社内情報のため
+     * 入れない。客先へ出す単価は画面で入力した提案単価（{@link #proposalPrice}）だけ。
+     */
+    public static Map<String, Object> projectForClientProposal(Project project, String... customerNames) {
+        return project(project, true, customerNames);
+    }
+
+    private static Map<String, Object> project(Project project, boolean clientFacing,
+                                               String... customerNames) {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (project == null) {
             return fields;
@@ -60,14 +92,52 @@ public final class AiAllowlistFields {
                         : java.util.Arrays.stream(customerNames)
                                 .filter(n -> n != null && !n.isBlank())
                                 .toList()));
-        put(fields, "project.unitPriceMin", project.getUnitPriceMin());
-        put(fields, "project.unitPriceMax", project.getUnitPriceMax());
+        if (!clientFacing) {
+            put(fields, "project.unitPriceMin", project.getUnitPriceMin());
+            put(fields, "project.unitPriceMax", project.getUnitPriceMax());
+        }
         put(fields, "project.workLocation", project.getWorkLocation());
         put(fields, "project.remoteType", project.getRemoteType());
         put(fields, "project.startDate", project.getStartDate());
         put(fields, "project.endDate", project.getEndDate());
         put(fields, "project.requiredCount", project.getRequiredCount());
         return fields;
+    }
+
+    /**
+     * 案件の必須・歓迎スキル（#1212）。これが無いと AI は要員の保有スキルを
+     * 案件の必須スキルと誤って説明する。必須が無い案件では空欄にせず
+     * 「必須スキル指定なし」と明示する（充足率も渡さないこと。{@link #ruleScore} 参照）。
+     */
+    public static Map<String, Object> projectSkills(List<String> mustSkillNames,
+                                                    List<String> niceSkillNames) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("projectSkill.mustSkillNames", joinSkillNames(mustSkillNames, "必須スキル指定なし"));
+        fields.put("projectSkill.niceSkillNames", joinSkillNames(niceSkillNames, "歓迎スキル指定なし"));
+        return fields;
+    }
+
+    private static String joinSkillNames(List<String> names, String whenEmpty) {
+        if (names == null) {
+            return whenEmpty;
+        }
+        String joined = names.stream()
+                .filter(n -> n != null && !n.isBlank())
+                .distinct()
+                .sorted()
+                .collect(Collectors.joining(","));
+        return joined.isEmpty() ? whenEmpty : joined;
+    }
+
+    /**
+     * 客先向け提案文へ渡す単価は、画面で入力した提案単価だけ（#1213）。
+     * 未入力・0以下は渡さない（指示文側で単価に触れないよう伝える）。
+     */
+    public static Map<String, Object> proposalPrice(BigDecimal proposedUnitPrice) {
+        if (proposedUnitPrice == null || proposedUnitPrice.signum() <= 0) {
+            return Map.of();
+        }
+        return Map.of("proposal.proposedUnitPrice", proposedUnitPrice);
     }
 
     public static Map<String, Object> bp(BpAvailability bp, String skillNames) {
@@ -95,12 +165,25 @@ public final class AiAllowlistFields {
      */
     public static Map<String, Object> ruleScore(MatchScore score, BigDecimal expectedPrice,
                                                 BigDecimal priceMin, BigDecimal priceMax) {
+        return ruleScore(score, expectedPrice, priceMin, priceMax, true);
+    }
+
+    /**
+     * @param hasMustSkills 案件に必須スキルがあるか。無い案件では充足率（計算上1.0）を
+     *                      渡さない（#1212。渡すと AI が「必須スキルを満たしている」と
+     *                      誤説明する）。規則スコア自体の計算・並び順は変えない。
+     */
+    public static Map<String, Object> ruleScore(MatchScore score, BigDecimal expectedPrice,
+                                                BigDecimal priceMin, BigDecimal priceMax,
+                                                boolean hasMustSkills) {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (score == null) {
             return fields;
         }
         fields.put("ruleScore.total", score.getTotalScore());
-        fields.put("ruleScore.mustCoverage", score.getMustCoverage());
+        if (hasMustSkills) {
+            fields.put("ruleScore.mustCoverage", score.getMustCoverage());
+        }
         fields.put("ruleScore.priceScore", score.getPriceScore());
         fields.put("ruleScore.dateScore", score.getDateScore());
         fields.put("ruleScore.priceVerdict",

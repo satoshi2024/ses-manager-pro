@@ -192,6 +192,206 @@ class Issue858FormIssueTest {
         }
     }
 
+    /**
+     * #1228 / PR #1110 review 中3: zh/ko の再発行印が実際に描画されること。
+     * 真因は印文中の ASCII コロンで、同梱 Noto Sans CJK サブセット
+     * （CIDキー付きCFF）の埋め込みが生成経路によらず壊れ、漢字・
+     * ハングルが □ になっていた（全角コロンで回避）。正本は PdfWriter の
+     * 取り込みページとして写し、印は直接描く。テキスト抽出は ToUnicode
+     * 経由で正しく読めるため、抽出ではなく描画画素と埋め込みフォントの
+     * 有無で固定する。本番の順序（請求書等を通常生成してキャッシュ
+     * フォントを使った後に注文請書へ印を重ねる）も再現する。
+     */
+    @Test
+    void stampReissue_zhKoの再発行印が実際に描画される() throws Exception {
+        com.ses.common.util.PdfFontUtils fonts =
+                new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        byte[] original = originalPdf(fonts.resolveCjkFont());
+        // 先に zh/ko フォントを通常生成（PdfWriter）で使っておく
+        renderWithFont(fonts.resolveCjkFont(Locale.SIMPLIFIED_CHINESE), "发票作业报告书");
+        renderWithFont(fonts.resolveCjkFont(Locale.KOREAN), "청구서작업보고서");
+
+        assertStampRendered(original, Locale.SIMPLIFIED_CHINESE, fonts,
+                "重新发行", "CJKsc");
+        assertStampRendered(original, Locale.KOREAN, fonts, "재발행", "CJKkr");
+    }
+
+    /**
+     * PR #1110 review 中3: PdfWriter 取り込み方式でも複数ページ・文書情報・
+     * 回転ページの表示を保ち、印は1ページ目だけに入ること。
+     */
+    @Test
+    void stampReissue_複数ページと文書情報を保ち印は1ページ目だけに入る() throws Exception {
+        com.ses.common.util.PdfFontUtils fonts =
+                new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        com.lowagie.text.pdf.BaseFont base = fonts.resolveCjkFont();
+        com.lowagie.text.Document document = FormLayout.newDocument();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.addTitle("注文請書");
+        document.addAuthor("自社株式会社");
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("注文請書 1ページ目",
+                new com.lowagie.text.Font(base, 18, com.lowagie.text.Font.BOLD)));
+        document.newPage();
+        document.add(new com.lowagie.text.Paragraph("注文請書 2ページ目",
+                new com.lowagie.text.Font(base, 18, com.lowagie.text.Font.BOLD)));
+        document.close();
+
+        byte[] stamped = FormLayout.stampReissue(out.toByteArray(), LocalDate.of(2026, 12, 1),
+                Locale.JAPANESE, base);
+        try (PdfReader reader = new PdfReader(stamped)) {
+            assertEquals(2, reader.getNumberOfPages());
+            assertEquals("注文請書", reader.getInfo().get("Title"));
+            assertEquals("自社株式会社", reader.getInfo().get("Author"));
+            String page1 = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(1);
+            String page2 = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(2);
+            assertTrue(page1.contains("再発行"), page1);
+            assertTrue(page1.contains("1ページ目"), page1);
+            assertTrue(page2.contains("2ページ目"), page2);
+            assertFalse(page2.contains("再発行"), page2);
+        }
+    }
+
+    /** PR #1110 review 中3: 回転した正本ページも表示向きを保って取り込むこと。 */
+    @Test
+    void stampReissue_回転ページの表示向きを保つ() throws Exception {
+        com.ses.common.util.PdfFontUtils fonts =
+                new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        byte[] original = originalPdf(fonts.resolveCjkFont());
+        // 正本1ページ目を90度回転させる（表示は横向きになる）
+        byte[] rotated;
+        try (PdfReader reader = new PdfReader(original)) {
+            reader.getPageN(1).put(com.lowagie.text.pdf.PdfName.ROTATE,
+                    new com.lowagie.text.pdf.PdfNumber(90));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            com.lowagie.text.pdf.PdfStamper stamper =
+                    new com.lowagie.text.pdf.PdfStamper(reader, out);
+            stamper.close();
+            rotated = out.toByteArray();
+        }
+
+        byte[] stamped = FormLayout.stampReissue(rotated, LocalDate.of(2026, 12, 1),
+                Locale.JAPANESE, fonts.resolveCjkFont());
+        try (org.apache.pdfbox.pdmodel.PDDocument pdf =
+                     org.apache.pdfbox.Loader.loadPDF(stamped)) {
+            assertEquals(1, pdf.getNumberOfPages());
+            // 表示サイズは横向き（幅 > 高さ）で、正本の文字と印の両方が描画される
+            assertTrue(pdf.getPage(0).getCropBox().getWidth()
+                    > pdf.getPage(0).getCropBox().getHeight());
+            BufferedImage image = new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+                    .renderImageWithDPI(0, 150);
+            long dark = darkPixels(image, 0, image.getHeight(), 0);
+            assertTrue(dark > 1500, "回転ページの正本と印が描画されていない: dark=" + dark);
+        }
+        try (PdfReader reader = new PdfReader(stamped)) {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(1);
+            assertTrue(text.contains("注文請書"), text);
+            assertTrue(text.contains("再発行"), text);
+        }
+    }
+
+    private void assertStampRendered(byte[] original, Locale locale,
+                                     com.ses.common.util.PdfFontUtils fonts,
+                                     String expectedText, String expectedFontName)
+            throws Exception {
+        byte[] stamped = FormLayout.stampReissue(original, LocalDate.of(2026, 12, 24),
+                locale, fonts.resolveCjkFont(locale));
+
+        // 抽出でも読めること（必要条件。描画の代わりにはならない）
+        try (PdfReader reader = new PdfReader(stamped)) {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader)
+                    .getTextFromPage(1);
+            assertTrue(text.contains(expectedText), text);
+            assertTrue(text.contains("再発行"), text);
+        }
+
+        try (org.apache.pdfbox.pdmodel.PDDocument pdf =
+                     org.apache.pdfbox.Loader.loadPDF(stamped)) {
+            // 印のフォントが埋め込まれていること（ページ直下と Form XObject 内）
+            java.util.Map<String, Boolean> embeddedFonts = new java.util.HashMap<>();
+            collectEmbeddedFonts(pdf.getPage(0).getResources(), embeddedFonts);
+            assertTrue(embeddedFonts.entrySet().stream().anyMatch(e ->
+                            e.getKey().contains(expectedFontName) && e.getValue()),
+                    locale + " 印フォントが埋め込まれていない: " + embeddedFonts);
+
+            BufferedImage image = new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+                    .renderImageWithDPI(0, 150);
+            // 印は1ページ目右上（上端から約20〜35pt）。数字だけ描画される
+            // 壊れ方ではこの帯の暗画素が数百に留まり、漢字・ハングルまで
+            // 描画されればその倍以上になる。
+            long stampDark = darkPixels(image, 0, 90, image.getWidth() / 2);
+            assertTrue(stampDark > 900,
+                    locale + " 再発行印の漢字・ハングルが描画されていない: dark="
+                            + stampDark);
+            // 正本側の文字も消えていないこと（フォント資源の衝突防止）
+            long originalDark = darkPixels(image, 100, 220, 0);
+            assertTrue(originalDark > 500,
+                    locale + " 正本の文字が描画されていない: dark=" + originalDark);
+        }
+    }
+
+    private void collectEmbeddedFonts(org.apache.pdfbox.pdmodel.PDResources resources,
+                                      java.util.Map<String, Boolean> embeddedFonts)
+            throws Exception {
+        if (resources == null) {
+            return;
+        }
+        for (org.apache.pdfbox.cos.COSName name : resources.getFontNames()) {
+            org.apache.pdfbox.pdmodel.font.PDFont font = resources.getFont(name);
+            if (font != null) {
+                embeddedFonts.put(font.getName(), font.isEmbedded());
+            }
+        }
+        for (org.apache.pdfbox.cos.COSName name : resources.getXObjectNames()) {
+            org.apache.pdfbox.pdmodel.graphics.PDXObject xObject =
+                    resources.getXObject(name);
+            if (xObject instanceof org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject form) {
+                collectEmbeddedFonts(form.getResources(), embeddedFonts);
+            }
+        }
+    }
+
+    private long darkPixels(BufferedImage image, int yFrom, int yTo, int xFrom) {
+        long dark = 0;
+        for (int y = yFrom; y < Math.min(yTo, image.getHeight()); y++) {
+            for (int x = xFrom; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) & 0xFFFFFF) < 0x808080) {
+                    dark++;
+                }
+            }
+        }
+        return dark;
+    }
+
+    /** 日本語フォントで生成した注文請書相当の正本（1ページ）。 */
+    private byte[] originalPdf(com.lowagie.text.pdf.BaseFont base) throws Exception {
+        com.lowagie.text.Document document = FormLayout.newDocument();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("注文請書",
+                new com.lowagie.text.Font(base, 18, com.lowagie.text.Font.BOLD)));
+        document.add(new com.lowagie.text.Paragraph("株式会社テスト商事 御中",
+                new com.lowagie.text.Font(base, 10)));
+        document.close();
+        return out.toByteArray();
+    }
+
+    private void renderWithFont(com.lowagie.text.pdf.BaseFont base, String text)
+            throws Exception {
+        com.lowagie.text.Document document = new com.lowagie.text.Document();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.open();
+        document.add(new com.lowagie.text.Paragraph(text,
+                new com.lowagie.text.Font(base, 24)));
+        document.close();
+    }
+
     // ---- 項目8: 作業報告書の当社承認者 ----
 
     @Test

@@ -21,8 +21,10 @@ import com.ses.mapper.PortalUserMapper;
 import com.ses.service.SystemConfigService;
 import com.ses.service.portal.PortalAuthService;
 import com.ses.service.portal.PortalMfaService;
+import com.ses.service.portal.PortalPasswordResetService;
 import com.ses.service.portal.PortalRateLimiter;
 import com.ses.service.portal.PortalSessionService;
+import com.ses.service.portal.PortalTermsService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -70,6 +72,9 @@ public class PortalAuthServiceImpl implements PortalAuthService {
     private final PortalRateLimiter rateLimiter;
     private final PortalSecurityProperties portalSecurityProperties;
     private final ClientIpResolver clientIpResolver;
+    private final com.ses.mapper.PortalPasswordResetMapper passwordResetMapper;
+    private final PortalPasswordResetService passwordResetService;
+    private final PortalTermsService termsService;
     private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -86,6 +91,9 @@ public class PortalAuthServiceImpl implements PortalAuthService {
             PortalRateLimiter rateLimiter,
             PortalSecurityProperties portalSecurityProperties,
             ClientIpResolver clientIpResolver,
+            com.ses.mapper.PortalPasswordResetMapper passwordResetMapper,
+            PortalPasswordResetService passwordResetService,
+            PortalTermsService termsService,
             Clock clock) {
         this.userMapper = userMapper;
         this.organizationMapper = organizationMapper;
@@ -98,6 +106,9 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         this.rateLimiter = rateLimiter;
         this.portalSecurityProperties = portalSecurityProperties;
         this.clientIpResolver = clientIpResolver;
+        this.passwordResetMapper = passwordResetMapper;
+        this.passwordResetService = passwordResetService;
+        this.termsService = termsService;
         this.clock = clock;
     }
 
@@ -115,13 +126,16 @@ public class PortalAuthServiceImpl implements PortalAuthService {
             Clock clock) {
         this(userMapper, organizationMapper, invitationMapper, termsConsentMapper, null,
                 mfaService, sessionService, systemConfigService, rateLimiter,
-                portalSecurityProperties, clientIpResolver, clock);
+                portalSecurityProperties, clientIpResolver, null, null, null, clock);
     }
 
     /** setup ticket hash → (userId, expiresAtEpochMs)。単一インスタンス運用向けインメモリ。 */
     private final Map<String, MfaSetupTicket> setupTickets = new ConcurrentHashMap<>();
     /** email → login失敗ガード（単一インスタンス。S13-XFF-01） */
     private final Map<String, LoginFailureGuard> loginFailureGuards = new ConcurrentHashMap<>();
+    /** 再設定リンクの再送間隔ガード（email hash → 最終発行epoch ms。単一インスタンス。#1202） */
+    private final Map<String, Long> passwordResetLastSentAt = new ConcurrentHashMap<>();
+    private static final long PASSWORD_RESET_RESEND_INTERVAL_MILLIS = 60_000L;
 
     @Value("${app.security.require-https:false}")
     private boolean requireHttps;
@@ -219,6 +233,9 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         if (invitation.getUsedAt() != null) {
             throw BusinessException.of(409, "error.portal.invite.used");
         }
+        if (invitation.getCancelledAt() != null) {
+            throw BusinessException.of(409, "error.portal.invite.cancelled");
+        }
         if (invitation.getExpiresAt() == null || !invitation.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
             throw BusinessException.of(400, "error.portal.invite.expired");
         }
@@ -273,6 +290,8 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         consent.setTermsVersion(current);
         consent.setConsentedAt(LocalDateTime.now(clock));
         consent.setIpHash(SecurityHashUtil.sha256(clientIp(httpRequest)));
+        // 同意した本文そのものをhashで残す（#1204。版番号だけでは本文の同一性が追えない）
+        consent.setTermsBodyHash(termsService == null ? null : termsService.currentBodyHash());
         try {
             termsConsentMapper.insert(consent);
         } catch (DuplicateKeyException duplicate) {
@@ -296,6 +315,118 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PortalUser>()
                 .eq("id", portalUserId)
                 .set("notify_email", notifyEmail ? 1 : 0));
+    }
+
+
+    // 意図的に@Transactionalを付けない: 発行側（PortalPasswordResetService）のtransactionで
+    // メール送信に失敗しても、ここで握って一律200を返すため（列挙防止）。
+    // 呼出側transactionで包むとrollback-onlyになり、commit時に500になってしまう。
+    @Override
+    public void requestPasswordReset(String email, HttpServletRequest httpRequest) {
+        String normalizedEmail = normalizeEmail(email);
+        if (!StringUtils.hasText(normalizedEmail) || passwordResetService == null) {
+            return;
+        }
+        // 再送間隔は登録有無によらずemail単位で判定する（応答・挙動で登録有無を区別しない: 列挙防止）。
+        // 間隔内の再申請は黙って無視する（直前に送ったリンクは有効なまま）。
+        long nowMs = System.currentTimeMillis();
+        String cooldownKey = SecurityHashUtil.sha256(normalizedEmail);
+        Long lastSentAt = passwordResetLastSentAt.get(cooldownKey);
+        if (lastSentAt != null && nowMs - lastSentAt < PASSWORD_RESET_RESEND_INTERVAL_MILLIS) {
+            return;
+        }
+        passwordResetLastSentAt.put(cooldownKey, nowMs);
+        if (passwordResetLastSentAt.size() > 10_000) {
+            passwordResetLastSentAt.entrySet().removeIf(
+                    entry -> nowMs - entry.getValue() >= PASSWORD_RESET_RESEND_INTERVAL_MILLIS);
+        }
+        PortalUser user = userMapper.selectByEmail(normalizedEmail);
+        if (user == null) {
+            return;
+        }
+        try {
+            passwordResetService.issueAndSend(user, "SELF");
+        } catch (RuntimeException e) {
+            // 送信失敗も応答へ出さない（列挙防止）。再送間隔の後に再申請できる。
+            log.warn("portalパスワード再設定メール送信に失敗しました: email={} errorType={}",
+                    com.ses.common.util.LogRedaction.maskEmail(normalizedEmail),
+                    com.ses.common.util.LogRedaction.exceptionType(e));
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void resetPassword(com.ses.dto.portal.PortalPasswordResetConfirmRequest request) {
+        // 弱いパスワードでtokenを使い切らないよう、消費前にポリシーを検査する（招待受諾と同じ）。
+        PasswordPolicyValidator.validate(request.getPassword());
+        if (passwordResetMapper == null) {
+            throw BusinessException.of(404, "error.portal.passwordReset.invalid");
+        }
+        String tokenHash = SecurityHashUtil.sha256(request.getToken());
+        com.ses.entity.PortalPasswordReset reset = passwordResetMapper.selectByTokenHash(tokenHash);
+        if (reset == null) {
+            throw BusinessException.of(404, "error.portal.passwordReset.invalid");
+        }
+        if (reset.getUsedAt() != null) {
+            throw BusinessException.of(409, "error.portal.passwordReset.used");
+        }
+        if (reset.getExpiresAt() == null || !reset.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
+            throw BusinessException.of(400, "error.portal.passwordReset.expired");
+        }
+        PortalUser user = userMapper.selectById(reset.getUserId());
+        if (user == null || !user.getEmail().equalsIgnoreCase(normalizeEmail(request.getEmail()))) {
+            throw BusinessException.of(400, "error.portal.passwordReset.emailMismatch");
+        }
+        if (!"ACTIVE".equals(user.getStatus())) {
+            throw BusinessException.of(403, "error.portal.user.suspended");
+        }
+        PortalOrganization org = organizationMapper.selectById(user.getPortalOrgId());
+        if (org == null || !"ACTIVE".equals(org.getStatus())) {
+            throw BusinessException.of(403, "error.portal.org.suspended");
+        }
+        // 一回性はDB CAS。同時使用の敗者は0件で拒否される（招待tokenと同じ方式）
+        int consumed = passwordResetMapper.consumeIfUnused(reset.getId(), LocalDateTime.now(clock));
+        if (consumed == 0) {
+            throw BusinessException.of(409, "error.portal.passwordReset.used");
+        }
+        updatePasswordHash(user.getId(), request.getPassword());
+        // 他の未使用リンクも失効させ、全sessionを切る（漏れたリンク・旧sessionの残留防止）
+        passwordResetMapper.expireActiveByUser(user.getId(), LocalDateTime.now(clock));
+        sessionService.revokeAllForUser(user.getId(), "PASSWORD_RESET");
+        clearLoginFailures(user.getEmail());
+        log.info("portalパスワードを再設定しました: userId={} email={} (tokenはログへ出さない)",
+                user.getId(), com.ses.common.util.LogRedaction.maskEmail(user.getEmail()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changePassword(Long portalUserId, String currentPassword, String newPassword) {
+        PortalUser user = userMapper.selectById(portalUserId);
+        if (user == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (!StringUtils.hasText(currentPassword) || !StringUtils.hasText(user.getPasswordHash())
+                || !PASSWORD_ENCODER.matches(currentPassword, user.getPasswordHash())) {
+            throw BusinessException.of(401, "error.portal.password.currentMismatch");
+        }
+        PasswordPolicyValidator.validate(newPassword);
+        if (PASSWORD_ENCODER.matches(newPassword, user.getPasswordHash())) {
+            throw BusinessException.of(400, "error.portal.password.sameAsCurrent");
+        }
+        updatePasswordHash(user.getId(), newPassword);
+        // 変更後は全sessionを失効させる（他端末のsessionを残さない。再ログインが必要）
+        sessionService.revokeAllForUser(user.getId(), "PASSWORD_CHANGE");
+        log.info("portalパスワードを変更しました: userId={}", user.getId());
+    }
+
+    private void updatePasswordHash(Long userId, String rawPassword) {
+        int updated = userMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<PortalUser>()
+                        .eq("id", userId)
+                        .set("password_hash", PASSWORD_ENCODER.encode(rawPassword)));
+        if (updated == 0) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
     }
 
     private boolean termsPending(Long portalUserId) {

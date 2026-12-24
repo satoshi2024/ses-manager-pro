@@ -75,9 +75,32 @@ public class NotificationGenerateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DispatchMarginService dispatchMarginService;
 
+    /** 組織scope判定（#1216 請求書期限超過の宛先解決）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     /** 事業報告書など年3報告の期限通知（#1028）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DispatchAnnualReportService dispatchAnnualReportService;
+
+    /** 担当者不在時の管理者フォールバック（#1219）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.notification.NotificationFallbackPublisher fallbackPublisher;
+
+    /**
+     * 担当者宛通知の発行。担当者が未設定・無効なら管理者へ届ける（#1219）。
+     * 任意注入が無いテストsliceでは同じ依存で組み立てて使う。
+     */
+    private void publishToUserOrAdmins(Long userId, String type, String title, String message,
+                                       String linkUrl, String dedupeKey, String menuKey) {
+        com.ses.service.notification.NotificationFallbackPublisher publisher = fallbackPublisher;
+        if (publisher == null) {
+            publisher = new com.ses.service.notification.NotificationFallbackPublisher(
+                    sysUserMapper, notificationService);
+            fallbackPublisher = publisher;
+        }
+        publisher.publishToUserOrAdmins(userId, type, title, message, linkUrl, dedupeKey, menuKey);
+    }
 
     public void generateAll() {
         // 通知生成はHTTP主体の暗黙tenantにも、無指定のdefaultにも依存しない。
@@ -280,8 +303,19 @@ public class NotificationGenerateService {
 
     /**
      * 支払期限を超過した未入金請求書を通知する。
-     * 冪等性: dedupe_key = INVOICE_OVERDUE:{invoiceId}:{today}
+     * 冪等性: dedupe_key = INVOICE_OVERDUE:{invoiceId}:{today}（受信者ごとに1件）
      * （取消済み請求書は MyBatis-Plus の論理削除フィルタで自動除外される）
+     *
+     * <p>#1216: 以前は請求書明細の組織ごとに全体通知を発行していたため、複数組織の
+     * 要員が載る請求書では上位組織の閲覧者（組織scopeを受けない全ロール含む）に
+     * 同じ請求書の通知が組織数分だけ見え、毎日増えていた。宛先を受信者単位へ展開し、
+     * 同一受信者・同一請求書・同一日は1件に絞る。受信者の母集団は従来の可視性と
+     * 同じにする: 組織scopeを受けないロールは全員、マネージャーは明細組織のいずれかが
+     * 自分の許可組織（自組織＋配下）に入る場合だけ。請求書メニューを持たないロールへの
+     * 表示可否は従来どおり通知一覧側のmenu_key判定に委ねる。明細組織が解決できない
+     * 請求書は従来どおり通知しない（全体配信へ広げない）。要員ロールは請求書画面へ
+     * 到達できないため宛先に含めない。
+     * 日次生成のため、発行後に異動・入社した受信者にも翌日分から届く。
      */
     public void invoiceOverdue() {
         LocalDate today = LocalDate.now();
@@ -292,43 +326,160 @@ public class NotificationGenerateService {
           // 返還請求書は期限超過通知の対象にしない（旧行はinvoice_typeがNULL）。
           .and(w -> w.isNull("invoice_type").or().ne("invoice_type", "RETURN"));
         List<Invoice> invoices = invoiceMapper.selectList(qw);
+        if (invoices.isEmpty()) {
+            return;
+        }
+        List<SysUser> candidates = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getTenantId, tenant())
+                        .in(SysUser::getRole, StatusConstants.ROLE_ADMIN, StatusConstants.ROLE_SALES,
+                                StatusConstants.ROLE_HR, StatusConstants.ROLE_MANAGER)
+                        .eq(SysUser::getStatus, 1))
+                .stream()
+                .filter(u -> Set.of(StatusConstants.ROLE_ADMIN, StatusConstants.ROLE_SALES,
+                        StatusConstants.ROLE_HR, StatusConstants.ROLE_MANAGER).contains(u.getRole()))
+                .toList();
+        // マネージャーの許可組織は候補者分をまとめて引く（請求書ごとの照会にしない）。
+        java.util.Map<Long, Set<Long>> managerOrganizations = java.util.Map.of();
+        if (organizationScopeService != null) {
+            List<Long> managerIds = candidates.stream()
+                    .filter(u -> StatusConstants.ROLE_MANAGER.equals(u.getRole()))
+                    .map(SysUser::getId)
+                    .toList();
+            if (!managerIds.isEmpty()) {
+                managerOrganizations = organizationScopeService.allowedOrganizationIdsForUsers(
+                        managerIds, StatusConstants.ROLE_MANAGER, today);
+            }
+        }
         for (Invoice inv : invoices) {
+            Set<Long> organizationIds = new java.util.LinkedHashSet<>(
+                    invoiceMapper.selectOrganizationIdsByInvoiceId(inv.getId(), today));
+            organizationIds.remove(null);
+            if (organizationIds.isEmpty()) {
+                continue;
+            }
             String customerName = getCustomerName(inv.getCustomerId());
             long days = ChronoUnit.DAYS.between(inv.getDueDate(), today);
             String dedupeKey = "INVOICE_OVERDUE:" + inv.getId() + ":" + today;
-            String message = "[\"notification.msg.INVOICE_OVERDUE\", \"" + inv.getInvoiceNo() + "\", \"" + customerName + "\", \"" + days + "日\"]";
-            for (Long organizationId : invoiceMapper.selectOrganizationIdsByInvoiceId(inv.getId(), today)) {
-                notificationService.publishToOrganization(organizationId, "INVOICE_OVERDUE", "支払期限超過",
-                        message, NotificationLinks.invoice(inv.getId()), dedupeKey + "#o" + organizationId);
+            // 超過日数は数値だけ渡す。単位（日/days/天/일）は文言側が持つ（#1216）。
+            String message = "[\"notification.msg.INVOICE_OVERDUE\", \"" + inv.getInvoiceNo() + "\", \"" + customerName + "\", \"" + days + "\"]";
+            for (SysUser user : candidates) {
+                if (!canSeeInvoiceOrganizations(user, organizationIds, managerOrganizations)) {
+                    continue;
+                }
+                notificationService.publishToUser(user.getId(), "INVOICE_OVERDUE", "支払期限超過",
+                        message, NotificationLinks.invoice(inv.getId()), dedupeKey, "invoice");
             }
         }
     }
 
+    /**
+     * 請求書の明細組織をその受信者が従来の組織scopeで見られたか（#1216）。
+     * scope判定beanが無い構成では通知一覧も組織で絞らないため、同じく全員を対象にする。
+     */
+    private boolean canSeeInvoiceOrganizations(SysUser user, Set<Long> organizationIds,
+                                               java.util.Map<Long, Set<Long>> managerOrganizations) {
+        if (organizationScopeService == null
+                || organizationScopeService.hasFullAccessFor(user.getRole())) {
+            return true;
+        }
+        Set<Long> allowed = managerOrganizations.getOrDefault(user.getId(), Set.of());
+        return organizationIds.stream().anyMatch(allowed::contains);
+    }
+
+    /**
+     * 契約終了の段階通知（#1219）。
+     *
+     * <p>以前は終了 {@code notice.contract-end-days}（既定30）日前に1回だけ通知し、
+     * 終了日当日も終了後も何も出なかった。段階を分けて知らせる:
+     * <ul>
+     *   <li>終了30日前〜8日前: 「稼動終了間近」（dedupe は従来キーのまま。
+     *       既に通知済みの契約へ再送しないため）</li>
+     *   <li>終了7日前〜前日: 「稼動終了間近」（dedupe {@code :7d}）</li>
+     *   <li>終了日当日: 「稼動終了日」（dedupe {@code :0d}）</li>
+     *   <li>終了日を過ぎても稼動中のまま: 「稼動終了日超過」を月1回
+     *       （確定待ち更新ドラフトの放置や自動終了の失敗を拾う。打ち切りは
+     *       エスカレーションと同じ {@code renewal.escalation-max-overdue-days}、
+     *       既定90日。自動終了した契約の通知は ContractExpiryServiceImpl が出す）</li>
+     * </ul>
+     * 更新ドラフトが確定済み（後続契約が稼動中/終了）の契約は通知しない。
+     * 確定待ち（準備中）のドラフトがある契約は、確定を促すため通知する
+     * （以前はドラフト生成済みというだけで全段階が抑制されていた）。
+     * 担当営業が居ない契約は管理者へ届ける。
+     */
     // テスト可視性のためパッケージプライベート（S4 検証用）。外部からは generateAll 経由で呼ばれる。
     void contractEnding() {
-        int days = systemConfigService.getInt("notice.contract-end-days", 30);
+        int days = Math.max(0, systemConfigService.getInt("notice.contract-end-days", 30));
+        int maxOverdueDays = systemConfigService.getInt("renewal.escalation-max-overdue-days", 90);
         LocalDate today = LocalDate.now();
         String tenantId = tenant();
-        List<Contract> contracts = contractMapper.selectEndingForTenant(today, today.plusDays(days), tenantId);
+        // selectEndingForTenant の第1引数は終了日の下限。超過分も拾うため過去へ広げる。
+        LocalDate from = maxOverdueDays > 0 ? today.minusDays(maxOverdueDays) : today.minusYears(100);
+        List<Contract> contracts = contractMapper.selectEndingForTenant(from, today.plusDays(days), tenantId);
+        if (contracts == null || contracts.isEmpty()) {
+            return;
+        }
 
-        // 自動更新ドラフト生成済み(renewed_from_contract_id = 当該契約ID)の契約は更新手続きが
-        // 進行中のため通知しない。判定基準は ContractRenewalServiceImpl.hasExistingDraft と同一。
-        Set<Long> renewedFromIds = new java.util.HashSet<>(contractMapper.selectRenewedOriginalIdsForTenant(tenantId));
+        Set<Long> confirmedOriginalIds = confirmedRenewalOriginalIds(contracts, tenantId);
         contracts = contracts.stream()
-                .filter(c -> !renewedFromIds.contains(c.getId()))
+                .filter(c -> !confirmedOriginalIds.contains(c.getId()))
                 .collect(Collectors.toList());
 
         Set<Long> resignedIds = resignedEngineerIds(contracts.stream().map(Contract::getEngineerId).toList());
         for (Contract c : contracts) {
-            if (resignedIds.contains(c.getEngineerId())) continue;
+            if (resignedIds.contains(c.getEngineerId()) || c.getEndDate() == null) continue;
             String name = getEngineerName(c.getEngineerId());
-            String dedupeKey = "CONTRACT_END:" + c.getId() + ":" + c.getEndDate().toString();
-            String message = "[\"notification.msg.CONTRACT_END\", \"" + name + "\", \"" + days + "\", \"" + c.getEndDate() + "\"]";
-            notificationService.publishToUser(c.getSalesUserId(), "CONTRACT_END", "稼動終了間近", message, NotificationLinks.contract(c.getId()), dedupeKey);
+            long remaining = ChronoUnit.DAYS.between(today, c.getEndDate());
+            String baseKey = "CONTRACT_END:" + c.getId() + ":" + c.getEndDate();
+            String title;
+            String message;
+            String dedupeKey;
+            if (remaining < 0) {
+                title = "稼動終了日超過";
+                message = "[\"notification.msg.CONTRACT_END_OVERDUE\", \"" + name + "\", \""
+                        + c.getEndDate() + "\", \"" + (-remaining) + "\"]";
+                dedupeKey = baseKey + ":overdue:" + YearMonth.from(today);
+            } else if (remaining == 0) {
+                title = "稼動終了日";
+                message = "[\"notification.msg.CONTRACT_END_TODAY\", \"" + name + "\", \""
+                        + c.getEndDate() + "\"]";
+                dedupeKey = baseKey + ":0d";
+            } else if (remaining <= 7) {
+                title = "稼動終了間近";
+                message = "[\"notification.msg.CONTRACT_END\", \"" + name + "\", \"" + remaining
+                        + "\", \"" + c.getEndDate() + "\"]";
+                dedupeKey = baseKey + ":7d";
+            } else {
+                title = "稼動終了間近";
+                message = "[\"notification.msg.CONTRACT_END\", \"" + name + "\", \"" + remaining
+                        + "\", \"" + c.getEndDate() + "\"]";
+                dedupeKey = baseKey;
+            }
+            publishToUserOrAdmins(c.getSalesUserId(), "CONTRACT_END", title, message,
+                    NotificationLinks.contract(c.getId()), dedupeKey, "contract");
         }
     }
 
-    private void proposalStale() {
+    /** 更新ドラフトが確定済み（後続契約が稼動中/終了）である元契約IDの集合。 */
+    private Set<Long> confirmedRenewalOriginalIds(List<Contract> contracts, String tenantId) {
+        List<Long> ids = contracts.stream().map(Contract::getId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        List<com.ses.dto.contract.ContractDraftStatusDto> drafts =
+                contractMapper.selectDraftStatusesByOriginalIds(ids, tenantId);
+        if (drafts == null) {
+            return Set.of();
+        }
+        return drafts.stream()
+                .filter(d -> StatusConstants.CONTRACT_ACTIVE.equals(d.getStatus())
+                        || StatusConstants.CONTRACT_ENDED.equals(d.getStatus()))
+                .map(com.ses.dto.contract.ContractDraftStatusDto::getRenewedFromContractId)
+                .collect(Collectors.toSet());
+    }
+
+    // テスト可視性のためパッケージプライベート。外部からは generateAll 経由で呼ばれる。
+    void proposalStale() {
         int days = systemConfigService.getInt("notice.proposal-stale-days", 7);
         LocalDate threshold = LocalDate.now().minusDays(days);
         QueryWrapper<Proposal> qw = new QueryWrapper<>();
@@ -340,11 +491,13 @@ public class NotificationGenerateService {
             if (resignedIds.contains(p.getEngineerId())) continue;
             String dedupeKey = "PROPOSAL_STALE:" + p.getId() + ":" + todayString();
             String message = "[\"notification.msg.PROPOSAL_STALE\", \"" + p.getId() + "\", \"" + days + "\", \"" + p.getStatus() + "\"]";
-            notificationService.publishToUser(p.getProposedBy(), "PROPOSAL_STALE", "提案ステータス停滞", message, NotificationLinks.proposal(p.getId()), dedupeKey);
+            publishToUserOrAdmins(p.getProposedBy(), "PROPOSAL_STALE", "提案ステータス停滞", message,
+                    NotificationLinks.proposal(p.getId()), dedupeKey, "proposal");
         }
     }
 
-    private void benchLong() {
+    // テスト可視性のためパッケージプライベート。外部からは generateAll 経由で呼ばれる。
+    void benchLong() {
         int days = systemConfigService.getInt("notice.bench-warn-days", 30);
         QueryWrapper<Engineer> qw = new QueryWrapper<>();
         qw.eq("status", "Bench").isNull("resigned_at");
@@ -360,9 +513,10 @@ public class NotificationGenerateService {
                 String dedupeKey = "BENCH_LONG:" + e.getId() + ":" + LocalDate.now().getYear() + "-" + LocalDate.now().getMonthValue();
                 String message = "[\"notification.msg.BENCH_LONG\", \"" + name + "\", \"" + days + "\"]";
                 // 待機警告は現任の主担当営業へ個別配信する（全体通知にしない / R3R-33）。
+                // 主担当が居ない要員は管理者へ届ける（宛先なしで破棄しない / #1219）。
                 Long primarySalesUserId = resolvePrimarySalesUserId(e.getId());
-                notificationService.publishToUser(primarySalesUserId, "BENCH_LONG", "待機期間警告", message,
-                        NotificationLinks.engineerDetail(e.getId()), dedupeKey);
+                publishToUserOrAdmins(primarySalesUserId, "BENCH_LONG", "待機期間警告", message,
+                        NotificationLinks.engineerDetail(e.getId()), dedupeKey, "engineer");
             }
         }
     }
@@ -382,7 +536,7 @@ public class NotificationGenerateService {
         }
     }
 
-    /** 要員の現任主担当営業のユーザーIDを解決する（未割当は null=全体通知フォールバック）。 */
+    /** 要員の現任主担当営業のユーザーIDを解決する（未割当は null。呼出側が管理者へフォールバックする / #1219）。 */
     private Long resolvePrimarySalesUserId(Long engineerId) {
         EngineerSales primary = engineerSalesMapper.selectOne(new QueryWrapper<EngineerSales>()
                 .eq("engineer_id", engineerId)
@@ -429,9 +583,8 @@ public class NotificationGenerateService {
             String message = a.getTitle();
             String linkUrl = NotificationLinks.customer(a.getCustomerId());
             Long recipientUserId = a.getAssigneeUserId() != null ? a.getAssigneeUserId() : a.getCreatedBy();
-            if (recipientUserId != null) {
-                notificationService.publishToUser(recipientUserId, "FOLLOW_UP", title, message, linkUrl, dedupeKey);
-            }
+            // 担当者も作成者も解決できない活動は管理者へ届ける（無言で捨てない / #1219）。
+            publishToUserOrAdmins(recipientUserId, "FOLLOW_UP", title, message, linkUrl, dedupeKey, "customer");
         }
     }
 
@@ -459,8 +612,8 @@ public class NotificationGenerateService {
                 String dedupeKey = "FOLLOWUP_OVERDUE:" + f.getEngineerId() + ":" + f.getNextDate();
                 String message = "[\"notification.msg.FOLLOWUP_OVERDUE\", \"" + name + "\"]";
                 Long primarySalesUserId = resolvePrimarySalesUserId(f.getEngineerId());
-                notificationService.publishToUser(primarySalesUserId, "FOLLOWUP_OVERDUE", "フォロー期日超過", message,
-                        NotificationLinks.engineerDetail(f.getEngineerId()), dedupeKey);
+                publishToUserOrAdmins(primarySalesUserId, "FOLLOWUP_OVERDUE", "フォロー期日超過", message,
+                        NotificationLinks.engineerDetail(f.getEngineerId()), dedupeKey, "engineer");
             }
         }
     }
@@ -565,7 +718,7 @@ public class NotificationGenerateService {
             }
             String name = getEngineerName(contract.getEngineerId());
             String dedupeKey = "ACCEPTANCE_OVERDUE:" + acceptance.getId() + ":" + today;
-            String message = "[\"notification.msg.ACCEPTANCE_OVERDUE\", \"" + acceptance.getWorkMonth() + "\", \"" + name + "\", \"" + days + "日\"]";
+            String message = "[\"notification.msg.ACCEPTANCE_OVERDUE\", \"" + acceptance.getWorkMonth() + "\", \"" + name + "\", \"" + days + "\"]";
             for (Long userId : resolveContractSalesUserIds(contract, monthEnd(acceptance.getWorkMonth()))) {
                 notificationService.publishToUser(userId, "ACCEPTANCE_OVERDUE", "検収期限超過",
                         message, NotificationLinks.acceptance(acceptance.getWorkMonth(), acceptance.getId()), dedupeKey + "#u" + userId, "acceptance");
@@ -575,7 +728,9 @@ public class NotificationGenerateService {
 
     /**
      * 月次検収の差戻し（R4.1）: 差戻し状態の検収を担当営業と管理者へ通知する。
-     * 冪等: ACCEPTANCE_REJECTED:{acceptanceId}
+     * 冪等: ACCEPTANCE_REJECTED:{acceptanceId}:v{version}（#1196。顧客ポータルの
+     * 差戻し時に即時通知する経路と同じdedupeにし、二重通知を防ぐ。versionは
+     * 差戻しのたびに進むため、再提出後の再差戻しでは新しい通知が出る）
      */
     public void acceptanceRejected() {
         List<com.ses.entity.Acceptance> rejected = acceptanceMapper.selectList(
@@ -586,7 +741,7 @@ public class NotificationGenerateService {
                 continue;
             }
             String name = getEngineerName(contract.getEngineerId());
-            String dedupeKey = "ACCEPTANCE_REJECTED:" + acceptance.getId();
+            String dedupeKey = "ACCEPTANCE_REJECTED:" + acceptance.getId() + ":v" + acceptance.getVersion();
             String message = "[\"notification.msg.ACCEPTANCE_REJECTED\", \"" + acceptance.getWorkMonth() + "\", \"" + name + "\"]";
             for (Long userId : resolveContractSalesUserIds(contract, monthEnd(acceptance.getWorkMonth()))) {
                 notificationService.publishToUser(userId, "ACCEPTANCE_REJECTED", "検収差戻し",

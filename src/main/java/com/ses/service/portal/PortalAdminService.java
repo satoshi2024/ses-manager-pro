@@ -50,6 +50,9 @@ public interface PortalAdminService {
     /** MFA reset: TOTP/recovery codeをクリアし全session失効（G3）。 */
     void resetUserMfa(Long userId);
 
+    /** パスワード再設定リンクをuserのメールへ送る（#1202。停止中user・停止中組織は409）。 */
+    void sendPasswordResetLink(Long userId);
+
     /** 組織管理者権限（org.admin）の付与/剥奪。 */
     void setUserOrgAdmin(Long userId, boolean orgAdmin);
 
@@ -57,12 +60,28 @@ public interface PortalAdminService {
 
     PortalInvitation createInvitation(Long orgId, String email, String role, HttpServletRequest request);
 
+    /** 単純取得（可視性判定は呼出側）。 */
+    PortalInvitation invitationById(Long invitationId);
+
+    /** 招待DTOへの変換（会社名・状態付き。tokenHashは含めない）。 */
+    com.ses.dto.portal.PortalInvitationAdminDto invitationDto(PortalInvitation invitation);
+
     /**
-     * 招待一覧。allowedOrgIds=null は全件（管理者）。営業は可視の顧客組織のみ
+     * 招待一覧（会社名・状態付きDTO。tokenHashは含めない）。
+     * allowedOrgIds=null は全件（管理者）。営業は可視の顧客組織のみ
      * （SQL境界で絞る。design §6.2）。
      */
-    com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalInvitation> invitations(
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.portal.PortalInvitationAdminDto> invitations(
             long current, long size, Long orgId, Set<Long> allowedOrgIds);
+
+    /** 招待を取り消す（#1200。未使用のみ。使用済み・取消済みは409）。 */
+    com.ses.dto.portal.PortalInvitationAdminDto cancelInvitation(Long invitationId);
+
+    /**
+     * 招待を送り直す（#1200）。tokenを差し替えて期限を72時間へ延ばし、メールを再送する。
+     * 旧リンクは無効になる。期限切れの招待も再送で復活できる。使用済み・取消済みは409。
+     */
+    com.ses.dto.portal.PortalInvitationAdminDto resendInvitation(Long invitationId);
 
     // ===== session =====
 
@@ -82,6 +101,12 @@ public interface PortalAdminService {
 
     String currentTermsVersion();
 
-    /** 新versionを発行する（現行より新しい場合のみ）。未同意userへ再同意を強制する。 */
-    void publishTerms(String version);
+    /** 現行版・本文・既定本文・発行履歴（#1204）。 */
+    com.ses.dto.portal.PortalTermsAdminDto currentTerms();
+
+    /**
+     * 本文を編集して新versionとして発行する（#1204。現行より新しい版・本文必須・
+     * 現行と同一本文は409）。未同意userへ再同意を強制する。
+     */
+    void publishTerms(String version, String body);
 }

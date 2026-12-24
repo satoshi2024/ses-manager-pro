@@ -199,8 +199,13 @@ public class AuditLogServiceImpl implements AuditLogService {
 
     @Override
     public Page<AuditLog> page(long current, long size, String username, String method) {
+        return page(current, size, com.ses.dto.audit.AuditLogSearchCriteria.of(username, method));
+    }
+
+    @Override
+    public Page<AuditLog> page(long current, long size, com.ses.dto.audit.AuditLogSearchCriteria criteria) {
         Page<AuditLog> page = new Page<>(current, size);
-        LambdaQueryWrapper<AuditLog> qw = filter(username, method);
+        LambdaQueryWrapper<AuditLog> qw = filter(criteria);
         qw.orderByDesc(AuditLog::getCreatedAt).orderByDesc(AuditLog::getId);
         return auditLogMapper.selectPage(page, qw);
     }
@@ -214,9 +219,15 @@ public class AuditLogServiceImpl implements AuditLogService {
 
     @Override
     public java.util.List<AuditLog> exportAfter(Long lastId, long size, String username, String method) {
+        return exportAfter(lastId, size, com.ses.dto.audit.AuditLogSearchCriteria.of(username, method));
+    }
+
+    @Override
+    public java.util.List<AuditLog> exportAfter(Long lastId, long size,
+                                                com.ses.dto.audit.AuditLogSearchCriteria criteria) {
         // LIMITへ直接埋め込むため、呼出側の値によらず安全な範囲へ丸める
         long limit = Math.min(Math.max(size, 1), 1000);
-        LambdaQueryWrapper<AuditLog> qw = filter(username, method);
+        LambdaQueryWrapper<AuditLog> qw = filter(criteria);
         if (lastId != null) {
             qw.lt(AuditLog::getId, lastId);
         }
@@ -224,14 +235,42 @@ public class AuditLogServiceImpl implements AuditLogService {
         return auditLogMapper.selectList(qw);
     }
 
-    /** 一覧とCSV出力で条件（username部分一致・method完全一致）を揃える。 */
-    private static LambdaQueryWrapper<AuditLog> filter(String username, String method) {
+    /** 一覧とCSV出力で検索条件を揃える（#1174）。 */
+    private static LambdaQueryWrapper<AuditLog> filter(com.ses.dto.audit.AuditLogSearchCriteria criteria) {
         LambdaQueryWrapper<AuditLog> qw = new LambdaQueryWrapper<>();
-        if (StringUtils.hasText(username)) {
-            qw.like(AuditLog::getUsername, LikeEscape.escape(username));
+        if (criteria == null) {
+            return qw;
         }
-        if (StringUtils.hasText(method)) {
-            qw.eq(AuditLog::getMethod, method);
+        if (StringUtils.hasText(criteria.username())) {
+            qw.like(AuditLog::getUsername, LikeEscape.escape(criteria.username()));
+        }
+        if (StringUtils.hasText(criteria.method())) {
+            qw.eq(AuditLog::getMethod, criteria.method());
+        }
+        if (StringUtils.hasText(criteria.uriKeyword())) {
+            qw.like(AuditLog::getUri, LikeEscape.escape(criteria.uriKeyword()));
+        }
+        if (criteria.from() != null) {
+            qw.ge(AuditLog::getCreatedAt, criteria.from());
+        }
+        if (criteria.toExclusive() != null) {
+            qw.lt(AuditLog::getCreatedAt, criteria.toExclusive());
+        }
+        if (StringUtils.hasText(criteria.referenceType())) {
+            qw.eq(AuditLog::getReferenceType, criteria.referenceType());
+        }
+        if (criteria.referenceId() != null) {
+            qw.eq(AuditLog::getReferenceId, criteria.referenceId());
+        }
+        // 成功/失敗: success_flag が入っている行はそれを正とし、旧行（NULL）はHTTPステータスで判定する。
+        if (com.ses.dto.audit.AuditLogSearchCriteria.RESULT_SUCCESS.equals(criteria.result())) {
+            qw.and(w -> w.eq(AuditLog::getSuccessFlag, true)
+                    .or(o -> o.isNull(AuditLog::getSuccessFlag)
+                            .ge(AuditLog::getStatus, 200).lt(AuditLog::getStatus, 400)));
+        } else if (com.ses.dto.audit.AuditLogSearchCriteria.RESULT_FAILURE.equals(criteria.result())) {
+            qw.and(w -> w.eq(AuditLog::getSuccessFlag, false)
+                    .or(o -> o.isNull(AuditLog::getSuccessFlag)
+                            .and(a -> a.lt(AuditLog::getStatus, 200).or().ge(AuditLog::getStatus, 400))));
         }
         return qw;
     }

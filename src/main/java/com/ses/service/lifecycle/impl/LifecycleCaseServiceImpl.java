@@ -135,6 +135,25 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
 
         LocalDate anchorDate = cmd.getAnchorDate() != null ? cmd.getAnchorDate() : LocalDate.now();
 
+        // 同じ要員・同じ種別・同じ基準日の未終結案件の二重起票ガード（#1147）。退社は上の
+        // 基準日を問わないガード（＋V187一意制約）が正のため、ここでは退社以外を対象にする。
+        // 基準日が違えば別の手続として起票できる（休職の再発等）。JOIN/REINSTATEMENTは
+        // 要員行lockで並行起票も直列化されるが、他種別は事前確認のみで一意制約は無い。
+        if (lifecycleType != LifecycleType.RESIGNATION) {
+            List<LifecycleCase> duplicates = caseMapper.selectList(new LambdaQueryWrapper<LifecycleCase>()
+                    .eq(LifecycleCase::getTenantId, tenantId)
+                    .eq(LifecycleCase::getEngineerId, cmd.getEngineerId())
+                    .eq(LifecycleCase::getLifecycleType, lifecycleType.name())
+                    .eq(LifecycleCase::getAnchorDate, anchorDate)
+                    .notIn(LifecycleCase::getStatus, TERMINAL_CASE_STATUSES)
+                    .orderByAsc(LifecycleCase::getId));
+            if (duplicates != null && !duplicates.isEmpty()) {
+                String existingCaseNo = duplicates.get(0).getCaseNo();
+                throw BusinessException.of(400, "error.lifecycle.duplicateActiveCaseSameDate",
+                        existingCaseNo == null || existingCaseNo.isBlank() ? "-" : existingCaseNo);
+            }
+        }
+
         // テンプレート解決
         LifecycleTemplate template;
         if (cmd.getTemplateId() != null) {

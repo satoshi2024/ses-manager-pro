@@ -338,7 +338,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         // 3席目 (seat_limit + 1 超過) -> 拒否
         assertThatThrownBy(() -> licenseService.assignLicense(plan.getId(), "ENGINEER", createEngineerId("席数要員3"), null, LocalDate.now(), 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("上限");
+                .hasMessageContaining("error.license.seatFull");
 
         // 解放と再割当
         licenseService.releaseLicense(lic1.getId(), LocalDate.now(), 1L);
@@ -445,9 +445,9 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
 
         List<AssetInventoryItem> items = assetInventoryItemMapper.selectList(
                 new LambdaQueryWrapper<AssetInventoryItem>().eq(AssetInventoryItem::getInventoryRunId, run.getId()));
-        if (!items.isEmpty()) {
-            AssetInventoryItem firstItem = items.get(0);
-            assetInventoryService.recordItemCheck(firstItem.getId(), "IN_STOCK", "本社5F", "MATCH", "正常確認", "なし", 1L);
+        // 未確認が残ると完了できない（#1159）ため、全明細を確認してから確定する。
+        for (AssetInventoryItem item : items) {
+            assetInventoryService.recordItemCheck(item.getId(), "IN_STOCK", "本社5F", "MATCH", "正常確認", "なし", 1L);
         }
 
         AssetInventoryRun completedRun = assetInventoryService.completeInventoryRun(run.getId(), 1L);
@@ -455,13 +455,13 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
 
         assertThatThrownBy(() -> assetInventoryService.completeInventoryRun(run.getId(), 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("既に完了");
+                .hasMessageContaining("error.asset.inventory.alreadyCompleted");
 
         if (!items.isEmpty()) {
             AssetInventoryItem firstItem = items.get(0);
             assertThatThrownBy(() -> assetInventoryService.recordItemCheck(firstItem.getId(), "LOST", "不明", "MISSING", "事後変更", "紛失起票", 1L))
                     .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("完了済み");
+                    .hasMessageContaining("error.asset.inventory.completedRunItem");
         }
     }
 
@@ -471,6 +471,11 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
     void testInventoryConcurrentCompletionSingleWinner() throws Exception {
         AssetInventoryRun run = assetInventoryService.startInventoryRun(
                 "INV-CONCURRENT-" + System.nanoTime(), "並行確定棚卸し", LocalDate.now(), 1L);
+        // 未確認が残ると完了できない（#1159）ため、先に全明細を確認する。
+        for (AssetInventoryItem item : assetInventoryItemMapper.selectList(
+                new LambdaQueryWrapper<AssetInventoryItem>().eq(AssetInventoryItem::getInventoryRunId, run.getId()))) {
+            assetInventoryService.recordItemCheck(item.getId(), "IN_STOCK", "本社5F", "MATCH", "正常確認", "なし", 1L);
+        }
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);

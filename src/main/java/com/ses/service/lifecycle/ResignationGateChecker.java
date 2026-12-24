@@ -215,7 +215,7 @@ public class ResignationGateChecker {
                 assetReturned = blockersClear;
                 assetMsg = blockersClear
                         ? msg("lifecycle.gate.asset.completedClear", "貸与物返却確認済み（完了時に未失効アカウントの失効要求を登録します）")
-                        : msg("lifecycle.gate.asset.completedBlockers", "貸与物返却タスクは完了していますが、未返却・失効要求登録不能・未解放のblockerが残存しています");
+                        : msg("lifecycle.gate.asset.completedBlockers", "貸与物返却の課題は完了していますが、未返却の資産・未解放のライセンス・失効要求を登録できない外部アカウントが残っています");
             } else if ("WAIVED".equals(assetTask.getStatus()) && offboarding.isWaived()) {
                 // 資産・licenseの承認済み免除でも、法人不明の外部アカウントは要求を登録できない。
                 assetReturned = offboarding.getUnregisterableAccountCount() == 0;
@@ -223,19 +223,30 @@ public class ResignationGateChecker {
                 assetMsg = !assetReturned
                         ? msg("lifecycle.gate.asset.waivedUnregisterable", "所有法人不明・例外保留・空の既存keyを持つ外部アカウントの失効要求を登録できません")
                         : blockersClear
-                        ? msg("lifecycle.gate.asset.waivedClear", "例外承認により返却免除済み（3大blockerなし）")
+                        ? msg("lifecycle.gate.asset.waivedClear", "例外承認により返却免除済み（未返却の資産・未解放のライセンス・登録できない失効要求はありません）")
                         : msg("lifecycle.gate.asset.waivedRegister", "承認済み例外により資産・ライセンスの条件を免除済み。外部アカウントは完了時に失効要求を登録します");
             } else {
                 assetReturned = false;
-                assetMsg = msg("lifecycle.gate.asset.taskIncomplete", "貸与資産返却タスク（PC、スマートフォン、入館証等）が未完了、または3大blockerが残存しています");
+                assetMsg = msg("lifecycle.gate.asset.taskIncomplete", "貸与資産返却の課題（PC、スマートフォン、入館証等）が未完了です");
             }
         } else if ("RESIGNATION".equals(lcCase.getLifecycleType())) {
             assetReturned = false;
             assetMsg = msg("lifecycle.gate.asset.taskMissing", "退社案件に必須の貸与資産返却タスク(RESIGN_ASSET_RETURN)が定義されていません");
         } else {
             assetReturned = blockersClear;
-            assetMsg = blockersClear ? msg("lifecycle.gate.asset.noBlockers", "貸与・アカウント・ライセンスのblockerなし")
-                    : msg("lifecycle.gate.asset.blockersRemain", "退社blockerが残存しています");
+            assetMsg = blockersClear ? msg("lifecycle.gate.asset.noBlockers", "未返却の資産・未解放のライセンス・登録できない失効要求はありません")
+                    : msg("lifecycle.gate.asset.blockersRemain", "未返却の資産・未解放のライセンス・登録できない失効要求が残っています");
+        }
+        if (!blockersClear) {
+            // 何が何件残っているかを具体的に示す（#1161。内部用語の blocker は出さない）。
+            java.util.List<String> labels = offboarding.getUnreturnedAssetLabels() == null
+                    ? java.util.List.of() : offboarding.getUnreturnedAssetLabels();
+            assetMsg += msg("lifecycle.gate.asset.remainingDetail",
+                    "（未返却の資産 {0} 件{1}、未解放のライセンス {2} 件、失効要求を登録できない外部アカウント {3} 件）",
+                    offboarding.getUnreturnedAssetCount(),
+                    labels.isEmpty() ? "" : "（" + String.join("、", labels) + "）",
+                    offboarding.getUnreleasedLicenseCount(),
+                    offboarding.getUnregisterableAccountCount());
         }
         assetMsg += msg("lifecycle.gate.asset.revocationCounts",
                 "（完了時に失効要求を登録: {0}件、失効要求登録済み・確認待ち: {1}件）",

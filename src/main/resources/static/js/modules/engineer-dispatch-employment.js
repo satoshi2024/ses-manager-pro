@@ -294,12 +294,28 @@
         });
     };
 
+    // #1092: 契約の帳票と同じく、受け取った日とメモを入れてから記録する。
     window.confirmHiringTreatmentStatement = function (deliveryId) {
+        $('#hiring-treatment-confirm-delivery-id').val(deliveryId);
+        const today = new Date();
+        $('#hiring-treatment-confirm-received-date').val(today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0'));
+        $('#hiring-treatment-confirm-note').val('');
+        new bootstrap.Modal(document.getElementById('hiring-treatment-confirm-modal')).show();
+    };
+
+    window.submitConfirmHiringTreatmentStatement = function () {
+        const deliveryId = $('#hiring-treatment-confirm-delivery-id').val();
         $.ajax({
             url: '/api/engineers/' + engineerId + '/hiring-treatment-statements/' + deliveryId + '/confirm',
             method: 'POST',
+            data: {
+                receivedDate: $('#hiring-treatment-confirm-received-date').val() || null,
+                note: $('#hiring-treatment-confirm-note').val() || null
+            },
             success: function (res) {
                 if (res.code === 200) {
+                    bootstrap.Modal.getInstance(
+                        document.getElementById('hiring-treatment-confirm-modal')).hide();
                     loadHiringTreatmentStatements();
                 } else {
                     Toast.error(res.message || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
@@ -308,6 +324,7 @@
             error: function (xhr) {
                 Toast.error((xhr.responseJSON && xhr.responseJSON.message)
                     || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
+                loadHiringTreatmentStatements();
             }
         });
     };
@@ -351,7 +368,7 @@
         $('#treatment-explanation-list').html(items.map(function (item) {
             const correction = item.correctionOfId != null
                 ? '<span class="badge bg-warning text-dark me-2">'
-                    + SES.escapeHtml(t('treatmentExplanation.correctionOf', '訂正（元の記録 #' + item.correctionOfId + '）')
+                    + SES.escapeHtml(t('treatmentExplanation.correctionOf', '訂正（元の記録 #{0}）')
                         .replace('{0}', item.correctionOfId)) + '</span>'
                 : '';
             const material = item.materialDocumentId

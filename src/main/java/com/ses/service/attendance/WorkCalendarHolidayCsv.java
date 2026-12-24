@@ -14,8 +14,9 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>日付は {@code 2027-01-01}・{@code 2027/1/1}・{@code 2027年1月1日}。区切りはコンマかタブ。名称は省いてよい。</li>
- *   <li>空行と、最初の行の見出し（日付でない行）は読み飛ばす。2行目以降の読めない行は行番号を返す（黙って捨てない）。</li>
- *   <li>同じ日付が2回あれば後の名称を使う。</li>
+ *   <li>空行と、最初の行の見出し（数字で始まらない行）は読み飛ばす。読めない行は行番号を返す（黙って捨てない）。
+ *       数字で始まる行が日付として読めなければ、見出しとはみなさず誤りとして返す。</li>
+ *   <li>同じ日付が2回あれば、重なった行の行番号を返す（黙って後の名称で上書きしない。#1073）。</li>
  * </ul>
  */
 public final class WorkCalendarHolidayCsv {
@@ -29,15 +30,25 @@ public final class WorkCalendarHolidayCsv {
     private WorkCalendarHolidayCsv() {
     }
 
-    /** @param holidays 日付→名称（空の名称は空文字） @param invalidLines 読めなかった行（1始まり） */
-    public record Parsed(Map<LocalDate, String> holidays, List<Integer> invalidLines) {
+    /**
+     * @param holidays 日付→名称（空の名称は空文字）
+     * @param invalidLines 読めなかった行（1始まり）
+     * @param duplicateLines 同じ日付が再び現れた行（1始まり。#1073）
+     */
+    public record Parsed(Map<LocalDate, String> holidays, List<Integer> invalidLines,
+                         List<Integer> duplicateLines) {
+        /** 重なりの検査が要らない呼出し向け。 */
+        public Parsed(Map<LocalDate, String> holidays, List<Integer> invalidLines) {
+            this(holidays, invalidLines, List.of());
+        }
     }
 
     public static Parsed parse(String csv) {
         Map<LocalDate, String> holidays = new LinkedHashMap<>();
         List<Integer> invalid = new ArrayList<>();
+        List<Integer> duplicates = new ArrayList<>();
         if (csv == null) {
-            return new Parsed(holidays, invalid);
+            return new Parsed(holidays, invalid, duplicates);
         }
         String text = csv.startsWith("\uFEFF") ? csv.substring(1) : csv;
         String[] lines = text.split("\\r\\n|\\r|\\n", -1);
@@ -50,17 +61,22 @@ public final class WorkCalendarHolidayCsv {
             List<String> cells = cells(line);
             LocalDate date = date(cells.get(0));
             if (date == null) {
-                if (!first) {
+                // 見出しは数字で始まらない行だけ。数字で始まる読めない行は日付の誤りとして知らせる。
+                if (!first || Character.isDigit(line.charAt(0))) {
                     invalid.add(i + 1);
                 }
                 first = false;
                 continue;
             }
             first = false;
+            if (holidays.containsKey(date)) {
+                duplicates.add(i + 1);
+                continue;
+            }
             String name = cells.size() > 1 ? cells.get(1).trim() : "";
             holidays.put(date, name.length() <= MAX_NAME_LENGTH ? name : name.substring(0, MAX_NAME_LENGTH));
         }
-        return new Parsed(holidays, invalid);
+        return new Parsed(holidays, invalid, duplicates);
     }
 
     /** 引用符（{@code "}）で囲んだ値に対応した分割。 */

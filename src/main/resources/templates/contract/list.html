@@ -34,7 +34,7 @@
             <form class="row g-3 align-items-end" id="searchForm">
                 <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{common.status}">ステータス</label>
-                    <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="status">
+                    <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="status" th:aria-label="#{common.status}">
                         <option value="" th:text="#{contract.status.all}">すべて</option>
                         <option value="準備中" th:text="#{contract.status.preparing}">準備中</option>
                         <option value="稼動中" th:text="#{contract.status.active}">稼働中</option>
@@ -43,31 +43,31 @@
                     </select>
                 </div>
                 <div class="col-md-3 col-xl-2">
-                    <label class="form-label text-muted small mb-1" th:text="#{contract.customer}">顧客</label>
+                    <label class="form-label text-muted small mb-1" th:text="#{contract.customer}" for="search-customerId">顧客</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="customerId" id="search-customerId">
                         <option value="" th:text="#{contract.customer.filter}">顧客で絞り込み</option>
                     </select>
                 </div>
                 <div class="col-md-3 col-xl-2">
-                    <label class="form-label text-muted small mb-1" th:text="#{contract.salesUser}">担当営業</label>
+                    <label class="form-label text-muted small mb-1" th:text="#{contract.salesUser}" for="search-salesUserId">担当営業</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="salesUserId" id="search-salesUserId">
                         <option value="" th:text="#{contract.salesRep.filter}">営業で絞り込み</option>
                     </select>
                 </div>
                 <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.contractNo}">契約No</label>
-                    <input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="contractNo" th:placeholder="#{contract.no.search}" placeholder="契約Noで検索">
+                    <input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="contractNo" th:placeholder="#{contract.no.search}" placeholder="契約Noで検索" th:aria-label="#{contract.contractNo}">
                 </div>
                 <div class="col-md-6 col-xl-3">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.endDate}">終了日</label>
                     <div class="d-flex align-items-center mobile-date-range">
-                        <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateFrom">
+                        <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateFrom" th:aria-label="#{contract.endDate}">
                         <span class="mx-1 text-muted" th:text="#{contract.date.from_to}">〜</span>
-                        <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateTo">
+                        <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateTo" th:aria-label="#{a11y.periodEnd}">
                     </div>
                 </div>
                 <div class="col-md-2 col-xl-1">
-                    <button type="submit" class="btn btn-sm btn-outline-primary w-100 text-nowrap">
+                    <button type="submit" class="btn btn-sm btn-outline-primary w-100 text-nowrap" th:aria-label="#{common.search}" aria-label="検索">
                         <i class="bi bi-search"></i>
                     </button>
                 </div>
@@ -128,25 +128,25 @@
                         <input type="hidden" id="cont-id">
                         <input type="hidden" id="cont-version">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{contract.engineer}">稼働要員</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="cont-engineerId"><th:block th:text="#{contract.engineer}">稼働要員</th:block> <span class="text-danger">*</span></label>
                             <select id="cont-engineerId" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <option value="" th:text="#{contract.engineer.select}">システム登録済みの要員を選択...</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{contract.project}">案件</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="cont-projectId"><th:block th:text="#{contract.project}">案件</th:block> <span class="text-danger">*</span></label>
                             <select id="cont-projectId" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <option value="" th:text="#{contract.project.select}">システム登録済みの案件を選択...</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{contract.customer}">顧客</label>
+                            <label class="form-label text-muted small" th:text="#{contract.customer}" for="cont-customerId">顧客</label>
                             <select id="cont-customerId" class="form-select form-select-dark bg-secondary text-white border-dark">
                                 <option value="" th:text="#{contract.customer.select}">顧客を選択...</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{contract.salesUser}">担当営業</label>
+                            <label class="form-label text-muted small" th:text="#{contract.salesUser}" for="cont-salesUserId">担当営業</label>
                             <select id="cont-salesUserId" class="form-select form-select-dark bg-secondary text-white border-dark">
                                 <option value="" th:text="#{contract.salesRep.select}">営業を選択...</option>
                             </select>
@@ -159,7 +159,7 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{contract.contractType}">契約形態</label>
+                            <label class="form-label text-muted small" th:text="#{contract.contractType}" for="cont-contractType">契約形態</label>
                             <select id="cont-contractType" class="form-select form-select-dark bg-secondary text-white border-dark">
                                 <option value="準委任" th:text="#{contract.contractType.quasiMandate}">準委任</option>
                                 <option value="請負" th:text="#{contract.contractType.contract}">請負</option>
@@ -182,21 +182,21 @@
                         <div id="complianceWarning" class="alert alert-warning d-none"></div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.startDate}">開始日</label>
+                                <label class="form-label text-muted small" th:text="#{contract.startDate}" for="cont-startDate">開始日</label>
                                 <input type="date" id="cont-startDate" class="form-control form-control-dark bg-secondary text-white border-dark" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.endDate}">終了予定日</label>
+                                <label class="form-label text-muted small" th:text="#{contract.endDate}" for="cont-endDate">終了予定日</label>
                                 <input type="date" id="cont-endDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.sellingPrice}">売上単価 (円)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.sellingPrice}" for="cont-sellingPrice">売上単価 (円)</label>
                                 <input type="number" id="cont-sellingPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.sellingPrice}" placeholder="例: 800000" min="0" max="9999999999" step="1" required>
                             </div>
                             <div class="col-md-6" id="cont-costPrice-wrap">
-                                <label class="form-label text-muted small"><th:block th:text="#{contract.costPrice}">原価 (円)</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="cont-costPrice"><th:block th:text="#{contract.costPrice}">原価 (円)</th:block> <span class="text-danger">*</span></label>
                                 <input type="number" id="cont-costPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.costPrice}" placeholder="例: 600000" min="0" max="9999999999" step="1" required>
                             </div>
                             <div class="col-12" id="priceRevisionArea" style="display:none">
@@ -207,15 +207,15 @@
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.settlementMin}">精算下限(h)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.settlementMin}" for="cont-settlementHoursMin">精算下限(h)</label>
                                 <input type="number" id="cont-settlementHoursMin" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="9999.9" placeholder="140">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.settlementMax}">精算上限(h)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.settlementMax}" for="cont-settlementHoursMax">精算上限(h)</label>
                                 <input type="number" id="cont-settlementHoursMax" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="9999.9" placeholder="180">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.settlementMethod}">精算方式</label>
+                                <label class="form-label text-muted small" th:text="#{contract.settlementMethod}" for="cont-settlementMethod">精算方式</label>
                                 <select id="cont-settlementMethod" class="form-select form-control-dark bg-secondary text-white border-dark">
                                     <option value="上下割" th:text="#{contract.settlementMethod.upDown}">上下割</option>
                                     <option value="中間割" th:text="#{contract.settlementMethod.midpoint}">中間割</option>
@@ -224,29 +224,29 @@
                                 <div class="form-text text-muted small mt-1" th:text="#{contract.settlementMethod.note}">精算方式は売上側の方式です。直接指定の場合は超過単価と控除単価が必須です。原価超過・原価控除単価を両方入力すると原価はその単価で精算し、空欄の場合は精算方式（直接指定の場合は上下割）で精算します</div>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.overUnitPrice}">超過単価(円/h)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.overUnitPrice}" for="cont-overUnitPrice">超過単価(円/h)</label>
                                 <input type="number" id="cont-overUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.underUnitPrice}">控除単価(円/h)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.underUnitPrice}" for="cont-underUnitPrice">控除単価(円/h)</label>
                                 <input type="number" id="cont-underUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
                             </div>
                             <div class="col-md-6 cont-cost-direct-wrap">
-                                <label class="form-label text-muted small" th:text="#{contract.costOverUnitPrice}">原価超過単価(円/h)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.costOverUnitPrice}" for="cont-costOverUnitPrice">原価超過単価(円/h)</label>
                                 <input type="number" id="cont-costOverUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
                             </div>
                             <div class="col-md-6 cont-cost-direct-wrap">
-                                <label class="form-label text-muted small" th:text="#{contract.costUnderUnitPrice}">原価控除単価(円/h)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.costUnderUnitPrice}" for="cont-costUnderUnitPrice">原価控除単価(円/h)</label>
                                 <input type="number" id="cont-costUnderUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.settlementUnitMinutes}">精算単位(分)</label>
+                                <label class="form-label text-muted small" th:text="#{contract.settlementUnitMinutes}" for="cont-settlementUnitMinutes">精算単位(分)</label>
                                 <input type="number" id="cont-settlementUnitMinutes" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="1440" placeholder="15">
                                 <div class="form-text text-muted small mt-1" th:text="#{contract.settlementUnitMinutes.note}">空欄は丸めなし。合計実績をこの単位へ四捨五入して精算します。</div>
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{contract.fractionRule}">端数処理ルール</label>
+                            <label class="form-label text-muted small" th:text="#{contract.fractionRule}" for="cont-fractionRule">端数処理ルール</label>
                             <input type="text" id="cont-fractionRule" class="form-control form-control-dark bg-secondary text-white border-dark">
                             <div class="form-text text-muted small mt-1"><i class="bi bi-info-circle me-1"></i><th:block th:text="#{contract.fractionRule.note}">精算計算は常に1円未満切り捨てです。この欄はメモであり計算には適用されません。</th:block></div>
                         </div>
@@ -287,7 +287,7 @@
                                  <a href="#" id="cont-quotationLink" target="_blank" class="text-info text-decoration-none"><i class="bi bi-file-pdf"></i> <th:block th:text="#{contract.quotation.viewPdf}">見積書PDFを表示</th:block></a></div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{contract.autoRenew}">自動更新</label>
+                            <label class="form-label text-muted small" th:text="#{contract.autoRenew}" for="cont-autoRenew">自動更新</label>
                             <select id="cont-autoRenew" class="form-select form-select-dark bg-secondary text-white border-dark">
                                 <option value="0" th:text="#{contract.autoRenew.no}">しない</option>
                                 <option value="1" th:text="#{contract.autoRenew.yes}">する</option>
@@ -301,7 +301,7 @@
                                 <div class="card card-body bg-dark border-secondary p-3">
                                     <div class="row g-3">
                                         <div class="col-md-6">
-                                            <label class="form-label text-muted small" th:text="#{contract.commissionBaseType}">基準</label>
+                                            <label class="form-label text-muted small" th:text="#{contract.commissionBaseType}" for="cont-commissionBaseType">基準</label>
                                             <select id="cont-commissionBaseType" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                                 <option value="" th:text="#{contract.commissionDefault}">既定規則に従う</option>
                                                 <option value="粗利" th:text="#{contract.commissionBase.profit}">粗利</option>
@@ -309,7 +309,7 @@
                                             </select>
                                         </div>
                                         <div class="col-md-6">
-                                            <label class="form-label text-muted small" th:text="#{contract.commissionRate}">率 (%)</label>
+                                            <label class="form-label text-muted small" th:text="#{contract.commissionRate}" for="cont-commissionRate">率 (%)</label>
                                             <input type="number" id="cont-commissionRate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="100" th:placeholder="#{contract.commission.rate.placeholder}" placeholder="例: 5.0">
                                         </div>
                                     </div>
@@ -334,7 +334,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold" th:text="#{contract.priceRevision.title}">単価改定</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div id="priceRevWarning" class="alert alert-warning d-none" th:text="#{contract.priceRevision.pastWarning}"></div>
@@ -355,19 +355,19 @@
                     <form id="priceRevForm" class="row g-2">
                         <div class="col-md-3">
                             <label class="form-label small text-muted" th:text="#{contract.priceRevision.applyFrom}">適用開始月</label>
-                            <input type="month" name="applyFromMonth" class="form-control form-control-dark bg-secondary text-white border-dark" required>
+                            <input type="month" name="applyFromMonth" class="form-control form-control-dark bg-secondary text-white border-dark" required th:aria-label="#{contract.priceRevision.applyFrom}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small text-muted" th:text="#{contract.priceRevision.selling}">売上単価</label>
-                            <input type="number" name="sellingPrice" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" required>
+                            <input type="number" name="sellingPrice" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" required th:aria-label="#{contract.priceRevision.selling}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small text-muted" th:text="#{contract.priceRevision.cost}">原価</label>
-                            <input type="number" name="costPrice" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" required>
+                            <input type="number" name="costPrice" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" required th:aria-label="#{contract.priceRevision.cost}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small text-muted" th:text="#{contract.priceRevision.reason}">改定理由</label>
-                            <input type="text" name="reason" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            <input type="text" name="reason" class="form-control form-control-dark bg-secondary text-white border-dark" th:aria-label="#{contract.priceRevision.reason}">
                         </div>
                     </form>
                 </div>

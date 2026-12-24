@@ -32,7 +32,7 @@
                 <i class="bi bi-pc-display me-1"></i><span th:text="#{asset.tab.ledger}">資産台帳</span>
             </a>
         </li>
-        <li class="nav-item">
+        <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')">
             <a class="nav-link text-secondary" href="/asset/inventory">
                 <i class="bi bi-clipboard-check me-1"></i><span th:text="#{asset.tab.inventory}">棚卸し管理</span>
             </a>
@@ -50,10 +50,10 @@
             <form id="searchForm" class="row g-2 align-items-center">
                 <div class="col-md-3">
                     <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                           id="searchKeyword" th:placeholder="#{asset.searchPlaceholder}" placeholder="タグ・名称など">
+                           id="searchKeyword" th:placeholder="#{asset.searchPlaceholder}" placeholder="タグ・名称など" th:aria-label="#{asset.searchPlaceholder}">
                 </div>
                 <div class="col-md-3">
-                    <select class="form-select form-select-sm bg-dark text-white border-secondary" id="searchCategory">
+                    <select class="form-select form-select-sm bg-dark text-white border-secondary" id="searchCategory" th:aria-label="#{asset.allCategories}">
                         <option value="" th:text="#{asset.allCategories}">全区分</option>
                         <option value="PC" th:text="#{asset.category.PCoption}">PC (ノート/デスクトップ)</option>
                         <option value="MONITOR" th:text="#{asset.category.MONITOR}">ディスプレイ</option>
@@ -64,7 +64,7 @@
                     </select>
                 </div>
                 <div class="col-md-3">
-                    <select class="form-select form-select-sm bg-dark text-white border-secondary" id="searchStatus">
+                    <select class="form-select form-select-sm bg-dark text-white border-secondary" id="searchStatus" th:aria-label="#{asset.allStatuses}">
                         <option value="" th:text="#{asset.allStatuses}">全ステータス</option>
                         <option value="IN_STOCK" th:text="#{asset.statusOption.IN_STOCK}">保管中 / 貸出可</option>
                         <option value="ASSIGNED" th:text="#{asset.status.ASSIGNED}">貸与中</option>
@@ -119,24 +119,24 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" id="assetModalTitle" th:text="#{asset.new}">資産新規登録</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="assetForm">
                     <input type="hidden" id="assetId">
                     <div class="modal-body">
                         <div class="row g-3">
                             <div class="col-md-6">
-                                <label class="form-label small text-muted"><span th:text="#{asset.col.tag}">資産タグ</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small text-muted" for="inputAssetTag"><span th:text="#{asset.col.tag}">資産タグ</span> <span class="text-danger">*</span></label>
                                 <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputAssetTag" required th:placeholder="#{asset.tagPlaceholder}" placeholder="例: AST-PC-2026-0001">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small text-muted"><span th:text="#{asset.col.name}">資産名称</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small text-muted" for="inputAssetName"><span th:text="#{asset.col.name}">資産名称</span> <span class="text-danger">*</span></label>
                                 <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputAssetName" required th:placeholder="#{asset.namePlaceholder}" placeholder="例: ThinkPad T14 Gen4">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small text-muted"><span th:text="#{asset.categoryLabel}">資産区分</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small text-muted" for="inputCategory"><span th:text="#{asset.categoryLabel}">資産区分</span> <span class="text-danger">*</span></label>
                                 <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputCategory" required>
                                     <option value="PC" th:text="#{asset.category.PCoption}">PC (ノート/デスクトップ)</option>
                                     <option value="MONITOR" th:text="#{asset.category.MONITOR}">ディスプレイ</option>
@@ -147,32 +147,32 @@
                                 </select>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small text-muted" th:text="#{asset.col.serialNo}">シリアルNo</label>
+                                <label class="form-label small text-muted" th:text="#{asset.col.serialNo}" for="inputSerialNo">シリアルNo</label>
                                 <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputSerialNo" th:placeholder="#{asset.serialPlaceholder}" placeholder="製造番号">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small text-muted" th:text="#{asset.location}">保管場所/拠点</label>
+                                <label class="form-label small text-muted" th:text="#{asset.location}" for="inputLocation">保管場所/拠点</label>
                                 <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputLocation" th:placeholder="#{asset.locationPlaceholder}" placeholder="東京本社 倉庫A">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small text-muted" th:text="#{asset.purchaseDate}">取得日</label>
+                                <label class="form-label small text-muted" th:text="#{asset.purchaseDate}" for="inputPurchaseDate">取得日</label>
                                 <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputPurchaseDate">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small text-muted" th:text="#{asset.purchasePrice}">取得価格 (円)</label>
+                                <label class="form-label small text-muted" th:text="#{asset.purchasePrice}" for="inputPurchasePrice">取得価格 (円)</label>
                                 <input type="number" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputPurchasePrice" min="0" placeholder="150000">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small text-muted" th:text="#{asset.leaseExpiry}">リース満了日</label>
+                                <label class="form-label small text-muted" th:text="#{asset.leaseExpiry}" for="inputLeaseExpiry">リース満了日</label>
                                 <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="inputLeaseExpiry">
                             </div>
                             <div class="col-12">
-                                <label class="form-label small text-muted" th:text="#{asset.note}">備考</label>
+                                <label class="form-label small text-muted" th:text="#{asset.note}" for="inputNote">備考</label>
                                 <textarea class="form-control form-control-sm bg-dark text-white border-secondary"
                                           id="inputNote" rows="2" th:placeholder="#{asset.notePlaceholder}" placeholder="スペック、付属品情報など"></textarea>
                             </div>
@@ -193,42 +193,41 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{asset.assign.title}">資産貸与</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="assignForm">
                     <input type="hidden" id="assignAssetId">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.assign.target}">対象資産</label>
+                            <label class="form-label small text-muted" th:text="#{asset.assign.target}" for="assignAssetSummary">対象資産</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="assignAssetSummary" readonly>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.assign.type}">貸与先区分</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="assignType"><span th:text="#{asset.assign.type}">貸与先区分</span> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="assignType" required>
                                 <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員 (Engineer)</option>
                                 <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー (SysUser)</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.assign.targetId}">貸与先ID (要員ID / ユーザーID)</span> <span class="text-danger">*</span></label>
-                            <input type="number" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="assignTargetId" required th:placeholder="#{asset.assign.targetIdPlaceholder}" placeholder="対象IDを入力">
+                            <label class="form-label small text-muted" for="assignTargetId"><span th:text="#{asset.assign.targetName}">貸与先（氏名で選択）</span> <span class="text-danger">*</span></label>
+                            <select class="form-select form-select-sm bg-dark text-white border-secondary" id="assignTargetId" required></select>
                         </div>
                         <div class="row g-2 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small text-muted"><span th:text="#{asset.assign.startDate}">貸与開始日</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small text-muted" for="assignStartDate"><span th:text="#{asset.assign.startDate}">貸与開始日</span> <span class="text-danger">*</span></label>
                                 <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="assignStartDate" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small text-muted" th:text="#{asset.assign.expectedReturn}">返却予定日</label>
+                                <label class="form-label small text-muted" th:text="#{asset.assign.expectedReturn}" for="assignExpectedReturnDate">返却予定日</label>
                                 <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                        id="assignExpectedReturnDate">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.assign.note}">貸与メモ</label>
+                            <label class="form-label small text-muted" th:text="#{asset.assign.note}" for="assignNote">貸与メモ</label>
                             <textarea class="form-control form-control-sm bg-dark text-white border-secondary"
                                       id="assignNote" rows="2" th:placeholder="#{asset.assign.notePlaceholder}" placeholder="貸与理由、付属品受渡しなど"></textarea>
                         </div>
@@ -248,18 +247,18 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{asset.return.title}">資産返却確認</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="returnForm">
                     <input type="hidden" id="returnAssignmentId">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.return.date}">返却日</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="returnActualDate"><span th:text="#{asset.return.date}">返却日</span> <span class="text-danger">*</span></label>
                             <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="returnActualDate" required>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.return.note}">返却メモ</label>
+                            <label class="form-label small text-muted" th:text="#{asset.return.note}" for="returnNote">返却メモ</label>
                             <textarea class="form-control form-control-sm bg-dark text-white border-secondary"
                                       id="returnNote" rows="2" th:placeholder="#{asset.return.notePlaceholder}" placeholder="端末状態、付属品返却確認など"></textarea>
                         </div>
@@ -371,7 +370,7 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" id="historyModalTitle" th:text="#{asset.history.title}">資産履歴</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <ul class="nav nav-pills mb-3" id="historyTab">

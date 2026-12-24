@@ -30,4 +30,12 @@ class OneOnOnePrivateNoteUiContractTest {
             assertThat(read(bundle)).as(bundle).contains("oneOnOne.privateNoteEmpty=");
         }
     }
+
+    @Test
+    void 機密メモ欄は保存できる人にだけ出す() throws IOException {
+        // #1151追加: マネージャー等に欄・ボタンを出すと、書いても権限エラーで文が残らない。
+        String js = read("static/js/modules/one-on-one-management.js");
+        assertThat(js).contains("if (!r.canEditPrivateNote)")
+                .contains("rows.some(r => r.canEditPrivateNote)");
+    }
 }

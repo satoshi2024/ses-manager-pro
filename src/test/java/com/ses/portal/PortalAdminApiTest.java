@@ -297,6 +297,36 @@ class PortalAdminApiTest extends PortalTestSupport {
     }
 
     @Test
+    void 無い顧客やBP会社の組織作成は500でなく400になる() throws Exception {
+        // #1195: 無い番号はFK違反で500になっていた。存在しない会社は400と分かる文言で拒む。
+        mockMvc.perform(post("/api/portal-admin/orgs").with(adminUser()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"CUSTOMER\",\"customerId\":99999}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(post("/api/portal-admin/orgs").with(adminUser()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"BP\",\"bpCompanyId\":99999}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM m_portal_organization", Integer.class).intValue());
+
+        // 実在する顧客では作成でき、種別と無関係なBP会社IDは混ざらない
+        String customerName = "create-org-customer-" + unique();
+        jdbcTemplate.update("INSERT INTO m_customer (company_name, tenant_id) VALUES (?, 'default')", customerName);
+        long customerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name = ?", Long.class, customerName);
+        mockMvc.perform(post("/api/portal-admin/orgs").with(adminUser()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"CUSTOMER\",\"customerId\":" + customerId
+                                + ",\"bpCompanyId\":99999}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customerId").value(customerId))
+                .andExpect(jsonPath("$.data.bpCompanyId").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
     void 招待発行はtokenをhash保存しメールをDRY_RUNで記録する() throws Exception {
         long orgId = insertCustomerOrg();
         String email = "invite-admin-" + unique() + "@example.com";
@@ -397,8 +427,13 @@ class PortalAdminApiTest extends PortalTestSupport {
 
         // 現行より古いversionは拒否
         mockMvc.perform(put("/api/portal-admin/terms").with(adminUser()).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":\"1\"}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":\"1\",\"body\":\"改定後の本文です。\"}"))
                 .andExpect(status().isConflict());
+        // 本文なしの発行は拒否（#1204: 版だけ上げて同じ本文へ再同意させない）
+        mockMvc.perform(put("/api/portal-admin/terms").with(adminUser()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"version\":\"2\"}"))
+                .andExpect(status().isBadRequest());
         try {
             // version 2を発行。SystemConfigServiceのキャッシュ失効はcommit後（afterCommit）のため、
             // REQUIRES_NEWでコミットしてから検証する。最後に1へ戻す。
@@ -406,8 +441,11 @@ class PortalAdminApiTest extends PortalTestSupport {
                     org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             transactionTemplate.executeWithoutResult(status -> {
                 try {
+                    // 応答の現行版は設定キャッシュ失効（afterCommit）前で旧版を返すため、
+                    // 版・本文はコミット後のGET（下）で検証する。
                     mockMvc.perform(put("/api/portal-admin/terms").with(adminUser()).with(csrf())
-                                    .contentType(MediaType.APPLICATION_JSON).content("{\"version\":\"2\"}"))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"version\":\"2\",\"body\":\"改定後の本文です。問い合わせ先を追記しました。\"}"))
                             .andExpect(status().isOk());
                 } catch (Exception e) {
                     throw new RuntimeException(e);
@@ -416,7 +454,9 @@ class PortalAdminApiTest extends PortalTestSupport {
             // コミット後のキャッシュ再読込でversion 2が見える
             mockMvc.perform(get("/api/portal-admin/terms").with(adminUser()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.version").value("2"));
+                    .andExpect(jsonPath("$.data.version").value("2"))
+                    .andExpect(jsonPath("$.data.body").value("改定後の本文です。問い合わせ先を追記しました。"))
+                    .andExpect(jsonPath("$.data.history[0].version").value("2"));
 
             // 全sessionで再同意が強制される（me()はtermsPending、/portalはtermsへ）
             mockMvc.perform(get("/api/portal/auth/me").cookie(session))
@@ -427,8 +467,10 @@ class PortalAdminApiTest extends PortalTestSupport {
         } finally {
             transactionTemplate.setPropagationBehavior(
                     org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            transactionTemplate.executeWithoutResult(status ->
-                    systemConfigService.put("portal.terms.current-version", "1", "test"));
+            transactionTemplate.executeWithoutResult(status -> {
+                systemConfigService.put("portal.terms.current-version", "1", "test");
+                jdbcTemplate.update("DELETE FROM t_portal_terms_version WHERE version = '2'");
+            });
         }
     }
 
@@ -459,7 +501,7 @@ class PortalAdminApiTest extends PortalTestSupport {
     }
 
     @Test
-    void 検収提出で顧客組織へ通知され重複送信は抑止される() throws Exception {
+    void 検収提出で顧客組織へ通知され同日の2件目も送られる() throws Exception {
         // 顧客A: portal user（通知宛先）＋通知オフのuser（P1-03: notify_email=0は送信しない）
         PortalOrganization orgA = createCustomerOrg("ntf-" + unique());
         UserFixture userA = readyUser(orgA, "ntf-" + unique() + "@example.com");
@@ -496,7 +538,7 @@ class PortalAdminApiTest extends PortalTestSupport {
                         org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.isNull());
 
-        // 2件目のsubmit（別契約）は同日の重複として抑止される（type+org+日）
+        // 2件目のsubmit（別契約・同じ月）は同日でも送られる（#1203。以前はtype+org+日で抑止されていた）
         long engineerId2 = insertEngineer();
         jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status) VALUES (?, ?, '募集中')",
                 "ntf-project2-" + unique(), orgA.getCustomerId());
@@ -511,8 +553,8 @@ class PortalAdminApiTest extends PortalTestSupport {
                 contractId2);
         acceptanceService.submit(contractId2, "2026-07");
 
-        // 同日の重複通知は抑止される（type+org+日のdedupe）
-        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.times(1))
+        // 同日の2件目も通知される（対象が違えば送る: #1203）
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.times(2))
                 .send(org.mockito.ArgumentMatchers.eq(userA.user().getEmail()),
                         org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString(),

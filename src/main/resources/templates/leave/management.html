@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -10,6 +11,44 @@
 <div layout:fragment="content">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0"><i class="bi bi-calendar-check me-2 text-primary"></i><span th:text="#{leave.management.title}">休暇管理</span></h2>
+    </div>
+    <!-- 休暇の付与（#1065。付与APIはあるが画面が無く、残日数を作れなかった。管理者・HRのみ） -->
+    <div class="card mb-4" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="card-body">
+            <h3 class="h5 mb-3"><i class="bi bi-plus-circle me-2 text-primary"></i><span th:text="#{leave.grant.title}">休暇の付与</span></h3>
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+                <div>
+                    <label for="leaveGrantEngineer" class="form-label" th:text="#{leave.engineer}">要員</label>
+                    <select id="leaveGrantEngineer" class="form-select">
+                        <option value="" th:text="#{leave.selectEngineer}">要員を選択...</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="leaveGrantType" class="form-label" th:text="#{leave.leaveType}">休暇種別</label>
+                    <select id="leaveGrantType" class="form-select">
+                        <option value="有給" th:text="#{leave.type.paid}">有給</option>
+                        <option value="代休" th:text="#{leave.type.substitute}">代休</option>
+                        <option value="特別休暇" th:text="#{leave.type.special}">特別休暇</option>
+                        <option value="半休" th:text="#{leave.type.half}">半休</option>
+                        <option value="時間休" th:text="#{leave.type.hourly}">時間休</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="leaveGrantDays" class="form-label" th:text="#{leave.grant.days}">付与日数</label>
+                    <input id="leaveGrantDays" type="number" class="form-control" min="0.5" step="0.5" value="10">
+                </div>
+                <div>
+                    <label for="leaveGrantDate" class="form-label" th:text="#{leave.grant.entryDate}">付与日</label>
+                    <input id="leaveGrantDate" type="date" class="form-control">
+                </div>
+                <div>
+                    <label for="leaveGrantRemarks" class="form-label" th:text="#{common.remarks}">備考</label>
+                    <input id="leaveGrantRemarks" type="text" class="form-control" maxlength="255">
+                </div>
+                <button id="leaveGrantSubmit" type="button" class="btn btn-primary text-nowrap" th:text="#{leave.grant.submit}">付与を登録</button>
+            </div>
+            <div class="form-text mt-2" th:text="#{leave.grant.note}">付与すると残日数に加算されます。有効期限の管理は台帳に無いため、失効は別途調整してください。</div>
+        </div>
     </div>
     <div class="card">
         <div class="card-body">

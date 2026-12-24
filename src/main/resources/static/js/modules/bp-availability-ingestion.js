@@ -76,6 +76,7 @@
                     <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/bp-availability-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('projectIngestion.review', 'レビュー'))}</a>` : ''}
+                        ${row.status === '失敗' ? `<a href="/bp-availability-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('mailIngestion.manualEntry', '手入力で登録'))}</a>` : ''}
                         ${row.status === '失敗' ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">${SES.escapeHtml(t('projectIngestion.reparse', '再解析'))}</button>` : ''}
                     </div>
 </td>
@@ -285,8 +286,15 @@
         $('#rv-rawText').val(job.extractedText || '');
         $('#rv-sourceType').text(sourceTypeLabel(job.fileExt));
 
-        if (parsed && parsed.warnings && parsed.warnings.length > 0) {
-            $('#bpi-warnings').text(parsed.warnings.join(' / ')).removeClass('d-none');
+        const warningTexts = (parsed && parsed.warnings) ? parsed.warnings.slice() : [];
+        if (job.status === '失敗') {
+            // 解析失敗でも原本を見ながら手入力して確定できる（#1188）
+            warningTexts.unshift(t('mailIngestion.failedManualNotice',
+                '解析に失敗しました。原本を見ながら手入力して確定できます。再解析もできます。')
+                + (job.errorMessage ? '（' + job.errorMessage + '）' : ''));
+        }
+        if (warningTexts.length > 0) {
+            $('#bpi-warnings').text(warningTexts.join(' / ')).removeClass('d-none');
         }
 
         const skills = data.skills || [];

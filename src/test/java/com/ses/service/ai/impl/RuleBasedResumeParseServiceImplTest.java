@@ -92,6 +92,18 @@ class RuleBasedResumeParseServiceImplTest {
         assertThat(empty.getWarnings()).containsExactly("テキストが空のため解析できませんでした");
     }
 
+    /** #1185: 氏名セル内の括弧ふりがなを分け、スキルが空なら警告する。 */
+    @Test
+    void 氏名の括弧ふりがなを分けてスキル空を警告する() {
+        ParsedResumeDto dto = service.parse(
+                "氏名\t見本 花江（ミホン ハナエ）\n性別\t女性\n生年月日\t1996-11-03\n経験年数\t5年\n希望単価\t650,000円");
+
+        assertThat(dto.getEngineer().getFullName()).isEqualTo("見本 花江");
+        assertThat(dto.getEngineer().getFullNameKana()).isEqualTo("ミホン ハナエ");
+        assertThat(dto.getSkills()).isEmpty();
+        assertThat(dto.getWarnings()).anyMatch(w -> w.contains("スキルを読み取れませんでした"));
+    }
+
     @Test
     void 格子解析が実行時例外になってもテキスト解析に戻して警告する() {
         WorkbookGrid grid = TextGridBuilder.build("氏名\tテスト 六郎\nJava\t◎");

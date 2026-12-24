@@ -38,6 +38,12 @@ public class CertificationExpiryNotificationScheduler {
     /** NF-03機能スイッチ。Spring管理外で生成した単体テスト対象ではnull（従来どおり実行）。 */
     @org.springframework.beans.factory.annotation.Autowired
     private FeatureSwitches featureSwitches;
+    /** 復職後通知へ要員名を入れるための解決（#1216）。単体テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerMapper engineerMapper;
+    /** 復職後通知へ資格名を入れるための解決（#1216）。単体テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CertificationMapper certificationMasterMapper;
 
     @org.springframework.beans.factory.annotation.Autowired
     public CertificationExpiryNotificationScheduler(EngineerCertificationMapper certificationMapper,
@@ -104,16 +110,60 @@ public class CertificationExpiryNotificationScheduler {
             for (Long recipientId : population.recipientUserIds()) {
                 if (population.reinstatement()) {
                     String key = "CERT_REINSTATEMENT:" + record.getId() + ":" + asOf + ":" + recipientId;
+                    // #1216: 誰の・どの資格か分かるよう要員名・資格名・期限日を入れる。
+                    // 名前を解決できない場合はIDで特定できる形に落とす（無言で省かない）。
+                    String message = "[\"notification.msg.CERTIFICATION_REINSTATEMENT\", \""
+                            + escapeJson(engineerLabel(tenantId, record.getEngineerId())) + "\", \""
+                            + escapeJson(certificationLabel(tenantId, record.getCertificationId())) + "\", \""
+                            + record.getExpiresOn() + "\"]";
+                    // #1225: 要員本人は資格管理画面（menu=engineer）を開けないため本人の画面へ寄せる。
+                    boolean self = recipientId.equals(population.selfUserId());
                     genericNotificationService.publishToUser(recipientId, "CERTIFICATION_REINSTATEMENT",
-                            "復職後の資格期限確認", "復職した要員の資格期限を確認してください。",
-                            com.ses.common.constant.NotificationLinks.certification(record.getEngineerId(), record.getId()), key,
-                            "engineer");
+                            "復職後の資格期限確認", message,
+                            self ? com.ses.common.constant.NotificationLinks.MY_CERTIFICATION
+                                    : com.ses.common.constant.NotificationLinks.certification(record.getEngineerId(), record.getId()),
+                            key, self ? "myCertificationLearningGap" : "engineer");
                     attempted++;
-                } else if (notificationService.publishIfDue(record, asOf, recipientId)) {
+                } else if (notificationService.publishIfDue(record, asOf, recipientId,
+                        recipientId.equals(population.selfUserId()))) {
                     attempted++;
                 }
             }
         }
         return attempted;
+    }
+
+    /** 要員の表示名（#1216）。解決できない場合は要員IDで特定できる表記にする。 */
+    private String engineerLabel(String tenantId, Long engineerId) {
+        if (engineerMapper != null && engineerId != null) {
+            com.ses.entity.Engineer engineer = engineerMapper.selectByIdForTenant(engineerId, tenantId);
+            if (engineer != null) {
+                String name = engineer.getInitialName() != null && !engineer.getInitialName().isBlank()
+                        ? engineer.getInitialName() : engineer.getFullName();
+                if (name != null && !name.isBlank()) {
+                    return name;
+                }
+            }
+        }
+        return "要員ID " + engineerId;
+    }
+
+    /** 資格の表示名（#1216）。解決できない場合は資格IDで特定できる表記にする。 */
+    private String certificationLabel(String tenantId, Long certificationId) {
+        if (certificationMasterMapper != null && certificationId != null) {
+            com.ses.entity.Certification certification =
+                    certificationMasterMapper.selectByIdForTenant(certificationId, tenantId);
+            if (certification != null && certification.getDisplayName() != null
+                    && !certification.getDisplayName().isBlank()) {
+                return certification.getDisplayName();
+            }
+        }
+        return "資格ID " + certificationId;
+    }
+
+    /** 通知本文のJSON配列へ自由文を埋めるための最小エスケープ。 */
+    private static String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", " ").replace("\r", " ");
     }
 }

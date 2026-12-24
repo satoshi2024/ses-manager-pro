@@ -9,6 +9,10 @@
         <h4 class="text-white fw-bold mb-1">
             <i class="bi bi-graph-up-arrow me-2 text-accent-yellow"></i><span th:text="#{dashboard.profit.title}">利益分析</span>
         </h4>
+        <div class="d-flex align-items-center gap-2">
+            <label for="profit-month" class="text-muted small mb-0" th:text="#{dashboard.profit.targetMonth}">対象月</label>
+            <input type="month" id="profit-month" class="form-control form-control-sm bg-secondary text-white border-dark" style="width: 170px;">
+        </div>
     </div>
 
     <div class="card bg-card border-dark shadow-sm">
@@ -20,10 +24,11 @@
                             <th class="px-4 py-3" th:text="#{dashboard.profit.col.contract_no}">契約番号</th>
                             <th class="py-3" th:text="#{dashboard.profit.col.engineer}">要員名</th>
                             <th class="py-3" th:text="#{dashboard.profit.col.project}">案件名</th>
-                            <th class="py-3 text-end" th:text="#{dashboard.profit.col.selling_price}">売上単価</th>
+                            <th class="py-3 text-end" th:text="#{dashboard.profit.col.selling_price}">売上</th>
                             <th class="py-3 text-end" th:text="#{dashboard.profit.col.cost_price}">原価</th>
                             <th class="py-3 text-end" th:text="#{dashboard.profit.col.profit}">粗利額</th>
-                            <th class="px-4 py-3 text-end" th:text="#{dashboard.profit.col.profit_rate}">粗利率</th>
+                            <th class="py-3 text-end" th:text="#{dashboard.profit.col.profit_rate}">粗利率</th>
+                            <th class="px-4 py-3 text-end" th:text="#{dashboard.profit.col.basis}">区分</th>
                         </tr>
                     </thead>
                     <tbody id="profit-table-body">

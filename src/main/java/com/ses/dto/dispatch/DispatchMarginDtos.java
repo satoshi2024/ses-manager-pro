@@ -1,6 +1,10 @@
 package com.ses.dto.dispatch;
 
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -32,9 +36,15 @@ public final class DispatchMarginDtos {
         private String targetMonth;
         @NotNull(message = "dispatchMargin.validation.wageRequired")
         @DecimalMin(value = "0", message = "dispatchMargin.validation.wageMin")
+        // DBのDECIMAL(14,2)とCSV取込の上限に合わせ、超えたら500でなく入力エラーにする（#1117）。
+        @DecimalMax(value = "999999999999.99", message = "dispatchMargin.validation.wageMax")
+        @Digits(integer = 12, fraction = 2, message = "dispatchMargin.validation.wageMax")
         private BigDecimal wageAmount;
         @NotNull(message = "dispatchMargin.validation.hoursRequired")
         @DecimalMin(value = "0", message = "dispatchMargin.validation.hoursMin")
+        // DBのDECIMAL(10,2)に合わせ、超えたら500でなく入力エラーにする（#1117同型）。
+        @DecimalMax(value = "99999999.99", message = "dispatchMargin.validation.hoursMax")
+        @Digits(integer = 8, fraction = 2, message = "dispatchMargin.validation.hoursMax")
         private BigDecimal laborHours;
         @Size(max = 2000, message = "dispatchMargin.validation.noteTooLong")
         private String note;
@@ -143,6 +153,8 @@ public final class DispatchMarginDtos {
         @NotNull(message = "dispatchMargin.validation.officeRequired")
         private Long dispatchOfficeId;
         @NotNull(message = "dispatchMargin.validation.fiscalYearRequired")
+        @Min(value = 2000, message = "dispatchMargin.error.fiscalYearRange")
+        @Max(value = 2100, message = "dispatchMargin.error.fiscalYearRange")
         private Integer fiscalYear;
         /** LATEST / JUNE1。 */
         private String workerCountBasis;

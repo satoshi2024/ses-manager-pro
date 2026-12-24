@@ -29,6 +29,15 @@ public interface AllocationPlanService {
     /** 確定（下書き→確定・状態CAS）。過配賦はロック付きで再検証し、例外は承認済みを要求。 */
     AllocationPlan confirm(Long id);
 
+    /**
+     * 過配賦例外の承認申請（下書きのみ・#1246）。保存時点では過配賦でなくても、
+     * 他の配置が先に確定して確定時点で過配賦になることがあるため、保存し直さなくても
+     * その場で申請できる経路。却下・取下げ・競合の後の再申請もここから行う。
+     * 既に承認済み・審査中の場合は新規申請を作らず現状を返す。
+     * 現在過配賦でない場合は申請不要として拒否する。
+     */
+    AllocationPlan requestExceptionApproval(Long id);
+
     /** 破棄（下書き|確定→破棄・状態CAS）。実契約由来（actual）は破棄できない。 */
     void discard(Long id);
 

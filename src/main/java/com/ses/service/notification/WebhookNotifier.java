@@ -138,7 +138,9 @@ public class WebhookNotifier {
     private String buildText(Notification notification) {
         StringBuilder sb = new StringBuilder();
         sb.append("[").append(notification.getType()).append("] ");
-        sb.append(notification.getTitle());
+        // 題名も本文と同じ規則で既定言語へ解決する（#1215。key形式の生JSONを送らない）。
+        sb.append(NotificationMessageText.resolveTitle(notification.getType(), notification.getTitle(),
+                messageSource, java.util.Locale.JAPANESE, UNKNOWN_MESSAGE_TEXT));
         if (StringUtils.hasText(notification.getMessage())) {
             // key形式は画面と同じ規則で既定言語（日本語。tenant既定言語の仕組みは無い）へ解決する。
             // 通常の文章はそのまま、文言の無いkey形式は生JSONを送らず案内だけにする。

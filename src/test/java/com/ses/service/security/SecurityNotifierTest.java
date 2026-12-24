@@ -150,8 +150,9 @@ class SecurityNotifierTest {
         org.mockito.ArgumentCaptor<String> body = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), eq("ACCOUNT_SECURITY"),
                 any(), body.capture(), any(), any(), isNull());
+        // #1230: 保存値はkey形式。対象はログインIDと氏名の引数で入り、内部IDは入らない。
         org.assertj.core.api.Assertions.assertThat(body.getValue())
-                .contains("管理者 qa-admin3（QA一般管理者3）")
+                .contains("securityNotice.accountChangedAdmin.message", "qa-admin3（QA一般管理者3）")
                 .doesNotContain("910524", "番号");
     }
 
@@ -168,7 +169,7 @@ class SecurityNotifierTest {
                 eq(1L), eq("ACCOUNT_SECURITY"), any(), bodies.capture(), any(), any(), isNull());
         org.assertj.core.api.Assertions.assertThat(bodies.getAllValues()).allSatisfy(body ->
                 org.assertj.core.api.Assertions.assertThat(body)
-                        .contains("氏名を確認できませんでした")
+                        .contains("UnknownUser")
                         .doesNotContain("910524", "番号", "ID "));
     }
 

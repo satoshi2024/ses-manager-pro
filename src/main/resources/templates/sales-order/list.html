@@ -40,10 +40,10 @@
         <div class="card-body">
             <form id="searchForm" class="row g-2 align-items-end" onsubmit="event.preventDefault();">
                 <div class="col-md-3">
-                    <input type="text" id="salesOrderKeyword" name="keyword" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.keyword}" placeholder="注文番号・PO番号">
+                    <input type="text" id="salesOrderKeyword" name="keyword" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.keyword}" placeholder="注文番号・PO番号" th:aria-label="#{salesOrder.search.keyword}">
                 </div>
                 <div class="col-md-2">
-                    <select id="salesOrderStatusFilter" name="status" class="form-select form-select-sm">
+                    <select id="salesOrderStatusFilter" name="status" class="form-select form-select-sm" th:aria-label="#{common.all}">
                         <option value="" th:text="#{common.all}">すべて</option>
                         <option value="下書き" th:text="#{salesOrder.status.下書き}">下書き</option>
                         <option value="受領確認" th:text="#{salesOrder.status.受領確認}">受領確認</option>
@@ -54,10 +54,10 @@
                     </select>
                 </div>
                 <div class="col-md-3 col-xl-2">
-                    <input type="date" id="salesOrderDateFrom" name="dateFrom" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.dateFrom}" placeholder="注文日(From)">
+                    <input type="date" id="salesOrderDateFrom" name="dateFrom" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.dateFrom}" placeholder="注文日(From)" th:aria-label="#{salesOrder.search.dateFrom}">
                 </div>
                 <div class="col-md-3 col-xl-2">
-                    <input type="date" id="salesOrderDateTo" name="dateTo" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.dateTo}" placeholder="注文日(To)">
+                    <input type="date" id="salesOrderDateTo" name="dateTo" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.dateTo}" placeholder="注文日(To)" th:aria-label="#{salesOrder.search.dateTo}">
                 </div>
                 <div class="col-md-auto d-flex gap-2 flex-nowrap">
                     <button type="button" id="btnSearchSalesOrder" class="btn btn-outline-secondary btn-sm text-nowrap" th:text="#{common.btn.search}">検索</button>

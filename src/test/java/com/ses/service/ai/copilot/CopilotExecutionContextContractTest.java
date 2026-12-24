@@ -108,6 +108,35 @@ class CopilotExecutionContextContractTest {
     }
 
     @Test
+    void 法人未設定行が残ってもlegacy入口は動きCopilot入口は503のまま() {
+        // #1184 legacy（マッチング・提案文・チャット）は対象・候補を法人完全一致で絞るため、
+        // 法人未設定行は候補から外れるだけでよい。集計するCopilot入口は従来どおり止める。
+        AttendanceScopeMapper attendance = mock(AttendanceScopeMapper.class);
+        OidcSecurityProperties oidc = new OidcSecurityProperties();
+        oidc.setTenantId("tenant-a");
+        AccountingTimezoneResolver timezoneResolver = mock(AccountingTimezoneResolver.class);
+        LegalEntityReadinessService readiness = mock(LegalEntityReadinessService.class);
+        org.mockito.Mockito.doThrow(BusinessException.of(503,
+                        LegalEntityReadinessService.BACKFILL_INCOMPLETE))
+                .when(readiness).assertReady();
+        when(timezoneResolver.resolve("tenant-a")).thenReturn(TOKYO);
+        when(attendance.selectAllLegalEntityIds()).thenReturn(List.of(10L));
+        loginAs("admin", "管理者", "tenant-a");
+
+        CopilotExecutionContextFactory factory = new CopilotExecutionContextFactory(
+                Clock.fixed(Instant.parse("2026-08-31T00:00:00Z"), TOKYO), attendance, oidc,
+                timezoneResolver, readiness);
+
+        BusinessException ex = assertThrows(BusinessException.class, factory::create);
+        assertEquals(503, ex.getCode());
+        assertEquals("error.legalEntity.backfillIncomplete", ex.getMessageKey());
+
+        CopilotExecutionContext legacy = factory.createForLegacyAi();
+        assertEquals(10L, legacy.legalEntityId());
+        assertEquals("tenant-a", legacy.tenantId());
+    }
+
+    @Test
     void 非Tokyoテナントもtimezoneを一度だけ解決しasOfへ束縛する() {
         AttendanceScopeMapper attendance = mock(AttendanceScopeMapper.class);
         OidcSecurityProperties oidc = new OidcSecurityProperties();

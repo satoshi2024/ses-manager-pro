@@ -46,6 +46,8 @@ public class DispatchRecordSaveRequest {
     private String resolution;
     /** 本人へ通知した日。 */
     private LocalDate notifiedAt;
+    /** 処理を行った日（#1102）。 */
+    private LocalDate processedOn;
 
     // 教育訓練
     private LocalDateTime startedAt;

@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
@@ -41,7 +42,11 @@ public class ProjectSaveDto {
     @NotNull(message = "error.project.validation.customerRequired")
     private Long customerId;
 
+    /** t_project.commercial_flow は VARCHAR(50)（#1251）。 */
+    @Size(max = 50, message = "error.project.validation.commercialFlowTooLong")
     private String commercialFlow;
+    /** t_project.description は TEXT。utf8mb4で1文字最大4byteとして安全側の上限（#1251）。 */
+    @Size(max = 16383, message = "error.project.validation.descriptionTooLong")
     private String description;
     /** 募集人数。未入力は可、入力する場合は1名以上（0名・負数は保存しない）。 */
     @Positive(message = "error.project.validation.requiredCountPositive")
@@ -56,12 +61,25 @@ public class ProjectSaveDto {
     @PositiveOrZero(message = "error.project.validation.unitPriceMaxNegative")
     @Digits(integer = 10, fraction = 0, message = "error.project.validation.unitPriceMaxDigits")
     private BigDecimal unitPriceMax;
+    /** t_project.work_location は VARCHAR(200)（#1251）。 */
+    @Size(max = 200, message = "error.project.validation.workLocationTooLong")
     private String workLocation;
+    /** t_project.remote_type は ENUM。許容外（長すぎる文字を含む）は500にせず400（#1251）。 */
+    @Pattern(regexp = "フル出社|フルリモート|ハイブリッド",
+            message = "error.project.validation.remoteTypeInvalid")
     private String remoteType;
     private LocalDate startDate;
     private LocalDate endDate;
+    /** t_project.status は ENUM。許容外は400（#1251）。未指定（null）は従来どおり可。 */
+    @Pattern(regexp = "募集中|選考中|充足|クローズ",
+            message = "error.project.validation.statusInvalid")
     private String status;
+    /** t_project.priority は ENUM。許容外は400（#1251）。 */
+    @Pattern(regexp = "通常|急募|高利益",
+            message = "error.project.validation.priorityInvalid")
     private String priority;
+    /** t_project.remarks は TEXT（#1251）。 */
+    @Size(max = 16383, message = "error.project.validation.remarksTooLong")
     private String remarks;
     
     private List<ProjectSkill> skills;

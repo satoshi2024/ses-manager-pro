@@ -92,7 +92,10 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
 
         ExternalAccountSystem system = externalAccountSystemMapper.selectById(systemId);
         if (system == null) {
-            throw new BusinessException("指定された外部システムが見つかりません。");
+            throw BusinessException.of(404, "error.externalAccount.systemNotFound");
+        }
+        if (!Integer.valueOf(1).equals(system.getIsActive())) {
+            throw BusinessException.of(400, "error.externalAccount.systemInactive");
         }
 
         ExternalAccountReference ref = ExternalAccountReference.builder()
@@ -380,22 +383,74 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
 
     @Override
     public List<ExternalAccountSystem> getAllSystems() {
-        return externalAccountSystemMapper.selectList(new LambdaQueryWrapper<ExternalAccountSystem>()
-                .eq(ExternalAccountSystem::getIsActive, 1));
+        return getAllSystems(false);
+    }
+
+    @Override
+    public List<ExternalAccountSystem> getAllSystems(boolean includeInactive) {
+        LambdaQueryWrapper<ExternalAccountSystem> query = new LambdaQueryWrapper<>();
+        if (!includeInactive) {
+            query.eq(ExternalAccountSystem::getIsActive, 1);
+        }
+        query.orderByAsc(ExternalAccountSystem::getId);
+        return externalAccountSystemMapper.selectList(query);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExternalAccountSystem saveSystem(ExternalAccountSystem system) {
         if (system == null) {
-            throw new BusinessException("外部システム情報は必須です。");
+            throw BusinessException.of(400, "error.externalAccount.systemRequired");
         }
         if (system.getId() == null) {
+            // 画面登録（#1157）。コード・名称必須、コード重複は分かりやすく断る。
+            if (!StringUtils.hasText(system.getSystemCode())) {
+                throw BusinessException.of(400, "error.externalAccount.systemCodeRequired");
+            }
+            if (!StringUtils.hasText(system.getSystemName())) {
+                throw BusinessException.of(400, "error.externalAccount.systemNameRequired");
+            }
+            // system_type は NOT NULL・既定値なし。未指定のまま insert すると500になる（#1191）。
+            if (!StringUtils.hasText(system.getSystemType())) {
+                throw BusinessException.of(400, "error.externalAccount.systemTypeRequired");
+            }
+            system.setSystemType(system.getSystemType().trim());
+            system.setSystemCode(system.getSystemCode().trim());
+            system.setSystemName(system.getSystemName().trim());
+            Long duplicate = externalAccountSystemMapper.selectCount(
+                    new LambdaQueryWrapper<ExternalAccountSystem>()
+                            .eq(ExternalAccountSystem::getSystemCode, system.getSystemCode()));
+            if (duplicate != null && duplicate > 0) {
+                throw BusinessException.of(409, "error.externalAccount.systemCodeDuplicate");
+            }
+            if (!StringUtils.hasText(system.getAuthType())) {
+                system.setAuthType("SAML_OIDC");
+            }
+            if (system.getIsActive() == null) {
+                system.setIsActive(1);
+            }
             externalAccountSystemMapper.insert(system);
-        } else {
-            externalAccountSystemMapper.updateById(system);
+            return system;
         }
-        return system;
+        ExternalAccountSystem current = externalAccountSystemMapper.selectById(system.getId());
+        if (current == null) {
+            throw BusinessException.of(404, "error.externalAccount.systemNotFound");
+        }
+        // 無効化・再有効化を含む部分更新。未送信項目は現値を保持する。
+        if (StringUtils.hasText(system.getSystemName())) {
+            current.setSystemName(system.getSystemName().trim());
+        }
+        if (StringUtils.hasText(system.getSystemType())) {
+            current.setSystemType(system.getSystemType().trim());
+        }
+        if (StringUtils.hasText(system.getAuthType())) {
+            current.setAuthType(system.getAuthType().trim());
+        }
+        if (system.getIsActive() != null) {
+            current.setIsActive(Integer.valueOf(1).equals(system.getIsActive()) ? 1 : 0);
+        }
+        externalAccountSystemMapper.updateById(current);
+        return current;
     }
 
     @Override

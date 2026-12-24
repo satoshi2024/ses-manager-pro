@@ -34,12 +34,23 @@ class PortalBpI18nContractTest {
         while (m.find()) {
             used.add(m.group(1));
         }
+        // パスワード再設定・変更画面だけが使うkeyは、その画面が渡す（BP・顧客画面では使わない）
+        Set<String> authOnlyKeys = Set.of("portal.passwordReset.invalidUrl",
+                "portal.passwordReset.failed", "portal.changePassword.failed");
+        used.removeAll(authOnlyKeys);
+        String resetTemplate = read("templates/portal/reset-password.html");
+        assertTrue(resetTemplate.contains("'portal.passwordReset.invalidUrl':")
+                && resetTemplate.contains("'portal.passwordReset.failed':"),
+                "再設定画面がkeyを渡すこと");
+        assertTrue(read("templates/portal/change-password.html")
+                .contains("'portal.changePassword.failed':"), "変更画面がkeyを渡すこと");
         assertFalse(used.isEmpty());
 
         String template = read("templates/portal/bp/index.html");
         for (String key : used) {
             assertTrue(template.contains("'" + key + "':"), "BP画面がkeyを渡すこと: " + key);
         }
+        used.addAll(authOnlyKeys);
         for (String bundle : new String[]{"messages.properties", "messages_en.properties",
                 "messages_zh_CN.properties", "messages_ko.properties"}) {
             String text = read(bundle);

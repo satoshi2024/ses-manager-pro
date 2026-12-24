@@ -90,6 +90,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     /** 労使協定台帳（#1026）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+    /** 要員の雇用条件（#1096の協定対象の照合）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.compliance.LimitationDateService limitationDateService;
@@ -178,6 +181,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (isMaskedRole(role)) {
             // masked roleはsensitive fieldを省略できる（省略=現値維持）。省略キーの存在チェックはしない。
             missing.removeAll(SENSITIVE_FIELDS);
+            // 待遇方式・協定対象もマネージャーは変更できないため省略=現値維持とする（#1194。
+            // 画面の選択欄の既定値を送ると、profileが無い契約では現値nullと食い違い403になっていた）。
+            missing.removeAll(List.of("treatmentScheme", "agreementTargetFlag"));
         }
         if (!missing.isEmpty()) {
             throw BusinessException.of(400, "contract.compliance.missingFields", String.join(",", missing));
@@ -200,7 +206,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         syncLegacyBreakColumns(dto);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
-            guardTreatmentUnchanged(dto, existing);
+            guardTreatmentUnchanged(root, dto, existing);
         }
         if (existing == null) {
             ContractComplianceProfile entity = new ContractComplianceProfile();
@@ -709,6 +715,11 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             }
             boolean newlySelected = existing == null
                     || !dto.getLaborAgreementId().equals(existing.getLaborAgreementId());
+            // #1095: 必須項目が不足する協定は新しく選べない（既存の選択の保持は許す）。
+            if (newlySelected && !agreement.isComplete()) {
+                throw BusinessException.of(400,
+                        "contract.compliance.treatmentScheme.agreementIncomplete");
+            }
             if (newlySelected && (!com.ses.entity.LaborAgreement.STATUS_ACTIVE.equals(agreement.getStatus())
                     || agreement.getValidTo() == null
                     || agreement.getValidTo().isBefore(LocalDate.now())
@@ -729,6 +740,51 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 throw BusinessException.of(400, "contract.compliance.treatmentScheme.targetMismatch");
             }
         }
+        assertAgreementTargetMatchesEmployment(dto, contract, agreementTarget);
+    }
+
+    /**
+     * #1096: 契約の協定対象の印と、要員の雇用条件（派遣開始日に適用される行）の
+     * 協定対象が食い違う保存を止める。雇用条件が未登録・印が未入力なら止めない。
+     */
+    private void assertAgreementTargetMatchesEmployment(ContractComplianceProfileSaveDto dto,
+                                                        Contract contract,
+                                                        boolean agreementTarget) {
+        if (dispatchEmploymentMapper == null || contract == null
+                || contract.getEngineerId() == null) {
+            return;
+        }
+        LocalDate asOf = dto.getDispatchPeriodStart() != null
+                ? dto.getDispatchPeriodStart()
+                : contract.getStartDate() != null ? contract.getStartDate() : LocalDate.now();
+        java.util.List<com.ses.entity.EngineerDispatchEmployment> rows =
+                dispatchEmploymentMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.EngineerDispatchEmployment>()
+                                .eq(com.ses.entity.EngineerDispatchEmployment::getEngineerId,
+                                        contract.getEngineerId())
+                                .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getValidFrom)
+                                .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getId));
+        com.ses.entity.EngineerDispatchEmployment applicable = null;
+        for (com.ses.entity.EngineerDispatchEmployment row : rows) {
+            if (row.getValidFrom() != null && !row.getValidFrom().isAfter(asOf)
+                    && (row.getValidTo() == null || !row.getValidTo().isBefore(asOf))) {
+                applicable = row;
+                break;
+            }
+        }
+        if (applicable == null) {
+            applicable = rows.stream()
+                    .filter(r -> r.getValidFrom() != null && !r.getValidFrom().isAfter(asOf))
+                    .findFirst().orElse(null);
+        }
+        if (applicable == null || applicable.getAgreementTargetFlag() == null) {
+            return;
+        }
+        boolean employmentTarget = Integer.valueOf(1).equals(applicable.getAgreementTargetFlag());
+        if (employmentTarget != agreementTarget) {
+            throw BusinessException.of(400,
+                    "contract.compliance.treatmentScheme.agreementTargetEmploymentMismatch");
+        }
     }
 
     /**
@@ -743,12 +799,13 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     }
 
     /** マネージャーは方式と協定対象の印を見られるが、変えられない（#1026）。 */
-    private void guardTreatmentUnchanged(ContractComplianceProfileSaveDto dto,
+    private void guardTreatmentUnchanged(JsonNode root, ContractComplianceProfileSaveDto dto,
                                          ContractComplianceProfile existing) {
+        // 省略された項目は現値維持（#1194）。送られた場合だけ、現値と違う変更を403で断る。
         String currentScheme = existing == null ? null : existing.getTreatmentScheme();
         Integer currentFlag = existing == null ? null : existing.getAgreementTargetFlag();
-        if (!Objects.equals(currentScheme, dto.getTreatmentScheme())
-                || !Objects.equals(currentFlag, dto.getAgreementTargetFlag())) {
+        if ((root.has("treatmentScheme") && !Objects.equals(currentScheme, dto.getTreatmentScheme()))
+                || (root.has("agreementTargetFlag") && !Objects.equals(currentFlag, dto.getAgreementTargetFlag()))) {
             throw BusinessException.of(403, "contract.compliance.sensitiveForbidden");
         }
     }
@@ -763,6 +820,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                         .orderByDesc(com.ses.entity.LaborAgreement::getValidTo))
                 .stream()
                 .filter(a -> (com.ses.entity.LaborAgreement.STATUS_ACTIVE.equals(a.getStatus())
+                        && a.isComplete()
                         && a.getValidTo() != null && !a.getValidTo().isBefore(today))
                         || a.getId().equals(currentAgreementId))
                 .map(a -> new OptionDto(a.getId(),
@@ -906,6 +964,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private Map<String, Object> preserveSensitive(ContractComplianceProfile profile) {
         Map<String, Object> values = new java.util.HashMap<>();
         SENSITIVE_FIELDS.forEach(field -> values.put(field, readField(profile, field)));
+        // 待遇方式・協定対象も省略時はDTOのnullで消さず現値を保持する（#1194）。
+        values.put("treatmentScheme", profile.getTreatmentScheme());
+        values.put("agreementTargetFlag", profile.getAgreementTargetFlag());
         return values;
     }
 
@@ -978,10 +1039,27 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             }
             spans.add(new int[]{startOffset, startOffset + duration});
         }
+        // 休憩は勤務時間（始業〜終業。翌日終業を含む）の中に収める（#1078）。
+        // 勤務の外の休憩は法定帳票の就業条件になり、休憩を差し引く計算も狂うため保存で断る。
+        // 始業・終業が未入力の間は判定できないので、両方入った保存で改めて確かめる。
+        if (dto.getWorkStartMinute() != null && dto.getWorkEndMinute() != null) {
+            int workSpan = Integer.valueOf(1).equals(dto.getWorkSpanNextDayFlag())
+                    ? dto.getWorkEndMinute() + 1440 - dto.getWorkStartMinute()
+                    : com.ses.service.compliance.ComplianceBreaks.offsetMinute(
+                            dto.getWorkEndMinute(), dto.getWorkStartMinute());
+            if (workSpan <= 0) {
+                workSpan += 1440;
+            }
+            for (int[] span : spans) {
+                if (span[0] < 0 || span[1] > workSpan) {
+                    throw BusinessException.of(400, "contract.compliance.breakOutsideWork");
+                }
+            }
+        }
         spans.sort(java.util.Comparator.comparingInt(span -> span[0]));
         for (int i = 1; i < spans.size(); i++) {
             if (spans.get(i)[0] < spans.get(i - 1)[1]) {
-                throw BusinessException.of(400, "contract.compliance.invalidBreakMinutes");
+                throw BusinessException.of(400, "contract.compliance.breakOverlap");
             }
         }
     }

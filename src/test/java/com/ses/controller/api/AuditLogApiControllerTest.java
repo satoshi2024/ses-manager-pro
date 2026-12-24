@@ -31,7 +31,7 @@ class AuditLogApiControllerTest {
     @Test
     @WithMockUser(roles = "管理者")
     void page_管理者は200() throws Exception {
-        when(auditLogService.page(any(Long.class), any(Long.class), any(), any())).thenReturn(new Page<>());
+        when(auditLogService.page(any(Long.class), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class))).thenReturn(new Page<>());
         mockMvc.perform(get("/api/audit-logs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
@@ -41,10 +41,10 @@ class AuditLogApiControllerTest {
     @WithMockUser(roles = "管理者")
     void page_AUTHで絞り込める() throws Exception {
         // #261: ログイン記録（AUTH）だけを絞り込める
-        when(auditLogService.page(any(Long.class), any(Long.class), any(), any())).thenReturn(new Page<>());
+        when(auditLogService.page(any(Long.class), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class))).thenReturn(new Page<>());
         mockMvc.perform(get("/api/audit-logs").param("method", "AUTH"))
                 .andExpect(status().isOk());
-        org.mockito.Mockito.verify(auditLogService).page(1L, 10L, null, "AUTH");
+        org.mockito.Mockito.verify(auditLogService).page(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(10L), org.mockito.ArgumentMatchers.argThat(c -> c != null && "AUTH".equals(c.method())));
     }
 
     @Test
@@ -56,7 +56,7 @@ class AuditLogApiControllerTest {
         legacy.setStatus(200);
         Page<AuditLog> page = new Page<>(1, 10, 1);
         page.setRecords(java.util.List.of(legacy));
-        when(auditLogService.page(any(Long.class), any(Long.class), any(), any())).thenReturn(page);
+        when(auditLogService.page(any(Long.class), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class))).thenReturn(page);
 
         mockMvc.perform(get("/api/audit-logs"))
                 .andExpect(status().isOk())
@@ -81,7 +81,7 @@ class AuditLogApiControllerTest {
         }
         java.util.List<Long> requestedLastIds = new java.util.ArrayList<>();
         java.util.concurrent.atomic.AtomicBoolean inserted = new java.util.concurrent.atomic.AtomicBoolean();
-        when(auditLogService.exportAfter(any(), any(Long.class), any(), any()))
+        when(auditLogService.exportAfter(any(), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class)))
                 .thenAnswer(invocation -> {
                     Long lastId = invocation.getArgument(0);
                     long size = invocation.getArgument(1);
@@ -119,7 +119,7 @@ class AuditLogApiControllerTest {
         org.junit.jupiter.api.Assertions.assertEquals(
                 java.util.Arrays.asList(null, 1501L, 501L), requestedLastIds, "lastIdを進めながら取得する");
         org.mockito.Mockito.verify(auditLogService, org.mockito.Mockito.never())
-                .page(any(Long.class), any(Long.class), any(), any());
+                .page(any(Long.class), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class));
     }
 
     @Test
@@ -131,13 +131,13 @@ class AuditLogApiControllerTest {
         log.setMethod("AUTH");
         log.setUri("/login");
         log.setStatus(200);
-        when(auditLogService.exportAfter(any(), any(Long.class), any(), any()))
+        when(auditLogService.exportAfter(any(), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class)))
                 .thenReturn(java.util.List.of(log));
 
         mockMvc.perform(get("/api/audit-logs/export.csv").param("username", "ali").param("method", "AUTH"))
                 .andExpect(status().isOk());
 
-        org.mockito.Mockito.verify(auditLogService).exportAfter(null, 1000L, "ali", "AUTH");
+        org.mockito.Mockito.verify(auditLogService).exportAfter(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(1000L), org.mockito.ArgumentMatchers.argThat(c -> c != null && "ali".equals(c.username()) && "AUTH".equals(c.method())));
     }
 
     @Test
@@ -153,7 +153,7 @@ class AuditLogApiControllerTest {
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
                             .doesNotExist(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION));
             org.mockito.Mockito.verify(auditLogService, org.mockito.Mockito.never())
-                    .exportAfter(any(), any(Long.class), any(), any());
+                    .exportAfter(any(), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class));
         } finally {
             com.ses.service.export.ExportConcurrencyLimiter.release();
             com.ses.service.export.ExportConcurrencyLimiter.release();
@@ -174,7 +174,7 @@ class AuditLogApiControllerTest {
         providerCallback.setReferenceId(7L);
         providerCallback.setCorrelationId("callback-correlation");
         providerCallback.setIdempotencyKey("provider-event-7");
-        when(auditLogService.exportAfter(any(), any(Long.class), any(), any()))
+        when(auditLogService.exportAfter(any(), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class)))
                 .thenReturn(java.util.List.of(providerCallback));
 
         mockMvc.perform(get("/api/audit-logs/export.csv"))
@@ -184,5 +184,36 @@ class AuditLogApiControllerTest {
                                 org.hamcrest.Matchers.containsString("PROVIDER_CALLBACK"),
                                 org.hamcrest.Matchers.containsString("callback-correlation"),
                                 org.hamcrest.Matchers.containsString("provider-event-7"))));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void page_期間URI対象結果の条件を渡す_1174() throws Exception {
+        when(auditLogService.page(any(Long.class), any(Long.class),
+                any(com.ses.dto.audit.AuditLogSearchCriteria.class))).thenReturn(new Page<>());
+        mockMvc.perform(get("/api/audit-logs")
+                        .param("fromDate", "2026-12-01").param("toDate", "2026-12-23")
+                        .param("uriKeyword", "/api/contracts")
+                        .param("referenceType", "CONTRACT").param("referenceId", "42")
+                        .param("result", "FAILURE"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(auditLogService).page(
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.argThat(c -> c != null
+                        && java.time.LocalDateTime.of(2026, 12, 1, 0, 0).equals(c.from())
+                        // 終了日は終日含むため翌日0時未満
+                        && java.time.LocalDateTime.of(2026, 12, 24, 0, 0).equals(c.toExclusive())
+                        && "/api/contracts".equals(c.uriKeyword())
+                        && "CONTRACT".equals(c.referenceType())
+                        && Long.valueOf(42L).equals(c.referenceId())
+                        && "FAILURE".equals(c.result())));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void page_期間が逆転していたら400_1174() throws Exception {
+        mockMvc.perform(get("/api/audit-logs")
+                        .param("fromDate", "2026-12-23").param("toDate", "2026-12-01"))
+                .andExpect(status().isBadRequest());
     }
 }

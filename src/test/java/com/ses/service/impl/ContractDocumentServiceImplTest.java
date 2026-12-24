@@ -239,7 +239,7 @@ class ContractDocumentServiceImplTest {
 
         com.ses.dto.cloudsign.ConfirmedSendRequest request =
                 new com.ses.dto.cloudsign.ConfirmedSendRequest("C-2026-001", 1, "マスク宛先",
-                        "recipient-masked@example.invalid", "SES契約書 1", "ja");
+                        "recipient-masked@example.invalid", "契約書 C-2026-001", "ja");
 
         ContractDocument queued = service.queueSend(40L, request);
         assertEquals(com.ses.common.enums.DispatchState.QUEUED.name(), queued.getDispatchState());
@@ -286,7 +286,7 @@ class ContractDocumentServiceImplTest {
         // 確認時の契約番号と現在の契約番号が不一致 → payloadChanged
         com.ses.dto.cloudsign.ConfirmedSendRequest wrong =
                 new com.ses.dto.cloudsign.ConfirmedSendRequest("C-OLD-001", 1, "マスク宛先",
-                        "recipient-masked@example.invalid", "SES契約書 1", "ja");
+                        "recipient-masked@example.invalid", "契約書 C-2026-001", "ja");
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.queueSend(41L, wrong));
         assertEquals("error.contract.document.payloadChanged", ex.getMessageKey());
@@ -319,7 +319,7 @@ class ContractDocumentServiceImplTest {
 
             com.ses.dto.cloudsign.ConfirmedSendRequest request =
                     new com.ses.dto.cloudsign.ConfirmedSendRequest("C-2026-001", 1, "マスク宛先",
-                            "recipient-masked@example.invalid", "SES契約書 1", "ja");
+                            "recipient-masked@example.invalid", "契約書 C-2026-001", "ja");
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> service.queueSend(42L, request));
             assertEquals("error.contract.document.cloudsignNotConfigured", ex.getMessageKey());
@@ -392,7 +392,7 @@ class ContractDocumentServiceImplTest {
 
         com.ses.dto.cloudsign.ConfirmedSendRequest request =
                 new com.ses.dto.cloudsign.ConfirmedSendRequest("C-2026-001", 1, "マスク宛先",
-                        "recipient-masked@example.invalid", "SES契約書 1", "ja");
+                        "recipient-masked@example.invalid", "契約書 C-2026-001", "ja");
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.queueSend(43L, request));
         assertEquals("error.contract.document.invalidState", ex.getMessageKey());

@@ -44,6 +44,7 @@ public final class AuthenticationSessionAttributes {
             // break-glass の incident の束縛と期限（break-glass の login では bindSession で立て直す）
             BreakGlassService.INCIDENT_ID_ATTRIBUTE,
             BreakGlassService.EXPIRES_AT_ATTRIBUTE,
+            BreakGlassService.TICKET_ATTRIBUTE,
             PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE,
             ProductionBootstrapMode.SESSION_ATTRIBUTE,
             ProductionBootstrapMode.SESSION_USER_ATTRIBUTE,

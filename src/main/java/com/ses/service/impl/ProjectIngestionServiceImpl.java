@@ -228,22 +228,24 @@ public class ProjectIngestionServiceImpl
                 text = documentTextExtractor.extract(storedName, ext);
             }
             if (text == null || text.isBlank()) {
-                updateFailed(id, tenantId, parsingVersion, "テキスト抽出に失敗しました。");
+                updateFailed(id, tenantId, parsingVersion, "error.ingestion.textExtractionFailed");
                 return;
             }
             ParsedProjectDto parsed = projectParseService.parse(text);
+            parsed.setWarnings(com.ses.service.skillsheet.impl.BpAvailabilityTextSupport
+                    .sanitizeWarnings(parsed.getWarnings(), text));
             String parsedJson = objectMapper.writeValueAsString(parsed);
             if (baseMapper.saveParsedForTenant(id, tenantId, text, parsedJson,
                     aiConfig.getProvider(), aiConfig.getModel(), parsingVersion) != 1) {
                 log.warn("案件メール解析結果の保存が競合しました: id={}, tenantId={}", id, tenantId);
             }
         } catch (BusinessException e) {
-            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            // keyと安全な差し込み値だけを保存し、表示時に言語を解決する（#1235。モデル名は差し込み値で残る）。
             updateFailed(id, tenantId, parsingVersion,
-                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource));
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessageKey(e));
         } catch (Exception e) {
             log.error("案件メール解析失敗（予期しないエラー）: jobId={}", id, e);
-            updateFailed(id, tenantId, parsingVersion, "内部エラーが発生しました。");
+            updateFailed(id, tenantId, parsingVersion, "error.ingestion.internalError");
         }
     }
 
@@ -265,7 +267,8 @@ public class ProjectIngestionServiceImpl
         String tenantId = requireTenant();
         ProjectIngestion job = getJobOrThrow(id, tenantId);
         assertJobLegalEntity(job);
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、原本を見ながら手入力して一時保存できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
         if (dto == null) {
@@ -295,7 +298,8 @@ public class ProjectIngestionServiceImpl
         if (job.getConvertedProjectId() != null) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、手入力した内容で確定できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
         ReviewedProjectDto.ProjectPart pp = dto == null ? null : dto.getProject();

@@ -87,6 +87,10 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.AcceptanceMapper acceptanceMapper;
 
+    /** 確定解除の理由を残す必須監査（#1111）。未配線時は解除自体を失敗させる（理由なし解除を作らない）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.AuditLogService auditLogService;
+
     /** BP支払自動生成時の所属BP解決（任意依存。未配線時はID必須ルールにより生成失敗）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService;
@@ -115,6 +119,23 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     private void assertMonthNotFuture(String workMonth) {
         com.ses.common.util.DateUtils.assertMonthNotFuture(workMonth,
                 today(), "error.workRecord.futureMonth");
+    }
+
+    /**
+     * 月合計の実績時間が対象月の総時間（日数×24時間）を超えていないか（#1124）。
+     * 31日の月に745時間のような物理的にあり得ない合計を保存・提出・確定させない。
+     * 小数時間も同じ上限で判定し、上限ちょうど（例: 10月の744時間）は許可する。
+     * actualHours が null の既存行（提出・承認・確定の対象）はここでは弾かない。
+     * 日次入力の合計は1日24時間以下×月内日付のため構造上この上限を超えない。
+     */
+    private void assertActualHoursWithinMonth(String workMonth, BigDecimal actualHours) {
+        if (actualHours == null) {
+            return;
+        }
+        int maxHours = com.ses.common.util.DateUtils.parseYearMonth(workMonth).lengthOfMonth() * 24;
+        if (actualHours.compareTo(BigDecimal.valueOf(maxHours)) > 0) {
+            throw BusinessException.of(400, "error.workRecord.actualHoursExceedsMonth", maxHours);
+        }
     }
 
     /**
@@ -393,6 +414,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Transactional(rollbackFor = Exception.class)
     public WorkRecord saveHours(Long contractId, String workMonth, BigDecimal actualHours, String remarks,
                                 Integer expectedVersion) {
+        // 管理者の月合計入力も日次入力・提出・確定と同じく未来月を拒否する（#1124。
+        // 従来はここだけ素通りで、未来月の「入力中」行が作れて画面から消せなかった）。
+        assertMonthNotFuture(workMonth);
+        // 対象月の総時間を超える合計も保存させない（#1124）。
+        assertActualHoursWithinMonth(workMonth, actualHours);
         checkClosing(workMonth);
         return saveHoursInternal(contractId, workMonth, actualHours, remarks, false, expectedVersion);
     }
@@ -599,6 +625,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         // 1件でもあれば月次確定全体を止め、未来日の分を請求対象にしない（#887）。
         for (WorkRecord record : records) {
             assertNoFutureDaily(record.getId());
+            // 入力ガード（#1124）導入前に保存された月総時間超過の行も確定させない。
+            assertActualHoursWithinMonth(workMonth, record.getActualHours());
         }
 
         for (WorkRecord record : records) {
@@ -794,9 +822,25 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
     }
 
+    /** 確定解除の理由の上限。監査ログ after_state（VARCHAR(255)）へ理由全文を残せる長さに限る（#1111）。 */
+    static final int REOPEN_REASON_MAX_LENGTH = 200;
+
+    /** 解除理由の必須・上限検証（#1111）。画面の入力検証に頼らず、API直呼びでも理由なし解除を通さない。 */
+    private static String requireReopenReason(String reason) {
+        String trimmed = reason == null ? "" : reason.trim();
+        if (trimmed.isEmpty()) {
+            throw BusinessException.of(400, "error.workRecord.reopenReasonRequired");
+        }
+        if (trimmed.length() > REOPEN_REASON_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.workRecord.reopenReasonTooLong");
+        }
+        return trimmed;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void reopenMonth(String workMonth) {
+    public void reopenMonth(String workMonth, String reason) {
+        String reopenReason = requireReopenReason(reason);
         com.ses.common.util.DateUtils.parseYearMonth(workMonth);
         checkClosing(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -804,7 +848,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 workMonth, List.of("確定"), tenantId);
 
         if (initialRecords.isEmpty()) {
-            return;
+            // 確定行が無い月に「解除しました」と返さない（#1111。画面の成功表示と実態を一致させる）。
+            throw BusinessException.of(409, "error.workRecord.reopenNotConfirmed");
         }
 
         List<Long> contractIds = initialRecords.stream().map(WorkRecord::getContractId).distinct().sorted().collect(Collectors.toList());
@@ -821,9 +866,50 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 .collect(Collectors.toList());
 
         if (records.isEmpty()) {
-            return;
+            throw BusinessException.of(409, "error.workRecord.reopenNotConfirmed");
         }
+        reopenRecords(records, workMonth, reopenReason, null, tenantId);
+    }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reopenOne(Long workRecordId, String workMonth, String reason) {
+        String reopenReason = requireReopenReason(reason);
+        com.ses.common.util.DateUtils.parseYearMonth(workMonth);
+        if (workRecordId == null) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        checkClosing(workMonth);
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        // ロック順序は月次解除と同じ Contract -> WorkRecord。契約IDの特定だけ先に読む（契約IDは不変）。
+        WorkRecord target = baseMapper.selectByIdForTenant(workRecordId, tenantId);
+        if (target == null || !workMonth.equals(target.getWorkMonth())) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        if (contractMapper.selectByIdForUpdateForTenant(target.getContractId(), tenantId) == null) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        WorkRecord record = baseMapper.selectByIdForUpdateForTenant(workRecordId, tenantId);
+        if (record == null || !workMonth.equals(record.getWorkMonth())) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        if (!"確定".equals(record.getStatus())) {
+            throw BusinessException.of(409, "error.workRecord.reopenNotConfirmed");
+        }
+        reopenRecords(List.of(record), workMonth, reopenReason, workRecordId, tenantId);
+    }
+
+    /**
+     * 確定解除の共通本体（月次・1件共通。#1111）。対象行は呼び出し側で
+     * Contract -> WorkRecord の順に FOR UPDATE 済みであること。
+     * 請求済み・支払済BP・手動BP階層・検収済みのガードは対象範囲によらず同じに効かせる。
+     */
+    private void reopenRecords(List<WorkRecord> records, String workMonth, String reason,
+                               Long referenceId, String tenantId) {
+        if (auditLogService == null) {
+            // 理由を残せない状態で解除だけ進めない（監査必須・fail-closed）。
+            throw new IllegalStateException("確定解除の監査を記録できません");
+        }
         // 検収済みwork recordの再openには検収取消承認が必要（R3.4）。
         for (WorkRecord record : records) {
             assertAcceptanceNotAccepted(record.getContractId(), record.getWorkMonth());
@@ -863,6 +949,25 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         bpPaymentMapper.delete(new QueryWrapper<BpPayment>()
                 .in("work_record_id", ids)
                 .eq("status", "未払"));
+
+        // 理由は解除と同じトランザクションで必須監査へ残す（#1111）。
+        // ApiAuditFilter の通常監査は理由を持たないため、こちらが理由の正本になる。
+        com.ses.entity.AuditLog entry = new com.ses.entity.AuditLog();
+        entry.setUsername(com.ses.common.util.SecurityUtils.currentUsername());
+        entry.setMethod("POST");
+        entry.setUri("/api/work-records/reopen");
+        entry.setStatus(200);
+        entry.setApplicationCode("WORK_RECORD_REOPEN");
+        entry.setSuccessFlag(true);
+        entry.setReferenceType("WORK_RECORD");
+        entry.setReferenceId(referenceId);
+        entry.setActorType(com.ses.common.audit.ActorType.HUMAN.name());
+        entry.setConfirmationSource(com.ses.common.audit.ConfirmationSource.MANUAL_API.name());
+        entry.setHumanUserId(com.ses.common.util.SecurityUtils.currentUserId());
+        entry.setCorrelationId(java.util.UUID.randomUUID().toString());
+        entry.setBeforeState("確定 " + workMonth + " " + records.size() + "件");
+        entry.setAfterState("入力中 理由: " + reason);
+        auditLogService.recordDomainEventRequired(entry);
     }
 
     /**
@@ -1096,6 +1201,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         requireTransition(record, "提出済");
         // 未来月の実績は提出できない（#737。既存の未来月行の後始末は削除・差戻しで）。
         assertMonthNotFuture(record.getWorkMonth());
+        // 月総時間を超える既存行も提出させない（#1124）。
+        assertActualHoursWithinMonth(record.getWorkMonth(), record.getActualHours());
         // 当月でも今日より後の日の行を含む実績は提出できない（#887）。
         // 代理提出（submitOnBehalf）・月指定提出（submitByMonth）もここを通る。
         assertNoFutureDaily(workRecordId);
@@ -1192,6 +1299,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         checkClosing(record.getWorkMonth());
         // 単件承認（＝確定）も月次確定と同じく未来月を拒否する（#621）。
         assertMonthNotFuture(record.getWorkMonth());
+        // 月総時間を超える既存行も承認（確定）させない（#1124。提出済の時間は編集不可で安定）。
+        assertActualHoursWithinMonth(record.getWorkMonth(), record.getActualHours());
         // 今日より後の日の行を含む実績は承認（確定）できない（#887）。
         // 提出済の実績へ日次行は追加できないため、ここでの判定で競合しない。
         assertNoFutureDaily(workRecordId);

@@ -37,6 +37,27 @@ public class DocumentExportServiceImpl implements DocumentExportService {
     private final DocumentStorage documentStorage;
     private final com.ses.service.DocumentService documentService;
 
+    /**
+     * 台帳経由では管理者・HRだけに渡す文書種別（#1227）。
+     *
+     * <p>法定帳票4種（派遣元管理台帳・派遣先通知書・就業条件明示書・個別契約書）は全項目・伏せ字・限定の
+     * 区分版が同一台帳に並ぶため、台帳経由は管理者・HRだけ（#1106。営業・マネージャーは契約画面の区分版）。
+     * 待遇まわり（協定書・派遣先情報・説明資料・明示書2種）も管理者・HRだけ（#1026）。
+     * 一覧（{@code DocumentServiceImpl#searchDocuments}）・詳細・版download（同
+     * {@code assertDocumentAccessAllowed} / {@code FileScopeValidationService}）と同じ集合を、
+     * 税務ZIPでも母集団から外す。明示書の本人向け入口は別経路であり、ZIPでは本人にも出さない。
+     */
+    private static final java.util.Set<String> ADMIN_OR_HR_ONLY_DOCUMENT_TYPES = java.util.Set.of(
+            "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+            "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
+            "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT");
+
+    /** 管理者・HRか（未知のrole・未認証は false = fail-closed）。 */
+    private static boolean isAdminOrHr() {
+        String role = com.ses.common.util.SecurityUtils.currentRole();
+        return "管理者".equals(role) || "HR".equals(role);
+    }
+
     @Override
     public void exportTaxZip(DocumentSearchQuery query, OutputStream os) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -44,6 +65,13 @@ public class DocumentExportServiceImpl implements DocumentExportService {
                 .eq(Document::getTenantId, tenantId);
 
         documentService.applyDataScopeFilter(wrapper);
+
+        // #1227: 一覧で隠している種別をZIPでまとめて渡さない。検索条件でその種別を
+        // 明示されても母集団から外れるため、結果は空のZIP（manifestのみ）になる。
+        boolean adminOrHr = isAdminOrHr();
+        if (!adminOrHr) {
+            wrapper.notIn(Document::getDocumentType, ADMIN_OR_HR_ONLY_DOCUMENT_TYPES);
+        }
 
         if (query.getDocumentType() != null && !query.getDocumentType().isBlank()) {
             wrapper.eq(Document::getDocumentType, query.getDocumentType());
@@ -96,6 +124,10 @@ public class DocumentExportServiceImpl implements DocumentExportService {
             // 従来は CLEAN であることだけで MATCH と書き、廃棄済・読めないファイルが
             // 0バイトのエントリとして入りながら MATCH になっていた。
             for (Document doc : documents) {
+                // #1227: SQLの除外が何らかの理由で効かなくても、実体もmanifest行も出さない（二重のfail-closed）。
+                if (!adminOrHr && ADMIN_OR_HR_ONLY_DOCUMENT_TYPES.contains(doc.getDocumentType())) {
+                    continue;
+                }
                 List<DocumentVersion> versions = documentVersionMapper.findByTenantAndDocumentId(tenantId, doc.getId());
                 if (versions == null || versions.isEmpty()) {
                     continue;

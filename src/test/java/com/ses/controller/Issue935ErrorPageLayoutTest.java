@@ -45,7 +45,7 @@ class Issue935ErrorPageLayoutTest {
     private static GlobalControllerAdvice adviceWithMenus(List<String> menus) {
         return new GlobalControllerAdvice(null, null) {
             @Override
-            public List<String> allowedMenus(Authentication authentication) {
+            public List<String> allowedMenus(Authentication authentication, jakarta.servlet.http.HttpServletRequest request) {
                 return menus;
             }
         };

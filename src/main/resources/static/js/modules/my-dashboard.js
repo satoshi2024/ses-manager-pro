@@ -9,8 +9,10 @@ function loadDashboard() {
             renderProfile(data);
             renderRequestSummary(data);
         })
-        .catch(() => {
+        .catch((error) => {
             const summary = document.getElementById('my-request-summary');
+            // #1192: 未紐付けは共通案内だけにし、「読み込みに失敗」を重ねない。
+            if (error && error.notLinked) { if (summary) summary.innerHTML = ''; return; }
             if (summary) summary.innerHTML = '<span class="text-warning">' + SES.escapeHtml(SES.i18n.t('my.dashboard.loadFailed', '読み込みに失敗しました')) + '</span>';
         });
 }

@@ -33,7 +33,7 @@ class EngineerScaleUiContractTest {
         assertTrue(js.contains("const ENGINEER_STATUS_VALUES = ['稼動中', 'Bench', '提案中', '退場予定'];"));
         assertTrue(js.contains("if (status === '待機') return 'Bench';"));
         assertTrue(js.contains("const status = normalizeEngineerListStatus(params.get('status'));"));
-        assertTrue(js.indexOf("applyEngineerListQueryFilters();") < js.indexOf("loadEngineers();"),
+        assertTrue(js.indexOf("applyEngineerListQueryFilters();") < js.indexOf("loadEngineers(SES.listState.page());"),
                 "初回API取得より前にURL filterを反映すること");
     }
 

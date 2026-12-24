@@ -328,9 +328,10 @@ class EngineerChangeRequestFlowIntegrationTest {
                 "profile.change", Map.of("nearestStation", "変更駅"));
         EngineerChangeRequestService.ChangeRequestDto applied = changeRequestService.submit(engineerId, draft.id());
 
-        // 申請後に他者（管理操作）がmasterを同時更新
+        // 申請後に他者（管理操作）が申請対象項目（nearestStation）自体を同時更新。
+        // 対象外項目だけの更新ではconflictにしない（#1152追加コメント: 判定は申請対象項目単位）。
         Engineer current = engineerMapper.selectById(engineerId);
-        current.setPrefecture("東京");
+        current.setNearestStation("管理者が変更した駅");
         engineerMapper.updateById(current);
 
         authenticate(approver, "HR");
@@ -338,7 +339,7 @@ class EngineerChangeRequestFlowIntegrationTest {
         ApprovalRequest approval = approvalRequestMapper.selectById(applied.approvalRequestId());
         assertEquals("conflict", approval.getStatus());
         assertEquals("申請中", changeRequestMapper.selectById(draft.id()).getStatus());
-        assertEquals("旧駅", engineerMapper.selectById(engineerId).getNearestStation());
+        assertEquals("管理者が変更した駅", engineerMapper.selectById(engineerId).getNearestStation());
 
         // 再申請（engineが最新fingerprintで再snapshot）→ 承認 → 反映
         authenticate(applicant, "要員");

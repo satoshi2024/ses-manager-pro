@@ -542,9 +542,17 @@ class TreatmentCompliance1026ApiTest {
     private org.springframework.test.web.servlet.ResultActions updateValidTo(
             long agreementId, LocalDate validFrom, LocalDate validTo) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
+        // #1095: 完成済み協定の更新は必須項目を欠くと400になるため、登録時と同じ項目を送る
+        // （部分更新で targetScope 等が null に潰れるのも防ぐ）。
+        body.put("targetScope", "派遣労働者全員");
         body.put("validFrom", validFrom.toString());
         body.put("validTo", validTo.toString());
         body.put("counterpartyType", "MAJORITY_REPRESENTATIVE");
+        body.put("counterpartyName", "代表者 山田");
+        body.put("concludedDate", validFrom.toString());
+        body.put("notifiedDate", validFrom.toString());
+        body.put("notificationMethod", "社内掲示");
+        body.put("generalWageFiscalYear", validFrom.getYear());
         body.put("status", "ACTIVE");
         body.put("version", jdbcTemplate.queryForObject(
                 "SELECT version FROM m_labor_agreement WHERE id=?", Integer.class, agreementId));
@@ -773,6 +781,109 @@ class TreatmentCompliance1026ApiTest {
                 .andExpect(jsonPath("$.data.records[0].documentTypeName")
                         .value("雇入れ時の待遇明示書"))
                 .andExpect(jsonPath("$.data.records[0].retentionUntil").exists());
+    }
+
+    @Test
+    void 必須項目が空の労使協定は登録できず未完成の旧行は契約で選べない() throws Exception {
+        LocalDate today = LocalDate.now();
+        // #1095: 対象の範囲などが空のままでは登録できない。
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("validFrom", today.toString());
+        body.put("validTo", today.plusYears(2).toString());
+        body.put("counterpartyType", "MAJORITY_REPRESENTATIVE");
+        body.put("status", "ACTIVE");
+        mockMvc.perform(post("/api/dispatch-management/labor-agreements")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest());
+
+        // 既に登録されてしまった未完成の行は、契約で新しく選べない。
+        jdbcTemplate.update("INSERT INTO m_labor_agreement "
+                        + "(tenant_id, valid_from, valid_to, counterparty_type, status) "
+                        + "VALUES ('default', ?, ?, 'MAJORITY_REPRESENTATIVE', 'ACTIVE')",
+                today.minusMonths(1), today.plusYears(1));
+        Long incompleteId = jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM m_labor_agreement", Long.class);
+        long contractId = insertContract();
+        insertProfile(contractId, null, null, null);
+        Map<String, Object> payload = payloadFor(contractId);
+        payload.put("treatmentScheme", "LABOR_AGREEMENT");
+        payload.put("agreementTargetFlag", 1);
+        payload.put("laborAgreementId", incompleteId);
+        payload.put("dispatchPeriodStart", today.minusDays(30).toString());
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 雇用条件で協定対象でない要員は契約で協定対象にできない() throws Exception {
+        LocalDate today = LocalDate.now();
+        long agreementId = createAgreement(today.minusMonths(6), today.plusMonths(6));
+        long contractId = insertContract();
+        insertProfile(contractId, null, null, null);
+        Long engineerId = jdbcTemplate.queryForObject(
+                "SELECT engineer_id FROM t_contract WHERE id=?", Long.class, contractId);
+        // #1096: 雇用条件では協定対象=いいえ。
+        jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
+                        + "(engineer_id, employment_term_type, employment_start_date, valid_from, "
+                        + "agreement_target_flag) VALUES (?, 'INDEFINITE', ?, ?, 0)",
+                engineerId, today.minusYears(1), today.minusYears(1));
+        Map<String, Object> payload = payloadFor(contractId);
+        payload.put("treatmentScheme", "LABOR_AGREEMENT");
+        payload.put("agreementTargetFlag", 1);
+        payload.put("laborAgreementId", agreementId);
+        payload.put("dispatchPeriodStart", today.minusDays(30).toString());
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(username = "1", roles = "管理者")
+    void 受領確認は受け取った日とメモを記録し二度目は409になる() throws Exception {
+        LocalDate today = LocalDate.now();
+        long contractId = insertContract();
+        Long engineerId = jdbcTemplate.queryForObject(
+                "SELECT engineer_id FROM t_contract WHERE id=?", Long.class, contractId);
+        jdbcTemplate.update("INSERT INTO t_document_delivery "
+                        + "(tenant_id, contract_id, engineer_id, document_id, document_type, "
+                        + "delivery_method, delivery_status, delivered_at, generation_state) "
+                        + "VALUES ('default', ?, ?, 1, 'EMPLOYMENT_CONDITIONS_STATEMENT', "
+                        + "'PAPER', 'DELIVERED', CURRENT_TIMESTAMP, 'READY')",
+                contractId, engineerId);
+        Long deliveryId = jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM t_document_delivery", Long.class);
+        String url = "/api/engineers/" + engineerId + "/hiring-treatment-statements/"
+                + deliveryId + "/confirm";
+        // 雇入れ時明示書の行ではないため404（種別の取り違え防止の確認も兼ねる）。
+        mockMvc.perform(post(url).with(csrf())).andExpect(status().isNotFound());
+
+        jdbcTemplate.update("UPDATE t_document_delivery SET document_type="
+                + "'HIRING_TREATMENT_STATEMENT' WHERE id=?", deliveryId);
+        LocalDate received = today.minusDays(3);
+        mockMvc.perform(post(url).with(csrf())
+                        .param("receivedDate", received.toString())
+                        .param("note", "書面で手渡し"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.confirmedAt").value(
+                        org.hamcrest.Matchers.startsWith(received.toString())))
+                .andExpect(jsonPath("$.data.confirmationNote").value("書面で手渡し"));
+        // #1092: 古い画面からの二度目は成功扱いにしない。
+        mockMvc.perform(post(url).with(csrf())
+                        .param("receivedDate", today.toString()))
+                .andExpect(status().isConflict());
+        // 未来日は受け付けない（未確認の行で確かめる）。
+        jdbcTemplate.update("UPDATE t_document_delivery SET confirmed_at=NULL WHERE id=?",
+                deliveryId);
+        mockMvc.perform(post(url).with(csrf())
+                        .param("receivedDate", today.plusDays(1).toString()))
+                .andExpect(status().isBadRequest());
     }
 
     private void seedGate() {

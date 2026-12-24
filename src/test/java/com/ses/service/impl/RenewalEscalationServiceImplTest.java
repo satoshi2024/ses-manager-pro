@@ -50,6 +50,14 @@ class RenewalEscalationServiceImplTest {
                 .thenAnswer(invocation -> contractMapper.selectList(null));
         when(contractMapper.selectDraftStatusesByOriginalIds(any(), anyString()))
                 .thenAnswer(invocation -> contractMapper.selectDraftStatusesByOriginalIds(invocation.getArgument(0)));
+        // 担当営業は既定で有効ユーザー(#1219の宛先解決)。未帰属・無効のケースは個別に上書きする。
+        org.mockito.Mockito.lenient().when(sysUserMapper.selectByIdAndTenant(any(), anyString()))
+                .thenAnswer(invocation -> {
+                    SysUser user = new SysUser();
+                    user.setId(invocation.getArgument(0));
+                    user.setStatus(1);
+                    return user;
+                });
     }
 
     @AfterEach
@@ -109,13 +117,20 @@ class RenewalEscalationServiceImplTest {
     }
 
     @Test
-    void escalateUnhandled_未帰属契約は全体通知にフォールバックする() {
+    void escalateUnhandled_未帰属契約は上長へフォールバックする() {
+        // #1219: 宛先なしpublishは破棄され誰にも届かなかったため、上長へ届ける。
         Contract c = contract(1L, LocalDate.now().plusDays(30), null);
         when(contractMapper.selectList(any())).thenReturn(List.of(c));
+        SysUser manager = new SysUser();
+        manager.setId(99L);
+        when(sysUserMapper.selectList(any())).thenReturn(List.of(manager));
 
-        service.escalateUnhandled();
+        int notified = service.escalateUnhandled();
 
-        verify(notificationService).publishToUser(isNull(), eq("RENEWAL_ESCALATION"), anyString(), anyString(),
+        assertEquals(1, notified);
+        verify(notificationService).publishToUser(eq(99L), eq("RENEWAL_ESCALATION"), anyString(), anyString(),
+                anyString(), anyString());
+        verify(notificationService, never()).publishToUser(isNull(), anyString(), anyString(), anyString(),
                 anyString(), anyString());
     }
 

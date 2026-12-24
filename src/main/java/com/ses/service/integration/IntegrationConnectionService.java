@@ -50,6 +50,12 @@ public interface IntegrationConnectionService extends IService<IntegrationConnec
     void updateStatus(Long connectionId, String status);
 
     /**
+     * 接続解除のローカル後始末: 暗号化token・期限・接続者/日時を消しDISCONNECTEDにする。
+     * 事業所ID・事業所名は再接続時の事業所binding確認のため残す（#1183）。
+     */
+    void clearTokens(Long connectionId);
+
+    /**
      * トークン情報とバージョン番号を原子的に取得する。
      */
     com.ses.dto.accounting.TokenSnapshot getTokenSnapshot(Long connectionId);

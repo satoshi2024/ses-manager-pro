@@ -32,13 +32,26 @@ public class MonthlyClosingApiController {
 
     @PostMapping("/reopen")
     public ApiResult<?> reopen(@RequestBody MonthRequest request) {
-        java.util.Map<String, Object> command = new java.util.LinkedHashMap<>(); command.put("operation", "reopen"); command.put("month", request.getMonth());
+        // 締め解除は理由必須（#1146）。承認者が理由を見て判断できるよう申請へ残す。
+        String reason = request.getReason() == null ? "" : request.getReason().trim();
+        if (reason.isEmpty()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.closing.reopenReasonRequired");
+        }
+        if (reason.length() > 500) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.closing.reopenReasonTooLong");
+        }
+        java.util.Map<String, Object> command = new java.util.LinkedHashMap<>();
+        command.put("operation", "reopen"); command.put("month", request.getMonth());
+        command.put("reason", reason);
         return ApiResult.success(approvalTargetAdapterRegistry.request("closing.reopen", "MONTHLY_CLOSING", null, command));
     }
 
     public static class MonthRequest {
         private String month;
+        private String reason;
         public String getMonth() { return month; }
         public void setMonth(String month) { this.month = month; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
     }
 }

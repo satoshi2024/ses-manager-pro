@@ -201,10 +201,13 @@ public class ContractDocumentApiController {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         String contractNo = null;
         String company = null;
+        String sendTitle = null;
         com.ses.entity.Contract contract = doc.getContractId() == null ? null
                 : contractMapper.selectByIdForTenant(doc.getContractId(), tenantId);
         if (contract != null) {
             contractNo = contract.getContractNo();
+            sendTitle = com.ses.service.cloudsign.CloudSignDocumentTitle.of(
+                    contract.getContractType(), contract.getContractNo());
             if (contract.getCustomerId() != null) {
                 com.ses.entity.Customer customer = customerMapper.selectByIdForTenant(contract.getCustomerId(), tenantId);
                 if (customer != null) {
@@ -212,7 +215,7 @@ public class ContractDocumentApiController {
                 }
             }
         }
-        return ContractDocumentDetailDto.of(doc, contractNo, company);
+        return ContractDocumentDetailDto.of(doc, contractNo, company, sendTitle);
     }
 
     @GetMapping("/contract/{contractId}")
@@ -269,6 +272,42 @@ public class ContractDocumentApiController {
         assertDocumentAllowed(id);
         // HRは参照のみ（HFP-02-AC-08-01）。manual syncも更新系のためHRは拒否。
         cloudSignSyncService.syncDocument(id);
+        ContractDocument doc = service.getById(id);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResult.success(detailOf(doc)));
+    }
+
+    /**
+     * 結果不明の手動引き継ぎ（#1181）: CloudSign側で確認した外部書類IDを紐付ける。
+     * 同一書類の照合はservice側で行い、誤った書類は引き継げない。
+     */
+    @PostMapping("/{id}/reconcile/attach")
+    @PreAuthorize("hasAnyRole('管理者','営業','マネージャー')")
+    public ResponseEntity<ApiResult<ContractDocumentDetailDto>> reconcileAttach(
+            @PathVariable Long id,
+            @RequestBody(required = false) com.ses.dto.contractdocument.ReconcileAttachRequest request) {
+        assertDocumentAllowed(id);
+        cloudSignSyncService.reconcileAttach(id,
+                request == null ? null : request.cloudsignDocumentId());
+        ContractDocument doc = service.getById(id);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResult.success(detailOf(doc)));
+    }
+
+    /**
+     * 結果不明の「外部に無かった」確認による送り直し（#1181）。
+     * 確認表明が無いリクエストはservice側で拒否する。
+     */
+    @PostMapping("/{id}/reconcile/abandon")
+    @PreAuthorize("hasAnyRole('管理者','営業','マネージャー')")
+    public ResponseEntity<ApiResult<ContractDocumentDetailDto>> reconcileAbandon(
+            @PathVariable Long id,
+            @RequestBody(required = false) com.ses.dto.contractdocument.ReconcileAbandonRequest request) {
+        assertDocumentAllowed(id);
+        cloudSignSyncService.reconcileAbandon(id,
+                request != null && Boolean.TRUE.equals(request.confirmedAbsent()));
         ContractDocument doc = service.getById(id);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())

@@ -34,13 +34,14 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
     @Override
     public void notifyTaskDueSoon(LifecycleTask task, LifecycleCase lcCase, long daysLeft) {
         String dedupeKey = String.format("lifecycle-task-due-soon-%d-%s", task.getId(), task.getDueDate());
-        String title = String.format("【期日接近】タスク「%s」の対応期限が近づいています（残%d日）", task.getTaskName(), daysLeft);
-        String message = String.format("案件「%s」(案件番号:%s)のタスク「%s」の期日は %s です。",
+        // #1230: 題名・本文ともkey形式で保存し、閲覧者の言語で解決する。
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.LIFECYCLE_TASK_DUE_SOON.title", task.getTaskName(), daysLeft);
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.LIFECYCLE_TASK_DUE_SOON",
                 lcCase.getTitle(), lcCase.getCaseNo(), task.getTaskName(), task.getDueDate());
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (task.getAssigneeUserId() != null) {
-            notificationService.publishToUser(task.getAssigneeUserId(), "TASK_DUE_SOON", title, message, link, dedupeKey);
+            publishToRecipient(task.getAssigneeUserId(), lcCase, "TASK_DUE_SOON", title, message, link, dedupeKey);
         } else {
             // #797: 宛先未指定のpublishは破棄されるため、未割当タスクは管理者・HRへ送る。
             publishToFallbackRecipients(lcCase, "TASK_DUE_SOON", title, message, link, dedupeKey);
@@ -51,16 +52,16 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
     public void notifyTaskOverdue(LifecycleTask task, LifecycleCase lcCase, long daysOverdue) {
         String today = LocalDate.now().toString();
         String dedupeKey = String.format("lifecycle-task-overdue-%d-%s", task.getId(), today);
-        String title = String.format("【期限超過】タスク「%s」が期日を超過しています（%d日超過）", task.getTaskName(), daysOverdue);
-        String message = String.format("案件「%s」(案件番号:%s)のタスク「%s」(期日:%s)が未完了のまま超過しています。速やかに対応または例外免除を申請してください。",
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.LIFECYCLE_TASK_OVERDUE.title", task.getTaskName(), daysOverdue);
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.LIFECYCLE_TASK_OVERDUE",
                 lcCase.getTitle(), lcCase.getCaseNo(), task.getTaskName(), task.getDueDate());
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (task.getAssigneeUserId() != null) {
-            notificationService.publishToUser(task.getAssigneeUserId(), "TASK_OVERDUE", title, message, link, dedupeKey);
+            publishToRecipient(task.getAssigneeUserId(), lcCase, "TASK_OVERDUE", title, message, link, dedupeKey);
         }
         if (lcCase.getApplicantUserId() != null && !lcCase.getApplicantUserId().equals(task.getAssigneeUserId())) {
-            notificationService.publishToUser(lcCase.getApplicantUserId(), "TASK_OVERDUE", title, message, link, dedupeKey + "-applicant");
+            publishToRecipient(lcCase.getApplicantUserId(), lcCase, "TASK_OVERDUE", title, message, link, dedupeKey + "-applicant");
         }
     }
 
@@ -69,13 +70,13 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String today = LocalDate.now().toString();
         String dedupeKey = String.format("lifecycle-case-blocked-%d-%s", lcCase.getId(), today);
         String taskNames = blockingTasks.stream().map(LifecycleTask::getTaskName).collect(Collectors.joining("、"));
-        String title = String.format("【完了阻害】案件「%s」に未完了の阻害タスクが存在します", lcCase.getTitle());
-        String message = String.format("案件「%s」(案件番号:%s)の基準日に向け、以下の完了阻害タスクが残存しています: %s",
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.CASE_BLOCKED.title", lcCase.getTitle());
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.CASE_BLOCKED",
                 lcCase.getTitle(), lcCase.getCaseNo(), taskNames);
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (lcCase.getApplicantUserId() != null) {
-            notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_BLOCKED", title, message, link, dedupeKey);
+            publishToRecipient(lcCase.getApplicantUserId(), lcCase, "CASE_BLOCKED", title, message, link, dedupeKey);
         } else {
             publishToFallbackRecipients(lcCase, "CASE_BLOCKED", title, message, link, dedupeKey);
         }
@@ -84,13 +85,12 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
     @Override
     public void notifyCaseCompleted(LifecycleCase lcCase) {
         String dedupeKey = String.format("lifecycle-case-completed-%d", lcCase.getId());
-        String title = String.format("【手続き完了】案件「%s」が正常に完了しました", lcCase.getTitle());
-        String message = String.format("案件「%s」(案件番号:%s)の全ライフサイクルタスクおよび統制ゲート検証が完了しました。",
-                lcCase.getTitle(), lcCase.getCaseNo());
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.CASE_COMPLETED.title", lcCase.getTitle());
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.CASE_COMPLETED", lcCase.getTitle(), lcCase.getCaseNo());
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (lcCase.getApplicantUserId() != null) {
-            notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_COMPLETED", title, message, link, dedupeKey);
+            publishToRecipient(lcCase.getApplicantUserId(), lcCase, "CASE_COMPLETED", title, message, link, dedupeKey);
         } else {
             publishToFallbackRecipients(lcCase, "CASE_COMPLETED", title, message, link, dedupeKey);
         }
@@ -106,16 +106,15 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
     public void notifyDualConfirmationSubmitted(LifecycleTask task, LifecycleCase lcCase, long submissionId,
                                                 long submitterUserId) {
         String dedupeKey = String.format("lifecycle-dual-submitted-%d", submissionId);
-        String title = String.format("【確認待ち】タスク「%s」の証跡が提出されました", task.getTaskName());
-        String message = String.format("案件番号:%s のタスク「%s」の二者確認の証跡が提出されました。内容を確認してください。",
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.DUAL_CONFIRMATION_PENDING.title", task.getTaskName());
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.DUAL_CONFIRMATION_PENDING",
                 lcCase.getCaseNo(), task.getTaskName());
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
         Set<Long> recipients = dualConfirmationPendingRecipients(task, lcCase);
         // 提出者本人は自分の提出を確認できない（確認者のroleでも canDecide=false）ため「確認待ち」を送らない（D-3）
         recipients.remove(submitterUserId);
         for (Long recipient : recipients) {
-            notificationService.publishToUser(recipient, "DUAL_CONFIRMATION_PENDING", title, message, link, dedupeKey,
-                    "lifecycle");
+            publishToRecipient(recipient, lcCase, "DUAL_CONFIRMATION_PENDING", title, message, link, dedupeKey);
         }
     }
 
@@ -168,8 +167,30 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
                     type, lcCase.getId());
             return;
         }
-        recipients.forEach(recipient -> notificationService.publishToUser(
-                recipient, type, title, message, link, dedupeKey));
+        recipients.forEach(recipient -> publishToRecipient(recipient, lcCase, type, title, message, link, dedupeKey));
+    }
+
+    /**
+     * #1225: 要員の宛先には管理画面（/lifecycle/{id}・menu=lifecycle。開けず、menuも無いため
+     * お知らせ自体が隠れていた）ではなく本人の手続き画面（/my/lifecycle・menu=myLifecycle）で出す。
+     * それ以外の宛先は従来どおり管理画面へ。menu_keyは必ず付ける（無いと非管理者から不可視）。
+     */
+    private void publishToRecipient(Long recipientId, LifecycleCase lcCase, String type, String title,
+                                    String message, String link, String dedupeKey) {
+        boolean engineer = isEngineer(recipientId, lcCase == null ? null : lcCase.getTenantId());
+        notificationService.publishToUser(recipientId, type, title, message,
+                engineer ? com.ses.common.constant.NotificationLinks.MY_LIFECYCLE : link, dedupeKey,
+                engineer ? "myLifecycle" : "lifecycle");
+    }
+
+    private boolean isEngineer(Long userId, String tenantId) {
+        if (userId == null) {
+            return false;
+        }
+        SysUser user = tenantId == null || tenantId.isBlank()
+                ? sysUserMapper.selectById(userId)
+                : sysUserMapper.selectByIdAndTenant(userId, tenantId.trim());
+        return user != null && "要員".equals(user.getRole());
     }
 
     /** 担当者が有効（status=1・未削除。tenantがあればそのtenant内）か（W3-21b review P3-3(a)）。 */
@@ -185,14 +206,15 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
                                               long submitterUserId, boolean confirmed, boolean selfService) {
         String dedupeKey = String.format("lifecycle-dual-decided-%d", submissionId);
         String title = confirmed
-                ? String.format("【確認完了】タスク「%s」の証跡が確認されました", task.getTaskName())
-                : String.format("【差戻し】タスク「%s」の証跡が差し戻されました", task.getTaskName());
+                ? com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.DUAL_CONFIRMATION_CONFIRMED.title", task.getTaskName())
+                : com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.DUAL_CONFIRMATION_REJECTED.title", task.getTaskName());
         String message = confirmed
-                ? String.format("案件番号:%s のタスク「%s」の二者確認が完了しました。", lcCase.getCaseNo(), task.getTaskName())
-                : String.format("案件番号:%s のタスク「%s」の証跡が差し戻されました。内容を確認して再提出してください。",
-                        lcCase.getCaseNo(), task.getTaskName());
+                ? com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.DUAL_CONFIRMATION_CONFIRMED", lcCase.getCaseNo(), task.getTaskName())
+                : com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.DUAL_CONFIRMATION_REJECTED", lcCase.getCaseNo(), task.getTaskName());
         String link = selfService ? com.ses.common.constant.NotificationLinks.MY_LIFECYCLE : com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
+        // #1225: menu_keyが無いと非管理者から不可視になる。本人画面か管理画面かに合わせて付ける。
         notificationService.publishToUser(submitterUserId, confirmed ? "DUAL_CONFIRMATION_CONFIRMED"
-                : "DUAL_CONFIRMATION_REJECTED", title, message, link, dedupeKey);
+                : "DUAL_CONFIRMATION_REJECTED", title, message, link, dedupeKey,
+                selfService ? "myLifecycle" : "lifecycle");
     }
 }

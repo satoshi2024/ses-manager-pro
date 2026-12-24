@@ -68,10 +68,14 @@ class ReportRecipientPreviewServiceImplTest {
         when(scopeService.allowedDirectUserIds(any(LocalDate.class)))
                 .thenReturn(Set.of(), Set.of());
 
+        recipient.setRealName("配布 先子");
         var result = service.preview(3L, YearMonth.of(2026, 8));
 
         assertThat(result.getRecipients()).singleElement()
                 .extracting(item -> item.getScopeDecision()).isEqualTo("ALLOW");
+        // #1220: 配布確認の窓で宛先を氏名で出せるよう表示名を持つ。
+        assertThat(result.getRecipients()).singleElement()
+                .extracting(item -> item.getRecipientName()).isEqualTo("配布 先子");
     }
 
     @Test

@@ -19,12 +19,16 @@ function focusWorkRecord() {
 let workRecordDisplayedMonth = null;
 
 $(document).ready(function() {
-    const now = new Date();
-    const currentMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-    $('#workMonth').val(currentMonth);
-    // 通知から開いた時（?month=&contractId=）は対象の月にし、対象の契約の行を示す（#991）。
     const query = new URLSearchParams(window.location.search);
-    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month') || '')) $('#workMonth').val(query.get('month'));
+    // 当月デフォルトは空の場合のみ入れる（f.workMonthの復元値を上書きしない。#1238）
+    if (!$('#workMonth').val()) {
+        const now = new Date();
+        $('#workMonth').val(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
+    }
+    // 通知から開いた時（?month=&contractId=）は対象の月にし、対象の契約の行を示す（#991）。
+    // ただし f.workMonth（#1238の復元）がある場合はそちらを優先する。
+    if (!query.has('f.workMonth')
+            && /^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month') || '')) $('#workMonth').val(query.get('month'));
     if (query.has('contractId')) workRecordFocusContractId = SES.focusTarget.id('contractId');
     loadWorkRecords(1);
 });
@@ -199,6 +203,11 @@ function renderWorkRecordActions(item) {
     if ((item.status === '入力中' || item.status === '差戻し') && !item.engineerAccountLinked) {
         html += `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="submitWorkRecordOnBehalf(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.proxySubmit'))}</button>`;
     }
+    // 確定済みの行は管理者だけが理由を残して1件ずつ解除できる（#1111）。
+    // 権限の印はテンプレート側で管理者にだけ描画される。最終判定はサーバ側（403）。
+    if (item.status === '確定' && document.getElementById('work-record-reopen-permission')) {
+        html += `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" data-work-record-id="${item.workRecordId}" data-engineer-name="${SES.escapeHtml(item.engineerName || '-')}" onclick="reopenWorkRecord(this)">${SES.escapeHtml(SES.i18n.t('workRecord.btn.reopenOne'))}</button>`;
+    }
     if (item.status === '提出済') {
         html += `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="approveWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.approve'))}</button>`;
         html += `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="rejectWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.reject'))}</button>`;
@@ -231,6 +240,7 @@ function renderWorkRecords(list, month) {
                                 data-version="${item.version != null ? item.version : ''}"
                                 data-original-value="${item.actualHours != null ? item.actualHours : ''}"
                                 value="${item.actualHours != null ? item.actualHours : ''}"
+                                aria-label="${SES.escapeHtml(SES.i18n.t('workRecord.table.actualHours', '実績(h)'))}：${SES.escapeHtml(item.engineerName || '')}"
                                 ${readonly}
                                 ${blurHandler}>`;
 
@@ -240,6 +250,7 @@ function renderWorkRecords(list, month) {
                                 data-version="${item.version != null ? item.version : ''}"
                                 data-original-value="${SES.escapeHtml(item.remarks || '')}"
                                 value="${SES.escapeHtml(item.remarks || '')}"
+                                aria-label="${SES.escapeHtml(SES.i18n.t('workRecord.table.remarks', '備考'))}：${SES.escapeHtml(item.engineerName || '')}"
                                 ${readonly}
                                 ${blurHandler}>`;
 
@@ -489,6 +500,64 @@ function confirmMonth() {
                 }
             });
         }
+    });
+}
+
+// 確定解除（#1111）: 理由は必須・200文字以内で、サーバ側でも同じ条件で検証され監査ログに残る。
+// 確認ダイアログで理由を聞き、空のままでは実行させない。
+function promptWorkRecordReopenReason(title, text, confirmText) {
+    return Swal.fire({
+        title: title,
+        text: text,
+        icon: 'warning',
+        input: 'textarea',
+        inputLabel: SES.i18n.t('workRecord.reopen.reasonLabel'),
+        inputAttributes: { maxlength: 200 },
+        inputValidator: value => value && value.trim()
+            ? undefined
+            : SES.i18n.t('error.workRecord.reopenReasonRequired'),
+        showCancelButton: true,
+        confirmButtonColor: '#d97706',
+        confirmButtonText: confirmText,
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    }).then(result => result.isConfirmed ? String(result.value || '').trim() : null);
+}
+
+function postWorkRecordReopen(month, body) {
+    return postWorkRecordAction('/api/work-records/reopen?month=' + encodeURIComponent(month), {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+        body: JSON.stringify(body)
+    }, 'workRecord.toast.reopened');
+}
+
+// 月次確定解除: 表示中の月の確定行すべてが対象（対象月欄だけ変えた状態では解除しない。#619と同じ正本）。
+function reopenMonth() {
+    const month = workRecordDisplayedMonth;
+    if (!month) return;
+    return promptWorkRecordReopenReason(
+        SES.i18n.t('workRecord.reopen.title'),
+        SES.i18n.t('workRecord.reopen.text', { month }),
+        SES.i18n.t('workRecord.btn.reopenMonth')
+    ).then(reason => {
+        if (!reason) return;
+        return postWorkRecordReopen(month, { reason: reason });
+    });
+}
+
+// 1件だけの確定解除: 他の確定行・そのBP支払には触れない。
+function reopenWorkRecord(button) {
+    const month = workRecordDisplayedMonth;
+    if (!month || !button) return;
+    const workRecordId = Number(button.dataset.workRecordId);
+    if (!workRecordId) return;
+    return promptWorkRecordReopenReason(
+        SES.i18n.t('workRecord.reopenOne.title'),
+        SES.i18n.t('workRecord.reopenOne.text', { month, name: button.dataset.engineerName || '-' }),
+        SES.i18n.t('workRecord.btn.reopenOne')
+    ).then(reason => {
+        if (!reason) return;
+        return postWorkRecordReopen(month, { workRecordId: workRecordId, reason: reason });
     });
 }
 

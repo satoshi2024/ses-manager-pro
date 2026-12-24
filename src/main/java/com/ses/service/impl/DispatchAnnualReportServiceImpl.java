@@ -47,8 +47,11 @@ import com.ses.service.compliance.InsuranceSubmissionStatus;
 import com.ses.service.compliance.LimitationExemptionType;
 import com.ses.service.dispatch.DispatchAnnualReportCalculator;
 import com.ses.service.dispatch.DispatchAnnualReportExcelService;
+import com.ses.service.dispatch.DispatchFiscalYear;
 import com.ses.service.dispatch.DispatchWorkMonthCoverage;
+import com.ses.service.dispatch.EmploymentStabilityOutcome;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -94,6 +97,11 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportService {
+
+    /** 期限前通知の段階（日数）。#1218: ちょうどの日でなく「以内」で判定する。 */
+    static final List<Integer> REPORT_DEADLINE_NOTICE_DAYS = List.of(60, 30, 7);
+    /** 期限後通知を出す上限（期限の翌日からこの日数以内に1回だけ）。 */
+    static final int REPORT_DEADLINE_OVERDUE_NOTICE_DAYS = 30;
 
     private static final String CONFIG_TAX_RATE = "dispatch.margin.fee-tax-rate-percent";
     private static final DateTimeFormatter CONFIRMED_AT_FORMAT =
@@ -162,6 +170,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     @Override
     public DispatchAnnualReportDtos.Summary summary(Long officeId, int fiscalYear) {
         assertAdminOrHr();
+        requireFiscalYear(fiscalYear);
         DispatchAnnualReportDraft draft = findDraft(officeId, fiscalYear);
         Map<String, String> manual = draft == null ? Map.of() : readManual(draft.getManualJson());
         List<Adjustment> adjustments = draft == null ? List.of() : readAdjustments(draft.getAdjustmentJson());
@@ -175,6 +184,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     @Transactional(rollbackFor = Exception.class)
     public DispatchAnnualReportDtos.Summary saveDraft(DispatchAnnualReportDtos.SaveRequest request) {
         assertAdminOrHr();
+        requireFiscalYear(request.getFiscalYear());
         validateAdjustments(request.getAdjustments());
         DispatchOffice office = requireOffice(request.getDispatchOfficeId());
         DispatchAnnualReportDraft draft = findDraft(office.getId(), request.getFiscalYear());
@@ -204,9 +214,16 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         return summary;
     }
 
+    /** 事業年度は画面の入力範囲（2000〜2100）だけ受け付ける（#1117）。 */
+    private void requireFiscalYear(Integer fiscalYear) {
+        DispatchFiscalYear.requireInRange(fiscalYear,
+                "dispatchReport.error.fiscalYearRange");
+    }
+
     private Aggregation aggregate(Long officeId, int fiscalYear,
                                   Map<String, String> manualInput,
                                   List<Adjustment> adjustments) {
+        requireFiscalYear(fiscalYear);
         DispatchOffice office = requireOffice(officeId);
         if (office.getFiscalYearEndMonth() == null) {
             throw BusinessException.of(400, "dispatchReport.error.fiscalYearEndMonthMissing");
@@ -431,22 +448,52 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
             }
         }
 
-        // 雇用安定措置の希望の期間（区分）の無い措置
+        // 雇用安定措置の希望の期間（区分）の無い措置・希望聴取
+        // （聴取も区分ごとに数えるため、区分が無いと内訳に入らない。#1101）
         for (RecordRow row : stability) {
-            if (!"MEASURE".equals(row.getRecordKind())) {
+            boolean hearing = "HEARING".equals(row.getRecordKind());
+            if (!hearing && !"MEASURE".equals(row.getRecordKind())) {
                 continue;
             }
-            if (row.getImplementedOn() == null
-                    || row.getImplementedOn().isBefore(periodStart)
-                    || row.getImplementedOn().isAfter(periodEnd)) {
+            java.time.LocalDate recordOn = hearing ? row.getHearingOn() : row.getImplementedOn();
+            if (recordOn == null
+                    || recordOn.isBefore(periodStart)
+                    || recordOn.isAfter(periodEnd)) {
                 continue;
             }
-            if (!officeContract(contracts, row.getContractId())) {
+            // 契約に付けていない記録も、要員がこの事業所の契約を持つなら
+            // 集計・不足の両方に入れる（訓練と同じ officeWorker。片方だけ
+            // 外すと計と内訳・不足が食い違う。#1101）。
+            if (!officeWorker(contracts, row)) {
                 continue;
             }
-            if (!StringUtils.hasText(row.getExpectedPeriodBand())) {
+            if (!Set.of("A", "B", "C").contains(
+                    row.getExpectedPeriodBand() == null ? "" : row.getExpectedPeriodBand())) {
                 Missing m = new Missing("MISSING_EXPECTED_BAND",
-                        "同じ組織単位で働く見込みの期間の区分（A・B・C）の無い措置",
+                        "同じ組織単位で働く見込みの期間の区分（A・B・C）の無い"
+                                + (hearing ? "希望聴取" : "措置"),
+                        row.getWorkerName() + " " + recordOn);
+                m.setEngineerId(row.getWorkerId());
+                m.setContractId(row.getContractId());
+                missing.add(m);
+            }
+        }
+
+        // 2号措置の結果（就業した／しなかった）の無い・自由文のままの記録
+        // （#1112・#1113）。結果が無いと「うち就業」が0のまま確定できてしまう。
+        for (RecordRow row : stability) {
+            if (!"MEASURE".equals(row.getRecordKind())
+                    || !"NEW_DISPATCH_DESTINATION".equals(row.getMeasureType())
+                    || row.getImplementedOn() == null
+                    || row.getImplementedOn().isBefore(periodStart)
+                    || row.getImplementedOn().isAfter(periodEnd)
+                    || !officeWorker(contracts, row)) {
+                continue;
+            }
+            if (!EmploymentStabilityOutcome.isDecidable(row.getOutcome())) {
+                Missing m = new Missing("MISSING_MEASURE2_OUTCOME",
+                        "2号措置（新たな派遣先の提供）の結果（就業した・就業しなかった）"
+                                + "が選ばれていない措置",
                         row.getWorkerName() + " " + row.getImplementedOn());
                 m.setEngineerId(row.getWorkerId());
                 m.setContractId(row.getContractId());
@@ -954,14 +1001,14 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 .filter(r -> r.getImplementedOn() != null
                         && !r.getImplementedOn().isBefore(agg.periodStart())
                         && !r.getImplementedOn().isAfter(agg.periodEnd()))
-                .filter(r -> officeContract(agg.contracts(), r.getContractId()))
+                .filter(r -> officeWorker(agg.contracts(), r))
                 .toList();
         List<RecordRow> hearings = agg.stability().stream()
                 .filter(r -> "HEARING".equals(r.getRecordKind()))
                 .filter(r -> r.getHearingOn() != null
                         && !r.getHearingOn().isBefore(agg.periodStart())
                         && !r.getHearingOn().isAfter(agg.periodEnd()))
-                .filter(r -> officeContract(agg.contracts(), r.getContractId()))
+                .filter(r -> officeWorker(agg.contracts(), r))
                 .toList();
         String[][] bandRows = {
                 {"A", "A 同一の組織単位に継続して3年間派遣される見込みがある者"},
@@ -1009,8 +1056,8 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                     case "measure2" -> measureWorkers(bandMeasures, "NEW_DISPATCH_DESTINATION", false);
                     case "measure2Started" -> bandMeasures.stream()
                             .filter(r -> "NEW_DISPATCH_DESTINATION".equals(r.getMeasureType()))
-                            .filter(r -> StringUtils.hasText(r.getOutcome())
-                                    && r.getOutcome().contains("就業"))
+                            // 自由文の部分一致では数えない（#1113）。
+                            .filter(r -> EmploymentStabilityOutcome.isStarted(r.getOutcome()))
                             .map(RecordRow::getWorkerId).filter(Objects::nonNull)
                             .distinct().toList();
                     case "measure3" -> measureWorkers(bandMeasures,
@@ -1559,6 +1606,12 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     public DispatchAnnualReportDtos.Deadline recordSubmission(
             DispatchAnnualReportDtos.SubmissionRequest request) {
         assertAdminOrHr();
+        requireFiscalYear(request.getFiscalYear());
+        // 提出した日が未来になることはない。間違えた記録は取消しで直す（#1115）。
+        if (request.getSubmittedDate() != null
+                && request.getSubmittedDate().isAfter(LocalDate.now(clock))) {
+            throw BusinessException.of(400, "dispatchReport.error.submittedDateFuture");
+        }
         DispatchOffice office = requireOffice(request.getDispatchOfficeId());
         if (office.getFiscalYearEndMonth() == null) {
             throw BusinessException.of(400, "dispatchReport.error.fiscalYearEndMonthMissing");
@@ -1602,6 +1655,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     @Transactional(rollbackFor = Exception.class)
     public void deleteSubmission(Long officeId, int fiscalYear, String reportKind) {
         assertAdminOrHr();
+        requireFiscalYear(fiscalYear);
         DispatchReportSubmission submission = findSubmission(officeId, fiscalYear, reportKind);
         if (submission != null) {
             submissionMapper.deleteById(submission.getId());
@@ -1633,22 +1687,49 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         continue;
                     }
                     long days = ChronoUnit.DAYS.between(today, deadline.getDeadline());
-                    if (days != 60 && days != 30 && days != 7) {
+                    // #1218: ちょうど60・30・7日前の日だけ出すと、その朝に通知生成が
+                    // 止まっていた段は二度と出ない。労使協定の期限通知と同じく
+                    // 「60日以内・30日以内・7日以内」の段階で見て、最も近い段階を
+                    // dedupe key（従来の -60 / -30 / -7 を流用）で1回だけ知らせる。
+                    // 段階を複数またいで再開した場合は最も近い段階だけ出す
+                    // （過ぎた段階の通知をまとめて出しても判断材料にならないため）。
+                    // 期限後も未提出なら30日以内に限り1回だけ知らせる（-overdue）。
+                    // 期限を大きく過ぎた旧年度分まで一斉に出さないための上限で、
+                    // 提出済みを記録すれば止まる点は期限前と同じ。
+                    String stage;
+                    String messageKey;
+                    long messageDays;
+                    if (days >= 0) {
+                        Integer noticeStage = REPORT_DEADLINE_NOTICE_DAYS.stream()
+                                .filter(d -> days <= d)
+                                .min(Integer::compareTo)
+                                .orElse(null);
+                        if (noticeStage == null) {
+                            continue;
+                        }
+                        stage = String.valueOf(noticeStage);
+                        messageKey = "dispatchReport.notify.message";
+                        messageDays = days;
+                    } else if (days >= -REPORT_DEADLINE_OVERDUE_NOTICE_DAYS) {
+                        stage = "overdue";
+                        messageKey = "dispatchReport.notify.overdueMessage";
+                        messageDays = -days;
+                    } else {
                         continue;
                     }
-                    String message = "[\"dispatchReport.notify.message\", \""
+                    String message = "[\"" + messageKey + "\", \""
                             + office.getName().replace("\\", "").replace("\"", "")
                             + "\", \"" + deadline.getLabel() + "\", \""
-                            + deadline.getDeadline() + "\", \"" + days + "\"]";
+                            + deadline.getDeadline() + "\", \"" + messageDays + "\"]";
                     for (SysUser user : recipients) {
+                        // 題名も本文と同じkey形式で保存し、表示時に閲覧者の言語で訳す（#1215）。
                         notificationService.publishToUser(user.getId(),
                                 "DISPATCH_REPORT_DEADLINE",
-                                com.ses.common.util.MessageUtils.getMessage(
-                                        "dispatchReport.notify.title"),
+                                "[\"dispatchReport.notify.title\"]",
                                 message, NotificationLinks.DISPATCH_MANAGEMENT,
                                 "dispatch-report-deadline-" + office.getId() + "-"
                                         + deadline.getReportKind() + "-" + fiscalYear
-                                        + "-" + days,
+                                        + "-" + stage,
                                 "dispatch-management");
                         notified++;
                     }
@@ -1674,7 +1755,15 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     @Transactional(rollbackFor = Exception.class)
     public DispatchAnnualReportDtos.Snapshot confirm(DispatchAnnualReportDtos.SaveRequest request) {
         assertAdminOrHr();
+        requireFiscalYear(request.getFiscalYear());
         validateAdjustments(request.getAdjustments());
+        // 二度押し・同時確定で古い版のまま進まないよう、snapshotを作る前に版を確かめる（#1118）。
+        DispatchAnnualReportDraft currentDraft =
+                findDraft(request.getDispatchOfficeId(), request.getFiscalYear());
+        if (currentDraft != null
+                && !Objects.equals(request.getVersion(), currentDraft.getVersion())) {
+            throw BusinessException.of(409, "dispatchReport.error.versionConflict");
+        }
         Aggregation agg = aggregate(request.getDispatchOfficeId(), request.getFiscalYear(),
                 request.getManual(), request.getAdjustments());
         if (!agg.missing().isEmpty()) {
@@ -1702,9 +1791,16 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         snapshot.setConfirmedByName(SecurityUtils.currentUsername());
         snapshot.setConfirmedAt(LocalDateTime.now(clock));
         snapshot.setVersion(0);
-        snapshotMapper.insert(snapshot);
-        // 下書きにも同じ手入力・手修正を残す。
-        saveDraft(request);
+        try {
+            snapshotMapper.insert(snapshot);
+            // 下書きにも同じ手入力・手修正を残す。
+            saveDraft(request);
+        } catch (DuplicateKeyException duplicate) {
+            // 同時確定で版番号（または下書き）の一意キーがぶつかった場合。
+            // 新しい版を黙って作り直す冪等化は、意図した再確定（新版）と区別できないため、
+            // 409で読み直しを促す。transactionはrollbackされ、版は増えない（#1118）。
+            throw BusinessException.of(409, "dispatchReport.error.confirmConflict");
+        }
         return toSnapshotDto(snapshot, agg);
     }
 
@@ -1739,6 +1835,8 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     public List<DispatchAnnualReportDtos.Snapshot> listSnapshots(Long officeId,
                                                                  Integer fiscalYear) {
         assertAdminOrHr();
+        DispatchFiscalYear.requireInRangeIfPresent(fiscalYear,
+                "dispatchReport.error.fiscalYearRange");
         LambdaQueryWrapper<DispatchAnnualReportSnapshot> wrapper =
                 new LambdaQueryWrapper<DispatchAnnualReportSnapshot>()
                         .eq(DispatchAnnualReportSnapshot::getTenantId, tenantId())
@@ -1914,6 +2012,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     public DispatchAnnualReportDtos.ClassificationOptions classificationOptions(
             Long officeId, int fiscalYear) {
         assertAdminOrHr();
+        requireFiscalYear(fiscalYear);
         DispatchOffice office = requireOffice(officeId);
         if (office.getFiscalYearEndMonth() == null) {
             throw BusinessException.of(400, "dispatchReport.error.fiscalYearEndMonthMissing");

@@ -478,8 +478,9 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
     /** 取引条件の行（契約形態／作業期間+更新／作業場所+リモート／精算単位／支払条件）。 */
     private static List<String> terms(Quotation q, Labels labels, Locale locale) {
         List<String> terms = new ArrayList<>();
+        String sep = FormFormats.labelSeparator(locale);
         if (StringUtils.hasText(q.getContractType())) {
-            terms.add(labels.contractTypeLabel() + ": " + q.getContractType().trim());
+            terms.add(labels.contractTypeLabel() + sep + q.getContractType().trim());
         }
         if (q.getWorkPeriodFrom() != null || q.getWorkPeriodTo() != null) {
             String period = FormFormats.date(q.getWorkPeriodFrom(), locale) + " 〜 "
@@ -487,9 +488,9 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
             if (StringUtils.hasText(q.getRenewalNote())) {
                 period += "（" + q.getRenewalNote().trim() + "）";
             }
-            terms.add(labels.workPeriodLabel() + ": " + period);
+            terms.add(labels.workPeriodLabel() + sep + period);
         } else if (StringUtils.hasText(q.getRenewalNote())) {
-            terms.add(labels.workPeriodLabel() + ": " + q.getRenewalNote().trim());
+            terms.add(labels.workPeriodLabel() + sep + q.getRenewalNote().trim());
         }
         if (StringUtils.hasText(q.getWorkLocation()) || StringUtils.hasText(q.getRemoteNote())) {
             String location = StringUtils.hasText(q.getWorkLocation())
@@ -498,14 +499,14 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                 location += (location.isEmpty() ? "" : "（") + q.getRemoteNote().trim()
                         + (location.isEmpty() ? "" : "）");
             }
-            terms.add(labels.workLocationLabel() + ": " + location);
+            terms.add(labels.workLocationLabel() + sep + location);
         }
         if (q.getSettlementUnitMinutes() != null) {
-            terms.add(labels.settlementUnitLabel() + ": " + q.getSettlementUnitMinutes()
+            terms.add(labels.settlementUnitLabel() + sep + q.getSettlementUnitMinutes()
                     + switch (locale.getLanguage()) { case "en" -> " min units, fractions truncated"; case "ko" -> "분 단위, 엔 미만 절사"; case "zh" -> "分钟单位，不足1日元舍去"; default -> "分単位・円未満切捨て"; });
         }
         if (StringUtils.hasText(q.getPaymentTerms())) {
-            terms.add(labels.paymentTermsLabel() + ": " + q.getPaymentTerms().trim());
+            terms.add(labels.paymentTermsLabel() + sep + q.getPaymentTerms().trim());
         }
         return List.copyOf(terms);
     }

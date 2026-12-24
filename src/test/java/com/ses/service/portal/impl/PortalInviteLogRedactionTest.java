@@ -84,13 +84,15 @@ class PortalInviteLogRedactionTest {
         when(invitationMapper.countActiveInvitation(eq(42L), anyString(), any())).thenReturn(0L);
         when(invitationMapper.insert(any(PortalInvitation.class))).thenReturn(1);
         doThrow(new RuntimeException("smtp boom for " + EMAIL + " token=" + RAW_TOKEN))
-                .when(mail).sendInvitation(eq(EMAIL), anyString());
+                .when(mail).sendInvitation(eq(EMAIL), anyString(), any(), any(), any());
 
         PortalAdminServiceImpl admin = new PortalAdminServiceImpl(
                 orgMapper, userMapper, invitationMapper, permissionMapper,
-                mock(PortalTermsConsentMapper.class), mock(PortalAccessLogMapper.class),
+                mock(PortalAccessLogMapper.class),
                 mock(PortalSessionMapper.class), mock(PortalSessionService.class),
-                mail, mock(SystemConfigService.class), mock(DataScopeService.class),
+                mail, mock(com.ses.service.portal.PortalTermsService.class),
+                mock(com.ses.service.portal.PortalPasswordResetService.class),
+                mock(SystemConfigService.class), mock(DataScopeService.class),
                 mock(com.ses.mapper.CustomerMapper.class), mock(com.ses.mapper.BpCompanyMapper.class), clock,
                 mock(PortalAccessLogTargetResolver.class));
 

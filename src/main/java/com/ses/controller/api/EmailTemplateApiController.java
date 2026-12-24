@@ -43,6 +43,8 @@ public class EmailTemplateApiController {
      */
     @PostMapping
     public ApiResult<Boolean> createTemplate(@Valid @RequestBody EmailTemplateSaveDto dto) {
+        // #1172: 未知変数・閉じていない波括弧は保存時点で弾く（そのまま客先へ送られるため）
+        com.ses.common.util.EmailTemplateVariables.validate(dto.getSubjectTemplate(), dto.getBodyTemplate());
         EmailTemplate emailTemplate = new EmailTemplate();
         org.springframework.beans.BeanUtils.copyProperties(dto, emailTemplate);
         com.ses.common.util.EntityProtectUtil.protectForCreate(emailTemplate);
@@ -54,6 +56,7 @@ public class EmailTemplateApiController {
      */
     @PutMapping("/{id}")
     public ApiResult<Boolean> updateTemplate(@PathVariable Long id, @Valid @RequestBody EmailTemplateSaveDto dto) {
+        com.ses.common.util.EmailTemplateVariables.validate(dto.getSubjectTemplate(), dto.getBodyTemplate());
         EmailTemplate emailTemplate = new EmailTemplate();
         org.springframework.beans.BeanUtils.copyProperties(dto, emailTemplate);
         emailTemplate.setId(id);

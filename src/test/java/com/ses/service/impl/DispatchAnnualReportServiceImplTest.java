@@ -273,6 +273,44 @@ class DispatchAnnualReportServiceImplTest {
     }
 
     @Test
+    void 二号措置の結果が就業した人だけうち就業に数える() {
+        // #1112: 結果「就業した」と旧・完全一致「就業」は数える
+        insertStability(contractA, engineerA, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-11-20", "B", null, "就業した");
+        insertStability(contractC, engineerC, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-08-20", "B", null, "就業");
+        DispatchAnnualReportDtos.Summary summary = summaryWithManual();
+        assertThat(cell(summary, "2.8.B.measure2")).isEqualTo("2");
+        assertThat(cell(summary, "2.8.B.measure2Started")).isEqualTo("2");
+        assertThat(cell(summary, "2.8.TOTAL.measure2Started")).isEqualTo("2");
+        assertThat(summary.getMissing())
+                .extracting(DispatchAnnualReportDtos.Missing::getKind)
+                .doesNotContain("MISSING_MEASURE2_OUTCOME");
+    }
+
+    @Test
+    void 就業に至らなかったと結果なしと区分なし聴取は不足に出て数えない() {
+        // #1113: 「就業に至らなかった」はうち就業に入らない（旧・完全一致は判定可）
+        insertStability(contractB, engineerB, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-11-20", "B", null, "就業に至らなかった");
+        // #1112: 結果が自由文のまま／無い2号措置は不足一覧に出る
+        insertStability(contractC, engineerC, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-08-20", "B", null, "新しい派遣先で就業する予定");
+        // #1101: 見込みの期間の区分が無い希望聴取も不足一覧に出る
+        insertStability(contractA, engineerA, "HEARING", "2026-10-01", null, null, null, null);
+        DispatchAnnualReportDtos.Summary summary = summaryWithManual();
+        assertThat(cell(summary, "2.8.B.measure2")).isEqualTo("2");
+        assertThat(cell(summary, "2.8.B.measure2Started")).isEqualTo("0");
+        assertThat(cell(summary, "2.8.TOTAL.measure2Started")).isEqualTo("0");
+        // 区分なし聴取のAは計の対象には入るが内訳には入らず、不足で確定を止める
+        assertThat(cell(summary, "2.8.TOTAL.target")).isEqualTo("3");
+        assertThat(summary.getMissing())
+                .extracting(DispatchAnnualReportDtos.Missing::getKind)
+                .contains("MISSING_MEASURE2_OUTCOME", "MISSING_EXPECTED_BAND");
+        assertThat(summary.isConfirmable()).isFalse();
+    }
+
+    @Test
     void 分類の無い契約と手入力の不足で確定できない() {
         jdbcTemplate.update(
                 "UPDATE t_contract_compliance_profile SET business_classification_code=NULL "
@@ -357,13 +395,19 @@ class DispatchAnnualReportServiceImplTest {
         // 期限2027-06-30の60日前
         int notified = service.notifyReportDeadlines(LocalDate.of(2027, 5, 1));
         assertThat(notified).isGreaterThan(0);
+        // #1215: 題名は生成時の言語で解決せず、本文と同じkey形式で保存する（表示時に訳す）。
+        java.util.List<String> titles = jdbcTemplate.queryForList(
+                "SELECT title FROM t_notification WHERE dedupe_key LIKE ?",
+                String.class, "dispatch-report-deadline-" + officeId + "-%");
+        assertThat(titles).isNotEmpty()
+                .allSatisfy(title -> assertThat(title).isEqualTo("[\"dispatchReport.notify.title\"]"));
         // 提出済みを人が記録すると、その報告の通知は止まる
         DispatchAnnualReportDtos.SubmissionRequest submission =
                 new DispatchAnnualReportDtos.SubmissionRequest();
         submission.setDispatchOfficeId(officeId);
         submission.setFiscalYear(2026);
         submission.setReportKind("FORM11");
-        submission.setSubmittedDate(LocalDate.of(2027, 5, 1));
+        submission.setSubmittedDate(LocalDate.now().minusDays(1));
         submission.setReceiptNumber("架空受付1028");
         DispatchAnnualReportDtos.Deadline deadline = service.recordSubmission(submission);
         assertThat(deadline.isSubmitted()).isTrue();
@@ -375,6 +419,66 @@ class DispatchAnnualReportServiceImplTest {
                 Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-30");
         assertThat(form11Notifications).isZero();
         assertThat(after).isGreaterThan(0);
+    }
+
+    /**
+     * #1218: ちょうど60日前の朝に止まっていても、59日前に60日段階として1回だけ出る。
+     * 同じ段階で再実行しても増えず、30日以内に入れば30日段階が別に出る。
+     */
+    @Test
+    void 段階の日を過ぎてからでもその段階の通知が1回だけ出る() {
+        insertUser("架空管理者1218", "管理者");
+        // 期限2027-06-30（様式第11号・第12号・第12号-2とも）の59日前
+        int notified = service.notifyReportDeadlines(LocalDate.of(2027, 5, 2));
+        assertThat(notified).isGreaterThan(0);
+        Integer stage60 = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-60%");
+        assertThat(stage60).isGreaterThan(0);
+
+        // 同じ段階のうちに再実行しても増えない（dedupe keyは従来の -60 を流用）
+        service.notifyReportDeadlines(LocalDate.of(2027, 5, 3));
+        Integer stage60Again = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-60%");
+        assertThat(stage60Again).isEqualTo(stage60);
+
+        // 29日前は30日段階として別に出る
+        service.notifyReportDeadlines(LocalDate.of(2027, 6, 1));
+        Integer stage30 = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-30%");
+        assertThat(stage30).isGreaterThan(0);
+    }
+
+    /** #1218: 期限を過ぎても未提出なら30日以内に1回だけ知らせる。大きく過ぎた分は出さない。 */
+    @Test
+    void 期限後も未提出なら1回だけ知らせ大きく過ぎたら出さない() {
+        insertUser("架空管理者1218b", "管理者");
+        // 期限2027-06-30の5日後
+        service.notifyReportDeadlines(LocalDate.of(2027, 7, 5));
+        Integer overdue = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(overdue).isGreaterThan(0);
+        String message = jdbcTemplate.queryForObject(
+                "SELECT message FROM t_notification WHERE dedupe_key LIKE ? LIMIT 1",
+                String.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(message).contains("dispatchReport.notify.overdueMessage");
+
+        // 再実行しても増えない
+        service.notifyReportDeadlines(LocalDate.of(2027, 7, 6));
+        Integer overdueAgain = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(overdueAgain).isEqualTo(overdue);
+
+        // 期限から31日を過ぎた分は新たに出さない（旧年度分の一斉通知を防ぐ上限）
+        service.notifyReportDeadlines(LocalDate.of(2027, 7, 31));
+        Integer overdueLater = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
+                Integer.class, "dispatch-report-deadline-" + officeId + "-FORM11-2026-overdue%");
+        assertThat(overdueLater).isEqualTo(overdue);
     }
 
     @Test
@@ -567,7 +671,7 @@ class DispatchAnnualReportServiceImplTest {
         submission.setDispatchOfficeId(officeId);
         submission.setFiscalYear(2026);
         submission.setReportKind("FORM11");
-        submission.setSubmittedDate(LocalDate.of(2027, 5, 1));
+        submission.setSubmittedDate(LocalDate.now().minusDays(1));
         submission.setReceiptNumber("架空受付1");
         for (int i = 0; i < 2; i++) {
             service.recordSubmission(submission);
@@ -575,6 +679,67 @@ class DispatchAnnualReportServiceImplTest {
         }
         submission.setReceiptNumber("架空受付2");
         assertThat(service.recordSubmission(submission).getReceiptNumber()).isEqualTo("架空受付2");
+    }
+
+    @Test
+    void 範囲外の事業年度は集計も保存も400で止まる() {
+        for (int year : new int[]{9999, 0, -1}) {
+            assertThatThrownBy(() -> service.summary(officeId, year))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(400);
+                        assertThat(e.getMessageKey())
+                                .isEqualTo("dispatchReport.error.fiscalYearRange");
+                    });
+            DispatchAnnualReportDtos.SaveRequest request = request();
+            request.setFiscalYear(year);
+            assertThatThrownBy(() -> service.saveDraft(request))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getCode()).isEqualTo(400));
+            assertThatThrownBy(() -> service.confirm(request))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getCode()).isEqualTo(400));
+        }
+        // 空欄が0として届く経路（分類・確定版一覧・提出取消）も同じく400（#1117）。
+        assertThatThrownBy(() -> service.classificationOptions(officeId, 0))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.listSnapshots(officeId, 0))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.deleteSubmission(officeId, 0, "FORM11"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+    }
+
+    @Test
+    void 未来の提出日は400で記録されない() {
+        DispatchAnnualReportDtos.SubmissionRequest submission =
+                new DispatchAnnualReportDtos.SubmissionRequest();
+        submission.setDispatchOfficeId(officeId);
+        submission.setFiscalYear(2026);
+        submission.setReportKind("FORM11");
+        submission.setSubmittedDate(LocalDate.now().plusDays(1));
+        submission.setReceiptNumber("架空受付1115");
+        assertThatThrownBy(() -> service.recordSubmission(submission))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessageKey())
+                            .isEqualTo("dispatchReport.error.submittedDateFuture");
+                });
+        assertThat(service.summary(officeId, 2026).getDeadlines())
+                .filteredOn(d -> "FORM11".equals(d.getReportKind()))
+                .singleElement()
+                .satisfies(d -> assertThat(d.isSubmitted()).isFalse());
+    }
+
+    @Test
+    void 同じ入力で二度確定しても版は1つで2回目は409() {
+        DispatchAnnualReportDtos.SaveRequest request = request();
+        assertThat(service.confirm(request).getVersionNo()).isEqualTo(1);
+        assertThatThrownBy(() -> service.confirm(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThat(service.listSnapshots(officeId, 2026)).hasSize(1);
     }
 
     // ---------------------------------------------------------------- insert helpers
@@ -695,13 +860,20 @@ class DispatchAnnualReportServiceImplTest {
     private void insertStability(long contractId, long engineerId, String recordKind,
                                  String hearingOn, String measureType, String implementedOn,
                                  String band, Integer clientAccepted) {
+        insertStability(contractId, engineerId, recordKind, hearingOn, measureType,
+                implementedOn, band, clientAccepted, null);
+    }
+
+    private void insertStability(long contractId, long engineerId, String recordKind,
+                                 String hearingOn, String measureType, String implementedOn,
+                                 String band, Integer clientAccepted, String outcome) {
         jdbcTemplate.update("INSERT INTO t_employment_stability_history "
                         + "(tenant_id, contract_id, worker_id, event_id, event_type, "
                         + "record_kind, hearing_on, measure_type, implemented_on, "
-                        + "client_accepted, expected_period_band, version, deleted_flag) "
-                        + "VALUES ('default', ?, ?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, 0, 0)",
+                        + "client_accepted, expected_period_band, outcome, version, deleted_flag) "
+                        + "VALUES ('default', ?, ?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, ?, 0, 0)",
                 contractId, engineerId, UUID.randomUUID().toString(), recordKind,
-                hearingOn, measureType, implementedOn, clientAccepted, band);
+                hearingOn, measureType, implementedOn, clientAccepted, band, outcome);
     }
 
     private void insertUser(String username, String role) {

@@ -9,6 +9,7 @@ import com.ses.entity.ComplianceFinding;
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.ContractComplianceSnapshot;
+import com.ses.entity.ContractComplianceWorkerSnapshot;
 import com.ses.entity.CustomerContact;
 import com.ses.entity.Document;
 import com.ses.entity.DocumentDelivery;
@@ -124,6 +125,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     public List<ComplianceDocumentDeliveryDto> list(Long contractId) {
         Contract contract = requireVisibleContract(contractId);
         requireAnyContractRole();
+        // 待遇明示書（派遣時・雇入れ時）は管理者・HRと本人だけ（#1026）。
+        // 契約画面の一覧にも営業・マネージャーには出さない（ダウンロード入口を残さない）。
+        boolean canSeeTreatment = com.ses.service.compliance.TreatmentAccess.isAdminOrHr();
         List<DocumentDelivery> deliveries = deliveryMapper.selectList(
                 new LambdaQueryWrapper<DocumentDelivery>()
                         .eq(DocumentDelivery::getContractId, contractId)
@@ -159,7 +163,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                     workerCandidate, LocalDate.now(), true).contentHash();
         }
         String ledgerHash = currentLedgerHash;
-        return deliveries.stream().map(delivery -> {
+        return deliveries.stream()
+                .filter(delivery -> canSeeTreatment
+                        || !ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType()))
+                .map(delivery -> {
             ComplianceDocumentDeliveryDto dto = toDto(delivery);
             if (latestIds.contains(delivery.getId()) && candidate != null
                     && !ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
@@ -172,35 +179,145 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     }
 
     /**
-     * 派遣管理「台帳」タブの一覧（#1023）。
-     * 派遣元事業所・無期／有期・派遣先・期間で絞り、1人（1契約）ずつ出す。
-     * 管理者・HRだけ（記録を書ける人と同じ初期値）。本文は含めない。
+     * 派遣管理「台帳」タブの一覧（#1023、#1243でページ送り・名前検索・batch化）。
+     * 派遣元事業所・無期／有期・派遣先・期間・キーワード（要員名・契約番号・派遣先名）で
+     * 絞り、1人（1契約）ずつ出す。管理者・HRだけ。本文は含めない。
+     *
+     * <p>#1243: 従来は契約1件ごとに profile・要員・派遣先・事業所・雇用条件・
+     * 保存期限（履歴全件読み）・最新交付・内容hash（候補snapshot＋台帳組立）で
+     * 約10本以上のSQLを発行し、上限500件で打ち切っていた。今は絞り込み材料を
+     * IN句でまとめて読み（IDが多いときは1000件ずつ）、ページ分だけを
+     * batchで組み立てるため、SQL数は契約件数によらずほぼ一定になる。
+     * 権限（管理者・HR、compliance閲覧、dataScope）は従来どおり先に判定し、
+     * 絞り込み・ページ送りで範囲外の行が混ざらないようにする。</p>
      */
     @Override
-    public List<com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+            com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
             Long dispatchOfficeId, String employmentTermType, Long customerId,
-            LocalDate from, LocalDate to) {
+            LocalDate from, LocalDate to, String keyword, long current, long size) {
         String role = SecurityUtils.currentRole();
         if (!"管理者".equals(role) && !"HR".equals(role)) {
             throw BusinessException.of(403, "error.accessDenied");
         }
         requireComplianceAccess();
-        List<Contract> contracts = contractService.list(
-                new LambdaQueryWrapper<Contract>()
-                        .eq(Contract::getContractType, "派遣")
-                        .eq(customerId != null, Contract::getCustomerId, customerId)
-                        .orderByDesc(Contract::getStartDate)
-                        .orderByDesc(Contract::getId)
-                        .last("LIMIT 500"));
-        List<com.ses.dto.compliance.DispatchLedgerListDto> result = new ArrayList<>();
-        for (Contract contract : contracts) {
-            if (dataScopeService.isScoped()
-                    && !dataScopeService.allowedContractIds().contains(contract.getId())) {
-                continue;
-            }
-            ContractComplianceProfile profile = profileMapper.selectOne(
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+                com.ses.dto.compliance.DispatchLedgerListDto> page =
+                com.ses.common.util.PageUtils.safePage(current, size, 20L, 100L);
+
+        // キーワードは要員名・契約番号・派遣先名の部分一致（#1243）。
+        String kw = keyword == null ? null : keyword.trim();
+        List<Long> keywordEngineerIds = List.of();
+        List<Long> keywordCustomerIds = List.of();
+        if (kw != null && !kw.isEmpty()) {
+            String escaped = com.ses.common.util.LikeEscape.escape(kw);
+            keywordEngineerIds = engineerMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.Engineer>()
+                            .select(com.ses.entity.Engineer::getId)
+                            .and(wrapper -> wrapper
+                                    .like(com.ses.entity.Engineer::getFullName, escaped)
+                                    .or().like(com.ses.entity.Engineer::getFullNameKana, escaped)))
+                    .stream().map(com.ses.entity.Engineer::getId).toList();
+            keywordCustomerIds = customerMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.Customer>()
+                            .select(com.ses.entity.Customer::getId)
+                            .and(wrapper -> wrapper
+                                    .like(com.ses.entity.Customer::getCompanyName, escaped)
+                                    .or().like(com.ses.entity.Customer::getCompanyNameKana, escaped)))
+                    .stream().map(com.ses.entity.Customer::getId).toList();
+        }
+        boolean hasKeyword = kw != null && !kw.isEmpty();
+        List<Long> kwEngineers = keywordEngineerIds;
+        List<Long> kwCustomers = keywordCustomerIds;
+
+        // dataScope はSQL側のIN句で先に絞る（空なら1件も出さない。fail-closed）。
+        java.util.Set<Long> allowed = dataScopeService.isScoped()
+                ? dataScopeService.allowedContractIds() : null;
+        if (allowed != null && allowed.isEmpty()) {
+            page.setRecords(List.of());
+            page.setTotal(0);
+            return page;
+        }
+        LambdaQueryWrapper<Contract> contractQuery = new LambdaQueryWrapper<Contract>()
+                .select(Contract::getId, Contract::getContractNo, Contract::getEngineerId,
+                        Contract::getCustomerId, Contract::getStartDate, Contract::getEndDate,
+                        Contract::getContractType)
+                .eq(Contract::getContractType, "派遣")
+                .eq(customerId != null, Contract::getCustomerId, customerId)
+                .in(allowed != null, Contract::getId,
+                        allowed == null ? List.of() : allowed);
+        if (hasKeyword) {
+            contractQuery.and(wrapper -> {
+                wrapper.like(Contract::getContractNo,
+                        com.ses.common.util.LikeEscape.escape(kw));
+                if (!kwEngineers.isEmpty()) {
+                    wrapper.or().in(Contract::getEngineerId, kwEngineers);
+                }
+                if (!kwCustomers.isEmpty()) {
+                    wrapper.or().in(Contract::getCustomerId, kwCustomers);
+                }
+            });
+        }
+        List<Contract> contracts = contractService.list(contractQuery
+                .orderByDesc(Contract::getStartDate)
+                .orderByDesc(Contract::getId));
+        if (contracts.isEmpty()) {
+            page.setRecords(List.of());
+            page.setTotal(0);
+            return page;
+        }
+
+        // profile・雇用条件は候補契約ぶんをまとめて読む（契約ごとのselectOneをやめる）。
+        Map<Long, ContractComplianceProfile> profileByContract = new java.util.HashMap<>();
+        for (List<Long> chunk : idChunks(contracts.stream().map(Contract::getId).toList())) {
+            for (ContractComplianceProfile profile : profileMapper.selectList(
                     new LambdaQueryWrapper<ContractComplianceProfile>()
-                            .eq(ContractComplianceProfile::getContractId, contract.getId()));
+                            .select(ContractComplianceProfile::getContractId,
+                                    ContractComplianceProfile::getDispatchOfficeId,
+                                    ContractComplianceProfile::getWorkplaceId,
+                                    ContractComplianceProfile::getWorkplaceUnitId,
+                                    ContractComplianceProfile::getDispatchPeriodStart,
+                                    ContractComplianceProfile::getDispatchPeriodEnd,
+                                    ContractComplianceProfile::getWorkStartMinute,
+                                    ContractComplianceProfile::getWorkEndMinute,
+                                    ContractComplianceProfile::getBreakStartMinute,
+                                    ContractComplianceProfile::getBreakEndMinute)
+                            .in(ContractComplianceProfile::getContractId, chunk))) {
+                profileByContract.putIfAbsent(profile.getContractId(), profile);
+            }
+        }
+        Map<Long, List<com.ses.entity.EngineerDispatchEmployment>> employmentsByEngineer =
+                new java.util.HashMap<>();
+        if (dispatchEmploymentMapper != null) {
+            List<Long> engineerIds = contracts.stream().map(Contract::getEngineerId)
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            for (List<Long> chunk : idChunks(engineerIds)) {
+                for (com.ses.entity.EngineerDispatchEmployment row
+                        : dispatchEmploymentMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.EngineerDispatchEmployment>()
+                                .select(com.ses.entity.EngineerDispatchEmployment::getId,
+                                        com.ses.entity.EngineerDispatchEmployment::getEngineerId,
+                                        com.ses.entity.EngineerDispatchEmployment::getEmploymentTermType,
+                                        com.ses.entity.EngineerDispatchEmployment::getEmploymentEndDate,
+                                        com.ses.entity.EngineerDispatchEmployment::getValidFrom,
+                                        com.ses.entity.EngineerDispatchEmployment::getValidTo)
+                                .in(com.ses.entity.EngineerDispatchEmployment::getEngineerId, chunk)
+                                .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getValidFrom)
+                                .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getId))) {
+                    employmentsByEngineer.computeIfAbsent(row.getEngineerId(),
+                            key -> new ArrayList<>()).add(row);
+                }
+            }
+        }
+
+        // profile必須・事業所・期間・無期／有期で絞ってからページを切る（総件数を正しく出す）。
+        record Candidate(Contract contract, ContractComplianceProfile profile,
+                         com.ses.entity.EngineerDispatchEmployment employment,
+                         LocalDate dispatchFrom, LocalDate dispatchTo) {
+        }
+        List<Candidate> candidates = new ArrayList<>();
+        for (Contract contract : contracts) {
+            ContractComplianceProfile profile = profileByContract.get(contract.getId());
             if (profile == null) {
                 continue;
             }
@@ -218,64 +335,169 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             if (to != null && dispatchFrom != null && dispatchFrom.isAfter(to)) {
                 continue;
             }
-            var employment = applicableEmployment(contract.getEngineerId(),
+            var employment = applicableEmployment(
+                    employmentsByEngineer.getOrDefault(contract.getEngineerId(), List.of()),
                     dispatchFrom != null ? dispatchFrom : LocalDate.now());
             String termType = employment == null ? null : employment.getEmploymentTermType();
             if (employmentTermType != null && !employmentTermType.isBlank()
                     && !employmentTermType.equals(termType)) {
                 continue;
             }
+            candidates.add(new Candidate(contract, profile, employment, dispatchFrom, dispatchTo));
+        }
+        page.setTotal(candidates.size());
+        long offset = (page.getCurrent() - 1) * page.getSize();
+        if (offset >= candidates.size()) {
+            page.setRecords(List.of());
+            return page;
+        }
+        List<Candidate> pageCandidates = candidates.subList((int) offset,
+                (int) Math.min(candidates.size(), offset + page.getSize()));
+
+        // ここからはページ分（最大100件）だけをbatchで組み立てる。
+        Map<Long, String> workerNames = new java.util.HashMap<>();
+        List<Long> pageEngineerIds = pageCandidates.stream()
+                .map(c -> c.contract().getEngineerId())
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!pageEngineerIds.isEmpty()) {
+            engineerMapper.selectBatchIds(pageEngineerIds).forEach(engineer ->
+                    workerNames.put(engineer.getId(), engineer.getFullName()));
+        }
+        Map<Long, String> customerNames = new java.util.HashMap<>();
+        List<Long> pageCustomerIds = pageCandidates.stream()
+                .map(c -> c.contract().getCustomerId())
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!pageCustomerIds.isEmpty()) {
+            customerMapper.selectBatchIds(pageCustomerIds).forEach(customer ->
+                    customerNames.put(customer.getId(), customer.getCompanyName()));
+        }
+        Map<Long, String> officeNames = new java.util.HashMap<>();
+        if (dispatchOfficeMapper != null) {
+            List<Long> pageOfficeIds = pageCandidates.stream()
+                    .map(c -> c.profile().getDispatchOfficeId())
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            if (!pageOfficeIds.isEmpty()) {
+                dispatchOfficeMapper.selectBatchIds(pageOfficeIds).forEach(office ->
+                        officeNames.put(office.getId(), office.getName()));
+            }
+        }
+        Map<Long, DocumentDelivery> latestByContract = new java.util.HashMap<>();
+        for (List<Long> chunk : idChunks(pageCandidates.stream()
+                .map(c -> c.contract().getId()).toList())) {
+            for (DocumentDelivery delivery : deliveryMapper.selectList(
+                    new LambdaQueryWrapper<DocumentDelivery>()
+                            .select(DocumentDelivery::getId, DocumentDelivery::getContractId,
+                                    DocumentDelivery::getDeliveredAt,
+                                    DocumentDelivery::getLedgerContentHash)
+                            .in(DocumentDelivery::getContractId, chunk)
+                            .eq(DocumentDelivery::getDocumentType,
+                                    ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER)
+                            .eq(DocumentDelivery::getGenerationState, "READY")
+                            .orderByDesc(DocumentDelivery::getId))) {
+                latestByContract.putIfAbsent(delivery.getContractId(), delivery);
+            }
+        }
+
+        // 保存期限・内容hashの材料（履歴・就業実績・休憩印字値）もページ分をまとめて読む。
+        com.ses.service.compliance.DispatchLedgerAssembler.BatchContext ledgerContext =
+                ledgerAssembler == null ? null : ledgerAssembler.prepareBatch(
+                        pageCandidates.stream().map(Candidate::contract).toList());
+        Map<Long, ContractComplianceProfile> pageProfiles = new java.util.HashMap<>();
+        pageCandidates.forEach(c -> pageProfiles.put(c.contract().getId(), c.profile()));
+        Map<Long, String> breakDetails = snapshotWriter.breakDetailsSnapshots(pageProfiles);
+        LocalDate today = LocalDate.now();
+
+        List<com.ses.dto.compliance.DispatchLedgerListDto> result = new ArrayList<>();
+        for (Candidate candidate : pageCandidates) {
+            Contract contract = candidate.contract();
+            ContractComplianceProfile profile = candidate.profile();
+            var employment = candidate.employment();
             com.ses.dto.compliance.DispatchLedgerListDto dto =
                     new com.ses.dto.compliance.DispatchLedgerListDto();
             dto.setContractId(contract.getId());
             dto.setContractNo(contract.getContractNo());
             dto.setEngineerId(contract.getEngineerId());
-            dto.setWorkerName(contract.getEngineerId() == null ? null
-                    : java.util.Optional.ofNullable(engineerMapper.selectById(contract.getEngineerId()))
-                            .map(com.ses.entity.Engineer::getFullName).orElse(null));
+            dto.setWorkerName(workerNames.get(contract.getEngineerId()));
             dto.setCustomerId(contract.getCustomerId());
-            dto.setCustomerName(customerName(contract));
+            dto.setCustomerName(customerNames.get(contract.getCustomerId()));
             dto.setDispatchOfficeId(profile.getDispatchOfficeId());
-            dto.setDispatchOfficeName(profile.getDispatchOfficeId() == null
-                    || dispatchOfficeMapper == null ? null
-                    : java.util.Optional.ofNullable(
-                                    dispatchOfficeMapper.selectById(profile.getDispatchOfficeId()))
-                            .map(com.ses.entity.DispatchOffice::getName).orElse(null));
-            dto.setEmploymentTermType(termType);
-            dto.setDispatchFrom(dispatchFrom);
-            dto.setDispatchTo(dispatchTo);
-            if (ledgerAssembler != null) {
-                var retention = ledgerAssembler.retentionFor(contract, profile,
-                        employment == null ? null : employment.getEmploymentEndDate(),
-                        LocalDate.now());
+            dto.setDispatchOfficeName(officeNames.get(profile.getDispatchOfficeId()));
+            dto.setEmploymentTermType(employment == null ? null
+                    : employment.getEmploymentTermType());
+            dto.setDispatchFrom(candidate.dispatchFrom());
+            dto.setDispatchTo(candidate.dispatchTo());
+            if (ledgerContext != null) {
+                var retention = ledgerAssembler.retentionForBatch(ledgerContext, contract, profile,
+                        employment == null ? null : employment.getEmploymentEndDate(), today);
                 dto.setRetentionDueDate(retention.dueDate());
                 dto.setOngoing(retention.ongoingDispatch());
             }
-            DocumentDelivery latest = deliveryMapper.selectOne(
-                    new LambdaQueryWrapper<DocumentDelivery>()
-                            .eq(DocumentDelivery::getContractId, contract.getId())
-                            .eq(DocumentDelivery::getDocumentType,
-                                    ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER)
-                            .eq(DocumentDelivery::getGenerationState, "READY")
-                            .orderByDesc(DocumentDelivery::getId)
-                            .last("LIMIT 1"));
+            DocumentDelivery latest = latestByContract.get(contract.getId());
             if (latest != null) {
                 dto.setLatestLedgerDeliveryId(latest.getId());
                 dto.setLatestLedgerStoredAt(latest.getDeliveredAt());
-                if (ledgerAssembler != null) {
-                    ContractComplianceSnapshot candidate =
-                            snapshotWriter.candidateSnapshot(contract, profile);
-                    var workerCandidate = workerSnapshotWriter.assess(contract, profile,
-                            candidate.getPartyName(), LocalDate.now()).candidate();
-                    String currentHash = ledgerAssembler.assemble(contract, profile, candidate,
-                            workerCandidate, LocalDate.now(), true).contentHash();
+                if (ledgerContext != null) {
+                    // 内容hashは台帳組立が使う項目（派遣期間・就業時刻・休憩）だけが
+                    // 効くため、候補snapshot全体（派遣先・事業所・抵触日等の解決で
+                    // 契約ごとに複数SQL）を組み立て直さず、profileの現在値から
+                    // 同じ項目だけを渡す。保管時のhashと比べる意味は変わらない。
+                    ContractComplianceSnapshot hashSnapshot = new ContractComplianceSnapshot();
+                    hashSnapshot.setDispatchFrom(profile.getDispatchPeriodStart());
+                    hashSnapshot.setDispatchTo(profile.getDispatchPeriodEnd());
+                    hashSnapshot.setWorkStartMinute(profile.getWorkStartMinute());
+                    hashSnapshot.setWorkEndMinute(profile.getWorkEndMinute());
+                    hashSnapshot.setBreakStartMinute(profile.getBreakStartMinute());
+                    hashSnapshot.setBreakEndMinute(profile.getBreakEndMinute());
+                    hashSnapshot.setBreakDetailsSnapshot(breakDetails.get(contract.getId()));
+                    ContractComplianceWorkerSnapshot worker =
+                            new ContractComplianceWorkerSnapshot();
+                    worker.setEmploymentTo(ledgerWorkerEmploymentEnd(contract, profile,
+                            employmentsByEngineer.getOrDefault(contract.getEngineerId(),
+                                    List.of()), today));
+                    String currentHash = ledgerAssembler.assembleBatch(ledgerContext, contract,
+                            profile, hashSnapshot, worker, today, true).contentHash();
                     dto.setContentChangedAfterStored(
                             !currentHash.equals(latest.getLedgerContentHash()));
                 }
             }
             result.add(dto);
         }
-        return result;
+        page.setRecords(result);
+        return page;
+    }
+
+    /** IN句を1000件ずつに割る（#1243）。 */
+    private static List<List<Long>> idChunks(List<Long> ids) {
+        List<List<Long>> chunks = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += 1000) {
+            chunks.add(ids.subList(i, Math.min(ids.size(), i + 1000)));
+        }
+        return chunks;
+    }
+
+    /**
+     * 台帳hashの保存期限部分に効く雇用終了日（#1243）。
+     * 従来の workerSnapshotWriter.assess が選ぶ雇用条件（基準日に有効な行）と
+     * 同じ選び方を、batchで読んだ行から純粋に再現する。有期だけ終了日を持ち、
+     * 無期・未登録はnull（WorkerSnapshotAssemblerと同じ）。
+     */
+    private LocalDate ledgerWorkerEmploymentEnd(
+            Contract contract, ContractComplianceProfile profile,
+            List<com.ses.entity.EngineerDispatchEmployment> rows, LocalDate today) {
+        LocalDate start = com.ses.service.compliance.ComplianceWorkerSnapshotWriter
+                .dispatchStart(contract, profile);
+        if (contract.getEngineerId() == null || start == null) {
+            return null;
+        }
+        var employment = com.ses.service.compliance.WorkerSnapshotAssembler.selectValidAt(rows,
+                com.ses.service.compliance.ComplianceWorkerSnapshotWriter
+                        .employmentReferenceDate(contract, profile, today));
+        if (employment == null
+                || !com.ses.entity.EngineerDispatchEmployment.TERM_FIXED_TERM
+                        .equals(employment.getEmploymentTermType())) {
+            return null;
+        }
+        return employment.getEmploymentEndDate();
     }
 
     /** 今の雇用条件の worker snapshot hash（未登録なら null）。 */
@@ -389,6 +611,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             throw BusinessException.of(400, "contract.compliance.profileRequired");
         }
         Long workplaceId = profile.getWorkplaceId();
+        // #1096: 雇用条件の協定対象と契約の印が食い違うまま本番帳票を作らない
+        // （雇入れ時の明示書と派遣時の明示書で反対の記載になるため）。
+        assertAgreementTargetConsistent(contract, profile);
         ContractComplianceSnapshot snapshot = snapshotWriter.ensureSnapshot(contract, profile);
 
         LocalDateTime deliveredAt = LocalDateTime.now().withNano(0);
@@ -402,12 +627,13 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         .eq(com.ses.entity.ComplianceMappingVersion::getStatus, "ACTIVE")
                         .eq(com.ses.entity.ComplianceMappingVersion::getActiveSlot, 1)
                         .last("LIMIT 1")) : null;
+        // #1090: 設定不足の理由と直す場所が分かる文にする（HRは派遣コンプライアンス管理を開けない）。
         if (activeMapping == null) {
-            throw BusinessException.of(409, "compliance.gate.invalidTransition");
+            throw BusinessException.of(409, "compliance.gate.mappingMissing");
         }
         if ((activeMapping.getEffectiveFrom() != null && asOf.isBefore(activeMapping.getEffectiveFrom()))
                 || (activeMapping.getEffectiveTo() != null && asOf.isAfter(activeMapping.getEffectiveTo()))) {
-            throw BusinessException.of(409, "compliance.gate.invalidTransition");
+            throw BusinessException.of(409, "compliance.gate.mappingOutOfPeriod");
         }
 
         // 2. Active responsible assignment for target workplace
@@ -418,12 +644,12 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         .eq(com.ses.entity.ComplianceResponsibleAssignment::getActiveSlot, 1)
                         .last("LIMIT 1")) : null;
         if (activeAssignment == null) {
-            throw BusinessException.of(409, "compliance.gate.invalidTransition");
+            throw BusinessException.of(409, "compliance.gate.assignmentMissing");
         }
         LocalDate asgFrom = activeAssignment.getEffectiveFrom() == null ? null : activeAssignment.getEffectiveFrom().toLocalDate();
         LocalDate asgTo = activeAssignment.getEffectiveTo() == null ? null : activeAssignment.getEffectiveTo().toLocalDate();
         if ((asgFrom != null && asOf.isBefore(asgFrom)) || (asgTo != null && asOf.isAfter(asgTo))) {
-            throw BusinessException.of(409, "compliance.gate.invalidTransition");
+            throw BusinessException.of(409, "compliance.gate.assignmentOutOfPeriod");
         }
 
         // 3. Valid unrevoked approval event (action = "APPROVE", countSubsequentRevokes == 0)
@@ -554,8 +780,20 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
 
         String recipientHash = ledger ? sha256Hex("NO_RECIPIENT")
                 : recipientHash(request.getRecipientContactId(), contract);
+        // 派遣先通知書の「個別契約書と違う就業条件」は、最後に交付した個別契約書との
+        // 比較結果であり snapshot の内容そのものではない（#1089）。snapshot の
+        // 内容hashからは外し、生成のたびに現在値で組み立て直して印字し、
+        // 差異が変われば別の交付として区別できるよう configHash に入れる。
+        String noticeDifferenceHash = "";
+        if (ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType())) {
+            String difference = snapshotWriter.resolvePrintedValues(contract, profile)
+                    .notificationDifferenceDetail();
+            snapshot.setNotificationDifferenceDetail(difference);
+            noticeDifferenceHash = sha256Hex(difference == null ? "" : difference);
+        }
         String configHash = sha256Hex(companyConfigHash(snapshot) + ":" + treatmentHash
-                + (ledger ? ":" + ledgerHash : ""));
+                + (ledger ? ":" + ledgerHash : "")
+                + (noticeDifferenceHash.isEmpty() ? "" : ":" + noticeDifferenceHash));
         String fieldMaskHash = sha256Hex(maskLevel());
 
         String gateSnapshotHashStr = computeGateSnapshotHash(
@@ -569,7 +807,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 workplaceId, recipientHash, configHash,
                 request.getDocumentType(), templateVersion, fieldMaskHash, deliveredAt, ledgerHash);
 
-        String businessKey = computeDeliveryBusinessKey(contractId, request.getDocumentType(), templateVersion,
+        String contentKey = computeDeliveryBusinessKey(contractId, request.getDocumentType(), templateVersion,
                 snapshot.getId(), snapshot.getSnapshotHash(),
                 workerSnapshot == null ? null : workerSnapshot.getId(),
                 workerSnapshot == null ? null : workerSnapshot.getSnapshotHash(),
@@ -577,21 +815,73 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 mappingVersionId, mappingVersionStr, mappingHashStr, reviewPolicyHashStr,
                 approvalEvent.getId(), fieldMaskHash, ledgerHash);
 
+        // 交付方法と本人の希望の確認も交付記録の同一性に入れる（#1087）。
+        // 内容が同じでも方法を変えて渡し直したら、その方法と希望確認の記録を
+        // 残さなければならない。台帳は交付ではなく保管のため従来どおり。
+        boolean wishConfirmed = Boolean.TRUE.equals(request.getRecipientWishConfirmed());
+        String businessKey = ledger ? contentKey : sha256Hex(contentKey
+                + "|method=" + request.getDeliveryMethod()
+                + "|wish=" + wishConfirmed
+                + "|wishDate=" + (wishConfirmed && request.getRecipientWishConfirmedDate() != null
+                        ? request.getRecipientWishConfirmedDate() : ""));
+
         String legacyIdempotencyKey = idempotencyKey(contractId, request.getDocumentType(), templateVersion,
                 snapshot.getSnapshotHash());
 
-        // Check if delivery already exists for businessKey or legacy idempotencyKey (R8.4, S4-6, P2-N-3)
+        // Check if delivery already exists for businessKey (R8.4, S4-6, P2-N-3)
         DocumentDelivery existing = deliveryMapper.selectOne(
                 new LambdaQueryWrapper<DocumentDelivery>()
                         .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
-                        .or(w -> w.isNull(DocumentDelivery::getDeliveryBusinessKey)
-                                .eq(DocumentDelivery::getIdempotencyKey, legacyIdempotencyKey))
                         .last("LIMIT 1"));
+        if (existing == null && ledger) {
+            // 台帳は方法の区別が無いため、legacy 行も既存として扱う。
+            existing = deliveryMapper.selectOne(
+                    new LambdaQueryWrapper<DocumentDelivery>()
+                            .isNull(DocumentDelivery::getDeliveryBusinessKey)
+                            .eq(DocumentDelivery::getIdempotencyKey, legacyIdempotencyKey)
+                            .last("LIMIT 1"));
+        }
         if (existing != null && "READY".equals(existing.getGenerationState())) {
+            // 版IDが欠けた既存行（#1106）と下書きのままの既存行（#1100）は、
+            // 再生成のときに直してから返す。
+            healRenditionVersionIds(existing);
             if (ledger) {
                 confirmStoredLedger(existing, ledgerData);
+            } else {
+                confirmDeliveryDocuments(existing);
             }
             return toDto(existing);
+        }
+        if (!ledger) {
+            // 方法だけを変えた再生成は、同じ内容の既存交付（旧形式の
+            // contentKey の行・legacy 行を含む）の PDF を使い回し、
+            // 方法と希望確認を記録した交付行だけを足す（#1087）。
+            DocumentDelivery sameContent = deliveryMapper.selectOne(
+                    new LambdaQueryWrapper<DocumentDelivery>()
+                            .eq(DocumentDelivery::getDeliveryBusinessKey, contentKey)
+                            .or(w -> w.isNull(DocumentDelivery::getDeliveryBusinessKey)
+                                    .eq(DocumentDelivery::getIdempotencyKey, legacyIdempotencyKey))
+                            .last("LIMIT 1"));
+            if (sameContent != null && "READY".equals(sameContent.getGenerationState())) {
+                if (sameDeliveryMethodAndWish(sameContent, request)) {
+                    return toDto(sameContent);
+                }
+                DocumentDelivery redelivery = copyDeliveryForMethodChange(
+                        sameContent, request, businessKey, deliveredAt);
+                try {
+                    deliveryMapper.insert(redelivery);
+                } catch (DuplicateKeyException e) {
+                    DocumentDelivery concurrent = deliveryMapper.selectOne(
+                            new LambdaQueryWrapper<DocumentDelivery>()
+                                    .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
+                                    .last("LIMIT 1"));
+                    if (concurrent != null) {
+                        return toDto(concurrent);
+                    }
+                    throw e;
+                }
+                return toDto(redelivery);
+            }
         }
 
         // 3 Renditions generation: FULL, MASK, LIMITED sharing single rendition_group_id (§9.1)
@@ -601,25 +891,20 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 documentGenerator.build(contract, snapshot, request.getDocumentType(), "FULL", engineerName, workerSnapshot, false, treatment, ledgerData),
                 messageSource);
         String fullSha256 = sha256HexBytes(fullPdf);
-        Document fullDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "FULL", fullPdf, treatmentHash, ledgerHash);
+        Document fullDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "FULL", fullPdf, treatmentHash + noticeDifferenceHash, ledgerHash);
 
         byte[] maskPdf = documentGenerator.toPdf(
                 documentGenerator.build(contract, snapshot, request.getDocumentType(), "MASK", engineerName, workerSnapshot, false, treatment, ledgerData),
                 messageSource);
         String maskSha256 = sha256HexBytes(maskPdf);
-        Document maskDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "MASK", maskPdf, treatmentHash, ledgerHash);
+        Document maskDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "MASK", maskPdf, treatmentHash + noticeDifferenceHash, ledgerHash);
 
         byte[] limitedPdf = documentGenerator.toPdf(
                 documentGenerator.build(contract, snapshot, request.getDocumentType(), "LIMITED", engineerName, workerSnapshot, false, treatment, ledgerData),
                 messageSource);
         String limitedSha256 = sha256HexBytes(limitedPdf);
-        Document limitedDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "LIMITED", limitedPdf, treatmentHash, ledgerHash);
-        if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
-            // 明示書は確定して保存期間（初期値3年）を付ける（#1026）。
-            documentService.confirmIfDraft(fullDoc.getId());
-            documentService.confirmIfDraft(maskDoc.getId());
-            documentService.confirmIfDraft(limitedDoc.getId());
-        }
+        Document limitedDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "LIMITED", limitedPdf, treatmentHash + noticeDifferenceHash, ledgerHash);
+        // 交付した法定帳票は種類を問わず確定する（#1100）。
         if (ledger) {
             // 台帳は「確定して保管」として文書台帳へ確定し、保存期限を固定する（#1023）。
             // 派遣中・労働契約継続中で期限が未確定なら未設定のままにし、廃棄候補にしない。
@@ -628,11 +913,32 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             documentService.confirmWithRetentionUntil(fullDoc.getId(), retentionUntil);
             documentService.confirmWithRetentionUntil(maskDoc.getId(), retentionUntil);
             documentService.confirmWithRetentionUntil(limitedDoc.getId(), retentionUntil);
+        } else if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
+            // 明示書は確定して保存期間（初期値3年）を付ける（#1026）。
+            documentService.confirmIfDraft(fullDoc.getId());
+            documentService.confirmIfDraft(maskDoc.getId());
+            documentService.confirmIfDraft(limitedDoc.getId());
+        } else {
+            java.time.LocalDate retentionUntil = dispatchRetentionUntil(
+                    snapshot.getDispatchTo(), deliveredAt.toLocalDate());
+            documentService.confirmWithRetentionUntil(fullDoc.getId(), retentionUntil);
+            documentService.confirmWithRetentionUntil(maskDoc.getId(), retentionUntil);
+            documentService.confirmWithRetentionUntil(limitedDoc.getId(), retentionUntil);
         }
 
-        DocumentVersion fullVersion = documentVersionMapper.findLatestByDocumentId(fullDoc.getId());
-        DocumentVersion maskVersion = documentVersionMapper.findLatestByDocumentId(maskDoc.getId());
-        DocumentVersion limitedVersion = documentVersionMapper.findLatestByDocumentId(limitedDoc.getId());
+        // 文書・版は registerGenerated が別transactionでcommitする。外枠transactionの
+        // 通常SELECT（REPEATABLE READ snapshot）では初回生成の版が見えず版IDがNULLに
+        // なり、downloadが全項目版へ落ちて伏せ字が漏れた（#1106）。current readで読む
+        // （#550と同じ扱い）。読めなければ交付記録を作らずに止める（fail-closed）。
+        DocumentVersion fullVersion = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), fullDoc.getId());
+        DocumentVersion maskVersion = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), maskDoc.getId());
+        DocumentVersion limitedVersion = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), limitedDoc.getId());
+        if (fullVersion == null || maskVersion == null || limitedVersion == null) {
+            throw BusinessException.of(409, "contract.compliance.versionConflict");
+        }
 
         DocumentDelivery delivery = new DocumentDelivery();
         delivery.setTenantId(tenantId());
@@ -760,6 +1066,12 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             ledgerData = ledgerAssembler.assemble(contract, profile, snapshot, workerSnapshot,
                     deliveredAt.toLocalDate(), false);
         }
+        if (ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType())) {
+            // 差異は snapshot の固定値ではなく現在値で組み立てる（#1089）。
+            snapshot.setNotificationDifferenceDetail(
+                    snapshotWriter.resolvePrintedValues(contract, profile)
+                            .notificationDifferenceDetail());
+        }
         ComplianceDocumentGenerator.Content content = documentGenerator.build(
                 contract, snapshot, request.getDocumentType(), viewerMask, engineerName, workerSnapshot, true, treatment, ledgerData);
         // 台帳の今の内容は印刷して使うため透かしを付けず、作成日と「今の内容」を印字する。
@@ -769,7 +1081,8 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ComplianceDocumentDeliveryDto confirm(Long contractId, Long deliveryId, String note) {
+    public ComplianceDocumentDeliveryDto confirm(Long contractId, Long deliveryId, String note,
+                                                 LocalDate receivedDate) {
         Contract contract = requireVisibleContract(contractId);
         requireComplianceAccess();
         requireWritable();
@@ -784,11 +1097,12 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             // 台帳は渡す相手がいないため受領確認を求めない（#1023）。
             throw BusinessException.of(400, "contract.compliance.ledgerNoReceiptConfirmation");
         }
+        // #1092: 受領済みへの再操作は成功扱いにせず止める（古い画面の二度押し対策）。
         if (delivery.getConfirmedAt() != null) {
-            return toDto(delivery);
+            throw BusinessException.of(409, "contract.compliance.alreadyConfirmed");
         }
-        delivery.setConfirmedAt(LocalDateTime.now());
-        delivery.setConfirmationNote(note);
+        delivery.setConfirmedAt(confirmedAt(receivedDate));
+        delivery.setConfirmationNote(note == null || note.isBlank() ? null : note.trim());
         int rows = deliveryMapper.updateById(delivery);
         if (rows == 0) {
             throw BusinessException.of(409, "contract.compliance.versionConflict");
@@ -808,22 +1122,34 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if (delivery.getGenerationState() != null && !"READY".equals(delivery.getGenerationState())) {
             throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
+        // 待遇明示書は区分版でも営業・マネージャーには渡さない（#1026）。
+        // 生成・プレビュー・受領確認と同じく管理者・HRだけ。本人は本人向け入口を使う。
+        if (ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
+            com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
+        }
         if (ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER.equals(delivery.getDocumentType())
                 && "営業".equals(SecurityUtils.currentRole())) {
             // 台帳は営業には渡さない（#1023。マネージャーは本文を隠した版）。
             throw BusinessException.of(403, "error.accessDenied");
         }
 
+        // 版IDが欠けた既存行は、保存済みのsha256から版を特定して直す（#1106）。
+        healRenditionVersionIds(delivery);
+
+        // 見る人の区分の版だけを渡す。区分の版が特定できないときは全項目版へ
+        // 落とさずに止める（#1106。以前は版IDがNULLだとdocument_idの全項目版を
+        // 誰にでも渡していた）。全項目を見てよい人だけ、版分け前の旧記録に限り
+        // document_idの最新版へ落とせる。
         String viewerMask = maskLevel();
         Long versionId = null;
         String expectedSha256 = null;
-        if ("LIMITED".equals(viewerMask) && delivery.getLimitedDocumentVersionId() != null) {
+        if ("LIMITED".equals(viewerMask)) {
             versionId = delivery.getLimitedDocumentVersionId();
             expectedSha256 = delivery.getLimitedDocumentSha256();
-        } else if ("MASK".equals(viewerMask) && delivery.getMaskDocumentVersionId() != null) {
+        } else if ("MASK".equals(viewerMask)) {
             versionId = delivery.getMaskDocumentVersionId();
             expectedSha256 = delivery.getMaskDocumentSha256();
-        } else if (delivery.getFullDocumentVersionId() != null) {
+        } else {
             versionId = delivery.getFullDocumentVersionId();
             expectedSha256 = delivery.getFullDocumentSha256();
         }
@@ -831,8 +1157,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         DocumentVersion version = null;
         if (versionId != null) {
             version = documentVersionMapper.selectById(versionId);
-        } else if (delivery.getDocumentId() != null) {
+        } else if ("FULL".equals(viewerMask) && delivery.getDocumentId() != null) {
             version = documentVersionMapper.findLatestByDocumentId(delivery.getDocumentId());
+        } else {
+            throw BusinessException.of(403, "error.accessDenied");
         }
 
         if (version == null || !"CLEAN".equals(version.getScanStatus())) {
@@ -946,7 +1274,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         }
     }
 
-    /** download時にviewer roleで適用するmask（営業=LIMITED、マネージャー=MASK、管理者/HR=FULL）。 */
+    /**
+     * download時にviewer roleで適用するmask（営業=LIMITED、マネージャー=MASK、管理者/HR=FULL）。
+     * 未知のroleを全項目版へ落とさない（fail-closed）。
+     */
     private String maskLevel() {
         String role = SecurityUtils.currentRole();
         if ("営業".equals(role)) {
@@ -955,7 +1286,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if ("マネージャー".equals(role)) {
             return "MASK";
         }
-        return "FULL";
+        if ("管理者".equals(role) || "HR".equals(role)) {
+            return "FULL";
+        }
+        throw BusinessException.of(403, "error.accessDenied");
     }
 
     @org.springframework.beans.factory.annotation.Value("${spring.jackson.time-zone:#{null}}")
@@ -1050,8 +1384,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 com.ses.dto.document.DocumentRegisterRequest.builder()
                         .documentType(documentType)
                         .direction("DISPATCH_LEDGER".equals(documentType) ? "INTERNAL" : "OUTGOING")
-                        .title(messageSource.getMessage("doc.title." + documentType,
-                                null, documentType, java.util.Locale.JAPANESE))
+                        .title(renditionTitle(documentType, renditionLevel))
                         .counterpartyType(statement || ledger ? "INTERNAL" : "CUSTOMER")
                         .counterpartyId(statement || ledger ? null : contract.getCustomerId())
                         .counterpartyNameSnapshot(statement || ledger ? null : customerName(contract))
@@ -1281,12 +1614,15 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
 
         int templateVersion = templateVersion(ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT);
         String treatmentHash = sha256Hex(treatment.toString());
+        // 交付方法も同一性に入れる（#1087と同型。方法を変えたら記録を残す）。
         String businessKey = sha256Hex("HIRING_TREATMENT:" + engineerId + ":v" + templateVersion
-                + ":" + treatmentHash);
+                + ":" + treatmentHash + "|method=" + deliveryMethod);
         DocumentDelivery existing = deliveryMapper.selectOne(new LambdaQueryWrapper<DocumentDelivery>()
                 .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
                 .last("LIMIT 1"));
         if (existing != null && "READY".equals(existing.getGenerationState())) {
+            healRenditionVersionIds(existing);
+            confirmDeliveryDocuments(existing);
             return toDto(existing);
         }
 
@@ -1303,7 +1639,13 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                     level, engineer.getFullName(), null, false, treatment), messageSource);
             Document doc = registerHiringRendition(engineer, templateVersion, treatmentHash, level, pdf);
             documentService.confirmIfDraft(doc.getId());
-            DocumentVersion version = documentVersionMapper.findLatestByDocumentId(doc.getId());
+            // 初回生成の版は外枠transactionのsnapshotから見えないためcurrent readで
+            // 読む（#1106）。読めなければ交付記録を作らずに止める。
+            DocumentVersion version = documentVersionMapper
+                    .findLatestByTenantAndDocumentIdForUpdate(tenantId(), doc.getId());
+            if (version == null) {
+                throw BusinessException.of(409, "contract.compliance.versionConflict");
+            }
             if ("FULL".equals(level)) {
                 fullDoc = doc;
                 fullVersion = version;
@@ -1354,14 +1696,14 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ComplianceDocumentDeliveryDto confirmHiringTreatmentStatement(
-            Long engineerId, Long deliveryId, String note) {
+            Long engineerId, Long deliveryId, String note, LocalDate receivedDate) {
         com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
         DocumentDelivery delivery = requireHiringDelivery(engineerId, deliveryId);
         if (delivery.getConfirmedAt() != null) {
-            return toDto(delivery);
+            throw BusinessException.of(409, "contract.compliance.alreadyConfirmed");
         }
-        delivery.setConfirmedAt(LocalDateTime.now());
-        delivery.setConfirmationNote(note);
+        delivery.setConfirmedAt(confirmedAt(receivedDate));
+        delivery.setConfirmationNote(note == null || note.isBlank() ? null : note.trim());
         if (deliveryMapper.updateById(delivery) == 0) {
             throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
@@ -1376,6 +1718,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if (delivery.getGenerationState() != null && !"READY".equals(delivery.getGenerationState())) {
             throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
+        // 本人・管理者・HRだけが全項目版を見る入口。版IDが欠けた既存行は
+        // sha256から直し、それでも無ければ版分け前の旧記録としてdocument_idを
+        // 使う（どちらも全項目版なので区分の取り違えにはならない、#1106）。
+        healRenditionVersionIds(delivery);
         DocumentVersion version = delivery.getFullDocumentVersionId() == null
                 ? documentVersionMapper.findLatestByDocumentId(delivery.getDocumentId())
                 : documentVersionMapper.selectById(delivery.getFullDocumentVersionId());
@@ -1416,6 +1762,97 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         throw BusinessException.of(403, "error.forbidden");
     }
 
+    /** #1092: 受け取った日（省略時は今日）。未来日は受け付けない。今日は現在時刻、過去日はその日の開始時刻で記録する。 */
+    private LocalDateTime confirmedAt(LocalDate receivedDate) {
+        LocalDate today = LocalDate.now();
+        if (receivedDate == null || receivedDate.equals(today)) {
+            return LocalDateTime.now();
+        }
+        if (receivedDate.isAfter(today)) {
+            throw BusinessException.of(400, "contract.compliance.receivedDateFuture");
+        }
+        return receivedDate.atStartOfDay();
+    }
+
+    /**
+     * #1096: 契約の協定対象の印と、要員の雇用条件（派遣開始日に適用される行）の
+     * 協定対象が食い違う場合は本番生成を止める。雇用条件が未登録・印が未入力の
+     * 場合は従来どおり不足項目の判定に委ねる（ここでは止めない）。
+     */
+    private void assertAgreementTargetConsistent(Contract contract,
+                                                 ContractComplianceProfile profile) {
+        if (contract == null || profile == null || contract.getEngineerId() == null) {
+            return;
+        }
+        LocalDate asOf = profile.getDispatchPeriodStart() != null
+                ? profile.getDispatchPeriodStart() : LocalDate.now();
+        com.ses.entity.EngineerDispatchEmployment employment =
+                applicableEmployment(contract.getEngineerId(), asOf);
+        if (employment == null || employment.getAgreementTargetFlag() == null) {
+            return;
+        }
+        boolean employmentTarget = Integer.valueOf(1).equals(employment.getAgreementTargetFlag());
+        boolean contractTarget = Integer.valueOf(1).equals(profile.getAgreementTargetFlag());
+        if (employmentTarget != contractTarget) {
+            throw BusinessException.of(400,
+                    "contract.compliance.treatmentScheme.agreementTargetEmploymentMismatch");
+        }
+    }
+
+    // ===== 本人向け明示書（#1091。雇入れ時・派遣時の待遇明示書と就業条件明示書） =====
+
+    /** 本人に渡す帳票種別。派遣先通知書・台帳・個別契約書は本人のものではないため含めない。 */
+    private static final java.util.Set<String> MY_DOCUMENT_TYPES = java.util.Set.of(
+            ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
+            ComplianceDocumentGenerator.TYPE_DISPATCH_TREATMENT,
+            ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS);
+
+    @Override
+    public List<ComplianceDocumentDeliveryDto> listMyDocuments(Long engineerId) {
+        assertHiringStatementViewer(engineerId);
+        return deliveryMapper.selectList(new LambdaQueryWrapper<DocumentDelivery>()
+                        .eq(DocumentDelivery::getEngineerId, engineerId)
+                        .in(DocumentDelivery::getDocumentType, MY_DOCUMENT_TYPES)
+                        .orderByDesc(DocumentDelivery::getId))
+                .stream().map(this::toDto).toList();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public byte[] downloadMyDocument(Long engineerId, Long deliveryId) {
+        assertHiringStatementViewer(engineerId);
+        DocumentDelivery delivery = deliveryId == null ? null : deliveryMapper.selectById(deliveryId);
+        if (delivery == null || !java.util.Objects.equals(engineerId, delivery.getEngineerId())
+                || !MY_DOCUMENT_TYPES.contains(delivery.getDocumentType())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (delivery.getGenerationState() != null && !"READY".equals(delivery.getGenerationState())) {
+            throw BusinessException.of(409, "contract.compliance.versionConflict");
+        }
+        DocumentVersion version = delivery.getFullDocumentVersionId() == null
+                ? documentVersionMapper.findLatestByDocumentId(delivery.getDocumentId())
+                : documentVersionMapper.selectById(delivery.getFullDocumentVersionId());
+        if (version == null || !"CLEAN".equals(version.getScanStatus())) {
+            throw BusinessException.of(403, "error.file.scanNotReady");
+        }
+        recordAccessLog(delivery.getDocumentId(), version.getId());
+        try {
+            byte[] pdfBytes = documentStorage.readAll(version.getStorageKey());
+            if (pdfBytes == null || pdfBytes.length == 0) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+            if (version.getSha256() != null && !version.getSha256().isBlank()
+                    && !version.getSha256().equalsIgnoreCase(sha256HexBytes(pdfBytes))) {
+                throw BusinessException.of(500, "error.file.readFailed");
+            }
+            return pdfBytes;
+        } catch (BusinessException be) {
+            throw be;
+        } catch (Exception e) {
+            throw BusinessException.of(500, "error.file.readFailed");
+        }
+    }
+
     private DocumentDelivery requireHiringDelivery(Long engineerId, Long deliveryId) {
         DocumentDelivery delivery = deliveryId == null ? null : deliveryMapper.selectById(deliveryId);
         if (delivery == null || !java.util.Objects.equals(engineerId, delivery.getEngineerId())
@@ -1431,10 +1868,8 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 com.ses.dto.document.DocumentRegisterRequest.builder()
                         .documentType(ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT)
                         .direction("OUTGOING")
-                        .title(messageSource.getMessage(
-                                "doc.title." + ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
-                                null, ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT,
-                                java.util.Locale.JAPANESE))
+                        .title(renditionTitle(
+                                ComplianceDocumentGenerator.TYPE_HIRING_TREATMENT, renditionLevel))
                         .counterpartyType("INTERNAL")
                         .transactionDate(LocalDate.now())
                         .sourceType("COMPLIANCE_DELIVERY_RENDITION")
@@ -1462,10 +1897,12 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                                 .eq(com.ses.entity.ComplianceMappingVersion::getStatus, "ACTIVE")
                                 .eq(com.ses.entity.ComplianceMappingVersion::getActiveSlot, 1)
                                 .last("LIMIT 1"));
-        if (activeMapping == null
-                || (activeMapping.getEffectiveFrom() != null && asOf.isBefore(activeMapping.getEffectiveFrom()))
+        if (activeMapping == null) {
+            throw BusinessException.of(409, "compliance.gate.mappingMissing");
+        }
+        if ((activeMapping.getEffectiveFrom() != null && asOf.isBefore(activeMapping.getEffectiveFrom()))
                 || (activeMapping.getEffectiveTo() != null && asOf.isAfter(activeMapping.getEffectiveTo()))) {
-            throw BusinessException.of(409, "compliance.gate.invalidTransition");
+            throw BusinessException.of(409, "compliance.gate.mappingOutOfPeriod");
         }
         boolean approved = false;
         if (approvalEventMapper != null) {
@@ -1574,13 +2011,24 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         .eq(com.ses.entity.EngineerDispatchEmployment::getEngineerId, engineerId)
                         .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getValidFrom)
                         .orderByDesc(com.ses.entity.EngineerDispatchEmployment::getId));
+        return applicableEmployment(rows, asOf);
+    }
+
+    /**
+     * batchで読んだ雇用条件の行から基準日の行を選ぶ（#1243）。
+     * rows は validFrom 降順・id 降順であること（単件版のSQLと同じ並び）。
+     */
+    private com.ses.entity.EngineerDispatchEmployment applicableEmployment(
+            List<com.ses.entity.EngineerDispatchEmployment> rows, LocalDate asOf) {
         for (com.ses.entity.EngineerDispatchEmployment row : rows) {
-            if (!row.getValidFrom().isAfter(asOf)
+            if (row.getValidFrom() != null && !row.getValidFrom().isAfter(asOf)
                     && (row.getValidTo() == null || !row.getValidTo().isBefore(asOf))) {
                 return row;
             }
         }
-        return rows.stream().filter(r -> !r.getValidFrom().isAfter(asOf)).findFirst().orElse(null);
+        return rows.stream()
+                .filter(r -> r.getValidFrom() != null && !r.getValidFrom().isAfter(asOf))
+                .findFirst().orElse(null);
     }
 
     private LocalDate laborAgreementValidTo(Long laborAgreementId) {
@@ -1648,6 +2096,118 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
 
 
     /**
+     * 法定文書台帳で3つの版（全項目・伏せ字・限定）を見分けられるよう、
+     * タイトルへ版の区分を付ける（#1100）。タイトルは従来どおり日本語で保存する。
+     */
+    private String renditionTitle(String documentType, String renditionLevel) {
+        String title = messageSource.getMessage("doc.title." + documentType,
+                null, documentType, java.util.Locale.JAPANESE);
+        String level = messageSource.getMessage("doc.rendition." + renditionLevel,
+                null, renditionLevel, java.util.Locale.JAPANESE);
+        return title + "（" + level + "）";
+    }
+
+    /**
+     * 就業条件明示書・派遣先通知書・個別契約書の保存期限（#1100）。
+     * 文書種別の保存年数は3年・起算は派遣終了（DISPATCH_END）のため、
+     * 派遣が終わっていれば終了日から3年、派遣中は台帳（#1023）と同じく
+     * 未確定（null）にして廃棄候補にしない。再生成で延ばす方向だけに動く。
+     */
+    private static java.time.LocalDate dispatchRetentionUntil(java.time.LocalDate dispatchTo,
+                                                              java.time.LocalDate asOf) {
+        if (dispatchTo == null || asOf == null || !dispatchTo.isBefore(asOf)) {
+            return null;
+        }
+        return dispatchTo.plusYears(3);
+    }
+
+    /**
+     * 版IDがNULLの既存交付記録を、保存済みのsha256と版のbusinessKeyから
+     * 特定して直す（#1106）。sha256も無い行は特定できないので触らない
+     * （download側で伏せ字対象者には渡さずに止める）。
+     */
+    private void healRenditionVersionIds(DocumentDelivery delivery) {
+        boolean changed = false;
+        if (delivery.getFullDocumentVersionId() == null) {
+            DocumentVersion version = findRenditionVersion(delivery, "FULL",
+                    delivery.getFullDocumentSha256());
+            if (version != null) {
+                delivery.setFullDocumentVersionId(version.getId());
+                changed = true;
+            }
+        }
+        if (delivery.getMaskDocumentVersionId() == null) {
+            DocumentVersion version = findRenditionVersion(delivery, "MASK",
+                    delivery.getMaskDocumentSha256());
+            if (version != null) {
+                delivery.setMaskDocumentVersionId(version.getId());
+                changed = true;
+            }
+        }
+        if (delivery.getLimitedDocumentVersionId() == null) {
+            DocumentVersion version = findRenditionVersion(delivery, "LIMITED",
+                    delivery.getLimitedDocumentSha256());
+            if (version != null) {
+                delivery.setLimitedDocumentVersionId(version.getId());
+                changed = true;
+            }
+        }
+        if (changed) {
+            deliveryMapper.updateById(delivery);
+        }
+    }
+
+    private DocumentVersion findRenditionVersion(DocumentDelivery delivery, String level,
+                                                 String sha256) {
+        if (sha256 == null || sha256.isBlank()) {
+            return null;
+        }
+        String businessKey = delivery.getContractId() != null
+                ? "COMPLIANCE:" + delivery.getContractId() + ":"
+                        + delivery.getDocumentType() + ":" + level
+                : "COMPLIANCE:HIRING:" + delivery.getEngineerId() + ":"
+                        + delivery.getDocumentType() + ":" + level;
+        List<DocumentVersion> versions = documentVersionMapper.selectList(
+                new LambdaQueryWrapper<DocumentVersion>()
+                        .eq(DocumentVersion::getTenantId, delivery.getTenantId())
+                        .eq(DocumentVersion::getSourceType, "COMPLIANCE_DELIVERY_RENDITION")
+                        .eq(DocumentVersion::getBusinessKey, businessKey)
+                        .eq(DocumentVersion::getSha256, sha256)
+                        .orderByDesc(DocumentVersion::getId)
+                        .last("LIMIT 1"));
+        return versions.isEmpty() ? null : versions.get(0);
+    }
+
+    /**
+     * 既存交付記録の3つの版を確定する（#1100。再生成のときに下書きのままの
+     * 既存行を直す）。台帳は保存期限の計算が別（confirmStoredLedger）なので除く。
+     */
+    private void confirmDeliveryDocuments(DocumentDelivery delivery) {
+        java.util.Set<Long> documentIds = new java.util.LinkedHashSet<>();
+        if (delivery.getDocumentId() != null) {
+            documentIds.add(delivery.getDocumentId());
+        }
+        for (Long versionId : new Long[]{delivery.getFullDocumentVersionId(),
+                delivery.getMaskDocumentVersionId(), delivery.getLimitedDocumentVersionId()}) {
+            if (versionId != null) {
+                DocumentVersion version = documentVersionMapper.selectById(versionId);
+                if (version != null && version.getDocumentId() != null) {
+                    documentIds.add(version.getDocumentId());
+                }
+            }
+        }
+        if (ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
+            documentIds.forEach(documentService::confirmIfDraft);
+            return;
+        }
+        java.time.LocalDate retentionUntil = dispatchRetentionUntil(
+                delivery.getEffectiveTo(), java.time.LocalDate.now());
+        for (Long documentId : documentIds) {
+            documentService.confirmWithRetentionUntil(documentId, retentionUntil);
+        }
+    }
+
+    /**
      * 既に保管済みの台帳を再び「確定して保管」したとき、文書台帳の確定と
      * 保存期限を今の計算へそろえる（期限は延ばす方向だけ、#1023）。
      */
@@ -1677,6 +2237,76 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             delivery.setLedgerRetentionDueDate(ledgerData.retention().dueDate());
             deliveryMapper.updateById(delivery);
         }
+    }
+
+    /** 既存交付の方法・希望確認が今回の指定と同じか（#1087）。 */
+    private boolean sameDeliveryMethodAndWish(DocumentDelivery existing,
+                                              ComplianceDocumentGenerateRequest request) {
+        boolean wishConfirmed = Boolean.TRUE.equals(request.getRecipientWishConfirmed());
+        boolean existingWish = Integer.valueOf(1).equals(existing.getRecipientWishConfirmedFlag());
+        return java.util.Objects.equals(existing.getDeliveryMethod(), request.getDeliveryMethod())
+                && existingWish == wishConfirmed
+                && (!wishConfirmed || java.util.Objects.equals(
+                        existing.getRecipientWishConfirmedDate(),
+                        request.getRecipientWishConfirmedDate()));
+    }
+
+    /**
+     * 同じ内容を別の方法で渡し直した交付行（#1087）。PDF・snapshot・gate の
+     * 記録は既存行を引き継ぎ、方法・希望確認・交付日時だけを今回の値にする。
+     * 受領確認は渡し直し分としては未確認に戻す。
+     */
+    private DocumentDelivery copyDeliveryForMethodChange(DocumentDelivery source,
+                                                         ComplianceDocumentGenerateRequest request,
+                                                         String businessKey,
+                                                         LocalDateTime deliveredAt) {
+        DocumentDelivery copy = new DocumentDelivery();
+        copy.setTenantId(source.getTenantId());
+        copy.setContractId(source.getContractId());
+        copy.setEngineerId(source.getEngineerId());
+        copy.setDocumentId(source.getDocumentId());
+        copy.setDocumentType(source.getDocumentType());
+        copy.setTemplateVersion(source.getTemplateVersion());
+        copy.setEffectiveFrom(source.getEffectiveFrom());
+        copy.setEffectiveTo(source.getEffectiveTo());
+        copy.setSnapshotHash(source.getSnapshotHash());
+        copy.setRecipientContactId(source.getRecipientContactId());
+        copy.setRecipientNameSnapshot(source.getRecipientNameSnapshot());
+        copy.setRecipientEmailSnapshot(source.getRecipientEmailSnapshot());
+        copy.setDeliveryMethod(request.getDeliveryMethod());
+        if (Boolean.TRUE.equals(request.getRecipientWishConfirmed())) {
+            copy.setRecipientWishConfirmedFlag(1);
+            copy.setRecipientWishConfirmedDate(request.getRecipientWishConfirmedDate());
+        }
+        copy.setDeliveryStatus("DELIVERED");
+        copy.setDeliveredAt(deliveredAt);
+        copy.setIdempotencyKey(businessKey);
+        copy.setMappingVersionId(source.getMappingVersionId());
+        copy.setMappingVersion(source.getMappingVersion());
+        copy.setMappingHash(source.getMappingHash());
+        copy.setReviewPolicyHash(source.getReviewPolicyHash());
+        copy.setGateEvaluatedAt(source.getGateEvaluatedAt());
+        copy.setGateSnapshotHash(source.getGateSnapshotHash());
+        copy.setProfileSnapshotId(source.getProfileSnapshotId());
+        copy.setProfileSnapshotHash(source.getProfileSnapshotHash());
+        copy.setWorkerSnapshotId(source.getWorkerSnapshotId());
+        copy.setWorkerSnapshotHash(source.getWorkerSnapshotHash());
+        copy.setWorkplaceId(source.getWorkplaceId());
+        copy.setRenderInputHash(source.getRenderInputHash());
+        copy.setRecipientDisplaySnapshotHash(source.getRecipientDisplaySnapshotHash());
+        copy.setCompanyConfigSnapshotHash(source.getCompanyConfigSnapshotHash());
+        copy.setFieldMaskPolicyHash(source.getFieldMaskPolicyHash());
+        copy.setRenderEngineVersion(source.getRenderEngineVersion());
+        copy.setRenditionGroupId(source.getRenditionGroupId());
+        copy.setFullDocumentVersionId(source.getFullDocumentVersionId());
+        copy.setFullDocumentSha256(source.getFullDocumentSha256());
+        copy.setMaskDocumentVersionId(source.getMaskDocumentVersionId());
+        copy.setMaskDocumentSha256(source.getMaskDocumentSha256());
+        copy.setLimitedDocumentVersionId(source.getLimitedDocumentVersionId());
+        copy.setLimitedDocumentSha256(source.getLimitedDocumentSha256());
+        copy.setDeliveryBusinessKey(businessKey);
+        copy.setGenerationState("READY");
+        return copy;
     }
 
     private ComplianceDocumentDeliveryDto toDto(DocumentDelivery delivery) {

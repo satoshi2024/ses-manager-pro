@@ -239,6 +239,28 @@ class BpOrderServiceImplTest {
     }
 
     @Test
+    void issue_BPポータル組織へ注文書発行を通知する() {
+        // #1203: 注文書の発行・差し替えをBPへ知らせる（以前は支払済メールだけだった）
+        com.ses.service.portal.PortalNotificationService notification =
+                Mockito.mock(com.ses.service.portal.PortalNotificationService.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
+                provider = Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(notification);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "portalNotificationServiceProvider", provider);
+
+        BpOrderDto dto = service.issue(10L, new BpOrderIssueRequest());
+
+        verify(notification).notifyBpOrganization(eq(20L), eq("BP_ORDER_ISSUED"),
+                eq("portal.notification.bpOrderIssued.subject"),
+                eq("portal.notification.bpOrderIssued.body"),
+                Mockito.argThat(args -> args != null && args.length == 2
+                        && dto.getOrderNo().equals(args[0]) && Integer.valueOf(1).equals(args[1])),
+                eq("/portal/bp"));
+    }
+
+    @Test
     void issue_snapshotとDTOに顧客名と売単価が漏れない() {
         BpOrderDto dto = service.issue(10L, new BpOrderIssueRequest());
 
@@ -400,6 +422,30 @@ class BpOrderServiceImplTest {
         assertTrue(req.getValue().getVersionDiscriminator().startsWith("1:"));
         assertTrue(req.getValue().getVersionDiscriminator().length() > 10);
         assertEquals(3L, req.getValue().getCreatedBy());
+    }
+
+    /** #1205: 受領確認（PORTAL）を先に押しても、注文請書は後から提出できる。 */
+    @Test
+    void uploadAcknowledgement_受領確認の後でも提出できる() {
+        BpOrder order = issuedOrder(1L, 1);
+        order.setContentSnapshotJson("{\"monthlyAmount\":600000}");
+        order.setAcknowledgedAt(LocalDateTime.of(2026, 5, 2, 10, 0));
+        order.setAcknowledgedBy(50L);
+        order.setAckMethod("PORTAL");
+        when(bpOrderMapper.selectOne(any())).thenReturn(order);
+        when(bpOrderMapper.update(any(), any())).thenAnswer(inv -> {
+            order.setAckMethod("UPLOAD");
+            order.setAckDocumentId(900L);
+            return 1;
+        });
+        when(bpOrderMapper.selectById(1L)).thenReturn(order);
+
+        BpOrderDto dto = service.uploadAcknowledgement(1L, 20L, 50L, ackPdf());
+
+        assertEquals("UPLOAD", dto.getAckMethod());
+        // 受領日時は最初の受領確認のまま
+        assertEquals(LocalDateTime.of(2026, 5, 2, 10, 0), dto.getAcknowledgedAt());
+        verify(documentService).registerReceived(any(), any());
     }
 
     @Test

@@ -135,7 +135,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" th:text="#{document.disposal.modalTitle}">文書廃棄申請</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
             </div>
             <div class="modal-body">
                 <p class="small text-muted" th:text="#{document.disposal.modalDesc}">保存期限が経過した文書の廃棄を申請します。管理者の承認後に物理削除が実行されます。</p>

@@ -23,7 +23,10 @@ public record ContractDocumentListDto(
         LocalDateTime lastSyncedAt,
         String operationId,
         boolean signedPdfAvailable,
-        boolean certificateAvailable) {
+        boolean certificateAvailable,
+        String cloudsignDocumentId,
+        String declineComment,
+        String cancelKind) {
 
     public static ContractDocumentListDto of(ContractDocument d) {
         return new ContractDocumentListDto(
@@ -41,6 +44,9 @@ public record ContractDocumentListDto(
                 d.getLastSyncedAt(),
                 d.getOperationId(),
                 d.getSignedArchiveDocumentId() != null || (d.getSignedPdfPath() != null && !d.getSignedPdfPath().isBlank()),
-                d.getCertificateArchiveDocumentId() != null || (d.getCertificatePath() != null && !d.getCertificatePath().isBlank()));
+                d.getCertificateArchiveDocumentId() != null || (d.getCertificatePath() != null && !d.getCertificatePath().isBlank()),
+                d.getCloudsignDocumentId(),
+                d.getDeclineComment(),
+                d.getCancelKind());
     }
 }

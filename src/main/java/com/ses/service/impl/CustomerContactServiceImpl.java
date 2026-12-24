@@ -170,6 +170,21 @@ public class CustomerContactServiceImpl implements CustomerContactService {
     }
 
     @Override
+    public Recipient resolvePrimaryRecipient(Long customerId, LocalDate asOf) {
+        assertCustomerScope(customerId);
+        LocalDate target = asOf != null ? asOf : LocalDate.now(clock);
+        // selectListForTenant は valid_from 降順。主担当の期間重複は登録時に禁止しているため、
+        // 基準日時点で有効な主担当は高々1人だが、メール未登録の主担当は宛先にできないので除く。
+        return mapper.selectListForTenant(customerId, currentTenant(), "有効", target, null)
+                .stream()
+                .filter(c -> Integer.valueOf(1).equals(c.getPrimaryFlag())
+                        && c.getEmail() != null && !c.getEmail().isBlank())
+                .findFirst()
+                .map(c -> new Recipient(c.getId(), c.getEmail()))
+                .orElse(null);
+    }
+
+    @Override
     public CustomerContact getOwnedOrThrow(Long customerId, Long contactId) {
         assertCustomerScope(customerId);
         CustomerContact contact = mapper.selectByIdForTenant(contactId, customerId, currentTenant());

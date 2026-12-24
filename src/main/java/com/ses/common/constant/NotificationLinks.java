@@ -231,10 +231,13 @@ public final class NotificationLinks {
         return "/lifecycle/" + caseId;
     }
 
-    /** 月次管理レポートの受取（認証済みの download） */
+    /** 月次管理レポートの受取画面（#1220。再認証の窓を出してから落とす。download APIへ直接送らない） */
     public static String managementReport(Long deliveryId) {
-        return "/api/management-reports/deliveries/" + deliveryId + "/download";
+        return "/management-reports?delivery=" + deliveryId;
     }
+
+    /** 本人の資格・学習計画（/my/certification-learning-skill-gap） */
+    public static final String MY_CERTIFICATION = "/my/certification-learning-skill-gap";
 
     /**
      * 再検査が終わったファイルを上げ直す画面。登録が完了していないため指せる行は無く、
@@ -278,6 +281,16 @@ public final class NotificationLinks {
             return ACCEPTANCE;
         }
         return ACCEPTANCE + "?workMonth=" + workMonth;
+    }
+
+    /** 外部要員在庫の未確認（確認待ち）だけを出す一覧（#1205。既定の「すべて」は未確認を含まない） */
+    public static String bpAvailabilityPending() {
+        return "/bp-availability/list?status=%E6%9C%AA%E7%A2%BA%E8%AA%8D";
+    }
+
+    /** 法定文書台帳の文書詳細（/document/detail/{id}。BP提出物の通知先。#1205） */
+    public static String document(Long documentId) {
+        return "/document/detail/" + documentId;
     }
 
     /** 月次検収への遷移リンク（/acceptance?workMonth={workMonth}&acceptanceId={id}） */

@@ -30,10 +30,10 @@
         <div class="card-body">
             <form id="searchForm" class="row g-2 mb-3 align-items-end" onsubmit="event.preventDefault();">
                 <div class="col-md-4">
-                    <input type="text" id="quotationKeyword" name="keyword" class="form-control" th:placeholder="#{quotation.search.placeholder}" placeholder="件名・見積番号">
+                    <input type="text" id="quotationKeyword" name="keyword" class="form-control" th:placeholder="#{quotation.search.placeholder}" placeholder="件名・見積番号" th:aria-label="#{quotation.search.placeholder}">
                 </div>
                 <div class="col-md-3">
-                    <select id="quotationStatusFilter" name="status" class="form-select">
+                    <select id="quotationStatusFilter" name="status" class="form-select" th:aria-label="#{common.all}">
                         <option value="" th:text="#{common.all}">すべて</option>
                         <option value="下書き" th:text="#{quotation.status.下書き}">下書き</option>
                         <option value="提出済" th:text="#{quotation.status.提出済}">提出済</option>
@@ -71,7 +71,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="quotationModalTitle" th:text="#{quotation.btn.new}">見積作成</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="quotationForm" class="row g-2">
@@ -79,81 +79,81 @@
                         <input type="hidden" name="proposalId">
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.customer}">顧客</label>
-                            <select class="form-select" name="customerId" required></select>
+                            <select class="form-select" name="customerId" required th:aria-label="#{quotation.modal.customer}"></select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.project}">案件</label>
-                            <select class="form-select" name="projectId"></select>
+                            <select class="form-select" name="projectId" th:aria-label="#{quotation.modal.project}"></select>
                             <div class="form-text" th:text="#{quotation.modal.project.note}">下書き・提出時は任意ですが、受注を申請するには案件の指定が必要です</div>
                         </div>
                         <div class="col-md-6 d-none">
                             <label class="form-label" th:text="#{quotation.modal.engineer}">要員</label>
-                            <select class="form-select" name="engineerId"></select>
+                            <select class="form-select" name="engineerId" th:aria-label="#{quotation.modal.engineer}"></select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.title}">件名</label>
-                            <input type="text" class="form-control" name="title" required maxlength="200">
+                            <input type="text" class="form-control" name="title" required maxlength="200" th:aria-label="#{quotation.modal.title}">
                         </div>
                         <div class="col-md-4 d-none">
                             <label class="form-label" th:text="#{quotation.modal.unitPrice}">単価(円/月)</label>
-                            <input type="number" class="form-control" name="unitPrice" required min="0">
+                            <input type="number" class="form-control" name="unitPrice" required min="0" th:aria-label="#{quotation.modal.unitPrice}">
                         </div>
                         <div class="col-md-2 d-none">
                             <label class="form-label" th:text="#{quotation.modal.settlementMin}">精算下限</label>
-                            <input type="number" step="0.1" min="0" class="form-control" name="settlementHoursMin">
+                            <input type="number" step="0.1" min="0" class="form-control" name="settlementHoursMin" th:aria-label="#{quotation.modal.settlementMin}">
                         </div>
                         <div class="col-md-2 d-none">
                             <label class="form-label" th:text="#{quotation.modal.settlementMax}">精算上限</label>
-                            <input type="number" step="0.1" min="0" class="form-control" name="settlementHoursMax">
+                            <input type="number" step="0.1" min="0" class="form-control" name="settlementHoursMax" th:aria-label="#{quotation.modal.settlementMax}">
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{quotation.modal.validUntil}">有効期限</label>
-                            <input type="date" class="form-control" name="validUntil">
+                            <input type="date" class="form-control" name="validUntil" th:aria-label="#{quotation.modal.validUntil}">
                         </div>
                         <!-- #825 宛名・担当・取引条件 -->
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.contact}">宛名担当者</label>
-                            <select class="form-select" name="contactId"></select>
+                            <select class="form-select" name="contactId" th:aria-label="#{quotation.modal.contact}"></select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.salesUser}">自社担当者</label>
-                            <select class="form-select" name="salesUserId"></select>
+                            <select class="form-select" name="salesUserId" th:aria-label="#{quotation.modal.salesUser}"></select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.contractType}">契約形態</label>
-                            <input type="text" class="form-control" name="contractType" maxlength="50" th:placeholder="#{quotation.modal.contractTypePlaceholder}" placeholder="準委任契約（SES）">
+                            <input type="text" class="form-control" name="contractType" maxlength="50" th:placeholder="#{quotation.modal.contractTypePlaceholder}" placeholder="準委任契約（SES）" th:aria-label="#{quotation.modal.contractType}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.paymentTerms}">支払条件</label>
-                            <input type="text" class="form-control" name="paymentTerms" maxlength="200" th:placeholder="#{quotation.modal.paymentTermsPlaceholder}" placeholder="月末締め 翌月末払い（銀行振込）">
+                            <input type="text" class="form-control" name="paymentTerms" maxlength="200" th:placeholder="#{quotation.modal.paymentTermsPlaceholder}" placeholder="月末締め 翌月末払い（銀行振込）" th:aria-label="#{quotation.modal.paymentTerms}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{quotation.modal.workPeriodFrom}">作業期間（開始）</label>
-                            <input type="date" class="form-control" name="workPeriodFrom">
+                            <input type="date" class="form-control" name="workPeriodFrom" th:aria-label="#{quotation.modal.workPeriodFrom}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{quotation.modal.workPeriodTo}">作業期間（終了）</label>
-                            <input type="date" class="form-control" name="workPeriodTo">
+                            <input type="date" class="form-control" name="workPeriodTo" th:aria-label="#{quotation.modal.workPeriodTo}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.renewalNote}">更新条件</label>
-                            <input type="text" class="form-control" name="renewalNote" maxlength="200" th:placeholder="#{quotation.modal.renewalNotePlaceholder}" placeholder="以降3か月ごと更新">
+                            <input type="text" class="form-control" name="renewalNote" maxlength="200" th:placeholder="#{quotation.modal.renewalNotePlaceholder}" placeholder="以降3か月ごと更新" th:aria-label="#{quotation.modal.renewalNote}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.workLocation}">作業場所</label>
-                            <input type="text" class="form-control" name="workLocation" maxlength="200">
+                            <input type="text" class="form-control" name="workLocation" maxlength="200" th:aria-label="#{quotation.modal.workLocation}">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.remoteNote}">リモート条件</label>
-                            <input type="text" class="form-control" name="remoteNote" maxlength="200" th:placeholder="#{quotation.modal.remoteNotePlaceholder}" placeholder="週2日リモート可">
+                            <input type="text" class="form-control" name="remoteNote" maxlength="200" th:placeholder="#{quotation.modal.remoteNotePlaceholder}" placeholder="週2日リモート可" th:aria-label="#{quotation.modal.remoteNote}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{quotation.modal.settlementUnitMinutes}">精算単位（分）</label>
-                            <input type="number" class="form-control" name="settlementUnitMinutes" min="1" max="1440" placeholder="15">
+                            <input type="number" class="form-control" name="settlementUnitMinutes" min="1" max="1440" placeholder="15" th:aria-label="#{quotation.modal.settlementUnitMinutes}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{quotation.modal.settlementMethod}">精算方式</label>
-                            <select class="form-select" name="settlementMethod">
+                            <select class="form-select" name="settlementMethod" th:aria-label="#{quotation.modal.settlementMethod}">
                                 <option value="上下割" th:text="#{quotation.settlementMethod.上下割}">上下割</option>
                                 <option value="中間割" th:text="#{quotation.settlementMethod.中間割}">中間割</option>
                                 <option value="直接指定" th:text="#{quotation.settlementMethod.直接指定}">直接指定</option>
@@ -199,10 +199,10 @@
                         </div>
                         <div class="col-12">
                             <label class="form-label" th:text="#{quotation.modal.remarks}">備考</label>
-                            <textarea class="form-control" name="remarks" maxlength="500"></textarea>
+                            <textarea class="form-control" name="remarks" maxlength="500" th:aria-label="#{quotation.modal.remarks}"></textarea>
                         </div>
                         <div class="col-12 mt-3" id="appendRemarksSection" style="display: none;">
-                            <label class="form-label text-warning" th:text="#{quotation.modal.appendRemarks}">備考追記 (確定後)</label>
+                            <label class="form-label text-warning" th:text="#{quotation.modal.appendRemarks}" for="additionalRemarks">備考追記 (確定後)</label>
                             <div class="input-group">
                                 <textarea class="form-control" id="additionalRemarks"></textarea>
                                 <button type="button" class="btn btn-outline-warning" id="btnAppendRemark" th:text="#{quotation.btn.append}">追記</button>

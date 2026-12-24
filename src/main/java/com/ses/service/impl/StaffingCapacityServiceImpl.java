@@ -162,8 +162,7 @@ public class StaffingCapacityServiceImpl implements StaffingCapacityService {
                 .collect(Collectors.toMap(Contract::getId, c -> c, (a, b) -> a));
         Map<Long, List<Contract>> contractsByEngineer = contracts.stream()
                 .collect(Collectors.groupingBy(Contract::getEngineerId));
-        boolean assumeRenew = allocations.stream().anyMatch(a -> a.getSourceContractId() != null)
-                && UtilizationCalcService.resolveAssumeRenew(systemConfigService);
+        boolean assumeRenew = UtilizationCalcService.resolveAssumeRenew(systemConfigService);
 
         List<EngineerMonthSupply> result = new ArrayList<>();
         for (Engineer engineer : engineers) {
@@ -220,7 +219,7 @@ public class StaffingCapacityServiceImpl implements StaffingCapacityService {
             }
         }
 
-        BigDecimal actualFte = sumActualFte(allocations, contractsById, calendarId, daysByCalendar,
+        BigDecimal actualFte = sumActualFte(allocations, contractsById, engineerContracts, calendarId, daysByCalendar,
                 monthStart, monthEnd, windowEnd, availableDays, assumeRenew);
         BigDecimal planFte = sumPlanFte(allocations, calendarId, daysByCalendar,
                 monthStart, monthEnd, windowEnd, availableDays);
@@ -231,6 +230,7 @@ public class StaffingCapacityServiceImpl implements StaffingCapacityService {
     private BigDecimal sumActualFte(
             List<AllocationPlan> allocations,
             Map<Long, Contract> contractsById,
+            List<Contract> engineerContracts,
             Long calendarId,
             Map<Long, List<WorkCalendarDay>> daysByCalendar,
             LocalDate monthStart,
@@ -254,6 +254,28 @@ public class StaffingCapacityServiceImpl implements StaffingCapacityService {
                 effectiveEnd = null;
             }
             LocalDate effectiveFrom = maxDate(rowStart, monthStart);
+            LocalDate effectiveTo = minDate(effectiveEnd, windowEnd);
+            if (effectiveFrom.isAfter(effectiveTo)) {
+                continue;
+            }
+            int inDays = countWorkingDays(calendarId, effectiveFrom, effectiveTo, daysByCalendar);
+            sum = sum.add(fteOf(inDays, availableDays, BigDecimal.valueOf(100)));
+        }
+        // ポジション未紐付け契約はactual配置が作られないため、契約そのものを
+        // 供給として数える（#1165）。actual行がある契約は上で計上済みで二重に数えない。
+        Set<Long> coveredContractIds = allocations.stream()
+                .map(AllocationPlan::getSourceContractId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        for (Contract contract : engineerContracts) {
+            if (coveredContractIds.contains(contract.getId()) || !isContractEffective(contract)
+                    || contract.getStartDate() == null || contract.getStartDate().isAfter(monthEnd)) {
+                continue;
+            }
+            LocalDate effectiveEnd = contract.getEndDate();
+            if (effectiveEnd != null && shouldRenew(contract, assumeRenew)) {
+                effectiveEnd = null;
+            }
+            LocalDate effectiveFrom = maxDate(contract.getStartDate(), monthStart);
             LocalDate effectiveTo = minDate(effectiveEnd, windowEnd);
             if (effectiveFrom.isAfter(effectiveTo)) {
                 continue;
@@ -347,14 +369,19 @@ public class StaffingCapacityServiceImpl implements StaffingCapacityService {
                 .isNotNull(AllocationPlan::getSourceContractId)
                 .eq(AllocationPlan::getStatus, STATUS_CONFIRMED)
                 .le(AllocationPlan::getStartDate, monthEnd));
-        if (actuals.isEmpty()) {
-            return BigDecimal.ZERO;
-        }
         Set<Long> contractIds = actuals.stream()
                 .map(AllocationPlan::getSourceContractId).collect(Collectors.toSet());
-        Map<Long, Contract> contracts = contractMapper.selectByIdsForTenant(contractIds,
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext()).stream()
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Map<Long, Contract> contracts = contractIds.isEmpty() ? Map.of()
+                : contractMapper.selectByIdsForTenant(contractIds, tenantId).stream()
                 .collect(Collectors.toMap(Contract::getId, c -> c, (a, b) -> a));
+        // ポジション未紐付け契約（actual配置なし）も供給に数える（#1165）
+        List<Contract> engineerContracts = contractMapper.selectListForTenant(
+                new LambdaQueryWrapper<Contract>()
+                        .eq(Contract::getEngineerId, engineerId)
+                        .in(Contract::getStatus, List.of(StatusConstants.CONTRACT_PREPARING,
+                                StatusConstants.CONTRACT_ACTIVE)),
+                tenantId);
         boolean assumeRenew = UtilizationCalcService.resolveAssumeRenew(systemConfigService);
 
         BigDecimal sum = BigDecimal.ZERO;
@@ -376,6 +403,23 @@ public class StaffingCapacityServiceImpl implements StaffingCapacityService {
             int inDays = countWorkingDays(calendarId, from, to);
             BigDecimal fte = fteOf(inDays, availableDays, BigDecimal.valueOf(100));
             sum = sum.add(fte);
+        }
+        for (Contract contract : engineerContracts) {
+            if (contractIds.contains(contract.getId()) || !isContractEffective(contract)
+                    || contract.getStartDate() == null || contract.getStartDate().isAfter(monthEnd)) {
+                continue;
+            }
+            LocalDate effectiveEnd = contract.getEndDate();
+            if (effectiveEnd != null && shouldRenew(contract, assumeRenew)) {
+                effectiveEnd = null;
+            }
+            LocalDate from = maxDate(contract.getStartDate(), monthStart);
+            LocalDate to = minDate(effectiveEnd, windowEnd);
+            if (from.isAfter(to)) {
+                continue;
+            }
+            int inDays = countWorkingDays(calendarId, from, to);
+            sum = sum.add(fteOf(inDays, availableDays, BigDecimal.valueOf(100)));
         }
         return sum;
     }

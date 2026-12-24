@@ -28,7 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.portal.rate-limit.login-per-minute=3",
         "app.portal.rate-limit.invite-per-minute=2",
         "app.portal.rate-limit.mfa-complete-per-minute=3",
-        "app.portal.rate-limit.upload-per-minute=2"
+        "app.portal.rate-limit.upload-per-minute=2",
+        "app.portal.rate-limit.password-reset-per-minute=2"
 })
 @Transactional
 class PortalRateLimitTest extends PortalTestSupport {
@@ -92,6 +93,30 @@ class PortalRateLimitTest extends PortalTestSupport {
                         .content("{\"token\":\"unknown-token-2\",\"email\":\"x2@example.com\","
                                 + "\"displayName\":\"x\",\"password\":\"password123\"}"))
                 .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void パスワード再設定超過で429と再試行目安を返す() throws Exception {
+        // #1202: 再設定の申請・確定はIP単位で制限し、429は英語固定文でなく
+        // 画面言語の文言とRetry-After（約1分）を返す
+        CsrfPair csrf = fetchPortalCsrf(mockMvc);
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(portalPost("/api/portal/auth/password-reset/request", csrf)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"reset-rate-" + i + "@example.com\"}"))
+                    .andExpect(status().isOk());
+        }
+        mockMvc.perform(portalPost("/api/portal/auth/password-reset/request", csrf)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"reset-rate-2@example.com\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("Retry-After", "60"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.retryAfterSeconds").value(60))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.message").value(
+                                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Too Many Requests"))));
     }
 
     @Test

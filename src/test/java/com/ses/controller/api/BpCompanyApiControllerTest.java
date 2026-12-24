@@ -173,7 +173,7 @@ class BpCompanyApiControllerTest {
     }
 
     @Test
-    @WithMockUser(roles = "管理者")
+    @WithMockUser(username = "1", roles = "管理者")
     @DisplayName("取引停止にしたBP会社をステータスAPIで取引中へ戻せる（#314）")
     void adminCanResumeSuspendedCompany() throws Exception {
         BpCompany company = BpCompany.builder()
@@ -186,7 +186,7 @@ class BpCompanyApiControllerTest {
         mockMvc.perform(put("/api/bp-companies/{id}/status", company.getId())
                         .with(csrf())
                         .contentType("application/json")
-                        .content("{\"status\":\"SUSPENDED\",\"reason\":\"画面からの変更操作\"}"))
+                        .content("{\"status\":\"SUSPENDED\",\"reason\":\"支払遅延のため\",\"startDate\":\"2026-12-01\",\"endDate\":\"2026-12-31\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("SUSPENDED"));
 

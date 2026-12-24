@@ -33,6 +33,8 @@ public class ComplianceComplaintHistory extends BaseEntity {
     private String caseId;
     private String complaintType;
     private LocalDate receivedAt;
+    /** 処理を行った日（#1102）。受付行はnull、処理の追加で入れる。 */
+    private LocalDate processedOn;
     private String content;
     private String action;
     private String resolution;

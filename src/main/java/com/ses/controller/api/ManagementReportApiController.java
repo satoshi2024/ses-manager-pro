@@ -79,7 +79,7 @@ public class ManagementReportApiController {
             throw BusinessException.of(400, "error.managementReport.recipientPreviewRequired");
         }
         ReportGenerationCommand command = new ReportGenerationCommand(request.templateVersionId(),
-                YearMonth.parse(request.period()), request.cutoffKind(), false, null, false, null,
+                parsePeriod(request.period()), request.cutoffKind(), false, null, false, null,
                 null, request.recipientPreviewHash(), null);
         return ApiResult.success(snapshotService.generate(command));
     }
@@ -87,7 +87,8 @@ public class ManagementReportApiController {
     @PostMapping("/templates/{versionId}/recipient-preview")
     public ApiResult<ReportRecipientPreviewResult> preview(@PathVariable Long versionId,
                                                            @RequestBody ReportPreviewRequest request) {
-        return ApiResult.success(recipientPreviewService.preview(versionId, YearMonth.parse(request.period())));
+        return ApiResult.success(recipientPreviewService.preview(versionId,
+                parsePeriod(request == null ? null : request.period())));
     }
 
     /** 過去run配布前の受信者確認。現在の許可受信者とpreview hashを返す（#362）。 */
@@ -160,6 +161,18 @@ public class ManagementReportApiController {
                                                                                    @PathVariable String format) {
         snapshotService.assertAccessible(snapshotService.findRun(runId));
         return ApiResult.success(reportDocumentService.register(runId, format));
+    }
+
+    /** 対象月が無い・形式が違う場合は500ではなく400で断る（#1191）。 */
+    private static YearMonth parsePeriod(String period) {
+        if (period == null || period.isBlank()) {
+            throw BusinessException.of(400, "error.managementReport.periodInvalid");
+        }
+        try {
+            return YearMonth.parse(period.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw BusinessException.of(400, "error.managementReport.periodInvalid");
+        }
     }
 
     public record ReportRunRequest(Long templateVersionId, String period, String cutoffKind,

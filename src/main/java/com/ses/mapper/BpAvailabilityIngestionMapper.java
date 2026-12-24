@@ -61,15 +61,17 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
                               @Param("parsedJson") String parsedJson, @Param("aiProvider") String aiProvider,
                               @Param("aiModel") String aiModel);
 
-    @Update("UPDATE t_bp_availability_ingestion b SET parsed_json = #{parsedJson}, review_note = #{reviewNote} "
-            + "WHERE b.id = #{id} AND b.deleted_flag = 0 "
+    // 失敗行の手入力一時保存は「要確認」へ戻す（#1188）。確定済・却下の上書きはしない。
+    @Update("UPDATE t_bp_availability_ingestion b SET status = '要確認', error_message = NULL, "
+            + "parsed_json = #{parsedJson}, review_note = #{reviewNote} "
+            + "WHERE b.id = #{id} AND b.deleted_flag = 0 AND b.status IN ('要確認','失敗') "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
     int updateReviewForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
                               @Param("parsedJson") String parsedJson, @Param("reviewNote") String reviewNote);
 
     @Update("UPDATE t_bp_availability_ingestion b SET status = '確定済', converted_availability_id = #{availabilityId}, "
-            + "review_note = #{reviewNote} WHERE b.id = #{id} AND b.status = '要確認' "
+            + "review_note = #{reviewNote} WHERE b.id = #{id} AND b.status IN ('要確認','失敗') "
             + "AND b.converted_availability_id IS NULL AND b.deleted_flag = 0 "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")

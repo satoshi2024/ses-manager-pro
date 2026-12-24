@@ -33,6 +33,7 @@ import com.ses.mapper.TrainingCourseMapper;
 import com.ses.mapper.TrainingHistoryMapper;
 import com.ses.service.DispatchRecordService;
 import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.dispatch.EmploymentStabilityOutcome;
 import com.ses.service.security.DataScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -480,6 +481,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                     entity.setAction(normalized.getAction());
                     entity.setResolution(normalized.getResolution());
                     entity.setNotifiedAt(normalized.getNotifiedAt());
+                    entity.setProcessedOn(normalized.getProcessedOn());
                     complaintMapper.insert(entity);
                     yield toDto(entity);
                 }
@@ -623,6 +625,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                 n.setAction(trimToNull(request.getAction()));
                 n.setResolution(trimToNull(request.getResolution()));
                 n.setNotifiedAt(request.getNotifiedAt());
+                n.setProcessedOn(request.getProcessedOn());
             }
             case KIND_TRAININGS -> {
                 n.setContent(trimToNull(request.getContent()));
@@ -660,7 +663,11 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                 n.setResponseAt(request.getResponseAt());
                 n.setResponseContent(trimToNull(request.getResponseContent()));
                 n.setAction(trimToNull(request.getAction()));
-                n.setOutcome(trimToNull(request.getOutcome()));
+                // 2号の結果は就業した／しなかったの選択値だけ（#1112・#1113）。
+                // 旧・完全一致値は確定値へ寄せる。他の措置の結果は台帳用の自由文のまま。
+                String outcome = trimToNull(request.getOutcome());
+                n.setOutcome("NEW_DISPATCH_DESTINATION".equals(n.getMeasureType())
+                        ? EmploymentStabilityOutcome.normalizeForSave(outcome) : outcome);
             }
         }
         return n;
@@ -678,6 +685,11 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                 }
                 assertNotFuture(n.getReceivedAt(), today);
                 assertNotFuture(n.getNotifiedAt(), today);
+                assertNotFuture(n.getProcessedOn(), today);
+                if (n.getProcessedOn() != null && n.getProcessedOn().isBefore(n.getReceivedAt())) {
+                    // 処理日が申出を受けた日より前はあり得ない（#1102）。
+                    throw BusinessException.of(400, "dispatchRecord.error.periodOrder");
+                }
                 if (existingCaseOrCorrection) {
                     if (n.getContent() == null && n.getAction() == null && n.getResolution() == null) {
                         throw BusinessException.of(400, "dispatchRecord.error.contentRequired");
@@ -749,6 +761,13 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                     if (n.getMeasureType() == null || n.getImplementedOn() == null) {
                         throw BusinessException.of(400, "dispatchRecord.error.required");
                     }
+                    // 2号の結果は自由文を受け付けない（「就業に至らなかった」の
+                    // 部分一致誤集計を防ぐ。未入力は事業報告の不足一覧で止める）。
+                    if ("NEW_DISPATCH_DESTINATION".equals(n.getMeasureType())
+                            && n.getOutcome() != null
+                            && !EmploymentStabilityOutcome.isCanonical(n.getOutcome())) {
+                        throw BusinessException.of(400, "dispatchRecord.error.invalidValue");
+                    }
                     if (n.getAction() == null) {
                         throw BusinessException.of(400, "dispatchRecord.error.contentRequired");
                     }
@@ -774,7 +793,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                     String.valueOf(n.getCaseId()), String.valueOf(n.getComplaintType()),
                     String.valueOf(n.getReceivedAt()), String.valueOf(n.getContent()),
                     String.valueOf(n.getAction()), String.valueOf(n.getResolution()),
-                    String.valueOf(n.getNotifiedAt())));
+                    String.valueOf(n.getNotifiedAt()), String.valueOf(n.getProcessedOn())));
             case KIND_TRAININGS -> parts.addAll(List.of(
                     String.valueOf(n.getStartedAt()), String.valueOf(n.getEndedAt()),
                     String.valueOf(n.getMethod()), String.valueOf(n.getPaidFlag()),
@@ -935,6 +954,10 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         dto.setStage(row.getStage());
         dto.setReceivedAt(row.getReceivedAt());
         dto.setNotifiedAt(row.getNotifiedAt());
+        dto.setProcessedOn(row.getProcessedOn());
+        // 処理済みかどうかは本文ではないのでマネージャーにも返す（#1103。
+        // 以前は落としていたため画面が常に「未処理」と出していた）。
+        dto.setResolved(row.getResolved());
         dto.setStartedAt(row.getStartedAt());
         dto.setEndedAt(row.getEndedAt());
         dto.setMethod(row.getMethod());
@@ -1150,7 +1173,9 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         dto.setAction(e.getAction());
         dto.setResolution(e.getResolution());
         dto.setNotifiedAt(e.getNotifiedAt());
-        dto.setRecordDate(e.getReceivedAt());
+        dto.setProcessedOn(e.getProcessedOn());
+        // 一覧・履歴の代表日は、処理の行では処理日、受付の行では受けた日（#1102）。
+        dto.setRecordDate(e.getProcessedOn() != null ? e.getProcessedOn() : e.getReceivedAt());
         return dto;
     }
 
@@ -1235,6 +1260,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         request.setAction(dto.getAction());
         request.setResolution(dto.getResolution());
         request.setNotifiedAt(dto.getNotifiedAt());
+        request.setProcessedOn(dto.getProcessedOn());
         request.setStartedAt(dto.getStartedAt());
         request.setEndedAt(dto.getEndedAt());
         request.setMethod(dto.getMethod());
@@ -1274,6 +1300,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         copy.setAction(source.getAction());
         copy.setResolution(source.getResolution());
         copy.setNotifiedAt(source.getNotifiedAt());
+        copy.setProcessedOn(source.getProcessedOn());
         copy.setStartedAt(source.getStartedAt());
         copy.setEndedAt(source.getEndedAt());
         copy.setMethod(source.getMethod());

@@ -8,6 +8,9 @@ import com.ses.entity.Engineer;
 public interface BpAvailabilityService extends IService<BpAvailability> {
     Page<BpAvailability> pageForCurrentTenant(Page<BpAvailability> page, String status);
 
+    /** 確認待ち（未確認）の件数。一覧の既定表示に未確認を含めない代わりに件数で気づかせる（#1205）。 */
+    long pendingCountForCurrentTenant();
+
     BpAvailability getForCurrentTenant(Long id);
 
     boolean updateForCurrentTenant(Long id, BpAvailability availability);

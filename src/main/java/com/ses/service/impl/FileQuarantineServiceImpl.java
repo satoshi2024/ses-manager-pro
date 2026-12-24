@@ -222,8 +222,25 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         }
         try {
             String prefix = clean ? "fileQuarantine.notice.clean" : "fileQuarantine.notice.infected";
-            notificationService.publishToUser(uploader, NOTIFICATION_TYPE, text(prefix + ".title"), text(prefix + ".message"),
-                    com.ses.common.constant.NotificationLinks.fileUpload(metadata.getFileKind()), "file-rescan:" + metadata.getId() + ":" + outcome, null);
+            // #1225: menu_key=nullだと非管理者（上げた本人）から不可視だった。リンク先の画面の
+            // menuを付け、要員は開けない要員一覧等ではなく本人のプロフィールへ寄せる。
+            String link = com.ses.common.constant.NotificationLinks.fileUpload(metadata.getFileKind());
+            String menuKey = switch (link) {
+                case com.ses.common.constant.NotificationLinks.ENGINEER_LIST -> "engineer";
+                case com.ses.common.constant.NotificationLinks.PROJECT_INGESTION -> "project-ingestion";
+                case com.ses.common.constant.NotificationLinks.BP_AVAILABILITY_INGESTION -> "bp-availability-ingestion";
+                default -> "dashboard";
+            };
+            SysUser uploaderUser = sysUserMapper.selectById(uploader);
+            if (uploaderUser != null && "要員".equals(uploaderUser.getRole())) {
+                link = com.ses.common.constant.NotificationLinks.MY_PROFILE;
+                menuKey = "myProfile";
+            }
+            // #1230: 日本語で解決して保存せず、題名・本文ともkey形式で保存する。
+                notificationService.publishToUser(uploader, NOTIFICATION_TYPE,
+                        com.ses.service.notification.NotificationMessageText.keyForm(prefix + ".title"),
+                        com.ses.service.notification.NotificationMessageText.keyForm(prefix + ".message"),
+                    link, "file-rescan:" + metadata.getId() + ":" + outcome, menuKey);
         } catch (RuntimeException e) {
             log.warn("再検査の結果を上げた人へ通知できません: id={} exceptionClass={}", metadata.getId(),
                     e.getClass().getSimpleName());

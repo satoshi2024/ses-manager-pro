@@ -53,6 +53,45 @@ class AuthorizationServiceImplTest {
         assertFalse(service.isAllowed(SecurityContextHolder.getContext().getAuthentication(), "future-sensitive.view"));
     }
 
+
+    /** #1244: 接続pool枯渇等の基盤障害は「権限なし（false）」に化けさせず、例外で伝える。 */
+    @Test
+    void 権限判定の基盤障害はfalseにせず例外で伝える() {
+        authenticate(7L, "営業");
+        when(userPermissionGroupMapper.selectList(any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("pool exhausted",
+                        new java.sql.SQLTransientConnectionException("connection wait timeout")));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.dao.DataAccessResourceFailureException.class,
+                () -> service().isAllowed(
+                        SecurityContextHolder.getContext().getAuthentication(), "proposal.view"));
+    }
+
+    /** #1244: 基盤障害でない判定失敗は従来どおりfail-closed（false）のまま。 */
+    @Test
+    void 権限判定の通常の失敗はfalseのまま() {
+        authenticate(7L, "営業");
+        when(userPermissionGroupMapper.selectList(any()))
+                .thenThrow(new IllegalStateException("unexpected"));
+
+        assertFalse(service().isAllowed(
+                SecurityContextHolder.getContext().getAuthentication(), "proposal.view"));
+    }
+
+    @Test
+    void 要員は自分宛タスクの閲覧と更新だけ許可される_1173() {
+        authenticate(9L, "要員");
+        when(userPermissionGroupMapper.selectList(any())).thenReturn(List.of());
+
+        AuthorizationServiceImpl service = service();
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertTrue(service.isAllowed(auth, "task.view"));
+        assertTrue(service.isAllowed(auth, "task.update"));
+        assertFalse(service.isAllowed(auth, "task.create"));
+        assertFalse(service.isAllowed(auth, "task.delete"));
+    }
+
     @Test
     void 管理者専用actionはpermissionGroup判定より先に拒否する() {
         authenticate(7L, "営業");

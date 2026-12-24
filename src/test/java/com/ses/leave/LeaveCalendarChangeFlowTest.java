@@ -160,18 +160,22 @@ class LeaveCalendarChangeFlowTest {
 
     @Test
     void 休日が変わらない間の半休と時間休と差戻し後の再提出は承認できる() {
+        // #1133: 半休・時間休は独立残数を持たず、有給残数から引かれる（消化の台帳も有給名義）。
+        // 種別ごとの合計では見えないため、承認のたびに有給の累計で各分の消化を固定する。
         LeaveApplicationResult half = apply("半休", MONDAY, MONDAY);
         approve(half);
+        assertThat(consumed("有給")).as("半休240分が有給残数から引かれる").isEqualTo(240);
+        assertThat(consumed("半休")).as("半休名義の消化は作らない").isZero();
         LeaveApplicationResult hourly = applyHours(TUESDAY, LocalTime.of(10, 0), LocalTime.of(12, 30));
         approve(hourly);
+        assertThat(consumed("有給")).as("時間休150分も有給残数から引かれる").isEqualTo(240 + 150);
+        assertThat(consumed("時間休")).as("時間休名義の消化は作らない").isZero();
         LeaveApplicationResult full = apply("有給", WEDNESDAY, WEDNESDAY);
         sendBack(full);
         resubmit(full);
         approve(full);
 
-        assertThat(consumed("半休")).isEqualTo(240);
-        assertThat(consumed("時間休")).isEqualTo(150);
-        assertThat(consumed("有給")).isEqualTo(480);
+        assertThat(consumed("有給")).isEqualTo(240 + 150 + 480);
         assertThat(monthMinutes()).isEqualTo(240 + 150 + 480);
     }
 
@@ -182,7 +186,9 @@ class LeaveCalendarChangeFlowTest {
 
         approve(hourly);
 
-        assertThat(consumed("時間休")).isEqualTo(120);
+        // #1133: 時間休120分は有給残数から引かれ、時間休名義の消化は作らない。
+        assertThat(consumed("有給")).isEqualTo(120);
+        assertThat(consumed("時間休")).isZero();
         assertThat(monthMinutes()).isEqualTo(120);
     }
 

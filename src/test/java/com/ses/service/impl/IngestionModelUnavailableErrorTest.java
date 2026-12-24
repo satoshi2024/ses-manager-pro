@@ -28,8 +28,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * #661 モデル不可の文言が画面まで届くこと。非同期取込は message key のまま保存せず、
- * 同期応答はmodel名を「入力値」に置き換えない。想定外のmodel値はどちらでも出さない。
+ * #661 モデル不可の文言が画面まで届くこと。同期応答はmodel名を「入力値」に置き換えない。
+ * 非同期取込は #1235 で message key と安全な差し込み値（model名）だけを保存し、
+ * 表示時に利用者の言語で解決する（key自体は画面に出さない）。
+ * 想定外のmodel値はどちらでも出さない。
  */
 class IngestionModelUnavailableErrorTest {
 
@@ -67,7 +69,7 @@ class IngestionModelUnavailableErrorTest {
     }
 
     @Test
-    void スキルシート取込の失敗理由はkeyではなくmodel名入りの文言になる() {
+    void スキルシート取込の失敗理由はkeyとmodel名で保存され表示時に文言になる() {
         ResumeIngestionMapper mapper = mock(ResumeIngestionMapper.class);
         DocumentTextExtractor extractor = mock(DocumentTextExtractor.class);
         var parse = mock(com.ses.service.ai.ResumeParseService.class);
@@ -94,7 +96,7 @@ class IngestionModelUnavailableErrorTest {
     }
 
     @Test
-    void 案件取込の失敗理由はkeyではなくmodel名入りの文言になる() {
+    void 案件取込の失敗理由はkeyとmodel名で保存され表示時に文言になる() {
         ProjectIngestionMapper mapper = mock(ProjectIngestionMapper.class);
         var parse = mock(com.ses.service.ai.ProjectParseService.class);
         var service = new ProjectIngestionServiceImpl(null, mock(DocumentTextExtractor.class), parse,
@@ -119,7 +121,7 @@ class IngestionModelUnavailableErrorTest {
     }
 
     @Test
-    void bp空き取込の失敗理由はkeyではなくmodel名入りの文言になる() {
+    void bp空き取込の失敗理由はkeyとmodel名で保存され表示時に文言になる() {
         BpAvailabilityIngestionMapper mapper = mock(BpAvailabilityIngestionMapper.class);
         var parse = mock(com.ses.service.skillsheet.BpAvailabilityParseService.class);
         var service = new BpAvailabilityIngestionServiceImpl(null, mock(DocumentTextExtractor.class), parse,
@@ -142,8 +144,13 @@ class IngestionModelUnavailableErrorTest {
         assertModelMessage(message.getValue());
     }
 
-    private static void assertModelMessage(String message) {
-        assertThat(message).contains("retired-model", "ai.model")
+    private static void assertModelMessage(String stored) {
+        // 保存値は key + model名。表示時に解決すると model名入りの文言になり、keyは出ない。
+        assertThat(stored).startsWith("error.ai.modelUnavailable").contains("retired-model");
+        String shown = SafeErrorPolicy.resolvePersistedMessage(stored, messages(), Locale.JAPANESE);
+        assertThat(shown).contains("retired-model", "ai.model")
                 .doesNotContain("error.ai.modelUnavailable").doesNotContain("入力値");
+        String shownEn = SafeErrorPolicy.resolvePersistedMessage(stored, messages(), Locale.ENGLISH);
+        assertThat(shownEn).contains("retired-model").doesNotContain("AIモデル");
     }
 }

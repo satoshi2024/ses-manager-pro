@@ -184,7 +184,7 @@
                 </div>
             </div>
 
-            <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('myPayroll') or allowedMenus.contains('myProfile') or allowedMenus.contains('myCertificationLearningGap') or allowedMenus.contains('my-assets'))}">
+            <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('myPayroll') or allowedMenus.contains('myProfile') or allowedMenus.contains('myCertificationLearningGap') or allowedMenus.contains('my-assets') or allowedMenus.contains('myTreatmentStatements'))}">
                 <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-info" aria-controls="nav-section-my-info" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/payroll' or currentNavKey == '/my/profile' or currentNavKey == '/my/certification-learning-skill-gap' or #strings.startsWith(currentUri, '/my/assets')}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.myInfo}">自分の情報</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
@@ -204,6 +204,11 @@
                         <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myCertificationLearningGap')}">
                             <a th:href="@{/my/certification-learning-skill-gap}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/certification-learning-skill-gap' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-mortarboard me-2"></i><span th:text="#{myCertGap.title}">資格・学習計画</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myTreatmentStatements')}">
+                            <a th:href="@{/my/treatment-statements}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/treatment-statements' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-text me-2"></i><span th:text="#{menu.myTreatmentStatements}">待遇明示書・就業条件明示書</span>
                             </a>
                         </li>
                         <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-assets')}">
@@ -401,11 +406,11 @@
             </div>
 
             <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('work-record') or (allowedMenus.contains('leaveManagement') and #authorization.expression('hasAnyRole(''管理者'',''HR'',''マネージャー'')')) or allowedMenus.contains('acceptance') or allowedMenus.contains('engineerChangeRequests'))}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-work" aria-controls="nav-section-work" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests'}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-work" aria-controls="nav-section-work" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/work-record/overtime-agreements' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.workAttendance}">稼働・勤怠</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-work" th:classappend="${(currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-work" th:classappend="${(currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/work-record/overtime-agreements' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests') ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
                             <a th:href="@{/work-record}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-record' ? 'active bg-tertiary text-white' : 'text-secondary'}">
@@ -417,6 +422,12 @@
                             <a th:href="@{/work-record/attendance}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/work-record/attendance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-calendar-check me-2"></i>
                                 <span th:text="#{menu.attendanceManagement}">雇用勤怠管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR')" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
+                            <a th:href="@{/work-record/overtime-agreements}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/work-record/overtime-agreements' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-text me-2"></i>
+                                <span th:text="#{menu.overtimeAgreement}">36協定</span>
                             </a>
                         </li>
                         <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('leaveManagement')}">

@@ -447,6 +447,32 @@ class ComposedMessageKeyCoverageTest {
         // #597: 月次締め明細の実績・検収状態も同じ表示名キーで翻訳する
         registry.put("monthly-closing.js|workRecord.status.", Entry.fallback(statusFallback));
         registry.put("monthly-closing.js|acceptance.status.", Entry.fallback(statusFallback));
+        // PR #1110（#1080・#1091・#1235ほか）で増えた連結。第2引数が値そのものでないものはその式を書く。
+        registry.put("asset-accounts.js|asset.accounts.seatStatus.", Entry.domainWith(
+                Set.of("ACTIVE", "RELEASED"), "LicenseAssignment.status（ACTIVE / RELEASED）",
+                "a.status || '-'"));
+        registry.put("compliance-gate.js|compliance.gate.verification.field.", Entry.domainWith(
+                Set.of("mapping", "submittedReview", "subject", "reviewerType", "method", "source", "evidence"),
+                "compliance-gate.js の missingFields の項目名（第2引数は表の日本語名）", "field[2]"));
+        registry.put("compliance-gate.js|compliance.gate.history.", Entry.domainWith(
+                Set.of("occurredAt", "category", "action", "actor", "detail"),
+                "compliance-gate.js の履歴表の列名（第2引数は表の日本語名）", "fallbacks[key]"));
+        registry.put("contract-compliance.js|compliance.finding.missingWorkerItem.", Entry.domainWith(
+                Set.of("WORKER_NAME", "GENDER", "DISPATCH_START", "BIRTH_DATE", "EMPLOYMENT",
+                        "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE"),
+                "contract-compliance.js の itemFallbacks（#1080。未知のコードはコードそのものへfallbackする）",
+                "itemFallbacks[itemCode] || itemCode"));
+        registry.put("contract-compliance.js|cpp.limitation.exemptionLabel.", Entry.domain(
+                Set.of("INDEFINITE_EMPLOYMENT", "AGE_60_OR_OVER", "FIXED_TERM_PROJECT",
+                        "LOW_FREQUENCY_WORK", "CHILDCARE_CARE_LEAVE_SUBSTITUTE"),
+                "contract-compliance.js の exemptionLabel の known（#1235。未知コードは連結しない）"));
+        registry.put("my-treatment-statements.js|doc.title.", Entry.domain(
+                Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
+                        "EMPLOYMENT_CONDITIONS_STATEMENT"),
+                "ComplianceDocumentServiceImpl.MY_DOCUMENT_TYPES（#1091。未知の種別は種別コードへfallbackする）"));
+        registry.put("my-treatment-statements.js|cpp.document.method.", Entry.domain(
+                Set.of("EMAIL", "FAX", "PORTAL", "PAPER", "OTHER"),
+                "ComplianceDocumentServiceImpl.DELIVERY_METHODS（未知の方法は方法コードへfallbackする）"));
         return registry;
     }
 

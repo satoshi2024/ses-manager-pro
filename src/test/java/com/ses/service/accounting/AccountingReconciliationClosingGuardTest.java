@@ -115,7 +115,7 @@ class AccountingReconciliationClosingGuardTest {
         assertThatThrownBy(() -> adapter.snapshot(null, Map.of("operation", "confirm", "month", "2024-01")))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.accounting.connectionRequiredForClosing");
-        assertThatCode(() -> adapter.snapshot(null, Map.of("operation", "reopen", "month", "2024-01")))
+        assertThatCode(() -> adapter.snapshot(null, Map.of("operation", "reopen", "month", "2024-01", "reason", "訂正のため")))
                 .doesNotThrowAnyException();
     }
 }

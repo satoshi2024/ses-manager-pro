@@ -19,6 +19,9 @@ public class OffboardingClearanceResultDto {
     /** 未返却の有効貸与資産数 */
     private int unreturnedAssetCount;
 
+    /** 未返却資産の表示名（資産タグ）一覧。ゲート画面で何が残っているか示す（#1161）。 */
+    private List<String> unreturnedAssetLabels;
+
     /** 未失効の有効外部アカウント数 */
     private int unrevokedAccountCount;
 

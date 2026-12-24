@@ -39,6 +39,7 @@ public class ContractApiController {
     private final org.springframework.context.MessageSource messageSource;
     private final com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
     private final com.ses.mapper.BpOrderMapper bpOrderMapper;
+    private final com.ses.mapper.EngineerMapper engineerMapper;
 
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -138,14 +139,23 @@ public class ContractApiController {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         var entity = contractMapper.selectByIdForTenant(id, tenantId);
         if (entity == null) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
-        return ApiResult.success(toDetailDto(entity,
+        return ApiResult.success(toDetailDto(entity, tenantId,
                 authorizationService.isAllowed(authentication, "contract.cost.view")));
     }
 
-    private ContractDetailDto toDetailDto(Contract c, boolean canViewCost) {
+    private ContractDetailDto toDetailDto(Contract c, String tenantId, boolean canViewCost) {
         ContractDetailDto dto = new ContractDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(c, dto);
         dto.setCanViewCost(canViewCost);
+        // #1236: 現在の要員の表示名・退社済み印。tenant境界の中でだけ解決し、
+        // 他tenantの要員名は返さない（見つからなければ名前なし＝画面は削除済み表示）。
+        if (c.getEngineerId() != null) {
+            com.ses.entity.Engineer engineer = engineerMapper.selectByIdForTenant(c.getEngineerId(), tenantId);
+            if (engineer != null) {
+                dto.setEngineerName(engineer.getFullName());
+                dto.setEngineerResigned(engineer.isResigned());
+            }
+        }
         if (!canViewCost) {
             dto.setCostPrice(null);
             // 原価側の直接指定単価も原価情報のため伏せる（#858）。

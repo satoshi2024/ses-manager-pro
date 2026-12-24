@@ -103,6 +103,49 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
     }
 
     @Override
+    public List<com.ses.dto.candidate.CandidateDuplicateDto> findDuplicatesForCurrentTenant(
+            String contactEmail, String contactPhone, Long excludeId) {
+        String email = normalizeEmail(contactEmail);
+        String phoneDigits = normalizePhoneDigits(contactPhone);
+        if (email == null && phoneDigits == null) {
+            return List.of();
+        }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        return baseMapper.selectDuplicatesForTenant(tenantId, email, phoneDigits, excludeId).stream()
+                .map(c -> {
+                    List<String> matchedBy = new java.util.ArrayList<>();
+                    if (email != null && email.equals(normalizeEmail(c.getContactEmail()))) {
+                        matchedBy.add("EMAIL");
+                    }
+                    if (phoneDigits != null && phoneDigits.equals(normalizePhoneDigits(c.getContactPhone()))) {
+                        matchedBy.add("PHONE");
+                    }
+                    return new com.ses.dto.candidate.CandidateDuplicateDto(c.getId(), c.getName(),
+                            c.getContactEmail(), c.getContactPhone(), c.getCurrentStage(),
+                            List.copyOf(matchedBy));
+                })
+                .filter(d -> !d.matchedBy().isEmpty())
+                .toList();
+    }
+
+    /** メールの比較用正規化（前後空白除去・小文字化）。空なら null。 */
+    static String normalizeEmail(String email) {
+        if (!StringUtils.hasText(email)) {
+            return null;
+        }
+        return email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** 電話番号の比較用正規化（数字だけを残す）。数字が無ければ null。 */
+    static String normalizePhoneDigits(String phone) {
+        if (!StringUtils.hasText(phone)) {
+            return null;
+        }
+        String digits = phone.replaceAll("[^0-9]", "");
+        return digits.isEmpty() ? null : digits;
+    }
+
+    @Override
     public boolean updateForCurrentTenant(Long candidateId, Candidate candidate, Integer expectedVersion) {
         return updateForCurrentTenant(candidateId, candidate, expectedVersion, Set.of());
     }

@@ -167,6 +167,48 @@ class PositionServiceImplTest {
         assertEquals(ProjectPositionEvent.TYPE_UPDATE, activeToday.getEventType());
     }
 
+    @Test
+    void 必須スキルと単価帯を保存でき未出現更新では保持され明示nullでクリアできる() {
+        // #1165/#1166補足: ポジション画面から必須スキル・単価帯を登録できる
+        ProjectPosition created = position("P1");
+        created.setSkillsJson("[\"Java\",\"Spring\"]");
+        created.setUnitPriceMin(new BigDecimal("700000"));
+        created.setUnitPriceMax(new BigDecimal("900000"));
+        created = positionService.create(created);
+        assertEquals("[\"Java\",\"Spring\"]", created.getSkillsJson());
+
+        // 未出現（setterを呼ばない）部分更新では保持される
+        ProjectPosition patch = new ProjectPosition();
+        patch.setId(created.getId());
+        patch.setPositionNo(created.getPositionNo());
+        patch.setRoleName("更新後ロール");
+        patch.setRequiredCount(created.getRequiredCount());
+        patch.setAllocationPercent(created.getAllocationPercent());
+        patch.setStartDate(created.getStartDate());
+        patch.setVersion(created.getVersion());
+        ProjectPosition updated = positionService.update(patch);
+        assertEquals("[\"Java\",\"Spring\"]", updated.getSkillsJson());
+        assertEquals(0, new BigDecimal("700000").compareTo(updated.getUnitPriceMin()));
+        assertEquals(0, new BigDecimal("900000").compareTo(updated.getUnitPriceMax()));
+
+        // 明示nullではクリアできる
+        ProjectPosition clear = new ProjectPosition();
+        clear.setId(updated.getId());
+        clear.setPositionNo(updated.getPositionNo());
+        clear.setRoleName(updated.getRoleName());
+        clear.setRequiredCount(updated.getRequiredCount());
+        clear.setAllocationPercent(updated.getAllocationPercent());
+        clear.setStartDate(updated.getStartDate());
+        clear.setSkillsJson(null);
+        clear.setUnitPriceMin(null);
+        clear.setUnitPriceMax(null);
+        clear.setVersion(updated.getVersion());
+        ProjectPosition cleared = positionService.update(clear);
+        assertNull(cleared.getSkillsJson());
+        assertNull(cleared.getUnitPriceMin());
+        assertNull(cleared.getUnitPriceMax());
+    }
+
     private static ProjectPositionEvent activeSnapshotAt(List<ProjectPositionEvent> events, LocalDate asOf) {
         ProjectPositionEvent active = null;
         for (ProjectPositionEvent event : events) {

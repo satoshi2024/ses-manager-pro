@@ -30,7 +30,7 @@
         /* #881: 税区分は「8%（軽減）」等の語中折返しを防ぐ（列幅は下記colgroupで確保）。 */
         .items-table td.tax-category { white-space: nowrap; overflow-wrap: normal; }
         .keep-together { break-inside: avoid; }
-        .item-detail { font-size: 13px; color: #777; }
+        .item-detail { font-size: 13px; color: #595959; }
         .text-right { text-align: right; }
         .text-center { text-align: center; }
         @media (max-width: 480px) {
@@ -99,7 +99,21 @@
             originalTransactionDate: [[#{invoice.print.originalTransactionDate}]],
             actual: [[#{invoice.print.actual}]],
             settlementRange: [[#{invoice.print.settlementRange}]],
-            taxReduced: [[#{invoice.print.taxReduced}]]
+            taxReduced: [[#{invoice.print.taxReduced}]],
+            itemBaseServiceFee: [[#{invoice.item.baseServiceFee}]],
+            itemBaseDispatchFee: [[#{invoice.item.baseDispatchFee}]],
+            itemOverSettlement: [[#{invoice.item.overSettlement}]],
+            itemUnderSettlement: [[#{invoice.item.underSettlement}]],
+            itemOverDispatchFee: [[#{invoice.item.overDispatchFee}]],
+            itemUnderDispatchFee: [[#{invoice.item.underDispatchFee}]],
+            subjectServiceFee: [[#{invoice.subject.serviceFee}]],
+            subjectDispatchFee: [[#{invoice.subject.dispatchFee}]],
+            subjectMixedFee: [[#{invoice.subject.mixedFee}]],
+            project: [[#{invoice.pdf.project}]],
+            period: [[#{invoice.pdf.period}]],
+            upperLimit: [[#{invoice.pdf.upperLimit}]],
+            lowerLimit: [[#{invoice.pdf.lowerLimit}]],
+            unitLot: [[#{invoice.pdf.unitLot}]]
         };
     </script>
     <script th:inline="javascript">
@@ -157,6 +171,81 @@
                     : new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' })
                         .format(new Date(y, m - 1, d));
             };
+            // #1129: システム生成の品目名・既定件名だけをロケール表示へ変換する
+            // （保存値は日本語の正本。手入力・顧客既定件名は原文のまま。PDF版と揃える）。
+            // #1252: 変換してよいのは対応言語 en/zh/ko のみ。ja と未対応言語（fr 等）は
+            // 文言束も日本語へ落ちるため、件名・品目・補足・単位とも原文のまま出す
+            // （中途半端な変換で「分」が落ちたり中国語の「（返还）」が付いたりしない）。
+            const localizable = /^(en|zh|ko)(-|$)/.test(locale);
+            const systemItemNames = {
+                'SES業務委託料（基本）': labels.itemBaseServiceFee,
+                '派遣料金（基本）': labels.itemBaseDispatchFee,
+                '超過精算': labels.itemOverSettlement,
+                '控除精算': labels.itemUnderSettlement,
+                '派遣料金（超過精算）': labels.itemOverDispatchFee,
+                '派遣料金（控除精算）': labels.itemUnderDispatchFee
+            };
+            const localizeItemName = name => {
+                if (!localizable) return name;
+                if (systemItemNames[name]) return systemItemNames[name];
+                // #1252: 旧データの「定型品目名 要員名 様」埋込みと、システム生成
+                // description の「定型品目名 要員名 様 / 案件名」（legacy明細の品目）は
+                // 定型部分だけ変換し、要員名・案件名は原文のまま残す（PDF版と揃える）
+                for (const systemName of Object.keys(systemItemNames)) {
+                    if (name && (name.startsWith(systemName + ' ') || name.startsWith(systemName + '　'))) {
+                        const rest = name.slice(systemName.length).trim();
+                        for (const separator of [' 様 / ', '　様 / ']) {
+                            const at = rest.indexOf(separator);
+                            if (at >= 0) {
+                                const engineer = rest.slice(0, at).trim();
+                                const project = rest.slice(at + separator.length).trim();
+                                const localized = systemItemNames[systemName]
+                                    + (engineer ? ' ' + engineer : '');
+                                return project ? localized + ' / ' + project : localized;
+                            }
+                        }
+                        if (rest.endsWith('様')) {
+                            const engineer = rest.slice(0, -1).trim();
+                            return systemItemNames[systemName] + (engineer ? ' ' + engineer : '');
+                        }
+                    }
+                }
+                return name;
+            };
+            const localizeSubject = subject => {
+                const m = /^(\d{4})年(\d{1,2})月分 (SES業務委託料・派遣料金|業務委託料・派遣料金|SES業務委託料|業務委託料|派遣料金)(（返還）)?$/
+                    .exec(String(subject || '').trim());
+                if (!m || !localizable) return subject;
+                let fee = m[3].endsWith('業務委託料・派遣料金') ? labels.subjectMixedFee
+                    : m[3] === '派遣料金' ? labels.subjectDispatchFee : labels.subjectServiceFee;
+                // #1252: 顧客既定件名「SES業務委託料」由来の SES 表記は落とさない（PDF版と揃える）
+                if (m[3].startsWith('SES')) fee = 'SES' + (locale.startsWith('zh') ? '' : ' ') + fee;
+                const head = locale.startsWith('en')
+                    ? `${m[1]}-${String(m[2]).padStart(2, '0')} ${fee}`
+                    : locale.startsWith('ko') ? `${m[1]}년 ${Number(m[2])}월 ${fee}`
+                    : `${m[1]}年${Number(m[2])}月 ${fee}`;
+                const returned = !m[4] ? ''
+                    : locale.startsWith('en') ? ' (Return)'
+                    : locale.startsWith('ko') ? '(반환)' : '（返还）';
+                return head + returned;
+            };
+            // #1252: システム生成の明細補足・単位の定型部分だけを変換する（案件名・手入力は原文。PDF版と揃える）
+            const localizeDetail = detail => {
+                if (!detail || !localizable) return detail;
+                let result = String(detail);
+                if (result.startsWith('案件: ')) {
+                    result = labels.project + ': ' + result.slice('案件: '.length);
+                }
+                result = result.replace(/(^| \/ )期間 (?=\d{4}\/)/g, (m0, p1) => p1 + labels.period + ' ');
+                result = result.replace(/(^| \/ )実績 (?=\d)/g, (m0, p1) => p1 + labels.actual + ' ');
+                result = result.replace(/ − 実績 (?=\d)/g, () => ' − ' + labels.actual + ' ');
+                result = result.replace(/^下限 (?=\d)/, () => labels.lowerLimit + ' ');
+                result = result.replace(/ − 上限 (?=\d)/g, () => ' − ' + labels.upperLimit + ' ');
+                result = result.replace(/（精算幅 (?=\d)/g, () => '（' + labels.settlementRange + ' ');
+                return result;
+            };
+            const localizeUnit = unit => (localizable && String(unit || '').trim() === '式')
+                ? labels.unitLot : (unit || '');
             const isReturn = data.invoiceType === 'RETURN';
             // 明細に税区分が無い旧請求書は従来の摘要・金額の形で出す（再計算しない。#824）。
             const legacy = !(data.items || []).some(item => item.lineType);
@@ -189,9 +278,10 @@
             let itemsHtml = '';
             (data.items || []).forEach((item, index) => {
                 if (legacy) {
+                    // #1252: legacy明細の品目も定型部分はロケール変換する（PDF版と揃える）
                     itemsHtml += `
                         <tr class="item">
-                            <td>${esc(item.description || '')}</td>
+                            <td>${esc(localizeItemName(item.description || ''))}</td>
                             <td class="text-right">${yen(item.amount)}</td>
                         </tr>`;
                     return;
@@ -206,8 +296,10 @@
                     for (const suffix of [` ${display} 様`, `　${display} 様`, ` ${display}`, `　${display}`]) {
                         if (itemTitle.endsWith(suffix)) { itemTitle = itemTitle.slice(0, -suffix.length).trim(); break; }
                     }
+                    itemTitle = localizeItemName(itemTitle);
                     itemTitle += ' ' + display + (locale.startsWith('en') ? '' : ' ' + labels.honorific);
                 }
+                if (!display) itemTitle = localizeItemName(itemTitle);
                 const detail = item.detailText || '';
                 const meta = [];
                 if ((item.workPeriodFrom || item.workPeriodTo) && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
@@ -225,10 +317,10 @@
                     <tr class="item">
                         <td class="text-center">${index + 1}</td>
                         <td>${esc(itemTitle)}
-                            ${detail ? `<div class="item-detail">${esc(detail)}</div>` : ''}
+                            ${detail ? `<div class="item-detail">${esc(localizeDetail(detail))}</div>` : ''}
                             ${meta.length ? `<div class="item-detail">${esc(meta.join(' / '))}</div>` : ''}</td>
                         <td class="text-right">${item.quantity != null ? esc(String(item.quantity)) : ''}</td>
-                        <td class="text-center">${esc(item.unit || '')}</td>
+                        <td class="text-center">${esc(localizeUnit(item.unit))}</td>
                         <td class="text-right">${item.unitPrice != null ? yen(item.unitPrice) : ''}</td>
                         <td class="text-right">${yen(item.amount)}</td>
                         <td class="text-center tax-category">${esc(taxLabel)}</td>
@@ -292,7 +384,7 @@
                         </td>
                     </tr>
                 </table>
-                ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(data.subject)}</div>` : ''}
+                ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(localizeSubject(data.subject))}</div>` : ''}
                 ${isReturn && (data.originalInvoiceNo || data.originalTransactionDate) ? `<div style="margin-bottom: 10px;">${data.originalInvoiceNo ? esc(labels.originalInvoiceNo) + ': ' + esc(data.originalInvoiceNo) : ''}${data.originalInvoiceNo && data.originalTransactionDate ? '　' : ''}${data.originalTransactionDate ? esc(labels.originalTransactionDate) + ': ' + esc(fmtDate(data.originalTransactionDate)) : ''}</div>` : ''}
                 <div class="amount-box keep-together">
                     <strong>${esc(isReturn ? labels.returnTotalAmount : labels.totalAmount)}</strong>

@@ -77,7 +77,7 @@ public class ProjectSearchProvider implements GlobalSearchProvider {
                         .title(p.getProjectName())
                         .subtitle(p.getWorkLocation())
                         .status(p.getStatus())
-                        .url("/project/list?id=" + p.getId())
+                        .url("/project/detail?id=" + p.getId())
                         .updatedAt(p.getUpdatedAt())
                         .build())
                 .collect(Collectors.toList());

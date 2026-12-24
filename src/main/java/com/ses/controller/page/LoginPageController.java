@@ -69,9 +69,21 @@ public class LoginPageController {
      * @return 適切なページへのリダイレクト
      */
     @GetMapping("/")
-    public String index(org.springframework.security.core.Authentication auth) {
+    public String index(org.springframework.security.core.Authentication auth,
+                        jakarta.servlet.http.HttpServletRequest request) {
         if (auth == null || !auth.isAuthenticated()) {
             return "redirect:/login";
+        }
+        // #1209: 緊急の口座はダッシュボードを開けないため、使える画面へ直接案内する。
+        // ユーザー管理が許されていればそこへ、無ければ自分の安全の設定へ。
+        if (oidcSecurityProperties.isBreakGlassUsername(auth.getName())) {
+            com.ses.service.security.BreakGlassService breakGlassService =
+                    breakGlassServiceProvider == null ? null : breakGlassServiceProvider.getIfAvailable();
+            if (breakGlassService != null
+                    && breakGlassService.allowsInBoundSession(request, auth, "user.view")) {
+                return "redirect:/user/list";
+            }
+            return "redirect:/security/settings";
         }
         boolean isEngineer = auth.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_要員".equals(a.getAuthority()));

@@ -51,7 +51,11 @@ class InvoiceBulkReminderCountJsTest {
                 let resultModalShown = false;
                 let reminderModalHidden = false;
                 let posted = null;
-                global.window = { invoiceCurrentPage: 1, location: { search: '' } };
+                global.window = { invoiceCurrentPage: 1, location: { search: '' },
+                    SES_MESSAGES: {
+                        'error.invoice.reminderAlreadyPaid': '入金済のため督促対象外です',
+                        'error.invoice.reminderFailed': '督促メールの送信に失敗しました'
+                    } };
                 global.document = {
                     getElementById: el,
                     querySelector: (selector) => selector === '#bulkReminderResultTable tbody'
@@ -64,19 +68,24 @@ class InvoiceBulkReminderCountJsTest {
                 Modal.getInstance = () => ({ hide: () => { reminderModalHidden = true; } });
                 global.bootstrap = { Modal: Modal, Tab: function () { return { show: () => {} }; } };
                 global.SES = {
-                    i18n: { t: (key, fallback) => (typeof fallback === 'string' ? fallback : key) },
+                    i18n: {
+                        t: (key, fallback) => window.SES_MESSAGES[key]
+                            || (typeof fallback === 'string' ? fallback : key),
+                        e: (group, value) => ({ QUEUED: '送信受付', SENT: '送信済', FAILED: '送信失敗',
+                            DRY_RUN: 'ドライラン', SKIPPED: 'スキップ' })[value] || value
+                    },
                     escapeHtml: (value) => String(value),
                     csrf: { header: () => ({ 'X-XSRF-TOKEN': 'test' }) },
                     toast: { success: () => {}, error: () => {} }
                 };
                 global.alert = (message) => { console.error('unexpected alert: ' + message); process.exit(1); };
                 const ROWS = [
-                    { invoiceId: 1, status: 'QUEUED' },
-                    { invoiceId: 2, status: 'QUEUED' },
-                    { invoiceId: 3, status: 'DRY_RUN' },
-                    { invoiceId: 4, status: 'SENT' },
-                    { invoiceId: 5, status: 'SKIPPED', reason: 'error.invoice.reminderAlreadyPaid' },
-                    { invoiceId: 6, status: 'FAILED', reason: 'error.invoice.reminderFailed' }
+                    { invoiceId: 1, invoiceNo: 'INV-001', status: 'QUEUED' },
+                    { invoiceId: 2, invoiceNo: 'INV-002', status: 'QUEUED' },
+                    { invoiceId: 3, invoiceNo: 'INV-003', status: 'DRY_RUN' },
+                    { invoiceId: 4, invoiceNo: 'INV-004', status: 'SENT' },
+                    { invoiceId: 5, invoiceNo: 'INV-005', status: 'SKIPPED', reason: 'error.invoice.reminderAlreadyPaid' },
+                    { invoiceId: 6, invoiceNo: 'INV-006', status: 'FAILED', reason: 'error.invoice.reminderFailed' }
                 ];
                 global.fetch = (url, init) => {
                     posted = { url: url, init: init };
@@ -113,6 +122,31 @@ class InvoiceBulkReminderCountJsTest {
                     if (el('bulkSkippedCount').textContent !== 1) fail('スキップ: ' + el('bulkSkippedCount').textContent);
                     if (el('bulkFailedCount').textContent !== 1) fail('失敗: ' + el('bulkFailedCount').textContent);
                     if (resultRows.length !== ROWS.length) fail('結果の行数: ' + resultRows.length);
+                    // #1217: 請求書番号列は内部IDではなく請求書番号、理由は訳文、ステータスは日本語表示
+                    if (!resultRows[0].innerHTML.includes('INV-001')) fail('請求書番号が出ていない: ' + resultRows[0].innerHTML);
+                    if (resultRows[0].innerHTML.includes('<td>1</td>')) fail('内部IDが出ている: ' + resultRows[0].innerHTML);
+                    if (!resultRows[0].innerHTML.includes('送信受付')) fail('ステータスが訳されていない: ' + resultRows[0].innerHTML);
+                    if (!resultRows[4].innerHTML.includes('入金済のため督促対象外です')) fail('理由が訳されていない: ' + resultRows[4].innerHTML);
+                    if (resultRows[4].innerHTML.includes('error.invoice.')) fail('理由キーがそのまま出ている: ' + resultRows[4].innerHTML);
+                    // #1217: 雛形は請求督促種別だけ・初期選択は請求督促メール、送信先初期選択は主担当
+                    const templates = [
+                        { id: 1, templateName: '要員提案メール', templateType: '提案' },
+                        { id: 2, templateName: '督促（自社用）', templateType: '請求督促' },
+                        { id: 3, templateName: '請求督促メール', templateType: '請求督促' }
+                    ];
+                    if (reminderTemplatesOnly(templates).length !== 2) fail('督促に使えない雛形が残っている');
+                    if (pickReminderTemplateId(templates) !== 3) fail('雛形の初期選択が請求督促メールでない');
+                    if (pickReminderTemplateId([templates[0]]) !== null) fail('使える雛形が無いのに選択している');
+                    const candidates = [
+                        { id: 10, email: 'a@example.com', primaryFlag: 0 },
+                        { id: 11, email: 'primary@example.com', primaryFlag: 1 }
+                    ];
+                    if (pickReminderRecipientId(candidates) !== '11') fail('送信先の初期選択が主担当でない');
+                    if (pickReminderRecipientId([candidates[0]]) !== '') fail('主担当が居ないのに担当者を選んでいる');
+                    if (reminderStatusLabel('SENT') !== '送信済') fail('履歴ステータスが訳されていない');
+                    if (reminderReasonLabel('error.unknown.key') !== '督促メールの送信に失敗しました') {
+                        fail('未知の理由キーをそのまま出している');
+                    }
                     if (!reminderModalHidden || !resultModalShown) fail('モーダルの切替えが行われていない');
                     console.log('SUCCESS');
                     process.exit(0);

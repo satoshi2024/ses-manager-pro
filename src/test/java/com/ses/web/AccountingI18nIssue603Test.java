@@ -32,7 +32,7 @@ class AccountingI18nIssue603Test {
                 "'accounting.targetType.' + targetType", "jobStatusLabel(j.status)",
                 "t('btnDetail')", "t('btnRetry')", "t('btnCancelDealShort')",
                 "t('btnPaymentSyncShort')", "t('btnCancel')", "reconcileReasonLabel(it)",
-                "reconcilePartnerLabel(it)", "CUSTOMER: '顧客取引先'")
+                "reconcilePartnerLabel(it)", "CUSTOMER: '顧客取引先（旧種別）'")
                 .doesNotContain("JOB_STATUS_LABELS.SUCCEEDED", "></i>詳細</button>",
                         "></i>取引取消</button>", "></i>支払同期</button>");
         for (String bundle : List.of("messages.properties", "messages_en.properties",
@@ -46,7 +46,7 @@ class AccountingI18nIssue603Test {
                     "accounting.reconcileReason.unauthorized=");
         }
         assertThat(read("messages_en.properties")).contains(
-                "accounting.objectType.CUSTOMER=Customer partner",
+                "accounting.objectType.CUSTOMER=Customer partner (legacy type)",
                 "accounting.targetType.INVOICE=Invoice");
     }
 

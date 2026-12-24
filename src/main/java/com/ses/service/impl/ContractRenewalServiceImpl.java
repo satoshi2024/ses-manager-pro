@@ -189,6 +189,19 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
         
         draft.setCommissionBaseType(original.getCommissionBaseType());
         draft.setCommissionRate(original.getCommissionRate());
+        // #1221: 継続する契約条件は全て引き継ぐ。検収要否とその理由を写さないと
+        // DB既定（検収必須）に戻り、更新後の請求書生成が未検収で止まる。費用負担の
+        // 部門（costCenterId）と指揮命令の実態（directCommandFlag）も同じく継続条件。
+        draft.setAcceptanceRequired(original.getAcceptanceRequired());
+        draft.setAcceptanceExemptionReason(original.getAcceptanceExemptionReason());
+        draft.setCostCenterId(original.getCostCenterId());
+        draft.setDirectCommandFlag(original.getDirectCommandFlag());
+        // 意図的に引き継がない項目: contractNo（新規採番）、contractDate・
+        // inspectionDueDate・paymentDueDate（元の発注固有の日付。#723）、remarks
+        // （ドラフト注記で置換）、renewalDecision（ドラフト自身の次回更新判断は
+        // 未定から始める）、proposalId・quotationId・orderLineId・quotationLineId
+        // （元の契約の成立由来。注文・見積明細は1明細→1契約のUNIQUEがあり、
+        // 写すと重複帰属になる）、createdBy・version等の監査項目。
         draft.setStatus("準備中");
         draft.setRemarks("契約 " + original.getContractNo() + " の自動更新ドラフト");
         draft.setRenewedFromContractId(original.getId());

@@ -216,11 +216,11 @@ class AcceptanceServiceImplTest {
         acceptanceService.accept(submitted.getId(), null);
 
         // 検収済のまま月次reopenは検収取消承認を要求される
-        assertThrows(BusinessException.class, () -> workRecordService.reopenMonth("2026-07"));
+        assertThrows(BusinessException.class, () -> workRecordService.reopenMonth("2026-07", "検収取消後の修正"));
 
         // 承認適用（applyCancellation → 検収済→差戻し）後はreopen可能
         acceptanceService.applyCancellation(submitted.getId());
-        workRecordService.reopenMonth("2026-07");
+        workRecordService.reopenMonth("2026-07", "検収取消後の修正");
 
         // reopen後は工数編集可能
         WorkRecord current = workRecordService.getOne(

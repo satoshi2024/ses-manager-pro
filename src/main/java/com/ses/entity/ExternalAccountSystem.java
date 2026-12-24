@@ -2,6 +2,7 @@ package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.ses.common.base.BaseEntity;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 /**
@@ -18,22 +19,26 @@ public class ExternalAccountSystem extends BaseEntity {
     /**
      * システムコード (例: GOOGLE_WORKSPACE, GITHUB, SLACK, AWS_IAM)
      */
+    @Size(max = 64, message = "error.externalAccount.validation.systemCodeTooLong")
     private String systemCode;
 
     /**
      * システム名称
      */
+    @Size(max = 128, message = "error.externalAccount.validation.systemNameTooLong")
     private String systemName;
 
     /**
      * システム種別: IDP, SAAS_MAIL, SAAS_COLLAB, CLOUD_INFRA, MDM
      */
+    @Size(max = 32, message = "error.externalAccount.validation.systemTypeTooLong")
     private String systemType;
 
     /**
      * 認可方式: SAML_OIDC, OAUTH2, DIRECT_PROVISION
      */
     @Builder.Default
+    @Size(max = 32, message = "error.externalAccount.validation.authTypeTooLong")
     private String authType = "SAML_OIDC";
 
     /**

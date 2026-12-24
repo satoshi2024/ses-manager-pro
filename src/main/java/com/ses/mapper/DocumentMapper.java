@@ -58,7 +58,8 @@ public interface DocumentMapper extends BaseMapper<Document> {
     Document selectEvidenceCandidate(@Param("id") long id, @Param("tenantId") String tenantId);
 
     /**
-     * 履歴・スキルシート取込の原本を purge 済み（{@code stored_file_name IS NULL}、確定済・却下）のジョブに link した
+     * 履歴・スキルシート取込の原本を purge 済み（原本・本文・抽出結果が全て NULL。#1224 で
+     * 要確認・失敗のまま期限を過ぎたジョブも purge 対象になったため状態では絞らない）のジョブに link した
      * 文書台帳の副本（{@code RESUME_INGESTION}）のうち、保存期限をまだ取込原本に合わせていないものの ID
      * （DRAFT、または保存期限が未設定・{@code retentionUntil} より後）。tenant は引数で明示し、link・ジョブも同じ tenant に限る。
      * {@code afterId} より大きい ID を昇順に {@code limit} 件まで返す（keyset。呼出側は返った最後の ID を次の {@code afterId}
@@ -71,7 +72,7 @@ public interface DocumentMapper extends BaseMapper<Document> {
             + "AND EXISTS (SELECT 1 FROM t_document_link l JOIN t_resume_ingestion r "
             + "ON r.id = l.target_id AND r.tenant_id = l.tenant_id "
             + "WHERE l.document_id = d.id AND l.tenant_id = d.tenant_id AND l.target_type = 'RESUME_INGESTION' "
-            + "AND r.stored_file_name IS NULL AND r.status IN ('確定済', '却下')) "
+            + "AND r.stored_file_name IS NULL AND r.extracted_text IS NULL AND r.parsed_json IS NULL) "
             + "ORDER BY d.id LIMIT #{limit}")
     List<Long> selectResumeCopiesAwaitingRetention(@Param("tenantId") String tenantId,
                                                    @Param("retentionUntil") LocalDate retentionUntil,

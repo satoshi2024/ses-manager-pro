@@ -17,6 +17,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
@@ -115,6 +116,18 @@ class DispatchMarginServiceImplTest {
         // 母集団2人のため確定前の注意が出る。
         assertThat(summary.isSmallPopulationWarning()).isTrue();
         assertThat(summary.isConfirmable()).isTrue();
+    }
+
+    @Test
+    void 範囲外の事業年度は400で止まる() {
+        for (int year : new int[]{9999, 0, -1}) {
+            assertThatThrownBy(() -> dispatchMarginService.summary(officeId, year, "LATEST"))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(400);
+                        assertThat(e.getMessageKey())
+                                .isEqualTo("dispatchMargin.error.fiscalYearRange");
+                    });
+        }
     }
 
     @Test
@@ -243,6 +256,94 @@ class DispatchMarginServiceImplTest {
         assertThat(bad.getErrors()).isNotEmpty();
         // 誤りの無い1行目も入らない。
         assertThat(countWages(engineer3)).isEqualTo(2);
+    }
+
+    @Test
+    void ShiftJISの賃金CSVは文字化けせずに取り込める() {
+        // #1107: 日本語版Excelの「CSV（コンマ区切り）」はShift_JIS（MS932）で保存される。
+        long engineer3 = insertEngineer("架空要員戊1027");
+        String csv = "要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考\n"
+                + "架空要員戊1027," + engineer3 + ",,2026-04,300000,160,IT31 賞与の備考\n";
+        DispatchMarginDtos.CsvImportResult result =
+                dispatchMarginService.importWagesCsv(csv.getBytes(Charset.forName("MS932")));
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getInserted()).isEqualTo(1);
+        assertThat(dispatchMarginService.listWages("2026-04", engineer3)).singleElement()
+                .satisfies(w -> assertThat(w.getNote()).isEqualTo("IT31 賞与の備考"));
+    }
+
+    @Test
+    void 読めない文字コードの賃金CSVは化けたまま入れず理由を出す() {
+        long engineer3 = insertEngineer("架空要員己1027");
+        // UTF-8でもShift_JISでも読めないバイト列（Shift_JISの先行バイト0x82の後に改行）を備考に入れる。
+        byte[] head = ("engineer_id,contract_id,target_month,wage_amount,labor_hours,note\n"
+                + engineer3 + ",,2026-04,300000,160,").getBytes(StandardCharsets.UTF_8);
+        byte[] csv = new byte[head.length + 2];
+        System.arraycopy(head, 0, csv, 0, head.length);
+        csv[head.length] = (byte) 0x82;
+        csv[head.length + 1] = '\n';
+        DispatchMarginDtos.CsvImportResult result = dispatchMarginService.importWagesCsv(csv);
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getErrors()).singleElement().satisfies(e -> {
+            assertThat(e.getLine()).isZero();
+            assertThat(e.getMessage()).contains("文字コード");
+        });
+        assertThat(countWages(engineer3)).isZero();
+    }
+
+    @Test
+    void 備考が長すぎる行と大きすぎるファイルは行番号と理由を出して止める() {
+        // #1108: 備考2000文字超・ファイル2MB超は500にせず、理由を出して0件にする。
+        long engineer3 = insertEngineer("架空要員庚1027");
+        String longNoteCsv = "engineer_id,contract_id,target_month,wage_amount,labor_hours,note\n"
+                + engineer3 + ",,2026-04,300000,160," + "あ".repeat(2001) + "\n";
+        DispatchMarginDtos.CsvImportResult longNote =
+                dispatchMarginService.importWagesCsv(longNoteCsv.getBytes(StandardCharsets.UTF_8));
+        assertThat(longNote.isSuccess()).isFalse();
+        assertThat(longNote.getErrors()).singleElement().satisfies(e -> {
+            assertThat(e.getLine()).isEqualTo(2);
+            assertThat(e.getMessage()).contains("備考は2000文字以内");
+        });
+        assertThat(countWages(engineer3)).isZero();
+
+        byte[] tooLarge = new byte[DispatchMarginServiceImpl.WAGE_CSV_MAX_BYTES + 1];
+        java.util.Arrays.fill(tooLarge, (byte) 'a');
+        DispatchMarginDtos.CsvImportResult large = dispatchMarginService.importWagesCsv(tooLarge);
+        assertThat(large.isSuccess()).isFalse();
+        assertThat(large.getErrors()).singleElement().satisfies(e -> {
+            assertThat(e.getLine()).isZero();
+            assertThat(e.getMessage()).contains("ファイルが大きすぎます");
+        });
+        assertThat(countWages(engineer3)).isZero();
+    }
+
+    @Test
+    void 見本は日本語見出しで要員の名前の列があり名前が合わない行は止める() {
+        // #1109: 見本は日本語の見出し＋要員の名前の列。旧い英語見出しも引き続き読める（上の各試験）。
+        String template = dispatchMarginService.wageCsvTemplate();
+        assertThat(template).startsWith("\uFEFF要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考");
+        // #1109追加コメント: ダウンロードされるCSVの先頭3バイトがUTF-8 BOM（EF BB BF）であること。
+        // BOMが無いとExcelで備考の日本語が化け、保存時にShift_JIS化して取込側の現象につながる。
+        byte[] templateBytes = template.getBytes(StandardCharsets.UTF_8);
+        assertThat(templateBytes).startsWith(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF});
+
+        long engineer3 = insertEngineer("架空要員辛1027");
+        String mismatchCsv = "要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考\n"
+                + "別の要員," + engineer3 + ",,2026-04,300000,160,\n";
+        DispatchMarginDtos.CsvImportResult mismatch =
+                dispatchMarginService.importWagesCsv(mismatchCsv.getBytes(StandardCharsets.UTF_8));
+        assertThat(mismatch.isSuccess()).isFalse();
+        assertThat(mismatch.getErrors()).singleElement().satisfies(e -> {
+            assertThat(e.getLine()).isEqualTo(2);
+            assertThat(e.getMessage()).contains("一致しません");
+        });
+        assertThat(countWages(engineer3)).isZero();
+
+        // 名前の列は確認用なので、空欄ならそのまま取り込める。
+        String blankNameCsv = "要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考\n"
+                + "," + engineer3 + ",,2026-04,300000,160,\n";
+        assertThat(dispatchMarginService.importWagesCsv(
+                blankNameCsv.getBytes(StandardCharsets.UTF_8)).getInserted()).isEqualTo(1);
     }
 
     @Test
@@ -378,6 +479,12 @@ class DispatchMarginServiceImplTest {
                 "SELECT COUNT(*) FROM t_notification WHERE dedupe_key LIKE ?",
                 Integer.class, "%dispatch-margin-unconfirmed-" + officeId + "-%");
         assertThat(rows).isGreaterThanOrEqualTo(1);
+        // #1215: 題名は生成時の言語で解決せず、本文と同じkey形式で保存する（表示時に訳す）。
+        java.util.List<String> titles = jdbcTemplate.queryForList(
+                "SELECT title FROM t_notification WHERE dedupe_key LIKE ?",
+                String.class, "%dispatch-margin-unconfirmed-" + officeId + "-%");
+        assertThat(titles).isNotEmpty()
+                .allSatisfy(title -> assertThat(title).isEqualTo("[\"dispatchMargin.notify.title\"]"));
     }
 
     @Test

@@ -143,6 +143,12 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             }
             return legacyRoleAllows(role, actionKey);
         } catch (RuntimeException e) {
+            if (com.ses.common.util.InfrastructureFailures.isInfrastructureFailure(e)) {
+                // #1244: 接続pool枯渇等の基盤障害を「権限なし」に化けさせない。
+                // 呼び出し側（MenuPermissionFilter）が503で返し、アクセスは許可しない。
+                log.warn("action権限のDB判定が基盤障害で失敗しました: action={}", actionKey, e);
+                throw e;
+            }
             log.warn("action権限のDB判定に失敗したため拒否します: action={}", actionKey, e);
             return false;
         }
@@ -170,8 +176,11 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         // 要員はSecurityConfigのanyRequest().hasAnyRole(...)から除外されており、
         // 到達できる経路自体が本人向けに限定されている。baselineは与えず許可listで表す。
         if (ROLE_MEMBER.equals(role)) {
+            // #1173: 自分宛タスクの閲覧・ステータス更新（task.view/task.update）も許可。
+            // 作成・削除は与えない（SecurityConfigのmethod制限と二重に閉じる）。
             return actionKey.equals("file.download") || actionKey.startsWith("profile.")
-                    || actionKey.startsWith("my.") || actionKey.startsWith("notifications.");
+                    || actionKey.startsWith("my.") || actionKey.startsWith("notifications.")
+                    || actionKey.equals("task.view") || actionKey.equals("task.update");
         }
         if (!INTERNAL_ROLES.contains(role)
                 || !com.ses.service.security.ActionPermissionResolver.isKnownAction(actionKey)) {

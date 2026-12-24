@@ -43,6 +43,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -61,7 +62,9 @@ import static org.mockito.Mockito.when;
  *
  * <ul>
  *   <li>組織の祖先鎖は発見した順ではなくID昇順にlockし、lock後の読み直しで鎖が変わっていれば書かずに409で止める。</li>
- *   <li>所属の登録は 組織行 → 所属行 の順（§11 F-4。旧実装は逆順）。上長はS、本人はXで、ID昇順。</li>
+ *   <li>所属の登録は 組織行 → 所属行 の順（§11 F-4。旧実装は逆順）。上長はS、本人はXで、ID昇順。主所属の登録・
+ *       更新では所属行の書込み後に連携要員の台帳所属を同期し（#1140）、その後にepochを進める。更新は終了日を
+ *       nullへ戻せるよう列限定のwrapper更新（{@code update(null, wrapper)}）で書く。</li>
  *   <li>所属の一括終了は本メソッド自身がactorを進める（W3-15 review P3-6）。上長解除だけでも本人のactorを進める。</li>
  *   <li>統合は 影響ユーザー → 組織 → 要員 → 所属行 の順にlockする。</li>
  *   <li>epochを進められない409は握りつぶさずに呼出元へ伝える（業務更新ごとrollbackさせる）。</li>
@@ -155,6 +158,9 @@ class OrganizationServiceEpochLockOrderTest {
         when(engineerMapper.selectScopeAnchorForUpdate(40L)).thenReturn(engineer(40L, "tenant-b"));
         when(userOrganizationMapper.selectByUserForUpdate(20L)).thenReturn(List.of());
         when(userOrganizationMapper.insert(any(UserOrganization.class))).thenReturn(1);
+        // #1140: 主所属の登録は連携要員の台帳所属（未設定→対象組織）へ同期する。列限定のwrapper更新で、
+        // 版番号CASが通った場合だけ1を返す（mockの既定0のままだと409になる）。
+        when(engineerMapper.update(isNull(), any())).thenReturn(1);
         UserOrganization assignment = UserOrganization.builder().userId(20L).organizationId(30L).managerUserId(10L)
                 .primaryFlag(1).validFrom(VALID_FROM).build();
 
@@ -168,6 +174,7 @@ class OrganizationServiceEpochLockOrderTest {
         order.verify(engineerMapper).selectScopeAnchorForUpdate(40L);
         order.verify(userOrganizationMapper).selectByUserForUpdate(20L);
         order.verify(userOrganizationMapper).insert(assignment);
+        order.verify(engineerMapper).update(isNull(), any());
         order.verify(authorizationEpochFence).advanceAll(
                 List.of(AuthorizationEpochAnchor.actor("tenant-b", 20L), AuthorizationEpochAnchor.engineer("tenant-b", 40L)));
     }
@@ -190,6 +197,44 @@ class OrganizationServiceEpochLockOrderTest {
         order.verify(userOrganizationMapper).selectByUserForUpdate(20L);
         // 連携要員が無ければ本人のactorだけを進める。
         verify(authorizationEpochFence).advanceAll(List.of(AuthorizationEpochAnchor.actor("default", 20L)));
+    }
+
+    @Test
+    void 所属の更新は本人_組織_連携要員_所属行の順にlockしwrapper更新と要員所属の同期の後にepochを進める() {
+        // #1140: 閉じた主所属（valid_to あり）の終了日を消して開き直す訂正。所属行は列限定の
+        // wrapper更新（update(null, wrapper)）で書き、連携要員の台帳所属（未設定→対象組織）も同期する。
+        UserOrganization current = openAssignment(100L, 20L);
+        current.setValidTo(LocalDate.of(2026, 6, 30));
+        when(userOrganizationMapper.selectById(100L)).thenReturn(current);
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(20L)).thenReturn(user(20L, "default"));
+        when(engineerAccountLinkMapper.selectByUserId(20L)).thenReturn(link(40L, 20L));
+        when(organizationUnitMapper.selectByIdForUpdate(30L)).thenReturn(unit(30L, null));
+        Engineer linkedEngineer = engineer(40L, "default");
+        when(engineerMapper.selectScopeAnchorForUpdate(40L)).thenReturn(linkedEngineer);
+        when(userOrganizationMapper.selectByUserForUpdate(20L)).thenReturn(List.of(current));
+        when(userOrganizationMapper.selectList(any())).thenReturn(List.of(current));
+        when(userOrganizationMapper.update(isNull(), any())).thenReturn(1);
+        when(engineerMapper.update(isNull(), any())).thenReturn(1);
+        UserOrganization patch = UserOrganization.builder().organizationId(30L).primaryFlag(1)
+                .validFrom(VALID_FROM).validTo(null).build();
+        patch.setId(100L);
+
+        assertTrue(service.updateUserOrganization(patch, 3));
+
+        InOrder order = inOrder(sysUserMapper, organizationUnitMapper, engineerMapper,
+                userOrganizationMapper, authorizationEpochFence);
+        order.verify(userOrganizationMapper).selectById(100L);
+        order.verify(sysUserMapper).selectByIdForUpdateIncludingDeleted(20L);
+        order.verify(organizationUnitMapper).selectByIdForUpdate(30L);
+        order.verify(engineerMapper).selectScopeAnchorForUpdate(40L);
+        order.verify(userOrganizationMapper).selectByUserForUpdate(20L);
+        order.verify(userOrganizationMapper).update(isNull(), any());
+        order.verify(engineerMapper).update(isNull(), any());
+        order.verify(authorizationEpochFence).advanceAll(
+                List.of(AuthorizationEpochAnchor.actor("default", 20L),
+                        AuthorizationEpochAnchor.engineer("default", 40L)));
+        assertEquals(30L, linkedEngineer.getOrganizationId(), "同期で台帳所属が主所属になる");
+        assertEquals(1, linkedEngineer.getVersion(), "台帳所属のCAS更新に合わせて版番号も進める");
     }
 
     @Test

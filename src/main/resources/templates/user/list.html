@@ -519,7 +519,7 @@
                     <form id="user-form">
                         <input type="hidden" id="user-id">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{user.label.loginId}">ログインID</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="user-username"><th:block th:text="#{user.label.loginId}">ログインID</th:block> <span class="text-danger">*</span></label>
                             <input type="text" id="user-username" class="form-control form-control-dark bg-secondary text-white border-dark" minlength="4" maxlength="50" th:placeholder="#{user.placeholder.loginId}" required>
                         </div>
                         <div class="mb-3">
@@ -530,11 +530,11 @@
                             <div class="form-text text-muted" id="user-password-hint" style="display:none;"><th:block th:text="#{user.hint.password}">編集時は空欄のままにすると既存のパスワードを維持します</th:block></div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{user.table.name}">氏名</label>
+                            <label class="form-label text-muted small" th:text="#{user.table.name}" for="user-realName">氏名</label>
                             <input type="text" id="user-realName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="50" th:placeholder="#{user.placeholder.name}">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{user.label.role}">ロール</label>
+                            <label class="form-label text-muted small" th:text="#{user.label.role}" for="user-role">ロール</label>
                             <select id="user-role" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <option value="" th:text="#{common.select}">選択してください</option>
                                 <option value="管理者" th:text="#{user.role.admin}">管理者</option>
@@ -545,7 +545,7 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{user.table.email}">メールアドレス</label>
+                            <label class="form-label text-muted small" th:text="#{user.table.email}" for="user-email">メールアドレス</label>
                             <input type="email" id="user-email" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{user.placeholder.email}">
                         </div>
                     </form>

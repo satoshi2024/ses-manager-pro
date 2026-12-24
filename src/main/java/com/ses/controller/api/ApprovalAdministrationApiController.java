@@ -60,13 +60,20 @@ public class ApprovalAdministrationApiController {
         return ApiResult.success(administrationService.createRouteVersion(version, SecurityUtils.currentUserId()));
     }
 
+    /** 間違えた・やめたいルートを止める（#1070）。削除ではなく無効化し、履歴は残す。 */
+    @PostMapping("/routes/{id}/deactivate")
+    public ApiResult<Void> deactivateRoute(@PathVariable Long id) {
+        administrationService.deactivateRoute(id);
+        return ApiResult.success(null);
+    }
+
     @PostMapping("/routes/preview")
     public ApiResult<ApprovalRoutePreviewView> preview(@Valid @RequestBody ApprovalRoutePreviewRequest request) {
-        // applicantIdはbodyの値を認可根拠にせず、認証済みprincipalから固定する。
-        ApprovalRoutePreviewRequest trusted = new ApprovalRoutePreviewRequest(
-                request.requestType(), request.organizationId(), request.amountSnapshot(),
-                SecurityUtils.currentUserId(), request.asOf());
-        return ApiResult.success(administrationService.preview(trusted));
+        // #1064: プレビューは「選んだ申請者で申請したら誰が承認するか」を確かめる管理者専用
+        // （クラス全体が管理者のみ）の確認機能。applicantIdをログイン中の管理者へ差し替えると
+        // 本人除外・部署の絞り込みが申請者基準にならず、設定の誤りに気付けない。
+        // 認可根拠には使わず、解決計算の入力としてだけbodyの申請者を使う。
+        return ApiResult.success(administrationService.preview(request));
     }
 
     @GetMapping("/responsibilities")

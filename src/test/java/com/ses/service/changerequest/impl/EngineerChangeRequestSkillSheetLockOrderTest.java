@@ -112,7 +112,7 @@ class EngineerChangeRequestSkillSheetLockOrderTest {
                 mock(SysUserMapper.class), mock(EngineerSalesService.class), mock(ApprovalTargetAdapterRegistry.class),
                 mock(ApprovalEngineService.class), documentService, documentMapper, mock(DocumentVersionMapper.class),
                 mock(NotificationService.class), mock(OrganizationScopeService.class), generator, new ObjectMapper(),
-                clock, linkCommand, transactionManager));
+                clock, linkCommand, transactionManager, mock(com.ses.mapper.ApprovalActionMapper.class)));
         doReturn(new SkillSheetPreview("要員A", null, null, null, null, null, null, List.of(), List.of(),
                 FINGERPRINT, null, null, false)).when(service).skillSheetPreview(ENGINEER_ID);
         when(generator.generatePdf(ENGINEER_ID)).thenReturn(new byte[]{1, 2, 3});

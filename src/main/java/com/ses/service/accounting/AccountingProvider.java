@@ -148,4 +148,15 @@ public interface AccountingProvider {
      */
     boolean verifyMaster(IntegrationConnection connection, String objectType, String externalId, String externalCode);
 
+    /** マッピング登録画面で名前から選ぶための外部マスタ1件（#1177）。 */
+    record ExternalMasterOption(String externalId, String name, String code) {}
+
+    /**
+     * 指定種別の外部マスタ一覧（#1177）。freeeの内部IDを手で調べずに名前で選べるようにする。
+     * 未対応providerは空を返す（画面は手入力へ倒す）。
+     */
+    default List<ExternalMasterOption> listMasters(IntegrationConnection connection, String objectType) {
+        return List.of();
+    }
+
 }

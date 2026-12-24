@@ -56,11 +56,12 @@ public class AssetAlertServiceImpl implements AssetAlertService {
             Asset asset = assetMapper.selectById(as.getAssetId());
             String dedupeKey = "asset:overdue:" + as.getId() + ":" + today;
 
+            // #1230: 題名・本文ともkey形式で保存する。
             publishToRelevantUsers(
                     "ASSET_OVERDUE",
-                    "【返却期限超過】資産「" + assetLabel(asset) + "」が返却予定日を超過しています",
-                    "資産: " + assetLabel(asset) + "、貸与先: " + assigneeDisplayName(as)
-                            + "、返却予定日: " + as.getExpectedReturnDate(),
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_OVERDUE.title", assetLabel(asset)),
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_OVERDUE", assetLabel(asset),
+                            assigneeDisplayName(as), as.getExpectedReturnDate()),
                     as.getAssetId(),
                     dedupeKey,
                     recipientsForAssignment(as, true)
@@ -78,9 +79,12 @@ public class AssetAlertServiceImpl implements AssetAlertService {
 
             for (AssetAssignment assignment : upcomingList) {
                 String dedupeKey = "asset:reminder:" + assignment.getId() + ":" + days + ":" + today;
-                String title = days == 0 ? "【返却期日】本日が貸与資産の返却期日です" : String.format("【返却リマインド】資産返却期日まであと%d日です", days);
+                String title = days == 0
+                        ? com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_RETURN_REMINDER.titleToday")
+                        : com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_RETURN_REMINDER.title", days);
                 Asset reminderAsset = assetMapper.selectById(assignment.getAssetId());
-                String content = "資産「" + assetLabel(reminderAsset) + "」の返却期日は " + targetDate + " です。";
+                String content = com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_RETURN_REMINDER",
+                        assetLabel(reminderAsset), targetDate);
                 publishToRelevantUsers(
                         "ASSET_RETURN_REMINDER",
                         title,
@@ -118,8 +122,8 @@ public class AssetAlertServiceImpl implements AssetAlertService {
             currentAssignments.forEach(assignment -> recipients.addAll(recipientsForAssignment(assignment, false)));
             publishToRelevantUsers(
                     "ASSET_LEASE_EXPIRING",
-                    "【リース満了予告】資産「" + asset.getAssetTag() + "」のリース満了日が近づいています",
-                    "資産名: " + asset.getAssetName() + "、リース満了日: " + asset.getLeaseExpiry() + " (30日以内)",
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_LEASE_EXPIRING.title", asset.getAssetTag()),
+                    com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_LEASE_EXPIRING", asset.getAssetName(), asset.getLeaseExpiry()),
                     asset.getId(),
                     dedupeKey,
                     recipients
@@ -147,10 +151,9 @@ public class AssetAlertServiceImpl implements AssetAlertService {
                 .forEach(assignment -> recipients.addAll(recipientsForAssignment(assignment, false)));
         publishToRelevantUsers(
                 "ASSET_LOST_INCIDENT",
-                "【緊急: 資産紛失インシデント】資産「" + assetLabel(asset) + "」の紛失が報告されました",
-                "資産「" + assetLabel(asset) + "」の紛失が報告されました（報告者: "
-                        + reporterDisplayName(incident.getReportedBy())
-                        + "）。直ちに外部アカウント停止およびリモートワイプ等の初動対応を実施してください。",
+                com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_LOST_INCIDENT.title", assetLabel(asset)),
+                com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.ASSET_LOST_INCIDENT", assetLabel(asset),
+                        reporterDisplayName(incident.getReportedBy())),
                 asset.getId(),
                 dedupeKey,
                 recipients

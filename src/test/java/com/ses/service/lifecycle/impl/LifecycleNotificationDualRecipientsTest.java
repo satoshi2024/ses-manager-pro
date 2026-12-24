@@ -156,10 +156,11 @@ class LifecycleNotificationDualRecipientsTest {
         service.notifyCaseCompleted(lcCase);
 
         for (String type : List.of("TASK_DUE_SOON", "CASE_BLOCKED", "CASE_COMPLETED")) {
+            // #1225: menu_key（lifecycle）を付ける。無いと非管理者から不可視になる。
             verify(notificationService).publishToUser(eq(10L), eq(type), anyString(),
-                    anyString(), eq("/lifecycle/30"), anyString());
+                    anyString(), eq("/lifecycle/30"), anyString(), eq("lifecycle"));
             verify(notificationService).publishToUser(eq(11L), eq(type), anyString(),
-                    anyString(), eq("/lifecycle/30"), anyString());
+                    anyString(), eq("/lifecycle/30"), anyString(), eq("lifecycle"));
         }
         verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
                 anyString(), anyString());

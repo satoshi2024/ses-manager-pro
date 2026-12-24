@@ -175,7 +175,21 @@ public class FileStorageServiceImpl implements FileStorageService {
             }
             discardServerGenerated(kind, metadata, published);
             throw e;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException e) {
+            // 保存先への書込み・移動の失敗（容量不足を含む）は scan 拒否に化けさせず、
+            // 保存場所の問題として画面・ログで区別する（#1247）。
+            deleteQuietly(quarantine);
+            discardServerGenerated(kind, metadata, published);
+            log.error("ファイル保存に失敗しました: storedName={} failureKind={} exceptionClass={} "
+                            + "causeMessage={} detail={}",
+                    storedName,
+                    com.ses.service.storage.DocumentStorageException.isNoSpace(e)
+                            ? "NO_SPACE" : "WRITE_FAILED",
+                    com.ses.common.util.LogRedaction.exceptionType(e),
+                    com.ses.common.util.LogRedaction.redact(e.getMessage()),
+                    com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+            throw BusinessException.withCause(500, "error.file.storageWriteFailed", e);
+        } catch (RuntimeException e) {
             deleteQuietly(quarantine);
             discardServerGenerated(kind, metadata, published);
             log.error("ファイル保存またはscanに失敗しました: storedName={} exceptionClass={} detail={}",

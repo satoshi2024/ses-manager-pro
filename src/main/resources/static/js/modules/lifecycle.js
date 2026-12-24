@@ -40,6 +40,10 @@ SES.lifecycle = {
             this.loadMyTasks();
         } else if (document.getElementById('templatesTableBody')) {
             this.loadTemplates();
+            const templateType = document.getElementById('templateType');
+            if (templateType) {
+                templateType.addEventListener('change', () => this.onTemplateTypeChange());
+            }
         }
     },
 
@@ -106,7 +110,7 @@ SES.lifecycle = {
                     <td style="min-width: 160px;">
                         <div class="d-flex align-items-center gap-2">
                             <div class="progress flex-grow-1 bg-tertiary" style="height: 6px;">
-                                <div class="progress-bar bg-success" style="width: ${pct}%"></div>
+                                <div class="progress-bar bg-success" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${SES.escapeHtml(SES.i18n.t('lifecycle.progress', '進捗'))}" style="width: ${pct}%"></div>
                             </div>
                             <span class="small text-muted">${completed}/${total}</span>
                         </div>
@@ -356,7 +360,9 @@ SES.lifecycle = {
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
         document.getElementById('progressSummary').textContent = SES.i18n.t('lifecycle.my.progressSummary', [done, total]);
         document.getElementById('progressPercentage').textContent = `${pct}%`;
-        document.getElementById('progressBar').style.width = `${pct}%`;
+        const progressBarEl = document.getElementById('progressBar');
+        progressBarEl.style.width = `${pct}%`;
+        progressBarEl.setAttribute('aria-valuenow', String(pct));
 
         // 退社ゲート
         if (caseDto.lifecycleType === 'RESIGNATION') {
@@ -1035,6 +1041,8 @@ SES.lifecycle = {
     },
 
     renderTemplates: function(templates) {
+        // テンプレートの改定・無効化は管理者・HRのみ（#1194）。
+        const canWriteTemplate = document.getElementById('lifecycle-template-write-permission') !== null;
         const tbody = document.getElementById('templatesTableBody');
         if (!tbody) return;
         if (templates.length === 0) {
@@ -1058,12 +1066,12 @@ SES.lifecycle = {
                     <td>${statusBadge}</td>
                     <td class="text-end pe-4">
                         <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.openTemplateModal(${tpl.id})" title="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}" aria-label="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}">
+                            ${canWriteTemplate ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.openTemplateModal(${tpl.id})" title="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}" aria-label="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}">
                                 <i class="bi bi-pencil me-1"></i>${this.msg('lifecycle.templates.revise', '改定')}
                             </button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="SES.lifecycle.toggleTemplateStatus(${tpl.id}, '${tpl.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'}')">
                                 ${tpl.status === 'ACTIVE' ? this.msg('lifecycle.templates.deactivate', '無効化') : this.msg('lifecycle.templates.activate', '有効化')}
-                            </button>
+                            </button>` : ''}
                         </div>
                     </td>
                 </tr>
@@ -1097,6 +1105,7 @@ SES.lifecycle = {
             : SES.i18n.t('lifecycle.templates.create', '作成');
         document.getElementById('templateType').disabled = Boolean(id);
         document.getElementById('templateTasks').replaceChildren();
+        this.onTemplateTypeChange();
 
         if (id) {
             try {
@@ -1115,6 +1124,42 @@ SES.lifecycle = {
         bootstrap.Modal.getOrCreateInstance(document.getElementById('templateModal')).show();
     },
 
+    /**
+     * 退社を選んだら必須タスクを最初から入れる（#1072）。RESIGN_ASSET_RETURN と
+     * RESIGN_DOC_RETENTION が無い退社テンプレートは退社ゲートで必ず止まるため、
+     * 保存の前に画面でも分かるようにし、推奨の RESIGN_EXPENSE_SETTLE も一緒に入れる。
+     * 既に入っているコードは重ねて入れない。空の行は必須タスクで埋める。
+     */
+    onTemplateTypeChange: function() {
+        const type = document.getElementById('templateType');
+        const help = document.getElementById('resignationRequiredTasksHelp');
+        const isResignation = type && type.value === 'RESIGNATION';
+        if (help) help.classList.toggle('d-none', !isResignation);
+        if (!isResignation) return;
+        const required = [
+            { taskCode: 'RESIGN_ASSET_RETURN', nameKey: 'lifecycle.templates.task.resignAssetReturn', fallback: '貸与資産の返却', sortOrder: 10 },
+            { taskCode: 'RESIGN_EXPENSE_SETTLE', nameKey: 'lifecycle.templates.task.resignExpenseSettle', fallback: '未精算経費の精算', sortOrder: 20 },
+            { taskCode: 'RESIGN_DOC_RETENTION', nameKey: 'lifecycle.templates.task.resignDocRetention', fallback: '退社関連文書の保管', sortOrder: 30 }
+        ];
+        const existingCodes = Array.from(document.querySelectorAll('.template-task-row .task-code'))
+            .map(input => input.value.trim());
+        required.filter(task => !existingCodes.includes(task.taskCode)).forEach(task => {
+            const blankRow = Array.from(document.querySelectorAll('.template-task-row'))
+                .find(row => !row.querySelector('.task-code').value.trim()
+                    && !row.querySelector('.task-name').value.trim());
+            if (blankRow) blankRow.remove();
+            this.addTemplateTask({
+                taskCode: task.taskCode,
+                taskName: SES.i18n.t(task.nameKey, task.fallback),
+                assigneeRule: 'ROLE',
+                assigneeRuleValue: 'HR',
+                isMandatory: 1,
+                isBlocking: 1,
+                sortOrder: task.sortOrder
+            });
+        });
+    },
+
     fillTemplateForm: function(template) {
         document.getElementById('templateType').value = template.templateType || '';
         document.getElementById('templateName').value = template.name || '';
@@ -1123,6 +1168,8 @@ SES.lifecycle = {
         document.getElementById('templateValidTo').value = template.validTo || '';
         (template.tasks || []).forEach(task => this.addTemplateTask(task));
         if (!template.tasks || template.tasks.length === 0) this.addTemplateTask();
+        // 改定でも退社の必須タスクの案内を出し、欠けていれば補って保存できるようにする（#1072）。
+        this.onTemplateTypeChange();
     },
 
     addTemplateTask: function(task = {}) {

@@ -34,6 +34,8 @@ public class PortalSecurityProperties {
         private int loginPerMinute = 10;
         /** 招待受諾API（IPあたり/分） */
         private int invitePerMinute = 10;
+        /** パスワード再設定API（申請・確定。IPあたり/分。#1202） */
+        private int passwordResetPerMinute = 5;
         /** download API（userあたり/分） */
         private int downloadPerMinute = 60;
         /** upload API（userあたり/分） */

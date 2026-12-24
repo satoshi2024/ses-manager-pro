@@ -39,7 +39,7 @@
                     <span class="text-primary fw-bold" id="myProgressPercentage">0%</span>
                 </div>
                 <div class="progress bg-dark" style="height: 10px;">
-                    <div class="progress-bar bg-success progress-bar-striped" role="progressbar" id="myProgressBar" style="width: 0%;"></div>
+                    <div class="progress-bar bg-success progress-bar-striped" role="progressbar" id="myProgressBar" style="width: 0%;" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" th:aria-label="#{lifecycle.my.progressLabel}"></div>
                 </div>
             </div>
         </div>
@@ -81,14 +81,14 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title"><i class="bi bi-check2-circle me-2 text-success"></i><th:block th:text="#{lifecycle.my.modalTitle}">タスク完了・提出報告</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="myDetailCompleteForm" onsubmit="event.preventDefault(); SES.myLifecycle.submitDetailComplete();">
                     <div class="modal-body">
                         <input type="hidden" id="myDetailTaskId">
                         <input type="hidden" id="myDetailEvidenceType">
                         <div class="mb-3">
-                            <label class="form-label text-light" th:text="#{lifecycle.my.completionComment}">完了報告コメント / 備考</label>
+                            <label class="form-label text-light" th:text="#{lifecycle.my.completionComment}" for="myDetailCompletionComment">完了報告コメント / 備考</label>
                             <textarea class="form-control bg-dark border-secondary text-light" id="myDetailCompletionComment" rows="3" th:placeholder="#{lifecycle.my.completionCommentPlaceholder}" placeholder="提出内容・受領確認メモ等"></textarea>
                         </div>
                         <div class="mb-3" id="myDetailDocIdSection" style="display:none;">
@@ -129,7 +129,7 @@
             <div class="modal-content bg-card text-theme border-theme">
                 <div class="modal-header border-theme">
                     <h5 class="modal-title" id="dualConfirmModalTitle"><i class="bi bi-people me-2 text-info"></i><span th:text="#{lifecycle.dual.modal.selfTitle}">証跡の提出（二者確認）</span></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <div class="fw-bold mb-2" id="dualTaskName"></div>

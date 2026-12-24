@@ -874,14 +874,53 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         // 閲覧者の言語の表示名へ写す（NotificationServiceImpl。保存時はコードのまま）。
         String message = writeJson(List.of(messageKey, request.getRequestNo(), request.getCurrentStep(),
                 request.getRequestType() == null ? "" : request.getRequestType()));
+        // #1225: 要員の申請者には承認画面（menu=approval・リンク先403）ではなく本人の画面で出す。
+        // 却下・差戻しは本人向け別通知（LEAVE_REJECTED等）があるため、ここでは従来どおりにし
+        // 二重表示を避ける。承認・段階承認・競合は本人向け別通知が無いのでこの通知自体を寄せる。
+        String linkUrl = NotificationLinks.approvalRequest(request.getId());
+        String menuKey = "approval";
+        if (("APPROVAL_APPROVED".equals(type) || "APPROVAL_STEP_APPROVED".equals(type)
+                || "APPROVAL_CONFLICT".equals(type)) && isEngineerApplicant(request)) {
+            switch (request.getRequestType() == null ? "" : request.getRequestType()) {
+                case "leave.request", "leave.cancel" -> {
+                    linkUrl = NotificationLinks.myLeave(request.getTargetId());
+                    menuKey = "myLeave";
+                }
+                case "expense.request" -> {
+                    linkUrl = NotificationLinks.myExpense(request.getTargetId());
+                    menuKey = "myExpenses";
+                }
+                case "profile.change", "skill.change", "career.change" -> {
+                    linkUrl = NotificationLinks.MY_PROFILE;
+                    menuKey = "myProfile";
+                }
+                default -> {
+                    // 要員が申請できる種別以外でも、開けない承認画面へは送らない。
+                    linkUrl = NotificationLinks.MY_DASHBOARD;
+                    menuKey = "myDashboard";
+                }
+            }
+        }
         notificationService.publishToUser(request.getApplicantId(), type, title, message,
-                NotificationLinks.approvalRequest(request.getId()), dedupeKey, "approval");
+                linkUrl, dedupeKey, menuKey);
+    }
+
+    /** 申請者が要員ロールか。解決できない時は従来どおり承認画面宛にする。 */
+    private boolean isEngineerApplicant(ApprovalRequest request) {
+        if (request.getApplicantId() == null || sysUserMapper == null) {
+            return false;
+        }
+        SysUser applicant = request.getTenantId() == null
+                ? sysUserMapper.selectById(request.getApplicantId())
+                : sysUserMapper.selectByIdAndTenant(request.getApplicantId(), request.getTenantId());
+        return applicant != null && "要員".equals(applicant.getRole());
     }
 
     /**
-     * 経費・休暇の却下・差戻しは、理由（コメント）入りの本人向け通知も発行する（#734）。
-     * approval engineのAPPROVAL_*通知はmenuKey=approvalで要員には不可視のため、
-     * 本人が持つメニュー（myExpenses / myLeave）へ紐付けて別途出す。
+     * 経費・休暇・変更申請の却下・差戻しは、理由（コメント）入りの本人向け通知も発行する
+     * （#734 / #1152）。approval engineのAPPROVAL_*通知はmenuKey=approvalで要員には
+     * 不可視（リンク先の承認画面も403）のため、本人が持つメニュー
+     * （myExpenses / myLeave / myProfile）へ紐付けて別途出す。
      */
     private void notifySelfServiceApplicant(ApprovalRequest request, boolean returned, String comment) {
         String type;
@@ -900,6 +939,12 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 title = returned ? "休暇申請が差し戻されました" : "休暇申請が却下されました";
                 linkUrl = NotificationLinks.myLeave(request.getTargetId());
                 menuKey = "myLeave";
+            }
+            case "profile.change", "skill.change", "career.change" -> {
+                type = returned ? "CHANGE_REQUEST_RETURNED" : "CHANGE_REQUEST_REJECTED";
+                title = returned ? "変更申請が差し戻されました" : "変更申請が却下されました";
+                linkUrl = NotificationLinks.MY_PROFILE;
+                menuKey = "myProfile";
             }
             default -> {
                 return;

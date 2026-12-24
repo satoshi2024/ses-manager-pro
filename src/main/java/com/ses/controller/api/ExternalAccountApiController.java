@@ -233,13 +233,14 @@ public class ExternalAccountApiController {
     }
 
     @GetMapping("/systems")
-    public ApiResult<List<ExternalAccountSystem>> getSystems() {
-        return ApiResult.success(externalAccountService.getAllSystems());
+    public ApiResult<List<ExternalAccountSystem>> getSystems(
+            @RequestParam(defaultValue = "false") boolean includeInactive) {
+        return ApiResult.success(externalAccountService.getAllSystems(includeInactive));
     }
 
     @PostMapping("/systems")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
-    public ApiResult<ExternalAccountSystem> saveSystem(@RequestBody ExternalAccountSystem system) {
+    public ApiResult<ExternalAccountSystem> saveSystem(@jakarta.validation.Valid @RequestBody ExternalAccountSystem system) {
         ExternalAccountSystem saved = externalAccountService.saveSystem(system);
         return ApiResult.success(saved);
     }

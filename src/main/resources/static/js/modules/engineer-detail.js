@@ -665,7 +665,7 @@ function renderSalesReps(reps) {
         if (isActive) {
             actionHtml = `
                 <div class="dropdown">
-                    <button class="btn btn-sm btn-link text-muted p-0 tap-target-32" type="button" data-bs-toggle="dropdown">
+                    <button class="btn btn-sm btn-link text-muted p-0 tap-target-32" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="${SES.escapeHtml(SES.i18n.t('common.actions', '操作'))}">
                         <i class="bi bi-three-dots-vertical"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark shadow">
@@ -925,6 +925,28 @@ function loadFollowups(engineerId) {
     });
 }
 
+// 定着リスクの加点理由（#1156）。code→文言は i18n、value/points を差し込む。
+function retentionRiskReasonText(reason) {
+    if (!reason) return '';
+    const keys = {
+        BENCH: 'engineerFollowup.riskReason.bench',
+        SATISFACTION: 'engineerFollowup.riskReason.satisfaction',
+        FOLLOWUP_GAP: 'engineerFollowup.riskReason.followupGap'
+    };
+    const fallbacks = {
+        BENCH: '待機{0}日（+{1}）',
+        SATISFACTION: '満足度が低い（{0}）（+{1}）',
+        FOLLOWUP_GAP: '最後のフォローから{0}日（+{1}）'
+    };
+    if (!keys[reason.code]) return '';
+    return SES.i18n.t(keys[reason.code], [reason.value, reason.points], fallbacks[reason.code]);
+}
+function retentionRiskReasonsHtml(reasons) {
+    const texts = (reasons || []).map(retentionRiskReasonText).filter(Boolean);
+    if (!texts.length) return '';
+    return '<div class="text-muted small mt-1">' + texts.map(t => SES.escapeHtml(t)).join('<br>') + '</div>';
+}
+
 function loadRetentionRisk(engineerId) {
     $.ajax({
         url: '/api/engineers/' + engineerId + '/retention-risk',
@@ -934,7 +956,8 @@ function loadRetentionRisk(engineerId) {
                 const risk = res.data;
                 const badgeClass = risk.highRisk ? 'text-danger fw-bold' : 'text-white';
                 $('#followup-risk-score').html(`<span class="${badgeClass}">${risk.score}</span>` +
-                    (risk.highRisk ? ` <span class="badge bg-danger ms-1">${SES.i18n.t('engineerFollowup.riskLevel.high')}</span>` : ''));
+                    (risk.highRisk ? ` <span class="badge bg-danger ms-1">${SES.i18n.t('engineerFollowup.riskLevel.high')}</span>` : '') +
+                    retentionRiskReasonsHtml(risk.reasons));
             }
         }
     });
@@ -1089,12 +1112,12 @@ function loadEngineerLifecycleCases(engineerId) {
                     const statusClass = c.status === 'COMPLETED' ? 'bg-success' : (c.status === 'ACTIVE' ? 'bg-primary' : 'bg-secondary');
                     html += `
                         <li class="list-group-item bg-transparent text-light border-dark d-flex justify-content-between align-items-center py-2">
-                            <div>
+                            <div class="min-w-0">
                                 <span class="badge ${statusClass} me-1">${SES.escapeHtml(typeKeys[c.lifecycleType] ? SES.i18n.t(typeKeys[c.lifecycleType]) : c.lifecycleType)}</span>
                                 <span class="small font-monospace">${SES.escapeHtml(c.caseNo)}</span>
                                 <div class="text-muted" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('engineer.lifecycle.anchorDate'))}: ${SES.escapeHtml(c.anchorDate || '-')}</div>
                             </div>
-                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>
+                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2 text-nowrap flex-shrink-0 ms-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>
                         </li>
                     `;
                 });

@@ -576,6 +576,11 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
                 .scheduledMinutes(minutesOf(input.dayType(), input.scheduledMinutes())).dayName(name).build();
     }
 
+    /** 誤りの行番号を、文言へ入れる形（先頭20件まで）にする。 */
+    private static String joinLineNumbers(List<Integer> lines) {
+        return lines.stream().limit(20).map(String::valueOf).collect(Collectors.joining(", "));
+    }
+
     private static WorkCalendarHolidayCsv.Parsed parseHolidays(String csv, String dayType, boolean required) {
         if (!StringUtils.hasText(csv)) {
             if (required) {
@@ -590,6 +595,16 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
             throw BusinessException.of(400, "error.workCalendar.holidayTypeInvalid");
         }
         WorkCalendarHolidayCsv.Parsed parsed = WorkCalendarHolidayCsv.parse(csv);
+        // 読めない行・同じ日の重なりがある一覧では表を作らない（#1073）。誤りの無い行だけで
+        // 有効な表を作ると、見落とした祝日が稼働日のまま計算に使われるため、直してから登録させる。
+        if (!parsed.invalidLines().isEmpty()) {
+            throw BusinessException.of(400, "error.workCalendar.holidayInvalidLines",
+                    joinLineNumbers(parsed.invalidLines()));
+        }
+        if (!parsed.duplicateLines().isEmpty()) {
+            throw BusinessException.of(400, "error.workCalendar.holidayDuplicateLines",
+                    joinLineNumbers(parsed.duplicateLines()));
+        }
         if (parsed.holidays().isEmpty()) {
             throw BusinessException.of(400, "error.workCalendar.holidayEmpty");
         }

@@ -26,6 +26,7 @@ public class LicenseApiController {
 
     private final LicenseService licenseService;
     private final AssetScopeService assetScopeService;
+    private final com.ses.service.impl.AssetAssigneeNameResolver assigneeNameResolver;
 
     @GetMapping("/plans")
     public ApiResult<IPage<LicensePlan>> listPlans(
@@ -40,7 +41,7 @@ public class LicenseApiController {
 
     @PostMapping("/plans")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
-    public ApiResult<LicensePlan> savePlan(@RequestBody LicensePlan plan) {
+    public ApiResult<LicensePlan> savePlan(@jakarta.validation.Valid @RequestBody LicensePlan plan) {
         Long currentUserId = SecurityUtils.currentUserId();
         LicensePlan saved = licenseService.savePlan(plan, currentUserId);
         return ApiResult.success(saved);
@@ -50,6 +51,19 @@ public class LicenseApiController {
     public ApiResult<List<LicenseAssignment>> getAssignments(@PathVariable Long planId) {
         assertAccessiblePlan(planId);
         List<LicenseAssignment> list = licenseService.getAssignmentsByPlanId(planId);
+        // 割当先は氏名で見せる（#1157。番号だけでは誰の席か分からない）。
+        java.util.Set<com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey> keys = new java.util.HashSet<>();
+        for (LicenseAssignment assignment : list) {
+            keys.add(new com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey(
+                    assignment.getAssigneeType(), assignment.getAssigneeId()));
+        }
+        java.util.Map<com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey, String> names =
+                assigneeNameResolver.resolveAll(keys);
+        for (LicenseAssignment assignment : list) {
+            assignment.setAssigneeName(names.get(
+                    new com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey(
+                            assignment.getAssigneeType(), assignment.getAssigneeId())));
+        }
         return ApiResult.success(list);
     }
 

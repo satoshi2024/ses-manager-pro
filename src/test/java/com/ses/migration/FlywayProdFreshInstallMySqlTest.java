@@ -538,7 +538,7 @@ class FlywayProdFreshInstallMySqlTest {
 
     /**
      * NF07 F1 + PERM（V190 / V191、deploy-runbook §3.4）と F2 catalog seed（V196・V197・V198）の新規導入直後の件数。
-     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定37件と、文書種別ごとに1件。
+     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定45件と、文書種別ごとに1件。
      * 件数は文書種別の数に依存させない。owner・分類・inventory は UNKNOWN）。privacy-admin は1件・未割当、privacy.* の
      * deny は管理者の2group以外の既定4 groupに1件ずつ、role-admin は V241 で許可、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
      * 不変条件に違反する group も0件であること。V197 の2種別は受領（INCOMING）として登録できること。V201 の状態の CHECK が4件あること。
@@ -550,10 +550,17 @@ class FlywayProdFreshInstallMySqlTest {
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table),
                     "NF07 F1表はfresh installで0件であること（法的な値をseedしない）: " + table);
         }
-        assertEquals(37L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+        assertEquals(45L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'"),
-                "catalog は文書以外が固定37件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件。"
-                        + "V203 が入れる2件は V211 が消す）");
+                "catalog は文書以外が固定45件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件と"
+                        + "V262 の派遣の8表（#1210）。V203 が入れる2件は V211 が消す）");
+        // V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表は provider 未登録・分類 UNKNOWN の構造行
+        assertEquals(8L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+                + "AND storage_ref IN ('t_engineer_dispatch_employment', 't_dispatch_wage_monthly', "
+                + "'t_compliance_complaint_history', 't_employment_stability_history', 't_training_history', "
+                + "'t_career_consulting_history', 't_treatment_explanation_history', 't_training_enrollment') "
+                + "AND storage_kind = 'DB_COLUMN' AND provider_id IS NULL AND subject_attribution = 'UNKNOWN'"),
+                "V262 の派遣の8表の catalog 行");
         // V198: NF01 二者確認（B0）の7表と自由記述2列は provider 未登録・分類 UNKNOWN の構造行（保持期間は持たない）
         assertEquals(9L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id LIKE 'LIFECYCLE_DUAL_%' AND storage_kind = 'DB_COLUMN' AND provider_id IS NULL "

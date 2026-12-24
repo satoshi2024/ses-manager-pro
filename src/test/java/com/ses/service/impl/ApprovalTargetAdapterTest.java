@@ -241,7 +241,7 @@ class ApprovalTargetAdapterTest {
         verify(service).validateConfirmClosing("2026-08");
 
         adapter.validateBeforeRequest(new ApprovalSnapshot(1L, null, null,
-                Map.of("operation", "reopen", "month", "2026-07"), Map.of()));
+                Map.of("operation", "reopen", "month", "2026-07", "reason", "訂正のため"), Map.of()));
         verify(service).validateReopenClosing("2026-07");
     }
 

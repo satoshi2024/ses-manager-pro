@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
-import java.util.List;
 
 /**
  * 派遣管理「台帳」タブの一覧API（#1023）。
@@ -26,16 +25,26 @@ public class DispatchLedgerApiController {
 
     private final ComplianceDocumentService complianceDocumentService;
 
+    /**
+     * 台帳一覧（#1243）。ページ送り（current/size、size最大100）と
+     * キーワード（要員名・契約番号・派遣先名）を受け付ける。
+     * 応答は他一覧と同じ Page（records/total/current/size/pages）。
+     */
     @GetMapping
-    public ApiResult<List<DispatchLedgerListDto>> list(
+    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+            DispatchLedgerListDto>> list(
             @RequestParam(required = false) Long dispatchOfficeId,
             @RequestParam(required = false) String employmentTermType,
             @RequestParam(required = false) Long customerId,
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") long current,
+            @RequestParam(defaultValue = "20") long size) {
         return ApiResult.success(complianceDocumentService.listLedgers(
-                dispatchOfficeId, employmentTermType, customerId, from, to));
+                dispatchOfficeId, employmentTermType, customerId, from, to, keyword,
+                current, size));
     }
 }

@@ -146,12 +146,17 @@ public class OrganizationApiController {
     @GetMapping("/{userId}/assignments")
     public ApiResult<List<UserOrganization>> assignments(@PathVariable Long userId,
                                                          @RequestParam(required = false)
-                                                         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
+                                                         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+                                                         @RequestParam(required = false) Boolean includeHistory) {
         LocalDate date = asOf == null ? LocalDate.now() : asOf;
         LambdaQueryWrapper<UserOrganization> query = new LambdaQueryWrapper<UserOrganization>()
-                .eq(UserOrganization::getUserId, userId)
-                .le(UserOrganization::getValidFrom, date)
-                .and(w -> w.isNull(UserOrganization::getValidTo).or().ge(UserOrganization::getValidTo, date));
+                .eq(UserOrganization::getUserId, userId);
+        // #1140: 開始日を間違えた異動期間を直すため、過去・未来の期間も一覧できる。
+        if (!Boolean.TRUE.equals(includeHistory)) {
+            query.le(UserOrganization::getValidFrom, date)
+                    .and(w -> w.isNull(UserOrganization::getValidTo).or().ge(UserOrganization::getValidTo, date));
+        }
+        query.orderByAsc(UserOrganization::getValidFrom).orderByAsc(UserOrganization::getId);
         organizationScopeService.applyOrganizationScope(query, UserOrganization::getOrganizationId, date);
         return ApiResult.success(userOrganizationMapper.selectList(query));
     }
@@ -190,6 +195,40 @@ public class OrganizationApiController {
         EntityProtectUtil.protectForCreate(assignment);
         // 異動元の主所属の版番号を必須にする。画面が古い所属を見たまま異動させるのを防ぐ。
         return ApiResult.success(organizationService.transferUser(assignment, request.version()));
+    }
+
+    /** 所属期間の訂正（#1140）。組織・上長・主所属・期間を版番号CASで直す。 */
+    @PutMapping("/{userId}/assignments/{assignmentId}")
+    public ApiResult<Boolean> updateAssignment(@PathVariable Long userId,
+                                               @PathVariable Long assignmentId,
+                                               @Valid @RequestBody UserOrganizationSaveRequest request) {
+        UserOrganization existing = userOrganizationMapper.selectById(assignmentId);
+        if (existing == null || !java.util.Objects.equals(existing.getUserId(), userId)) {
+            throw BusinessException.of(404, "error.organization.scope.notFound");
+        }
+        organizationScopeService.assertAllowedOrganization(existing.getOrganizationId());
+        organizationScopeService.assertAllowedOrganization(request.organizationId());
+        UserOrganization assignment = UserOrganization.builder()
+                .userId(userId).organizationId(request.organizationId())
+                .positionName(request.positionName()).managerUserId(request.managerUserId())
+                .primaryFlag(request.primaryFlag() == null ? 0 : request.primaryFlag())
+                .validFrom(request.validFrom()).validTo(request.validTo()).build();
+        // BaseEntity.id は @Builder 対象外のため build 後に設定する。
+        assignment.setId(assignmentId);
+        return ApiResult.success(organizationService.updateUserOrganization(assignment, request.version()));
+    }
+
+    /** 誤登録した所属期間そのものの削除（#1140。通常の解除と違い期間が無かったことになる）。 */
+    @DeleteMapping("/{userId}/assignments/{assignmentId}/period")
+    public ApiResult<Boolean> deleteAssignmentPeriod(@PathVariable Long userId,
+                                                     @PathVariable Long assignmentId,
+                                                     @RequestParam Integer version) {
+        UserOrganization assignment = userOrganizationMapper.selectById(assignmentId);
+        if (assignment == null || !java.util.Objects.equals(assignment.getUserId(), userId)) {
+            throw BusinessException.of(404, "error.organization.scope.notFound");
+        }
+        organizationScopeService.assertAllowedOrganization(assignment.getOrganizationId());
+        return ApiResult.success(organizationService.deleteAssignmentPeriod(assignmentId, version));
     }
 
     /** 所属の解除。論理削除ではなく終了日を入れて履歴として残す（R1.3）。 */

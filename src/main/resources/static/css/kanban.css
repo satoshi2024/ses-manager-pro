@@ -77,6 +77,10 @@
     margin-bottom: 12px;
     cursor: grab;
     transition: transform 0.1s ease, box-shadow 0.1s ease;
+    /* 長押しで文字選択が始まるとカードを持てない（#1239）。 */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
 
 .kanban-card:hover {
@@ -108,6 +112,25 @@
     color: var(--text-primary);
     margin-bottom: 8px;
     line-height: 1.3;
+}
+
+/* #1233: カード題名は実ボタンにして Tab / Enter / Space で詳細を開ける。
+   見た目は従来の題名テキストのまま（ボタン既定の装飾を消す）。 */
+button.kanban-card-open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+button.kanban-card-open:focus-visible {
+    outline: 3px solid rgba(56, 189, 248, 0.75);
+    outline-offset: 2px;
 }
 
 .kanban-card-subtitle {
@@ -156,14 +179,14 @@
         height: calc(100dvh - 240px);
         min-height: 360px;
         max-height: 720px;
-        scroll-snap-type: x proximity;
-        scroll-padding-inline: 0.5rem;
+        /* scroll-snap を付けると、カードを端へ寄せたときの SortableJS の
+           自動横スクロールが吸着に打ち消され、隣の列へ落とせない（#1239）。
+           列幅で1列ずつ見える形はそのままに、吸着だけ外す。 */
     }
 
     .kanban-column {
         flex-basis: min(82vw, 300px);
         width: min(82vw, 300px);
-        scroll-snap-align: start;
     }
 }
 

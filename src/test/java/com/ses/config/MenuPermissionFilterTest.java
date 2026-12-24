@@ -60,6 +60,54 @@ class MenuPermissionFilterTest {
                 org.mockito.ArgumentMatchers.eq(false));
     }
 
+    /** #1244: 接続pool枯渇で権限判定SQLが失敗した時は403にせず503で返し、通しもしない。 */
+    @Test
+    void action権限判定の基盤障害は403でなく503になる() throws Exception {
+        @SuppressWarnings("unchecked") ObjectProvider<MenuCacheService> menuProvider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked") ObjectProvider<AuthorizationService> authorizationProvider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked") ObjectProvider<com.ses.service.AuditLogService> auditProvider = mock(ObjectProvider.class);
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        when(authorizationProvider.getIfAvailable()).thenReturn(authorizationService);
+        when(authorizationService.isAllowed(any(), any())).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("pool exhausted",
+                        new java.sql.SQLTransientConnectionException("connection wait timeout")));
+        MenuPermissionFilter filter = new MenuPermissionFilter(menuProvider, authorizationProvider, auditProvider);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "7", null, java.util.List.of(new SimpleGrantedAuthority("ROLE_営業"))));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/work-records/10/approve");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        jakarta.servlet.FilterChain chain = mock(jakarta.servlet.FilterChain.class);
+
+        filter.doFilter(request, response, chain);
+
+        assertEquals(503, response.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(response.getContentAsString().contains("\"code\":503"));
+        verify(chain, never()).doFilter(any(), any());
+    }
+
+    /** #1244: menu判定の基盤障害（causeに接続timeout）も503で、権限なしと誤表示しない。 */
+    @Test
+    void menu判定の基盤障害は403でなく503になる() throws Exception {
+        @SuppressWarnings("unchecked") ObjectProvider<MenuCacheService> menuProvider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked") ObjectProvider<AuthorizationService> authorizationProvider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked") ObjectProvider<com.ses.service.AuditLogService> auditProvider = mock(ObjectProvider.class);
+        MenuCacheService menuCache = mock(MenuCacheService.class);
+        when(menuProvider.getIfAvailable()).thenReturn(menuCache);
+        when(menuCache.getAllMenus()).thenThrow(new IllegalStateException("wrapped",
+                new java.sql.SQLTransientConnectionException("connection wait timeout")));
+        MenuPermissionFilter filter = new MenuPermissionFilter(menuProvider, authorizationProvider, auditProvider);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "7", null, java.util.List.of(new SimpleGrantedAuthority("ROLE_営業"))));
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/invoices");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        jakarta.servlet.FilterChain chain = mock(jakarta.servlet.FilterChain.class);
+
+        filter.doFilter(request, response, chain);
+
+        assertEquals(503, response.getStatus());
+        verify(chain, never()).doFilter(any(), any());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "/api/future-sensitive/export",
@@ -237,6 +285,11 @@ class MenuPermissionFilterTest {
         filter.doFilter(request, response, chain);
 
         assertEquals(403, response.getStatus());
+        // #1075: 内部用語（action）を出さない
+        org.junit.jupiter.api.Assertions.assertTrue(
+                response.getContentAsString().contains("アクセス権限がありません"),
+                response.getContentAsString());
+        org.junit.jupiter.api.Assertions.assertFalse(response.getContentAsString().contains("action"));
         verify(chain, never()).doFilter(any(), any());
     }
 

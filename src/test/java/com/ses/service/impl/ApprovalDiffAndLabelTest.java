@@ -221,7 +221,7 @@ class ApprovalDiffAndLabelTest {
         ApprovalSnapshot confirm = adapter.snapshot(null, command("operation", "confirm", "month", "2026-12"));
         assertThat(item(confirm, "status")).containsEntry("before", "未締め").containsEntry("after", "締め済");
 
-        ApprovalSnapshot reopen = adapter.snapshot(null, command("operation", "reopen", "month", "2026-11"));
+        ApprovalSnapshot reopen = adapter.snapshot(null, command("operation", "reopen", "month", "2026-11", "reason", "訂正のため"));
         assertThat(item(reopen, "status")).containsEntry("before", "締め済").containsEntry("after", "未締め");
         assertThat(item(reopen, "month")).containsEntry("after", "2026-11");
     }

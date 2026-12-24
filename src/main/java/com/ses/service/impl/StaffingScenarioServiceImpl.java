@@ -164,6 +164,9 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
             throw BusinessException.of(404, "error.staffing.positionNotFound");
         }
         String datesJson = normalizeDates(scenario, allocation.getDates());
+        // #1167: 同じ要員の仮配置が重なる日は合計100%まで。超えたまま保存できると
+        // 供給FTEに二重計上され、1人で2人分のシナリオを比較してしまう。
+        validateNoOverAllocation(scenario.getId(), allocation, datesJson);
 
         if (allocation.getId() == null) {
             allocation.setScenarioId(scenario.getId());
@@ -201,6 +204,77 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
         return allocationMapper.selectList(new LambdaQueryWrapper<StaffingScenarioAllocation>()
                 .eq(StaffingScenarioAllocation::getScenarioId, scenarioId)
                 .orderByAsc(StaffingScenarioAllocation::getId));
+    }
+
+    /**
+     * 同シナリオ・同要員の他の仮配置と重なる日について、配賦率の合計が100%を超えないか検証する（#1167）。
+     * 編集中の自分自身は除く。既存データが既に過配賦でも、今回触る日の合計で判定する。
+     */
+    private void validateNoOverAllocation(Long scenarioId, StaffingScenarioAllocation allocation,
+                                          String datesJson) {
+        java.util.Map<LocalDate, java.math.BigDecimal> totalByDate = new java.util.TreeMap<>();
+        for (LocalDate day : parseDates(datesJson)) {
+            totalByDate.merge(day, allocation.getPercent(), java.math.BigDecimal::add);
+        }
+        List<StaffingScenarioAllocation> others = allocationMapper.selectList(
+                new LambdaQueryWrapper<StaffingScenarioAllocation>()
+                        .eq(StaffingScenarioAllocation::getScenarioId, scenarioId)
+                        .eq(StaffingScenarioAllocation::getEngineerId, allocation.getEngineerId()));
+        for (StaffingScenarioAllocation other : others) {
+            if (allocation.getId() != null && allocation.getId().equals(other.getId())) {
+                continue;
+            }
+            if (other.getPercent() == null) {
+                continue;
+            }
+            for (LocalDate day : parseDates(other.getDates())) {
+                if (totalByDate.containsKey(day)) {
+                    totalByDate.merge(day, other.getPercent(), java.math.BigDecimal::add);
+                }
+            }
+        }
+        java.math.BigDecimal limit = new java.math.BigDecimal("100");
+        LocalDate firstOver = null;
+        LocalDate lastOver = null;
+        java.math.BigDecimal maxTotal = null;
+        for (java.util.Map.Entry<LocalDate, java.math.BigDecimal> entry : totalByDate.entrySet()) {
+            if (entry.getValue().compareTo(limit) > 0) {
+                if (firstOver == null) {
+                    firstOver = entry.getKey();
+                }
+                lastOver = entry.getKey();
+                if (maxTotal == null || entry.getValue().compareTo(maxTotal) > 0) {
+                    maxTotal = entry.getValue();
+                }
+            }
+        }
+        if (firstOver != null) {
+            String period = firstOver.equals(lastOver)
+                    ? firstOver.toString() : firstOver + "〜" + lastOver;
+            throw BusinessException.of(400, "error.staffing.scenarioOverAllocation",
+                    period, maxTotal.stripTrailingZeros().toPlainString());
+        }
+    }
+
+    /** 保存済み dates JSON を日付一覧へ戻す。壊れた既存値は過配賦判定の対象外にする。 */
+    private List<LocalDate> parseDates(String datesJson) {
+        if (datesJson == null || datesJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> raw = objectMapper.readValue(datesJson, new TypeReference<List<String>>() {
+            });
+            if (raw == null) {
+                return List.of();
+            }
+            List<LocalDate> days = new java.util.ArrayList<>();
+            for (String value : raw) {
+                days.add(LocalDate.parse(value));
+            }
+            return days;
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     /** シナリオ名はDB列 VARCHAR(200) に合わせ、超過は500でなく400で案内する（#439）。 */

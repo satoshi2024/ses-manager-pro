@@ -183,7 +183,8 @@ public class ReportRecipientPreviewServiceImpl implements ReportRecipientPreview
                     && isSubset(owner.invoiceIds(), recipient.invoiceIds()));
             String reason = allowed ? "SCOPE_MATCH" : "RECIPIENT_SCOPE_MISMATCH";
             results.add(new ReportRecipientPreview(candidate.getId(), candidate.getRole(),
-                    allowed ? "ALLOW" : "DENY", reason, recipient.hash()));
+                    allowed ? "ALLOW" : "DENY", reason, recipient.hash(),
+                    displayName(candidate)));
         }
         List<Long> allowedIds = results.stream().filter(r -> "ALLOW".equals(r.getScopeDecision()))
                 .map(ReportRecipientPreview::getRecipientUserId).sorted().toList();
@@ -202,6 +203,17 @@ public class ReportRecipientPreviewServiceImpl implements ReportRecipientPreview
                 + "|" + canonicalRecipients(results) + "|" + POLICY_VERSION);
         return new ReportRecipientPreviewResult(previewHash, legacyPreviewHash, "APPROVED_SCOPE_CHECKED",
                 LocalDateTime.now(ZoneId.of(TIMEZONE)), results);
+    }
+
+    /** 宛先の表示名（#1220）。氏名が無ければログイン名、それも無ければ内部ID表記に落とす。 */
+    private String displayName(SysUser user) {
+        if (user.getRealName() != null && !user.getRealName().isBlank()) {
+            return user.getRealName();
+        }
+        if (user.getUsername() != null && !user.getUsername().isBlank()) {
+            return user.getUsername();
+        }
+        return "ユーザーID " + user.getId();
     }
 
     private List<SysUser> candidateUsers(RecipientPolicy policy) {

@@ -256,13 +256,14 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
 
         YearMonth ym = parseYearMonth(record.getWorkMonth());
         List<String> info = new ArrayList<>();
-        info.add(labels.contractNo() + ": " + (contract != null ? nz(contract.getContractNo()) : "-")
-                + "　" + labels.worker() + ": " + initialOf(engineer)
+        String sep = FormFormats.labelSeparator(locale);
+        info.add(labels.contractNo() + sep + (contract != null ? nz(contract.getContractNo()) : "-")
+                + "　" + labels.worker() + sep + initialOf(engineer)
                 + "（" + affiliationOf(engineer, labels) + "）");
-        info.add(labels.project() + ": " + (project != null ? nz(project.getProjectName()) : "-")
-                + "　" + labels.workLocation() + ": " + workLocationOf(contract, project));
-        info.add(labels.period() + ": " + periodOf(contract, ym, locale)
-                + "　" + labels.settlementRange() + ": " + settlementRangeOf(contract, locale));
+        info.add(labels.project() + sep + (project != null ? nz(project.getProjectName()) : "-")
+                + "　" + labels.workLocation() + sep + workLocationOf(contract, project));
+        info.add(labels.period() + sep + periodOf(contract, ym, locale)
+                + "　" + labels.settlementRange() + sep + settlementRangeOf(contract, locale));
 
         Map<LocalDate, WorkRecordDaily> byDate = new HashMap<>();
         if (dailies != null) {
@@ -312,7 +313,8 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                     FormFormats.hours(rawTotal)) + "）";
         }
         String specialNotes = StringUtils.hasText(record.getRemarks())
-                ? labels.specialNotes() + ": " + record.getRemarks().trim() : null;
+                ? labels.specialNotes() + FormFormats.labelSeparator(locale)
+                        + record.getRemarks().trim() : null;
         return new Model(header, info, rows, summary, specialNotes,
                 approvalOf(record, acceptance, locale),
                 issuer == null ? null : issuer.defaultRemarks());
@@ -661,11 +663,13 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                                   BaseFont baseFont, Locale locale) {
         StringBuilder text = new StringBuilder();
         if (StringUtils.hasText(approver)) {
-            text.append(msg("timesheet.pdf.approver", locale, "承認者")).append(": ")
+            text.append(msg("timesheet.pdf.approver", locale, "承認者"))
+                    .append(FormFormats.labelSeparator(locale))
                     .append(approver).append("\n");
         }
         if (StringUtils.hasText(date)) {
-            text.append(msg("timesheet.pdf.approvalDate", locale, "承認日")).append(": ")
+            text.append(msg("timesheet.pdf.approvalDate", locale, "承認日"))
+                    .append(FormFormats.labelSeparator(locale))
                     .append(date).append("\n");
         }
         if (systemApproved) {

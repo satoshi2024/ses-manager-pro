@@ -28,6 +28,10 @@ public class AcceptanceApprovalAdapter implements ApprovalTargetAdapter {
     private final ObjectMapper objectMapper;
     private final ApprovalOrganizationResolver organizationResolver;
 
+    /** 月次締めガード（#1144）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+
     public AcceptanceApprovalAdapter(AcceptanceMapper mapper, AcceptanceService service, ObjectMapper objectMapper,
                                      ApprovalOrganizationResolver organizationResolver) {
         this.mapper = mapper;
@@ -54,6 +58,16 @@ public class AcceptanceApprovalAdapter implements ApprovalTargetAdapter {
         if (!"検収済".equals(acceptance.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), "取消");
+        }
+        // 承認時に初めて止まる申請を作らない（#1144）。承認適用
+        // （AcceptanceServiceImpl.applyCancellation）と同じ順序・同じ理由で
+        // 申請時点で止める: 請求書根拠 → 締め済み月。
+        if (acceptance.getWorkRecordId() != null
+                && mapper.countActiveInvoiceItemsByWorkRecordId(acceptance.getWorkRecordId()) > 0) {
+            throw BusinessException.of(409, "error.acceptance.cancelBlockedByInvoice");
+        }
+        if (monthlyClosingService != null && acceptance.getWorkMonth() != null) {
+            monthlyClosingService.assertOpenForUpdate(acceptance.getWorkMonth());
         }
         BigDecimal amount = acceptance.getAmountSnapshot() != null
                 ? acceptance.getAmountSnapshot().abs() : BigDecimal.ZERO;

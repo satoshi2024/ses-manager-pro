@@ -18,7 +18,15 @@ public record CloudSignDocument(
         @JsonProperty("last_processed_at") String lastProcessedAt,
         @JsonProperty("decline_comment") String declineComment,
         @JsonProperty("files") List<CloudSignFile> files,
-        @JsonProperty("participants") List<CloudSignParticipant> participants) {
+        @JsonProperty("participants") List<CloudSignParticipant> participants,
+        @JsonProperty("note") String note) {
+
+    /** note未取得の既存呼出し用（#1181でnote照合を追加）。 */
+    public CloudSignDocument(String id, String title, Integer status, String sentAt,
+                             String lastProcessedAt, String declineComment,
+                             List<CloudSignFile> files, List<CloudSignParticipant> participants) {
+        this(id, title, status, sentAt, lastProcessedAt, declineComment, files, participants, null);
+    }
 
     public boolean hasFileId(String fileId) {
         if (fileId == null || files == null) {

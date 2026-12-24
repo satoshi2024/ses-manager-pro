@@ -110,6 +110,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired
     private CustomerContactService customerContactService;
 
+    /** 督促雛形の種別検証用（#1217）。未配線の単体テストsliceでは検証を省く（本番では配線される）。 */
+    @Autowired(required = false)
+    private com.ses.service.EmailTemplateService emailTemplateService;
+
     /** 発行法人プロフィール（#823）。テストslice等で無い場合はlegacy設定へフォールバックする。 */
     @Autowired(required = false)
     private com.ses.service.IssuerProfileService issuerProfileService;
@@ -377,7 +381,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         invoice.setTaxRoundingMode(roundingMode.name());
         invoice.setInvoiceType("NORMAL");
         // 振替再請求の件名は実績の対象月を出す（請求月は翌開月でも何月分か分かるように）。
-        invoice.setSubject(defaultSubject(customer, billingMonth));
+        boolean hasDispatch = unbilledList.stream()
+                .anyMatch(dto -> "派遣".equals(dto.getContractType()));
+        boolean hasNonDispatch = unbilledList.stream()
+                .anyMatch(dto -> !"派遣".equals(dto.getContractType()));
+        invoice.setSubject(defaultSubject(customer, billingMonth, hasDispatch, hasNonDispatch));
         applyTaxSummary(invoice, recalcTaxSummary(items, taxRate, roundingMode));
         invoice.setStatus("未送付");
         invoice.setIssuedDate(legalEntityContextService.requireCurrentDate());
@@ -397,7 +405,138 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             }
         }
 
+        // #1145: 全額返還した原請求書への入金は、再請求したこの請求書へ振り替える。
+        // 振り替えないと受け取り済みのお金が返還済請求書に残り、新請求書が全額
+        // 未入金になって二重請求・督促の対象になる。
+        transferPaymentsFromReturnedOriginals(invoice, workRecordIds);
+
         return invoice;
+    }
+
+    /**
+     * 全額返還（返還済）した原請求書の入金を、同じ実績を再請求した新請求書へ
+     * 振り替える（#1145）。入金行そのものを移す（複製しない）ため入金合計は
+     * 二重にならない。振替額は新請求書の請求総額を上限とし、超える分は
+     * 原請求書に残す（返金対象として入金履歴に残る。次に同じ実績群を
+     * 再請求したときは残りが振り替わる）。1行の一部だけ振り替える場合は
+     * 行を分割し、振込手数料は振替分から先に充てる。銀行入金明細の消込先
+     * 請求書も一緒に移す。純粋取消（rebill_excluded）の返還は対象外。
+     * 新請求書の状態は「未送付」のままにし（訂正後の請求書を送る必要がある）、
+     * 送付承認で「送付済」へ遷移するときに入金状況へ引き直す（changeStatus）。
+     *
+     * <p>振り替える入金の入金日が属する月が締め済みの場合は、締め済み月の入金行を
+     * 書き換えないため再請求ごと拒否する（締めを解除してから再請求する。運用は
+     * admin-guide 8.1）。振替を取り消す入口は無く、訂正は返還・再請求の通常手続で行う。</p>
+     */
+    private void transferPaymentsFromReturnedOriginals(Invoice newInvoice,
+                                                       List<Long> workRecordIds) {
+        if (newInvoice.getId() == null || workRecordIds == null || workRecordIds.isEmpty()
+                || newInvoice.getTotal() == null || newInvoice.getTotal().signum() <= 0) {
+            return;
+        }
+        List<InvoiceItem> priorItems = invoiceItemMapper.selectList(
+                new QueryWrapper<InvoiceItem>()
+                        .in("work_record_id", workRecordIds)
+                        .ne("invoice_id", newInvoice.getId()));
+        if (priorItems == null || priorItems.isEmpty()) {
+            return;
+        }
+        List<Long> originalIds = priorItems.stream()
+                .map(InvoiceItem::getInvoiceId)
+                .filter(java.util.Objects::nonNull)
+                .distinct().sorted().toList();
+        BigDecimal capacity = newInvoice.getTotal();
+        BigDecimal transferred = BigDecimal.ZERO;
+        for (Long originalId : originalIds) {
+            if (capacity.signum() <= 0) {
+                break;
+            }
+            Invoice original = this.baseMapper.selectOne(new QueryWrapper<Invoice>()
+                    .eq("id", originalId)
+                    .eq("customer_id", newInvoice.getCustomerId())
+                    .eq("status", "返還済")
+                    .last("FOR UPDATE"));
+            if (original == null) {
+                continue;
+            }
+            boolean excluded = this.baseMapper.selectCount(new QueryWrapper<Invoice>()
+                    .eq("original_invoice_id", original.getId())
+                    .eq("invoice_type", "RETURN")
+                    .eq("rebill_excluded_flag", 1)) > 0;
+            if (excluded) {
+                continue;
+            }
+            List<InvoicePayment> payments = invoicePaymentMapper.selectList(
+                    new QueryWrapper<InvoicePayment>()
+                            .eq("invoice_id", original.getId())
+                            .orderByAsc("paid_date", "id"));
+            if (payments == null) {
+                continue;
+            }
+            for (InvoicePayment payment : payments) {
+                if (capacity.signum() <= 0) {
+                    break;
+                }
+                BigDecimal amount = payment.getAmount() != null ? payment.getAmount() : BigDecimal.ZERO;
+                BigDecimal fee = payment.getFee() != null ? payment.getFee() : BigDecimal.ZERO;
+                BigDecimal value = amount.add(fee);
+                if (value.signum() <= 0) {
+                    continue;
+                }
+                // 締め済み月の入金行は書き換えない。入金日の月の締め行をロックして
+                // 確認し、締め済みなら再請求全体を止める（transactionで巻き戻る）。
+                if (payment.getPaidDate() != null) {
+                    checkClosing(java.time.YearMonth.from(payment.getPaidDate()).toString());
+                }
+                BigDecimal moveValue = value.min(capacity);
+                String note = "全額返還に伴う入金振替（振替元: "
+                        + (original.getInvoiceNo() == null ? original.getId() : original.getInvoiceNo())
+                        + "）";
+                if (moveValue.compareTo(value) == 0) {
+                    invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
+                            .eq("id", payment.getId())
+                            .set("invoice_id", newInvoice.getId())
+                            .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
+                } else {
+                    // 一部振替: 既存行を振替分として新請求書へ移し、残りを原請求書へ
+                    // 新規行で残す（銀行入金明細の消込は既存行＝振替分に付いたまま）。
+                    BigDecimal movedFee = fee.min(moveValue);
+                    BigDecimal movedAmount = moveValue.subtract(movedFee);
+                    InvoicePayment remainder = new InvoicePayment();
+                    remainder.setInvoiceId(original.getId());
+                    remainder.setPaidDate(payment.getPaidDate());
+                    remainder.setAmount(amount.subtract(movedAmount));
+                    remainder.setFee(fee.subtract(movedFee));
+                    remainder.setRemarks(appendPaymentNote(payment.getRemarks(),
+                            "全額返還後の再請求へ一部振替した残額（振替先: "
+                                    + newInvoice.getInvoiceNo() + "）"));
+                    invoicePaymentMapper.insert(remainder);
+                    invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
+                            .eq("id", payment.getId())
+                            .set("invoice_id", newInvoice.getId())
+                            .set("amount", movedAmount)
+                            .set("fee", movedFee)
+                            .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
+                }
+                if (bankDepositMapper != null) {
+                    bankDepositMapper.update(null,
+                            new UpdateWrapper<com.ses.entity.BankDeposit>()
+                                    .eq("matched_payment_id", payment.getId())
+                                    .set("matched_invoice_id", newInvoice.getId()));
+                }
+                capacity = capacity.subtract(moveValue);
+                transferred = transferred.add(moveValue);
+            }
+        }
+        if (transferred.signum() > 0) {
+            auditInvoiceChange("POST", newInvoice.getId(), "INVOICE_PAYMENT_TRANSFER");
+        }
+    }
+
+    /** 入金備考へ振替注記を足す（remarks は VARCHAR(300)）。 */
+    private static String appendPaymentNote(String remarks, String note) {
+        String combined = remarks == null || remarks.isBlank() ? note : remarks.trim() + " / " + note;
+        return combined.length() > 300 ? combined.substring(0, 300) : combined;
     }
 
     /**
@@ -500,10 +639,34 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     /** 件名の既定値「{対象月}分 {顧客の既定件名 or 業務委託料}」。 */
     static String defaultSubject(Customer customer, String billingMonth) {
+        return defaultSubject(customer, billingMonth, false, true);
+    }
+
+    /**
+     * 件名の既定値（#1129）。派遣契約の対価は派遣料金なので、派遣だけなら
+     * 「派遣料金」、派遣と準委任等が混ざるなら「業務委託料・派遣料金」とし、
+     * 業務委託だけと読める件名にしない。顧客の既定件名が明示設定されていれば
+     * それを尊重するが、既定件名自体が「業務委託料」のときに派遣が混ざる場合は
+     * 「・派遣料金」を補う。
+     */
+    static String defaultSubject(Customer customer, String billingMonth,
+                                 boolean hasDispatch, boolean hasNonDispatch) {
         java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth);
-        String base = customer != null && customer.getDefaultSubject() != null
+        String configured = customer != null && customer.getDefaultSubject() != null
                 && !customer.getDefaultSubject().isBlank()
-                ? customer.getDefaultSubject().trim() : "業務委託料";
+                ? customer.getDefaultSubject().trim() : null;
+        String base;
+        if (configured != null) {
+            base = hasDispatch && "業務委託料".equals(configured)
+                    ? (hasNonDispatch ? "業務委託料・派遣料金" : "派遣料金")
+                    : configured;
+        } else if (hasDispatch && hasNonDispatch) {
+            base = "業務委託料・派遣料金";
+        } else if (hasDispatch) {
+            base = "派遣料金";
+        } else {
+            base = "業務委託料";
+        }
         String subject = ym.getYear() + "年" + ym.getMonthValue() + "月分 " + base;
         return subject.length() > 200 ? subject.substring(0, 200) : subject;
     }
@@ -525,6 +688,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             return day >= 99 || day > ym.lengthOfMonth() ? ym.atEndOfMonth() : ym.atDay(Math.max(1, day));
         }
         return calcDueDate(billingMonth, rule);
+    }
+
+    /** 派遣契約か（#1129）。契約種別が引けない旧実績は従来どおり業務委託料扱い。 */
+    static boolean isDispatch(UnbilledWorkRecordDto dto) {
+        return dto != null && "派遣".equals(dto.getContractType());
     }
 
     /**
@@ -587,7 +755,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // 二重請求防止の請求権は基本行だけが持つ（超過/控除行はNULL。#824）。
         base.setActiveWorkRecordId(dto.getWorkRecordId());
         base.setLineType("BASE");
-        base.setItemName("SES業務委託料（基本）");
+        base.setItemName(isDispatch(dto) ? "派遣料金（基本）" : "SES業務委託料（基本）");
         base.setDetailText(workDetailText(dto));
         base.setQuantity(BigDecimal.ONE);
         base.setUnit("式");
@@ -611,7 +779,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (overHours != null) {
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
                     : fallbackUnitPrice(dto, baseAmount, settledHours, true);
-            result.add(settlementItem(dto, engineer, "OVER", "超過精算",
+            result.add(settlementItem(dto, engineer, "OVER",
+                    isDispatch(dto) ? "派遣料金（超過精算）" : "超過精算",
                     "実績 " + formatHours(settledHours) + " − 上限 "
                             + formatHours(dto.getSettlementHoursMax()),
                     overHours, unitPrice, residual, periodFrom, periodTo, settledHours));
@@ -619,7 +788,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
                     : fallbackUnitPrice(dto, baseAmount, settledHours, false);
             // 控除行の単価はマイナス、金額は残差（負）。
-            result.add(settlementItem(dto, engineer, "UNDER", "控除精算",
+            result.add(settlementItem(dto, engineer, "UNDER",
+                    isDispatch(dto) ? "派遣料金（控除精算）" : "控除精算",
                     "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
                             + formatHours(settledHours),
                     underHours, unitPrice.negate(), residual, periodFrom, periodTo, settledHours));
@@ -863,7 +1033,18 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of("error.invoice.statusTransitionInvalid", oldStatus, status);
         }
 
-        invoice.setStatus(status);
+        // #1145: 全額返還から振り替えた入金を持つ再請求書は、送付前は「未送付」の
+        // ままにし、送付の遷移で入金状況（一部入金／入金済）へ引き直す。
+        // 入金が無い通常の請求書では従来どおり「送付済」になる。
+        String effectiveStatus = status;
+        if ("送付済".equals(status)) {
+            BigDecimal paidTotal = sumPaid(id);
+            if (paidTotal.signum() > 0) {
+                effectiveStatus = resolvePaymentStatus(paidTotal, effectiveTotal(invoice),
+                        "送付済", returnedTotal(id).signum() != 0);
+            }
+        }
+        invoice.setStatus(effectiveStatus);
         // 送付の事実はstatusと別に刻む。入金でstatusが変わっても、入金削除時に元の送付状態へ戻せる（#622）。
         invoice.setSentAt("送付済".equals(status)
                 ? java.time.LocalDateTime.now(clock != null ? clock : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")))
@@ -1042,10 +1223,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     @Override
     public List<InvoicePaymentResponse> listPayments(Long invoiceId) {
-        return invoicePaymentMapper.selectList(new QueryWrapper<InvoicePayment>()
+        List<InvoicePayment> payments = invoicePaymentMapper.selectList(new QueryWrapper<InvoicePayment>()
                 .eq("invoice_id", invoiceId)
-                .orderByAsc("paid_date", "id"))
-                .stream().map(this::mapToResponse).collect(Collectors.toList());
+                .orderByAsc("paid_date", "id"));
+        if (payments == null) {
+            return List.of();
+        }
+        return payments.stream().map(this::mapToResponse).collect(Collectors.toList());
     }
 
     private InvoicePaymentResponse mapToResponse(InvoicePayment payment) {
@@ -1272,6 +1456,12 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     @Override
     public MailDispatchResult sendReminder(Long invoiceId, Long templateId, Long contactId) {
+        return sendReminder(invoiceId, templateId, contactId, false);
+    }
+
+    @Override
+    public MailDispatchResult sendReminder(Long invoiceId, Long templateId, Long contactId,
+                                           boolean useLegacyRecipient) {
         Invoice invoice = baseMapper.selectById(invoiceId);
         if (invoice == null) {
             throw BusinessException.of("error.invoice.notFound");
@@ -1284,14 +1474,21 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || !InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), today)) {
             throw BusinessException.of("error.invoice.reminderNotAllowed");
         }
+        assertReminderTemplate(templateId);
+        // 同日に督促済み（受付・送信済）なら再送しない（#1217。失敗・ドライランは再送可）。
+        if (reminderSentOn(invoiceId, today)) {
+            throw BusinessException.of(409, "error.invoice.reminderSentToday");
+        }
 
         Customer customer = customerMapper.selectById(invoice.getCustomerId());
-        String to = contactId != null && customerContactService != null
-                ? customerContactService.resolveRecipientEmail(invoice.getCustomerId(), contactId, today)
-                : customer != null ? customer.getContactEmail() : null;
-        if (to == null || to.isBlank()) {
+        if (customer == null) {
+            throw BusinessException.of("error.invoice.customerNotFound");
+        }
+        ReminderRecipient recipient = resolveReminderRecipient(invoice.getCustomerId(), customer, contactId, useLegacyRecipient, today);
+        if (recipient == null) {
             throw BusinessException.of("error.invoice.customerEmailMissing");
         }
+        String to = recipient.email();
 
         // 督促残高は部分返還を差し引いた実効請求額から入金を引く（#858-10）。
         BigDecimal balance = effectiveTotal(invoice).subtract(sumPaid(invoiceId));
@@ -1308,10 +1505,72 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         params.put("dueDate", invoice.getDueDate().toString());
         params.put("overdueDays", String.valueOf(overdueDays));
 
-        if (contactId != null) {
-            return mailService.sendWithTemplate(templateId, params, to, invoiceId, contactId, null);
+        return mailService.sendWithTemplate(templateId, params, to, invoiceId, recipient.contactId(), null,
+                com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER);
+    }
+
+    /** 督促の宛先（担当者IDは旧連絡先宛てのとき null）。 */
+    private record ReminderRecipient(Long contactId, String email) {
+    }
+
+    /**
+     * 督促の宛先決定（#1217。行督促・一括督促で共通）。
+     * 担当者明示時はその担当者、旧連絡先明示時は顧客の旧連絡先、それ以外は主担当（★）→旧連絡先の順。
+     * 旧連絡先は今の顧客画面に入力欄が無いため、主担当を先に見ることが画面で作った顧客への送信条件になる。
+     * 宛先が決まらなければ null。
+     */
+    private ReminderRecipient resolveReminderRecipient(Long customerId, Customer customer, Long contactId,
+                                                       boolean useLegacyRecipient, LocalDate asOf) {
+        if (contactId != null && customerContactService != null) {
+            return new ReminderRecipient(contactId,
+                    customerContactService.resolveRecipientEmail(customerId, contactId, asOf));
         }
-        return mailService.sendWithTemplate(templateId, params, to, invoiceId);
+        if (!useLegacyRecipient && customerContactService != null) {
+            CustomerContactService.Recipient primary =
+                    customerContactService.resolvePrimaryRecipient(customerId, asOf);
+            if (primary != null && primary.email() != null && !primary.email().isBlank()) {
+                return new ReminderRecipient(primary.contactId(), primary.email());
+            }
+        }
+        String legacy = customer.getContactEmail();
+        return legacy == null || legacy.isBlank() ? null : new ReminderRecipient(null, legacy);
+    }
+
+    /**
+     * 督促に使える雛形か検証する（#1217）。要員提案メール等を督促に使うと変数が解決できず、
+     * 解決できてしまえば誤った文面が客先へ届くため、種別「請求督促」（と旧シード名）以外は拒否する。
+     */
+    private void assertReminderTemplate(Long templateId) {
+        if (templateId == null) {
+            throw BusinessException.of(400, "error.invoice.reminderTemplateInvalid");
+        }
+        if (emailTemplateService == null) {
+            return;
+        }
+        com.ses.entity.EmailTemplate template = emailTemplateService.getById(templateId);
+        if (template == null || !template.hasInvoiceReminderType()) {
+            throw BusinessException.of(400, "error.invoice.reminderTemplateInvalid");
+        }
+    }
+
+    /**
+     * その日に督促を受け付け・送信済みか（#1217）。
+     * 判断: 注意表示ではなく拒否する。督促は客先向けで同日の二通目は誤送信の可能性が高く、
+     * 正当な再送は翌日で足りる。送信失敗（FAILED）とドライラン（DRY_RUN、実際には届いていない）は
+     * 再送を妨げない。請求書送付メールは purpose で除く。purpose 導入前の旧行は判定できない。
+     */
+    private boolean reminderSentOn(Long invoiceId, LocalDate date) {
+        if (mailDeliveryMapper == null || invoiceId == null || date == null) {
+            return false;
+        }
+        java.util.List<com.ses.entity.MailDelivery> sent = mailDeliveryMapper.selectList(
+                new QueryWrapper<com.ses.entity.MailDelivery>()
+                        .eq("invoice_id", invoiceId)
+                        .eq("purpose", com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER)
+                        .in("status", "QUEUED", "SENT")
+                        .ge("queued_at", date.atStartOfDay())
+                        .lt("queued_at", date.plusDays(1).atStartOfDay()));
+        return sent != null && !sent.isEmpty();
     }
 
     @Override
@@ -2192,6 +2451,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         InvoiceDetailDto dto = new InvoiceDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(invoice, dto);
+        dto.setPaidTotal(sumPaid(id));
         dto.setReturnedTotal("RETURN".equals(invoice.getInvoiceType())
                 ? BigDecimal.ZERO : returnedTotal(id));
         dto.setEffectiveTotal(effectiveTotal(invoice));
@@ -2314,20 +2574,24 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (invoiceIds == null || invoiceIds.isEmpty()) {
             return results;
         }
+        // 督促に使えない雛形は行ごとの失敗にせず、送信前に全体を拒否する（#1217）。
+        assertReminderTemplate(templateId);
         java.time.LocalDate targetDate = asOf != null ? asOf : legalEntityContextService.requireCurrentDate();
 
         // 同一リクエスト内の重複IDは冪等にSKIP。各請求は独立の短トランザクションで処理する。
-        java.util.Set<Long> seen = new java.util.HashSet<>();
+        java.util.Map<Long, String> invoiceNoById = new java.util.HashMap<>();
         for (Long id : invoiceIds) {
             if (id == null) {
                 continue;
             }
-            if (!seen.add(id)) {
+            if (invoiceNoById.containsKey(id)) {
                 results.add(new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderDuplicate", null));
+                        id, invoiceNoById.get(id), "SKIPPED", "error.invoice.reminderDuplicate", null));
                 continue;
             }
-            results.add(sendReminderInShortTx(id, templateId, targetDate));
+            com.ses.dto.mail.BulkReminderRowResult row = sendReminderInShortTx(id, templateId, targetDate);
+            invoiceNoById.put(id, row.getInvoiceNo());
+            results.add(row);
         }
         return results;
     }
@@ -2346,34 +2610,45 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     private com.ses.dto.mail.BulkReminderRowResult sendOneReminderRow(
             Long id, Long templateId, java.time.LocalDate targetDate) {
+        String invoiceNo = null;
         try {
             Invoice invoice = this.baseMapper.selectById(id);
             if (invoice == null) {
-                return new com.ses.dto.mail.BulkReminderRowResult(id, "FAILED", "error.invoice.notFound", null);
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, null, "FAILED", "error.invoice.notFound", null);
             }
+            invoiceNo = invoice.getInvoiceNo();
             assertInvoiceLegalEntity(invoice);
             assertSalesDataScopeCustomer(invoice.getCustomerId());
             if ("入金済".equals(invoice.getStatus())) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderAlreadyPaid", null);
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderAlreadyPaid", null);
             }
-            if ("RETURN".equals(invoice.getInvoiceType())) {
+            if ("RETURN".equals(invoice.getInvoiceType()) || "返還済".equals(invoice.getStatus())) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderNotAllowed", null);
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderNotAllowed", null);
             }
             if (!InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), targetDate)) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "SKIPPED", "error.invoice.reminderNotOverdue", null);
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderNotOverdue", null);
+            }
+            // 同日に督促済みなら二通目を送らない（#1217。行督促と同じ判断）。
+            if (reminderSentOn(id, targetDate)) {
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderSentToday", null);
             }
             com.ses.entity.Customer customer = customerMapper.selectById(invoice.getCustomerId());
             if (customer == null) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "FAILED", "error.invoice.customerNotFound", null);
+                        id, invoiceNo, "FAILED", "error.invoice.customerNotFound", null);
             }
-            String to = customer.getContactEmail();
-            if (to == null || to.isBlank()) {
+            // 宛先は行督促と同じ決定（主担当→旧連絡先）。旧連絡先だけ見ると、画面で作った顧客
+            // （旧連絡先の入力欄が無い）には一括督促が1件も送れなかった（#1217）。
+            ReminderRecipient recipient =
+                    resolveReminderRecipient(invoice.getCustomerId(), customer, null, false, targetDate);
+            if (recipient == null) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
-                        id, "FAILED", "error.invoice.customerEmailMissing", null);
+                        id, invoiceNo, "FAILED", "error.invoice.customerEmailMissing", null);
             }
 
             BigDecimal paidTotal = BigDecimal.ZERO;
@@ -2384,6 +2659,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                         .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
             }
             BigDecimal balance = effectiveTotal(invoice).subtract(paidTotal);
+            if (balance.signum() <= 0) {
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, invoiceNo, "SKIPPED", "error.invoice.reminderNotAllowed", null);
+            }
 
             long overdueDays = ChronoUnit.DAYS.between(invoice.getDueDate(), targetDate);
             java.util.Map<String, String> params = new java.util.HashMap<>();
@@ -2395,14 +2674,16 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             params.put("dueDate", invoice.getDueDate().toString());
             params.put("overdueDays", String.valueOf(overdueDays));
 
-            MailDispatchResult sent = mailService.sendWithTemplate(templateId, params, to, id);
+            MailDispatchResult sent = mailService.sendWithTemplate(templateId, params, recipient.email(), id,
+                    recipient.contactId(), null,
+                    com.ses.entity.MailDelivery.PURPOSE_INVOICE_REMINDER);
             return new com.ses.dto.mail.BulkReminderRowResult(
-                    id, sent.getStatus(), null, sent.getDeliveryId());
+                    id, invoiceNo, sent.getStatus(), null, sent.getDeliveryId());
         } catch (Exception e) {
             log.warn("一括督促の送信に失敗しました invoiceId={}", id, e);
             // 例外メッセージを画面へ返さない（業務コード / i18n キーのみ）。
             return new com.ses.dto.mail.BulkReminderRowResult(
-                    id, "FAILED", reminderFailureReason(e), null);
+                    id, invoiceNo, "FAILED", reminderFailureReason(e), null);
         }
     }
 

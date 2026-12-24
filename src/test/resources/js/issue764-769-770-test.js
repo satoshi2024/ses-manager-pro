@@ -73,7 +73,7 @@ function loadWorkRecord(linked) {
     jquery.ajax = (opts) => { ajaxCalls.push(opts); };
     const sandbox = {
         console,
-        document: {},
+        document: { getElementById: () => null },
         window: {},
         $: jquery,
         URLSearchParams,
@@ -149,6 +149,7 @@ function testWorkRecord() {
     ctx.sandbox.__render([{ ...base, status: '確定' }], '2026-12');
     assert.ok(ctx.tbody().includes('readonly'), '確定行はreadonly');
     assert.ok(!ctx.tbody().includes('onblur="saveHours(this)"'), '#764: 確定行に保存handlerを付けない');
+    assert.ok(!ctx.tbody().includes('workRecord.btn.reopenOne'), '#1111: 権限の印が無ければ確定解除ボタンを出さない');
     ctx.sandbox.__render([{ ...base, status: '提出済' }], '2026-12');
     assert.ok(!ctx.tbody().includes('onblur="saveHours(this)"'), '#764: 提出済行に保存handlerを付けない');
     ctx.sandbox.__render([{ ...base, status: '入力中' }], '2026-12');
@@ -194,7 +195,7 @@ function testApprovalDisplayName() {
     const sandbox = {
         console,
         window: {},
-        document: {},
+        document: { getElementById: () => null },
         $: jquery,
         URLSearchParams,
         SES: { i18n: { t: (key, fallback) => fallback || key }, escapeHtml }
@@ -229,9 +230,11 @@ async function testCommonForbiddenHandling() {
         URLSearchParams,
         setTimeout,
         fetch: async () => fetchResponse,
-        document: { addEventListener() {}, createElement: () => ({}), body: {}, getElementById: () => null },
+        document: { addEventListener() {}, createElement: () => ({}), body: {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
         // 403トーストは SES.i18n.t('error.http.403') で引くため、ja bundle の値を渡す
-        SES_MESSAGES: { 'error.http.403': 'アクセス権限がありません。' },
+        SES_MESSAGES: { 'error.http.403': 'アクセス権限がありません。',
+            'error.my.notLinked': 'ログインアカウントに要員が紐付いていません',
+            'my.notLinked.guide': '管理者へ紐付けを依頼してください' },
         $: () => ({})
     };
     sandbox.window = sandbox;
@@ -252,7 +255,8 @@ async function testCommonForbiddenHandling() {
     fetchResponse = forbidden('ログインアカウントに要員が紐付いていません');
     await assert.rejects(
         sandbox.SES.api.get('/api/my/timesheet', { month: '2026-12' }, { suppressForbiddenToast: true }),
-        (err) => err.status === 403
+        (err) => err.status === 403 && err.notLinked === true
+            && err.message === 'ログインアカウントに要員が紐付いていません'
             && err.serverMessage === 'ログインアカウントに要員が紐付いていません');
     assert.strictEqual(toasts.length, 0, '#770: 抑止指定時は権限トーストを出さない');
 
@@ -267,7 +271,7 @@ async function testCommonForbiddenHandling() {
 async function testMyTimesheetErrorDisplay() {
     const messages = {
         'error.my.notLinked': 'ログインアカウントに要員が紐付いていません',
-        'my.timesheet.notLinked.guide': '管理者へ紐付けを依頼してください',
+        'my.notLinked.guide': '管理者へ紐付けを依頼してください',
         'error.forbidden': 'この操作を行う権限がありません'
     };
     let apiError = null;
@@ -294,6 +298,11 @@ async function testMyTimesheetErrorDisplay() {
             i18n: { t: (key, fallback) => messages[key] || fallback || key },
             escapeHtml,
             api: { get: () => Promise.reject(apiError) },
+            myNotLinked: {
+                shown: 0,
+                isMessage: (m) => m === messages['error.my.notLinked'],
+                show() { this.shown++; }
+            },
             toast: { error: (m) => toasts.push(m), success() {}, info() {} }
         }
     };
@@ -312,10 +321,10 @@ async function testMyTimesheetErrorDisplay() {
     sandbox.__load();
     await tick();
     assert.strictEqual(toasts.length, 0, '#770: 未紐付けでトーストを出さない');
-    let box = elements.myContracts.children[elements.myContracts.children.length - 1];
-    assert.strictEqual(box.className, 'alert alert-warning');
-    assert.strictEqual(box.children[0].textContent, messages['error.my.notLinked']);
-    assert.strictEqual(box.children[1].textContent, messages['my.timesheet.notLinked.guide']);
+    // #1192: 案内は共通表示（SES.myNotLinked）に一本化し、画面内に二重に出さない
+    assert.strictEqual(sandbox.SES.myNotLinked.shown, 1, '#1192: 共通案内を出す');
+    assert.strictEqual(elements.myContracts.children.length, 0, '#1192: 画面内の案内を重ねない');
+    let box;
 
     // 本当の権限エラー: 未紐付けの説明で覆わず、サーバーの文言を出す
     const denied = new Error('Forbidden');

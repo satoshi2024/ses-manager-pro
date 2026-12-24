@@ -44,6 +44,9 @@ public class SurveyCampaign extends BaseEntity {
     /** DRAFT/ACTIVE/CLOSED */
     private String status;
 
+    /** 対象要員IDのJSON配列（#1155）。NULL/空 = アカウント連携済み全要員（従来動作）。 */
+    private String targetEngineerIdsJson;
+
     /** 作成ユーザー */
     private Long createdBy;
 }

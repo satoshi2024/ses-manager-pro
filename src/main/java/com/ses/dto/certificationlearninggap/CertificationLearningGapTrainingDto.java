@@ -15,5 +15,7 @@ public record CertificationLearningGapTrainingDto(
         String enrollmentStatus,
         String courseName,
         LocalDate completedOn,
-        Integer version) {
+        Integer version,
+        /** 閲覧者が今この計画を承認・却下できるか（#1151。できない人にはボタンを出さない）。 */
+        boolean canApprove) {
 }

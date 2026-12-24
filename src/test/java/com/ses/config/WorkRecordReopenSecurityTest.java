@@ -62,15 +62,20 @@ class WorkRecordReopenSecurityTest {
     @Test
     @WithMockUser(roles = "営業")
     void reopen_一般ロールは403() throws Exception {
-        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-07").with(csrf()))
+        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-07").with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"工数の修正\"}"))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     @WithMockUser(roles = "管理者")
-    void reopen_管理者は実行できる() throws Exception {
-        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-07").with(csrf()))
+    void reopen_管理者は理由付きで実行できる() throws Exception {
+        mockMvc.perform(post("/api/work-records/reopen").param("month", "2026-07").with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"工数の修正\"}"))
                 .andExpect(status().isOk());
+        org.mockito.Mockito.verify(workRecordService).reopenMonth("2026-07", "工数の修正");
     }
 
     @Test

@@ -57,7 +57,7 @@ public class ExcelExportService {
                 message("project.name", "案件名"), message("invoice.table.customerName", "顧客名"),
                 message("contract.contractType", "契約形態"),
                 message("contract.startDate", "契約開始日"), message("contract.endDate", "契約終了日"),
-                message("dashboard.profit.col.selling_price", "売上単価"),
+                message("export.contract.sellingPrice", "売上単価"),
                 message("dashboard.profit.col.cost_price", "原価"),
                 message("common.status", "ステータス")};
     }

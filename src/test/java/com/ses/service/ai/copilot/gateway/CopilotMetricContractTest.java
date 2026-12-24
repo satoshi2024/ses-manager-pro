@@ -124,7 +124,7 @@ class CopilotMetricContractTest {
         row.setContractNo("C-001");
         row.setGrossProfitAmount(1_500_000L);
         CopilotQueryParameters parameters = new CopilotQueryParameters("dashboard.profit-analysis", null, null, null, null);
-        when(dashboardService.getProfitAnalysis(any())).thenReturn(List.of(row));
+        when(dashboardService.getProfitAnalysis(any(CopilotExecutionContext.class))).thenReturn(List.of(row));
         var envelope = profitAnalysisAdapter.execute(
                 testApprovedEntry("dashboard.profit-analysis"), parameters, SCOPE,
                 contextFor("dashboard.profit-analysis", parameters));

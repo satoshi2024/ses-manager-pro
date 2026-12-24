@@ -128,6 +128,137 @@ public class CloudSignSyncService {
         return processed;
     }
 
+    /**
+     * 結果不明（CREATE中断で外部ID不明）の手動引き継ぎ（#1181）。
+     * 運用者がCloudSign側で確認した書類IDを受け取り、GETで同一書類であることを
+     * 照合（作成時noteのoperation marker、無ければ宛先/件名）してから紐付ける。
+     * 下書きなら配送工程を再開し、送信済み以降ならその状態へ同期する。
+     */
+    public void reconcileAttach(Long id, String externalDocumentId) {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        if (!properties.isEnabled()) {
+            throw BusinessException.of("error.contract.document.cloudsignNotConfigured");
+        }
+        String documentId = externalDocumentId == null ? "" : externalDocumentId.trim();
+        if (documentId.isEmpty() || documentId.length() > 100
+                || !documentId.matches("[A-Za-z0-9_-]+")) {
+            throw BusinessException.of("error.contract.document.reconcileInvalidId");
+        }
+        ContractDocument doc = requireReconciliationWithoutExternalId(id, tenantId);
+        if (mapper.countByCloudsignDocumentId(documentId, id) > 0) {
+            throw BusinessException.of("error.contract.document.reconcileExternalAlreadyUsed");
+        }
+        rateLimiter.acquire();
+        CloudSignDocument remote;
+        try {
+            remote = api.getDocument(documentId);
+        } catch (CloudSignApiException e) {
+            monitor.recordError(e.getCode());
+            if (e.getCode() == CloudSignErrorCode.NOT_FOUND) {
+                throw BusinessException.of("error.contract.document.reconcileExternalNotFound");
+            }
+            throw BusinessException.of("error.contract.document.reconcileExternalCheckFailed",
+                    e.getCode().name());
+        }
+        if (remote == null || !documentId.equals(remote.id()) || !isSameOperation(doc, remote)) {
+            throw BusinessException.of("error.contract.document.reconcileExternalMismatch");
+        }
+        Integer status = remote.status();
+        // 既にupload/宛先追加まで進んでいる書類は、そのfile/participantを引き継いで
+        // 二重upload・二重宛先追加をしない（#1181）。
+        String fileId = remote.files() != null && !remote.files().isEmpty()
+                ? remote.files().get(0).id() : null;
+        String participantId = remote.participants() == null ? null : remote.participants().stream()
+                .filter(pt -> doc.getRecipientEmail() != null
+                        && doc.getRecipientEmail().equalsIgnoreCase(pt.email()))
+                .map(com.ses.dto.cloudsign.CloudSignParticipant::id)
+                .findFirst().orElse(null);
+        String to;
+        String business;
+        if (status != null && status == 0) {
+            to = fileId != null && participantId != null
+                    ? DispatchState.READY_TO_SEND.name()
+                    : fileId != null ? DispatchState.FILE_UPLOADED.name()
+                    : DispatchState.DOCUMENT_CREATED.name();
+            business = "下書き";
+        } else if (status != null && status == 1) {
+            to = DispatchState.SENT.name();
+            business = "先方確認中";
+        } else if (status != null && status == 2) {
+            to = DispatchState.COMPLETED.name();
+            business = "締結済";
+        } else if (status != null && status == 3) {
+            to = DispatchState.CANCELED.name();
+            business = "取消・却下";
+        } else {
+            throw BusinessException.of("error.contract.document.reconcileUnsupportedStatus");
+        }
+        String declineComment = status == 3 ? statusMapper.declineCommentOf(remote) : null;
+        String cancelKind = status == 3 ? statusMapper.cancelKindOf(remote) : null;
+        Integer updated = transactionTemplate.execute(tx -> mapper.casAttachExternalId(
+                doc.getId(), safeVersion(doc), documentId, to, status, business,
+                declineComment, cancelKind, fileId, participantId));
+        if (updated == null || updated != 1) {
+            throw BusinessException.of("error.contract.document.invalidState");
+        }
+        log.info("[契約書reconciliation] 外部書類を引き継ぎ: docId={} state={} status={}",
+                doc.getId(), to, status);
+    }
+
+    /**
+     * 結果不明の「外部に無かった」確認による送り直し（#1181）。
+     * 外部ID未設定の行だけを未送信へ戻す。確認表明（confirmedAbsent）が無い場合は拒否する。
+     * ローカル操作のみのため、連携停止中でも記録できる（再queueは連携有効時のみ）。
+     */
+    public void reconcileAbandon(Long id, boolean confirmedAbsent) {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        if (!confirmedAbsent) {
+            throw BusinessException.of("error.contract.document.reconcileConfirmRequired");
+        }
+        ContractDocument doc = requireReconciliationWithoutExternalId(id, tenantId);
+        Integer updated = transactionTemplate.execute(tx -> mapper.casAbandonReconciliation(
+                doc.getId(), safeVersion(doc)));
+        if (updated == null || updated != 1) {
+            throw BusinessException.of("error.contract.document.invalidState");
+        }
+        log.info("[契約書reconciliation] 外部に無いことを確認し送り直し可能へ: docId={}", doc.getId());
+    }
+
+    private ContractDocument requireReconciliationWithoutExternalId(Long id, String tenantId) {
+        ContractDocument doc = mapper.selectByIdForTenant(id, tenantId);
+        if (doc == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (!DispatchState.RECONCILIATION_REQUIRED.name().equals(doc.getDispatchState())
+                || (doc.getCloudsignDocumentId() != null && !doc.getCloudsignDocumentId().isBlank())) {
+            throw BusinessException.of("error.contract.document.invalidState");
+        }
+        return doc;
+    }
+
+    /**
+     * 引き継ぎ先がこの送信操作の書類か照合する（#1181）。
+     * 第一候補は作成時に付けたnoteのoperation marker。noteが返らない場合は、
+     * 宛先メール一致、または下書きで宛先・ファイル未登録かつ件名に契約IDを含む
+     * （旧件名）ことまでを許容し、それ以外は誤引き継ぎとして拒否する。
+     */
+    private static boolean isSameOperation(ContractDocument doc, CloudSignDocument remote) {
+        if (remote.note() != null && !remote.note().isBlank()) {
+            return doc.getOperationId() != null
+                    && remote.note().contains("op:" + doc.getOperationId());
+        }
+        if (remote.participants() != null && doc.getRecipientEmail() != null
+                && remote.participants().stream()
+                        .anyMatch(pt -> doc.getRecipientEmail().equalsIgnoreCase(pt.email()))) {
+            return true;
+        }
+        boolean emptyDraft = remote.status() != null && remote.status() == 0
+                && (remote.participants() == null || remote.participants().isEmpty())
+                && (remote.files() == null || remote.files().isEmpty());
+        return emptyDraft && remote.title() != null && doc.getContractId() != null
+                && remote.title().contains(String.valueOf(doc.getContractId()));
+    }
+
     private void applyRemote(ContractDocument doc, CloudSignDocument remote) {
         Integer status = remote.status();
         if (status == null) {
@@ -139,16 +270,16 @@ public class CloudSignSyncService {
             // 専用操作（manual sync）: 同一外部書類の一意特定＋原本/recipient一致を証明できた場合のみ復旧。
             // 一致を証明できない場合は状態を維持し、誤宛先書類を締結済へ確定しない（REV-002）。
             if (remoteStatusIsTerminal(status) && remoteMatchesSent(doc, remote)) {
-                syncTo(doc, terminalStateOf(status), status, business);
+                syncTo(doc, terminalStateOf(status), status, business, remote);
             } else {
                 recordFinding(doc, "VERIFY_MISMATCH:" + status);
             }
             return;
         }
         switch (status) {
-            case 1 -> syncTo(doc, DispatchState.SENT.name(), 1, business);
-            case 2 -> syncTo(doc, DispatchState.COMPLETED.name(), 2, business);
-            case 3 -> syncTo(doc, DispatchState.CANCELED.name(), 3, business);
+            case 1 -> syncTo(doc, DispatchState.SENT.name(), 1, business, remote);
+            case 2 -> syncTo(doc, DispatchState.COMPLETED.name(), 2, business, remote);
+            case 3 -> syncTo(doc, DispatchState.CANCELED.name(), 3, business, remote);
             case 4 -> recordFinding(doc, "POLL_TEMPLATE");
             case 0 -> recordFinding(doc, "POLL_REVERSAL_DRAFT");
             default -> {
@@ -188,10 +319,16 @@ public class CloudSignSyncService {
                 .anyMatch(p -> doc.getRecipientEmail().equalsIgnoreCase(p.email()));
     }
 
-    private void syncTo(ContractDocument doc, String to, Integer providerStatus, String businessStatus) {
+    private void syncTo(ContractDocument doc, String to, Integer providerStatus, String businessStatus,
+                        CloudSignDocument remote) {
+        // status=3では却下理由と取消・却下の区分も保存する（#1182）。それ以外はnullで既存値を保持。
+        String declineComment = providerStatus != null && providerStatus == 3
+                ? statusMapper.declineCommentOf(remote) : null;
+        String cancelKind = providerStatus != null && providerStatus == 3
+                ? statusMapper.cancelKindOf(remote) : null;
         Integer updated = transactionTemplate.execute(status -> mapper.casStatusSync(
                 doc.getId(), safeVersion(doc), doc.getDispatchState(), to,
-                providerStatus, businessStatus, LocalDateTime.now()));
+                providerStatus, businessStatus, LocalDateTime.now(), declineComment, cancelKind));
         if (updated != null && updated == 1) {
             log.info("[契約書sync] 状態同期: docId={} {}→{} status={}",
                     doc.getId(), doc.getDispatchState(), to, providerStatus);

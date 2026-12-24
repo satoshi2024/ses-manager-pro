@@ -1,5 +1,6 @@
 package com.ses.common.util;
 
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -20,6 +21,50 @@ public final class AuditedDownloadPaths {
     private static final Pattern ENGINEER_CHANGE_REQUEST_ATTACHMENT =
             Pattern.compile("/api/engineer-change-requests/\\d+/attachment");
 
+    /**
+     * 一覧・集計の出力（CSV / Excel / ZIP。#1226）。
+     *
+     * <p>単体ファイルの download と違い、全員分の氏名・単価等がまとめて出るため監査対象にする。
+     * 「export を含む URL」といった広い判定にすると通常の画面・API（状態照会等）まで監査してしまうため、
+     * 実在する出力 endpoint を明示列挙する。新しい出力 endpoint を足すときはここにも足すこと
+     * （{@code AuditedDownloadPathsTest} が列挙を固定する）。
+     */
+    private static final Set<String> EXPORT_PATHS = Set.of(
+            "/api/engineers/export",
+            "/api/engineers/export-csv",
+            "/api/projects/export-csv",
+            "/api/contracts/export",
+            "/api/audit-logs/export.csv",
+            "/api/documents/export/zip",
+            "/api/assets/export",
+            "/api/external-accounts/export.csv",
+            "/api/certification-learning-gap/export",
+            "/api/my/certification-learning-gap/export",
+            "/api/management-accounting/export",
+            "/api/management-accounting/budgets/csv-template",
+            "/api/work-records/attendance/sync/export-csv",
+            "/api/invoices/aging-export",
+            "/api/accounting/csv-export",
+            "/api/cashflow/export",
+            "/api/dashboard/revenue-export",
+            "/api/dispatch-management/margin/wages/csv-template");
+
+    /** ID を含む出力・帳票 PDF の path（#1226。{@code /download} で終わらない物）。 */
+    private static final Pattern EXPORT_WITH_ID = Pattern.compile(
+            "/api/engineers/\\d+/skill-sheet\\.(pdf|xlsx)"
+                    + "|/api/customers/\\d+/contacts/export"
+                    + "|/api/approval/requests/\\d+/export"
+                    + "|/api/dispatch-management/annual-report/snapshots/\\d+/excel"
+                    + "|/api/dispatch-management/margin/snapshots/\\d+/export"
+                    + "|/api/bp-orders/\\d+/pdf"
+                    + "|/api/portal/bp/orders/\\d+/pdf"
+                    + "|/api/invoices/\\d+/pdf"
+                    + "|/api/quotations/\\d+/pdf"
+                    + "|/api/work-records/\\d+/report\\.pdf"
+                    + "|/api/my/timesheet/\\d+/report\\.pdf"
+                    + "|/api/my/expenses/\\d+/receipt"
+                    + "|/api/management-reports/deliveries/\\d+/preview");
+
     private AuditedDownloadPaths() {
     }
 
@@ -35,6 +80,8 @@ public final class AuditedDownloadPaths {
                 || SALES_ORDER_ACKNOWLEDGEMENT.matcher(uri).matches()
                 || ACCEPTANCE_DOCUMENT.matcher(uri).matches()
                 || MY_CHANGE_REQUEST_ATTACHMENT.matcher(uri).matches()
-                || ENGINEER_CHANGE_REQUEST_ATTACHMENT.matcher(uri).matches();
+                || ENGINEER_CHANGE_REQUEST_ATTACHMENT.matcher(uri).matches()
+                || EXPORT_PATHS.contains(uri)
+                || EXPORT_WITH_ID.matcher(uri).matches();
     }
 }

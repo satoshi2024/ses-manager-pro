@@ -85,4 +85,19 @@ public class LaborAgreement extends BaseEntity {
 
     @Version
     private Integer version;
+
+    /**
+     * 協定として使えるだけの項目がそろっているか（#1095）。
+     * 対象の範囲・有効期間・締結の相手（種別と名称）・締結日・
+     * 周知日と方法が必須。不足する協定は契約・雇用条件で新しく選べない。
+     */
+    public boolean isComplete() {
+        return targetScope != null && !targetScope.isBlank()
+                && validFrom != null && validTo != null
+                && counterpartyType != null && !counterpartyType.isBlank()
+                && counterpartyName != null && !counterpartyName.isBlank()
+                && concludedDate != null
+                && notifiedDate != null
+                && notificationMethod != null && !notificationMethod.isBlank();
+    }
 }

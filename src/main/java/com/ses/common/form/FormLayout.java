@@ -15,12 +15,12 @@ import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.ColumnText;
 import com.lowagie.text.pdf.DefaultSplitCharacter;
 import com.lowagie.text.pdf.PdfContentByte;
+import com.lowagie.text.pdf.PdfImportedPage;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfReader;
-import com.lowagie.text.pdf.PdfStamper;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.dto.form.AddresseeSnapshot;
 import com.ses.dto.form.IssuerSnapshot;
@@ -95,14 +95,21 @@ public final class FormLayout {
      * 基底の日本語へ落ちてしまう。ヘッダ文言・フォントは言語コード
      * {@code zh} で簡体字として扱うため、束解決だけが日本語になる
      * 食い違いが起きていた。{@code zh} 系は一律 {@code zh_CN} に寄せる
-     * （繁体字の束・フォントは出荷していない）。それ以外はそのまま返す。
+     * （繁体字の束・フォントは出荷していない）。
+     * 対応言語（ja/en/zh/ko）以外（{@code ?lang=fr} 等）は日本語へ寄せる（#1252）。
+     * 束だけ基底の日本語へ落ちてロケール判定は非日本語のまま残ると、
+     * 法定文言の日本語併記が重なって「消費税（消費税）」になるため、
+     * 日付書式・品目名等も含めて一貫して日本語で出す。
      */
     public static Locale normalizeLocale(Locale locale) {
         if (locale == null) {
             return Locale.JAPANESE;
         }
-        return "zh".equals(locale.getLanguage())
-                ? Locale.SIMPLIFIED_CHINESE : locale;
+        return switch (locale.getLanguage()) {
+            case "ja", "en", "ko" -> locale;
+            case "zh" -> Locale.SIMPLIFIED_CHINESE;
+            default -> Locale.JAPANESE;
+        };
     }
 
     // ---- フォント ----
@@ -504,11 +511,13 @@ public final class FormLayout {
         return locale == null ? "ja" : locale.getLanguage();
     }
 
+    // zh/ko のラベル区切りは全角コロンにする。ASCII コロンは同梱 Noto Sans CJK
+    // サブセットの CFF 埋め込みを壊し、帳票全体が □ になる（stampReissue の説明参照）。
     private static String subjectLabel(Locale locale) {
         return switch (language(locale)) {
             case "en" -> "Subject: ";
-            case "zh" -> "主题: ";
-            case "ko" -> "제목: ";
+            case "zh" -> "主题：";
+            case "ko" -> "제목：";
             default -> "件名: ";
         };
     }
@@ -516,8 +525,8 @@ public final class FormLayout {
     private static String issueDateLabel(Locale locale) {
         return switch (language(locale)) {
             case "en" -> "Issue Date: ";
-            case "zh" -> "发行日期: ";
-            case "ko" -> "발행일: ";
+            case "zh" -> "发行日期：";
+            case "ko" -> "발행일：";
             default -> "発行日: ";
         };
     }
@@ -530,8 +539,8 @@ public final class FormLayout {
         String date = FormFormats.date(firstIssuedDate, locale);
         return switch (language(locale)) {
             case "en" -> "Reissued (first issued: " + date + ") 再発行";
-            case "zh" -> "重新发行（首次发行日期: " + date + "）再発行";
-            case "ko" -> "재발행（최초 발행일: " + date + "）再発行";
+            case "zh" -> "重新发行（首次发行日期：" + date + "）再発行";
+            case "ko" -> "재발행（최초 발행일：" + date + "）再発行";
             default -> "再発行（初回発行日: " + date + "）";
         };
     }
@@ -549,8 +558,8 @@ public final class FormLayout {
     private static String contactLabel(Locale locale) {
         return switch (language(locale)) {
             case "en" -> "Contact: ";
-            case "zh" -> "负责人: ";
-            case "ko" -> "담당자: ";
+            case "zh" -> "负责人：";
+            case "ko" -> "담당자：";
             default -> "担当: ";
         };
     }
@@ -558,28 +567,105 @@ public final class FormLayout {
     /**
      * 台帳正本の写しへ再発行印を重ねる（#858。注文請書・BP注文書の
      * 再ダウンロード用。正本自体は変更しない）。1ページ目右上に印字する。
+     *
+     * <p>正本の全ページを {@link PdfWriter#getImportedPage} で取り込みながら
+     * 新しいPDFを書き、1ページ目に印の文字を直接描く（PR #1110 review 中3）。
+     * {@code PdfStamper} で正本へ後から重ねる経路は使わない。
+     * ページの表示サイズ・回転（90/180/270度）・CropBox原点のずれは
+     * 取り込み時の座標変換で正規化し、表示上の向きと位置を保つ。
+     * 取り込みはページ内容（Form XObject）だけのため、正本の注釈・リンク・
+     * フォーム項目は写らない（対象は本システム生成の帳票正本で、いずれも持たない）。
+     * Title・Author・Subject・Keywords・Creator は正本から引き継ぐ。
+     *
+     * <p>zh/ko の印が文字化けした真因は取り込み経路ではなく、印文中の
+     * ASCII コロン {@code ':'} だった。同梱 Noto Sans CJK サブセット
+     * （CIDキー付きCFF）では {@code ':'} と {@code ';'} のグリフを含むと
+     * OpenPDF のCFFサブセット埋め込みが壊れ、どの生成経路でも漢字・
+     * ハングルが □ になる（実測: PdfWriter 直接生成・overlay・本方式の
+     * いずれも ASCII コロン入りは埋め込みフォントが読めず、全角コロン
+     * {@code '：'} では正常）。そのため zh/ko のラベル・印文は全角コロンを使う。
+     * テキスト抽出は ToUnicode 経由で正しく読めるため、抽出検査では見つからない。
      */
     public static byte[] stampReissue(byte[] pdf, LocalDate firstIssuedDate,
                                       Locale locale, BaseFont base) throws Exception {
+        String text = reissueText(firstIssuedDate, locale);
         PdfReader reader = new PdfReader(pdf);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        PdfStamper stamper = new PdfStamper(reader, out);
         try {
-            PdfContentByte canvas = stamper.getOverContent(1);
-            canvas.beginText();
-            canvas.setFontAndSize(base, 10);
-            String text = reissueText(firstIssuedDate, locale);
-            float width = base.getWidthPoint(text, 10);
-            float x = reader.getPageSize(1).getWidth() - 42 - width;
-            float y = reader.getPageSize(1).getHeight() - 30;
-            canvas.setTextMatrix(x, y);
-            canvas.showText(text);
-            canvas.endText();
+            if (reader.getNumberOfPages() < 1) {
+                throw new IllegalArgumentException("再発行印を重ねる正本にページがありません");
+            }
+            Rectangle firstDisplay = reader.getPageSizeWithRotation(1);
+            Document document = new Document(
+                    new Rectangle(firstDisplay.getWidth(), firstDisplay.getHeight()), 0, 0, 0, 0);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            PdfWriter writer = PdfWriter.getInstance(document, out);
+            copyMetadata(reader, document);
+            document.open();
+            try {
+                for (int pageNo = 1; pageNo <= reader.getNumberOfPages(); pageNo++) {
+                    Rectangle display = reader.getPageSizeWithRotation(pageNo);
+                    document.setPageSize(new Rectangle(display.getWidth(), display.getHeight()));
+                    if (pageNo > 1) {
+                        document.newPage();
+                    }
+                    // 流し込み要素が無いため、空ページとして捨てられないようにする
+                    writer.setPageEmpty(false);
+                    PdfContentByte canvas = writer.getDirectContent();
+                    addImportedPage(canvas, writer.getImportedPage(reader, pageNo),
+                            reader.getCropBox(pageNo), reader.getPageRotation(pageNo));
+                    if (pageNo == 1) {
+                        ColumnText.showTextAligned(canvas, Element.ALIGN_RIGHT,
+                                new Phrase(chunk(text, new Font(base, 10))),
+                                display.getWidth() - 42, display.getHeight() - 30, 0);
+                    }
+                }
+            } finally {
+                document.close();
+            }
+            return out.toByteArray();
         } finally {
-            stamper.close();
             reader.close();
         }
-        return out.toByteArray();
+    }
+
+    /**
+     * 取り込んだ正本ページを表示座標へ置く。取り込みテンプレートは
+     * CropBox原点を (0,0) へ正規化済みのため、回転だけを座標変換で戻す。
+     * 回転は表示上の時計回り（PDFの /Rotate）で、90度では正本の上辺が右辺になる。
+     */
+    private static void addImportedPage(PdfContentByte canvas, PdfImportedPage page,
+                                        Rectangle cropBox, int rotation) {
+        int normalized = ((rotation % 360) + 360) % 360;
+        switch (normalized) {
+            case 90 -> canvas.addTemplate(page, 0, -1, 1, 0, 0, cropBox.getWidth());
+            case 180 -> canvas.addTemplate(page, -1, 0, 0, -1,
+                    cropBox.getWidth(), cropBox.getHeight());
+            case 270 -> canvas.addTemplate(page, 0, 1, -1, 0, cropBox.getHeight(), 0);
+            default -> canvas.addTemplate(page, 1, 0, 0, 1, 0, 0);
+        }
+    }
+
+    /** 正本の文書情報を写しへ引き継ぐ（作成・更新日時は再発行時点のものになる）。 */
+    private static void copyMetadata(PdfReader reader, Document document) {
+        java.util.Map<String, String> info = reader.getInfo();
+        if (info == null) {
+            document.addCreator("SES Manager Pro");
+            return;
+        }
+        if (StringUtils.hasText(info.get("Title"))) {
+            document.addTitle(info.get("Title"));
+        }
+        if (StringUtils.hasText(info.get("Author"))) {
+            document.addAuthor(info.get("Author"));
+        }
+        if (StringUtils.hasText(info.get("Subject"))) {
+            document.addSubject(info.get("Subject"));
+        }
+        if (StringUtils.hasText(info.get("Keywords"))) {
+            document.addKeywords(info.get("Keywords"));
+        }
+        document.addCreator(StringUtils.hasText(info.get("Creator"))
+                ? info.get("Creator") : "SES Manager Pro");
     }
 
     private static PdfPCell borderlessCell() {

@@ -287,6 +287,7 @@ class FeatureSwitchFilterTest {
             assertThat(response.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
             assertThat(response.getHeader("X-Frame-Options")).isEqualTo("DENY");
             assertThat(response.getHeader("X-XSS-Protection")).isEqualTo("0");
+            assertThat(response.getHeader("Referrer-Policy")).isEqualTo("no-referrer");
         }
         assertThat(plain.getHeader("Strict-Transport-Security")).isNull();
         assertThat(secure.getHeader("Strict-Transport-Security")).isEqualTo("max-age=31536000 ; includeSubDomains");

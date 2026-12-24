@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 public class PortalPageController {
 
     private final SystemConfigService systemConfigService;
+    private final com.ses.service.portal.PortalTermsService termsService;
 
     @GetMapping("/portal/login")
     public String login(@RequestParam(required = false) String returnUrl, Model model) {
@@ -42,10 +43,28 @@ public class PortalPageController {
         return "portal/accept-invitation";
     }
 
+    @GetMapping("/portal/forgot-password")
+    public String forgotPassword() {
+        return "portal/forgot-password";
+    }
+
+    @GetMapping("/portal/reset-password")
+    public String resetPassword() {
+        return "portal/reset-password";
+    }
+
+    @GetMapping("/portal/change-password")
+    public String changePassword() {
+        return "portal/change-password";
+    }
+
     @GetMapping("/portal/terms")
     public String terms(Model model) {
         model.addAttribute("termsVersion",
                 systemConfigService.getString("portal.terms.current-version", "1"));
+        // 管理者が編集して発行した本文があればそれを表示する（#1204）。
+        // 無い旧版はnullで、画面は既定本文（多言語）を表示する。
+        model.addAttribute("termsBody", termsService.currentBody());
         return "portal/terms";
     }
 

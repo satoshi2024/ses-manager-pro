@@ -23,6 +23,26 @@ public final class LeaveMinutesCalculator {
     private LeaveMinutesCalculator() {
     }
 
+    /** 有給の残数を共有する種別（#1133）。半休・時間休は有給の取得形態であり、独立した残数を持たない。 */
+    public static final String PAID_LEAVE = "有給";
+    private static final java.util.List<String> PAID_LEAVE_GROUP = java.util.List.of("有給", "半休", "時間休");
+
+    /**
+     * 残数台帳上の種別（#1133）。半休・時間休は有給残数から申請分（240分・120分等）を引くため、
+     * 付与・残数判定・消化はすべて有給として扱う。他の種別はそのまま。
+     */
+    public static String balanceType(String leaveType) {
+        return PAID_LEAVE_GROUP.contains(leaveType) ? PAID_LEAVE : leaveType;
+    }
+
+    /**
+     * 同じ残数を共有する種別群（#1133）。旧データの半休・時間休名義の付与／消化／申請中分も
+     * 有給残数へ合算するため、残数・申請中分の集計はこの群で引く。
+     */
+    public static java.util.List<String> balanceGroupTypes(String leaveType) {
+        return PAID_LEAVE.equals(balanceType(leaveType)) ? PAID_LEAVE_GROUP : java.util.List.of(leaveType);
+    }
+
     /** 休暇種別ごとの日次計上区分。時間休のみ時刻を持つ。 */
     public static String allocationType(String leaveType) {
         return switch (leaveType) {

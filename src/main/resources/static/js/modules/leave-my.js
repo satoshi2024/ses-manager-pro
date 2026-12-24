@@ -128,7 +128,7 @@
             if (row.approvalStatus === 'returned' && row.status !== '承認済' && row.status !== '取消済') {
                 actions.push(`<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-action="resubmit" data-id="${esc(row.id)}">${esc(t('leave.resubmit','再提出'))}</button>`);
             }
-            return `<tr><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '')}</td><td class="text-nowrap">${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td class="text-nowrap">${esc(formatMinutes(row.requestedMinutes))}</td><td style="min-width: 10rem;">${esc(row.reason || '')}</td><td><span class="text-nowrap">${esc(status)}</span>${approvalCommentHtml(row)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
+            return `<tr><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '')}</td><td class="text-nowrap">${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td class="text-nowrap">${esc(formatMinutes(row.requestedMinutes))}</td><td style="min-width: 10rem;">${esc(row.reason || '')}</td><td><span class="text-nowrap">${esc(status)}</span>${row.attendanceConflict ? ' <span class="status-badge status-danger text-nowrap">' + esc(t('leave.attendanceConflict', '勤怠と競合')) + '</span>' : ''}${approvalCommentHtml(row)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
         }).join('');
     }
 
@@ -177,6 +177,8 @@
     function showError(error) {
         const el = document.getElementById('leaveError');
         const message = error && error.message ? error.message : error;
+        // #1192: 未紐付けは共通案内（入力無効化付き）だけにし、短い文言を重ねない。
+        if (SES.myNotLinked.isMessage(message)) { SES.myNotLinked.show(); el.classList.add('d-none'); return; }
         el.textContent = message || t('leave.error', '休暇の処理に失敗しました');
         el.classList.remove('d-none');
     }

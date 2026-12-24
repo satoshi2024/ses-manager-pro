@@ -145,7 +145,37 @@ function openBpCompanyModal() {
     $('#bpCompanyVersionHidden').val('');
     setProvisionalOptionVisible(false);
     $('#bpCompanyModalTitle').text(bpMessage('bpCompany.btn.new', '新規BP登録'));
-    new bootstrap.Modal('#bpCompanyModal').show();
+    loadPrimarySalesUserOptions(null, null).always(function () {
+        new bootstrap.Modal('#bpCompanyModal').show();
+    });
+}
+
+/**
+ * 担当営業の選択肢（#1199）。有効な営業ユーザー一覧を入れ、現在値が一覧に
+ * 無い場合（退職・無効化等）も現在値を選択肢として残し、編集保存で
+ * 意図せず未設定へ落ちないようにする。
+ */
+function loadPrimarySalesUserOptions(selectedId, selectedName) {
+    const select = $('#formPrimarySalesUserId');
+    const unassigned = bpMessage('contract.salesRep.unassigned', '担当営業なし（未設定）');
+    return $.get('/api/engineers/sales-user-options').then(function (res) {
+        select.empty().append(`<option value="">${escapeHtml(unassigned)}</option>`);
+        const users = (res && res.code === 200 && Array.isArray(res.data)) ? res.data : [];
+        users.forEach(function (u) {
+            select.append(`<option value="${u.id}">${escapeHtml(u.realName || u.username || ('#' + u.id))}</option>`);
+        });
+        if (selectedId != null && select.find(`option[value="${selectedId}"]`).length === 0) {
+            select.append(`<option value="${selectedId}">${escapeHtml(selectedName || ('#' + selectedId))}</option>`);
+        }
+        select.val(selectedId != null ? String(selectedId) : '');
+    }, function () {
+        // 選択肢が取れなくても現在値だけは残し、保存で消えないようにする
+        select.empty().append(`<option value="">${escapeHtml(unassigned)}</option>`);
+        if (selectedId != null) {
+            select.append(`<option value="${selectedId}">${escapeHtml(selectedName || ('#' + selectedId))}</option>`);
+            select.val(String(selectedId));
+        }
+    });
 }
 
 /** 仮登録の区分は新規登録では選ばせず、仮BPの編集時だけ表示する。 */
@@ -180,7 +210,9 @@ function openBpCompanyEditModal(id) {
             const t = (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
                 ? SES.i18n.t('bpCompany.edit.title', 'BP会社編集') : 'BP会社編集';
             $('#bpCompanyModalTitle').text(t);
-            new bootstrap.Modal('#bpCompanyModal').show();
+            loadPrimarySalesUserOptions(c.primarySalesUserId, c.primarySalesUserName).always(function () {
+                new bootstrap.Modal('#bpCompanyModal').show();
+            });
         }
     });
 }
@@ -201,6 +233,9 @@ function saveBpCompany() {
         invoiceRegistrationNumber: $('#formInvoiceRegistrationNumber').val(),
         representative: $('#formRepresentative').val(),
         address: $('#formAddress').val(),
+        // 担当営業（#1199）。空欄はnullで送り明示クリアとして扱う。
+        primarySalesUserId: $('#formPrimarySalesUserId').val()
+            ? Number($('#formPrimarySalesUserId').val()) : null,
         // 基本契約（#858 項目7）。空欄は空文字/nullで送り明示クリアとして扱う。
         basicContractName: $('#formBasicContractName').val(),
         basicContractDate: $('#formBasicContractDate').val() || null
@@ -334,6 +369,7 @@ function loadBpCompanyDetail(id) {
                 $('#detailCorporateNumber').text(c.corporateNumber || '-');
                 $('#detailInvoiceRegistrationNumber').text(c.invoiceRegistrationNumber || '-');
                 $('#detailRepresentative').text(c.representative || '-');
+                $('#detailPrimarySalesUser').text(c.primarySalesUserName || '-');
                 $('#detailAddress').text(c.address || '-');
                 $('#detailBasicContractName').text(c.basicContractName || '-');
                 $('#detailBasicContractDate').text(c.basicContractDate || '-');
@@ -390,27 +426,71 @@ function toggleBpStatus(targetStatus) {
     const id = $('#bpCompanyId').val();
     if (!id) return;
 
+    // 取引停止は理由・期間が必須（#1142）。固定のダミー理由は送らない。
+    // 承認者はサーバー側で実行者（管理者）を記録する。
+    const suspending = targetStatus === 'SUSPENDED';
+    const today = (window.SES && SES.util && SES.util.getLocalDateString)
+        ? SES.util.getLocalDateString(new Date()) : '';
+    const html = suspending
+        ? '<div class="text-start">'
+            + '<label class="form-label" for="bpSuspensionReason">' + escapeHtml(bpMessage('bpCompany.suspension.reason', '停止理由')) + ' *</label>'
+            + '<textarea id="bpSuspensionReason" class="form-control mb-2" rows="3" maxlength="500"></textarea>'
+            + '<label class="form-label" for="bpSuspensionStart">' + escapeHtml(bpMessage('bpCompany.suspension.startDate', '停止開始日')) + ' *</label>'
+            + '<input id="bpSuspensionStart" type="date" class="form-control mb-2" value="' + today + '">'
+            + '<label class="form-label" for="bpSuspensionEnd">' + escapeHtml(bpMessage('bpCompany.suspension.endDate', '停止終了日')) + ' *</label>'
+            + '<input id="bpSuspensionEnd" type="date" class="form-control">'
+            + '</div>'
+        : undefined;
     Swal.fire({
         title: bpMessage('bpCompany.statusUpdate.title', 'ステータス更新'),
-        text: bpMessageArgs('bpCompany.statusUpdate.confirm', [bpStatusLabel(targetStatus)],
+        text: suspending ? undefined : bpMessageArgs('bpCompany.statusUpdate.confirm', [bpStatusLabel(targetStatus)],
             `取引状況を [${bpStatusLabel(targetStatus)}] に変更しますか？`),
+        html: html,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: bpMessage('bpCompany.btn.execute', '実行'),
-        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
+        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル'),
+        preConfirm: function () {
+            if (!suspending) return true;
+            const reason = document.getElementById('bpSuspensionReason').value.trim();
+            const startDate = document.getElementById('bpSuspensionStart').value;
+            const endDate = document.getElementById('bpSuspensionEnd').value;
+            if (!reason) {
+                Swal.showValidationMessage(bpMessage('bpCompany.suspension.reasonRequired', '停止理由を入力してください'));
+                return false;
+            }
+            if (!startDate || !endDate) {
+                Swal.showValidationMessage(bpMessage('bpCompany.suspension.periodRequired', '停止期間（開始日・終了日）を入力してください'));
+                return false;
+            }
+            if (endDate < startDate) {
+                Swal.showValidationMessage(bpMessage('bpCompany.suspension.periodInvalid', '停止終了日は開始日以降を指定してください'));
+                return false;
+            }
+            return { reason: reason, startDate: startDate, endDate: endDate };
+        }
     }).then((result) => {
         if (result.isConfirmed) {
+            const payload = suspending
+                ? { status: targetStatus, reason: result.value.reason, startDate: result.value.startDate, endDate: result.value.endDate }
+                : { status: targetStatus };
             $.ajax({
                 url: `/api/bp-companies/${id}/status`,
                 type: 'PUT',
                 contentType: 'application/json',
-                data: JSON.stringify({ status: targetStatus, reason: '画面からの変更操作' }),
+                data: JSON.stringify(payload),
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
                         if (window.Toast) Toast.success(bpMessage('bpCompany.msg.statusUpdated', 'ステータスを更新しました'));
                         loadBpCompanyDetail(id);
+                    } else if (window.Toast) {
+                        Toast.error(res.message || bpMessage('bpCompany.msg.statusUpdateFailed', 'ステータスを更新できませんでした'));
                     }
+                },
+                error: function(xhr) {
+                    if (window.Toast) Toast.error((xhr.responseJSON && xhr.responseJSON.message)
+                        || bpMessage('bpCompany.msg.statusUpdateFailed', 'ステータスを更新できませんでした'));
                 }
             });
         }
@@ -429,7 +509,7 @@ function loadBankAccounts() {
                 const tbody = $('#bankTableBody');
                 tbody.empty();
                 if (res.data.length === 0) {
-                    tbody.append(`<tr><td colspan="6" class="text-center text-muted py-3">${escapeHtml(bpMessage('bpCompany.bank.empty', '登録された口座はありません'))}</td></tr>`);
+                    tbody.append(`<tr><td colspan="7" class="text-center text-muted py-3">${escapeHtml(bpMessage('bpCompany.bank.empty', '登録された口座はありません'))}</td></tr>`);
                     return;
                 }
                 // 承認詳細からの遷移（#746）: bankAccountId の口座行を強調する。
@@ -444,6 +524,9 @@ function loadBankAccounts() {
                             <td class="fw-bold text-info">${escapeHtml(b.maskedLabel)}</td>
                             <td>${escapeHtml(b.validFrom || '')} ～ ${escapeHtml(b.validTo || bpMessage('bpCompany.bank.noExpiry', '無期限'))}</td>
                             <td><span class="badge ${bpBankApprovalBadgeClass(b.approvalStatus)}">${escapeHtml(bpBankApprovalLabel(b.approvalStatus))}</span></td>
+                            <td class="text-end text-nowrap">${b.approvalStatus === 'PENDING' ? `
+                                <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="decideBankAccount(${b.id}, true)">${escapeHtml(bpMessage('bpCompany.bank.approve', '承認'))}</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="decideBankAccount(${b.id}, false)">${escapeHtml(bpMessage('bpCompany.bank.reject', '却下'))}</button>` : ''}</td>
                         </tr>
                     `);
                 });
@@ -482,8 +565,15 @@ function openAddBankModal() {
         html:
             `<input id="swalBankName" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.bankName', '金融機関名'))}">` +
             `<input id="swalBranchName" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.branchName', '支店名'))}">` +
+            `<select id="swalAccountType" class="swal2-input">
+                <option value="ORDINARY">${escapeHtml(bpMessage('bpCompany.bankAccount.type.ORDINARY', '普通'))}</option>
+                <option value="CURRENT">${escapeHtml(bpMessage('bpCompany.bankAccount.type.CURRENT', '当座'))}</option>
+            </select>` +
             `<input id="swalAccountNumber" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.accountNumber', '口座番号'))}">` +
-            `<input id="swalAccountHolder" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.col.holder', '口座名義'))}">`,
+            `<input id="swalAccountHolder" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.col.holder', '口座名義'))}">` +
+            `<label class="d-block text-start small mt-2">${escapeHtml(bpMessage('bpCompany.bank.validFrom', '有効期間（開始）'))}<input id="swalValidFrom" type="date" class="swal2-input mt-1"></label>` +
+            `<label class="d-block text-start small">${escapeHtml(bpMessage('bpCompany.bank.validTo', '有効期間（終了・空欄は無期限）'))}<input id="swalValidTo" type="date" class="swal2-input mt-1"></label>` +
+            `<p class="small text-muted text-start mt-2">${escapeHtml(bpMessage('bpCompany.bank.pendingNote', '登録直後は「承認待ち」になります。一覧の「承認」を押すまで支払には使えません。'))}</p>`,
         focusConfirm: false,
         showCancelButton: true,
         confirmButtonText: bpMessage('common.register', '登録'),
@@ -492,8 +582,11 @@ function openAddBankModal() {
             return {
                 bankName: $('#swalBankName').val(),
                 branchName: $('#swalBranchName').val(),
+                accountType: $('#swalAccountType').val(),
                 accountNumber: $('#swalAccountNumber').val(),
-                accountHolder: $('#swalAccountHolder').val()
+                accountHolder: $('#swalAccountHolder').val(),
+                validFrom: $('#swalValidFrom').val() || null,
+                validTo: $('#swalValidTo').val() || null
             };
         }
     }).then((result) => {
@@ -507,12 +600,48 @@ function openAddBankModal() {
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
-                        if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegistered', '口座を登録しました'));
+                        if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegisteredPending', '口座を登録しました（承認待ち）。一覧で承認してください'));
                         loadBankAccounts();
                     }
                 }
             });
         }
+    });
+}
+
+/**
+ * 承認待ち口座の承認・却下（#1069）。承認APIはあったが画面から呼んでおらず、
+ * 管理者が追加した口座が承認待ちのまま支払の会計連携を止めていた。
+ * 間違えて追加した口座は却下で解消できる（却下は支払連携を止めない）。
+ */
+function decideBankAccount(accountId, approved) {
+    const id = $('#bpCompanyId').val();
+    if (!id || !accountId) return;
+    Swal.fire({
+        title: bpMessage(approved ? 'bpCompany.bank.approve' : 'bpCompany.bank.reject', approved ? '承認' : '却下'),
+        text: bpMessage(approved ? 'bpCompany.bank.approveConfirm' : 'bpCompany.bank.rejectConfirm',
+            approved ? 'この口座を承認して支払に使えるようにしますか？' : 'この口座を却下しますか？'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: bpMessage(approved ? 'bpCompany.bank.approve' : 'bpCompany.bank.reject', approved ? '承認' : '却下'),
+        cancelButtonText: bpMessage('common.cancel', 'キャンセル')
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+        $.ajax({
+            url: `/api/bp-companies/${id}/bank-accounts/${accountId}/approval`,
+            type: 'PUT',
+            contentType: 'application/json',
+            data: JSON.stringify({ approved: approved }),
+            headers: { 'X-XSRF-TOKEN': getCsrfToken() },
+            success: function (res) {
+                if (res.code === 200) {
+                    if (window.Toast) Toast.success(bpMessage(
+                        approved ? 'bpCompany.msg.bankApproved' : 'bpCompany.msg.bankRejected',
+                        approved ? '口座を承認しました' : '口座を却下しました'));
+                    loadBankAccounts();
+                }
+            }
+        });
     });
 }
 

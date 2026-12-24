@@ -135,7 +135,7 @@
 
     <div class="modal fade" id="report-template-modal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog"><div class="modal-content bg-card border-dark">
-            <div class="modal-header border-dark"><h5 class="modal-title text-white" th:text="#{managementReport.createTemplate}">テンプレートを作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
+            <div class="modal-header border-dark"><h5 class="modal-title text-white" th:text="#{managementReport.createTemplate}">テンプレートを作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button" th:aria-label="#{common.close}" aria-label="閉じる"></button></div>
             <div class="modal-body"><form id="report-template-form">
                 <label class="form-label text-muted small" for="report-template-key" th:text="#{managementReport.templateKey}">テンプレートキー</label>
                 <input class="form-control bg-secondary text-white border-dark mb-3" id="report-template-key" placeholder="monthly-management" maxlength="100" required>
@@ -147,7 +147,7 @@
     </div>
     <div class="modal fade" id="report-version-modal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog"><div class="modal-content bg-card border-dark">
-            <div class="modal-header border-dark"><h5 class="modal-title text-white" id="report-version-modal-title" th:text="#{managementReport.createVersionTitle}">テンプレートの版を作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
+            <div class="modal-header border-dark"><h5 class="modal-title text-white" id="report-version-modal-title" th:text="#{managementReport.createVersionTitle}">テンプレートの版を作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button" th:aria-label="#{common.close}" aria-label="閉じる"></button></div>
             <div class="modal-body">
                 <p class="text-muted small" th:text="#{managementReport.versionHint}">空欄の場合は承認済みの既定値を使用します。公開後の版は変更できません。</p>
                 <label class="form-label text-muted small" for="report-version-sections" th:text="#{managementReport.sectionConfig}">項目の設定（JSON、下書きのみ編集可）</label>
@@ -158,6 +158,19 @@
                 <div class="form-text text-muted" th:text="#{managementReport.formatHint}">出力形式はPDF・Excel・CSV、タイムゾーンはAsia/Tokyo、保持期間は7年に固定されます。</div>
             </div>
             <div class="modal-footer border-dark"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-version" th:text="#{managementReport.createVersion}">版を作成</button></div>
+        </div></div>
+    </div>
+    <!-- 配布レポート受取の再認証モーダル（#1220。給与明細と同じくパスワード確認後に落とす） -->
+    <div class="modal fade" id="report-reauth-modal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog"><div class="modal-content bg-card border-dark">
+            <div class="modal-header border-dark"><h5 class="modal-title text-white" th:text="#{managementReport.reauthTitle}">再認証</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button" th:aria-label="#{common.close}" aria-label="閉じる"></button></div>
+            <div class="modal-body">
+                <p class="text-muted small" th:text="#{managementReport.reauthGuide}">配布された月次管理レポートのダウンロードには、ログインパスワードの再入力が必要です。</p>
+                <label class="form-label text-muted small" for="report-reauth-password" th:text="#{managementReport.reauthPassword}">パスワード</label>
+                <input type="password" class="form-control bg-secondary text-white border-dark" id="report-reauth-password" autocomplete="current-password">
+                <div id="report-reauth-error" class="text-danger small mt-2 d-none" role="alert"></div>
+            </div>
+            <div class="modal-footer border-dark"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button type="button" class="btn btn-primary" id="report-reauth-submit" th:text="#{managementReport.reauthSubmit}">再認証してダウンロード</button></div>
         </div></div>
     </div>
 </div>

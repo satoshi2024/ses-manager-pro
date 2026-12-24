@@ -41,7 +41,7 @@ class ComplianceGateScreenContractTest {
     @Test
     void 出典5件を既定値つきで登録しコードはG2MAPPINGに固定する() throws Exception {
         String html = html();
-        assertThat(html).containsPattern("id=\"mappingCodeInput\"[^>]*value=\"G2-MAPPING\" readonly");
+        assertThat(html).containsPattern("id=\"mappingCodeInput\"[^>]*value=\"G2-MAPPING\"[^>]* readonly>");
         // 既定値は field-mapping.md の表と一致させる
         String mapping = Files.readString(Path.of(
                 ".kiro/specs/dispatch-outsourcing-compliance-ledger/field-mapping.md"), StandardCharsets.UTF_8);

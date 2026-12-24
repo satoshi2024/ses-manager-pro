@@ -148,6 +148,38 @@ class BpCompanyServiceImplTest {
     }
 
     @Test
+    @DisplayName("新しい口座の承認で前の承認済み口座に終了日が入る（#1201）。却下では残る")
+    void approvingNewBankAccountClosesPrevious() {
+        BpCompany company = BpCompany.builder()
+                .legalName("口座切替BP")
+                .entityType("CORPORATE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        BpBankAccountDto oldAccount = bpCompanyService.addBankAccount(
+                company.getId(), "架空銀行", "本店", "ORDINARY", "1111231", "旧名義",
+                LocalDate.of(2026, 12, 24), null);
+        bpCompanyService.updateBankAccountApproval(oldAccount.getId(), "APPROVED", 10L);
+
+        // 却下では前の口座は無期限のまま
+        BpBankAccountDto rejected = bpCompanyService.addBankAccount(
+                company.getId(), "架空銀行", "却下支店", "ORDINARY", "2229999", "却下名義",
+                LocalDate.of(2026, 12, 24), null);
+        bpCompanyService.updateBankAccountApproval(rejected.getId(), "REJECTED", 10L);
+        assertNull(bpBankAccountMapper.selectById(oldAccount.getId()).getValidTo());
+
+        BpBankAccountDto newAccount = bpCompanyService.addBankAccount(
+                company.getId(), "架空銀行", "ポータル支店", "ORDINARY", "3334321", "新名義",
+                LocalDate.of(2026, 12, 24), null);
+        bpCompanyService.updateBankAccountApproval(newAccount.getId(), "APPROVED", 10L);
+
+        BpBankAccount closed = bpBankAccountMapper.selectById(oldAccount.getId());
+        assertEquals("APPROVED", closed.getApprovalStatus());
+        assertEquals(LocalDate.of(2026, 12, 23), closed.getValidTo());
+        assertNull(bpBankAccountMapper.selectById(newAccount.getId()).getValidTo());
+    }
+
+    @Test
     @DisplayName("BpTermsの支払確定日基準でのEffective判定テスト")
     void bpTermsResolverTest() {
         BpCompany company = BpCompany.builder()
@@ -337,6 +369,38 @@ class BpCompanyServiceImplTest {
         assertNull(resumed.getSuspensionStartDate());
         assertNull(resumed.getSuspensionEndDate());
         assertNull(resumed.getSuspensionApprovedBy());
+    }
+
+    @Test
+    @DisplayName("取引停止は理由・期間・承認者が無いと設定できない（#1142）")
+    void suspendRequiresReasonPeriodApprover() {
+        BpCompany company = BpCompany.builder()
+                .legalName("停止要件テストBP")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+        Integer version = bpCompanyService.getBpCompanyDetail(company.getId()).getVersion();
+
+        BpCompany noReason = new BpCompany();
+        noReason.setId(company.getId());
+        noReason.setStatus("SUSPENDED");
+        noReason.setVersion(version);
+        com.ses.common.exception.BusinessException e1 = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.updateBpCompany(noReason));
+        assertEquals("error.bpCompany.suspension.reasonRequired", e1.getMessageKey());
+
+        BpCompany noPeriod = new BpCompany();
+        noPeriod.setId(company.getId());
+        noPeriod.setStatus("SUSPENDED");
+        noPeriod.setSuspensionReason("支払遅延のため");
+        noPeriod.setSuspensionApprovedBy(10L);
+        noPeriod.setVersion(version);
+        com.ses.common.exception.BusinessException e2 = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.updateBpCompany(noPeriod));
+        assertEquals("error.bpCompany.suspension.periodRequired", e2.getMessageKey());
     }
 
     @Test

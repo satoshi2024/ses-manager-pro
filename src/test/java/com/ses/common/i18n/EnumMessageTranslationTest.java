@@ -60,6 +60,7 @@ class EnumMessageTranslationTest {
             Map.entry("enum.emailTemplateType.interview", "emailTemplate.type.interview"),
             Map.entry("enum.emailTemplateType.thanks", "emailTemplate.type.thanks"),
             Map.entry("enum.emailTemplateType.followup", "emailTemplate.type.followup"),
+            Map.entry("enum.emailTemplateType.reminder", "emailTemplate.type.reminder"),
             // 契約一覧: 絞り込み・フォームの選択肢とbadge
             Map.entry("enum.contractStatus.draft", "contract.status.preparing"),
             Map.entry("enum.contractStatus.active", "contract.status.active"),

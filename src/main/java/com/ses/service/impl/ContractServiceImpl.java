@@ -82,6 +82,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.QuotationLineMapper quotationLineMapper;
 
+    /** 休職中の新規契約除外（#1160）。未配線の単体テストでは判定を省く。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.lifecycle.EngineerOnLeaveResolver onLeaveResolver;
+
     /** 派遣の記録（#1022）。記録のある契約の削除を止める。手動構築の試験互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.DispatchRecordService dispatchRecordService;
@@ -89,6 +93,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     /** 派遣先待遇情報の保存期限（#1026）。手動構築の試験互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.compliance.ClientTreatmentInfoRetentionService treatmentInfoRetentionService;
+
+    /** 契約削除時に指摘を閉じる（#1223）。手動構築の試験互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ComplianceFindingMapper complianceFindingMapper;
 
     /** 契約の終了日を書き換えたら、受領済みの派遣先待遇情報の保存期限も延ばす。 */
     private void extendTreatmentInfoRetention(Long contractId, LocalDate endDate) {
@@ -158,6 +166,20 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         boolean removed = true;
+        // 削除した契約の指摘を閉じる（#1223）。残すと期限通知が開けない契約のお知らせを出し続ける。
+        // 例外承認中も含め、解決済み以外をすべて閉じる。
+        if (complianceFindingMapper != null) {
+            complianceFindingMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.ses.entity.ComplianceFinding>()
+                            // 契約IDはtenantを跨いで一意。finding側tenant表記の揺れで閉じ漏らさないよう契約IDだけで引く。
+                            .eq(com.ses.entity.ComplianceFinding::getContractId, contractId)
+                            .ne(com.ses.entity.ComplianceFinding::getStatus,
+                                    com.ses.service.compliance.ComplianceFindingStore.STATUS_RESOLVED)
+                            .set(com.ses.entity.ComplianceFinding::getStatus,
+                                    com.ses.service.compliance.ComplianceFindingStore.STATUS_RESOLVED)
+                            .set(com.ses.entity.ComplianceFinding::getResolutionNote,
+                                    "契約が削除されたため自動解消"));
+        }
         // 契約削除後、要員が稼働中契約を持たなくなった場合は Bench に戻す
         // （releaseIfIdle は承認済み・稼働中以外の契約も参照するため安全に呼べる。実際の判定はメソッド内）。
         if (removed && target.getEngineerId() != null) {
@@ -225,7 +247,15 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         } else if (Boolean.TRUE.equals(c.getAcceptanceRequired())) {
             c.setAcceptanceExemptionReason(null);
         }
-        if (c.getEndDate() != null && c.getStartDate() != null && c.getEndDate().isBefore(c.getStartDate())) {
+        // 開始前に取りやめた解約契約（#1084）は実終了日が開始日より前になる。
+        // その形のままの更新は通し、新規登録や日付を変える更新では逆転を認めない。
+        boolean cancelledBeforeStart = old != null
+                && "解約".equals(old.getStatus())
+                && java.util.Objects.equals(old.getStartDate(), c.getStartDate())
+                && java.util.Objects.equals(old.getEndDate(), c.getEndDate());
+        if (!cancelledBeforeStart
+                && c.getEndDate() != null && c.getStartDate() != null
+                && c.getEndDate().isBefore(c.getStartDate())) {
             throw BusinessException.of("error.contract.endDateInvalid");
         }
         if (c.getSettlementHoursMax() != null && c.getSettlementHoursMin() != null
@@ -245,6 +275,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         // 顧客・案件・要員のownershipは、保存直前に同一tenantの専用SQLで検証する。
 
         validateLegalEntityRelations(c, old);
+        validateDispatchWorkerEmployment(c, old);
 
         // staffing-capacity-planning: ポジション紐付けは案件配下の実在ポジションに限定する
         if (c.getPositionId() != null) {
@@ -343,6 +374,29 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         }
     }
 
+    /**
+     * 派遣できるのは自社で雇用している人だけ（#1081）。BP所属の要員で
+     * 契約形態「派遣」を新規登録・変更で作る場合は、派遣の雇用条件登録と
+     * 同じ文言で拒否する。既にその形になっている既存契約は、解約や無関係な
+     * 項目の修正まで止めないため、要員・契約形態を変えない更新は通し、
+     * コンプライアンス指摘（BP_WORKER_DISPATCH）で知らせる。
+     */
+    private void validateDispatchWorkerEmployment(Contract c, Contract old) {
+        if (!"派遣".equals(c.getContractType()) || c.getEngineerId() == null) {
+            return;
+        }
+        boolean alreadyDispatchWithSameEngineer = old != null
+                && "派遣".equals(old.getContractType())
+                && Objects.equals(old.getEngineerId(), c.getEngineerId());
+        if (alreadyDispatchWithSameEngineer) {
+            return;
+        }
+        com.ses.entity.Engineer engineer = engineerMapper.selectById(c.getEngineerId());
+        if (engineer != null && "BP".equals(engineer.getEmploymentType())) {
+            throw BusinessException.of(400, "dispatchEmployment.error.bpNotAllowed");
+        }
+    }
+
     /** 契約自身・要員・案件・顧客を同一の権威法人へ束縛する。 */
     private void validateLegalEntityRelations(Contract contract, Contract old) {
         if (legalEntityContextService == null) {
@@ -382,6 +436,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         bindTenantOwnership(contract, tenantId);
         validate(contract);
         validateReferencesForTenant(contract, tenantId);
+        if (onLeaveResolver != null && contract.getEngineerId() != null
+                && onLeaveResolver.isOnLeave(tenantId, contract.getEngineerId())) {
+            throw BusinessException.of(400, "error.contract.engineerOnLeave");
+        }
         if (!StringUtils.hasText(contract.getContractType())) {
             contract.setContractType("準委任");
         }
@@ -709,7 +767,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     private BusinessException bpComplianceException(
             String messageKey, List<com.ses.dto.compliance.ProcurementComplianceFinding> errors) {
         String codes = errors.stream()
-                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::codeWithDetail)
                 .filter(Objects::nonNull)
                 .distinct()
                 .collect(java.util.stream.Collectors.joining(","));
@@ -927,7 +985,13 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (cancelDate == null) {
             throw BusinessException.of("error.contract.cancelDateRequired");
         }
-        if (contract.getStartDate() != null && cancelDate.isBefore(contract.getStartDate())) {
+        // 始まる前に取りやめた契約は、準備中（まだ稼動していない）なら
+        // 開始日より前の解約日で登録できる（#1084）。実終了日が開始日より
+        // 前になる形が、抵触日の計算で「開始前解約は除く」対象になる。
+        // 稼動中の契約は実際に派遣が始まっているため、開始日前は認めない。
+        boolean cancelledBeforeStart = "準備中".equals(contract.getStatus());
+        if (!cancelledBeforeStart
+                && contract.getStartDate() != null && cancelDate.isBefore(contract.getStartDate())) {
             throw BusinessException.of("error.contract.cancelDateInvalid");
         }
         // 解約は前倒しの打ち切りであり、契約期間を延長するものではない。

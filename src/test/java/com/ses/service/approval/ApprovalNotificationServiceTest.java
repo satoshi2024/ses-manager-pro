@@ -22,7 +22,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** #319: 承認ルート設定不足通知は内部コードでなく業務表示名で出し、設定画面へリンクする。 */
+/** #319/#1230: 承認ルート設定不足通知はkey形式で保存し表示時に業務表示名へ解決、設定画面へリンクする。 */
 @ExtendWith(MockitoExtension.class)
 class ApprovalNotificationServiceTest {
 
@@ -51,8 +51,9 @@ class ApprovalNotificationServiceTest {
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> link = ArgumentCaptor.forClass(String.class);
         verify(notificationService).publishToUser(eq(9L), eq("APPROVAL_CONFIG_GAP"),
-                eq("承認ルート設定不足"), message.capture(), link.capture(), any(), eq("approval"));
-        assertThat(message.getValue()).contains("注文の取消").doesNotContain("order.cancel");
+                eq("[\"notification.title.APPROVAL_CONFIG_GAP\"]"), message.capture(), link.capture(), any(), eq("approval"));
+        // 保存値はkey形式（申請種別コード）。表示時に閲覧者の言語の表示名へ解決される（#1230）。
+        assertThat(message.getValue()).isEqualTo("[\"notification.msg.APPROVAL_CONFIG_GAP\",\"order.cancel\"]");
         assertThat(link.getValue()).isEqualTo("/approval/routes");
     }
 

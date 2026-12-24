@@ -20,11 +20,11 @@
         <div class="card-body">
             <form id="searchForm" onsubmit="event.preventDefault(); searchAuditLogs();" class="row g-3 align-items-end">
                 <div class="col-md-4">
-                    <label class="form-label text-muted small" th:text="#{auditLog.filter.username}">実行者</label>
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.username}" for="searchUsername">実行者</label>
                     <input type="text" class="form-control bg-dark border-secondary text-light" id="searchUsername" th:placeholder="#{auditLog.placeholder.username}" placeholder="ユーザー名">
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label text-muted small" th:text="#{auditLog.filter.method}">メソッド</label>
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.method}" for="searchMethod">メソッド</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchMethod">
                         <option value="" th:text="#{common.label.all}">すべて</option>
                         <option value="GET">GET</option>
@@ -35,6 +35,34 @@
                         <option value="AUTH" th:text="#{auditLog.method.auth}">AUTH（ログイン）</option>
                         <option value="SECURITY" th:text="#{auditLog.method.security}">SECURITY（セキュリティ）</option>
                         <option value="ACTIVATION" th:text="#{auditLog.method.activation}">ACTIVATION（アカウント有効化）</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.fromDate}" for="searchFromDate">開始日</label>
+                    <input type="date" class="form-control bg-dark border-secondary text-light" id="searchFromDate">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.toDate}" for="searchToDate">終了日</label>
+                    <input type="date" class="form-control bg-dark border-secondary text-light" id="searchToDate">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.uriKeyword}" for="searchUriKeyword">URI（部分一致）</label>
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchUriKeyword" th:placeholder="#{auditLog.placeholder.uriKeyword}" placeholder="/api/contracts">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.referenceType}" for="searchReferenceType">対象種別</label>
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchReferenceType">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.referenceId}" for="searchReferenceId">対象番号</label>
+                    <input type="number" min="1" class="form-control bg-dark border-secondary text-light" id="searchReferenceId">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.result}" for="searchResult">結果</label>
+                    <select class="form-select bg-dark border-secondary text-light" id="searchResult">
+                        <option value="" th:text="#{common.label.all}">すべて</option>
+                        <option value="SUCCESS" th:text="#{auditLog.result.success}">成功</option>
+                        <option value="FAILURE" th:text="#{auditLog.result.failure}">失敗</option>
                     </select>
                 </div>
                 <div class="col-md-2">

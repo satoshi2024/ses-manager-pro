@@ -43,12 +43,12 @@
                     <input type="month" class="form-control bg-dark text-white border-secondary" id="toMonth" name="to" required>
                 </div>
                 <div class="col-12 col-sm-auto">
-                    <select class="form-select bg-dark text-white border-secondary" id="skillId" name="skillId">
+                    <select class="form-select bg-dark text-white border-secondary" id="skillId" name="skillId" th:aria-label="#{availability.calendar.allSkills}">
                         <option value="" th:text="#{availability.calendar.allSkills}">全てのスキル</option>
                     </select>
                 </div>
                 <div class="col-12 col-sm-auto">
-                    <select class="form-select bg-dark text-white border-secondary" id="salesUserId" name="salesUserId">
+                    <select class="form-select bg-dark text-white border-secondary" id="salesUserId" name="salesUserId" th:aria-label="#{availability.calendar.allSales}">
                         <option value="" th:text="#{availability.calendar.allSales}">全ての営業担当</option>
                     </select>
                 </div>
@@ -64,7 +64,13 @@
                 <h6 class="m-0 fw-bold text-light" th:text="#{availability.calendar.timeline}">エンジニア稼働タイムライン</h6>
             </div>
             <div class="card-body">
-                <div class="timeline-container">
+                <!-- #1175: 絞り込み状態と件数を常に出し、0件でも空グラフだけにならないようにする -->
+                <div id="availabilityStatus" class="text-muted small mb-2" role="status"></div>
+                <div id="availabilityEmpty" class="text-center text-muted py-4 d-none">
+                    <p id="availabilityEmptyText" class="mb-2"></p>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="availabilityShowAllBtn" th:text="#{availability.calendar.showAll}">全員を表示</button>
+                </div>
+                <div class="timeline-container" id="timelineContainer">
                     <canvas id="timelineChart"></canvas>
                 </div>
             </div>

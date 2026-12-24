@@ -1,7 +1,10 @@
 package com.ses.dto.dispatch;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
@@ -172,6 +175,8 @@ public final class DispatchAnnualReportDtos {
         @NotNull(message = "dispatchReport.validation.officeRequired")
         private Long dispatchOfficeId;
         @NotNull(message = "dispatchReport.validation.fiscalYearRequired")
+        @Min(value = 2000, message = "dispatchReport.error.fiscalYearRange")
+        @Max(value = 2100, message = "dispatchReport.error.fiscalYearRange")
         private Integer fiscalYear;
         private Map<String, String> manual = new LinkedHashMap<>();
         private List<Adjustment> adjustments = new ArrayList<>();
@@ -205,10 +210,13 @@ public final class DispatchAnnualReportDtos {
         @NotNull(message = "dispatchReport.validation.officeRequired")
         private Long dispatchOfficeId;
         @NotNull(message = "dispatchReport.validation.fiscalYearRequired")
+        @Min(value = 2000, message = "dispatchReport.error.fiscalYearRange")
+        @Max(value = 2100, message = "dispatchReport.error.fiscalYearRange")
         private Integer fiscalYear;
         @NotBlank(message = "dispatchReport.validation.reportKindRequired")
         private String reportKind;
         @NotNull(message = "dispatchReport.validation.submittedDateRequired")
+        @PastOrPresent(message = "dispatchReport.error.submittedDateFuture")
         private LocalDate submittedDate;
         @NotBlank(message = "dispatchReport.validation.receiptNumberRequired")
         private String receiptNumber;

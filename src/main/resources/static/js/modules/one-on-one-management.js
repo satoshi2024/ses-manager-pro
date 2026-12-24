@@ -43,6 +43,10 @@ function oneOnOneStatusBadge(status) {
 
 function render(rows) {
     const body = document.getElementById('oneonone-body');
+    // 機密相談の列も、保存できる人以外には出さない（#1151追加）。
+    const showPrivateNote = !rows.length || rows.some(r => r.canEditPrivateNote);
+    const privateHeader = document.getElementById('oneonone-private-note-header');
+    if (privateHeader) privateHeader.classList.toggle('d-none', !showPrivateNote);
     if (!rows.length) {
         body.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-muted">${SES.escapeHtml(SES.i18n.t('oneOnOne.noData', '該当する1on1はありません'))}</td></tr>`;
     } else {
@@ -52,7 +56,7 @@ function render(rows) {
         <td style="min-width: 120px;">${(r.candidateDates || []).map(d => `<span class="text-nowrap">${SES.escapeHtml(d)}</span>`).join(', ')}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.scheduledAt ? String(r.scheduledAt).replace('T', ' ').substring(0, 16) : '—')}</td>
         <td class="text-nowrap">${oneOnOneStatusBadge(r.status)}</td>
-        <td class="text-nowrap">${r.privateNoteRef ? `<span class="status-badge status-danger">${SES.escapeHtml(SES.i18n.t('oneOnOne.hrOnly', 'HR限定'))}</span>` : '—'}</td>
+        <td class="text-nowrap${showPrivateNote ? '' : ' d-none'}">${r.privateNoteRef ? `<span class="status-badge status-danger">${SES.escapeHtml(SES.i18n.t('oneOnOne.hrOnly', 'HR限定'))}</span>` : '—'}</td>
         <td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
     </tr>`).join('');
     body.querySelectorAll('button[data-id]').forEach(b => b.addEventListener('click', () => openDetail(Number(b.dataset.id))));
@@ -93,7 +97,11 @@ function openDetail(id) {
         if (canCancel) {
             html += `<button class="btn btn-sm btn-outline-danger mb-2" id="btn-cancel">${SES.escapeHtml(SES.i18n.t('oneOnOne.cancel','取消'))}</button>`;
         }
-        if (r.privateNoteRef) {
+        // 機密相談欄は保存できる人（HR・指定管理者）にだけ出す（#1151追加）。
+        // マネージャー等に出すと、書いても権限エラーで文が残らない。
+        if (!r.canEditPrivateNote) {
+            // 欄・ボタン自体を出さない
+        } else if (r.privateNoteRef) {
             html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3" placeholder="${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNoteHint','保存済み。更新する場合は入力して保存'))}"></textarea></div>
                 <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;

@@ -45,6 +45,29 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.ai.AiOutcomeService> aiOutcomeService;
 
+    /** 取引停止BPの新規提案除外（#1142）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerBpAffiliationMapper engineerBpAffiliationMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+
+    /** 休職中の新規提案除外（#1160）。未配線の単体テストでは判定を省く。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.lifecycle.EngineerOnLeaveResolver onLeaveResolver;
+
+    private void assertEngineerNotOnLeave(Proposal proposal) {
+        if (onLeaveResolver == null || proposal == null || proposal.getEngineerId() == null) {
+            return;
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+        if (tenantId == null) {
+            tenantId = SecurityUtils.currentTenantId();
+        }
+        if (tenantId != null && onLeaveResolver.isOnLeave(tenantId, proposal.getEngineerId())) {
+            throw BusinessException.of(400, "error.proposal.engineerOnLeave");
+        }
+    }
+
     private static final Map<String, Set<String>> ALLOWED = Map.of(
         "書類選考中", Set.of("一次面接", "見送り"),
         "一次面接",   Set.of("二次面接", "結果待ち", "見送り"),
@@ -92,6 +115,35 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
                 .orElse(null));
     }
 
+    /**
+     * 取引停止中のBP会社に所属する要員の新規提案は受け付けない（#1142。
+     * 仕様「取引停止は新規提案/発注選択から除外する」）。候補一覧（autocomplete）は
+     * 既にACTIVE限定だが、要員を直接選ぶ提案作成でも止める。
+     */
+    private void assertBpNotSuspendedForNewProposal(Proposal proposal) {
+        if (engineerBpAffiliationMapper == null || bpCompanyMapper == null
+                || proposal == null || proposal.getEngineerId() == null) {
+            return;
+        }
+        java.time.LocalDate today = java.time.LocalDate.now();
+        com.ses.entity.EngineerBpAffiliation affiliation = engineerBpAffiliationMapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.EngineerBpAffiliation>()
+                        .eq(com.ses.entity.EngineerBpAffiliation::getEngineerId, proposal.getEngineerId())
+                        .le(com.ses.entity.EngineerBpAffiliation::getValidFrom, today)
+                        .and(w -> w.isNull(com.ses.entity.EngineerBpAffiliation::getValidTo)
+                                .or().ge(com.ses.entity.EngineerBpAffiliation::getValidTo, today))
+                        .orderByDesc(com.ses.entity.EngineerBpAffiliation::getValidFrom)
+                        .orderByDesc(com.ses.entity.EngineerBpAffiliation::getId)
+                        .last("LIMIT 1"));
+        if (affiliation == null || affiliation.getBpCompanyId() == null) {
+            return;
+        }
+        com.ses.entity.BpCompany company = bpCompanyMapper.selectById(affiliation.getBpCompanyId());
+        if (company != null && "SUSPENDED".equalsIgnoreCase(company.getStatus())) {
+            throw BusinessException.of(400, "error.proposal.bpCompanySuspended");
+        }
+    }
+
     private void validatePosition(Proposal proposal) {
         if (proposal.getPositionId() == null) {
             return;
@@ -132,6 +184,8 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean save(Proposal proposal) {
+        assertEngineerNotOnLeave(proposal);
+        assertBpNotSuspendedForNewProposal(proposal);
         validatePosition(proposal);
         applyRuleMatchScore(proposal, false);
         if (proposal.getStatus() == null || proposal.getStatus().isBlank()) {

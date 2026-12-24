@@ -89,6 +89,10 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
     private final NotificationService notificationService;
     private final ObjectMapper objectMapper;
 
+    /** 本番判定（#1180）。未配線sliceでは本番扱いしない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
     /** CSV見出し・勤務区分表示名を表示言語で出す（#1010）。未配線sliceでは日本語表示名。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
@@ -503,7 +507,20 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
 
     @Override
     public boolean providerAvailable() {
-        return resolveProvider().available();
+        AttendanceProvider provider = resolveProvider();
+        return !isMockBlockedInProduction(provider) && provider.available();
+    }
+
+    @Override
+    public boolean mockBlockedInProduction() {
+        return isMockBlockedInProduction(resolveProvider());
+    }
+
+    /** 本番（prod profile）かつ連携先が模擬連携（mock）か。判定はEnvironmentで行う。 */
+    private boolean isMockBlockedInProduction(AttendanceProvider provider) {
+        return "mock".equalsIgnoreCase(provider.source())
+                && environment != null
+                && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
     }
 
     @Override
@@ -716,6 +733,11 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
      */
     private AttendanceProvider resolveUsableProvider() {
         AttendanceProvider provider = resolveProvider();
+        if (isMockBlockedInProduction(provider)) {
+            // #1180: 本番で模擬連携のまま「送信」できると、どこにも届かないのに成功に見える。
+            // システム設定 attendance.sync.provider を freee に切り替えるまで実行させない。
+            throw BusinessException.of(400, "error.attendance.sync.mockInProduction");
+        }
         if (!provider.available()) {
             throw BusinessException.of(400, "error.attendance.sync.providerUnavailable");
         }

@@ -35,7 +35,10 @@ class Issue516AccountTermContractTest {
             "invoice.warning.bankAccountMissing", "invoice.warning.customerBankOverride",
             "issuerProfile.accountHolderKana", "issuerProfile.accountNumber",
             "issuerProfile.accountType", "issuerProfile.addAccount",
-            "issuerProfile.bankAccounts", "issuerProfile.removeAccount");
+            "issuerProfile.bankAccounts", "issuerProfile.removeAccount",
+            // 承認差分の振込先口座とBP振込先口座の承認・却下（いずれも銀行口座を指す）
+            "approval.diffLabel.bankAccount", "bpCompany.msg.bankApproved",
+            "bpCompany.msg.bankRejected");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

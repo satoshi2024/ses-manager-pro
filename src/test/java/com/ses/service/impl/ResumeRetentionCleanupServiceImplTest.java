@@ -179,11 +179,35 @@ class ResumeRetentionCleanupServiceImplTest {
                 "BP_AVAILABILITY_INGESTION_TEXT", SubjectAttribution.ATTRIBUTABLE);
     }
 
+    @Test
+    void 要確認と失敗のまま期限を過ぎた取込も原本と本文を消す() {
+        // #1224: 確定・却下しないと保存期限を過ぎても原本・本文・抽出結果が残っていた。
+        // 状態によらず、hold gate を通したうえで同じ purge 経路（tenant・status・version CAS）で消す。
+        ResumeIngestion pendingReview = resume(30L, "pending.pdf", "要確認");
+        ResumeIngestion failed = resume(31L, "failed.pdf", "失敗");
+        ResumeIngestion textOnly = resume(32L, null, "要確認");
+        when(resumeMapper.selectExpiredOriginalsForTenant(TENANT, THRESHOLD))
+                .thenReturn(List.of(pendingReview, failed, textOnly));
+
+        service.cleanupTenant(TENANT, THRESHOLD);
+
+        verify(resumeMapper).purgeOriginalForTenant(30L, TENANT, "要確認", 1);
+        verify(resumeMapper).purgeOriginalForTenant(31L, TENANT, "失敗", 1);
+        verify(resumeMapper).purgeOriginalForTenant(32L, TENANT, "要確認", 1);
+        verify(fileStorage).delete("pending.pdf");
+        verify(fileStorage).delete("failed.pdf");
+        verify(fileStorage, never()).delete(null);
+    }
+
     private static ResumeIngestion resume(long id, String storedName) {
+        return resume(id, storedName, "確定済");
+    }
+
+    private static ResumeIngestion resume(long id, String storedName, String status) {
         ResumeIngestion job = new ResumeIngestion();
         job.setId(id);
         job.setStoredFileName(storedName);
-        job.setStatus("確定済");
+        job.setStatus(status);
         job.setVersion(1);
         return job;
     }

@@ -88,6 +88,9 @@ class DocumentServiceImplTest {
         // #310: 取引先名称検索の顧客・BP解決で LambdaQueryWrapper を組み立てるため
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.Customer.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.BpCompany.class);
+        // #850: 取込原本のscope判定で ResumeIngestion の LambdaQueryWrapper を組み立てるため。
+        // 初期化しないと、他のテストが先に初期化した時だけ通る実行順依存の失敗になる。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.ResumeIngestion.class);
 
         var principal = User.withUsername("1").password("").authorities("ROLE_管理者").build();
         SecurityContextHolder.getContext().setAuthentication(
@@ -183,6 +186,32 @@ class DocumentServiceImplTest {
         verify(documentMapper, never()).insert(any(Document.class));
         verify(documentVersionMapper, never()).insert(any(DocumentVersion.class));
         assertEquals(1L, result.getId());
+    }
+
+    /** #1247: 保存先の容量不足は汎用500ではなく保存場所の文言キーで返し、元の例外を cause に残す。 */
+    @Test
+    void registerGenerated_storageNoSpace_throwsStorageWriteFailedWithCause() {
+        when(documentVersionMapper.findByIdempotencyKey(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(null);
+        var io = new IOException("No space left on device");
+        doThrow(new com.ses.service.storage.DocumentStorageException("書き込み", "k", io))
+                .when(documentStorage).put(anyString(), any(InputStream.class), anyBoolean());
+
+        var req = DocumentRegisterRequest.builder()
+                .documentType("BP_ORDER")
+                .sourceType("GENERATED")
+                .businessKey("BP_ORDER:1")
+                .versionDiscriminator("1")
+                .direction("OUTGOING")
+                .build();
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                sut.registerGenerated(req, new ByteArrayInputStream("pdf".getBytes())));
+
+        assertEquals(500, ex.getCode());
+        assertEquals("error.file.storageWriteFailed", ex.getMessageKey());
+        assertTrue(com.ses.service.storage.DocumentStorageException.isNoSpace(ex));
+        verify(documentMapper, never()).insert(any(Document.class));
     }
 
     @Test

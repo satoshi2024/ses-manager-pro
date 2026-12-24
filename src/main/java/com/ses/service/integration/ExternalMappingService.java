@@ -38,6 +38,12 @@ public interface ExternalMappingService extends IService<ExternalMapping> {
     VerifyOutcome verifyAndSnapshotMappingScoped(Long mappingId, String tenantId);
 
     /**
+     * 使わなくなったマッピングを削除する（#1177。論理削除）。
+     * 他tenant・不存在は false（存在を漏らさない）。
+     */
+    boolean deleteMappingScoped(Long mappingId, String tenantId);
+
+    /**
      * 必要なマッピングがすべて登録・検証済みであることを確認する (R1.3)。
      * 欠落または verified_at IS NULL があれば BusinessException をスローする。
      */

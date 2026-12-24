@@ -982,6 +982,37 @@ class ContractServiceImplTest {
     }
 
     @Test
+    void changeStatus_準備中の契約は開始日より前の解約日で取りやめできる() {
+        // #1084: 始まる前に取りやめた契約は、1日派遣した扱いにしない。
+        Contract c = activeContract(1L, LocalDate.of(2026, 8, 1), LocalDate.of(2026, 11, 30));
+        c.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "解約", LocalDate.of(2026, 7, 31));
+
+        assertEquals("解約", c.getStatus());
+        assertEquals(LocalDate.of(2026, 7, 31), c.getEndDate());
+        assertTrue(c.getEndDate().isBefore(c.getStartDate()));
+    }
+
+    @Test
+    void saveWithBusinessRules_BP要員の派遣契約は登録できない() {
+        // #1081: 派遣の雇用条件登録と同じ文言で断る。
+        Contract contract = contractFixture();
+        contract.setContractType("派遣");
+        com.ses.entity.Engineer bp = new com.ses.entity.Engineer();
+        bp.setId(1L);
+        bp.setEmploymentType("BP");
+        when(engineerMapper.selectById(1L)).thenReturn(bp);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(contract));
+        assertEquals(400, ex.getCode());
+        assertEquals("dispatchEmployment.error.bpNotAllowed", ex.getMessage());
+        verify(contractMapper, never()).insert(any(Contract.class));
+    }
+
+    @Test
     void changeStatus_cancelOverwritesEndDate() {
         Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
         when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
@@ -2031,7 +2062,7 @@ class ContractServiceImplTest {
 
     private com.ses.dto.compliance.ProcurementComplianceFinding bpError(String code) {
         return new com.ses.dto.compliance.ProcurementComplianceFinding(
-                code, "ERROR", code + " message", null, null);
+                code, "ERROR", code + " message", null, null, null, null, null);
     }
 
     @Test
@@ -2047,7 +2078,7 @@ class ContractServiceImplTest {
                 .thenReturn(java.util.List.of(
                         bpError("MISSING_CONTRACT_DATE"), bpError("MISSING_JOB_DESCRIPTION"),
                         new com.ses.dto.compliance.ProcurementComplianceFinding(
-                                "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+                                "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null, null, null, null)));
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> contractService.validateStatusChange(2L, "稼動中", null));
@@ -2087,7 +2118,7 @@ class ContractServiceImplTest {
         // WARNING（法適用区分未確認）だけでは止めない
         when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
                 .thenReturn(java.util.List.of(new com.ses.dto.compliance.ProcurementComplianceFinding(
-                        "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+                        "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null, null, null, null)));
 
         contractService.changeStatus(2L, "稼動中", null);
 

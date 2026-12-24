@@ -24,6 +24,25 @@ public class CloudSignStatusMapper {
         };
     }
 
+    /** 却下理由あり（相手が却下したことが分かる）。 */
+    public static final String CANCEL_KIND_DECLINED = "DECLINED";
+    /** 理由の登録なし（送信者取消か、理由なし却下かはprovider情報だけでは区別できない）。 */
+    public static final String CANCEL_KIND_NO_COMMENT = "CANCELED_OR_DECLINED_NO_COMMENT";
+
+    /** status=3の区分。decline_commentがあれば却下、無ければ理由登録なしとして正直に区別する（#1182）。 */
+    public String cancelKindOf(com.ses.dto.cloudsign.CloudSignDocument remote) {
+        return declineCommentOf(remote) != null ? CANCEL_KIND_DECLINED : CANCEL_KIND_NO_COMMENT;
+    }
+
+    /** 保存用に整えた却下理由（空白のみはnull、DB列上限1000文字で切る）。 */
+    public String declineCommentOf(com.ses.dto.cloudsign.CloudSignDocument remote) {
+        if (remote == null || remote.declineComment() == null || remote.declineComment().isBlank()) {
+            return null;
+        }
+        String comment = remote.declineComment().trim();
+        return comment.length() > 1000 ? comment.substring(0, 1000) : comment;
+    }
+
     /** 送信対象として許容されるstatusか（status=4テンプレートは拒否）。 */
     public boolean isSendableTarget(Integer providerStatus) {
         return providerStatus != null && providerStatus == 0;

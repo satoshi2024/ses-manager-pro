@@ -187,4 +187,15 @@ class FreeeIntegrationServiceApiTest {
                 .anyMatch(w -> w.contains("access-token-1") || w.contains("refresh-token-1"));
         assertTrue(!leaked, "秘密情報（access/refresh token）がログへ出力されました: " + appender.list);
     }
+
+    @Test
+    void freee無効時は有効なtokenが残っていても通信しない_1183() {
+        ReflectionTestUtils.setField(service, "enabled", false);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals("error.payroll.freeeDisabled", ex.getMessage());
+        assertThrows(BusinessException.class,
+                () -> service.hrApiPut("/hr/api/v1/work_record_summaries/1", java.util.Map.of(), "corr-1183"));
+        server.verify(); // freeeへのリクエストは1件も無い
+    }
 }

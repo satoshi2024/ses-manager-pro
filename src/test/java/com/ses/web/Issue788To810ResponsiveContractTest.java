@@ -127,7 +127,9 @@ class Issue788To810ResponsiveContractTest {
         String js = read("static/js/modules/leave-my.js");
         assertThat(js).contains("<td class=\"text-nowrap\">${esc(row.startDate)}</td>")
                 .contains("<td style=\"min-width: 10rem;\">${esc(row.reason")
-                .contains("<span class=\"text-nowrap\">${esc(status)}</span>${approvalCommentHtml(row)}");
+                .contains("<span class=\"text-nowrap\">${esc(status)}</span>")
+                .contains("status-badge status-danger text-nowrap")
+                .contains("${approvalCommentHtml(row)}");
     }
 
     @Test

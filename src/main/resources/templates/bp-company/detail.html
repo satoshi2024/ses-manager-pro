@@ -26,20 +26,20 @@
 
     <!-- Nav Tabs -->
     <ul class="nav nav-tabs border-secondary mb-4" id="bpDetailTab" role="tablist">
-        <li class="nav-item">
-            <button class="nav-link active text-light" id="basic-tab" data-bs-toggle="tab" data-bs-target="#basic" type="button" th:text="#{common.basicInfo}">基本情報</button>
+        <li role="presentation" class="nav-item">
+            <button class="nav-link active text-light" id="basic-tab" data-bs-toggle="tab" data-bs-target="#basic" type="button" th:text="#{common.basicInfo}" role="tab" aria-selected="true" aria-controls="basic">基本情報</button>
         </li>
-        <li class="nav-item">
-            <button class="nav-link text-light" id="bank-tab" data-bs-toggle="tab" data-bs-target="#bank" type="button" onclick="loadBankAccounts()" th:text="#{bpCompany.tab.bank}">銀行口座</button>
+        <li role="presentation" class="nav-item">
+            <button class="nav-link text-light" id="bank-tab" data-bs-toggle="tab" data-bs-target="#bank" type="button" onclick="loadBankAccounts()" th:text="#{bpCompany.tab.bank}" role="tab" aria-selected="false" aria-controls="bank">銀行口座</button>
         </li>
-        <li class="nav-item">
-            <button class="nav-link text-light" id="terms-tab" data-bs-toggle="tab" data-bs-target="#terms" type="button" onclick="loadTerms()" th:text="#{bpCompany.tab.terms}">取引条件</button>
+        <li role="presentation" class="nav-item">
+            <button class="nav-link text-light" id="terms-tab" data-bs-toggle="tab" data-bs-target="#terms" type="button" onclick="loadTerms()" th:text="#{bpCompany.tab.terms}" role="tab" aria-selected="false" aria-controls="terms">取引条件</button>
         </li>
-        <li class="nav-item">
-            <button class="nav-link text-light" id="compliance-tab" data-bs-toggle="tab" data-bs-target="#compliance" type="button" th:text="#{bpCompany.tab.compliance}">コンプライアンス法適用</button>
+        <li role="presentation" class="nav-item">
+            <button class="nav-link text-light" id="compliance-tab" data-bs-toggle="tab" data-bs-target="#compliance" type="button" th:text="#{bpCompany.tab.compliance}" role="tab" aria-selected="false" aria-controls="compliance">コンプライアンス法適用</button>
         </li>
-        <li class="nav-item">
-            <button class="nav-link text-light" id="negotiation-tab" data-bs-toggle="tab" data-bs-target="#negotiation" type="button" onclick="loadPriceNegotiations()" th:text="#{bpCompany.tab.priceNegotiation}">価格協議記録</button>
+        <li role="presentation" class="nav-item">
+            <button class="nav-link text-light" id="negotiation-tab" data-bs-toggle="tab" data-bs-target="#negotiation" type="button" onclick="loadPriceNegotiations()" th:text="#{bpCompany.tab.priceNegotiation}" role="tab" aria-selected="false" aria-controls="negotiation">価格協議記録</button>
         </li>
     </ul>
 
@@ -79,6 +79,10 @@
                             <p class="fw-bold text-white mb-0" id="detailAddress">-</p>
                         </div>
                         <div class="col-md-6">
+                            <label class="text-muted small" th:text="#{contract.salesUser}">担当営業</label>
+                            <p class="fw-bold text-white mb-0" id="detailPrimarySalesUser">-</p>
+                        </div>
+                        <div class="col-md-6">
                             <label class="text-muted small" th:text="#{bpCompany.field.basicContractName}">基本契約の名称</label>
                             <p class="fw-bold text-white mb-0" id="detailBasicContractName">-</p>
                         </div>
@@ -109,6 +113,7 @@
                                 <th th:text="#{bpCompany.bank.col.numberMasked}">口座番号 (マスク表示)</th>
                                 <th th:text="#{bpCompany.bank.col.validPeriod}">有効期間</th>
                                 <th th:text="#{bpCompany.bank.col.approval}">承認状態</th>
+                                <th class="text-end" th:text="#{common.actions}">操作</th>
                             </tr>
                             </thead>
                             <tbody id="bankTableBody">
@@ -154,7 +159,7 @@
                 <div class="card-body">
                     <h6 class="mb-3 text-white"><i class="bi bi-shield-check me-2"></i><span th:text="#{bpCompany.compliance.title}">取引適正化法・フリーランス保護法 適用判定</span></h6>
                     <div class="mb-3">
-                        <label class="form-label text-light small" th:text="#{bpCompany.compliance.applicability}">法適用区分</label>
+                        <label class="form-label text-light small" th:text="#{bpCompany.compliance.applicability}" for="complianceApplicabilitySelect">法適用区分</label>
                         <select class="form-select form-bg-dark text-light border-secondary" id="complianceApplicabilitySelect">
                             <option value="" th:text="#{bpCompany.complianceOption.unchecked}">未確認 (要判定)</option>
                             <option value="FREELANCE_ACT" th:text="#{bpCompany.complianceOption.FREELANCE_ACT}">フリーランス法 適用対象</option>
@@ -163,7 +168,7 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-light small" th:text="#{bpCompany.compliance.note}">確認メモ・根拠</label>
+                        <label class="form-label text-light small" th:text="#{bpCompany.compliance.note}" for="complianceNote">確認メモ・根拠</label>
                         <textarea class="form-control form-bg-dark text-light border-secondary" id="complianceNote" rows="3"></textarea>
                     </div>
                     <button class="btn btn-primary btn-sm" onclick="saveComplianceApplicability()" th:text="#{bpCompany.btn.updateCompliance}">確認内容を更新</button>
@@ -209,32 +214,32 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{bpCompany.negotiation.addTitle}">価格協議を記録</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="negotiationForm">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.negotiatedAt}">協議日時</label>
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.negotiatedAt}" for="negotiatedAt">協議日時</label>
                                 <input type="datetime-local" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiatedAt">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small"><span th:text="#{bpCompany.negotiation.field.counterpartName}">相手担当者名</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small" for="negotiationCounterpartName"><span th:text="#{bpCompany.negotiation.field.counterpartName}">相手担当者名</span> <span class="text-danger">*</span></label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationCounterpartName" maxlength="200" required>
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.currentAmount}">協議前単価(円)</label>
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.currentAmount}" for="negotiationCurrentAmount">協議前単価(円)</label>
                                 <input type="number" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationCurrentAmount" min="1" step="1">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small"><span th:text="#{bpCompany.negotiation.field.requestedAmount}">希望単価(円)</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small" for="negotiationRequestedAmount"><span th:text="#{bpCompany.negotiation.field.requestedAmount}">希望単価(円)</span> <span class="text-danger">*</span></label>
                                 <input type="number" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationRequestedAmount" min="1" step="1" required>
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small"><span th:text="#{bpCompany.negotiation.field.summary}">協議内容</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small" for="negotiationSummary"><span th:text="#{bpCompany.negotiation.field.summary}">協議内容</span> <span class="text-danger">*</span></label>
                             <textarea class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationSummary" rows="4" maxlength="2000" required></textarea>
                         </div>
                     </form>
@@ -253,14 +258,14 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{bpCompany.negotiation.respondTitle}">回答・結果を記録</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="negotiationRespondForm">
                         <input type="hidden" id="negotiationRespondId">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.status}">回答状態</label>
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.status}" for="negotiationRespondStatus">回答状態</label>
                                 <select class="form-select form-select-sm form-bg-dark text-light border-secondary" id="negotiationRespondStatus">
                                     <option value="RESPONDED" th:text="#{bpCompany.negotiation.status.RESPONDED}">回答あり</option>
                                     <option value="AGREED" th:text="#{bpCompany.negotiation.status.AGREED}">合意</option>
@@ -268,12 +273,12 @@
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.agreedAmount}">合意単価(円)</label>
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.agreedAmount}" for="negotiationAgreedAmount">合意単価(円)</label>
                                 <input type="number" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationAgreedAmount" min="1" step="1">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small" th:text="#{bpCompany.negotiation.field.resultSummary}">結果の内容</label>
+                            <label class="form-label small" th:text="#{bpCompany.negotiation.field.resultSummary}" for="negotiationResultSummary">結果の内容</label>
                             <textarea class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationResultSummary" rows="4" maxlength="2000"></textarea>
                         </div>
                     </form>
@@ -292,7 +297,7 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" id="bpCompanyModalTitle" th:text="#{bpCompany.edit.title}">BP会社編集</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="bpCompanyForm">
@@ -300,17 +305,17 @@
                         <input type="hidden" id="bpCompanyVersionHidden">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small"><span th:text="#{bpCompany.field.legalName}">正式名称</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small" for="formLegalName"><span th:text="#{bpCompany.field.legalName}">正式名称</span> <span class="text-danger">*</span></label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formLegalName" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.field.nameKana}">フリガナ</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.nameKana}" for="formNameKana">フリガナ</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formNameKana">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label small"><span th:text="#{bpCompany.field.entityType}">事業体区分</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small" for="formEntityType"><span th:text="#{bpCompany.field.entityType}">事業体区分</span> <span class="text-danger">*</span></label>
                                 <select class="form-select form-select-sm form-bg-dark text-light border-secondary" id="formEntityType" required>
                                     <option value="CORPORATE" th:text="#{bpCompany.entityType.CORPORATE}">法人</option>
                                     <option value="INDIVIDUAL" th:text="#{bpCompany.entityType.INDIVIDUAL}">個人事業主</option>
@@ -319,32 +324,41 @@
                                 </select>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small" th:text="#{bpCompany.field.corporateNumber}">法人番号</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.corporateNumber}" for="formCorporateNumber">法人番号</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formCorporateNumber" maxlength="13" th:placeholder="#{bpCompany.placeholder.corporateNumber}" placeholder="13桁数字">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small" th:text="#{bpCompany.field.invoiceNumber}">適格請求書登録番号</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.invoiceNumber}" for="formInvoiceRegistrationNumber">適格請求書登録番号</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formInvoiceRegistrationNumber" maxlength="14" th:placeholder="#{bpCompany.placeholder.invoiceNumber}" placeholder="T+13桁">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.field.representative}">代表者名</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.representative}" for="formRepresentative">代表者名</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formRepresentative">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.field.address}">住所</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.address}" for="formAddress">住所</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formAddress">
+                            </div>
+                        </div>
+                        <!-- 担当営業（#1199。BPポータルの口座変更申請に必須のため画面で選べるようにする） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{contract.salesUser}" for="formPrimarySalesUserId">担当営業</label>
+                                <select class="form-select form-select-sm form-bg-dark text-light border-secondary" id="formPrimarySalesUserId">
+                                    <option value="" th:text="#{contract.salesRep.unassigned}">担当営業なし（未設定）</option>
+                                </select>
                             </div>
                         </div>
                         <!-- 基本契約（#858 項目7。BP注文書の基本契約行に印字する） -->
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.field.basicContractName}">基本契約の名称</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.basicContractName}" for="formBasicContractName">基本契約の名称</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formBasicContractName" maxlength="200">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small" th:text="#{bpCompany.field.basicContractDate}">基本契約締結日</label>
+                                <label class="form-label small" th:text="#{bpCompany.field.basicContractDate}" for="formBasicContractDate">基本契約締結日</label>
                                 <input type="date" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formBasicContractDate">
                             </div>
                         </div>

@@ -15,6 +15,9 @@
         </a>
     </div>
 
+    <!-- 確認待ち（未確認）の件数。既定の「すべて」には未確認が出ないため、件数で知らせる（#1205） -->
+    <div id="bpa-pending-alert" class="alert alert-warning d-none" role="alert"></div>
+
     <!-- フィルター -->
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body">
@@ -68,7 +71,7 @@
             <div class="modal-content bg-card text-white border-dark">
                 <div class="modal-header border-dark">
                     <h5 class="modal-title" th:text="#{bpAvailability.modal.title}">外部要員詳細</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="frm-id">

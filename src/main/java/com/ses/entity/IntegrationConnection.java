@@ -107,4 +107,12 @@ public class IntegrationConnection {
 
     @TableField(exist = false)
     private Integer activeSlot;
+
+    /**
+     * freee接続で、連携自体が有効か（freee.enabled。#1183）。接続一覧APIが表示用に付ける
+     * 非永続項目で、falseなら接続行が残っていても「使わない構成」と表示し通信しない。
+     * freee以外の接続ではnull。
+     */
+    @TableField(exist = false)
+    private Boolean providerEnabled;
 }

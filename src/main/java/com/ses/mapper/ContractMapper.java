@@ -114,6 +114,34 @@ public interface ContractMapper extends BaseMapper<Contract> {
     List<Contract> selectByIdsForTenant(@org.apache.ibatis.annotations.Param("ids") Collection<Long> ids,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /**
+     * コンプライアンス期限通知専用: 契約行そのものの存在（同一tenant・未削除）だけを見る。
+     * 顧客・要員・案件・担当営業のownership（論理削除等）で絞らない。関連行が消えただけで
+     * 稼動中契約の指摘を「契約削除済み」として閉じたり、通知を落としたりしないため。
+     * 通常画面・通常業務の取得には使わないこと（ownership境界を迂回する）。
+     */
+    @Select("<script>SELECT c.* FROM t_contract c "
+            + "WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} "
+            + "AND c.deleted_flag = 0 "
+            + "<choose><when test='ids != null and ids.size() > 0'>AND c.id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</when><otherwise>AND 1 = 0</otherwise></choose></script>")
+    List<Contract> selectByIdsForComplianceDeadline(@org.apache.ibatis.annotations.Param("ids") Collection<Long> ids,
+                                                    @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
+    /**
+     * コンプライアンス期限通知専用: 抵触日通知の母集団（稼動中・準備中の派遣契約）。
+     * {@link #selectByIdsForComplianceDeadline} と同じく関連ownershipで絞らない。
+     * 担当営業や要員が論理削除されても抵触日通知を落とさず、宛先解決側でHRへ落とす。
+     * 状態値は StatusConstants.CONTRACT_ACTIVE / CONTRACT_PREPARING と一致させること。
+     */
+    @Select("SELECT c.* FROM t_contract c "
+            + "WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} "
+            + "AND c.deleted_flag = 0 AND c.contract_type = '派遣' "
+            + "AND c.status IN ('稼動中', '準備中') ORDER BY c.id")
+    List<Contract> selectDispatchContractsForComplianceDeadline(
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
     @Select("SELECT ct.* FROM t_contract ct INNER JOIN m_customer c ON c.id = ct.customer_id "
             + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 "
             + "WHERE ct.id = #{id} AND ct.customer_id = #{customerId} "
@@ -452,6 +480,38 @@ public interface ContractMapper extends BaseMapper<Contract> {
     List<Contract> selectEndingForTenant(@org.apache.ibatis.annotations.Param("today") LocalDate today,
                                           @org.apache.ibatis.annotations.Param("horizon") LocalDate horizon,
                                           @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
+    /**
+     * 終了日を過ぎても「稼動中」のままの契約（#1219。日次バッチが「終了」へ遷移させる候補）。
+     *
+     * <p>更新ドラフト（{@code renewed_from_contract_id} = 当該契約）が「準備中」＝確定待ちの
+     * 契約は除く。確定すれば後続契約が稼動を引き継ぐため、元の契約を先に終了させて要員を
+     * Bench へ戻すと、確定までの間だけ待機扱いになってしまう。確定済み（稼動中/終了）・
+     * 解約・論理削除済みの後続契約は確定待ちではないので除外しない（後続が稼動中なら
+     * {@code releaseIfIdle} が要員を Bench にしない）。
+     * 1回の実行で処理する上限は1000件（時計を大きく進めた場合などの滞留は翌日以降に回る）。
+     */
+    @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "
+            + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 AND c.status = '稼動中' "
+            + "AND c.end_date IS NOT NULL AND c.end_date < #{today} "
+            + "AND NOT EXISTS (SELECT 1 FROM t_contract d WHERE d.renewed_from_contract_id = c.id "
+            + "AND d.status = '準備中' AND d.deleted_flag = 0 "
+            + "AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId})"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + " ORDER BY c.end_date, c.id LIMIT 1000")
+    List<Contract> selectExpiredActiveForTenant(@org.apache.ibatis.annotations.Param("tenantId") String tenantId,
+                                                @org.apache.ibatis.annotations.Param("today") LocalDate today);
+
+    /**
+     * 当該契約を元とする確定待ち（準備中）の更新ドラフト件数（#1219）。
+     * 自動終了の候補選定後・契約行ロック取得後に再判定するために使う
+     * （選定と遷移の間にドラフトが作られた契約を終了させない）。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract d WHERE d.renewed_from_contract_id = #{originalId} "
+            + "AND d.status = '準備中' AND d.deleted_flag = 0 "
+            + "AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId}")
+    long countPendingRenewalDraftsForTenant(@org.apache.ibatis.annotations.Param("originalId") Long originalId,
+                                            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
     @Select("SELECT DISTINCT c.renewed_from_contract_id FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "
@@ -890,11 +950,33 @@ public interface ContractMapper extends BaseMapper<Contract> {
               WHERE cd.contract_id = c.id ORDER BY cd.id DESC LIMIT 1) AS esignStatus,
             EXISTS (
                 SELECT 1 FROM t_document_link dl
-                INNER JOIN t_document_version dv ON dv.document_id = dl.document_id
-                    AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                INNER JOIN t_document d ON d.id = dl.document_id AND d.deleted_flag = 0
+                    AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId}
                 WHERE dl.tenant_id IS NOT NULL AND dl.tenant_id = #{tenantId}
-                  AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
                   AND dl.target_type = 'CONTRACT' AND dl.target_id = c.id AND dl.deleted_flag = 0
+                  AND d.counterparty_type = 'CUSTOMER' AND d.counterparty_id = #{customerId}
+                  AND d.direction = 'OUTGOING'
+                  AND (
+                    (d.document_type = 'SIGNED_PDF' AND d.status NOT IN ('CANCELLED', 'DISPOSED'))
+                    OR (d.document_type = 'CONTRACT' AND d.status IN ('CONFIRMED', 'AMENDED'))
+                    OR (d.document_type IN ('INDIVIDUAL_CONTRACT', 'DISPATCH_NOTICE')
+                        AND d.status IN ('CONFIRMED', 'AMENDED')
+                        AND EXISTS (
+                            SELECT 1 FROM t_document_delivery dd
+                            WHERE dd.tenant_id IS NOT NULL AND dd.tenant_id = #{tenantId}
+                              AND dd.contract_id = c.id
+                              AND dd.document_id = d.id
+                              AND dd.document_type = d.document_type
+                              AND dd.delivery_status = 'DELIVERED'
+                              AND (dd.generation_state IS NULL OR dd.generation_state = 'READY')
+                              AND dd.deleted_flag = 0
+                        ))
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM t_document_version dv
+                    WHERE dv.document_id = d.id AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                      AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
+                  )
             ) AS contractDocumentAvailable
         FROM t_contract c
         INNER JOIN t_engineer e ON e.id = c.engineer_id AND e.tenant_id IS NOT NULL
@@ -945,11 +1027,33 @@ public interface ContractMapper extends BaseMapper<Contract> {
               WHERE cd.contract_id = c.id ORDER BY cd.id DESC LIMIT 1) AS esignStatus,
             EXISTS (
                 SELECT 1 FROM t_document_link dl
-                INNER JOIN t_document_version dv ON dv.document_id = dl.document_id
-                    AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                INNER JOIN t_document d ON d.id = dl.document_id AND d.deleted_flag = 0
+                    AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId}
                 WHERE dl.tenant_id IS NOT NULL AND dl.tenant_id = #{tenantId}
-                  AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
                   AND dl.target_type = 'CONTRACT' AND dl.target_id = c.id AND dl.deleted_flag = 0
+                  AND d.counterparty_type = 'CUSTOMER' AND d.counterparty_id = #{customerId}
+                  AND d.direction = 'OUTGOING'
+                  AND (
+                    (d.document_type = 'SIGNED_PDF' AND d.status NOT IN ('CANCELLED', 'DISPOSED'))
+                    OR (d.document_type = 'CONTRACT' AND d.status IN ('CONFIRMED', 'AMENDED'))
+                    OR (d.document_type IN ('INDIVIDUAL_CONTRACT', 'DISPATCH_NOTICE')
+                        AND d.status IN ('CONFIRMED', 'AMENDED')
+                        AND EXISTS (
+                            SELECT 1 FROM t_document_delivery dd
+                            WHERE dd.tenant_id IS NOT NULL AND dd.tenant_id = #{tenantId}
+                              AND dd.contract_id = c.id
+                              AND dd.document_id = d.id
+                              AND dd.document_type = d.document_type
+                              AND dd.delivery_status = 'DELIVERED'
+                              AND (dd.generation_state IS NULL OR dd.generation_state = 'READY')
+                              AND dd.deleted_flag = 0
+                        ))
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM t_document_version dv
+                    WHERE dv.document_id = d.id AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                      AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
+                  )
             ) AS contractDocumentAvailable
         FROM t_contract c
         INNER JOIN t_engineer e ON e.id = c.engineer_id AND e.tenant_id IS NOT NULL

@@ -77,7 +77,7 @@ class UserApiControllerTest {
      * 不要な警告バッジが並ぶ。
      */
     @Test
-    @WithMockUser(roles = "管理者")
+    @WithMockUser(username = "admin", roles = "管理者")
     void page_要員ロールだけ紐付け有無を返す() throws Exception {
         SysUser engineerUser = SysUser.builder().username("eng1").role("要員").status(1).build();
         engineerUser.setId(10L);
@@ -92,7 +92,10 @@ class UserApiControllerTest {
         mockMvc.perform(get("/api/users"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records[0].engineerLinked").value(false))
-                .andExpect(jsonPath("$.data.records[1].engineerLinked").doesNotExist());
+                .andExpect(jsonPath("$.data.records[1].engineerLinked").doesNotExist())
+                // #1193: 本人の行だけ selfAccount=true（画面で無効化・削除ボタンを止める）
+                .andExpect(jsonPath("$.data.records[0].selfAccount").value(false))
+                .andExpect(jsonPath("$.data.records[1].selfAccount").value(true));
     }
 
     @Test

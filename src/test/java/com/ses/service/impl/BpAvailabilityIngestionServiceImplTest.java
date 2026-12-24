@@ -99,6 +99,62 @@ public class BpAvailabilityIngestionServiceImplTest {
         verify(ingestionMapper, times(1)).confirmForTenant(eq(jobId), eq("default"), eq(999L), any());
     }
 
+    /** #1188: 解析に失敗した行も手入力した内容で確定できる。 */
+    @Test
+    void confirm_失敗行から手入力で確定できる() {
+        Long jobId = 101L;
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("失敗");
+        job.setErrorMessage("外部サービスを利用できません。");
+
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any())).thenReturn(1);
+        doAnswer(inv -> {
+            BpAvailability arg = inv.getArgument(0);
+            arg.setId(999L);
+            return true;
+        }).when(bpAvailabilityService).save(any(BpAvailability.class));
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setInitialName("K.S");
+        dto.setUnitPrice(580_000L);
+
+        assertEquals(999L, ingestionService.confirm(jobId, dto));
+    }
+
+    /** #1186: 複数名メールは初回解析で人数分の確認候補に分かれる。 */
+    @Test
+    void parseAsync_複数名メールは人数分の候補に分ける() throws Exception {
+        Long jobId = 200L;
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("取込待ち");
+        job.setFileExt("PASTE");
+        job.setCreatedBy(5L);
+        job.setExtractedText("①M.T：AWS 5年、720,000円/月、2027年2月1日から\n"
+                + "②H.N：COBOL 12年、600,000円/月、即日");
+
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(ingestionMapper.updateStatusForTenant(jobId, "default", "取込待ち", "抽出中")).thenReturn(1);
+        var ruleParser = new com.ses.service.skillsheet.impl.MockBpAvailabilityParseServiceImpl();
+        when(parseService.parse(anyString())).thenAnswer(inv -> ruleParser.parse(inv.getArgument(0)));
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+
+        ingestionService.parseAsync(jobId, "default", 1L, 5L);
+
+        var siblingCaptor = org.mockito.ArgumentCaptor.forClass(BpAvailabilityIngestion.class);
+        verify(ingestionMapper, times(1)).insert(siblingCaptor.capture());
+        BpAvailabilityIngestion sibling = siblingCaptor.getValue();
+        assertEquals("要確認", sibling.getStatus());
+        assertTrue(sibling.getExtractedText().contains("H.N"));
+        assertFalse(sibling.getExtractedText().contains("M.T"));
+        verify(ingestionMapper, times(1)).updateParsedForTenant(
+                eq(jobId), eq("default"), eq("要確認"), anyString(), eq("{}"), any(), any());
+    }
+
     @Test
     void confirm_alreadyConfirmed_409() {
         Long jobId = 100L;

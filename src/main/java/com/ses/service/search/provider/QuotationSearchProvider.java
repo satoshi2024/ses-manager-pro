@@ -73,7 +73,7 @@ public class QuotationSearchProvider implements GlobalSearchProvider {
                 .title(q.getQuotationNo() != null ? q.getQuotationNo() : q.getTitle())
                 .subtitle(q.getTitle())
                 .status(q.getStatus())
-                .url("/quotation/list")
+                .url("/quotation?openId=" + q.getId())
                 .updatedAt(q.getUpdatedAt())
                 .build()).collect(Collectors.toList());
     }

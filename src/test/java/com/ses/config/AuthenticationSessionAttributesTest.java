@@ -52,6 +52,7 @@ class AuthenticationSessionAttributesTest {
                     com.ses.service.report.ReportReauthenticationGrant.SESSION_ATTRIBUTE),
             Map.entry("BreakGlassServiceImpl:INCIDENT_ID_ATTRIBUTE", BreakGlassService.INCIDENT_ID_ATTRIBUTE),
             Map.entry("BreakGlassServiceImpl:EXPIRES_AT_ATTRIBUTE", BreakGlassService.EXPIRES_AT_ATTRIBUTE),
+            Map.entry("BreakGlassServiceImpl:TICKET_ATTRIBUTE", BreakGlassService.TICKET_ATTRIBUTE),
             Map.entry("PersistentSessionServiceImpl:SESSION_HASH_ATTRIBUTE",
                     com.ses.service.security.PersistentSessionService.SESSION_HASH_ATTRIBUTE),
             Map.entry("PersistentSessionServiceImpl:TRACKED_ATTRIBUTE",
@@ -85,7 +86,8 @@ class AuthenticationSessionAttributesTest {
                 .forEach(name -> assertThat(session.getAttribute(name)).as(name).isEqualTo("value"));
         AuthenticationSessionAttributes.clear(null);
         assertThat(AuthenticationSessionAttributes.CLEARED_AT_LOGIN)
-                .contains(BreakGlassService.EXPIRES_AT_ATTRIBUTE, FreeeOAuthController.SESSION_STATE,
+                .contains(BreakGlassService.EXPIRES_AT_ATTRIBUTE, BreakGlassService.TICKET_ATTRIBUTE,
+                        FreeeOAuthController.SESSION_STATE,
                         MfaSessionEvidence.SESSION_ATTRIBUTE, SecondFactorPending.SESSION_ATTRIBUTE)
                 .startsWith(MfaSessionEvidence.SESSION_ATTRIBUTE);
         assertThat(LoginSuccessHandler.AUTHENTICATION_SCOPED_ATTRIBUTES)

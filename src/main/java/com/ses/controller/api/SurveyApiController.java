@@ -60,12 +60,18 @@ public class SurveyApiController {
     @PostMapping
     public ApiResult<SurveyService.CampaignDto> createCampaign(@RequestBody CampaignRequest request) {
         return ApiResult.success(surveyService.createCampaign(request.getTemplateId(), request.getTitle(),
-                request.getPeriodFrom(), request.getPeriodTo()));
+                request.getPeriodFrom(), request.getPeriodTo(), request.getTargetEngineerIds()));
     }
 
     @PostMapping("/{id}/activate")
     public ApiResult<SurveyService.CampaignDto> activate(@PathVariable Long id) {
         return ApiResult.success(surveyService.activateCampaign(id));
+    }
+
+    /** 未回答の対象者へ催促する（#1155）。 */
+    @PostMapping("/{id}/remind")
+    public ApiResult<java.util.Map<String, Integer>> remind(@PathVariable Long id) {
+        return ApiResult.success(java.util.Map.of("sentCount", surveyService.remindNonRespondents(id)));
     }
 
     @PostMapping("/{id}/close")
@@ -129,6 +135,8 @@ public class SurveyApiController {
         private String title;
         private LocalDate periodFrom;
         private LocalDate periodTo;
+        /** 対象要員ID（#1155。未指定/空 = アカウント連携済み全要員） */
+        private List<Long> targetEngineerIds;
 
         public Long getTemplateId() {
             return templateId;
@@ -160,6 +168,14 @@ public class SurveyApiController {
 
         public void setPeriodTo(LocalDate periodTo) {
             this.periodTo = periodTo;
+        }
+
+        public List<Long> getTargetEngineerIds() {
+            return targetEngineerIds;
+        }
+
+        public void setTargetEngineerIds(List<Long> targetEngineerIds) {
+            this.targetEngineerIds = targetEngineerIds;
         }
     }
 }

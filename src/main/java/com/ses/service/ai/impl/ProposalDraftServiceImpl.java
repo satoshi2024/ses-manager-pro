@@ -57,6 +57,13 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
     @Override
     public ProposalDraftDto generateDraft(Long engineerId, Long projectId,
                                           CopilotExecutionContext context) {
+        return generateDraft(engineerId, projectId, context, null);
+    }
+
+    @Override
+    public ProposalDraftDto generateDraft(Long engineerId, Long projectId,
+                                          CopilotExecutionContext context,
+                                          BigDecimal proposedUnitPrice) {
         if (endpointBoundary == null || context == null) {
             throw BusinessException.of(403, "EXECUTION_CONTEXT_REQUIRED");
         }
@@ -86,12 +93,15 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
         try {
             AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyProposalDraft(context)
                     .taskMarker("[TASK:PROPOSAL_DRAFT]")
-                    .trustedInstruction(proposalInstruction(engineer))
+                    .trustedInstruction(proposalInstruction(engineer, proposedUnitPrice))
+                    // #1213 客先向け文のため、規則判定（priceVerdict等）・希望単価・
+                    // 案件単価レンジ・要員の社内状態は渡さない。単価は画面入力の
+                    // 提案単価だけ（未入力なら何も渡さず、指示文で単価に触れさせない）。
+                    // 規則スコアは応答の matchScore 設定にだけ使い、AIへは送らない。
                     .allowlistedFields(AiAllowlistFields.merge(
-                            AiAllowlistFields.engineer(engineer, engSkills),
-                            AiAllowlistFields.project(project, customerNamesOf(project)),
-                            AiAllowlistFields.ruleScore(score, engineer.getExpectedUnitPrice(),
-                                    project.getUnitPriceMin(), project.getUnitPriceMax())))
+                            AiAllowlistFields.engineerForClientProposal(engineer, engSkills),
+                            AiAllowlistFields.projectForClientProposal(project, customerNamesOf(project)),
+                            AiAllowlistFields.proposalPrice(proposedUnitPrice)))
                     .persistRun(true)
                     .requireJson(true)
                     .build());
@@ -124,16 +134,27 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
      * 値が無いときは氏名欄自体を省くよう指示し、項目名も指示文に出さない。実名はどちらでも使わない。
      */
     static String proposalInstruction(Engineer engineer) {
+        return proposalInstruction(engineer, null);
+    }
+
+    static String proposalInstruction(Engineer engineer, BigDecimal proposedUnitPrice) {
         String initial = engineer == null ? null : engineer.getInitialName();
         String nameRule = initial == null || initial.isBlank()
                 ? "要員のイニシャルは未登録です。氏名・イニシャル欄は本文から省き、"
                         + "「弊社エンジニア」のように書いてください。項目名やプレースホルダを出力しないでください。"
                 : "要員名は提示されたイニシャルの値だけを使ってください。";
+        // #1213 単価は画面入力の提案単価だけ。希望単価・上限・差額・判定・社内状態は
+        // 提示していないので、推測で書かせない。未入力なら単価そのものに触れさせない。
+        String priceRule = proposedUnitPrice != null && proposedUnitPrice.signum() > 0
+                ? "単価は提示された提案単価の金額だけを書いてください。"
+                        + "希望単価・案件単価の上限や下限・範囲内かどうかの判定・差額には触れないでください。"
+                : "単価・金額には一切触れないでください。";
         return """
                 あなたは優秀なSES営業担当です。提示された要員・案件情報のみを根拠に、
                 提案メール本文・マッチ理由・セールスポイントをJSONで作成してください。
                 スコアは出力しないでください（サーバーで規則計算します）。
-                単価の判定は提示された規則判定のとおりに書き、判定と矛盾する表現は使わないでください。
+                """ + priceRule + """
+                要員の社内状態（Bench・提案中など）や社内の判定・評価を書かないでください。
                 実名や連絡先は出力しないでください。内部用語や項目名を出力に含めないでください。
                 """ + nameRule + """
                 HTMLは出力しないでください。
@@ -149,6 +170,11 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
         return text.replaceAll("[（(]\\s*(?:engineer\\.)?initialName\\s*[）)]", "")
                 .replace("engineer.initialName", "")
                 .replace("initialName", "")
+                // #1213 客先文へ項目名そのものが出ないよう、社内項目名も最後に落とす。
+                .replace("ruleScore.priceVerdict", "")
+                .replace("engineer.expectedUnitPrice", "")
+                .replace("engineer.status", "")
+                .replace("proposal.proposedUnitPrice", "")
                 .replace("ALLOWLIST_CONTEXT", "")
                 .replace("UNTRUSTED_DATA", "");
     }

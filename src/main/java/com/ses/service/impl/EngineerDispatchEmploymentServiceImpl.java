@@ -45,6 +45,10 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
 
+    /** 変更履歴の監査（#1077）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.AuditLogService auditLogService;
+
     @Override
     public EngineerDispatchEmploymentListDto list(Long engineerId) {
         assertCanView();
@@ -81,7 +85,9 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         applyRequest(entity, request);
         entity.setVersion(0);
         employmentMapper.insert(entity);
-        return employmentMapper.selectById(entity.getId());
+        EngineerDispatchEmployment created = employmentMapper.selectById(entity.getId());
+        audit(engineerId, created, "POST", "DISPATCH_EMPLOYMENT_CREATED", null, auditState(created));
+        return created;
     }
 
     @Override
@@ -98,11 +104,15 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
             throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
         }
         validate(request, id, engineerId);
+        // 上書きで消える前の値を、同じトランザクションの監査へ残す（#1077）。
+        String beforeState = auditState(entity);
         applyRequest(entity, request);
         if (employmentMapper.updateById(entity) == 0) {
             throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
         }
-        return employmentMapper.selectById(entity.getId());
+        EngineerDispatchEmployment updated = employmentMapper.selectById(entity.getId());
+        audit(engineerId, updated, "PUT", "DISPATCH_EMPLOYMENT_UPDATED", beforeState, auditState(updated));
+        return updated;
     }
 
     @Override
@@ -114,12 +124,14 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         if (version == null || !version.equals(entity.getVersion())) {
             throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
         }
+        String beforeState = auditState(entity);
         // 確認の後に他の人が保存した場合も消さないよう、versionを条件に付ける。
         if (employmentMapper.delete(new LambdaQueryWrapper<EngineerDispatchEmployment>()
                 .eq(EngineerDispatchEmployment::getId, entity.getId())
                 .eq(EngineerDispatchEmployment::getVersion, version)) == 0) {
             throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
         }
+        audit(engineerId, entity, "DELETE", "DISPATCH_EMPLOYMENT_DELETED", beforeState, "deleted");
     }
 
     // ===== 権限・対象の確認 =====
@@ -223,9 +235,16 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         if (!target && request.getLaborAgreementId() != null) {
             throw BusinessException.of(400, "dispatchEmployment.error.agreementTargetMismatch");
         }
-        if (request.getLaborAgreementId() != null && laborAgreementMapper != null
-                && laborAgreementMapper.selectById(request.getLaborAgreementId()) == null) {
-            throw BusinessException.of(400, "dispatchEmployment.error.invalidAgreement");
+        if (request.getLaborAgreementId() != null && laborAgreementMapper != null) {
+            com.ses.entity.LaborAgreement agreement =
+                    laborAgreementMapper.selectById(request.getLaborAgreementId());
+            if (agreement == null) {
+                throw BusinessException.of(400, "dispatchEmployment.error.invalidAgreement");
+            }
+            // #1095: 必須項目が不足する協定は選べない。
+            if (!agreement.isComplete()) {
+                throw BusinessException.of(400, "dispatchEmployment.error.agreementIncomplete");
+            }
         }
     }
 
@@ -284,5 +303,90 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
 
     private String tenantId() {
         return tenantResolver.currentTenantId();
+    }
+
+    // ===== 変更履歴の監査（#1077） =====
+
+    /**
+     * 登録・変更・削除と同じトランザクションで必須の監査を書く。誰が・いつは監査行の
+     * username / human_user_id / created_at、前後の値は before_state / after_state に残る。
+     * 監査を書けなければ業務の変更も rollback する（履歴の無い上書きを作らない）。
+     */
+    private void audit(Long engineerId, EngineerDispatchEmployment entity, String method,
+                       String applicationCode, String beforeState, String afterState) {
+        if (auditLogService == null || entity == null) {
+            return;
+        }
+        com.ses.entity.AuditLog entry = new com.ses.entity.AuditLog();
+        entry.setUsername(SecurityUtils.currentUsername());
+        entry.setMethod(method);
+        entry.setUri("/api/engineers/" + engineerId + "/dispatch-employment/" + entity.getId());
+        entry.setStatus(200);
+        entry.setApplicationCode(applicationCode);
+        entry.setSuccessFlag(true);
+        entry.setReferenceType("ENGINEER_DISPATCH_EMPLOYMENT");
+        entry.setReferenceId(entity.getId());
+        Long humanUserId = SecurityUtils.currentUserId();
+        // HUMAN は利用者ID必須（ActorAttribution）。IDを解決できない主体でも履歴を落とさず、
+        // username は残したまま未解決として記録する。
+        entry.setActorType(humanUserId == null
+                ? com.ses.common.audit.ActorType.LEGACY_UNRESOLVED.name()
+                : com.ses.common.audit.ActorType.HUMAN.name());
+        entry.setConfirmationSource(humanUserId == null
+                ? com.ses.common.audit.ConfirmationSource.LEGACY_UNRESOLVED.name()
+                : com.ses.common.audit.ConfirmationSource.MANUAL_API.name());
+        entry.setHumanUserId(humanUserId);
+        entry.setCorrelationId(java.util.UUID.randomUUID().toString());
+        entry.setBeforeState(limitAuditState(beforeState));
+        entry.setAfterState(limitAuditState(afterState));
+        auditLogService.recordDomainEventRequired(entry);
+    }
+
+    /**
+     * 監査へ残す状態（255文字以内）。無期・有期、雇用期間、通算雇用の始まり、適用期間、
+     * 有無の印、協定IDは値そのものを残す。賃金などの文章項目は金額を含み得るため
+     * 値そのものは出さず、有無と内容の指紋（SHA-256先頭8桁）だけを残す。
+     * 指紋が変われば文章が書き換わったことが分かり、元の文章が手元にあれば照合できる。
+     */
+    static String auditState(EngineerDispatchEmployment e) {
+        if (e == null) {
+            return null;
+        }
+        return "term=" + value(e.getEmploymentTermType())
+                + ";emp=" + value(e.getEmploymentStartDate()) + ".." + value(e.getEmploymentEndDate())
+                + ";cont=" + value(e.getContinuousEmploymentStartDate())
+                + ";valid=" + value(e.getValidFrom()) + ".." + value(e.getValidTo())
+                + ";flags=" + value(e.getSalaryRaiseFlag()) + "/" + value(e.getRetirementAllowanceFlag())
+                + "/" + value(e.getBonusFlag()) + "/" + value(e.getAgreementTargetFlag())
+                + ";agr=" + value(e.getLaborAgreementId())
+                + ";wage=" + textState(e.getWageDeterminationDetail())
+                + ";leave=" + textState(e.getLeaveDetail())
+                + ";complaint=" + textState(e.getComplaintHandlingDetail())
+                + ";contact=" + textState(e.getExplanationContactDetail());
+    }
+
+    private static String value(Object value) {
+        return value == null ? "-" : String.valueOf(value);
+    }
+
+    private static String textState(String text) {
+        if (text == null || text.isBlank()) {
+            return "empty";
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder("set#");
+            for (int i = 0; i < 4; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return "set";
+        }
+    }
+
+    private static String limitAuditState(String state) {
+        return state == null || state.length() <= 255 ? state : state.substring(0, 255);
     }
 }

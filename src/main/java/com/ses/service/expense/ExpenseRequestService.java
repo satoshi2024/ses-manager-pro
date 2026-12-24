@@ -46,7 +46,9 @@ public interface ExpenseRequestService {
             /** 却下・差戻しの理由（承認コメント）。承認statusがrejected/returnedのときだけ入る（#734）。 */
             String approvalComment,
             /** 学習計画が正本の費用か。本人画面の取下げ・編集ボタンを出さない判定に使う（#852）。 */
-            boolean learningPlanManaged) {
+            boolean learningPlanManaged,
+            /** 同じ領収書ファイル（SHA-256一致）が使われている他の経費の件数（#1137。警告用で申請は止めない）。 */
+            int receiptDuplicateCount) {
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -57,7 +59,7 @@ public interface ExpenseRequestService {
                                  String engineerName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, null, null, null, false);
+                    paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -69,7 +71,7 @@ public interface ExpenseRequestService {
                                  String engineerName, String customerName, String projectName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false);
+                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0);
         }
     }
 
@@ -92,6 +94,11 @@ public interface ExpenseRequestService {
      */
     ExpenseRequestDto createPlannedDraft(Long engineerId, ExpenseDraftCommand command);
 
+    /**
+     * 本人編集。下書きは下書きのまま、却下・取下げは下書きへ戻す（#645）。
+     * 差戻し（returned）は申請中・承認申請との紐付けを保ったまま内容だけ直し、
+     * 再申請でsnapshotを再生成させる（#1136）。学習計画費用は編集できない。
+     */
     ExpenseRequestDto updateDraft(Long engineerId, Long id, ExpenseDraftCommand command);
 
     /** 下書きの削除（論理削除。領収書は文書台帳のため残す）。 */

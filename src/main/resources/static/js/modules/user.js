@@ -103,9 +103,14 @@ function renderUsers(records) {
         const editLabel = SES.escapeHtml(SES.i18n.t('common.btn.edit'));
         const toggleLabel = SES.escapeHtml(SES.i18n.t(user.status === 1 ? 'user.btn.disable' : 'user.btn.enable'));
         const deleteLabel = SES.escapeHtml(SES.i18n.t('common.btn.delete'));
+        // 本人の行は無効化・削除できない（サーバーでも拒否）。押してから汎用エラーになる前に無効化し、理由を title に出す（#1193）。
+        const selfAccount = user.selfAccount === true;
+        const selfDisableTitle = SES.escapeHtml(SES.i18n.t('error.user.selfDisable'));
+        const selfDeleteTitle = SES.escapeHtml(SES.i18n.t('error.user.selfDelete'));
+        const toggleDisabled = selfAccount && user.status === 1;
         // 削除の導線は server が API の許可の範囲で決める（緊急の口座の session で削除を許さない時は出さない。ENT-BREAKGLASS-UI B3）
         const deleteButton = document.getElementById('user-delete-available')
-            ? `<button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteUser(${user.id})" title="${deleteLabel}" aria-label="${deleteLabel}"><i class="bi bi-trash"></i></button>`
+            ? `<button type="button" class="btn btn-outline-danger text-danger border-danger" ${selfAccount ? 'disabled' : `onclick="deleteUser(${user.id})"`} title="${selfAccount ? selfDeleteTitle : deleteLabel}" aria-label="${selfAccount ? selfDeleteTitle : deleteLabel}"><i class="bi bi-trash"></i></button>`
             : '';
 
         const tr = `
@@ -118,7 +123,7 @@ function renderUsers(records) {
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <button type="button" class="btn btn-outline-info text-info border-info" onclick="editUser(${user.id})" title="${editLabel}" aria-label="${editLabel}"><i class="bi bi-pencil"></i></button>
-                        <button type="button" class="btn btn-outline-warning text-warning border-warning" onclick="toggleUserStatus(${user.id}, ${user.status})" title="${toggleLabel}" aria-label="${toggleLabel}"><i class="bi bi-power"></i></button>
+                        <button type="button" class="btn btn-outline-warning text-warning border-warning" data-username="${SES.escapeHtml(user.username)}" ${toggleDisabled ? 'disabled' : `onclick="toggleUserStatus(${user.id}, ${user.status}, this.dataset.username)"`} title="${toggleDisabled ? selfDisableTitle : toggleLabel}" aria-label="${toggleDisabled ? selfDisableTitle : toggleLabel}"><i class="bi bi-power"></i></button>
                         <button type="button" class="btn btn-outline-light text-light border-secondary" data-username="${SES.escapeHtml(user.username)}" onclick="openAccountSecurity(${user.id}, this.dataset.username)" title="${SES.escapeHtml(SES.i18n.t('user.security.button'))}" aria-label="${SES.escapeHtml(SES.i18n.t('user.security.button'))}"><i class="bi bi-person-lock"></i></button>
                         ${mfaResetButton(user)}
                         ${deleteButton}
@@ -221,8 +226,30 @@ function showUserError(err) {
     Toast.error(err && err.responseJSON && err.responseJSON.message ? err.responseJSON.message : SES.i18n.t('common.msg.networkError'));
 }
 
-function toggleUserStatus(id, currentStatus) {
+function toggleUserStatus(id, currentStatus, username) {
     const newStatus = currentStatus === 1 ? 0 : 1;
+    // 無効化は確認なしで即座に止まっていたため、削除と同じく確認を挟む（#1193）。有効化は従来どおり。
+    if (newStatus === 0) {
+        Swal.fire({
+            title: SES.i18n.t('user.confirm.disableTitle'),
+            text: SES.i18n.t('user.confirm.disableMsg', [username || '']),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: SES.i18n.t('user.btn.disable'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel')
+        }).then((result) => {
+            if (result.isConfirmed) {
+                toggleUserStatusConfirmed(id, newStatus);
+            }
+        });
+        return;
+    }
+    toggleUserStatusConfirmed(id, newStatus);
+}
+
+function toggleUserStatusConfirmed(id, newStatus) {
     adminOperation(function (reason) {
         return $.ajax({
             url: '/api/users/' + id + '/status?status=' + newStatus,
@@ -439,7 +466,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'myExpenses': 'menu.myExpenses', 'myLeave': 'menu.myLeave',
     'myLifecycle': 'menu.myLifecycle', 'myOneOnOnes': 'menu.myOneOnOnes',
     'myPayroll': 'menu.myPayroll', 'myProfile': 'menu.myProfile',
-    'mySurveys': 'menu.mySurveys', 'oneOnOneManagement': 'menu.oneOnOneManagement',
+    'mySurveys': 'menu.mySurveys', 'myTreatmentStatements': 'menu.myTreatmentStatements', 'oneOnOneManagement': 'menu.oneOnOneManagement',
     'organization': 'menu.organization', 'payroll': 'menu.payroll',
     'portal-admin': 'portalAdmin.title',
     'privacy-retention': 'menu.privacyHolds', 'project': 'menu.project',

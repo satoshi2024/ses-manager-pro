@@ -74,7 +74,7 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title"><i class="bi bi-check2-circle me-2 text-success"></i><th:block th:text="#{lifecycle.my.modalTitle}">タスク完了・提出報告</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="myCompleteForm" onsubmit="event.preventDefault(); SES.myLifecycle.submitComplete();">
                     <div class="modal-body">
@@ -85,7 +85,7 @@
                             <p class="text-muted small" id="myTaskDescLabel"></p>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-light" th:text="#{lifecycle.my.completionComment}">完了報告コメント / 備考</label>
+                            <label class="form-label text-light" th:text="#{lifecycle.my.completionComment}" for="myCompletionComment">完了報告コメント / 備考</label>
                             <textarea class="form-control bg-dark border-secondary text-light" id="myCompletionComment" rows="3" th:placeholder="#{lifecycle.my.completionCommentPlaceholder}" placeholder="提出内容・受領確認メモ等"></textarea>
                         </div>
                         <div class="mb-3" id="myDocIdSection" style="display:none;">

@@ -85,6 +85,25 @@ $(function () {
     if (document.getElementById('assignModal')) {
         assignModal = new bootstrap.Modal(document.getElementById('assignModal'));
     }
+
+    // 貸与先は番号直打ちではなく氏名で選ぶ（#1158）。
+    function loadAssignTargetOptions() {
+        const type = $('#assignType').val();
+        const select = $('#assignTargetId');
+        select.empty().append('<option value="">' + escapeHtml(SES.i18n.t('asset.assigneeSelectPlaceholder', '氏名で選択してください')) + '</option>');
+        $.ajax({
+            url: type === 'USER' ? '/api/autocomplete/assignable-users' : '/api/engineers/options?includeOnLeave=true',
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200 || !Array.isArray(res.data)) return;
+                res.data.forEach(function (o) {
+                    const name = o.name || o.realName || o.username || '';
+                    if (o.id && name) select.append('<option value="' + o.id + '">' + escapeHtml(name) + '</option>');
+                });
+            }
+        });
+    }
+    $('#assignType').on('change', loadAssignTargetOptions);
     if (document.getElementById('returnModal')) {
         returnModal = new bootstrap.Modal(document.getElementById('returnModal'));
     }
@@ -259,6 +278,10 @@ $(function () {
         const url = isEdit ? `/api/assets/${id}` : '/api/assets';
         const method = isEdit ? 'PUT' : 'POST';
 
+        // 送信中は保存ボタンを無効化し、二度押しで2件目を送らない（#1162）
+        const $submit = $(this).find('button[type="submit"]');
+        if ($submit.prop('disabled')) { return; }
+        $submit.prop('disabled', true);
         $.ajax({
             url: url,
             method: method,
@@ -277,6 +300,9 @@ $(function () {
             error: function (xhr) {
                 const msg = xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。');
                 SES.toast.error(msg);
+            },
+            complete: function () {
+                $submit.prop('disabled', false);
             }
         });
     });
@@ -472,6 +498,7 @@ $(function () {
             $('#assignAssetId').val(id);
             $('#assignAssetSummary').val(`${tag} - ${name}`);
             $('#assignStartDate').val(SES.util.getLocalDateString());
+            loadAssignTargetOptions();
             assignModal.show();
         });
 

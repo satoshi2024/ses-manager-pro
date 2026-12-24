@@ -32,6 +32,26 @@ class WorkCalendarHolidayCsvTest {
     }
 
     @Test
+    void 誤りと重なりは行番号を返し重なった日は最初の名称を残す() {
+        // #1073 の再現入力そのまま
+        WorkCalendarHolidayCsv.Parsed parsed = WorkCalendarHolidayCsv.parse(
+                "2026-01-01,元日\n2026-13-40,誤り\n\n2026-01-12,成人の日\n2026-01-12,成人の日その2\nabc\n");
+
+        assertThat(parsed.invalidLines()).containsExactly(2, 6);
+        assertThat(parsed.duplicateLines()).containsExactly(5);
+        assertThat(parsed.holidays()).containsEntry(LocalDate.of(2026, 1, 12), "成人の日");
+    }
+
+    @Test
+    void 数字で始まる読めない先頭行は見出しとして飛ばさない() {
+        WorkCalendarHolidayCsv.Parsed parsed = WorkCalendarHolidayCsv.parse(
+                "2026-13-40,誤り\n2026-01-01,元日\n");
+
+        assertThat(parsed.invalidLines()).containsExactly(1);
+        assertThat(parsed.holidays()).containsOnlyKeys(LocalDate.of(2026, 1, 1));
+    }
+
+    @Test
     void 空と長い名称() {
         assertThat(WorkCalendarHolidayCsv.parse(null).holidays()).isEmpty();
         assertThat(WorkCalendarHolidayCsv.parse("  \n ").holidays()).isEmpty();

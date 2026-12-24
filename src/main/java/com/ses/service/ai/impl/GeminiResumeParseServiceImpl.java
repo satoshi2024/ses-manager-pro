@@ -111,10 +111,53 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
 
     @Override
     public Optional<DocumentParse> parseDocument(String storedFileName, String ext) {
-        // 表の構造から読める形式は常に規則解析（注記付き）。読めなければ呼出し側が
-        // テキスト抽出して parse(String) に戻り、そこで許可があれば AI が補う。
+        // 表の構造から読める形式はまず規則解析（注記付き）。読めなければ呼出し側が
+        // テキスト抽出して parse(String) に戻る。
+        // 表として読めた場合でも、氏名・ふりがな・スキル・経歴のいずれかが空なら、
+        // 許可がある時は格子から起こしたテキストで AI に補わせる（#1185）。
+        // 以前は表として読めた時点で AI を一切使わず、スキルが空でも警告すら無かった。
         lastParseUsedAi.set(false);
-        return ruleParser.parseDocument(storedFileName, ext);
+        Optional<DocumentParse> document = ruleParser.parseDocument(storedFileName, ext);
+        if (document.isEmpty() || !hasCoreMissing(document.get().parsed())) {
+            return document;
+        }
+        if (!AiOrdinaryExternalSendPolicy.permits(aiConfig, AiGatewayRequest.USE_INGEST_RESUME)) {
+            // 許可が無ければ外部送信しない。空き項目の警告は規則解析側で付いている。
+            return document;
+        }
+        ParsedResumeDto ruleResult = document.get().parsed();
+        if (ruleResult.getWarnings() == null) {
+            ruleResult.setWarnings(new ArrayList<>());
+        }
+        ParsedResumeDto aiResult = parseWithAi(document.get().extractedText());
+        if (aiResult == null) {
+            ruleResult.getWarnings().add(0,
+                    "AI 解析に失敗したため、規則解析の結果のみを表示しています");
+            return document;
+        }
+        boolean supplemented = supplementMissing(ruleResult, aiResult);
+        lastParseUsedAi.set(supplemented);
+        if (supplemented) {
+            ruleResult.getWarnings().add(0,
+                    "規則で読めなかった項目を AI 解析で補いました。補った項目には推定の印が付いています。原文と照合して確認してください");
+        }
+        return document;
+    }
+
+    /**
+     * AI 補完を試みる価値がある空きがあるか。国籍・最寄駅など元々書かれていないことが多い
+     * 項目まで含めるとほぼ全件で外部送信になるため、取込の核になる項目に限る。
+     */
+    private static boolean hasCoreMissing(ParsedResumeDto parsed) {
+        if (parsed == null) {
+            return false;
+        }
+        ParsedResumeDto.EngineerPart engineer = parsed.getEngineer();
+        return engineer == null
+                || engineer.getFullName() == null || engineer.getFullName().isBlank()
+                || engineer.getFullNameKana() == null || engineer.getFullNameKana().isBlank()
+                || parsed.getSkills() == null || parsed.getSkills().isEmpty()
+                || parsed.getCareers() == null || parsed.getCareers().isEmpty();
     }
 
     @Override

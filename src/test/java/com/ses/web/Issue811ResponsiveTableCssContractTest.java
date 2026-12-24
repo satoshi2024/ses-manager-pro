@@ -28,7 +28,7 @@ class Issue811ResponsiveTableCssContractTest {
     /** #811 の対象9画面と、その一覧テーブルの列数（thead の th 数）。 */
     private static final Map<String, Integer> TARGET_SCREENS = Map.of(
             "templates/management-accounting/index.html", 8,
-            "templates/dashboard/profit.html", 7,
+            "templates/dashboard/profit.html", 8,
             "templates/contract/list.html", 8,
             "templates/project/list.html", 8,
             "templates/sales-order/list.html", 8,
@@ -133,7 +133,8 @@ class Issue811ResponsiveTableCssContractTest {
         // engineer.js 側にも flex-shrink-0 が付き、雇用形態・経験・単価は途中改行しない
         String js = read("static/js/modules/engineer.js");
         assertThat(js).contains("avatar bg-primary text-white rounded-circle")
-                .contains("flex-shrink-0\" style=\"width: 36px; height: 36px;\"");
+                .contains("flex-shrink-0\" style=\"${initialStyle}\"")
+                .contains("'width: 36px; height: 36px; white-space: nowrap;'");
         assertThat(List.of("employmentType", "expStr", "priceStr"))
                 .allSatisfy(token -> assertThat(js).contains("class=\"text-nowrap\">${"));
     }

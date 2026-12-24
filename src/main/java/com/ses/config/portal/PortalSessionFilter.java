@@ -84,7 +84,14 @@ public class PortalSessionFilter extends OncePerRequestFilter {
     private boolean isTermsAllowedPath(String uri) {
         if ("/portal/terms".equals(uri) || "/api/portal/auth/consent".equals(uri)
                 || "/api/portal/auth/logout".equals(uri)
-                || "/api/portal/auth/me".equals(uri)) {
+                || "/api/portal/auth/me".equals(uri)
+                // パスワード変更・再設定は同意待ちでも塞がない（#1202。認証情報の回復を規約同意より先に可能にする）
+                || "/portal/change-password".equals(uri)
+                || "/api/portal/auth/password".equals(uri)
+                || "/portal/forgot-password".equals(uri)
+                || "/portal/reset-password".equals(uri)
+                || "/api/portal/auth/password-reset/request".equals(uri)
+                || "/api/portal/auth/password-reset/confirm".equals(uri)) {
             return true;
         }
         return uri.startsWith("/portal/css/") || uri.startsWith("/portal/js/")

@@ -106,7 +106,7 @@ class CopilotCanonicalServiceSnapshotTest {
     void snapshotまたはcontextが無いcanonical呼び出しはfailClosedする() {
         org.junit.jupiter.api.Assertions.assertAll(
                 () -> assertThrows(BusinessException.class,
-                        () -> dashboardService.getProfitAnalysis(null)),
+                        () -> dashboardService.getProfitAnalysis((CopilotExecutionContext) null)),
                 () -> assertThrows(BusinessException.class,
                         () -> utilizationForecastService.getForecast(null, 3, null)),
                 () -> assertThrows(BusinessException.class,

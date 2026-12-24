@@ -72,14 +72,25 @@ class PurchaseExpensePreviewBlockerTest {
     }
 
     @Test
-    void 支払済のBP支払はプレビューでも理由付きで送信不可になる() {
-        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(bp("支払済"));
+    void 下書きのBP支払はプレビューでも理由付きで送信不可になる() {
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(bp("下書き"));
 
         var preview = service.previewBpPurchaseSync(6L);
 
         assertThat(preview.blockerMessageKeys())
                 .containsExactly("error.accounting.bpPaymentNotSendable");
         assertThat(preview.sendable()).isFalse();
+    }
+
+    @Test
+    void 支払済のBP支払も後送りできるようプレビューで送信可能になる() {
+        // #1178: 先に支払済みにした分を送れないと月次照合に未送信が残り続ける
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(bp("支払済"));
+
+        var preview = service.previewBpPurchaseSync(6L);
+
+        assertThat(preview.blockerMessageKeys()).isEmpty();
+        assertThat(preview.sendable()).isTrue();
     }
 
     @Test

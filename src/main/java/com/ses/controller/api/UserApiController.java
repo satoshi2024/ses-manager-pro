@@ -41,7 +41,8 @@ public class UserApiController {
             @RequestParam(defaultValue = "10") long size,
             @RequestParam(required = false) String username,
             @RequestParam(required = false) String role,
-            @RequestParam(required = false) Integer status) {
+            @RequestParam(required = false) Integer status,
+            Authentication authentication) {
 
         // A7-11: PageUtils.safePage で size<=0 の全件取得と上限超過を防ぐ
         Page<SysUser> page = PageUtils.safePage(current, size);
@@ -76,6 +77,9 @@ public class UserApiController {
             if ("要員".equals(u.getRole())) {
                 dto.setEngineerLinked(linkedUserIds.contains(u.getId()));
             }
+            // 本人の行は無効化・削除ボタンを無効化する（サーバー側でも拒否する。#1193）
+            dto.setSelfAccount(authentication != null
+                    && u.getUsername() != null && u.getUsername().equals(authentication.getName()));
             records.add(dto);
         }
 

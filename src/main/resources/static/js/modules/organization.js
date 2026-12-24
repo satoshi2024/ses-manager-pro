@@ -442,7 +442,8 @@
     function loadAssignments() {
         var userId = $('#assignmentUser').val();
         if (!userId) { $('#assignmentTableBody').html('<tr><td colspan="6" class="text-center text-muted">—</td></tr>'); return; }
-        $.get('/api/organizations/' + userId + '/assignments', asOf() ? {asOf: asOf()} : {})
+        // #1140: 過去・未来の期間も出し、開始日を間違えた異動を直せるようにする。
+        $.get('/api/organizations/' + userId + '/assignments', {includeHistory: true})
             .done(function (res) {
                 if (res.code !== 200) { showError(res.message); return; }
                 assignments = res.data || [];
@@ -462,11 +463,16 @@
             var period = (item.validFrom || '') + ' 〜 ' + (item.validTo || '');
             var primary = item.primaryFlag === 1
                 ? '<span class="badge bg-info text-dark">' + escapeHtml(message('organization.assignment.primary', '主所属')) + '</span>' : '';
-            var action = '<button class="btn btn-sm btn-outline-danger" onclick="releaseAssignment(' + item.id + ', ' + (item.version == null ? 0 : item.version) + ')">'
-                + escapeHtml(message('organization.assignment.release', '所属解除')) + '</button>';
+            var version = item.version == null ? 0 : item.version;
+            var action = '<button class="btn btn-sm btn-outline-info me-1" onclick="editAssignment(' + item.id + ')">'
+                + escapeHtml(message('common.edit', '編集')) + '</button>'
+                + '<button class="btn btn-sm btn-outline-danger me-1" onclick="deleteAssignmentPeriod(' + item.id + ', ' + version + ')">'
+                + escapeHtml(message('organization.assignment.deletePeriod', '期間を削除')) + '</button>'
+                + (item.validTo ? '' : '<button class="btn btn-sm btn-outline-warning" onclick="releaseAssignment(' + item.id + ', ' + version + ')">'
+                + escapeHtml(message('organization.assignment.release', '所属解除')) + '</button>');
             return '<tr><td>' + escapeHtml(org ? org.name : item.organizationId) + '</td><td>' + escapeHtml(item.positionName || '—')
                 + '</td><td>' + escapeHtml(manager ? (manager.realName || manager.username) : '—') + '</td><td>' + primary
-                + '</td><td>' + escapeHtml(period) + '</td><td class="text-end">' + (item.validTo ? '' : action) + '</td></tr>';
+                + '</td><td>' + escapeHtml(period) + '</td><td class="text-end text-nowrap">' + action + '</td></tr>';
         }).join('');
         $('#assignmentTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">—</td></tr>');
     }
@@ -474,6 +480,8 @@
     function openAssignmentModal(transferMode) {
         if (!$('#assignmentUser').val()) { showError(message('organization.assignment.loadFailed', '所属一覧の取得に失敗しました')); return; }
         $('#assignmentTransferMode').val(transferMode ? '1' : '');
+        $('#assignmentEditId').val('');
+        $('#assignmentValidTo').val('');
         // 異動は「今の主所属を閉じて新しい所属を開く」操作なので、現在の主所属の版番号を持ち回る。
         var currentPrimary = assignments.filter(function (item) { return item.primaryFlag === 1 && !item.validTo; })[0];
         $('#assignmentVersion').val(currentPrimary && currentPrimary.version != null ? currentPrimary.version : 0);
@@ -491,17 +499,57 @@
     function saveAssignment() {
         var userId = $('#assignmentUser').val();
         var transfer = $('#assignmentTransferMode').val() === '1';
+        var editId = $('#assignmentEditId').val();
         var payload = {
             organizationId: Number($('#assignmentOrganization').val()),
             positionName: $('#assignmentPosition').val() || null,
             managerUserId: $('#assignmentManager').val() ? Number($('#assignmentManager').val()) : null,
             primaryFlag: $('#assignmentPrimary').is(':checked') ? 1 : 0,
             validFrom: $('#assignmentValidFrom').val(),
-            validTo: null,
+            validTo: $('#assignmentValidTo').val() || null,
             version: Number($('#assignmentVersion').val() || 0)
         };
+        if (editId) {
+            send('/api/organizations/' + userId + '/assignments/' + editId, 'PUT', payload,
+                'assignmentModal', 'organization.saveFailed', '組織の保存に失敗しました', loadAssignments);
+            return;
+        }
         var url = '/api/organizations/' + userId + (transfer ? '/transfer' : '/assignments');
         send(url, 'POST', payload, 'assignmentModal', 'organization.saveFailed', '組織の保存に失敗しました', loadAssignments);
+    }
+
+    /** 所属期間の訂正（#1140）。開始日を間違えた異動もここで直す。 */
+    function editAssignment(assignmentId) {
+        var item = assignments.find(function (entry) { return entry.id === assignmentId; });
+        if (!item) return;
+        $('#assignmentTransferMode').val('');
+        $('#assignmentEditId').val(item.id);
+        $('#assignmentVersion').val(item.version == null ? 0 : item.version);
+        $('#assignmentOrganization').html(organizationOptionHtml(item.organizationId || '', false));
+        $('#assignmentPosition').val(item.positionName || '');
+        $('#assignmentManager').val(item.managerUserId || '');
+        $('#assignmentValidFrom').val(item.validFrom || '');
+        $('#assignmentValidTo').val(item.validTo || '');
+        $('#assignmentPrimary').prop('checked', item.primaryFlag === 1);
+        $('#assignmentModalTitle').text(message('organization.assignment.edit', '所属期間の訂正'));
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('assignmentModal')).show();
+    }
+
+    /** 誤登録した所属期間そのものの削除（#1140）。 */
+    function deleteAssignmentPeriod(assignmentId, version) {
+        var userId = $('#assignmentUser').val();
+        confirmThen(message('organization.assignment.deletePeriodConfirm',
+            'この所属期間を削除しますか？期間が無かったことになります。'),
+            'organization.assignment.deletePeriod', '期間を削除', function () {
+                $.ajax({
+                    url: '/api/organizations/' + userId + '/assignments/' + assignmentId
+                        + '/period?version=' + encodeURIComponent(version),
+                    method: 'DELETE'
+                }).done(function (res) {
+                    if (res.code === 200) { Toast.success(message('common.saveSuccess', '保存しました')); loadAssignments(); }
+                    else { showError(res.message); }
+                }).fail(function (xhr) { showError(errorText(xhr, 'organization.saveFailed', '組織の保存に失敗しました')); });
+            });
     }
 
     function releaseAssignment(assignmentId, version) {
@@ -688,6 +736,8 @@
     window.openAssignmentModal = openAssignmentModal;
     window.saveAssignment = saveAssignment;
     window.releaseAssignment = releaseAssignment;
+    window.editAssignment = editAssignment;
+    window.deleteAssignmentPeriod = deleteAssignmentPeriod;
     window.openCostCenterModal = openCostCenterModal;
     window.editCostCenter = editCostCenter;
     window.saveCostCenter = saveCostCenter;

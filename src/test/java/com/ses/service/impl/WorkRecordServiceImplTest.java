@@ -80,6 +80,9 @@ class WorkRecordServiceImplTest {
     @Mock
     private com.ses.service.security.DataScopeService dataScopeService;
 
+    @Mock
+    private com.ses.service.AuditLogService auditLogService;
+
     @InjectMocks
     private WorkRecordServiceImpl workRecordService;
 
@@ -88,6 +91,9 @@ class WorkRecordServiceImplTest {
         AccountingTenantContextHolder.setTenantId("default");
         // ServiceImpl の baseMapper フィールドを手動で注入
         ReflectionTestUtils.setField(workRecordService, "baseMapper", workRecordMapper);
+        // InjectMocksはコンストラクタ注入を選ぶため、任意依存のfieldへはmockが入らない。
+        // 確定解除（#1111）は監査必須で auditLogService が無いとfail-closedになるため明示注入する。
+        ReflectionTestUtils.setField(workRecordService, "auditLogService", auditLogService);
 
         // tenant-aware SQLへ移行したサービスの既存fixtureを、旧モックの期待値から明示tenant付きへ橋渡しする。
         // 実際のMapper実装では各default委譲ではなく、tenant条件付きSQLが実行される。
@@ -769,7 +775,7 @@ class WorkRecordServiceImplTest {
         when(invoiceItemMapper.selectActiveInvoiceNosByWorkRecordIds(any())).thenReturn(Collections.emptyList());
         when(bpPaymentMapper.selectCount(any())).thenReturn(1L);
 
-        assertThatThrownBy(() -> spyService.reopenMonth(workMonth))
+        assertThatThrownBy(() -> spyService.reopenMonth(workMonth, "工数の修正"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.paidBpDelete");
                 
@@ -800,11 +806,18 @@ class WorkRecordServiceImplTest {
         when(invoiceItemMapper.selectActiveInvoiceNosByWorkRecordIds(any())).thenReturn(Collections.emptyList());
         when(bpPaymentMapper.selectCount(any())).thenReturn(0L);
 
-        spyService.reopenMonth(workMonth);
+        spyService.reopenMonth(workMonth, "工数の修正");
 
         assertThat(r1.getStatus()).isEqualTo("入力中");
         verify(workRecordMapper, times(1)).updateToInputForTenant(eq(1L), eq(0), eq("default"));
         verify(bpPaymentMapper, times(1)).delete(any());
+        // #1111: 月次解除も理由付きで必須監査に残る（1件解除と違い referenceId は持たない）。
+        org.mockito.ArgumentCaptor<com.ses.entity.AuditLog> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.AuditLog.class);
+        verify(auditLogService, times(1)).recordDomainEventRequired(captor.capture());
+        assertThat(captor.getValue().getApplicationCode()).isEqualTo("WORK_RECORD_REOPEN");
+        assertThat(captor.getValue().getReferenceId()).isNull();
+        assertThat(captor.getValue().getAfterState()).contains("工数の修正");
     }
 
     @Test
@@ -825,7 +838,7 @@ class WorkRecordServiceImplTest {
         
         when(invoiceItemMapper.selectActiveInvoiceNosByWorkRecordIds(any())).thenReturn(Collections.singletonList("INV-202607-0001"));
 
-        assertThatThrownBy(() -> spyService.reopenMonth(workMonth))
+        assertThatThrownBy(() -> spyService.reopenMonth(workMonth, "工数の修正"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.invoicedDelete2");
     }
@@ -854,7 +867,7 @@ class WorkRecordServiceImplTest {
         when(invoiceItemMapper.selectActiveInvoiceNosByWorkRecordIds(any())).thenReturn(Collections.emptyList());
         when(bpPaymentMapper.selectCount(any())).thenReturn(0L);
 
-        spyService.reopenMonth(workMonth);
+        spyService.reopenMonth(workMonth, "工数の修正");
 
         assertThat(r1.getStatus()).isEqualTo("入力中");
         verify(workRecordMapper, times(1)).updateToInputForTenant(eq(1L), eq(0), eq("default"));
@@ -886,7 +899,7 @@ class WorkRecordServiceImplTest {
         tier2.setId(5L); tier2.setLayerOrder(2); tier2.setStatus("未払");
         when(bpPaymentMapper.selectList(any())).thenReturn(Collections.singletonList(tier2));
 
-        assertThatThrownBy(() -> spyService.reopenMonth(workMonth))
+        assertThatThrownBy(() -> spyService.reopenMonth(workMonth, "工数の修正"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.manualBpDelete");
 
@@ -1014,9 +1027,112 @@ class WorkRecordServiceImplTest {
 
     @Test
     void testReopenMonth_invalidMonthFormatThrows400() {
-        assertThatThrownBy(() -> workRecordService.reopenMonth("invalid-month"))
+        assertThatThrownBy(() -> workRecordService.reopenMonth("invalid-month", "工数の修正"))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(400));
+    }
+
+    // ===== #1111: 確定解除の理由必須・監査・1件解除 =====
+
+    @Test
+    void testReopen_理由が空なら400で解除しない() {
+        for (String reason : new String[]{null, "", "   "}) {
+            assertThatThrownBy(() -> workRecordService.reopenMonth("2026-07", reason))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> {
+                        assertThat(((BusinessException) e).getCode()).isEqualTo(400);
+                        assertThat(((BusinessException) e).getMessageKey())
+                                .isEqualTo("error.workRecord.reopenReasonRequired");
+                    });
+            assertThatThrownBy(() -> workRecordService.reopenOne(1L, "2026-07", reason))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(400));
+        }
+        verify(workRecordMapper, never()).updateToInputForTenant(anyLong(), any(), eq("default"));
+        verify(auditLogService, never()).recordDomainEventRequired(any());
+    }
+
+    @Test
+    void testReopen_理由が200文字超なら400() {
+        assertThatThrownBy(() -> workRecordService.reopenMonth("2026-07", "あ".repeat(201)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(400);
+                    assertThat(((BusinessException) e).getMessageKey())
+                            .isEqualTo("error.workRecord.reopenReasonTooLong");
+                });
+    }
+
+    @Test
+    void testReopenMonth_確定行が無ければ409() {
+        when(workRecordMapper.selectByWorkMonthAndStatusesForTenant(eq("2026-07"), anyList(), eq("default")))
+                .thenReturn(Collections.emptyList());
+        assertThatThrownBy(() -> workRecordService.reopenMonth("2026-07", "工数の修正"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(409);
+                    assertThat(((BusinessException) e).getMessageKey())
+                            .isEqualTo("error.workRecord.reopenNotConfirmed");
+                });
+        verify(auditLogService, never()).recordDomainEventRequired(any());
+    }
+
+    @Test
+    void testReopenOne_1件だけ解除し理由を監査に残す() {
+        WorkRecord r1 = new WorkRecord();
+        r1.setId(1L); r1.setVersion(0); r1.setStatus("確定"); r1.setContractId(1L); r1.setWorkMonth("2026-07");
+        Contract contract = new Contract(); contract.setId(1L);
+        when(workRecordMapper.selectById(1L)).thenReturn(r1);
+        when(contractMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(contract);
+        when(workRecordMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(r1);
+        when(workRecordMapper.updateToInputForTenant(eq(1L), eq(0), eq("default"))).thenReturn(1);
+        when(invoiceItemMapper.selectActiveInvoiceNosByWorkRecordIds(any())).thenReturn(Collections.emptyList());
+        when(bpPaymentMapper.selectCount(any())).thenReturn(0L);
+        when(bpPaymentMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        workRecordService.reopenOne(1L, "2026-07", "  工数の入力誤り  ");
+
+        assertThat(r1.getStatus()).isEqualTo("入力中");
+        verify(workRecordMapper, times(1)).updateToInputForTenant(eq(1L), eq(0), eq("default"));
+        org.mockito.ArgumentCaptor<com.ses.entity.AuditLog> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.AuditLog.class);
+        verify(auditLogService, times(1)).recordDomainEventRequired(captor.capture());
+        com.ses.entity.AuditLog entry = captor.getValue();
+        assertThat(entry.getApplicationCode()).isEqualTo("WORK_RECORD_REOPEN");
+        assertThat(entry.getReferenceType()).isEqualTo("WORK_RECORD");
+        assertThat(entry.getReferenceId()).isEqualTo(1L);
+        assertThat(entry.getBeforeState()).contains("2026-07");
+        // 理由はtrimされて全文が監査に残る（after_state 255文字以内）。
+        assertThat(entry.getAfterState()).contains("工数の入力誤り");
+        assertThat(entry.getAfterState().length()).isLessThanOrEqualTo(255);
+    }
+
+    @Test
+    void testReopenOne_確定でなければ409で監査も残さない() {
+        WorkRecord r1 = new WorkRecord();
+        r1.setId(1L); r1.setVersion(0); r1.setStatus("入力中"); r1.setContractId(1L); r1.setWorkMonth("2026-07");
+        Contract contract = new Contract(); contract.setId(1L);
+        when(workRecordMapper.selectById(1L)).thenReturn(r1);
+        when(contractMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(contract);
+        when(workRecordMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(r1);
+
+        assertThatThrownBy(() -> workRecordService.reopenOne(1L, "2026-07", "工数の修正"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(409));
+        verify(workRecordMapper, never()).updateToInputForTenant(anyLong(), any(), eq("default"));
+        verify(auditLogService, never()).recordDomainEventRequired(any());
+    }
+
+    @Test
+    void testReopenOne_表示月と違う月の行は404() {
+        WorkRecord r1 = new WorkRecord();
+        r1.setId(1L); r1.setStatus("確定"); r1.setContractId(1L); r1.setWorkMonth("2026-06");
+        when(workRecordMapper.selectById(1L)).thenReturn(r1);
+
+        assertThatThrownBy(() -> workRecordService.reopenOne(1L, "2026-07", "工数の修正"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(404));
+        verify(auditLogService, never()).recordDomainEventRequired(any());
     }
 
     @Test
@@ -1133,10 +1249,11 @@ class WorkRecordServiceImplTest {
     void testSaveHours_解約済み契約の解約日より後の月は拒否() {
         Long contractId = 1L;
         when(workRecordMapper.selectByContractIdAndMonthForUpdate(any(), anyString())).thenReturn(null); // 新規
+        // 対象月は未来月ガード（#1124）に先に当たらない過去月で、解約日（2026-06-30）より後にする。
         when(contractMapper.selectByIdForUpdate(contractId))
-                .thenReturn(billableContract(contractId, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), "解約"));
+                .thenReturn(billableContract(contractId, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 6, 30), "解約"));
 
-        assertThatThrownBy(() -> workRecordService.saveHours(contractId, "2027-01", new BigDecimal("150"), "x"))
+        assertThatThrownBy(() -> workRecordService.saveHours(contractId, "2026-07", new BigDecimal("150"), "x"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.contractNotBillable");
     }

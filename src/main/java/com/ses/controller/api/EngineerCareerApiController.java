@@ -17,6 +17,7 @@ import java.util.List;
 public class EngineerCareerApiController {
 
     private final EngineerCareerService engineerCareerService;
+    private final com.ses.service.EngineerService engineerService;
     private final com.ses.service.security.DataScopeService dataScopeService;
 
     @GetMapping
@@ -37,6 +38,10 @@ public class EngineerCareerApiController {
     @PostMapping
     public ApiResult<Boolean> save(@PathVariable Long engineerId, @Valid @RequestBody EngineerCareer career) {
         dataScopeService.assertAllowedEngineer(engineerId);
+        // 無い要員への登録はFK違反（500）ではなく404で断る（#1191）。
+        if (engineerService.getById(engineerId) == null) {
+            throw BusinessException.of(404, "error.engineer.notFound");
+        }
         validatePeriod(career);
         normalizePhases(career);
         com.ses.common.util.EntityProtectUtil.protectForCreate(career);

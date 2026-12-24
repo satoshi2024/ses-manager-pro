@@ -544,10 +544,10 @@ class AccountingIntegrationApiAndPageTest {
         jobService.claimJob(otherTenantJob.getId());
         jobService.markRetryable(otherTenantJob.getId(), "TIMEOUT", "一時的タイムアウト", 300);
         mockMvc.perform(post("/api/accounting/jobs/" + otherTenantJob.getId() + "/retry").with(csrf()))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
         mockMvc.perform(post("/api/accounting/jobs/" + otherTenantJob.getId() + "/cancel?reason=REASON_CLIENT_CANCEL").with(csrf()))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
     }
 
@@ -578,7 +578,7 @@ class AccountingIntegrationApiAndPageTest {
 
         // 存在しない、または権限外のジョブ詳細: 404
         mockMvc.perform(get("/api/accounting/jobs/999999"))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
     }
 
@@ -1059,10 +1059,10 @@ class AccountingIntegrationApiAndPageTest {
                 .andExpect(jsonPath("$.data[?(@.id == " + connection.getId() + ")]").exists());
 
         mockMvc.perform(get("/api/accounting/connections/" + otherTenantNull.getId() + "/health"))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
         mockMvc.perform(get("/api/accounting/connections/" + otherTenantSameLegal.getId() + "/health"))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
 
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
@@ -1081,7 +1081,7 @@ class AccountingIntegrationApiAndPageTest {
 
         mockMvc.perform(post("/api/accounting/connections/" + otherTenant.getId() + "/status?status=DISCONNECTED")
                         .with(csrf()))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
 
         // 状態が変わっていないこと (DISCONNECTED へ遷移していない)
@@ -1107,10 +1107,10 @@ class AccountingIntegrationApiAndPageTest {
         mockMvc.perform(post("/api/accounting/mappings").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(crossTenantSave)))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
         mockMvc.perform(post("/api/accounting/mappings/" + otherMapping.getId() + "/verify").with(csrf()))
-                .andExpect(status().isOk())
+                .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
     }
 

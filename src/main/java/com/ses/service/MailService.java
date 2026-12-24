@@ -1,6 +1,7 @@
 package com.ses.service;
 
 import java.util.Map;
+import com.ses.dto.mail.MailAttachment;
 import com.ses.dto.mail.MailDispatchResult;
 import com.ses.entity.MailDelivery;
 
@@ -28,6 +29,13 @@ public interface MailService {
         return sendWithTemplate(templateId, params, to, invoiceId);
     }
 
+    /** 用途（purpose）を配信履歴へ残す経路（#1217。同日督促の重複判定が請求書送付メールと混ざらないようにする）。 */
+    default MailDispatchResult sendWithTemplate(Long templateId, Map<String, String> params, String to,
+                                                Long invoiceId, Long contactId, Long opportunityId,
+                                                String purpose) {
+        return sendWithTemplate(templateId, params, to, invoiceId, contactId, opportunityId);
+    }
+
 
     /**
      * 件名・本文を直接指定して非同期送信する（テンプレートを使わない場合）。
@@ -44,6 +52,21 @@ public interface MailService {
 
     default MailDispatchResult send(String to, String subject, String body) {
         return send(to, subject, body, null);
+    }
+
+    /**
+     * 添付ファイル付きで非同期送信する（#1125 請求書PDF）。
+     * 添付を落として本文だけ送る実装は許さない（fail closed）。対応しない実装は例外にする。
+     */
+    default MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                  Long invoiceId, MailAttachment attachment) {
+        throw new UnsupportedOperationException("添付付きメール送信に未対応の実装です");
+    }
+
+    /** 用途（purpose）を配信履歴へ残す添付付き送信（#1217）。 */
+    default MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                  Long invoiceId, MailAttachment attachment, String purpose) {
+        return sendWithAttachment(to, subject, body, invoiceId, attachment);
     }
 
     /**

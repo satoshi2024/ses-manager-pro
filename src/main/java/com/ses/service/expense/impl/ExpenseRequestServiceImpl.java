@@ -160,7 +160,11 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         String approvalStatus = STATUS_APPLIED.equals(expense.getStatus()) ? approvalStatusOf(expense) : null;
         boolean terminalApproval = approvalStatus != null
                 && Set.of("rejected", "withdrawn").contains(approvalStatus);
-        if (!STATUS_DRAFT.equals(expense.getStatus()) && !terminalApproval) {
+        // #1136: 差戻しは直して再申請できるよう編集を許す。申請中と承認申請の紐付けは
+        // 保ち（差戻し理由・履歴を失わない）、versionを進めることで再申請時に
+        // approval engineが現在値からsnapshotを再生成する。競合（conflict）は対象外。
+        boolean returnedApproval = "returned".equals(approvalStatus);
+        if (!STATUS_DRAFT.equals(expense.getStatus()) && !terminalApproval && !returnedApproval) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_DRAFT);
         }
         assertOpenForExpenseDate(expense.getExpenseDate());
@@ -170,7 +174,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .eq("id", id)
                 .eq("status", expense.getStatus())
                 .eq("version", version)
-                .set("status", STATUS_DRAFT)
+                .set("status", returnedApproval ? STATUS_APPLIED : STATUS_DRAFT)
                 .set("expense_date", command.expenseDate())
                 .set("category", command.category())
                 .set("amount", command.amount())
@@ -649,7 +653,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                             related.customerNames().get(expense.getCustomerId()),
                             related.projectNames().get(expense.getProjectId()),
                             approval == null ? null : approvalComments.get(approval.getId()),
-                            learningPlanExpenseIds.contains(expense.getId()));
+                            learningPlanExpenseIds.contains(expense.getId()),
+                            receiptDuplicateCount(expense));
                 })
                 .toList();
         Page<ExpenseRequestDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
@@ -689,7 +694,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 related.customerNames().get(expense.getCustomerId()),
                 related.projectNames().get(expense.getProjectId()),
                 approval == null ? null : approvalComments.get(approval.getId()),
-                isLearningPlanExpense(expense));
+                isLearningPlanExpense(expense), receiptDuplicateCount(expense));
     }
 
     /** ページ内の学習計画費用ID集合（行ごとの照会にしない。#852）。 */
@@ -758,7 +763,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, ApprovalRequest approval,
                                     Integer receiptVersionNo, String customerName, String projectName,
-                                    String approvalComment, boolean learningPlanManaged) {
+                                    String approvalComment, boolean learningPlanManaged,
+                                    int receiptDuplicateCount) {
         return new ExpenseRequestDto(
                 expense.getId(), expense.getExpenseNo(), expense.getExpenseDate(), expense.getCategory(),
                 expense.getAmount(), expense.getCustomerId(), expense.getProjectId(), expense.getDescription(),
@@ -766,7 +772,25 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 expense.getApprovalRequestId(),
                 approval == null ? null : approval.getStatus(), expense.getPaidAt(),
                 expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName,
-                approvalComment, learningPlanManaged);
+                approvalComment, learningPlanManaged, receiptDuplicateCount);
+    }
+
+    /**
+     * 同じ領収書ファイルが使われている他の経費の件数（#1137）。領収書文書の最新版の
+     * SHA-256で照合する。警告表示用であり、申請・承認を止める判定には使わない。
+     */
+    private int receiptDuplicateCount(ExpenseRequest expense) {
+        if (expense.getReceiptDocumentId() == null) {
+            return 0;
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        DocumentVersion version = documentVersionMapper.findLatestByTenantAndDocumentId(
+                tenantId, expense.getReceiptDocumentId());
+        if (version == null || version.getSha256() == null || version.getSha256().isBlank()) {
+            return 0;
+        }
+        return expenseRequestMapper.countDuplicateReceiptExpenses(
+                tenantId, expense.getId(), version.getSha256());
     }
 
     private Integer latestReceiptVersionNo(Long documentId) {

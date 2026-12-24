@@ -12,6 +12,7 @@ import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.AuditLogService;
 import com.ses.service.NotificationService;
+import com.ses.service.notification.NotificationMessageText;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
@@ -58,12 +60,13 @@ class AdministratorMfaResetServiceTest {
     private final OidcSecurityProperties oidcProperties = new OidcSecurityProperties();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private AdministratorMfaResetService service;
+    private ResourceBundleMessageSource messages;
 
     @BeforeEach
     void setUp() {
         oidcProperties.setTenantId("default");
         oidcProperties.setBreakGlassUsernames(Set.of("bg-1", "bg-2"));
-        ResourceBundleMessageSource messages = new ResourceBundleMessageSource();
+        messages = new ResourceBundleMessageSource();
         messages.setBasename("messages");
         messages.setDefaultEncoding("UTF-8");
         messages.setFallbackToSystemLocale(false);
@@ -104,12 +107,26 @@ class AdministratorMfaResetServiceTest {
         verify(notificationService, org.mockito.Mockito.times(3)).publishToUserAndGetOutboxIdWithoutDispatch(recipients.capture(),
                 eq("ACCOUNT_SECURITY"), titles.capture(), bodies.capture(), any(), keys.capture(), any());
         assertThat(recipients.getAllValues()).containsExactly(5L, 1L, 2L);
-        assertThat(titles.getAllValues()).containsExactly("認証アプリの登録が解除されました",
-                "利用者の認証アプリの登録が解除されました", "利用者の認証アプリの登録が解除されました");
+        // #1230: 保存はkey形式で、表示時に閲覧者の言語で解決する
+        assertThat(titles.getAllValues()).containsExactly(
+                NotificationMessageText.keyForm("securityNotice.authenticatorReset.title"),
+                NotificationMessageText.keyForm("securityNotice.authenticatorResetAdmin.title"),
+                NotificationMessageText.keyForm("securityNotice.authenticatorResetAdmin.title"));
+        assertThat(bodies.getAllValues()).containsExactly(
+                NotificationMessageText.keyForm("securityNotice.authenticatorReset.message"),
+                NotificationMessageText.keyForm("securityNotice.authenticatorResetAdmin.message", "bg-1"),
+                NotificationMessageText.keyForm("securityNotice.authenticatorResetAdmin.message", "bg-1"));
+        assertThat(titles.getAllValues().stream().map(this::displayed).toList())
+                .containsExactly("認証アプリの登録が解除されました",
+                        "利用者の認証アプリの登録が解除されました", "利用者の認証アプリの登録が解除されました");
         // #537: 管理者宛は内部IDでなくログインID（氏名があれば併記）で対象を示す
-        assertThat(bodies.getAllValues().get(1)).contains("bg-1").doesNotContain("ID 5").doesNotContain("番号");
+        assertThat(displayed(bodies.getAllValues().get(1))).contains("bg-1")
+                .doesNotContain("ID 5").doesNotContain("番号");
         assertThat(new TreeSet<>(keys.getAllValues())).as("宛先ごとに別の重複を除く key").hasSize(3);
-        assertThat(String.join("", titles.getAllValues()) + String.join("", bodies.getAllValues()))
+        // 解除理由は保存値にも表示文言にも出さない
+        assertThat(String.join("", titles.getAllValues()) + String.join("", bodies.getAllValues())
+                + titles.getAllValues().stream().map(this::displayed).reduce("", String::concat)
+                + bodies.getAllValues().stream().map(this::displayed).reduce("", String::concat))
                 .doesNotContain("紛失");
     }
 
@@ -202,6 +219,11 @@ class AdministratorMfaResetServiceTest {
         assertThat(service.impact(5L).unverifiable()).isTrue();
         when(conditions.checkAdministratorConditions()).thenThrow(new IllegalStateException("db"));
         assertThat(service.impact(5L).unverifiable()).isTrue();
+    }
+
+    /** 保存値（key形式）を日本語画面の表示文言へ解決する。解決できなければ保存値のまま返り、断言で落ちる。 */
+    private String displayed(String stored) {
+        return NotificationMessageText.resolve(stored, messages, Locale.JAPANESE, stored);
     }
 
     private static SysUser user(Long id, String username, String role) {

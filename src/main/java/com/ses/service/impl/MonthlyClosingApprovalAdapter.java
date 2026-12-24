@@ -68,10 +68,24 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
                 && summary != null && summary.isAccountingConnectionMissing()) {
             throw BusinessException.of(400, "error.accounting.connectionRequiredForClosing");
         }
+        boolean reopenOperation = "reopen".equals(ApprovalPayloads.text(command, "operation"));
+        // 締め解除は理由必須（#1146）。API以外の経路からでも理由なし申請を作らせない。
+        String reason = ApprovalPayloads.text(command, "reason");
+        if (reopenOperation && (reason == null || reason.isBlank())) {
+            throw BusinessException.of(400, "error.closing.reopenReasonRequired");
+        }
+        if (reopenOperation && reason.trim().length() > 500) {
+            throw BusinessException.of(400, "error.closing.reopenReasonTooLong");
+        }
         List<String> closedMonths = currentClosedMonths();
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("operation", command.getOrDefault("operation", "confirm"));
         payload.put("month", month);
+        if (reopenOperation) {
+            // 理由はpayloadと差分の両方へ残し、承認画面・履歴で理由・申請者・日時が
+            // 一緒に見えるようにする（申請者・日時は承認申請自体に記録される）。
+            payload.put("reason", reason.trim());
+        }
         payload.put("closedMonths", closedMonths);
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
         diff.put("month", ApprovalPayloads.diff("対象月", month, month));
@@ -79,6 +93,9 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
         boolean reopen = "reopen".equals(String.valueOf(payload.get("operation")));
         diff.put("status", ApprovalPayloads.diff("締め状態",
                 closedMonths.contains(month) ? "締め済" : "未締め", reopen ? "未締め" : "締め済"));
+        if (reopen) {
+            diff.put("reason", ApprovalPayloads.diff("理由", "", reason.trim()));
+        }
         return new ApprovalSnapshot(fingerprint(closedMonths), null, null, payload, diff);
     }
 
@@ -100,6 +117,10 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
             throw BusinessException.of(400, "error.closing.invalidMonth");
         }
         if ("reopen".equals(ApprovalPayloads.text(p, "operation"))) {
+            String reason = ApprovalPayloads.text(p, "reason");
+            if (reason == null || reason.isBlank()) {
+                throw BusinessException.of(400, "error.closing.reopenReasonRequired");
+            }
             service.validateReopenClosing(month);
         } else {
             service.validateConfirmClosing(month);

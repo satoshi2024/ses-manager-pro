@@ -36,7 +36,8 @@ public class AiMatchingScopeGuard {
 
     public CopilotExecutionContext createContext() {
         if (contextBinder == null) return null;
-        return contextBinder.bind(contextFactory.create());
+        // #1184 候補は法人完全一致で絞るため、法人未設定行は外れるだけ。全表readinessは要求しない。
+        return contextBinder.bind(contextFactory.createForLegacyAi());
     }
 
     public boolean allowsEngineer(Long engineerId, CopilotExecutionContext context) {

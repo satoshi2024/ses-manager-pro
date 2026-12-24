@@ -62,7 +62,7 @@ public class CustomerSearchProvider implements GlobalSearchProvider {
                 .title(c.getCompanyName())
                 .subtitle(c.getContactPerson())
                 .status(c.getCommercialFlow())
-                .url("/customer/detail?id=" + c.getId())
+                .url("/customer/" + c.getId())
                 .updatedAt(c.getUpdatedAt())
                 .build()).collect(Collectors.toList());
     }

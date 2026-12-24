@@ -188,6 +188,31 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
     List<ExpenseRequest> selectApprovedByTenant(@Param("tenantId") String tenantId,
                                                 @Param("limit") int limit);
 
+    /**
+     * 同じ領収書ファイル（最新版のSHA-256一致）が使われている他の経費の件数（#1137）。
+     * tenant境界は要員行の所有権で判定し、却下・取下げで終端した経費は二重払いの
+     * 対象にならないため数えない。下書きも含める（申請前の注意のため）。
+     */
+    @Select("""
+        SELECT COUNT(DISTINCT er.id) FROM t_expense_request er
+        JOIN t_engineer e ON e.id = er.engineer_id AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
+        JOIN t_document_version v ON v.document_id = er.receipt_document_id
+             AND v.tenant_id = #{tenantId} AND v.deleted_flag = 0 AND v.sha256 = #{sha256}
+             AND v.version_no = (SELECT MAX(v2.version_no) FROM t_document_version v2
+                                  WHERE v2.document_id = v.document_id
+                                    AND v2.tenant_id = #{tenantId} AND v2.deleted_flag = 0)
+        WHERE er.id <> #{expenseId} AND er.deleted_flag = 0
+          AND er.receipt_document_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM t_approval_request ar
+               WHERE ar.id = er.approval_request_id AND ar.tenant_id = #{tenantId}
+                 AND ar.deleted_flag = 0 AND ar.status IN ('rejected', 'withdrawn')
+          )
+        """)
+    int countDuplicateReceiptExpenses(@Param("tenantId") String tenantId,
+                                      @Param("expenseId") Long expenseId,
+                                      @Param("sha256") String sha256);
+
     /** PWAのbaseVersion確認とdomain更新を同一transactionで直列化する。 */
     @Select("SELECT * FROM t_expense_request WHERE id = #{id} AND deleted_flag = 0 FOR UPDATE")
     ExpenseRequest selectByIdForUpdate(@Param("id") Long id);

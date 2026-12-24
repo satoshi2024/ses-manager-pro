@@ -49,7 +49,7 @@
                 <div class="card-body p-4 text-center">
                     <div id="det-avatar" class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center mx-auto mb-2 shadow overflow-hidden" style="width: 100px; height: 100px; font-size: 2.5rem; white-space: nowrap;"></div>
                     <div class="mb-3">
-                        <input type="file" id="det-photo-input" accept="image/png,image/jpeg" class="d-none" onchange="uploadPhoto(this)">
+                        <input type="file" id="det-photo-input" accept="image/png,image/jpeg" class="d-none" onchange="uploadPhoto(this)" th:aria-label="#{engineer.photo.upload}">
                         <button class="btn btn-sm btn-outline-secondary px-2 py-0 engineer-detail-action tap-target-32" onclick="document.getElementById('det-photo-input').click()" th:title="#{engineer.photo.upload}" disabled>
                             <i class="bi bi-camera me-1"></i><th:block th:text="#{engineer.photo}">写真</th:block>
                         </button>
@@ -57,7 +57,7 @@
                     <h5 class="text-white fw-bold mb-1" id="det-name"></h5>
                     <div class="d-flex justify-content-center align-items-center mb-3 gap-3">
                         <div id="det-status"></div>
-                        <button class="btn btn-sm btn-outline-info px-2 py-0 engineer-detail-action tap-target-32" onclick="openSkillModal()" th:title="#{engineer.skill.edit}" disabled><i class="bi bi-pencil"></i></button>
+                        <button sec:authorize="hasAnyRole('管理者','HR')" class="btn btn-sm btn-outline-info px-2 py-0 engineer-detail-action tap-target-32" onclick="openSkillModal()" th:title="#{engineer.skill.edit}" disabled><i class="bi bi-pencil"></i></button>
                     </div>
                     
                     <div class="d-flex flex-wrap justify-content-center gap-2 mb-4" id="det-skills"></div>
@@ -194,7 +194,7 @@
                 <div class="card-body">
                     <div id="account-link-current" class="mb-2 text-light small"></div>
                     <div id="account-link-form" class="d-none">
-                        <select id="account-link-select" class="form-select form-select-sm mb-2"></select>
+                        <select id="account-link-select" class="form-select form-select-sm mb-2" th:aria-label="#{engineer.accountLink.select}"></select>
                         <!-- 候補0件のときに理由を出す。空のセレクトだけを見せて黙って失敗させない。 -->
                         <div id="account-link-hint" class="alert alert-warning py-2 px-2 small mb-2 d-none"></div>
                         <button id="account-link-button" class="btn btn-sm btn-primary" onclick="linkAccount()" th:text="#{engineer.accountLink.link}">紐付け</button>
@@ -344,7 +344,7 @@
                     <!-- Email Template Selector -->
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                         <span class="badge bg-secondary text-light border border-dark"><i class="bi bi-envelope-paper me-1"></i><th:block th:text="#{ai.assistant.proposalMode}">提案文作成モード</th:block></span>
-                        <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" id="chat-template-select" style="flex: 0 1 20rem; min-width: 0;">
+                        <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" id="chat-template-select" style="flex: 0 1 20rem; min-width: 0;" th:aria-label="#{ai.assistant.selectTemplate}">
                             <option value="" th:text="#{ai.assistant.selectTemplate}">(テンプレートを選択...)</option>
                             <!-- API (/api/email-templates) が実テンプレートを埋める。固定 value=1/2 は誤送信になる -->
                         </select>
@@ -355,8 +355,8 @@
                     
                     <!-- Text Input -->
                     <div class="input-group">
-                        <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chat-input" rows="2" th:placeholder="#{ai.assistant.placeholder.input}" style="resize: none;"></textarea>
-                        <button class="btn btn-primary px-4" type="button" id="chat-send-btn" onclick="sendChatMessage()">
+                        <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chat-input" rows="2" th:placeholder="#{ai.assistant.placeholder.input}" style="resize: none;" th:aria-label="#{ai.assistant.placeholder.input}"></textarea>
+                        <button class="btn btn-primary px-4" type="button" id="chat-send-btn" onclick="sendChatMessage()" th:aria-label="#{a11y.send}" aria-label="送信">
                             <i class="bi bi-send-fill"></i>
                         </button>
                     </div>
@@ -366,7 +366,7 @@
     </div>
 
     <!-- Skill Edit Modal -->
-    <div class="modal fade" id="skillEditModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="skillEditModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
@@ -415,34 +415,34 @@
                         <input type="hidden" id="car-id">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small"><th:block th:text="#{engineer.career.periodFrom}">期間(開始)</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="car-periodFrom"><th:block th:text="#{engineer.career.periodFrom}">期間(開始)</th:block> <span class="text-danger">*</span></label>
                                 <input type="date" id="car-periodFrom" class="form-control form-control-dark bg-secondary text-white border-dark" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{engineer.career.periodTo}">期間(終了)</label>
+                                <label class="form-label text-muted small" th:text="#{engineer.career.periodTo}" for="car-periodTo">期間(終了)</label>
                                 <input type="date" id="car-periodTo" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{engineer.career.projectName}">案件名</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="car-projectName"><th:block th:text="#{engineer.career.projectName}">案件名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" id="car-projectName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200" required>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{engineer.career.industry}">顧客業種</label>
+                                <label class="form-label text-muted small" th:text="#{engineer.career.industry}" for="car-clientIndustry">顧客業種</label>
                                 <input type="text" id="car-clientIndustry" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{engineer.career.role}">役割</label>
+                                <label class="form-label text-muted small" th:text="#{engineer.career.role}" for="car-role">役割</label>
                                 <input type="text" id="car-role" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{engineer.career.teamSize}">チーム規模 (人)</label>
+                            <label class="form-label text-muted small" th:text="#{engineer.career.teamSize}" for="car-teamSize">チーム規模 (人)</label>
                             <input type="number" id="car-teamSize" class="form-control form-control-dark bg-secondary text-white border-dark" min="1">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{engineer.career.techStack}">技術スタック</label>
+                            <label class="form-label text-muted small" th:text="#{engineer.career.techStack}" for="car-techStack">技術スタック</label>
                             <input type="text" id="car-techStack" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="500" th:placeholder="#{engineer.career.placeholder.techStack}">
                         </div>
                         <div class="mb-3">
@@ -458,20 +458,20 @@
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{skillSheet.environment.os}">環境 OS</label>
+                                <label class="form-label text-muted small" th:text="#{skillSheet.environment.os}" for="car-os">環境 OS</label>
                                 <input type="text" id="car-os" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{skillSheet.environment.db}">環境 DB</label>
+                                <label class="form-label text-muted small" th:text="#{skillSheet.environment.db}" for="car-db">環境 DB</label>
                                 <input type="text" id="car-db" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{skillSheet.environment.framework}">環境 FW</label>
+                                <label class="form-label text-muted small" th:text="#{skillSheet.environment.framework}" for="car-framework">環境 FW</label>
                                 <input type="text" id="car-framework" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{engineer.career.description}">業務内容・実績</label>
+                            <label class="form-label text-muted small" th:text="#{engineer.career.description}" for="car-description">業務内容・実績</label>
                             <textarea id="car-description" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3"></textarea>
                         </div>
                     </form>
@@ -494,7 +494,7 @@
                 <div class="modal-body p-4">
                     <form id="sales-rep-form">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{engineerSales.salesUser}">担当営業</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="sr-salesUserId"><th:block th:text="#{engineerSales.salesUser}">担当営業</th:block> <span class="text-danger">*</span></label>
                             <select id="sr-salesUserId" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <!-- JS Populated -->
                             </select>
@@ -504,7 +504,7 @@
                             <label class="form-check-label text-light" for="sr-primaryFlag" th:text="#{engineerSales.setPrimary}">主担当にする</label>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{engineerSales.remarks}">備考</label>
+                            <label class="form-label text-muted small" th:text="#{engineerSales.remarks}" for="sr-remarks">備考</label>
                             <textarea id="sr-remarks" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                         </div>
                     </form>
@@ -657,6 +657,30 @@
     </div>
 
     <!-- 待遇の説明の記録 Modal（#1026。管理者・HRだけ） -->
+    <!-- 受領確認（#1092。受け取った日とメモを入れてから記録する） -->
+    <div class="modal fade" id="hiring-treatment-confirm-modal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-card border-dark">
+                <div class="modal-header border-dark">
+                    <h6 class="modal-title text-white fw-bold" th:text="#{cpp.document.confirm}">受領確認</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small" th:text="#{cpp.document.confirmHint}">実際に受け取った日とメモを入れて記録します。記録後は変更できません</p>
+                    <input type="hidden" id="hiring-treatment-confirm-delivery-id">
+                    <label class="form-label text-muted small" for="hiring-treatment-confirm-received-date" th:text="#{cpp.document.receivedDate}">受け取った日</label>
+                    <input type="date" id="hiring-treatment-confirm-received-date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark mb-3">
+                    <label class="form-label text-muted small" for="hiring-treatment-confirm-note" th:text="#{cpp.document.confirmationNote}">メモ</label>
+                    <textarea id="hiring-treatment-confirm-note" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-success btn-sm" onclick="submitConfirmHiringTreatmentStatement()" th:text="#{cpp.document.confirm}">受領確認</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="treatmentExplanationModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
@@ -716,7 +740,7 @@
                         <input type="hidden" id="fu-id">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small"><th:block th:text="#{engineerFollowup.type}">種別</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="fu-followupType"><th:block th:text="#{engineerFollowup.type}">種別</th:block> <span class="text-danger">*</span></label>
                                 <select id="fu-followupType" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                     <option value="1on1" th:text="#{engineerFollowup.type.oneOnOne}">1on1</option>
                                     <option value="面談" th:text="#{engineerFollowup.type.interview}">面談</option>
@@ -724,13 +748,13 @@
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small"><th:block th:text="#{engineerFollowup.date}">実施日</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="fu-followupDate"><th:block th:text="#{engineerFollowup.date}">実施日</th:block> <span class="text-danger">*</span></label>
                                 <input type="date" id="fu-followupDate" class="form-control form-control-dark bg-secondary text-white border-dark" required>
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{engineerFollowup.satisfaction}">満足度</label>
+                                <label class="form-label text-muted small" th:text="#{engineerFollowup.satisfaction}" for="fu-satisfaction">満足度</label>
                                 <select id="fu-satisfaction" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="">-</option>
                                     <option value="1">1</option>
@@ -741,16 +765,16 @@
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{engineerFollowup.nextDate}">次回フォロー予定日</label>
+                                <label class="form-label text-muted small" th:text="#{engineerFollowup.nextDate}" for="fu-nextDate">次回フォロー予定日</label>
                                 <input type="date" id="fu-nextDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{engineerFollowup.topic}">トピック</label>
+                            <label class="form-label text-muted small" th:text="#{engineerFollowup.topic}" for="fu-topic">トピック</label>
                             <input type="text" id="fu-topic" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{engineerFollowup.content}">内容</label>
+                            <label class="form-label text-muted small" th:text="#{engineerFollowup.content}" for="fu-content">内容</label>
                             <textarea id="fu-content" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3"></textarea>
                         </div>
                     </form>
@@ -763,75 +787,7 @@
         </div>
     </div>
 
-    <!-- 配置計画モーダル（staffing-capacity-planning T077） -->
-    <div class="modal fade" id="staffingAllocationModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-            <div class="modal-content bg-card border-dark shadow-lg">
-                <div class="modal-header border-dark bg-dark">
-                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-calendar-range me-2 text-accent-green"></i><span th:text="#{staffing.timeline.title}">配置計画</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <form id="staffing-allocation-form">
-                        <input type="hidden" id="sa-id">
-                        <div class="mb-3 d-none" id="sa-engineer-select-wrap">
-                            <label class="form-label text-muted small"><span th:text="#{staffing.timeline.engineer}">要員</span> <span class="text-danger">*</span></label>
-                            <select id="sa-engineerId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
-                        </div>
-                        <div class="mb-3" id="sa-engineer-name-wrap">
-                            <label class="form-label text-muted small" th:text="#{staffing.timeline.engineer}">要員</label>
-                            <div class="text-white fw-bold" id="sa-engineer-name" data-engineer-id="">—</div>
-                        </div>
-                        <div class="row g-3 mb-3">
-                            <div class="col-md-4">
-                                <label class="form-label text-muted small"><span th:text="#{staffing.timeline.type}">配置種別</span> <span class="text-danger">*</span></label>
-                                <select id="sa-type" class="form-select form-select-dark bg-secondary text-white border-dark" onchange="SES_staffing.onTypeChanged()">
-                                    <option value="案件" th:text="#{staffing.timeline.type.project}">案件</option>
-                                    <option value="社内" th:text="#{staffing.timeline.type.internal}">社内</option>
-                                    <option value="待機" th:text="#{staffing.timeline.type.bench}">待機</option>
-                                </select>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.timeline.startDate}">開始日</label>
-                                <input type="date" id="sa-startDate" class="form-control form-control-dark bg-secondary text-white border-dark">
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.timeline.endDate}">終了日</label>
-                                <input type="date" id="sa-endDate" class="form-control form-control-dark bg-secondary text-white border-dark">
-                            </div>
-                        </div>
-                        <div class="row g-3 mb-3">
-                            <div class="col-md-4" id="sa-project-wrap">
-                                <label class="form-label text-muted small" th:text="#{staffing.timeline.project}">案件</label>
-                                <select id="sa-projectId" class="form-select form-select-dark bg-secondary text-white border-dark">
-                                    <option value="">—</option>
-                                </select>
-                            </div>
-                            <div class="col-md-4" id="sa-position-wrap">
-                                <label class="form-label text-muted small" th:text="#{staffing.timeline.position}">ポジション</label>
-                                <select id="sa-positionId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.timeline.percent}">配賦率(%)</label>
-                                <input type="number" id="sa-percent" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="100" value="100">
-                            </div>
-                        </div>
-                        <div class="mb-3 d-none" id="sa-internal-hint">
-                            <div class="text-muted small" th:text="#{staffing.timeline.internalHint}">社内/待機はポジションを指定せずに登録します</div>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{staffing.timeline.exceptionReason}">例外理由（過配賦時のみ）</label>
-                            <input type="text" id="sa-exceptionReason" class="form-control form-control-dark bg-secondary text-white border-dark">
-                        </div>
-                    </form>
-                </div>
-                <div class="modal-footer border-dark bg-dark">
-                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="SES_staffing.saveAllocation()" th:text="#{common.save}">保存</button>
-                </div>
-            </div>
-        </div>
-    </div>
+    <div th:replace="~{staffing/allocation-modal :: allocationModal}"></div>
 
     <!-- Skill Sheet Export Modal -->
     <div class="modal fade" id="skillSheetModal" tabindex="-1" aria-hidden="true">
@@ -861,12 +817,12 @@
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.template}">様式</label>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.template}" for="skillsheet-template">様式</label>
                         <select class="form-select bg-dark border-secondary text-light" id="skillsheet-template">
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.format}">出力形式</label>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.format}" for="skillsheet-format">出力形式</label>
                         <select class="form-select bg-dark border-secondary text-light" id="skillsheet-format">
                             <option value="PDF">PDF</option>
                             <option value="EXCEL">Excel</option>

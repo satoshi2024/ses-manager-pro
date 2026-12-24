@@ -15,6 +15,22 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('myMonth').value = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')
         ? month : myTodayJst().slice(0, 7);
     document.getElementById('myMonth').addEventListener('change', loadMyTimesheet);
+    // 圏外下書きが同期送信されたら表・合計を読み直す（#1241追加指摘）。
+    // 読み直しで入力中の日次フォームを消さないよう、値を退避して描画後に戻す。
+    window.addEventListener('ses:pwa-synced', event => {
+        const screens = (event.detail && event.detail.screens) || [];
+        if (!screens.includes('timesheet')) return;
+        const saved = {};
+        document.querySelectorAll('#myContracts input[id]').forEach(input => {
+            saved[input.id] = input.value;
+        });
+        loadMyTimesheet(() => {
+            Object.entries(saved).forEach(([id, value]) => {
+                const input = document.getElementById(id);
+                if (input) input.value = value;
+            });
+        });
+    });
     loadMyTimesheet();
 });
 
@@ -22,7 +38,7 @@ let myMonthValue = null;
 // 行データはインラインhandlerへ埋め込まず、contractIdをキーにJS Mapで保持する（保存型XSS対策 / R3R-16）。
 const myRowMap = new Map();
 
-function loadMyTimesheet() {
+function loadMyTimesheet(afterRender) {
     myMonthValue = document.getElementById('myMonth').value;
     // 403はこの画面で表示するため共通トーストを抑止する（#770。説明とトーストの二重表示防止）。
     SES.api.get('/api/my/timesheet', { month: myMonthValue }, { suppressForbiddenToast: true })
@@ -30,13 +46,17 @@ function loadMyTimesheet() {
             const rows = (data && data.rows) || [];
             renderMySummary(rows);
             renderMy(rows, data && data.engineerName);
+            if (typeof afterRender === 'function') afterRender();
         })
         .catch(err => {
             if (err && (err.status === 403 || err.message === 'Forbidden')) {
                 // 未紐付けの403だけ案内付きの説明を出す。それ以外の403（本当の権限エラー）は
                 // サーバーの文言をそのまま出し、未紐付けの説明で覆わない。
-                if (err.serverMessage && err.serverMessage === SES.i18n.t('error.my.notLinked')) {
-                    renderMyError({ code: 403, notLinked: true });
+                if (err.notLinked || (err.serverMessage && SES.myNotLinked.isMessage(err.serverMessage))) {
+                    // #1192: 案内は共通表示（SES.myNotLinked）に一本化し、ここでは二重に出さない。
+                    document.getElementById('myTimesheetSummary').innerHTML = '';
+                    document.getElementById('myContracts').innerHTML = '';
+                    SES.myNotLinked.show();
                 } else {
                     renderMyError({ code: 403, message: err.serverMessage
                         || SES.i18n.t('error.forbidden', 'アクセス権限がありません。') });
@@ -120,7 +140,7 @@ function renderMyError(data) {
         title.textContent = data.message || SES.i18n.t('error.my.notLinked');
         const guide = document.createElement('div');
         guide.className = 'small';
-        guide.textContent = SES.i18n.t('my.timesheet.notLinked.guide');
+        guide.textContent = SES.i18n.t('my.notLinked.guide');
         box.appendChild(title);
         box.appendChild(guide);
     } else {

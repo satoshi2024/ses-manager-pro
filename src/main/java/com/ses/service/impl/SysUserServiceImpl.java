@@ -253,7 +253,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (status == null || (status != 0 && status != 1)) {
             throw BusinessException.of(400, "error.user.invalidStatus");
         }
-        guardNotSelf(id, authentication, "自分自身のステータスは変更できません");
+        guardNotSelf(id, authentication, status == 0 ? "error.user.selfDisable" : "error.user.selfStatusChange");
         // RB-ADMIN-GUARD: 本番では全管理者と対象利用者の行を（tenant, id）昇順でX lockしてから変更前の起動時条件を取る。
         AdministratorContinuityGuard.Snapshot continuity = lockAdministratorContinuity("USER_STATUS", id);
         // E-2・E-3: 所属close（discoveryを伴う）を内包するためREAD_COMMITTEDで、対象利用者行を先にX lockする
@@ -285,7 +285,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void deleteUser(Long id, Authentication authentication) {
-        guardNotSelf(id, authentication, "自分自身は削除できません");
+        guardNotSelf(id, authentication, "error.user.selfDelete");
         // RB-ADMIN-GUARD: 本番では全管理者と対象利用者の行を（tenant, id）昇順でX lockしてから変更前の起動時条件を取る。
         AdministratorContinuityGuard.Snapshot continuity = lockAdministratorContinuity("USER_DELETE", id);
         // E-2・E-3: 所属close（discoveryを伴う）を内包するためREAD_COMMITTEDで、対象利用者行を先にX lockする
@@ -505,10 +505,12 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
     }
 
-    private void guardNotSelf(Long id, Authentication authentication, String message) {
+    private void guardNotSelf(Long id, Authentication authentication, String messageKey) {
         SysUser current = currentUser(authentication);
         if (current != null && current.getId().equals(id)) {
-            throw new BusinessException(message);
+            // 生文言を渡すと汎用の「入力内容を確認してください。」に置き換わるため、
+            // ロール自己変更（error.user.roleSelfChange）と同じく文言キーで拒む（#1193）。
+            throw BusinessException.of(400, messageKey);
         }
     }
 

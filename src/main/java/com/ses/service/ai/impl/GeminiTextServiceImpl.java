@@ -494,24 +494,33 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
         return generateWithUsage(prompt, maxOutputTokens, false);
     }
 
+    /**
+     * 送信前の設定検査（#1189）。APIキー未設定・宛先URLがallowlist外の場合は、
+     * 送る前に NOT_STARTED として止める。
+     */
+    @Override
+    public void assertSendConfiguration() {
+        String apiKey = aiConfig.getApiKey();
+        if (apiKey == null || apiKey.isBlank()) {
+            throw AiProviderFailureException.notStarted(400, "error.ai.apiKeyNotSet");
+        }
+        // SSRF対策: 宛先URLをallowlistで検証する（HTTPS/ホスト完全一致/443のみ）。
+        // 設定で ai.api-url を差し替えられても、既知ホスト以外へは送信しない（fail-closed）。
+        try {
+            outboundUrlGuard.validateExactHostHttpsUrl(resolvedApiUrl(), ALLOWED_HOSTS);
+        } catch (OutboundUrlException e) {
+            log.error("AIエンドポイントURLが許可allowlistに適合しません: reason={}", e.getMessage());
+            throw AiProviderFailureException.notStarted(500, "error.ai.endpointNotAllowed");
+        }
+    }
+
     /** JSONモード（AI-07）と用途別token上限・usage（AI-06）を1回のrequestで両立させる。 */
     @Override
     public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens, boolean requireJson) {
+        // gatewayの事前検査後も設定が変わり得るため、送信直前に同じ検査を繰り返す（二重防御）。
+        assertSendConfiguration();
         String apiKey = aiConfig.getApiKey();
-        if (apiKey == null || apiKey.isBlank()) {
-            throw BusinessException.of("error.ai.apiKeyNotSet");
-        }
-
         String apiUrl = resolvedApiUrl();
-
-        // SSRF対策: 送信直前に宛先URLをallowlistで検証する（HTTPS/ホスト完全一致/443のみ）。
-        // 設定で ai.api-url を差し替えられても、既知ホスト以外へは送信しない（fail-closed）。
-        try {
-            outboundUrlGuard.validateExactHostHttpsUrl(apiUrl, ALLOWED_HOSTS);
-        } catch (OutboundUrlException e) {
-            log.error("AIエンドポイントURLが許可allowlistに適合しません: reason={}", e.getMessage());
-            throw BusinessException.of(500, "error.ai.endpointNotAllowed");
-        }
 
         // リクエストボディ構築
         Map<String, Object> part = new HashMap<>();

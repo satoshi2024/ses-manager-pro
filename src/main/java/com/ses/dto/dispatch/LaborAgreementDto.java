@@ -24,4 +24,7 @@ public class LaborAgreementDto extends LaborAgreement {
 
     /** 有効期間の終わりから3年経ち、削除できるか。 */
     private boolean deletable;
+
+    /** 必須項目がそろっているか（#1095。不足時は一覧で未完成と知らせる）。 */
+    private boolean complete;
 }

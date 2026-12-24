@@ -11,6 +11,8 @@ import java.util.Set;
 public interface BreakGlassService {
     String INCIDENT_ID_ATTRIBUTE = "SES_BREAK_GLASS_INCIDENT_ID";
     String EXPIRES_AT_ATTRIBUTE = "SES_BREAK_GLASS_EXPIRES_AT";
+    /** 画面の帯に出す ticket（correlation ID。#1209）。 */
+    String TICKET_ATTRIBUTE = "SES_BREAK_GLASS_TICKET";
 
     enum BreakGlassDecision {
         ALLOW,

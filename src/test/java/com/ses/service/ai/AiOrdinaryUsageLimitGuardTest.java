@@ -119,6 +119,20 @@ class AiOrdinaryUsageLimitGuardTest {
     }
 
     @Test
+    void 設定検査で止まった未送信はtoken上限も利用者回数も消費しない() {
+        // #1189 NOT_STARTED のRESULT（見積り対象のbytes付き）と対応ATTEMPTは数えない。
+        AuditLog notStartedResult = result("tenant-a", TODAY,
+                "outcome=NOT_STARTED;reason=CONFIGURATION_ERROR;bytes=800;inTok=-;outTok=-;"
+                        + "thinkTok=-;totTok=-;yen=-;yenState=NOT_MEASURED;ms=1");
+        notStartedResult.setIdempotencyKey("attempt-not-started");
+        AuditLog notStartedAttempt = attempt(1L, "user", TODAY);
+        notStartedAttempt.setIdempotencyKey("attempt-not-started");
+        AiOrdinaryUsageLimitGuard guard = guard(config(1_000, 1_000, 1),
+                List.of(notStartedAttempt, notStartedResult));
+        guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 100, 100).close();
+    }
+
+    @Test
     void 送信中の予約も上限判定に含める() {
         AiOrdinaryUsageLimitGuard guard = guard(config(1_000, 0, 0), List.of());
         var first = guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 400, 400);

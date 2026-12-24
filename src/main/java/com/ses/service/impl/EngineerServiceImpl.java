@@ -338,6 +338,15 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
      */
     private void fillUnsentAlwaysFields(Engineer engineer, Engineer old, Long peekedOrganizationId) {
         java.util.Set<String> present = engineer.getPresentAlwaysFields();
+        if (engineer.getGender() == null && !present.contains("gender")) {
+            engineer.setGender(old.getGender());
+        }
+        if (engineer.getBirthDate() == null && !present.contains("birthDate")) {
+            engineer.setBirthDate(old.getBirthDate());
+        }
+        if (engineer.getNationality() == null && !present.contains("nationality")) {
+            engineer.setNationality(old.getNationality());
+        }
         if (engineer.getPrefecture() == null && !present.contains("prefecture")) {
             engineer.setPrefecture(old.getPrefecture());
         }

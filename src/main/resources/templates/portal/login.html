@@ -16,6 +16,8 @@
         <h2 th:text="#{portal.login.title}">ログイン</h2>
         <div class="alert alert-success" id="acceptedNotice" role="status" th:if="${param.accepted != null}"
              th:text="#{portal.login.accepted}">登録が完了しました。メールアドレスとパスワードでログインしてください。</div>
+        <div class="alert alert-success" id="passwordResetNotice" role="status" th:if="${param.passwordReset != null}"
+             th:text="#{portal.login.passwordResetDone}">パスワードを設定しました。新しいパスワードでログインしてください。</div>
         <div class="alert alert-danger d-none" id="loginError" role="alert" aria-live="polite"></div>
         <form id="loginForm" novalidate>
             <div class="mb-3">
@@ -39,6 +41,9 @@
         </form>
         <p class="portal-note mt-3">
             <a th:href="@{/portal/accept-invitation}" th:text="#{portal.login.acceptInvitationLink}">招待を受けた方はこちら</a>
+        </p>
+        <p class="portal-note">
+            <a th:href="@{/portal/forgot-password}" th:text="#{portal.login.forgotPassword}">パスワードを忘れた方はこちら</a>
         </p>
     </section>
 

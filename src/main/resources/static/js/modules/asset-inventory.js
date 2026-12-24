@@ -5,10 +5,15 @@ $(function () {
     'use strict';
 
     let currentRunId = null;
+    let currentRunStatus = null;
+    let currentItems = [];
     const startModal = new bootstrap.Modal(document.getElementById('startModal'));
     const checkModal = new bootstrap.Modal(document.getElementById('checkModal'));
 
-    loadRuns();
+    // 棚卸しは管理者・HR・マネージャーのみ（#1194）。営業には案内だけ出し、403になるAPIを呼ばない。
+    if (document.getElementById('asset-inventory-view-permission') !== null) {
+        loadRuns();
+    }
 
     $('#btnOpenStartModal').on('click', function () {
         $('#startForm')[0].reset();
@@ -80,6 +85,17 @@ $(function () {
 
     $('#btnCompleteRun').on('click', function () {
         if (!currentRunId) return;
+        // 未確認が残る棚卸しは確定させない（#1159。件数を出して止める）。
+        const unchecked = currentItems.filter(it => !it.discrepancyType || it.discrepancyType === 'UNCHECKED').length;
+        if (unchecked > 0) {
+            Swal.fire({
+                title: SES.i18n.t('asset.inventory.confirm.uncheckedTitle', [unchecked]),
+                text: SES.i18n.t('asset.inventory.confirm.uncheckedText'),
+                icon: 'warning',
+                confirmButtonText: SES.i18n.t('common.cancel')
+            });
+            return;
+        }
 
         Swal.fire({
             title: SES.i18n.t('asset.inventory.confirm.completeTitle'),
@@ -102,6 +118,9 @@ $(function () {
                         } else {
                             SES.toast.error(res.message || SES.i18n.t('asset.inventory.msg.completeFailed'));
                         }
+                    },
+                    error: function (xhr) {
+                        SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.inventory.msg.completeFailed'));
                     }
                 });
             }
@@ -169,6 +188,7 @@ $(function () {
 
     function openRunDetail(id, title, status) {
         currentRunId = id;
+        currentRunStatus = status;
         $('#detailTitle').text(SES.i18n.t('asset.inventory.detailTitleWithName', [title]));
         $('#detailStatus').text(runStatusLabel(status)).removeClass('bg-primary bg-success').addClass(status === 'COMPLETED' ? 'bg-success' : 'bg-primary');
         $('#btnCompleteRun').prop('disabled', status === 'COMPLETED');
@@ -189,6 +209,7 @@ $(function () {
     }
 
     function renderItemsTable(items) {
+        currentItems = items || [];
         const tbody = $('#inventoryItemTableBody');
         tbody.empty();
 
@@ -215,9 +236,9 @@ $(function () {
                     </td>
                     <td><small class="text-muted">${it.checkedAt ? it.checkedAt.replace('T', ' ').substring(0, 16) : escapeHtml(SES.i18n.t('asset.inventory.notChecked'))}</small></td>
                     <td class="text-end">
-                        <button class="btn btn-outline-info btn-sm btn-item-check" data-id="${it.id}" data-type="${it.discrepancyType}" data-obs-status="${it.observedStatus || ''}" data-obs-loc="${it.observedLocation || ''}" data-reason="${escapeHtml(it.discrepancyReason || '')}" data-action="${escapeHtml(it.resolutionAction || '')}">
+                        ${currentRunStatus === 'COMPLETED' ? '' : `<button class="btn btn-outline-info btn-sm btn-item-check" data-id="${it.id}" data-type="${it.discrepancyType}" data-obs-status="${it.observedStatus || ''}" data-obs-loc="${it.observedLocation || ''}" data-reason="${escapeHtml(it.discrepancyReason || '')}" data-action="${escapeHtml(it.resolutionAction || '')}">
                             ${escapeHtml(SES.i18n.t('asset.inventory.checkInput'))}
-                        </button>
+                        </button>`}
                     </td>
                 </tr>
             `);

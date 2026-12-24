@@ -262,6 +262,97 @@ class DocumentExportServiceImplTest {
         assertTrue(manifest.contains(",MATCH,5_v1_empty.txt"), manifest);
     }
 
+    // #1227: 法定帳票4種・待遇まわりは営業/マネージャー/未知roleの税務ZIPへ
+    // 実体もmanifest行も出さない（SQL除外が効かない場合の二重防御も含めて検証）。
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"営業", "マネージャー", "要員", "未知role"})
+    void exportTaxZip_管理者HR以外は法定帳票と待遇文書を含めない(String role) throws Exception {
+        loginAs(role);
+        try {
+            List<Document> docs = new java.util.ArrayList<>();
+            long id = 10L;
+            for (String type : List.of("DISPATCH_LEDGER", "DISPATCH_NOTICE",
+                    "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
+                    "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
+                    "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL")) {
+                Document doc = document(id, "CONFIRMED");
+                doc.setDocumentType(type);
+                doc.setTitle("制限文書" + id);
+                docs.add(doc);
+                // mapperが返してしまっても開かれないこと（lenient: 呼ばれないのが正）
+                org.mockito.Mockito.lenient()
+                        .when(documentVersionMapper.findByTenantAndDocumentId("default", id))
+                        .thenReturn(List.of(version(id, "key-" + id,
+                                type + "-2-FULL.pdf", sha256Hex(new byte[0]), "CLEAN")));
+                id++;
+            }
+            Document contract = document(99L, "CONFIRMED");
+            docs.add(contract);
+            when(documentMapper.selectList(any())).thenReturn(docs);
+            when(documentVersionMapper.findByTenantAndDocumentId("default", 99L))
+                    .thenReturn(List.of(version(99L, "key-99", "contract.pdf",
+                            sha256Hex("c".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN")));
+            when(documentStorage.open("key-99")).thenReturn(
+                    new ByteArrayInputStream("c".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+            // 種別を明示検索しても同じ（母集団除外で空になる）
+            DocumentSearchQuery query = new DocumentSearchQuery();
+            query.setDocumentType("DISPATCH_LEDGER");
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            exportService.exportTaxZip(query, baos);
+
+            java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+            assertEquals(java.util.Set.of("files/99_v1_contract.pdf", "manifest.csv"),
+                    entries.keySet(), role + " のZIPに制限文書の実体が入らないこと");
+            String manifest = new String(entries.get("manifest.csv"),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(manifest.contains("DISPATCH_LEDGER"), manifest);
+            assertFalse(manifest.contains("FULL"), manifest);
+            assertFalse(manifest.contains("制限文書"), manifest);
+            org.mockito.Mockito.verify(documentStorage, org.mockito.Mockito.never())
+                    .open(org.mockito.ArgumentMatchers.argThat(
+                            key -> key != null && !key.equals("key-99")));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    // #1227: 管理者・HRは従来どおり法定帳票もZIPに含める（緩めも締め過ぎもしない）。
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"管理者", "HR"})
+    void exportTaxZip_管理者HRは法定帳票を含める(String role) throws Exception {
+        loginAs(role);
+        try {
+            Document ledger = document(52L, "CONFIRMED");
+            ledger.setDocumentType("DISPATCH_LEDGER");
+            when(documentMapper.selectList(any())).thenReturn(List.of(ledger));
+            when(documentVersionMapper.findByTenantAndDocumentId("default", 52L))
+                    .thenReturn(List.of(version(52L, "key-52", "DISPATCH_LEDGER-2-FULL.pdf",
+                            sha256Hex("L".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN")));
+            when(documentStorage.open("key-52")).thenReturn(
+                    new ByteArrayInputStream("L".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+            java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+            assertTrue(entries.containsKey("files/52_v1_DISPATCH_LEDGER-2-FULL.pdf"),
+                    entries.keySet().toString());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private void loginAs(String role) {
+        var authorities = List.of(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role));
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(new org.springframework.security.authentication
+                        .UsernamePasswordAuthenticationToken("user", null, authorities));
+    }
+
     private Document document(Long id, String status) {
         Document doc = new Document();
         doc.setId(id);

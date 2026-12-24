@@ -11,8 +11,8 @@ const QUOTATION_TRANSITIONS = {
 let quotationRecordsById = {};
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadQuotations(1);
-    document.getElementById('btnSearchQuotation').addEventListener('click', () => loadQuotations(1));
+    loadQuotations(SES.listState.page());
+    document.getElementById('btnSearchQuotation').addEventListener('click', () => { SES.listState.sync(1); loadQuotations(1); });
     // 検索欄でEnterを押したときも検索する（契約管理・書類保管など他一覧と同じsubmit方式 / #182）。
     // IME変換確定のEnterではブラウザがform submitを発火しないため、変換中Enterで誤検索しない。
     document.getElementById('searchForm').addEventListener('submit', (event) => {
@@ -235,7 +235,11 @@ function loadQuotations(page = 1) {
     if (status) url += '&status=' + encodeURIComponent(status);
 
     fetch(url).then(res => res.json()).then(data => {
-        if (data.code !== 200) return;
+        if (data.code !== 200) {
+            // 空の表のままにせず、失敗と再試行を残す（#1232）
+            SES.listLoadError.show('#quotationTable tbody', 7, function() { loadQuotations(page); });
+            return;
+        }
         const tbody = document.querySelector('#quotationTable tbody');
         tbody.innerHTML = '';
         
@@ -270,6 +274,11 @@ function loadQuotations(page = 1) {
                     const btnCls = t === '失注' ? 'btn-outline-secondary' : 'btn-outline-success';
                     actions += `<button type="button" class="btn btn-sm ${btnCls} text-nowrap" onclick="changeQuotationStatus(${q.id}, '${t}')">${SES.escapeHtml(label)}</button>`;
                 });
+                // #1128: 受注した見積から注文を作る入口（注文画面の ?quotationId= 受け側へ）。
+                // 承認待ち中は受注が確定していないため出さない。契約ドラフトの有無とは別。
+                if (q.status === '受注' && !approvalPending) {
+                    actions += `<a href="/sales-order?quotationId=${q.id}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.btn.createSalesOrder', '注文を作る'))}</a>`;
+                }
                 // #762: 同じ見積の契約が既にある場合はドラフト生成を申請させない（冪等返却になるだけのため）。
                 if (q.status === '受注' && !approvalPending && !q.contractExists) {
                     actions += `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="createQuotationDraft(${q.id})">${SES.escapeHtml(SES.i18n.t('quotation.btn.createDraft', '契約ドラフト生成を申請'))}</button>`;
@@ -293,6 +302,9 @@ function loadQuotations(page = 1) {
         if (data.data.total !== undefined) {
             renderPagination(data.data, 'loadQuotations');
         }
+    }).catch(err => {
+        console.error('Failed to load quotations', err);
+        SES.listLoadError.show('#quotationTable tbody', 7, function() { loadQuotations(page); });
     });
 }
 

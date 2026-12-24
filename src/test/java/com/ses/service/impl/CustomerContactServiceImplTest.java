@@ -162,6 +162,40 @@ class CustomerContactServiceImplTest {
                 eq("090-1234-5678"), any());
     }
 
+    /** #1217: 主担当の解決はメールのある主担当だけを返し、表示マスクを掛けない。 */
+    @Test
+    void resolvePrimaryRecipientはメールのある主担当を返す() {
+        CustomerContactServiceImpl service = service();
+        CustomerContact primaryWithoutEmail = contact("[]");
+        primaryWithoutEmail.setId(2L);
+        primaryWithoutEmail.setPrimaryFlag(1);
+        primaryWithoutEmail.setEmail(null);
+        CustomerContact primary = contact("[]");
+        primary.setId(3L);
+        primary.setPrimaryFlag(1);
+        primary.setEmail("primary@example.com");
+        CustomerContact other = contact("[]");
+        other.setId(4L);
+        other.setEmail("other@example.com");
+        when(mapper.selectListForTenant(eq(10L), eq("default"), eq("有効"), any(), any()))
+                .thenReturn(List.of(primaryWithoutEmail, primary, other));
+
+        var recipient = service.resolvePrimaryRecipient(10L, LocalDate.of(2026, 1, 1));
+
+        assertEquals(3L, recipient.contactId());
+        assertEquals("primary@example.com", recipient.email());
+    }
+
+    @Test
+    void resolvePrimaryRecipientは主担当が居なければnullを返す() {
+        CustomerContactServiceImpl service = service();
+        when(mapper.selectListForTenant(eq(10L), eq("default"), eq("有効"), any(), any()))
+                .thenReturn(List.of(contact("[]")));
+
+        org.junit.jupiter.api.Assertions.assertNull(
+                service.resolvePrimaryRecipient(10L, LocalDate.of(2026, 1, 1)));
+    }
+
     private CustomerContactServiceImpl service() {
         AccountingTenantContextHolder.setTenantId("default");
         SecurityContextHolder.getContext().setAuthentication(

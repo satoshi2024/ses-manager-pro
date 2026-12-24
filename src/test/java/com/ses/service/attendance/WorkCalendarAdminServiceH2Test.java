@@ -89,12 +89,12 @@ class WorkCalendarAdminServiceH2Test {
     @Test
     void 全社の暦は曜日の規則と祝日から日を作り全社の暦として読める() {
         WorkCalendarSaveResult result = service.create(company("2027年度", FROM, TO,
-                "2027-04-29,昭和の日\n2027-05-02,日曜に重なる祝日\n2028-04-29,期間の外\n読めない行,x"));
+                "2027-04-29,昭和の日\n2027-05-02,日曜に重なる祝日\n2028-04-29,期間の外"));
 
         assertThat(result.isSaved()).isTrue();
         assertThat(result.getChangedDays()).isEqualTo(366);
         assertThat(result.getSkippedHolidays()).isEqualTo(1);
-        assertThat(result.getInvalidHolidayLines()).containsExactly(4);
+        assertThat(result.getInvalidHolidayLines()).isEmpty();
         Map<LocalDate, WorkCalendarDayDto> days = days(result.getId());
         assertThat(days.get(MONDAY).getDayType()).isEqualTo("通常");
         assertThat(days.get(MONDAY).getScheduledMinutes()).isEqualTo(480);
@@ -111,6 +111,25 @@ class WorkCalendarAdminServiceH2Test {
         assertThatThrownBy(() -> attendanceCalculator.calculate(MONDAY, engineerId, 1L, organizationId,
                 LocalTime.of(9, 0), LocalTime.of(18, 0), List.of(), 0)).isInstanceOf(BusinessException.class);
         assertThat(audits(result.getId())).containsExactly("WORK_CALENDAR_CREATED");
+    }
+
+    @Test
+    void 祝日の一覧に誤りや重なりがあると表を作らず行番号で断る() {
+        // #1073: 誤りの無い行だけで有効な表を作らない
+        assertError(() -> service.create(company("誤り", FROM, TO,
+                        "2027-04-29,昭和の日\n2027-13-40,誤り\n\n2027-05-03,憲法記念日\n2027-05-03,憲法記念日その2\nabc")),
+                400, "error.workCalendar.holidayInvalidLines");
+        assertError(() -> service.create(company("重なり", FROM, TO,
+                        "2027-04-29,昭和の日\n2027-04-29,昭和の日その2")),
+                400, "error.workCalendar.holidayDuplicateLines");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_work_calendar", Integer.class)).isZero();
+
+        // 既存の表への祝日の適用でも同じく断り、既存の日を変えない
+        Long id = service.create(company("2027年度", FROM, TO, null)).getId();
+        assertError(() -> service.applyHolidays(id,
+                        new WorkCalendarHolidayRequest("2027-04-29,昭和の日\n2027-04-29,重なり", "所定休日", 0, true)),
+                400, "error.workCalendar.holidayDuplicateLines");
+        assertThat(days(id).get(LocalDate.of(2027, 4, 29)).getDayName()).isNull();
     }
 
     @Test

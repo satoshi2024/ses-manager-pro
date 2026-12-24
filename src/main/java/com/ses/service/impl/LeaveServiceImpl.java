@@ -30,6 +30,7 @@ import com.ses.service.attendance.AttendanceCalculator;
 import com.ses.service.attendance.AttendanceScopeResolver;
 import com.ses.service.attendance.AttendanceScopeSnapshot;
 import com.ses.service.leave.LeaveApprovalAdapter;
+import com.ses.service.leave.LeaveAttendanceConflict;
 import com.ses.service.leave.LeaveMinutesCalculator;
 import com.ses.service.security.OrganizationScopeService;
 import com.ses.service.security.epoch.ActorShareLock;
@@ -91,6 +92,10 @@ public class LeaveServiceImpl implements LeaveService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ApprovalActionMapper approvalActionMapper;
 
+    /** 出勤記録との競合判定（#1134）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EmployeeAttendanceMapper employeeAttendanceMapper;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LeaveApplicationResult apply(LeaveApplyRequest request) {
@@ -117,6 +122,8 @@ public class LeaveServiceImpl implements LeaveService {
             throw BusinessException.of(400, "error.leave.zeroMinutes");
         }
         assertNoClosedMonth(engineerId, leave);
+        // #1134: 出勤記録がある日の全日休暇・勤怠承認済の月の休暇は申請時点で止める。
+        LeaveAttendanceConflict.assertNoConflict(leave, employeeAttendanceMapper, attendanceMonthMapper);
         // NF01 細粒度epoch計画 §3.5 規則1: 申請行・承認申請のinsertで外部キー検査が付ける共有lockを、重複検査の要員行（rank 7）の
         // X lockより前に、rankの順（3 S{申請者本人} → 6 S{組織} → 7 X{要員}）で取っておく。
         // - 申請者本人の利用者行（rank 3）: 申請行の created_by・承認申請の applicant_id が参照する。後から付くと、退社完了
@@ -241,6 +248,7 @@ public class LeaveServiceImpl implements LeaveService {
         }
         // 差戻し後に月が締まった場合は再提出も拒否する（#741）。
         assertNoClosedMonth(leave.getEngineerId(), leave);
+        LeaveAttendanceConflict.assertNoConflict(leave, employeeAttendanceMapper, attendanceMonthMapper);
         approvalEngineService.resubmit(approval.getId(), SecurityUtils.currentUserId(),
                 Map.of("leaveType", leave.getLeaveType(),
                         "startDate", leave.getStartDate().toString(),
@@ -318,7 +326,8 @@ public class LeaveServiceImpl implements LeaveService {
         LeaveLedger row = LeaveLedger.builder()
                 .engineerId(request.getEngineerId())
                 .legalEntityId(snapshot.legalEntityId())
-                .leaveType(request.getLeaveType())
+                // #1133: 半休・時間休名義の付与は有給残数として記録する（独立残数を作らない）。
+                .leaveType(LeaveMinutesCalculator.balanceType(request.getLeaveType()))
                 .ledgerType("GRANT")
                 .amountMinutes(request.getAmountMinutes())
                 .entryDate(request.getEntryDate())
@@ -352,7 +361,15 @@ public class LeaveServiceImpl implements LeaveService {
         List<LeaveBalanceDto> result = new ArrayList<>();
         String types = systemConfigService.getString("leave.balance.types", "有給,半休,時間休,代休,特別休暇");
         List<String> typeList = types == null ? List.<String>of() : Arrays.asList(types.split(","));
+        // #1133: 半休・時間休は有給残数を共有するため、残数表示は有給の1行にまとめる
+        // （半休・時間休の残数0行を並べると、使える残数が無いように見える）。
+        java.util.LinkedHashSet<String> balanceTypes = new java.util.LinkedHashSet<>();
         for (String type : typeList) {
+            if (type != null && !type.isBlank()) {
+                balanceTypes.add(LeaveMinutesCalculator.balanceType(type.trim()));
+            }
+        }
+        for (String type : balanceTypes) {
             LeaveBalanceDto dto = new LeaveBalanceDto();
             dto.setLeaveType(type);
             if ("internal".equals(mode)) {
@@ -552,7 +569,10 @@ public class LeaveServiceImpl implements LeaveService {
             return;
         }
         String types = systemConfigService.getString("leave.balance.types", "有給,半休,時間休,代休,特別休暇");
-        if (types == null || !Arrays.asList(types.split(",")).contains(leaveType)) {
+        // #1133: 半休・時間休は有給残数で判定する。設定に有給・半休・時間休のいずれかが
+        // 含まれていれば有給残数の管理対象とする。
+        List<String> configured = types == null ? List.of() : Arrays.asList(types.split(","));
+        if (configured.stream().noneMatch(LeaveMinutesCalculator.balanceGroupTypes(leaveType)::contains)) {
             return;
         }
         // #644: 台帳の残数だけでは申請中の分が二重に使え、承認の時点で初めて失敗していた。
@@ -581,7 +601,8 @@ public class LeaveServiceImpl implements LeaveService {
     private int pendingMinutes(Long engineerId, String leaveType, boolean lock) {
         LambdaQueryWrapper<LeaveRequest> query = new LambdaQueryWrapper<LeaveRequest>()
                 .eq(LeaveRequest::getEngineerId, engineerId)
-                .eq(LeaveRequest::getLeaveType, leaveType)
+                // #1133: 有給・半休・時間休の申請中分は同じ有給残数を引くため合算する。
+                .in(LeaveRequest::getLeaveType, LeaveMinutesCalculator.balanceGroupTypes(leaveType))
                 .in(LeaveRequest::getStatus, List.of(APPLIED, RETURNED));
         if (lock) {
             query.last("FOR UPDATE");
@@ -689,7 +710,8 @@ public class LeaveServiceImpl implements LeaveService {
     private int balanceMinutes(Long engineerId, String leaveType, boolean lock) {
         LambdaQueryWrapper<LeaveLedger> query = new LambdaQueryWrapper<LeaveLedger>()
                 .eq(LeaveLedger::getEngineerId, engineerId)
-                .eq(LeaveLedger::getLeaveType, leaveType)
+                // #1133: 旧データの半休・時間休名義の台帳も有給残数へ合算する。
+                .in(LeaveLedger::getLeaveType, LeaveMinutesCalculator.balanceGroupTypes(leaveType))
                 .orderByAsc(LeaveLedger::getId);
         if (lock) {
             query.last("FOR UPDATE");
@@ -739,6 +761,11 @@ public class LeaveServiceImpl implements LeaveService {
                     dto.setReason(leave.getReason());
                     dto.setStatus(leave.getStatus());
                     dto.setApprovalRequestId(leave.getApprovalRequestId());
+                    // #1134: 申請後に出勤記録・勤怠承認が入った競合を一覧で見せる。
+                    dto.setAttendanceConflict((APPLIED.equals(leave.getStatus())
+                            || RETURNED.equals(leave.getStatus()))
+                            && LeaveAttendanceConflict.conflictKey(
+                            leave, employeeAttendanceMapper, attendanceMonthMapper) != null);
                     dto.setVersion(leave.getVersion());
                     ApprovalRequest approval = leave.getApprovalRequestId() == null
                             ? null : approvals.get(leave.getApprovalRequestId());

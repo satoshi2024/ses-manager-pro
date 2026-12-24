@@ -77,7 +77,7 @@ class MailServiceAsyncSelfInvocationTest {
 
             AccountingTenantContextHolder.setTenantId("default");
             String callerThread = Thread.currentThread().getName();
-            context.getBean(PortalMailService.class).sendInvitation(INVITEE, "token-for-test");
+            context.getBean(PortalMailService.class).sendInvitation(INVITEE, "token-for-test", null, null, null);
 
             assertThat(fixture.updated.await(10, TimeUnit.SECONDS))
                     .as("配信履歴がQUEUEDから更新されること").isTrue();

@@ -157,6 +157,17 @@ class InvoiceDeliveryApiControllerTest {
                 .andExpect(jsonPath("$.message", not(containsString("error.invoice"))));
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 承認前_未送付_のdispatchは409でメールを送らない() throws Exception {
+        // #1126: 送付は承認完了後にサーバー側で行う。直接APIでも承認前は送れない。
+        Invoice inv = invoice(customer("Pre Approval Co", "EMAIL"), "INV-PRE-APPROVAL");
+
+        mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(409)));
+    }
+
     private Customer customer(String name, String preference) {
         Customer c = new Customer();
         c.setCompanyName(name);

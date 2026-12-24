@@ -528,6 +528,36 @@ class GlobalExceptionHandlerTest {
         }
     }
 
+    /** #1191: ファイル無し・必須header無しは500ではなく400、上限超過は413。 */
+    @Test
+    void ファイル無しと必須header無しは400で上限超過は413() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        try {
+            var multipart = handler.handleMultipartException(
+                    new org.springframework.web.multipart.MultipartException("no file"));
+            assertEquals(400, multipart.getStatusCode().value());
+            assertEquals(400, multipart.getBody().getCode());
+            assertEquals("BUSINESS", CorrelationContext.get(CorrelationContext.ERROR_CATEGORY));
+
+            var missingPart = handler.handleMultipartException(
+                    new org.springframework.web.multipart.support.MissingServletRequestPartException("file"));
+            assertEquals(400, missingPart.getStatusCode().value());
+
+            var header = handler.handleMissingRequestHeader(
+                    new org.springframework.web.bind.MissingRequestHeaderException("Idempotency-Key", null));
+            assertEquals(400, header.getStatusCode().value());
+            assertEquals(400, header.getBody().getCode());
+            assertEquals("BUSINESS", CorrelationContext.get(CorrelationContext.ERROR_CATEGORY));
+
+            var tooLarge = handler.handleMaxUploadSizeExceeded(
+                    new org.springframework.web.multipart.MaxUploadSizeExceededException(1024L));
+            assertEquals(413, tooLarge.getStatusCode().value());
+            assertEquals(413, tooLarge.getBody().getCode());
+        } finally {
+            CorrelationContext.clear();
+        }
+    }
+
     private static double rejected(io.micrometer.core.instrument.MeterRegistry registry, String kind) {
         io.micrometer.core.instrument.Counter counter = registry.find("ses.backup.quiesce.rejected.requests")
                 .tag("kind", kind).counter();

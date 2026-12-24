@@ -50,7 +50,7 @@ const getResponses = {
   },
   '/api/management-reports/runs/7/deliveries': {
     code: 200,
-    data: [{ id: 99, deliveryStatus: 'ENQUEUED', recipientUserId: 2 }]
+    data: [{ id: 99, deliveryStatus: 'ENQUEUED', recipientUserId: 2, recipientName: '山田 太郎' }]
   },
   '/api/management-reports/schedules': {
     code: 200,
@@ -74,6 +74,8 @@ $.ajax = function () {};
 
 const sandbox = {
   console,
+  URLSearchParams,
+  location: { search: '' },
   $,
   document: { getElementById: (id) => ({ id }) },
   bootstrap: { Modal: function () { return { show: () => {}, hide: () => {} }; } },
@@ -132,7 +134,7 @@ assert(el('#report-run-history').htmlValue.includes('表示'), '表示ボタン�
 assert(el('#report-run-history').htmlValue.includes('配布'), '配布ボタンが表示されること');
 assert(el('#runResult').htmlValue.includes('生成結果 7'), '生成結果ラベルが表示されること');
 assert(el('#runResult').htmlValue.includes('配布 99'), '配布ラベルが表示されること');
-assert(el('#runResult').htmlValue.includes('受信者: ユーザーID 2'), '受信者ラベルが表示されること');
+assert(el('#runResult').htmlValue.includes('受信者: 山田 太郎'), '受信者はIDではなく氏名で表示されること');
 assert(el('#runResult').htmlValue.includes('取消'), '取消ボタンが表示されること');
 assert(el('#report-schedule-list').htmlValue.includes('停止'), '停止ボタンが表示されること');
 assert(el('#report-schedule-list').htmlValue.includes('有効化'), '有効化ボタンが表示されること');

@@ -59,6 +59,10 @@ public class LicenseAssignment extends BaseEntity {
     @TableField(exist = false)
     private String planName;
 
+    /** 割当先の氏名。画面表示用に解決して詰める非永続項目（#1157）。 */
+    @TableField(exist = false)
+    private String assigneeName;
+
     /**
      * 楽観ロック用バージョン
      */

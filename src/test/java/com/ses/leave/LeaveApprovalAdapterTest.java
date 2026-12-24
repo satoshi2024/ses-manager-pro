@@ -322,6 +322,45 @@ class LeaveApprovalAdapterTest {
                 () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 99)));
     }
 
+    @Test
+    void 半休の承認は有給残数から一度だけ消化する() {
+        // #1133: 半休240分は有給付与から引き、消化行も有給名義で1行だけ作る。
+        insertGrant(4320);
+        LeaveRequest leave = insertLeave("半休", "申請中", 240);
+
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0));
+
+        List<LeaveLedger> consumes = leaveLedgerMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<LeaveLedger>()
+                        .eq(LeaveLedger::getLeaveRequestId, leave.getId()));
+        assertEquals(1, consumes.size());
+        assertEquals("有給", consumes.get(0).getLeaveType());
+        assertEquals(240, consumes.get(0).getAmountMinutes());
+    }
+
+    @Test
+    void 申請後に出勤記録や勤怠承認が入った休暇は承認できない() {
+        // #1134: 承認済の月のleave_minutesを後から変えない。
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        jdbcTemplate.update("INSERT INTO t_employee_attendance (engineer_id, legal_entity_id, organization_id, "
+                        + "work_date, clock_in, clock_out, regular_minutes) VALUES (?, 70001, ?, '2026-08-03', "
+                        + "'09:00', '21:00', 660)", engineerId, organizationId);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0)));
+        assertEquals("error.leave.attendanceRecordExists", e.getMessageKey());
+        assertEquals("申請中", leaveRequestMapper.selectById(leave.getId()).getStatus());
+
+        jdbcTemplate.update("DELETE FROM t_employee_attendance WHERE engineer_id = ?", engineerId);
+        jdbcTemplate.update("INSERT INTO t_attendance_month (engineer_id, legal_entity_id, organization_id, "
+                        + "work_month, status, leave_minutes) VALUES (?, 70001, ?, '2026-08-01', '承認済', 480)",
+                engineerId, organizationId);
+        BusinessException monthError = assertThrows(BusinessException.class,
+                () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0)));
+        assertEquals("error.leave.attendanceMonthApproved", monthError.getMessageKey());
+        assertEquals(480, leaveMinutes("2026-08-01"));
+    }
+
     private LeaveRequest insertLeave(String type, String status, int minutes) {
         LeaveRequest leave = LeaveRequest.builder()
                 .engineerId(engineerId)

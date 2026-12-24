@@ -341,6 +341,22 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 throw new BusinessException(400, "ステータス遷移が許可されていません: " + existing.getStatus() + " -> " + bpCompany.getStatus());
             }
         }
+        // 取引停止への遷移は理由・期間・承認者を必須にする（#1142）。
+        // 固定のダミー理由や期間なしの停止をAPI経由でも作らせない。
+        if ("SUSPENDED".equals(bpCompany.getStatus()) && !"SUSPENDED".equals(existing.getStatus())) {
+            if (!StringUtils.hasText(bpCompany.getSuspensionReason())) {
+                throw BusinessException.of(400, "error.bpCompany.suspension.reasonRequired");
+            }
+            if (bpCompany.getSuspensionStartDate() == null || bpCompany.getSuspensionEndDate() == null) {
+                throw BusinessException.of(400, "error.bpCompany.suspension.periodRequired");
+            }
+            if (bpCompany.getSuspensionEndDate().isBefore(bpCompany.getSuspensionStartDate())) {
+                throw BusinessException.of(400, "error.bpCompany.suspension.periodInvalid");
+            }
+            if (bpCompany.getSuspensionApprovedBy() == null) {
+                throw BusinessException.of(400, "error.bpCompany.suspension.approverRequired");
+            }
+        }
         boolean wasSuspended = "SUSPENDED".equals(existing.getStatus());
         boolean wasProvisional = isProvisional(existing.getEntityType());
         applyNonNullFields(existing, bpCompany);
@@ -516,6 +532,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Transactional(rollbackFor = Exception.class)
     public void updateBankAccountApproval(Long bankAccountId, String approvalStatus, Long operatorUserId) {
         String nextStatus = "APPROVED".equalsIgnoreCase(approvalStatus) ? "APPROVED" : "REJECTED";
+        BpBankAccount target = bankAccountMapper.selectById(bankAccountId);
         int updated = bankAccountMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpBankAccount>()
                         .eq(BpBankAccount::getId, bankAccountId)
@@ -525,6 +542,21 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                         .set(BpBankAccount::getApprovedAt, LocalDateTime.now()));
         if (updated == 0) {
             throw new BusinessException(409, "口座は申請中状態でないため承認/却下できません");
+        }
+        if ("APPROVED".equals(nextStatus) && target != null && target.getBpCompanyId() != null
+                && target.getValidFrom() != null) {
+            // 新しい口座の承認で、前の承認済み口座を終わらせる（#1201）。
+            // 終わりは新しい口座の有効開始日の前日。既にそれより前に終わっている
+            // 口座（履歴）は触らない。却下では前の口座をそのまま残す。
+            LocalDate previousValidTo = target.getValidFrom().minusDays(1);
+            bankAccountMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpBankAccount>()
+                            .eq(BpBankAccount::getBpCompanyId, target.getBpCompanyId())
+                            .eq(BpBankAccount::getApprovalStatus, "APPROVED")
+                            .ne(BpBankAccount::getId, bankAccountId)
+                            .and(w -> w.isNull(BpBankAccount::getValidTo)
+                                    .or().ge(BpBankAccount::getValidTo, target.getValidFrom()))
+                            .set(BpBankAccount::getValidTo, previousValidTo));
         }
     }
 
