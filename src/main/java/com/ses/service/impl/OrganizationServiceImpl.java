@@ -749,6 +749,8 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
      * 所属を版番号CASで更新する（{@code manager_user_id} の変更を含む）。discovery{所属行 → 本人・旧組織} →
      * 3 X{本人}・S{新しい上長} → 6 X{旧・新組織} → 7 X{本人の連携要員} → 8 X{本人の所属行} の順にlockし、述語が読む列
      * （組織・上長・主所属・有効期間）が変わった時だけ本人のactorと連携要員のengineerを進める（役職だけでは進めない）。
+     * 終了日をnullへ戻して閉じた期間を開き直す訂正（#1140）も有効期間の変化として進め、主所属の同期で連携要員の
+     * 台帳所属・会計履歴が変わった場合も（所属行自体が同じ値でも）進める。
      */
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
@@ -794,14 +796,18 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         if (userOrganizationMapper.update(null, update) != 1) {
             throw BusinessException.of(409, "error.organization.versionConflict");
         }
-        // #1140: 主所属の訂正（組織・期間）は要員台帳の所属へも反映する。
+        // #1140: 主所属の訂正（組織・期間）は要員台帳の所属へも反映する。同期で要員の所属
+        // （t_engineer.organization_id・会計履歴）が変われば、所属行自体が同じ値の更新でも
+        // scope述語の読み先が変わるためepochを進める。
+        boolean engineerOrganizationChanged = false;
         if (isPrimary(assignment) && isCurrentOrFuture(assignment)) {
-            syncEngineerOrganization(linkedEngineer, assignment.getOrganizationId(),
-                    assignment.getValidFrom());
+            engineerOrganizationChanged = syncEngineerOrganization(linkedEngineer,
+                    assignment.getOrganizationId(), assignment.getValidFrom());
         } else if (isPrimary(current)) {
-            syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
+            engineerOrganizationChanged =
+                    syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
         }
-        if (assignmentChanged(current, assignment)) {
+        if (assignmentChanged(current, assignment) || engineerOrganizationChanged) {
             advanceAssignmentChange(user, linkedEngineer);
         }
         markScopeChanged();
@@ -878,8 +884,8 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
 
     /**
      * 所属を解除する（終了日を入れて閉じる）。discovery{所属行 → 本人} → 3 X{本人} → 7 X{本人の連携要員} →
-     * 8 X{本人の所属行} の順にlockし（対象組織は変えないので rank 6 は取らない）、終了日が変わった時だけ本人のactorと
-     * 連携要員のengineerを進める。
+     * 8 X{本人の所属行} の順にlockし（対象組織は変えないので rank 6 は取らない）、終了日が変わった時（または
+     * 主所属の同期で連携要員の台帳所属・会計履歴が変わった時）だけ本人のactorと連携要員のengineerを進める。
      */
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
@@ -908,10 +914,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         if (userOrganizationMapper.updateById(patch) != 1) {
             throw BusinessException.of(409, "error.organization.versionConflict");
         }
-        if (isPrimary(current)) {
-            syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
-        }
-        if (!Objects.equals(current.getValidTo(), date)) {
+        boolean engineerOrganizationChanged = isPrimary(current)
+                && syncEngineerOrganizationFromPrimary(current.getUserId(), linkedEngineer);
+        if (!Objects.equals(current.getValidTo(), date) || engineerOrganizationChanged) {
             advanceAssignmentChange(user, linkedEngineer);
         }
         markScopeChanged();
@@ -1428,12 +1433,17 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
      * （未来日付の異動で要員一覧が先に移らないため。未来分は履歴が承認側を担い、
      * 台帳の現在値は有効日到来後の次の所属操作・要員編集で追随する残留がある）。
      * 有効日より後に始まる履歴版が既にある場合は、後の変更を上書きしないよう履歴は触らない。</p>
+     *
+     * @return 要員の所属（{@code t_engineer.organization_id} または会計履歴の現行版）を書き換えた場合
+     *         {@code true}（actor/engineer epochの増分契機。会計履歴の書込みを契機にするのは
+     *         {@code EngineerServiceImpl.recordAccountingHistory} と同じ扱い）
      */
-    private void syncEngineerOrganization(Engineer linkedEngineer, Long organizationId,
-                                          LocalDate effectiveDate) {
+    private boolean syncEngineerOrganization(Engineer linkedEngineer, Long organizationId,
+                                             LocalDate effectiveDate) {
         if (linkedEngineer == null || organizationId == null || effectiveDate == null) {
-            return;
+            return false;
         }
+        boolean changed = false;
         if (engineerAccountingHistoryMapper != null) {
             List<com.ses.entity.EngineerAccountingHistory> histories =
                     engineerAccountingHistoryMapper.selectList(
@@ -1455,7 +1465,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                                     .engineerId(linkedEngineer.getId())
                                     .organizationId(organizationId)
                                     .validFrom(effectiveDate).validTo(null).build());
+                    changed = true;
                 } else if (!Objects.equals(current.getOrganizationId(), organizationId)) {
+                    changed = true;
                     if (current.getValidFrom() != null
                             && !current.getValidFrom().isBefore(effectiveDate)) {
                         // 同日・未来開始の現行版は閉じずに組織だけ差し替える（逆向き履歴を作らない）。
@@ -1494,7 +1506,11 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                 throw BusinessException.of(409, "error.organization.versionConflict");
             }
             linkedEngineer.setOrganizationId(organizationId);
+            linkedEngineer.setVersion((linkedEngineer.getVersion() == null
+                    ? 0 : linkedEngineer.getVersion()) + 1);
+            changed = true;
         }
+        return changed;
     }
 
     /** 終了済みの過去期間の登録・訂正で現在の台帳所属を動かさないための判定。 */
@@ -1503,18 +1519,23 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                 || !assignment.getValidTo().isBefore(LocalDate.now());
     }
 
-    /** 今日時点の主所属へ要員台帳を同期し直す（主所属の解除・期間削除・主所属外しの後。#1140）。 */
-    private void syncEngineerOrganizationFromPrimary(Long userId, Engineer linkedEngineer) {
+    /**
+     * 今日時点の主所属へ要員台帳を同期し直す（主所属の解除・期間削除・主所属外しの後。#1140）。
+     *
+     * @return 同期で要員の所属を書き換えた場合 {@code true}（今日時点の主所属が無ければ書き換えない）
+     */
+    private boolean syncEngineerOrganizationFromPrimary(Long userId, Engineer linkedEngineer) {
         if (linkedEngineer == null || userId == null) {
-            return;
+            return false;
         }
         LocalDate today = LocalDate.now();
-        userOrganizationMapper.selectByUserForUpdate(userId).stream()
+        return userOrganizationMapper.selectByUserForUpdate(userId).stream()
                 .filter(item -> isPrimary(item) && overlaps(item.getValidFrom(), item.getValidTo(),
                         today, today))
                 .findFirst()
-                .ifPresent(primary -> syncEngineerOrganization(linkedEngineer,
-                        primary.getOrganizationId(), today));
+                .map(primary -> syncEngineerOrganization(linkedEngineer,
+                        primary.getOrganizationId(), today))
+                .orElse(false);
     }
 
     /**
@@ -1539,13 +1560,18 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                 || changed(current.getMergedInto(), requested.getMergedInto());
     }
 
-    /** scope述語が読む所属行の列（組織・上長・主所属・有効期間）が変わるか。役職は読まない。 */
+    /**
+     * scope述語が読む所属行の列（組織・上長・主所属・有効期間）が変わるか。役職は読まない。
+     * 組織・有効開始日・有効終了日は更新wrapperがnullも含めて常時書くためnullも値として比べる
+     * （終了日をnullへ戻して閉じた期間を開き直す訂正 #1140 を「変更なし」と見なさない）。
+     * 上長・主所属はnullなら書かない（部分更新）ため、nullは変更なしとして扱う。
+     */
     private static boolean assignmentChanged(UserOrganization current, UserOrganization requested) {
-        return changed(current.getOrganizationId(), requested.getOrganizationId())
+        return !Objects.equals(current.getOrganizationId(), requested.getOrganizationId())
                 || changed(current.getManagerUserId(), requested.getManagerUserId())
                 || changed(current.getPrimaryFlag(), requested.getPrimaryFlag())
-                || changed(current.getValidFrom(), requested.getValidFrom())
-                || changed(current.getValidTo(), requested.getValidTo());
+                || !Objects.equals(current.getValidFrom(), requested.getValidFrom())
+                || !Objects.equals(current.getValidTo(), requested.getValidTo());
     }
 
     private static boolean changed(Object current, Object requested) {

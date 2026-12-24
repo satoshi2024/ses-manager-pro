@@ -688,7 +688,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             return switch (lang) {
                 case "en" -> "Service Fee / Staff Dispatch Fee";
                 case "zh" -> "业务委托费、派遣费";
-                case "ko" -> "업무위탁료·인력공급료";
+                case "ko" -> "업무위탁료·파견료";
                 default -> "業務委託料・派遣料金";
             };
         }
@@ -696,7 +696,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             return switch (lang) {
                 case "en" -> "Staff Dispatch Fee";
                 case "zh" -> "派遣费";
-                case "ko" -> "인력공급료";
+                case "ko" -> "파견료";
                 default -> "派遣料金";
             };
         }
@@ -796,7 +796,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             case "派遣料金（基本）" -> switch (lang) {
                 case "en" -> "Staff Dispatch Fee (Base)";
                 case "zh" -> "派遣费（基本）";
-                case "ko" -> "인력공급료(기본)";
+                case "ko" -> "파견료(기본)";
                 default -> name;
             };
             case "超過精算" -> switch (lang) {
@@ -814,13 +814,13 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             case "派遣料金（超過精算）" -> switch (lang) {
                 case "en" -> "Staff Dispatch Fee (Overtime Adjustment)";
                 case "zh" -> "派遣费（超额结算）";
-                case "ko" -> "인력공급료(초과 정산)";
+                case "ko" -> "파견료(초과 정산)";
                 default -> name;
             };
             case "派遣料金（控除精算）" -> switch (lang) {
                 case "en" -> "Staff Dispatch Fee (Deduction Adjustment)";
                 case "zh" -> "派遣费（扣除结算）";
-                case "ko" -> "인력공급료(공제 정산)";
+                case "ko" -> "파견료(공제 정산)";
                 default -> name;
             };
             default -> name;

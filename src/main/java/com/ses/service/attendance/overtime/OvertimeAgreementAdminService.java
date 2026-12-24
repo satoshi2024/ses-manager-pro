@@ -70,7 +70,11 @@ public class OvertimeAgreementAdminService {
     @Transactional(rollbackFor = Exception.class)
     public OvertimeAgreementDto updateAgreement(Long id, OvertimeAgreementSaveRequest request) {
         requireAdminOrHr();
-        OvertimeAgreement agreement = requireAgreement(id);
+        // 最初の読取りから対象行をX lockする（現在読取り）。通常の読取りを先にすると
+        // REPEATABLE READ の snapshot がその時点で固定され、validate の法人lockの後に行う
+        // 期間重複の確認が、同時に commit された行を見落とす（登録経路は法人lockが最初の
+        // 読取りのため起きない）。旧法人の特定と version の照合も lock 済みの現在値で行う。
+        OvertimeAgreement agreement = requireAgreementForUpdate(id);
         if (request.getVersion() == null || !request.getVersion().equals(agreement.getVersion())) {
             throw BusinessException.of(409, "overtimeAgreement.error.versionConflict");
         }
@@ -190,6 +194,15 @@ public class OvertimeAgreementAdminService {
 
     private OvertimeAgreement requireAgreement(Long id) {
         OvertimeAgreement agreement = id == null ? null : overtimeAgreementMapper.selectById(id);
+        if (agreement == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return agreement;
+    }
+
+    /** 更新用に対象行をX lockして読む。無い（論理削除済みを含む）場合は 404。 */
+    private OvertimeAgreement requireAgreementForUpdate(Long id) {
+        OvertimeAgreement agreement = id == null ? null : overtimeAgreementMapper.selectByIdForUpdate(id);
         if (agreement == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
