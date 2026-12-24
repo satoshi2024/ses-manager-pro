@@ -54,11 +54,11 @@
                         
                         <div class="row g-3 mb-3">
                             <div class="col-md-8">
-                                <label class="form-label text-muted small"><th:block th:text="#{emailTemplate.table.templateName}">テンプレート名</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="template-name"><th:block th:text="#{emailTemplate.table.templateName}">テンプレート名</th:block> <span class="text-danger">*</span></label>
                                 <input type="text" class="form-control border-theme" id="template-name" required maxlength="100">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small"><th:block th:text="#{emailTemplate.table.type}">種類</th:block> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="template-type"><th:block th:text="#{emailTemplate.table.type}">種類</th:block> <span class="text-danger">*</span></label>
                                 <select class="form-select border-theme" id="template-type" required>
                                     <option value="提案" th:text="#{emailTemplate.type.proposal}">提案</option>
                                     <option value="面接依頼" th:text="#{emailTemplate.type.interview}">面接依頼</option>
@@ -71,13 +71,13 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{emailTemplate.table.subject}">件名</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="subject-template"><th:block th:text="#{emailTemplate.table.subject}">件名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control border-theme" id="subject-template" required maxlength="500">
                             <div class="form-text text-muted small mt-1"><th:block th:text="#{emailTemplate.hint.variables1}">利用可能な変数: {customer_name}, {engineer_name}, {project_name}</th:block></div>
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{emailTemplate.label.body}">本文</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="body-template"><th:block th:text="#{emailTemplate.label.body}">本文</th:block> <span class="text-danger">*</span></label>
                             <textarea class="form-control border-theme font-monospace" id="body-template" rows="10" required></textarea>
                             <div class="form-text text-muted small mt-1">
                                 <th:block th:text="#{emailTemplate.hint.variables1}">利用可能な変数: {customer_name}, {engineer_name}, {project_name}</th:block>

@@ -1,8 +1,11 @@
 /**
- * 派遣管理「台帳」タブ（#1023）。
- * 派遣元事業所・無期／有期・派遣先・期間で絞り、1人（1契約）ずつ台帳PDFを出す。
+ * 派遣管理「台帳」タブ（#1023、#1243でページ送り・名前検索・遅延読み込み）。
+ * 派遣元事業所・無期／有期・派遣先・期間・キーワード（要員名・契約番号・派遣先名）で
+ * 絞り、1人（1契約）ずつ台帳PDFを出す。
  * 「今の内容を表示・印刷」は保存せず、「確定して保管」で文書台帳に入る。
  * 権限はAPI側でも確かめる（管理者・HRだけ）。
+ * 台帳タブを開くまでは一覧も絞り込み選択肢も読まない（派遣管理画面を開いただけで
+ * 重い台帳一覧を呼ばない、#1243）。
  */
 const DispatchLedger = (function () {
     function t(key, fallback) {
@@ -18,10 +21,29 @@ const DispatchLedger = (function () {
             || t('js.common.error_network', '通信エラー');
     }
 
+    let loaded = false;
+    let currentPage = 1;
+
     function init() {
-        if (!document.getElementById('dispatch-ledger-pane')) {
+        const pane = document.getElementById('dispatch-ledger-pane');
+        if (!pane) {
             return;
         }
+        const tab = document.getElementById('dispatch-ledger-tab');
+        if (tab && tab.addEventListener) {
+            tab.addEventListener('shown.bs.tab', ensureLoaded);
+        }
+        // 最初から台帳タブが開いている場合だけ即座に読む。
+        if (pane.classList && pane.classList.contains('active')) {
+            ensureLoaded();
+        }
+    }
+
+    function ensureLoaded() {
+        if (loaded) {
+            return;
+        }
+        loaded = true;
         loadFilterOptions();
         loadList();
     }
@@ -51,24 +73,48 @@ const DispatchLedger = (function () {
         });
     }
 
-    function loadList() {
+    /** 一覧を読む。page を渡さなければ1ページ目（絞り込みの変更時）。 */
+    function loadList(page) {
+        loaded = true;
+        currentPage = page || 1;
         const params = new URLSearchParams();
+        const keyword = ($('#dl-filter-keyword').val() || '').trim();
         const officeId = $('#dl-filter-office').val();
         const term = $('#dl-filter-term').val();
         const customerId = $('#dl-filter-customer').val();
         const from = $('#dl-filter-from').val();
         const to = $('#dl-filter-to').val();
+        if (keyword) params.set('keyword', keyword);
         if (officeId) params.set('dispatchOfficeId', officeId);
         if (term) params.set('employmentTermType', term);
         if (customerId) params.set('customerId', customerId);
         if (from) params.set('from', from);
         if (to) params.set('to', to);
+        params.set('current', currentPage);
+        params.set('size', 20);
         $.ajax({
             url: '/api/dispatch-management/ledgers?' + params.toString(),
             method: 'GET',
             success: function (res) {
                 if (res.code === 200) {
-                    render(res.data || []);
+                    const data = res.data || {};
+                    const records = Array.isArray(data) ? data : (data.records || []);
+                    if (!records.length && data.pages > 0 && currentPage > data.pages) {
+                        // 絞り込み等で最後のページが空になったら残っている最後のページへ戻す。
+                        loadList(data.pages);
+                        return;
+                    }
+                    render(records);
+                    const total = document.getElementById('dl-total');
+                    if (total) {
+                        total.textContent = SES.i18n.t('dispatchLedger.total',
+                            [data.total != null ? data.total : records.length],
+                            '全{0}件');
+                    }
+                    if (SES.pagination) {
+                        SES.pagination.render('dl-pagination', data.current || 1,
+                            data.pages || 0, loadList);
+                    }
                 } else {
                     Toast.error(res.message || t('js.common.error_network', '通信エラー'));
                 }
@@ -162,7 +208,7 @@ const DispatchLedger = (function () {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(t('dispatchLedger.storedToast', '台帳を確定して保管しました'));
-                    loadList();
+                    loadList(currentPage);
                 } else {
                     Toast.error(res.message || t('js.common.error_network', '通信エラー'));
                 }

@@ -236,7 +236,10 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
                 link = com.ses.common.constant.NotificationLinks.MY_PROFILE;
                 menuKey = "myProfile";
             }
-            notificationService.publishToUser(uploader, NOTIFICATION_TYPE, text(prefix + ".title"), text(prefix + ".message"),
+            // #1230: 日本語で解決して保存せず、題名・本文ともkey形式で保存する。
+                notificationService.publishToUser(uploader, NOTIFICATION_TYPE,
+                        com.ses.service.notification.NotificationMessageText.keyForm(prefix + ".title"),
+                        com.ses.service.notification.NotificationMessageText.keyForm(prefix + ".message"),
                     link, "file-rescan:" + metadata.getId() + ":" + outcome, menuKey);
         } catch (RuntimeException e) {
             log.warn("再検査の結果を上げた人へ通知できません: id={} exceptionClass={}", metadata.getId(),

@@ -94,10 +94,10 @@
         <div class="card-header border-secondary d-flex justify-content-between align-items-center">
             <span class="fw-bold"><i class="bi bi-people me-1"></i><span th:text="#{asset.accounts.accountList}">外部アカウント参照一覧</span></span>
             <div class="d-flex flex-wrap gap-2">
-                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterSystemSelect" style="width: 200px; max-width: 100%; min-width: 0;">
+                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterSystemSelect" style="width: 200px; max-width: 100%; min-width: 0;" th:aria-label="#{asset.accounts.allSystems}">
                     <option value="" th:text="#{asset.accounts.allSystems}">全外部システム</option>
                 </select>
-                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterStatusSelect" style="width: 150px; max-width: 100%; min-width: 0;">
+                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterStatusSelect" style="width: 150px; max-width: 100%; min-width: 0;" th:aria-label="#{asset.allStatuses}">
                     <option value="" th:text="#{asset.allStatuses}">全ステータス</option>
                     <option value="OUTBOX" sec:authorize="hasAnyRole('管理者','HR')" th:text="#{asset.accounts.filter.outbox}">失効要求の未処理一覧（全法人）</option>
                     <option value="PENDING_CONFIRMATION" th:text="#{asset.accounts.status.PENDING_CONFIRMATION}">確認待ち</option>
@@ -144,33 +144,33 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{asset.accounts.modal.accountTitle}">外部アカウント参照登録</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="accountForm">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.system}">外部システム</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputSystemId"><span th:text="#{asset.accounts.modal.system}">外部システム</span> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputSystemId" required></select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.accountIdentifier}">アカウント識別子 (メール / ID)</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputAccountIdentifier"><span th:text="#{asset.accounts.modal.accountIdentifier}">アカウント識別子 (メール / ID)</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputAccountIdentifier" required th:placeholder="#{asset.accounts.modal.accountIdentifierPlaceholder}" placeholder="例: yamada.taro@company.com">
                             <small class="text-warning small"><i class="bi bi-shield-exclamation me-1"></i><span th:text="#{asset.accounts.modal.secretWarning}">パスワードやトークンは絶対にここに入力しないでください。</span></small>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.assigneeType}">紐付け区分</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputAssigneeType"><span th:text="#{asset.accounts.modal.assigneeType}">紐付け区分</span> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputAssigneeType" required>
                                 <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員 (Engineer)</option>
                                 <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー (SysUser)</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.assigneeName}">紐付け先（氏名で選択）</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputAssigneeId"><span th:text="#{asset.accounts.modal.assigneeName}">紐付け先（氏名で選択）</span> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputAssigneeId" required></select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.accounts.col.permissionLevel}">権限レベル</label>
+                            <label class="form-label small text-muted" th:text="#{asset.accounts.col.permissionLevel}" for="inputPermissionLevel">権限レベル</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputPermissionLevel" th:placeholder="#{asset.accounts.modal.permissionLevelPlaceholder}" placeholder="例: ADMIN, DEVELOPER, MEMBER">
                         </div>
@@ -190,28 +190,28 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{asset.accounts.modal.planTitle}">ライセンスプラン登録 / 編集</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="planForm">
                     <input type="hidden" id="planId">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.planCode}">プランコード</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputPlanCode"><span th:text="#{asset.accounts.modal.planCode}">プランコード</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputPlanCode" required th:placeholder="#{asset.accounts.modal.planCodePlaceholder}" placeholder="例: LIC-GITHUB-ENT">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.planName}">プラン名</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputPlanName"><span th:text="#{asset.accounts.modal.planName}">プラン名</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputPlanName" required th:placeholder="#{asset.accounts.modal.planNamePlaceholder}" placeholder="例: GitHub Enterprise">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.seatLimit}">購入席数上限</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputSeatLimit"><span th:text="#{asset.accounts.modal.seatLimit}">購入席数上限</span> <span class="text-danger">*</span></label>
                             <input type="number" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputSeatLimit" required th:placeholder="#{asset.accounts.modal.seatLimitPlaceholder}" placeholder="例: 50" min="1">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.accounts.modal.costPerSeat}">1席あたり月額単価 (円)</label>
+                            <label class="form-label small text-muted" th:text="#{asset.accounts.modal.costPerSeat}" for="inputCostPerSeat">1席あたり月額単価 (円)</label>
                             <input type="number" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputCostPerSeat" th:placeholder="#{asset.accounts.modal.costPerSeatPlaceholder}" placeholder="例: 2500">
                         </div>
@@ -231,27 +231,27 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" th:text="#{asset.accounts.modal.systemTitle}">外部システム登録</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="systemForm">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.systemCode}">システムコード</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputSystemCode"><span th:text="#{asset.accounts.systemCode}">システムコード</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputSystemCode" required th:placeholder="#{asset.accounts.modal.systemCodePlaceholder}" placeholder="例: GOOGLE_WORKSPACE">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.accounts.systemName}">システム名</span> <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted" for="inputSystemName"><span th:text="#{asset.accounts.systemName}">システム名</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputSystemName" required th:placeholder="#{asset.accounts.modal.systemNamePlaceholder}" placeholder="例: Google Workspace">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.accounts.systemType}">システム種別</label>
+                            <label class="form-label small text-muted" th:text="#{asset.accounts.systemType}" for="inputSystemType">システム種別</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="inputSystemType" th:placeholder="#{asset.accounts.modal.systemTypePlaceholder}" placeholder="例: IDP, SAAS_MAIL">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted" th:text="#{asset.accounts.authType}">認可方式</label>
+                            <label class="form-label small text-muted" th:text="#{asset.accounts.authType}" for="inputAuthType">認可方式</label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputAuthType">
                                 <option value="SAML_OIDC">SAML_OIDC</option>
                                 <option value="OAUTH2">OAUTH2</option>
@@ -274,25 +274,25 @@
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title"><span th:text="#{asset.accounts.seatAssignTitle}">ライセンス席の割り当て</span>: <span id="seatPlanName"></span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="seatForm">
                     <input type="hidden" id="seatPlanId">
                     <div class="modal-body">
                         <div class="row g-3">
                             <div class="col-md-4">
-                                <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.assigneeType}">紐付け区分</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small text-muted" for="seatAssigneeType"><span th:text="#{asset.accounts.modal.assigneeType}">紐付け区分</span> <span class="text-danger">*</span></label>
                                 <select class="form-select form-select-sm bg-dark text-white border-secondary" id="seatAssigneeType" required>
                                     <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員 (Engineer)</option>
                                     <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー (SysUser)</option>
                                 </select>
                             </div>
                             <div class="col-md-5">
-                                <label class="form-label small text-muted"><span th:text="#{asset.accounts.modal.assigneeName}">紐付け先（氏名で選択）</span> <span class="text-danger">*</span></label>
+                                <label class="form-label small text-muted" for="seatAssigneeId"><span th:text="#{asset.accounts.modal.assigneeName}">紐付け先（氏名で選択）</span> <span class="text-danger">*</span></label>
                                 <select class="form-select form-select-sm bg-dark text-white border-secondary" id="seatAssigneeId" required></select>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label small text-muted" th:text="#{asset.accounts.seatAssignedDate}">割当開始日</label>
+                                <label class="form-label small text-muted" th:text="#{asset.accounts.seatAssignedDate}" for="seatAssignedDate">割当開始日</label>
                                 <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary" id="seatAssignedDate">
                             </div>
                         </div>

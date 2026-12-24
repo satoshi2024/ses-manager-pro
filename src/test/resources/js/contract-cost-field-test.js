@@ -17,7 +17,7 @@ function makeSandbox(detail) {
         show() { this.visible = true; return this; },
         hide() { this.visible = false; return this; },
         is() { return false; },
-        find() { return { length: 0 }; },
+        find() { return { length: 0, remove() {} }; },
         on() { return this; },
         empty() { return this; },
         append() { return this; },
@@ -25,7 +25,8 @@ function makeSandbox(detail) {
         text() { return this; },
         attr() { return this; },
         addClass() { return this; },
-        removeClass() { return this; }
+        removeClass() { return this; },
+        remove() { return this; }
       };
       elements[selector] = el;
     }

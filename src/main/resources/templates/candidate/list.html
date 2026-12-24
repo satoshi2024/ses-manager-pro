@@ -88,39 +88,39 @@
                     <form id="candidate-form">
                         <input type="hidden" id="cand-id">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{candidate.name}">氏名</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="cand-name"><th:block th:text="#{candidate.name}">氏名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" id="cand-name" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{candidate.placeholder.name}" required>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{candidate.contactEmail}">連絡先メール</label>
+                                <label class="form-label text-muted small" th:text="#{candidate.contactEmail}" for="cand-contactEmail">連絡先メール</label>
                                 <input type="email" id="cand-contactEmail" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{candidate.contactPhone}">連絡先電話番号</label>
+                                <label class="form-label text-muted small" th:text="#{candidate.contactPhone}" for="cand-contactPhone">連絡先電話番号</label>
                                 <input type="text" id="cand-contactPhone" maxlength="20" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{candidate.skillSummary}">スキル概要</label>
+                            <label class="form-label text-muted small" th:text="#{candidate.skillSummary}" for="cand-skillSummary">スキル概要</label>
                             <textarea id="cand-skillSummary" maxlength="1000" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" th:placeholder="#{candidate.placeholder.skillSummary}"></textarea>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{candidate.desiredRate}">希望単価</label>
+                                <label class="form-label text-muted small" th:text="#{candidate.desiredRate}" for="cand-desiredRate">希望単価</label>
                                 <input type="number" id="cand-desiredRate" class="form-control form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{candidate.source}">情報源</label>
+                                <label class="form-label text-muted small" th:text="#{candidate.source}" for="cand-source">情報源</label>
                                 <input type="text" id="cand-source" maxlength="50" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{candidate.placeholder.source}">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{candidate.nextActionDate}">次アクション予定日</label>
+                            <label class="form-label text-muted small" th:text="#{candidate.nextActionDate}" for="cand-nextActionDate">次アクション予定日</label>
                             <input type="date" id="cand-nextActionDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{common.remarks}">備考</label>
+                            <label class="form-label text-muted small" th:text="#{common.remarks}" for="cand-remarks">備考</label>
                             <textarea id="cand-remarks" maxlength="1000" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                         </div>
                     </form>

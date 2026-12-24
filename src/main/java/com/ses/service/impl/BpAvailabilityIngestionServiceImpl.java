@@ -216,7 +216,7 @@ public class BpAvailabilityIngestionServiceImpl
             }
 
             if (text == null || text.isBlank()) {
-                updateFailed(id, "テキスト抽出に失敗しました。");
+                updateFailed(id, "error.ingestion.textExtractionFailed");
                 return;
             }
 
@@ -256,12 +256,12 @@ public class BpAvailabilityIngestionServiceImpl
                     aiConfig.getProvider(), aiConfig.getModel());
 
         } catch (BusinessException e) {
-            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            // keyと安全な差し込み値だけを保存し、表示時に言語を解決する（#1235）。
             updateFailed(id,
-                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource));
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessageKey(e));
         } catch (Exception e) {
             log.error("要員空き状況メール解析失敗（予期しないエラー）: jobId={}", id, e);
-            updateFailed(id, "内部エラーが発生しました。");
+            updateFailed(id, "error.ingestion.internalError");
         }
     }
 
@@ -293,7 +293,7 @@ public class BpAvailabilityIngestionServiceImpl
         } catch (Exception e) {
             log.warn("複数名メールの分割候補の解析に失敗しました: jobId={}, index={}", job.getId(), index, e);
             sibling.setStatus(STATUS_FAILED);
-            sibling.setErrorMessage("解析に失敗しました。原本を見ながら手入力してください。");
+            sibling.setErrorMessage("error.ingestion.parseFailedManual");
         }
         baseMapper.insert(sibling);
     }

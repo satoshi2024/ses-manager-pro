@@ -280,12 +280,12 @@
     function close() {
         if (popup) popup.remove();
         popup = null;
+        // #1233: 入力欄は textbox のままなので aria-expanded は付けられない
+        // (aria-allowed-attr)。開閉は aria-haspopup / aria-controls で示す。
         if (current) {
-            current.input.setAttribute('aria-expanded', 'false');
             current.input.removeAttribute('aria-controls');
         }
         if (lastInput) {
-            lastInput.setAttribute('aria-expanded', 'false');
             lastInput.removeAttribute('aria-controls');
         }
         current = null;
@@ -330,6 +330,11 @@
         }
         input.value = value;
         setValidity(input, '');
+        // 合成イベントは未保存判定（isTrusted）に見えないため、利用者の確定として明示する。
+        // モーダルの外では何もしない（common.jsが無い画面でも壊れない）。
+        if (window.SES && SES.unsavedGuard && SES.unsavedGuard.markTouched) {
+            SES.unsavedGuard.markTouched(input);
+        }
         fireInputChange(input);
         return true;
     }
@@ -826,7 +831,6 @@
         // Tab 到達でき、モーダルより背面に隠れない。位置は fixed のまま。
         var host = input.closest('.swal2-container') || input.closest('.modal') || document.body;
         host.appendChild(popup);
-        input.setAttribute('aria-expanded', 'true');
         input.setAttribute('aria-controls', POPUP_ID);
         render();
         document.addEventListener('mousedown', onOutside, true);
@@ -845,7 +849,6 @@
         // （0930 / 202612220930 等）を受け付けるため numeric のままでよい。
         input.setAttribute('inputmode', 'numeric');
         input.setAttribute('aria-haspopup', 'dialog');
-        input.setAttribute('aria-expanded', 'false');
         if (!input.getAttribute('placeholder')) {
             input.setAttribute('placeholder',
                 { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',

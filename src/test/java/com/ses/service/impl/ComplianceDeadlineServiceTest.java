@@ -155,9 +155,10 @@ class ComplianceDeadlineServiceTest {
         assertEquals(2, complianceDeadlineService.process(asOf), "90日前段階×担当営業・HR");
         assertEquals(2, limitationNotificationCount());
         String message = limitationMessage();
+        // #1230: 保存値はkey形式（表示時に閲覧者の言語で解決される）
         assertTrue(message.contains("C-202612-0003"), message);
-        assertTrue(message.contains("事業所単位の抵触日"), message);
-        assertTrue(message.contains("90日前"), message);
+        assertTrue(message.contains("compliance.deadline.limitation.workplace"), message);
+        assertTrue(message.contains("\"90\""), message);
 
         // 同じ段階の再実行では増えない
         assertEquals(0, complianceDeadlineService.process(asOf.plusDays(1)));
@@ -211,7 +212,7 @@ class ComplianceDeadlineServiceTest {
         assertEquals(2, complianceDeadlineService.process(asOf), "超過×担当営業・HR");
         String message = limitationMessage();
         assertTrue(message.contains("C-202612-0004"), message);
-        assertTrue(message.contains("過ぎても契約が続いています"), message);
+        assertTrue(message.contains("compliance.deadline.limitation.overdueMessage"), message);
         assertEquals(0, complianceDeadlineService.process(asOf.plusDays(1)), "超過は1回だけ");
     }
 
@@ -270,7 +271,7 @@ class ComplianceDeadlineServiceTest {
                 "SELECT message FROM t_notification WHERE dedupe_key LIKE 'COMPLIANCE_LIMITATION_DATE%'"
                         + " ORDER BY id LIMIT 1", String.class);
         assertTrue(message.contains("C-202701-0001"), message);
-        assertTrue(message.contains("事業所単位の抵触日が未算定"), message);
+        assertTrue(message.contains("compliance.deadline.label.missingWorkplaceLimitationDate"), message);
         assertFalse(message.contains("MISSING_WORKPLACE_LIMITATION_DATE"), message);
         assertFalse(message.contains("契約?"), message);
     }
@@ -287,7 +288,7 @@ class ComplianceDeadlineServiceTest {
         String message = jdbcTemplate.queryForObject(
                 "SELECT message FROM t_notification WHERE dedupe_key LIKE 'COMPLIANCE_DEADLINE%'"
                         + " ORDER BY id LIMIT 1", String.class);
-        assertTrue(message.contains("コンプライアンス指摘の期限"), message);
+        assertTrue(message.contains("compliance.deadline.label.unknown"), message);
         assertFalse(message.contains("SOME_INTERNAL_CODE"), message);
     }
 

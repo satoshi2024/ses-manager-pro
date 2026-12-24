@@ -150,6 +150,7 @@ function createPage() {
         document: documentStub,
         $,
         SES: {
+            listState: { page: () => 1 },
             i18n: {
                 t: (key, args) => (args ? key + ':' + args.join(',') : key),
                 e: (g, v) => v

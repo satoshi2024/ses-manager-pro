@@ -4,13 +4,15 @@ document.addEventListener('DOMContentLoaded', function() {
     const ruleNoteText = document.getElementById('ruleNoteText');
 
     let allRows = [];
+    let firstLoad = true;
     let unattributedRow = null;
     const pageState = { current: 1, size: 10 };
 
-    // Default to current month
-    const now = new Date();
-    const currentMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-    monthFilter.value = currentMonth;
+    // Default to current month（URLから復元された月は上書きしない。#1238）
+    if (!monthFilter.value) {
+        const now = new Date();
+        monthFilter.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    }
 
     loadCommissionRule();
     loadPerformance();
@@ -51,8 +53,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     const data = res.data || [];
                     unattributedRow = data.find(row => row.unattributed) || null;
                     allRows = data.filter(row => !row.unattributed);
-                    showPage(1);
+                    showPage(firstLoad ? SES.listState.page() : 1);
+                    firstLoad = false;
                 } else {
+                    showLoadError();
                     Swal.fire('Error', res.message || SES.i18n.t('error.getDataFailed'), 'error');
                 }
             },
@@ -63,8 +67,19 @@ document.addEventListener('DOMContentLoaded', function() {
                     Toast.error(SES.i18n.t('common.msg.networkError'));
                 }
                 console.error('Error loading performance', xhr);
+                showLoadError();
             }
         });
+    }
+
+    // 失敗を「データがありません」（0件）と区別できる表示にする（#1232）
+    function showLoadError() {
+        firstLoad = false;
+        SES.listLoadError.show(tableBody, 8, loadPerformance);
+        const info = document.getElementById('sales-perf-page-info');
+        if (info) info.textContent = '';
+        const pagination = document.getElementById('sales-perf-pagination');
+        if (pagination) pagination.innerHTML = '';
     }
 
     function showPage(page) {

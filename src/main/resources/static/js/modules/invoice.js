@@ -50,7 +50,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Pagination state
-    window.invoiceCurrentPage = 1;
+    window.invoiceCurrentPage = SES.listState.page();
     window.invoicePageSize = 20;
     
     loadInvoiceCustomerFilterOptions();
@@ -250,10 +250,14 @@ function loadInvoices(page = window.invoiceCurrentPage) {
             });
             const highlighted = tbody.querySelector('tr.table-warning');
             if (highlighted) highlighted.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+            SES.listLoadError.show('#invoiceTable tbody', 12, function() { loadInvoices(page); });
         }
     }).catch(error => {
         console.error(error);
         SES.toast.error(error.message || SES.i18n.t('invoice.msg.listFetchFailed'));
+        // 空の表のままにせず失敗と再試行を残す（#1232）
+        SES.listLoadError.show('#invoiceTable tbody', 12, function() { loadInvoices(page); });
     });
 }
 

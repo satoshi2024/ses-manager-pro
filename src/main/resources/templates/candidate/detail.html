@@ -9,7 +9,7 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light">
-            <a href="/candidate/list" class="text-decoration-none text-muted me-2 hover-text-info"><i class="bi bi-arrow-left"></i></a>
+            <a href="/candidate/list" class="text-decoration-none text-muted me-2 hover-text-info" th:aria-label="#{common.back}" aria-label="戻る"><i class="bi bi-arrow-left"></i></a>
             <i class="bi bi-person-plus me-2 text-primary"></i><span id="header-candidate-name" th:text="#{candidate.detail}">候補者詳細</span>
         </h2>
         <div class="d-flex flex-wrap justify-content-end gap-2">
@@ -86,7 +86,7 @@
                 <div class="modal-body p-4">
                     <form id="stage-form">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{candidate.currentStage}">ステージ</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="stage-newStage"><th:block th:text="#{candidate.currentStage}">ステージ</th:block> <span class="text-danger">*</span></label>
                             <select id="stage-newStage" class="form-select form-select-dark bg-secondary text-white border-dark" required onchange="toggleReasonRequired()">
                                 <option value="応募受付" th:text="#{candidate.stage.applied}">応募受付</option>
                                 <option value="書類選考" th:text="#{candidate.stage.documentScreening}">書類選考</option>
@@ -99,7 +99,7 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small">
+                            <label class="form-label text-muted small" for="stage-reason">
                                 <th:block th:text="#{candidate.activity.reason}">理由</th:block>
                                 <span id="stage-reason-required" class="text-danger d-none">*</span>
                             </label>
@@ -107,7 +107,7 @@
                             <div class="form-text text-muted small" th:text="#{candidate.reasonRequired.hint}">不採用・内定辞退の場合は理由の入力が必須です</div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{candidate.activity.remarks}">備考</label>
+                            <label class="form-label text-muted small" th:text="#{candidate.activity.remarks}" for="stage-remarks">備考</label>
                             <textarea id="stage-remarks" maxlength="500" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                         </div>
                     </form>

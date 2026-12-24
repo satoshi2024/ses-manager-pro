@@ -114,10 +114,21 @@
             <p class="text-muted small" th:text="#{app.title}">社内管理システム</p>
         </div>
         
-        <!-- Error Message -->
-        <div th:if="${param.error}" class="alert alert-danger bg-danger bg-opacity-10 border border-danger text-danger py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
+        <!-- 認証失敗（/login?error）。有効時間切れ（error=timeout）はパスワード誤りと区別する（#1242） -->
+        <div th:if="${param.error != null and param.error[0] != 'timeout'}" class="alert alert-danger bg-danger bg-opacity-10 border border-danger text-danger py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
             <i class="bi bi-exclamation-triangle-fill me-2"></i>
             <span th:text="#{login.error}">ユーザーIDまたはパスワードが正しくありません</span>
+        </div>
+
+        <!-- ログイン有効時間切れ（JSの /login?error=timeout とサーバーの /login?sessionExpired） -->
+        <div th:if="${(param.error != null and param.error[0] == 'timeout') or param.sessionExpired != null}" id="login-timeout-alert" class="alert alert-warning bg-warning bg-opacity-10 border border-warning text-warning py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
+            <i class="bi bi-clock-history me-2"></i>
+            <span th:text="#{login.expired}">ログインの有効時間が切れました。もう一度ログインしてください</span>
+        </div>
+        <!-- 端末に未送信の下書きが残っている場合だけ、下のscriptが件数を数えて表示する（#1242） -->
+        <div th:if="${(param.error != null and param.error[0] == 'timeout') or param.sessionExpired != null}" id="login-timeout-drafts" hidden class="alert alert-warning bg-warning bg-opacity-10 border border-warning text-warning py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
+            <i class="bi bi-cloud-arrow-up me-2"></i>
+            <span id="login-timeout-drafts-text"></span>
         </div>
 
         <!-- OIDC Error Message -->
@@ -185,6 +196,31 @@
     <script th:src="@{/js/i18n.js(lang=${#locale.toLanguageTag()})}"></script>
     <script th:inline="javascript">
         document.addEventListener('DOMContentLoaded', function() {
+            // 有効時間切れで戻された時、端末（PWAキュー）に未送信の下書きが残っていれば件数だけ案内する（#1242）。
+            // 内容は読まない。DBが無い端末に空DBを作らないため、databases()で存在を確認できた場合だけ開く。
+            var draftsBox = document.getElementById('login-timeout-drafts');
+            if (draftsBox && window.indexedDB && typeof indexedDB.databases === 'function') {
+                indexedDB.databases().then(function(databases) {
+                    if (!databases.some(function(db) { return db.name === 'ses-pwa-self-service'; })) return;
+                    var request = indexedDB.open('ses-pwa-self-service');
+                    request.onsuccess = function() {
+                        var db = request.result;
+                        try {
+                            if (!db.objectStoreNames.contains('queue')) { db.close(); return; }
+                            var countRequest = db.transaction('queue', 'readonly').objectStore('queue').count();
+                            countRequest.onsuccess = function() {
+                                db.close();
+                                if (!countRequest.result) return;
+                                var template = /*[[#{login.timeoutDrafts}]]*/ 'この端末に未送信の下書きが {0} 件残っています。同じユーザーでログインし直した後、対象の画面で同期・復元の状態を確認してください';
+                                document.getElementById('login-timeout-drafts-text').textContent =
+                                    template.replace('{0}', String(countRequest.result));
+                                draftsBox.hidden = false;
+                            };
+                            countRequest.onerror = function() { db.close(); };
+                        } catch (e) { db.close(); }
+                    };
+                }).catch(function() { /* 件数を確かめられない環境では案内を出さない */ });
+            }
             var form = document.querySelector('form');
             if (form) {
                 var isComposing = false;

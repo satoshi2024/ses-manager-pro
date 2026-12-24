@@ -315,7 +315,12 @@
         } else if (note.status === 'UNREAD' && note.raw && $input && $input.is('input[type=text], textarea')) {
             const $use = $('<button type="button" class="btn btn-sm btn-outline-secondary mt-1"></button>')
                 .text(t('resumeIngestion.js.note.useRaw', '原文を入れる'));
-            $use.on('click', function () { $input.val(note.raw).trigger('change'); });
+            $use.on('click', function () {
+                $input.val(note.raw);
+                // 合成イベントは未保存判定（isTrusted）に見えないため、利用者の確定として明示する。
+                if (window.SES && SES.unsavedGuard) SES.unsavedGuard.markTouched($input[0]);
+                $input.trigger('change');
+            });
             $el.append($use);
         }
         return $el;

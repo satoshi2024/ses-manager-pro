@@ -51,6 +51,35 @@ class TemplateRendererTest {
     }
 
     @Test
+    void render_株式会社が会社名にも入っていれば二重化しない_1172() {
+        // 面接日程・合意・紹介等のひな形が「株式会社{customer_name}」でも二重にならない
+        assertEquals("IT31 東都システム株式会社\n担当者様",
+                TemplateRenderer.render("株式会社{customer_name}\n{contact_person}様",
+                        Map.of("customer_name", "IT31 東都システム株式会社", "contact_person", "担当者")));
+        assertEquals("株式会社ABC",
+                TemplateRenderer.render("株式会社{customer_name}", Map.of("customer_name", "株式会社ABC")));
+        assertEquals("ABC株式会社",
+                TemplateRenderer.render("{customer_name}株式会社", Map.of("customer_name", "ABC株式会社")));
+        // 会社名に法人格が無ければ、ひな形側の「株式会社」は従来どおり付ける
+        assertEquals("株式会社ABC",
+                TemplateRenderer.render("株式会社{customer_name}", Map.of("customer_name", "ABC")));
+        // camelCase のパラメータでも同じ
+        assertEquals("ABC株式会社",
+                TemplateRenderer.render("株式会社{customer_name}", Map.of("customerName", "ABC株式会社")));
+        // 会社名側が略称（（株）/(株)）でも、ひな形側の法人格を落として二重化しない
+        assertEquals("（株）ABC",
+                TemplateRenderer.render("株式会社{customer_name}", Map.of("customer_name", "（株）ABC")));
+        assertEquals("ABC（株）",
+                TemplateRenderer.render("{customer_name}株式会社", Map.of("customer_name", "ABC（株）")));
+        assertEquals("(株)ABC",
+                TemplateRenderer.render("（株）{customer_name}", Map.of("customer_name", "(株)ABC")));
+        assertEquals("ABC(株)",
+                TemplateRenderer.render("{customer_name}（株）", Map.of("customer_name", "ABC(株)")));
+        assertEquals("株式会社ABC",
+                TemplateRenderer.render("(株){customer_name}", Map.of("customer_name", "株式会社ABC")));
+    }
+
+    @Test
     void emailTemplateVariables_未知変数は保存時に弾く_1172() {
         com.ses.common.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
                 com.ses.common.exception.BusinessException.class,

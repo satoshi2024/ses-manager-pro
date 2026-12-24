@@ -14,6 +14,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('change-type').addEventListener('change', buildChangeForm);
     document.getElementById('change-submit').addEventListener('click', submitChangeRequest);
+    // 圏外下書きが同期送信されたら申請一覧だけ読み直す（#1241追加指摘と同型）。
+    // loadProfileは変更申請フォームを作り直して入力中の内容を消すため、ここでは呼ばない。
+    window.addEventListener('ses:pwa-synced', event => {
+        const screens = (event.detail && event.detail.screens) || [];
+        if (screens.includes('change-request')) loadRequests();
+    });
 });
 
 function loadMasterSkills() {
@@ -175,7 +181,8 @@ function buildChangeForm() {
             ['fullName', SES.i18n.t('my.profile.field.name', '氏名'), 'text'],
             ['fullNameKana', SES.i18n.t('my.profile.field.kana', '氏名カナ'), 'text'],
             ['email', SES.i18n.t('my.profile.field.email', 'メールアドレス'), 'email'],
-            ['phone', SES.i18n.t('my.profile.field.phone', '電話番号'), 'text'],
+            // 電話番号は tel 型にしてスマートフォンで数字キーボードを出す（#1240）。
+            ['phone', SES.i18n.t('my.profile.field.phone', '電話番号'), 'tel'],
             ['prefecture', SES.i18n.t('my.profile.field.prefecture', '都道府県'), 'text'],
             ['nearestStation', SES.i18n.t('my.profile.field.station', '最寄駅'), 'text'],
             ['railwayCompany', SES.i18n.t('my.profile.field.railway', '鉄道会社・路線'), 'text'],
@@ -187,9 +194,11 @@ function buildChangeForm() {
         ];
         formHtml = fields.map(([key, labelText, inputType]) => {
             const val = data[key] ?? '';
+            const autocomplete = key === 'phone' ? ' autocomplete="tel" inputmode="tel"'
+                : key === 'email' ? ' autocomplete="email" inputmode="email"' : '';
             const input = inputType === 'textarea'
                 ? `<textarea class="form-control bg-dark border-secondary text-light" data-field="${key}" rows="3">${SES.escapeHtml(String(val))}</textarea>`
-                : `<input type="${inputType}" class="form-control bg-dark border-secondary text-light" data-field="${key}" value="${SES.escapeHtml(String(val))}">`;
+                : `<input type="${inputType}"${autocomplete} class="form-control bg-dark border-secondary text-light" data-field="${key}" value="${SES.escapeHtml(String(val))}">`;
             return `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(labelText)}</label>${input}</div>`;
         }).join('');
     } else if (type === 'skill.change') {
@@ -210,10 +219,8 @@ function buildChangeForm() {
             </div>
             <div class="mb-2">
                 <label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('my.changeRequest.attachment', '証明書類・添付ファイル（任意）'))}</label>
-                <div class="input-group input-group-sm">
-                    <input type="file" id="change-attachment-file" class="form-control form-control-sm bg-dark border-secondary text-light">
-                    <input type="number" id="change-attachment-doc-id" class="form-control form-control-sm bg-dark border-secondary text-light" style="max-width:140px" placeholder="${SES.escapeHtml(SES.i18n.t('my.changeRequest.attachment.placeholder', '文書ID'))}">
-                </div>
+                <!-- 内部の文書IDを手入力させる欄は出さない（#1240）。添付はファイル選択だけ。 -->
+                <input type="file" id="change-attachment-file" class="form-control form-control-sm bg-dark border-secondary text-light">
             </div>
         </div>`;
 
@@ -278,6 +285,17 @@ function careerRow(c) {
 }
 
 async function submitChangeRequest() {
+    const submitButton = document.getElementById('change-submit');
+    if (submitButton && submitButton.disabled) return;
+    if (submitButton) submitButton.disabled = true;
+    try {
+        await submitChangeRequestOnce();
+    } finally {
+        if (submitButton) submitButton.disabled = false;
+    }
+}
+
+async function submitChangeRequestOnce() {
     const type = document.getElementById('change-type').value;
     const reason = document.getElementById('change-reason') ? document.getElementById('change-reason').value.trim() : null;
     let attachmentDocumentId = null;
@@ -302,9 +320,6 @@ async function submitChangeRequest() {
             SES.toast.error(SES.i18n.t('error.file.uploadFailed', 'ファイルのアップロードに失敗しました'));
             return;
         }
-    } else {
-        const attachmentDocIdRaw = document.getElementById('change-attachment-doc-id') ? document.getElementById('change-attachment-doc-id').value.trim() : null;
-        attachmentDocumentId = attachmentDocIdRaw ? Number(attachmentDocIdRaw) : null;
     }
 
     if (type === 'profile.change') {
@@ -355,22 +370,33 @@ function emptyStrings(obj) {
     return obj;
 }
 
+/**
+ * 「申請する」は下書き作成で終わらせず、続けて申請（承認フロー開始）まで行う（#1240）。
+ * 申請はオンライン専用のため、オフラインで端末に保存した場合は
+ * 「まだ申請されていない」ことを明示し、同期後の一覧からの申請を案内する。
+ */
 async function doCreate(type, payload, reason, attachmentDocumentId) {
     const command = {
         requestType: type,
         payload,
         reason: reason || null
     };
+    const hideModal = () => {
+        const modal = bootstrap.Modal.getInstance(document.getElementById('changeModal'));
+        if (modal) modal.hide();
+    };
     try {
-        // 添付付き申請はオンライン専用。ファイル/文書IDをoffline queueへ入れない。
+        let draftId = null;
+        // 添付付き申請はオンライン専用。ファイルをoffline queueへ入れない。
         if (attachmentDocumentId) {
             if (!navigator.onLine) {
                 SES.toast.warning(SES.i18n.t('error.pwa.onlineOnly', 'この操作はオンラインで実行してください'));
                 return;
             }
-            await SES.api.post('/api/my/change-requests', Object.assign({}, command, {
+            const created = await SES.api.post('/api/my/change-requests', Object.assign({}, command, {
                 attachmentDocumentId: attachmentDocumentId
             }));
+            draftId = created && created.id;
         } else {
             const result = await SES.pwaQueue.request({
                 screen: 'change-request', method: 'POST', path: '/api/my/pwa/change-requests/drafts',
@@ -382,17 +408,38 @@ async function doCreate(type, payload, reason, attachmentDocumentId) {
                 return;
             }
             if (result && result.queued) {
-                const modal = bootstrap.Modal.getInstance(document.getElementById('changeModal'));
-                if (modal) modal.hide();
-                SES.toast.info(SES.i18n.t('pwa.queued', '端末に保存しました。オンライン復帰後に同期します'));
+                hideModal();
+                SES.toast.info(SES.i18n.t('my.changeRequest.queuedNotSubmitted',
+                    '端末に保存しました。まだ申請されていません。オンライン復帰後に同期され、下書きとして保存されます。一覧の「申請」から申請してください'));
                 return;
             }
+            draftId = result && result.data && result.data.result && result.data.result.id;
+        }
+        if (!draftId) {
+            // 作成結果を確認できない場合は申請済みと誤認させない。
+            loadProfile();
+            loadRequests();
+            hideModal();
+            SES.toast.warning(SES.i18n.t('my.changeRequest.draftOnly',
+                '下書きとして保存しました。まだ申請されていません。一覧の「申請」から申請してください'));
+            return;
+        }
+        try {
+            await SES.api.post('/api/my/change-requests/' + draftId + '/submit', {});
+        } catch (submitError) {
+            // 下書きは作成済み。再送で二重作成しないよう窓を閉じ、一覧からの申請を案内する。
+            loadProfile();
+            loadRequests();
+            hideModal();
+            // 失敗理由はSES.apiが表示済み。ここでは下書きのままであることだけ知らせる。
+            SES.toast.warning(SES.i18n.t('my.changeRequest.draftOnly',
+                '下書きとして保存しました。まだ申請されていません。一覧の「申請」から申請してください'));
+            return;
         }
         loadProfile();
         loadRequests();
-        const modal = bootstrap.Modal.getInstance(document.getElementById('changeModal'));
-        if (modal) modal.hide();
-        Toast.success(SES.i18n.t('my.changeRequest.created', '変更申請の下書きを作成しました'));
+        hideModal();
+        Toast.success(SES.i18n.t('my.changeRequest.submitted', '変更申請を申請しました'));
     } catch (e) {
         SES.toast.error((e && e.message) || SES.i18n.t('common.error', '処理に失敗しました'));
     }

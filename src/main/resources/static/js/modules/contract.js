@@ -21,37 +21,38 @@ $(document).ready(function() {
         const urlParams = new URLSearchParams(window.location.search);
 
         const customerId = urlParams.get('customerId');
-        if (customerId) {
+        // f.*（#1238の復元）がある項目は素パラメータで上書きしない（以下同様）
+        if (customerId && !urlParams.has('f.customerId')) {
             $('#search-customerId').val(customerId);
         }
 
         const salesUserId = urlParams.get('salesUserId');
-        if (salesUserId) {
+        if (salesUserId && !urlParams.has('f.salesUserId')) {
             $('#search-salesUserId').val(salesUserId);
         }
 
         // ダッシュボード「すべて見る」等からの期間・ステータス絞り込みを復元する
         const status = urlParams.get('status');
-        if (status) {
+        if (status && !urlParams.has('f.status')) {
             $('#searchForm [name="status"]').val(status);
         }
         const endDateFrom = urlParams.get('endDateFrom');
-        if (endDateFrom) {
+        if (endDateFrom && !urlParams.has('f.endDateFrom')) {
             $('#searchForm [name="endDateFrom"]').val(endDateFrom);
         }
         const endDateTo = urlParams.get('endDateTo');
-        if (endDateTo) {
+        if (endDateTo && !urlParams.has('f.endDateTo')) {
             $('#searchForm [name="endDateTo"]').val(endDateTo);
         }
 
-        loadContracts();
+        loadContracts(SES.listState.page());
         // #320: ヘッダー「契約を作成」から来たら作成モーダルを開く（選択肢読込後）
         if (SES.util.consumeNewActionParam()) {
             openNewContract();
         }
     }).catch(err => {
         console.error("Failed to load options", err);
-        loadContracts();
+        loadContracts(SES.listState.page());
         if (SES.util.consumeNewActionParam()) {
             openNewContract();
         }
@@ -251,8 +252,9 @@ function loadSelectOptions() {
                 if (currentSalesVal && select.find(`option[value="${currentSalesVal}"]`).length > 0) {
                     select.val(currentSalesVal);
                 }
-                const urlSales = new URLSearchParams(window.location.search).get('salesUserId');
-                if (urlSales === 'none') {
+                const urlParams = new URLSearchParams(window.location.search);
+                const urlSales = urlParams.get('salesUserId');
+                if (urlSales === 'none' && !urlParams.has('f.salesUserId')) {
                     searchSelect.val('none');
                 }
             }
@@ -351,6 +353,8 @@ function getStatusBadge(status) {
 // 新規登録モーダルを開く(フォームをリセットし hidden id をクリア)
 function openNewContract() {
     $('#contract-form')[0].reset();
+    // 編集時に足した「現在の要員だけ」の選択肢（退社済み等）を新規登録へ持ち越さない（#1236）。
+    $('#cont-engineerId option[data-current-only]').remove();
     // 単価改定は既存契約かつ原価閲覧権限のある編集時だけ。前の契約の権限を持ち越さない（#684）。
     window.contractCanViewCost = false;
     // 新規登録には保つべき旧値が無いため原価欄を出す（編集で隠した状態を持ち越さない。#636）。
@@ -384,7 +388,19 @@ function openEditContract(id) {
         $('#cont-acceptanceRequired').prop('checked', c.acceptanceRequired !== false);
         $('#cont-acceptanceExemptionReason').val(c.acceptanceExemptionReason || '');
         $('#cont-exemption-reason-wrap').toggle($('#cont-acceptanceRequired').is(':checked') === false);
-        $('#cont-engineerId').val(c.engineerId != null ? String(c.engineerId) : '');
+        // #1236: 要員選択肢は退社済み・休職中を外すため、現在の要員が選択肢に無いことがある。
+        // そのままでは空欄になり、別の要員を選ばないと保存できず誤って書き換える恐れがある。
+        // 現在の要員だけを印つきで足して選ばれた状態にし、新規登録・次の編集では外す。
+        const engineerSelect = $('#cont-engineerId');
+        engineerSelect.find('option[data-current-only]').remove();
+        if (c.engineerId != null && engineerSelect.find(`option[value="${c.engineerId}"]`).length === 0) {
+            const baseName = c.engineerName || SES.i18n.t('js.contract.engineer_deleted');
+            const label = c.engineerResigned
+                ? SES.i18n.t('contract.engineer.resignedOption', [baseName])
+                : baseName;
+            engineerSelect.append(`<option value="${c.engineerId}" data-current-only="1">${SES.escapeHtml(label)}</option>`);
+        }
+        engineerSelect.val(c.engineerId != null ? String(c.engineerId) : '');
         $('#cont-projectId').val(c.projectId != null ? String(c.projectId) : '');
         $('#cont-customerId').val(c.customerId != null ? String(c.customerId) : '');
         

@@ -1,5 +1,5 @@
 $(document).ready(function() {
-    loadCustomers();
+    loadCustomers(SES.listState.page());
     // #320: ヘッダー「顧客を登録」から来たら登録モーダルを開く
     if (SES.util.consumeNewActionParam()) {
         editCustomer(null);

@@ -55,35 +55,35 @@
                         <h6 class="text-accent-blue fw-bold mt-2 mb-3"><i class="bi bi-geo-alt me-1"></i><th:block th:text="#{cpp.section.basic}">就業先・業務内容</th:block></h6>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.contractTypeDetail}">契約形態詳細</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.contractTypeDetail}" for="cpp-contractTypeDetail">契約形態詳細</label>
                                 <input type="text" id="cpp-contractTypeDetail" data-key="contractTypeDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="cpp-dispatch-only col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.workplace}">就業事業所</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.workplace}" for="cpp-workplaceId">就業事業所</label>
                                 <select id="cpp-workplaceId" data-key="workplaceId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
                             <div class="cpp-dispatch-only col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.workplaceUnit}">組織単位</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.workplaceUnit}" for="cpp-workplaceUnitId">組織単位</label>
                                 <select id="cpp-workplaceUnitId" data-key="workplaceUnitId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
                             <div class="cpp-dispatch-only col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchOffice}">派遣元事業所</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchOffice}" for="cpp-dispatchOfficeId">派遣元事業所</label>
                                 <select id="cpp-dispatchOfficeId" data-key="dispatchOfficeId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
                             <div class="cpp-dispatch-only col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.businessClassification}">事業報告の業務の分類</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.businessClassification}" for="cpp-businessClassificationCode">事業報告の業務の分類</label>
                                 <select id="cpp-businessClassificationCode" data-key="businessClassificationCode" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>
                                 </select>
                             </div>
                             <div class="col-12">
-                                <label class="form-label text-muted small" th:text="#{cpp.workDescription}">業務内容</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.workDescription}" for="cpp-workDescription">業務内容</label>
                                 <textarea id="cpp-workDescription" data-key="workDescription" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="2000"></textarea>
                             </div>
                             <div class="cpp-dispatch-only col-md-4">
@@ -93,15 +93,15 @@
                                 </div>
                             </div>
                             <div class="cpp-dispatch-only col-md-8">
-                                <label class="form-label text-muted small" th:text="#{cpp.statutoryJobReference}">政令業務根拠</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.statutoryJobReference}" for="cpp-statutoryJobReference">政令業務根拠</label>
                                 <input type="text" id="cpp-statutoryJobReference" data-key="statutoryJobReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" id="cpp-responsibilityLevel-label" th:text="#{cpp.responsibilityLevel}">業務に伴う責任の程度</label>
+                                <label class="form-label text-muted small" id="cpp-responsibilityLevel-label" th:text="#{cpp.responsibilityLevel}" for="cpp-responsibilityLevel">業務に伴う責任の程度</label>
                                 <input type="text" id="cpp-responsibilityLevel" data-key="responsibilityLevel" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" id="cpp-responsibilityDetail-label" th:text="#{cpp.responsibilityDetail}">業務に伴う責任の程度の詳細</label>
+                                <label class="form-label text-muted small" id="cpp-responsibilityDetail-label" th:text="#{cpp.responsibilityDetail}" for="cpp-responsibilityDetail">業務に伴う責任の程度の詳細</label>
                                 <input type="text" id="cpp-responsibilityDetail" data-key="responsibilityDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                             </div>
                         </div>
@@ -112,22 +112,22 @@
                             <div class="col-md-3">
                                 <label class="form-label text-muted small" for="cpp-workStartTime"><span th:text="#{cpp.workStartMinute}">始業時刻</span> <small class="text-muted cpp-time-hint" data-for="cpp-workStartMinute"></small></label>
                                 <input type="time" id="cpp-workStartTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-workStartMinute">
-                                <input type="number" id="cpp-workStartMinute" data-key="workStartMinute" class="d-none cpp-minute-input" min="0" max="1439" placeholder="480">
+                                <input type="number" id="cpp-workStartMinute" data-key="workStartMinute" class="d-none cpp-minute-input" min="0" max="1439" placeholder="480" th:aria-label="#{cpp.workStartMinute}">
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label text-muted small" for="cpp-workEndTime"><span th:text="#{cpp.workEndMinute}">終業時刻</span> <small class="text-muted cpp-time-hint" data-for="cpp-workEndMinute"></small></label>
                                 <input type="time" id="cpp-workEndTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-workEndMinute">
-                                <input type="number" id="cpp-workEndMinute" data-key="workEndMinute" class="d-none cpp-minute-input" min="0" max="1439" placeholder="1080">
+                                <input type="number" id="cpp-workEndMinute" data-key="workEndMinute" class="d-none cpp-minute-input" min="0" max="1439" placeholder="1080" th:aria-label="#{cpp.workEndMinute}">
                             </div>
                             <div class="col-md-3 cpp-break-single">
                                 <label class="form-label text-muted small" for="cpp-breakStartTime"><span th:text="#{cpp.breakStartMinute}">休憩開始</span> <small class="text-muted cpp-time-hint" data-for="cpp-breakStartMinute"></small></label>
                                 <input type="time" id="cpp-breakStartTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-breakStartMinute">
-                                <input type="number" id="cpp-breakStartMinute" data-key="breakStartMinute" class="d-none cpp-minute-input" min="0" max="1439">
+                                <input type="number" id="cpp-breakStartMinute" data-key="breakStartMinute" class="d-none cpp-minute-input" min="0" max="1439" th:aria-label="#{cpp.breakStartMinute}">
                             </div>
                             <div class="col-md-3 cpp-break-single">
                                 <label class="form-label text-muted small" for="cpp-breakEndTime"><span th:text="#{cpp.breakEndMinute}">休憩終了</span> <small class="text-muted cpp-time-hint" data-for="cpp-breakEndMinute"></small></label>
                                 <input type="time" id="cpp-breakEndTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-breakEndMinute">
-                                <input type="number" id="cpp-breakEndMinute" data-key="breakEndMinute" class="d-none cpp-minute-input" min="0" max="1439">
+                                <input type="number" id="cpp-breakEndMinute" data-key="breakEndMinute" class="d-none cpp-minute-input" min="0" max="1439" th:aria-label="#{cpp.breakEndMinute}">
                             </div>
                             <div class="col-md-3">
                                 <div class="form-check mt-3">
@@ -136,11 +136,11 @@
                                 </div>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.workDayCode}">就業曜日</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.workDayCode}" for="cpp-workDayCode">就業曜日</label>
                                 <input type="text" id="cpp-workDayCode" data-key="workDayCode" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="30">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.holidayCalendarCode}">休日カレンダー</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.holidayCalendarCode}" for="cpp-holidayCalendarCode">休日カレンダー</label>
                                 <input type="text" id="cpp-holidayCalendarCode" data-key="holidayCalendarCode" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="30">
                             </div>
                         </div>
@@ -158,31 +158,31 @@
                         <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-hourglass-split me-1"></i><th:block th:text="#{cpp.section.overtime}">時間外・36協定</th:block></h6>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{cpp.agreementReferenceId}">36協定</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.agreementReferenceId}" for="cpp-agreementReferenceId">36協定</label>
                                 <select id="cpp-agreementReferenceId" data-key="agreementReferenceId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                             <div class="cpp-dispatch-only col-md-2">
-                                <label class="form-label text-muted small" th:text="#{cpp.overtimeDailyLimit}">日限度(h)</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.overtimeDailyLimit}" for="cpp-overtimeDailyLimit">日限度(h)</label>
                                 <input type="number" id="cpp-overtimeDailyLimit" data-key="overtimeDailyLimit" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
                             <div class="cpp-dispatch-only col-md-2">
-                                <label class="form-label text-muted small" th:text="#{cpp.overtimeMonthlyLimit}">月限度(h)</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.overtimeMonthlyLimit}" for="cpp-overtimeMonthlyLimit">月限度(h)</label>
                                 <input type="number" id="cpp-overtimeMonthlyLimit" data-key="overtimeMonthlyLimit" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
                             <div class="cpp-dispatch-only col-md-2">
-                                <label class="form-label text-muted small" th:text="#{cpp.overtimeYearlyLimit}">年限度(h)</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.overtimeYearlyLimit}" for="cpp-overtimeYearlyLimit">年限度(h)</label>
                                 <input type="number" id="cpp-overtimeYearlyLimit" data-key="overtimeYearlyLimit" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{cpp.overtimePeriodFrom}">適用期間（開始）</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.overtimePeriodFrom}" for="cpp-overtimePeriodFrom">適用期間（開始）</label>
                                 <input type="date" id="cpp-overtimePeriodFrom" data-key="overtimePeriodFrom" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{cpp.overtimePeriodTo}">適用期間（終了）</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.overtimePeriodTo}" for="cpp-overtimePeriodTo">適用期間（終了）</label>
                                 <input type="date" id="cpp-overtimePeriodTo" data-key="overtimePeriodTo" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                             </div>
                             <div class="cpp-dispatch-only col-12">
-                                <label class="form-label text-muted small" th:text="#{cpp.holidayWorkDetail}">就業日以外の日の就業の定め</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.holidayWorkDetail}" for="cpp-holidayWorkDetail">就業日以外の日の就業の定め</label>
                                 <textarea id="cpp-holidayWorkDetail" data-key="holidayWorkDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="10000"></textarea>
                             </div>
                         </div>
@@ -191,63 +191,63 @@
                         <h6 class="cpp-dispatch-only text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-people me-1"></i><th:block th:text="#{cpp.section.responsible}">責任者</th:block></h6>
                         <div class="row g-3 mb-3 cpp-dispatch-only">
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonName}">指揮命令者氏名</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonName}" for="cpp-commandPersonName">指揮命令者氏名</label>
                                 <input type="text" id="cpp-commandPersonName" data-key="commandPersonName" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonDepartment}">部署</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonDepartment}" for="cpp-commandPersonDepartment">部署</label>
                                 <input type="text" id="cpp-commandPersonDepartment" data-key="commandPersonDepartment" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonTitle}">役職</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonTitle}" for="cpp-commandPersonTitle">役職</label>
                                 <input type="text" id="cpp-commandPersonTitle" data-key="commandPersonTitle" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonPhone}">電話</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonPhone}" for="cpp-commandPersonPhone">電話</label>
                                 <input type="text" id="cpp-commandPersonPhone" data-key="commandPersonPhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonContactId}">顧客担当者</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonContactId}" for="cpp-commandPersonContactId">顧客担当者</label>
                                 <select id="cpp-commandPersonContactId" data-key="commandPersonContactId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleUserId}">派遣元責任者（社内ユーザー）</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleUserId}" for="cpp-dispatchResponsibleUserId">派遣元責任者（社内ユーザー）</label>
                                 <select id="cpp-dispatchResponsibleUserId" data-key="dispatchResponsibleUserId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleName}">派遣元責任者氏名</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleName}" for="cpp-dispatchResponsibleName">派遣元責任者氏名</label>
                                 <input type="text" id="cpp-dispatchResponsibleName" data-key="dispatchResponsibleName" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleDepartment}">部署</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleDepartment}" for="cpp-dispatchResponsibleDepartment">部署</label>
                                 <input type="text" id="cpp-dispatchResponsibleDepartment" data-key="dispatchResponsibleDepartment" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleTitle}">役職</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleTitle}" for="cpp-dispatchResponsibleTitle">役職</label>
                                 <input type="text" id="cpp-dispatchResponsibleTitle" data-key="dispatchResponsibleTitle" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsiblePhone}">電話</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsiblePhone}" for="cpp-dispatchResponsiblePhone">電話</label>
                                 <input type="text" id="cpp-dispatchResponsiblePhone" data-key="dispatchResponsiblePhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleName}">派遣先責任者氏名</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleName}" for="cpp-clientResponsibleName">派遣先責任者氏名</label>
                                 <input type="text" id="cpp-clientResponsibleName" data-key="clientResponsibleName" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleDepartment}">部署</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleDepartment}" for="cpp-clientResponsibleDepartment">部署</label>
                                 <input type="text" id="cpp-clientResponsibleDepartment" data-key="clientResponsibleDepartment" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleTitle}">役職</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleTitle}" for="cpp-clientResponsibleTitle">役職</label>
                                 <input type="text" id="cpp-clientResponsibleTitle" data-key="clientResponsibleTitle" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsiblePhone}">電話</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsiblePhone}" for="cpp-clientResponsiblePhone">電話</label>
                                 <input type="text" id="cpp-clientResponsiblePhone" data-key="clientResponsiblePhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleContactId}">顧客担当者</label>
+                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleContactId}" for="cpp-clientResponsibleContactId">顧客担当者</label>
                                 <select id="cpp-clientResponsibleContactId" data-key="clientResponsibleContactId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                         </div>
@@ -257,11 +257,11 @@
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-calendar-event me-1"></i><th:block th:text="#{cpp.section.limitation}">抵触日・例外</th:block></h6>
                             <div class="row g-3 mb-3">
                                 <div class="col-md-6">
-                                    <label class="form-label text-muted small" th:text="#{cpp.workplaceLimitationDate}">事業所単位抵触日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.workplaceLimitationDate}" for="cpp-workplaceLimitationDate">事業所単位抵触日</label>
                                     <input type="date" id="cpp-workplaceLimitationDate" data-key="workplaceLimitationDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label text-muted small" th:text="#{cpp.organizationLimitationDate}">組織単位抵触日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.organizationLimitationDate}" for="cpp-organizationLimitationDate">組織単位抵触日</label>
                                     <input type="date" id="cpp-organizationLimitationDate" data-key="organizationLimitationDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-12">
@@ -271,7 +271,7 @@
                                     </button>
                                 </div>
                                 <div class="col-md-4 cpp-sensitive">
-                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionType}">期間制限の対象外の理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionType}" for="cpp-limitationExemptionType">期間制限の対象外の理由</label>
                                     <select id="cpp-limitationExemptionType" data-key="limitationExemptionType" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                         <option value="" th:text="#{cpp.limitationExemption.none}">対象外ではない</option>
                                         <option value="INDEFINITE_EMPLOYMENT" th:text="#{cpp.limitationExemption.indefinite}">無期雇用（自動判定）</option>
@@ -282,19 +282,19 @@
                                     </select>
                                 </div>
                                 <div class="col-md-4 cpp-sensitive">
-                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionFrom}">例外期間（開始）</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionFrom}" for="cpp-limitationExemptionFrom">例外期間（開始）</label>
                                     <input type="date" id="cpp-limitationExemptionFrom" data-key="limitationExemptionFrom" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-4 cpp-sensitive">
-                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionTo}">例外期間（終了）</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionTo}" for="cpp-limitationExemptionTo">例外期間（終了）</label>
                                     <input type="date" id="cpp-limitationExemptionTo" data-key="limitationExemptionTo" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-12 cpp-sensitive">
-                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionDetail}">例外内容</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionDetail}" for="cpp-limitationExemptionDetail">例外内容</label>
                                     <input type="text" id="cpp-limitationExemptionDetail" data-key="limitationExemptionDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-12 cpp-sensitive">
-                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionBasis}">例外根拠</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionBasis}" for="cpp-limitationExemptionBasis">例外根拠</label>
                                     <input type="text" id="cpp-limitationExemptionBasis" data-key="limitationExemptionBasis" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                                 </div>
                             </div>
@@ -302,11 +302,11 @@
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-shield-check me-1"></i><th:block th:text="#{cpp.section.safety}">安全衛生・教育訓練</th:block></h6>
                             <div class="row g-3 mb-3">
                                 <div class="col-12">
-                                    <label class="form-label text-muted small" th:text="#{cpp.safetyResponsibilityDetail}">安全衛生責任分担</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.safetyResponsibilityDetail}" for="cpp-safetyResponsibilityDetail">安全衛生責任分担</label>
                                     <textarea id="cpp-safetyResponsibilityDetail" data-key="safetyResponsibilityDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
                                 </div>
                                 <div class="col-12">
-                                    <label class="form-label text-muted small" th:text="#{cpp.safetyRuleReference}">適用規程</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.safetyRuleReference}" for="cpp-safetyRuleReference">適用規程</label>
                                     <input type="text" id="cpp-safetyRuleReference" data-key="safetyRuleReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                                 </div>
                             </div>
@@ -315,7 +315,7 @@
                             <div class="text-muted small mb-2 cpp-sensitive" th:text="#{cpp.insurance.hint}">未提出の場合は理由と提出予定日を入力してください。</div>
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceStatus}">健康保険の届出</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceStatus}" for="cpp-healthInsuranceStatus">健康保険の届出</label>
                                     <select id="cpp-healthInsuranceStatus" data-key="healthInsuranceStatus" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                         <option value="" th:text="#{cpp.insurance.notEntered}">未入力</option>
                                         <option value="SUBMITTED" th:text="#{cpp.insurance.submitted}">提出済み</option>
@@ -323,15 +323,15 @@
                                     </select>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceMissingReason}">未提出の理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceMissingReason}" for="cpp-healthInsuranceMissingReason">未提出の理由</label>
                                     <input type="text" id="cpp-healthInsuranceMissingReason" data-key="healthInsuranceMissingReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceExpectedDate}">提出予定日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceExpectedDate}" for="cpp-healthInsuranceExpectedDate">提出予定日</label>
                                     <input type="date" id="cpp-healthInsuranceExpectedDate" data-key="healthInsuranceExpectedDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceStatus}">厚生年金の届出</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceStatus}" for="cpp-pensionInsuranceStatus">厚生年金の届出</label>
                                     <select id="cpp-pensionInsuranceStatus" data-key="pensionInsuranceStatus" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                         <option value="" th:text="#{cpp.insurance.notEntered}">未入力</option>
                                         <option value="SUBMITTED" th:text="#{cpp.insurance.submitted}">提出済み</option>
@@ -339,15 +339,15 @@
                                     </select>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceMissingReason}">未提出の理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceMissingReason}" for="cpp-pensionInsuranceMissingReason">未提出の理由</label>
                                     <input type="text" id="cpp-pensionInsuranceMissingReason" data-key="pensionInsuranceMissingReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceExpectedDate}">提出予定日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceExpectedDate}" for="cpp-pensionInsuranceExpectedDate">提出予定日</label>
                                     <input type="date" id="cpp-pensionInsuranceExpectedDate" data-key="pensionInsuranceExpectedDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceStatus}">雇用保険の届出</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceStatus}" for="cpp-employmentInsuranceStatus">雇用保険の届出</label>
                                     <select id="cpp-employmentInsuranceStatus" data-key="employmentInsuranceStatus" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
                                         <option value="" th:text="#{cpp.insurance.notEntered}">未入力</option>
                                         <option value="SUBMITTED" th:text="#{cpp.insurance.submitted}">提出済み</option>
@@ -355,15 +355,15 @@
                                     </select>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceMissingReason}">未提出の理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceMissingReason}" for="cpp-employmentInsuranceMissingReason">未提出の理由</label>
                                     <input type="text" id="cpp-employmentInsuranceMissingReason" data-key="employmentInsuranceMissingReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceExpectedDate}">提出予定日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceExpectedDate}" for="cpp-employmentInsuranceExpectedDate">提出予定日</label>
                                     <input type="date" id="cpp-employmentInsuranceExpectedDate" data-key="employmentInsuranceExpectedDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-12">
-                                    <label class="form-label text-muted small" th:text="#{cpp.socialInsuranceProcedureIncompleteReason}">社会保険手続未完了理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.socialInsuranceProcedureIncompleteReason}" for="cpp-socialInsuranceProcedureIncompleteReason">社会保険手続未完了理由</label>
                                     <textarea id="cpp-socialInsuranceProcedureIncompleteReason" data-key="socialInsuranceProcedureIncompleteReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
                                 </div>
                             </div>
@@ -371,19 +371,19 @@
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-cash-coin me-1"></i><th:block th:text="#{cpp.section.treatment}">待遇（派遣料金・福利厚生・方式）</th:block></h6>
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeAmount}">派遣料金（円）</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeAmount}" for="cpp-dispatchFeeAmount">派遣料金（円）</label>
                                     <input type="number" id="cpp-dispatchFeeAmount" data-key="dispatchFeeAmount" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" max="999999999999.99" step="0.01">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeBasis}">料金基準</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeBasis}" for="cpp-dispatchFeeBasis">料金基準</label>
                                     <input type="text" id="cpp-dispatchFeeBasis" data-key="dispatchFeeBasis" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeCurrency}">通貨</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeCurrency}" for="cpp-dispatchFeeCurrency">通貨</label>
                                     <input type="text" id="cpp-dispatchFeeCurrency" data-key="dispatchFeeCurrency" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="3">
                                 </div>
                                 <div class="col-12">
-                                    <label class="form-label text-muted small" th:text="#{cpp.benefitsDetail}">福利厚生</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.benefitsDetail}" for="cpp-benefitsDetail">福利厚生</label>
                                     <textarea id="cpp-benefitsDetail" data-key="benefitsDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
                                 </div>
                                 <div class="col-md-6">
@@ -427,7 +427,7 @@
                             </div>
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-12">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentStabilityPreference}">希望する雇用安定措置</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentStabilityPreference}" for="cpp-employmentStabilityPreference">希望する雇用安定措置</label>
                                     <textarea id="cpp-employmentStabilityPreference" data-key="employmentStabilityPreference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
                                 </div>
                             </div>
@@ -435,35 +435,35 @@
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-telephone me-1"></i><th:block th:text="#{cpp.section.complaint}">苦情窓口</th:block></h6>
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactName}">派遣元窓口氏名</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactName}" for="cpp-sourceComplaintContactName">派遣元窓口氏名</label>
                                     <input type="text" id="cpp-sourceComplaintContactName" data-key="sourceComplaintContactName" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactDepartment}">部署</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactDepartment}" for="cpp-sourceComplaintContactDepartment">部署</label>
                                     <input type="text" id="cpp-sourceComplaintContactDepartment" data-key="sourceComplaintContactDepartment" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactTitle}">役職</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactTitle}" for="cpp-sourceComplaintContactTitle">役職</label>
                                     <input type="text" id="cpp-sourceComplaintContactTitle" data-key="sourceComplaintContactTitle" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactPhone}">電話</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.sourceComplaintContactPhone}" for="cpp-sourceComplaintContactPhone">電話</label>
                                     <input type="text" id="cpp-sourceComplaintContactPhone" data-key="sourceComplaintContactPhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactName}">派遣先窓口氏名</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactName}" for="cpp-clientComplaintContactName">派遣先窓口氏名</label>
                                     <input type="text" id="cpp-clientComplaintContactName" data-key="clientComplaintContactName" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactDepartment}">部署</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactDepartment}" for="cpp-clientComplaintContactDepartment">部署</label>
                                     <input type="text" id="cpp-clientComplaintContactDepartment" data-key="clientComplaintContactDepartment" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactTitle}">役職</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactTitle}" for="cpp-clientComplaintContactTitle">役職</label>
                                     <input type="text" id="cpp-clientComplaintContactTitle" data-key="clientComplaintContactTitle" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
                                 <div class="col-md-3">
-                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactPhone}">電話</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.clientComplaintContactPhone}" for="cpp-clientComplaintContactPhone">電話</label>
                                     <input type="text" id="cpp-clientComplaintContactPhone" data-key="clientComplaintContactPhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                                 </div>
                             </div>
@@ -504,15 +504,15 @@
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-people-fill me-1"></i><th:block th:text="#{cpp.section.dispatchOther}">派遣人員・派遣期間</th:block></h6>
                             <div class="row g-3 mb-3">
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchHeadcount}">派遣人員（人）</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchHeadcount}" for="cpp-dispatchHeadcount">派遣人員（人）</label>
                                     <input type="number" id="cpp-dispatchHeadcount" data-key="dispatchHeadcount" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchPeriodStart}">派遣期間（開始）</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchPeriodStart}" for="cpp-dispatchPeriodStart">派遣期間（開始）</label>
                                     <input type="date" id="cpp-dispatchPeriodStart" data-key="dispatchPeriodStart" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchPeriodEnd}">派遣期間（終了）</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.dispatchPeriodEnd}" for="cpp-dispatchPeriodEnd">派遣期間（終了）</label>
                                     <input type="date" id="cpp-dispatchPeriodEnd" data-key="dispatchPeriodEnd" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                             </div>
@@ -523,7 +523,7 @@
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-diagram-3 me-1"></i><th:block th:text="#{cpp.section.quasi}">準委任・請負（指示経路等）</th:block></h6>
                             <div class="row g-3 mb-3">
                                 <div class="col-12">
-                                    <label class="form-label text-muted small" th:text="#{cpp.instructionRoute}">作業指示経路・勤怠承認者</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.instructionRoute}" for="cpp-instructionRoute">作業指示経路・勤怠承認者</label>
                                     <textarea id="cpp-instructionRoute" data-key="instructionRoute" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>
                                 </div>
                                 <div class="col-md-6">
@@ -533,7 +533,7 @@
                                     </div>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label text-muted small" th:text="#{cpp.acceptanceMethod}">検収方法</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.acceptanceMethod}" for="cpp-acceptanceMethod">検収方法</label>
                                     <input type="text" id="cpp-acceptanceMethod" data-key="acceptanceMethod" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="255">
                                 </div>
                             </div>
@@ -782,12 +782,12 @@
                 <div class="text-muted small mb-2" sec:authorize="hasRole('マネージャー')"
                      th:text="#{dispatchRecord.readOnlyNote}">参照のみです。区分と日付だけを表示します。</div>
                 <ul class="nav nav-tabs mb-3" role="tablist">
-                    <li class="nav-item"><button type="button" class="nav-link dr-kind-tab active" onclick="DispatchRecords.selectKind('complaints', this)" th:text="#{dispatchRecord.kind.complaints}">苦情処理</button></li>
-                    <li class="nav-item"><button type="button" class="nav-link dr-kind-tab" onclick="DispatchRecords.selectKind('trainings', this)" th:text="#{dispatchRecord.kind.trainings}">教育訓練</button></li>
-                    <li class="nav-item"><button type="button" class="nav-link dr-kind-tab" onclick="DispatchRecords.selectKind('consultings', this)" th:text="#{dispatchRecord.kind.consultings}">キャリアコンサルティング</button></li>
-                    <li class="nav-item"><button type="button" class="nav-link dr-kind-tab" onclick="DispatchRecords.selectKind('stability', this)" th:text="#{dispatchRecord.kind.stability}">雇用安定措置</button></li>
+                    <li class="nav-item" role="presentation"><button type="button" role="tab" id="dr-tab-complaints" aria-controls="dr-panel" aria-selected="true" class="nav-link dr-kind-tab active" onclick="DispatchRecords.selectKind('complaints', this)" th:text="#{dispatchRecord.kind.complaints}">苦情処理</button></li>
+                    <li class="nav-item" role="presentation"><button type="button" role="tab" id="dr-tab-trainings" aria-controls="dr-panel" aria-selected="false" class="nav-link dr-kind-tab" onclick="DispatchRecords.selectKind('trainings', this)" th:text="#{dispatchRecord.kind.trainings}">教育訓練</button></li>
+                    <li class="nav-item" role="presentation"><button type="button" role="tab" id="dr-tab-consultings" aria-controls="dr-panel" aria-selected="false" class="nav-link dr-kind-tab" onclick="DispatchRecords.selectKind('consultings', this)" th:text="#{dispatchRecord.kind.consultings}">キャリアコンサルティング</button></li>
+                    <li class="nav-item" role="presentation"><button type="button" role="tab" id="dr-tab-stability" aria-controls="dr-panel" aria-selected="false" class="nav-link dr-kind-tab" onclick="DispatchRecords.selectKind('stability', this)" th:text="#{dispatchRecord.kind.stability}">雇用安定措置</button></li>
                 </ul>
-                <div class="table-responsive">
+                <div class="table-responsive" role="tabpanel" id="dr-panel" aria-labelledby="dr-tab-complaints">
                     <table class="table table-sm table-dark table-hover mb-0 align-middle">
                         <thead class="table-secondary border-dark">
                             <tr>

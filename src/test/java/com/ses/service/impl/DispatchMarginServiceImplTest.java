@@ -322,6 +322,10 @@ class DispatchMarginServiceImplTest {
         // #1109: 見本は日本語の見出し＋要員の名前の列。旧い英語見出しも引き続き読める（上の各試験）。
         String template = dispatchMarginService.wageCsvTemplate();
         assertThat(template).startsWith("\uFEFF要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考");
+        // #1109追加コメント: ダウンロードされるCSVの先頭3バイトがUTF-8 BOM（EF BB BF）であること。
+        // BOMが無いとExcelで備考の日本語が化け、保存時にShift_JIS化して取込側の現象につながる。
+        byte[] templateBytes = template.getBytes(StandardCharsets.UTF_8);
+        assertThat(templateBytes).startsWith(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF});
 
         long engineer3 = insertEngineer("架空要員辛1027");
         String mismatchCsv = "要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考\n"

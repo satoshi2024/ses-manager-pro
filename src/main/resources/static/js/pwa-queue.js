@@ -1045,42 +1045,252 @@
         }
     }
 
+    /** 競合・同期エラーの画面名（内部のscreen名は出さない。#1241）。 */
+    function screenLabel(screen) {
+        const labels = {
+            attendance: uiText('pwa.offline.screen.attendance', '勤怠'),
+            timesheet: uiText('pwa.offline.screen.timesheet', '作業報告'),
+            expense: uiText('pwa.offline.screen.expense', '経費'),
+            'change-request': uiText('pwa.offline.screen.changeRequest', '変更申請')
+        };
+        return labels[screen] || uiText('pwa.offline.screen.draft', '下書き');
+    }
+
+    /** 競合の項目名。内部の項目名（startTime等）は利用者向けの名前に置き換える（#1241）。 */
+    function conflictFieldLabel(name) {
+        const labels = {
+            workDate: uiText('pwa.offline.field.date', '日付'),
+            expenseDate: uiText('pwa.offline.field.date', '日付'),
+            clockIn: uiText('pwa.offline.field.clockIn', '出勤'),
+            clockOut: uiText('pwa.offline.field.clockOut', '退勤'),
+            startTime: uiText('pwa.offline.field.startTime', '開始'),
+            endTime: uiText('pwa.offline.field.endTime', '終了'),
+            breakMinutes: uiText('pwa.offline.field.breakMinutes', '休憩（分）'),
+            breaks: uiText('pwa.queue.field.breaks', '休憩'),
+            workType: uiText('pwa.offline.field.workType', '勤務区分'),
+            workplaceType: uiText('pwa.offline.field.workplaceType', '勤務場所'),
+            remarks: uiText('pwa.queue.field.remarks', '備考'),
+            category: uiText('pwa.offline.field.category', '費目'),
+            amount: uiText('pwa.offline.field.amount', '金額'),
+            description: uiText('pwa.queue.field.description', '内容'),
+            fullName: uiText('pwa.queue.field.fullName', '氏名'),
+            phone: uiText('pwa.queue.field.phone', '電話番号'),
+            email: uiText('pwa.queue.field.email', 'メールアドレス'),
+            nearestStation: uiText('pwa.queue.field.nearestStation', '最寄駅'),
+            prefecture: uiText('pwa.queue.field.prefecture', '都道府県'),
+            availableDate: uiText('pwa.queue.field.availableDate', '稼働可能日'),
+            experienceYears: uiText('pwa.queue.field.experienceYears', '経験年数'),
+            japaneseLevel: uiText('pwa.queue.field.japaneseLevel', '日本語レベル'),
+            expectedUnitPrice: uiText('pwa.queue.field.expectedUnitPrice', '希望単価'),
+            reason: uiText('pwa.queue.field.reason', '申請理由')
+        };
+        return labels[name] || null;
+    }
+
+    /** 競合の値をそのまま読める形にする（JSONは出さない。#1241）。 */
+    function conflictValueText(value) {
+        if (value === null || value === undefined || value === '') {
+            return uiText('pwa.queue.emptyValue', '（未入力）');
+        }
+        if (Array.isArray(value)) {
+            if (!value.length) return uiText('pwa.queue.emptyValue', '（未入力）');
+            return value.map(item => {
+                if (item && typeof item === 'object') {
+                    const parts = Object.keys(item)
+                        .map(key => conflictValueText(item[key]))
+                        .filter(text => text !== uiText('pwa.queue.emptyValue', '（未入力）'));
+                    return parts.join('〜');
+                }
+                return conflictValueText(item);
+            }).join('、');
+        }
+        if (typeof value === 'object') {
+            const parts = Object.keys(value)
+                .map(key => {
+                    const label = conflictFieldLabel(key);
+                    return label ? `${label}: ${conflictValueText(value[key])}` : null;
+                })
+                .filter(Boolean);
+            return parts.length ? parts.join('、') : uiText('pwa.queue.emptyValue', '（未入力）');
+        }
+        return String(value);
+    }
+
     function renderConflict(record) {
+        const targetDate = record.payload && (record.payload.workDate || record.payload.expenseDate);
+        const heading = screenLabel(record.screen) + (targetDate ? `（${targetDate}）` : '');
         if (record.status === 'ERROR') {
             return `<div class="pwa-queue-conflict" data-request-id="${escapeHtml(record.clientRequestId)}">` +
-                `<div class="fw-bold">${escapeHtml(uiText('pwa.queue.syncErrorTitle', '同期エラー'))}: ${escapeHtml(record.screen)} / ${escapeHtml(record.month || '')}</div>` +
+                `<div class="fw-bold">${escapeHtml(uiText('pwa.queue.syncErrorTitle', '同期エラー'))}: ${escapeHtml(heading)}</div>` +
                 `<div class="small mt-1">${escapeHtml(record.error || uiText('pwa.queue.syncFailed', '同期できません'))}</div>` +
                 `<button type="button" class="btn btn-sm btn-outline-danger" data-pwa-discard="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.discardAndReenter', '破棄して再入力'))}</button>` +
                 `</div>`;
         }
         const conflict = record.conflict || {};
-        const title = record.status === 'CONFLICT'
-            ? uiText('pwa.queue.conflictTitle', '競合') : uiText('pwa.queue.syncErrorTitle', '同期エラー');
-        const server = conflict.server === undefined ? { hash: conflict.serverHash } : conflict.server;
-        const client = conflict.client === undefined ? record.payload : conflict.client;
-        const fields = Array.isArray(conflict.fields) ? conflict.fields : [];
+        // 違う項目だけを、項目名・サーバーの現在値・端末の入力値で並べる。
+        // clientRequestId・resource・version・JSON全体は利用者に出さない（#1241）。
+        const fields = (Array.isArray(conflict.fields) ? conflict.fields : [])
+            .filter(field => conflictFieldLabel(field.name)
+                && JSON.stringify(field.serverValue ?? null) !== JSON.stringify(field.clientValue ?? null));
         const fieldMarkup = fields.length
-            ? `<div class="small mt-1">${escapeHtml(uiText('pwa.queue.diffFields', '差分項目'))}</div><ul class="small">${fields.map(field =>
-                `<li><code>${escapeHtml(field.name)}</code>: server=${escapeHtml(safeJson(field.serverValue))}, client=${escapeHtml(safeJson(field.clientValue))}</li>`).join('')}</ul>`
-            : '';
+            ? `<div class="small mt-1">${escapeHtml(uiText('pwa.queue.diffFields', 'サーバーと端末で違う項目'))}</div>` +
+              `<ul class="small">${fields.map(field =>
+                `<li>${escapeHtml(conflictFieldLabel(field.name))}: ` +
+                `${escapeHtml(uiText('pwa.queue.serverVersion', 'サーバー（現在）'))}「${escapeHtml(conflictValueText(field.serverValue))}」 / ` +
+                `${escapeHtml(uiText('pwa.queue.deviceVersion', '端末（あなたの入力）'))}「${escapeHtml(conflictValueText(field.clientValue))}」</li>`).join('')}</ul>`
+            : `<div class="small mt-1">${escapeHtml(uiText('pwa.queue.conflictGuide', 'サーバーの内容が変わっています。どちらを残すか選んでください。'))}</div>`;
         const refreshed = conflict.serverRefreshAt
-            ? `<div class="small text-muted">${escapeHtml(uiText('pwa.queue.serverRefreshed', 'server再取得: {0} / version {1}', conflict.serverRefreshAt, conflict.serverVersion))}</div>` : '';
+            ? `<div class="small text-muted">${escapeHtml(uiText('pwa.queue.serverRefreshed', 'サーバーの最新内容を確認済みです'))}</div>` : '';
         const reapply = conflict.serverVersion === undefined ? ''
-            : `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-pwa-reapply="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.reapply', 'server版を確認して再適用'))}</button>`;
+            : `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-pwa-reapply="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.reapply', '端末の内容で送り直す'))}</button>`;
         return `<div class="pwa-queue-conflict" data-request-id="${escapeHtml(record.clientRequestId)}">` +
-            `<div class="fw-bold">${escapeHtml(title)}: ${escapeHtml(record.screen)} / ${escapeHtml(record.month || '')}</div>` +
-            `<div class="small text-muted">clientRequestId: ${escapeHtml(record.clientRequestId)}</div>` +
-            `<div class="small text-muted">resource: ${escapeHtml(conflict.resource || record.resourceKey || '')} / ${escapeHtml(conflict.resourceId || '')}</div>` +
+            `<div class="fw-bold">${escapeHtml(uiText('pwa.queue.conflictTitle', '競合'))}: ${escapeHtml(heading)}</div>` +
             refreshed + fieldMarkup +
-            `<div class="small mt-1">${escapeHtml(uiText('pwa.queue.serverVersion', 'サーバー版'))}</div><pre>${escapeHtml(safeJson(server))}</pre>` +
-            `<div class="small">${escapeHtml(uiText('pwa.queue.deviceVersion', '端末版'))}</div><pre>${escapeHtml(safeJson(client))}</pre>` +
-            `<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-pwa-refresh="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.refreshServer', 'server版を再取得'))}</button>` +
+            `<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-pwa-refresh="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.refreshServer', 'サーバーの最新内容を確認'))}</button>` +
             reapply +
-            `<button type="button" class="btn btn-sm btn-outline-danger" data-pwa-discard="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.discardDevice', '端末版を破棄'))}</button>` +
+            `<button type="button" class="btn btn-sm btn-outline-danger" data-pwa-discard="${escapeHtml(record.clientRequestId)}">${escapeHtml(uiText('pwa.queue.discardDevice', 'サーバーの内容を残す'))}</button>` +
             `</div>`;
     }
 
     function setPendingStatus() { render(); }
+
+    /** 日次入力（勤怠・作業報告）の対象日。競合していない別日かどうかを分ける（#1241）。 */
+    function dailyWorkDate(record) {
+        if (!record || (record.screen !== 'attendance' && record.screen !== 'timesheet')) return null;
+        return record.payload && typeof record.payload.workDate === 'string'
+            ? record.payload.workDate : null;
+    }
+
+    // __PWA_REBASE_PURE_START__
+    // 別日の下書きを新しい版へ付け替えてよいかの純粋な判定（node回帰テストがこの範囲を取り出して実行する）。
+    // 競合の原因が「PC側で別日も直されていた」場合に、付け替えるとその別日の変更を
+    // 黙って上書きしてしまうため、サーバーの現在値を確認できた場合だけ付け替える（#1241自review P1）。
+
+    /** 比較用に値をそろえる（未入力・空文字はnull、時刻は秒00を落とし、休憩分は数値にする）。 */
+    function normalizeDailyFieldValue(value, numeric) {
+        if (value === null || value === undefined) return null;
+        if (typeof value === 'number') return value;
+        const text = String(value).trim();
+        if (text === '') return null;
+        const time = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+        if (time) {
+            const base = time[1].padStart(2, '0') + ':' + time[2];
+            return time[3] && time[3] !== '00' ? base + ':' + time[3] : base;
+        }
+        if (numeric && /^-?\d+(?:\.\d+)?$/.test(text)) return Number(text);
+        return text;
+    }
+
+    function normalizeDailyBreaks(breaks) {
+        if (!Array.isArray(breaks)) return null;
+        return breaks
+            .map(item => ({
+                startTime: normalizeDailyFieldValue(item && item.startTime),
+                endTime: normalizeDailyFieldValue(item && item.endTime)
+            }))
+            .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime))
+                || String(a.endTime).localeCompare(String(b.endTime)));
+    }
+
+    /**
+     * 下書きの内容がサーバーのその日の現在値と一致するか。
+     * サーバーにその日の記録が無い（serverDay=null）場合は付け替えてよい。
+     * 削除の下書きは、サーバーに記録が残っている限り一致しない（他人の入力を黙って消さない）。
+     */
+    function dailyDraftMatchesServerDay(candidate, serverDay) {
+        if (!serverDay) return true;
+        if (!candidate || String(candidate.method).toUpperCase() === 'DELETE') return false;
+        const payload = candidate.payload || {};
+        const fields = candidate.screen === 'attendance'
+            ? ['clockIn', 'clockOut', 'workType', 'workplaceType', 'remarks']
+            : ['startTime', 'endTime', 'remarks'];
+        for (const field of fields) {
+            if (normalizeDailyFieldValue(payload[field]) !== normalizeDailyFieldValue(serverDay[field])) {
+                return false;
+            }
+        }
+        if (candidate.screen === 'attendance') {
+            const draftBreaks = normalizeDailyBreaks(payload.breaks);
+            if (draftBreaks !== null) {
+                // 休憩区間を指定した下書きは区間そのもので比べる（breakMinutesは区間から導出される）。
+                if (JSON.stringify(draftBreaks) !== JSON.stringify(normalizeDailyBreaks(serverDay.breaks) || [])) {
+                    return false;
+                }
+                if (payload.breakMinutes === undefined || payload.breakMinutes === null) return true;
+            } else if (Array.isArray(serverDay.breaks) && serverDay.breaks.length > 0) {
+                // 区間を持たない下書きで送ると、サーバー側の休憩区間が消えてしまう。
+                return false;
+            }
+        }
+        return normalizeDailyFieldValue(payload.breakMinutes, true)
+            === normalizeDailyFieldValue(serverDay.breakMinutes, true);
+    }
+
+    /**
+     * 最新確認の応答から、候補の下書きの日のサーバー現在値と集約の版を取り出す。
+     * 形が想定と違う・対象の集約が見つからない場合はnull（確認できない＝付け替えない）。
+     * その日の記録が無い場合は day=null で返す（付け替えてよい）。
+     */
+    function serverDailyState(data, candidate) {
+        const root = data && data.data !== undefined ? data.data : data;
+        if (!root || !candidate || !candidate.payload) return null;
+        const workDate = String(candidate.payload.workDate || '');
+        if (!workDate) return null;
+        if (candidate.screen === 'attendance') {
+            if (!Array.isArray(root.months)) return null;
+            const row = root.months.find(item => item
+                && String(item.workMonth || '').startsWith(String(candidate.month || '')));
+            if (!row) return { version: 0, day: null };
+            if (!Array.isArray(row.days)) return null;
+            const day = row.days.find(item => item && String(item.workDate) === workDate) || null;
+            return { version: Number(row.version || 0), day };
+        }
+        if (candidate.screen === 'timesheet') {
+            if (!Array.isArray(root.rows)) return null;
+            const row = root.rows.find(item => item
+                && String(item.contractId) === String(candidate.payload.contractId));
+            if (!row) return { version: 0, day: null };
+            if (!Array.isArray(row.dailies)) return null;
+            const day = row.dailies.find(item => item && String(item.workDate) === workDate) || null;
+            return { version: Number(row.version || 0), day };
+        }
+        return null;
+    }
+
+    /**
+     * 別日の下書きを付け替えてよいか。最新確認が取れていて、その版が付け替え先以上で、
+     * その日のサーバー現在値が無いか下書きと一致する場合だけtrue。
+     * 確認できない・版が古い・その日に違う値がある場合はfalse（旧い版のまま送って競合にし、人が判断する）。
+     */
+    function canRebaseDifferentDay(candidate, serverState, targetVersion) {
+        if (!serverState || !Number.isInteger(serverState.version)
+                || serverState.version < targetVersion) return false;
+        return dailyDraftMatchesServerDay(candidate, serverState.day);
+    }
+    // __PWA_REBASE_PURE_END__
+
+    /**
+     * サーバーの最新内容（その月の日次一覧）を取得する。取得できない場合はnull。
+     * 取得した内容は付け替え判定にだけ使い、端末へ保存しない。
+     */
+    async function fetchLatestDailyState(record, ticket) {
+        if (!navigator.onLine || !dailyWorkDate(record)) return null;
+        const path = conflictRefreshPath(record);
+        if (!path) return null;
+        try {
+            const response = await fetch(path, { method: 'GET', cache: 'no-store',
+                credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+            if (ticket && !ticketIsCurrent(ticket)) return null;
+            if (!response.ok || response.status === 401
+                    || (response.redirected && /\/login(?:[/?#]|$)/.test(response.url))) return null;
+            const result = await response.json();
+            if (ticket && !ticketIsCurrent(ticket)) return null;
+            if (!result || result.code !== 200) return null;
+            return result;
+        } catch (_) {
+            return null;
+        }
+    }
 
     async function updateFollowingVersions(record, responseData, ticket, claim) {
         if (ticket && !ticketIsCurrent(ticket)) return;
@@ -1088,18 +1298,37 @@
             ? Number(responseData.version) : null;
         if (version === null) return;
         const records = await readAllowedRecords();
-        await Promise.all(records
-            .filter(candidate => candidate.status === 'PENDING'
-                && candidate.resourceKey === record.resourceKey
-                && (!ticket || candidate.revocationEpoch === ticket.epoch)
-                && candidate.createdAt >= record.createdAt
-                && candidate.baseVersion === record.baseVersion)
-            .map(async candidate => {
-                candidate.baseVersion = version;
-                candidate.payloadHash = await commandHash(candidate);
-                if (ticket && !ticketIsCurrent(ticket)) return false;
-                return claim ? putClaimed(candidate, ticket, claim) : put(candidate, ticket);
-            }));
+        const following = records.filter(candidate => candidate.status === 'PENDING'
+            && candidate.resourceKey === record.resourceKey
+            && (!ticket || candidate.revocationEpoch === ticket.epoch)
+            && candidate.createdAt >= record.createdAt);
+        // 同じ版を土台にした後続は、先行の送信が通った時点で他人の変更が割り込んでいないことが
+        // 確定しているため、そのまま新しい版へ付け替える。
+        const sequential = following.filter(candidate => candidate.baseVersion === record.baseVersion);
+        // 競合を解決して送り直した後は、ぶつかっていない別日の下書きだけ付け替えて続けて送る（#1241）。
+        // 同じ日の下書きは付け替えない。別日でも、PC側でその日が直されていたら黙って上書きしないよう、
+        // サーバーの最新内容でその日の現在値を確認できた場合だけ付け替える（確認できなければ
+        // 旧い版のまま送って競合にし、人が判断する）。
+        const differentDay = following.filter(candidate => candidate.baseVersion !== record.baseVersion
+            && candidate.baseVersion < version
+            && dailyWorkDate(record) && dailyWorkDate(candidate)
+            && dailyWorkDate(candidate) !== dailyWorkDate(record));
+        const rebase = sequential.map(candidate => ({ candidate, version }));
+        if (differentDay.length > 0) {
+            const latest = await fetchLatestDailyState(record, ticket);
+            differentDay.forEach(candidate => {
+                const serverState = latest ? serverDailyState(latest, candidate) : null;
+                if (canRebaseDifferentDay(candidate, serverState, version)) {
+                    rebase.push({ candidate, version: serverState.version });
+                }
+            });
+        }
+        await Promise.all(rebase.map(async ({ candidate, version: targetVersion }) => {
+            candidate.baseVersion = targetVersion;
+            candidate.payloadHash = await commandHash(candidate);
+            if (ticket && !ticketIsCurrent(ticket)) return false;
+            return claim ? putClaimed(candidate, ticket, claim) : put(candidate, ticket);
+        }));
     }
 
     async function claimAggregate(resourceKey, ticket) {
@@ -1254,6 +1483,8 @@
                 serverRefreshAt: new Date().toISOString()
             }));
             await put(record, ticket);
+            // 競合パネルだけでなく画面の表・合計もサーバー最新へ合わせる（#1241追加指摘と同型）。
+            notifySynced([record.screen], 0);
         } catch (error) {
             if (!ticketIsCurrent(ticket)) return;
             record.error = error.message || uiText('pwa.error.serverFetchFailed', 'server版を再取得できません');
@@ -1268,7 +1499,7 @@
         if (!ticketIsCurrent(ticket) || !record || record.userScope !== state.scope || record.status !== 'CONFLICT') return;
         const serverVersion = Number(record.conflict && record.conflict.serverVersion);
         if (!Number.isInteger(serverVersion) || serverVersion < 0) return;
-        if (!window.confirm(uiText('pwa.queue.reapplyConfirm', 'server版との差分を確認しました。端末版を新しいbase versionで再適用しますか？'))) return;
+        if (!window.confirm(uiText('pwa.queue.reapplyConfirm', '端末の内容でサーバーの内容を上書きして送り直しますか？'))) return;
         record.baseVersion = serverVersion;
         record.payloadHash = await commandHash(record);
         if (!ticketIsCurrent(ticket)) return;
@@ -1278,6 +1509,53 @@
         if (await put(record, ticket) === false) return;
         await render();
         await flush();
+    }
+
+    /**
+     * 下書きを破棄する（競合では「サーバーの内容を残す」）。
+     * 競合を破棄したら、ぶつかっていない別日の未送信分をサーバーの版へ付け替えて
+     * 続けて送る（同じ日の分は付け替えず、競合として人の判断を待つ。#1241）。
+     * 別日でもPC側でその日が直されていたら黙って上書きしないよう、サーバーの最新内容で
+     * その日の現在値を確認できた場合だけ付け替える（確認できなければ旧い版のまま送って
+     * 競合にし、人が判断する）。
+     * 現在documentで扱える下書き（新規・復元済み）以外は破棄しない。
+     */
+    async function discardRecord(clientRequestId) {
+        const ticket = scopeTicket();
+        const record = (await readAllowedRecords())
+            .find(candidate => candidate.clientRequestId === clientRequestId);
+        if (!record) return false;
+        const serverVersion = record.status === 'CONFLICT' && record.conflict
+            ? Number(record.conflict.serverVersion) : null;
+        await remove(clientRequestId);
+        state.newRequestIds.delete(clientRequestId);
+        state.restoredRequestIds.delete(clientRequestId);
+        if (Number.isInteger(serverVersion) && serverVersion >= 0 && dailyWorkDate(record)) {
+            const following = (await readAllowedRecords()).filter(candidate =>
+                candidate.status === 'PENDING'
+                && candidate.resourceKey === record.resourceKey
+                && candidate.createdAt >= record.createdAt
+                && dailyWorkDate(candidate)
+                && dailyWorkDate(candidate) !== dailyWorkDate(record)
+                && candidate.baseVersion < serverVersion);
+            if (following.length > 0) {
+                const latest = await fetchLatestDailyState(record, ticket);
+                for (const candidate of following) {
+                    const serverState = latest ? serverDailyState(latest, candidate) : null;
+                    if (!canRebaseDifferentDay(candidate, serverState, serverVersion)) continue;
+                    candidate.baseVersion = serverState.version;
+                    candidate.payloadHash = await commandHash(candidate);
+                    await put(candidate, ticket);
+                }
+            }
+        }
+        await render();
+        const summary = await flush();
+        // 競合を破棄してサーバー版を残した場合、後続の送信が無くても表・合計をサーバー版へ合わせる。
+        if (record.status === 'CONFLICT' && !(summary && (summary.screens || []).includes(record.screen))) {
+            notifySynced([record.screen], 0);
+        }
+        return true;
     }
 
     async function markError(record, message, ticket, claim) {
@@ -1465,6 +1743,21 @@
     }
 
     /**
+     * 同期でサーバー側の表示内容が変わったことを画面へ知らせる（#1241追加指摘）。
+     * 圏外下書きが後から送信されても、画面の表・合計は読み直すまで古いままだった。
+     * detail.screens は影響を受けた画面（timesheet/attendance/expense/change-request）、
+     * detail.sent は今回送信完了した件数（破棄・競合の再取得では0）。各画面は自画面が
+     * 含まれるときだけ一覧を読み直す。入力中の欄を消さない配慮は画面側で行う。
+     */
+    function notifySynced(screens, sent) {
+        const unique = [...new Set((screens || []).filter(Boolean))];
+        if (!unique.length) return;
+        window.dispatchEvent(new CustomEvent('ses:pwa-synced', {
+            detail: { screens: unique, sent: sent || 0 }
+        }));
+    }
+
+    /**
      * 未送信recordを送信し、送信完了（sent）と送信できずERRORとして残した（failed）件数を返す。
      * 競合（CONFLICT）・応答喪失等で端末に残る分はどちらにも数えない（#883: 復元後の成功表示に使う）。
      * countedIdsを指定した場合はそのIDの分だけを数える（復元対象でない新規下書きの送信を
@@ -1479,15 +1772,24 @@
         const summary = { sent: 0, failed: 0 };
         if (state.paused || !navigator.onLine) return summary;
         const counted = record => !countedIds || countedIds.has(record.clientRequestId);
+        // countedIdsの絞り込みとは別に、実際に送信できた画面を全件記録する（画面再描画用。#1241追加指摘）。
+        const sentScreens = [];
+        let sentTotal = 0;
         state.flushing = true;
         const operation = (async () => {
             try {
                 await bootstrapScope();
-                let records = (await readAllowedRecords())
+                const allowed = await readAllowedRecords();
+                let records = allowed
                     .filter(record => record.status === 'PENDING')
                     .sort((a, b) => a.createdAt - b.createdAt);
                 await render();
-                const blocked = new Set();
+                // 既に競合している集約の後続は送らない。旧い版のまま送ると
+                // ぶつかっていない別日まで競合になり、解決の手間が増える（#1241）。
+                // 競合を解決（送り直し／破棄）した時点で付け替えて送る。
+                const blocked = new Set(allowed
+                    .filter(record => record.status === 'CONFLICT')
+                    .map(record => record.resourceKey));
                 for (const record of records) {
                     if (state.paused || !navigator.onLine) break;
                     if (blocked.has(record.resourceKey)) continue;
@@ -1507,7 +1809,11 @@
                         blocked.add(record.resourceKey);
                         continue;
                     }
-                    if (result && result.queued === false && counted(record)) summary.sent++;
+                    if (result && result.queued === false) {
+                        sentScreens.push(record.screen);
+                        sentTotal++;
+                        if (counted(record)) summary.sent++;
+                    }
                     if (result && result.expired && counted(record)) summary.failed++;
                     // 送信できなかった（応答喪失・5xx・offline）recordより後の同aggregateは送らない。
                     // serverが先行commandをcommit済みでも応答を失った場合、後続を旧baseVersionで送ると
@@ -1527,6 +1833,9 @@
             if (state.flushPromise === operation) state.flushPromise = null;
             await render();
         }
+        // 送信が終わってから知らせる（画面が読み直した時点でサーバーへ反映済みにする。#1241追加指摘）。
+        summary.screens = [...new Set(sentScreens)];
+        notifySynced(sentScreens, sentTotal);
         return summary;
     }
 
@@ -1570,7 +1879,7 @@
                 return;
             }
             const discard = event.target.closest('[data-pwa-discard]');
-            if (discard) remove(discard.dataset.pwaDiscard).then(render);
+            if (discard) discardRecord(discard.dataset.pwaDiscard);
             const refresh = event.target.closest('[data-pwa-refresh]');
             if (refresh) refreshConflict(refresh.dataset.pwaRefresh);
             const reapply = event.target.closest('[data-pwa-reapply]');
@@ -1694,9 +2003,19 @@
             const records = await readAllowedRecords();
             if (!restorePermitIsCurrent()) return [];
             return records.filter(record => ['PENDING', 'CONFLICT'].includes(record.status))
-                .map(record => ({ screen: record.screen, month: record.month, status: record.status,
-                    createdAt: record.createdAt, payload: record.payload }));
+                .map(record => ({ clientRequestId: record.clientRequestId,
+                    screen: record.screen, month: record.month, status: record.status,
+                    createdAt: record.createdAt, payload: record.payload,
+                    // 競合の比較表示用（sanitize済みの項目だけ。#1241）。
+                    conflict: record.status === 'CONFLICT' && record.conflict ? {
+                        serverVersion: record.conflict.serverVersion,
+                        fields: Array.isArray(record.conflict.fields) ? record.conflict.fields : []
+                    } : null }));
         },
+        /** 復元した下書きの競合解決（offline.html用）。扱える下書き以外は各関数側で止める。 */
+        discardDraft: clientRequestId => discardRecord(clientRequestId),
+        reapplyDraft: clientRequestId => reapplyConflict(clientRequestId),
+        refreshDraft: clientRequestId => refreshConflict(clientRequestId),
         prepareRestore: async password => {
             await state.ready;
             if (!navigator.onLine || !password || state.quarantined) throw uiError('pwa.error.loginAgainOnline', 'オンラインでログインし直してください');

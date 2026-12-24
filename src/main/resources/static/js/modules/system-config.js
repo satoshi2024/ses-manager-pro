@@ -28,15 +28,14 @@ function formatConfigDescription(desc) {
         .replace(/\(true\/false\)/g, '（true / false）');
 }
 
-// 説明文はDBに日本語で保存されているため、日本語以外の表示では systemConfig.desc.<キー> の翻訳を使う（#544）。
+// 説明文はDBに日本語で保存されているため、systemConfig.desc.<キー> の翻訳を使う（#544）。
+// 日本語でも翻訳を優先する: DBの説明には開発番号（#1023等）や列名（billing_amount）が
+// 混ざっているものがあり、そのまま出すと利用者に見えてしまう（#1235）。
 // 翻訳の無いキー（法人別の動的キー等）はDBの説明をそのまま表示する。保存時は表示文ではなくDBの説明を送り返す。
 function configDescription(key, rawDesc) {
-    const lang = String((SES.i18n && SES.i18n.lang) || 'ja').toLowerCase();
-    if (lang.indexOf('ja') !== 0) {
-        const messages = window.SES_MESSAGES || {};
-        const translated = messages['systemConfig.desc.' + key];
-        if (translated) return translated;
-    }
+    const messages = window.SES_MESSAGES || {};
+    const translated = messages['systemConfig.desc.' + key];
+    if (translated) return translated;
     return formatConfigDescription(rawDesc);
 }
 
@@ -61,7 +60,7 @@ function renderConfigs(configs) {
         html += `
             <tr data-key="${key}">
                 <td class="text-light small"><code class="text-info">${key}</code></td>
-                <td><input type="${inputType}" autocomplete="new-password" class="form-control form-control-sm bg-dark border-secondary text-light cfg-value" value="${val}"></td>
+                <td><input type="${inputType}" autocomplete="new-password" class="form-control form-control-sm bg-dark border-secondary text-light cfg-value" value="${val}" aria-label="${key}"></td>
                 <td class="text-muted small"><span class="cfg-desc" data-raw-desc="${escapeHtml(rawDesc)}">${displayDesc}</span>${noteHtml}</td>
             </tr>`;
     });

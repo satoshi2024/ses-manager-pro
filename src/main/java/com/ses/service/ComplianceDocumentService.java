@@ -18,12 +18,15 @@ public interface ComplianceDocumentService {
     List<ComplianceDocumentDeliveryDto> list(Long contractId);
 
     /**
-     * 派遣管理「台帳」タブの一覧（#1023）。派遣元事業所・無期／有期・派遣先・期間で絞る。
-     * 管理者・HRだけ。本文は含めない。
+     * 派遣管理「台帳」タブの一覧（#1023、#1243）。
+     * 派遣元事業所・無期／有期・派遣先・期間・キーワード（要員名・契約番号・派遣先名）で
+     * 絞り、ページ送りで返す（sizeは最大100）。管理者・HRだけ。本文は含めない。
      */
-    java.util.List<com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<
+            com.ses.dto.compliance.DispatchLedgerListDto> listLedgers(
             Long dispatchOfficeId, String employmentTermType, Long customerId,
-            java.time.LocalDate from, java.time.LocalDate to);
+            java.time.LocalDate from, java.time.LocalDate to, String keyword,
+            long current, long size);
 
     ComplianceDocumentDeliveryDto generate(Long contractId, ComplianceDocumentGenerateRequest request);
 

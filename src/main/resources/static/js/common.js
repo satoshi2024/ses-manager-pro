@@ -520,6 +520,224 @@ const SES = {
     },
     
     /**
+     * アクセシビリティ補完 (#1233)
+     *
+     * テンプレート側で名前を付けた欄が正で、ここは JS が動的に生成する
+     * 行・モーダル・SweetAlert2 の入力欄やアイコンだけのボタンへの安全網。
+     * 近くのラベル・表の見出し・プレースホルダーから読み上げ名を補い、
+     * 横スクロール領域はキーボードで辿れるようにする。見た目と挙動は変えない。
+     */
+    a11y: {
+        // アイコンだけのボタンの名前。既存キーを優先し、無いものだけ a11y.* を使う
+        ICON_LABELS: {
+            'bi-trash': ['common.delete', '削除'],
+            'bi-trash3': ['common.delete', '削除'],
+            'bi-pencil': ['common.edit', '編集'],
+            'bi-pencil-square': ['common.edit', '編集'],
+            'bi-eye': ['common.detail', '詳細'],
+            'bi-eye-slash': ['common.detail', '詳細'],
+            'bi-x-lg': ['common.close', '閉じる'],
+            'bi-x': ['common.close', '閉じる'],
+            'bi-plus-lg': ['a11y.add', '追加'],
+            'bi-plus-circle': ['a11y.add', '追加'],
+            'bi-search': ['common.search', '検索'],
+            'bi-arrow-left': ['common.back', '戻る'],
+            'bi-three-dots': ['common.actions', '操作'],
+            'bi-three-dots-vertical': ['common.actions', '操作'],
+            'bi-download': ['common.download', 'ダウンロード'],
+            'bi-upload': ['common.upload', 'アップロード'],
+            'bi-send': ['a11y.send', '送信'],
+            'bi-send-fill': ['a11y.send', '送信'],
+            'bi-envelope': ['js.kanban.mail_send', '提案メール送信'],
+            'bi-check-lg': ['common.save', '保存'],
+            'bi-chevron-left': ['common.page.prev', '前へ'],
+            'bi-chevron-right': ['common.page.next', '次へ']
+        },
+        init: function() {
+            const run = () => this.enhance(document);
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', run);
+            } else {
+                run();
+            }
+            // 動的生成（行・モーダル・Swal）を拾う。属性変更は監視しないので
+            // 自分が付けた aria-label / tabindex で再帰しない
+            let timer = null;
+            const schedule = () => {
+                clearTimeout(timer);
+                timer = setTimeout(run, 150);
+            };
+            new MutationObserver(schedule)
+                .observe(document.body, { childList: true, subtree: true });
+            // 幅が変わるとスクロール要否も変わる
+            window.addEventListener('resize', schedule);
+        },
+        text: function(el) {
+            return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        },
+        hasName: function(el) {
+            return !!((el.getAttribute('aria-label') || '').trim()
+                || (el.getAttribute('aria-labelledby') || '').trim()
+                || (el.getAttribute('title') || '').trim());
+        },
+        enhance: function(root) {
+            root.querySelectorAll('input, select, textarea').forEach(el => this.nameControl(el));
+            root.querySelectorAll('button, a[href]').forEach(el => this.nameButton(el));
+            root.querySelectorAll('[role="progressbar"]').forEach(el => this.nameProgress(el));
+            root.querySelectorAll('.table-responsive, .table-scroll, .heatmap-scroll,'
+                + ' .compare-scroll, .crm-kanban, [style*="overflow-x"], [style*="overflow: auto"],'
+                + ' [style*="overflow:auto"]').forEach(el => this.focusableScroll(el));
+        },
+        nameControl: function(el) {
+            if (el.dataset.a11yChecked) return;
+            el.dataset.a11yChecked = '1';
+            const type = (el.getAttribute('type') || '').toLowerCase();
+            if (type === 'hidden') return;
+            if (this.hasName(el)) return;
+            if (el.labels && el.labels.length) return;
+            if (['submit', 'reset', 'button', 'image'].includes(type)
+                    && ((el.value || '').trim() || (el.getAttribute('alt') || '').trim())) return;
+            const name = this.deriveControlName(el, type);
+            if (name) el.setAttribute('aria-label', name);
+        },
+        deriveControlName: function(el, type) {
+            // 表のセル内: 同じセルのラベル > 列見出し（+ 行の先頭セル）
+            const cell = el.closest('td, th');
+            if (cell) {
+                const cellLabel = this.precedingLabel(el, cell);
+                if (cellLabel) return cellLabel;
+                const header = this.columnHeader(el, cell);
+                if (header) {
+                    const rowHead = this.rowHeadText(el, cell);
+                    return rowHead && rowHead !== header ? header + '：' + rowHead : header;
+                }
+            }
+            // 同じ欄ブロック内の直前ラベル（モーダル・絞り込み欄の通常形）
+            const block = el.closest('.mb-3, .col, [class*="col-"], .form-group, fieldset, .input-group');
+            if (block) {
+                const label = this.precedingLabel(el, block);
+                if (label) return label;
+                const addon = block.querySelector('.input-group-text');
+                if (addon && this.text(addon)) return this.text(addon);
+            }
+            // SweetAlert2 の入力欄はダイアログ題名が名前になる
+            const swal = el.closest('.swal2-container');
+            if (swal) {
+                const title = this.text(swal.querySelector('.swal2-title'));
+                if (title) return title;
+            }
+            const placeholder = (el.getAttribute('placeholder') || '').trim();
+            if (placeholder && !/^[\d.,:：\-/ ]+$/.test(placeholder)
+                    && !/^(yyyy|HH:mm)/.test(placeholder)) return placeholder;
+            if (el.tagName === 'SELECT' && el.options && el.options.length
+                    && el.options[0].value === '' && this.text(el.options[0])) {
+                return this.text(el.options[0]);
+            }
+            // 最後の手段は種別名（英語の id を読み上げさせない）
+            if (el.tagName === 'SELECT') return SES.i18n.t('a11y.select', '選択');
+            if (el.tagName === 'TEXTAREA') return SES.i18n.t('a11y.textarea', 'テキスト入力');
+            if (type === 'file') return SES.i18n.t('a11y.fileSelect', 'ファイルを選択');
+            if (type === 'checkbox' || type === 'radio') return SES.i18n.t('a11y.select', '選択');
+            return SES.i18n.t('a11y.input', '入力欄');
+        },
+        precedingLabel: function(el, scope) {
+            let found = null;
+            scope.querySelectorAll('label, .form-label, legend').forEach(label => {
+                if (label.contains(el)) return;
+                // el より前にあるものだけ（DOCUMENT_POSITION_FOLLOWING = el が後）
+                if (label.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) {
+                    const t = this.text(label).replace(/[\s*＊]+$/, '');
+                    if (t) found = t;
+                }
+            });
+            return found;
+        },
+        columnHeader: function(el, cell) {
+            const row = cell.parentElement;
+            const table = el.closest('table');
+            if (!row || !table) return null;
+            const index = Array.prototype.indexOf.call(row.children, cell);
+            const headRow = table.querySelector('thead tr');
+            if (!headRow || !headRow.children[index]) return null;
+            return this.text(headRow.children[index]) || null;
+        },
+        rowHeadText: function(el, cell) {
+            const row = cell.parentElement;
+            if (!row) return null;
+            for (const c of row.children) {
+                if (c === cell) continue;
+                const t = this.text(c);
+                if (t && t.length <= 40) return t;
+            }
+            return null;
+        },
+        nameButton: function(el) {
+            if (el.dataset.a11yChecked) return;
+            // 自身が d-none のものは後から文言が入る場合がある（原本ファイル名リンク等）。
+            // 先に汎用名を付けるとその文言が読み上げられなくなるので、表示後に判定する
+            if (el.classList.contains('d-none')) return;
+            el.dataset.a11yChecked = '1';
+            if ((el.getAttribute('aria-label') || '').trim()
+                    || (el.getAttribute('aria-labelledby') || '').trim()) return;
+            if (this.text(el)) return;
+            const img = el.querySelector('img[alt]');
+            if (img && (img.getAttribute('alt') || '').trim()) return;
+            const title = (el.getAttribute('title') || '').trim();
+            if (title) {
+                el.setAttribute('aria-label', title);
+                return;
+            }
+            let name = null;
+            if (el.classList.contains('btn-close')) {
+                name = SES.i18n.t('common.close', '閉じる');
+            } else {
+                const icon = el.querySelector('i, span');
+                const classes = icon ? Array.from(icon.classList) : [];
+                for (const cls of classes) {
+                    const entry = this.ICON_LABELS[cls];
+                    if (entry) {
+                        name = SES.i18n.t(entry[0], entry[1]);
+                        break;
+                    }
+                }
+            }
+            if (!name) name = SES.i18n.t('a11y.action', '操作');
+            // 表の行ボタンは対象が分かるよう先頭セルの文言を添える
+            const cell = el.closest('td, th');
+            if (cell) {
+                const rowHead = this.rowHeadText(el, cell);
+                if (rowHead) name = name + '：' + rowHead;
+            }
+            el.setAttribute('aria-label', name);
+        },
+        nameProgress: function(el) {
+            if (!el.hasAttribute('aria-valuenow')) {
+                const m = /width:\s*([\d.]+)%/.exec(el.getAttribute('style') || '');
+                if (m) {
+                    el.setAttribute('aria-valuemin', '0');
+                    el.setAttribute('aria-valuemax', '100');
+                    el.setAttribute('aria-valuenow', String(Math.round(parseFloat(m[1]))));
+                }
+            }
+            if (this.hasName(el)) return;
+            const card = el.closest('.card, td, .mb-3');
+            const heading = card ? this.text(card.querySelector('h5, h6, .card-header, .fw-bold')) : '';
+            el.setAttribute('aria-label', heading || SES.i18n.t('a11y.progress', '進捗'));
+        },
+        focusableScroll: function(el) {
+            if (el.hasAttribute('tabindex')) return;
+            const scrollable = el.scrollWidth > el.clientWidth + 1
+                || el.scrollHeight > el.clientHeight + 1;
+            if (!scrollable) return;
+            // 中に辿れる要素がある領域はそれでキーボード到達できる
+            if (el.querySelector('a[href], button, input, select, textarea,'
+                    + ' [tabindex]:not([tabindex="-1"])')) return;
+            el.setAttribute('tabindex', '0');
+            el.setAttribute('data-a11y-scrollable', '1');
+        }
+    },
+
+    /**
      * ページネーション (A7-22 / R7-04)
      */
     pagination: {
@@ -554,16 +772,16 @@ const SES = {
                 return;
             }
             let html = '<ul class="pagination pagination-sm m-0">';
-            html += `<li class="page-item ${current <= 1 ? 'disabled' : ''}"><a class="page-link bg-dark text-secondary border-secondary hover-bg-secondary" href="#" data-page="${current - 1}"><i class="bi bi-chevron-left"></i></a></li>`;
+            html += `<li class="page-item ${current <= 1 ? 'disabled' : ''}"><a class="page-link bg-dark text-secondary border-secondary hover-bg-secondary" href="#" data-page="${current - 1}" aria-label="${SES.escapeHtml(SES.i18n.t('common.page.prev', '前へ'))}"><i class="bi bi-chevron-left" aria-hidden="true"></i></a></li>`;
             
             const start = Math.max(1, current - 2);
             const end = Math.min(pages, start + 4);
             
             for (let i = start; i <= end; i++) {
-                html += `<li class="page-item ${i === current ? 'active' : ''}"><a class="page-link ${i === current ? 'bg-primary border-primary text-white' : 'bg-dark text-secondary border-secondary hover-bg-secondary'}" href="#" data-page="${i}">${i}</a></li>`;
+                html += `<li class="page-item ${i === current ? 'active' : ''}"><a class="page-link ${i === current ? 'bg-primary border-primary text-white' : 'bg-dark text-secondary border-secondary hover-bg-secondary'}" href="#" data-page="${i}"${i === current ? ' aria-current="page"' : ''}>${i}</a></li>`;
             }
             
-            html += `<li class="page-item ${current >= pages ? 'disabled' : ''}"><a class="page-link bg-dark text-secondary border-secondary hover-bg-secondary" href="#" data-page="${current + 1}"><i class="bi bi-chevron-right"></i></a></li>`;
+            html += `<li class="page-item ${current >= pages ? 'disabled' : ''}"><a class="page-link bg-dark text-secondary border-secondary hover-bg-secondary" href="#" data-page="${current + 1}" aria-label="${SES.escapeHtml(SES.i18n.t('common.page.next', '次へ'))}"><i class="bi bi-chevron-right" aria-hidden="true"></i></a></li>`;
             html += '</ul>';
             el.innerHTML = html;
             
@@ -872,6 +1090,8 @@ const SES = {
                 suppress = true;
                 input.value = item.value;
                 close();
+                // 合成イベントは未保存判定（isTrusted）に見えないため、利用者の選択として明示する。
+                if (SES.unsavedGuard) SES.unsavedGuard.markTouched(input);
                 // 既存の 'input'/'change' ハンドラ（路線の絞り込み等）へ選択を伝える
                 input.dispatchEvent(new Event('input', { bubbles: true }));
                 input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -956,12 +1176,15 @@ const SES = {
             try {
                 const list = await SES.api.get('/api/notifications');
                 SES.notification.render(list || []);
-
-                const count = await SES.api.get('/api/notifications/unread-count');
-                SES.notification.updateBadge(count || 0);
             } catch (e) {
                 SES.notification.renderError();
+                return;
             }
+            // 未読数の取得失敗で表示済みの一覧を消さない（#1232）
+            try {
+                const count = await SES.api.get('/api/notifications/unread-count');
+                SES.notification.updateBadge(count || 0);
+            } catch (e) { /* バッジは前回表示のまま */ }
         },
 
         updateBadge: function(count) {
@@ -1075,9 +1298,14 @@ const SES = {
         },
 
         renderError: function() {
-            $('#notification-list').html(
-                '<span class="dropdown-item-text text-danger small py-2">' + SES.escapeHtml(SES.i18n.t('notification.loadFailed')) + '</span>'
-            );
+            // トーストが消えても失敗と再試行が残るようにする（#1232）
+            const container = document.getElementById('notification-list');
+            if (!container) return;
+            container.innerHTML = '<span class="dropdown-item-text text-danger small py-2">'
+                + SES.escapeHtml(SES.i18n.t('notification.loadFailed')) + '</span>'
+                + SES.listLoadError.buttonHtml();
+            const button = container.querySelector('[data-ses-list-retry]');
+            if (button) button._sesRetry = function() { SES.notification.load(); };
         }
     },
     
@@ -1210,6 +1438,511 @@ const SES = {
             badge.textContent = count;
             badge.title = SES.i18n.t('common.filter.activeCount', count);
             badge.classList.toggle('d-none', count === 0);
+        }
+    },
+
+    /**
+     * 一覧の絞り込み条件とページをURLに残す（#1238）。
+     *
+     * 詳細へ遷移してブラウザの「戻る」で戻っても、条件とページが消えないよう
+     * form#searchForm の値を `f.<name|id>`、ページを `page` として
+     * history.replaceState でURLへ同期し、初期表示で復元する。
+     * プレフィックスを付けるのは、既存の導線用パラメータ（請求の customerId は
+     * 生成モーダルの初期値であり一覧の絞り込みではない等）と衝突させないため。
+     * 既存パラメータ（openId・taskId 等）は保持する。パスワード・hidden・
+     * file・無効化された項目は対象外（権限で触れない条件をURLから適用しない）。
+     */
+    listState: {
+        PREFIX: 'f.',
+        _initial: null,
+        _pendingSelects: [],
+        _userDirty: null,
+        _programmatic: false,
+
+        page: function(search) {
+            const params = new URLSearchParams(
+                search !== undefined ? search : window.location.search);
+            const page = parseInt(params.get('page'), 10);
+            return Number.isFinite(page) && page > 1 ? page : 1;
+        },
+
+        controls: function(form) {
+            if (!form || !form.querySelectorAll) return [];
+            return Array.from(form.querySelectorAll('input, select, textarea')).filter(function(el) {
+                if (el.disabled || !(el.name || el.id)) return false;
+                return ['submit', 'button', 'reset', 'file', 'password', 'hidden', 'image']
+                    .indexOf((el.type || '').toLowerCase()) === -1;
+            });
+        },
+
+        keyOf: function(el) { return el.name || el.id; },
+
+        /** 初期値（テンプレート既定）。空へ戻した操作を「未指定」と区別するために使う。 */
+        defaultValues: function(el) {
+            const type = (el.type || '').toLowerCase();
+            if (type === 'checkbox' || type === 'radio') {
+                return el.defaultChecked ? [this.checkValue(el)] : [];
+            }
+            if (el.tagName === 'SELECT' && el.options) {
+                const selected = Array.from(el.options).filter(function(o) { return o.defaultSelected; });
+                if (selected.length) return selected.map(function(o) { return o.value; });
+                return el.options.length ? [el.options[0].value] : [''];
+            }
+            return [el.defaultValue !== undefined ? el.defaultValue : (el.value || '')];
+        },
+
+        checkValue: function(el) {
+            return el.value && el.value !== 'on' ? el.value : 'true';
+        },
+
+        currentValues: function(el) {
+            const type = (el.type || '').toLowerCase();
+            if (type === 'checkbox' || type === 'radio') {
+                return el.checked ? [this.checkValue(el)] : [];
+            }
+            if (el.tagName === 'SELECT' && el.multiple && el.selectedOptions) {
+                return Array.from(el.selectedOptions).map(function(o) { return o.value; });
+            }
+            return [el.value == null ? '' : String(el.value)];
+        },
+
+        /** フォームの現在値を [key, value] の組で返す（空は既定が空でないときだけ明示する）。 */
+        collect: function(form) {
+            const self = this;
+            const pairs = [];
+            this.controls(form).forEach(function(el) {
+                const key = self.keyOf(el);
+                const values = self.currentValues(el);
+                const initial = (self._initial && self._initial[key] !== undefined)
+                    ? self._initial[key] : self.defaultValues(el);
+                if (values.length === 0) {
+                    // チェックを外した状態が既定と違う場合だけ空を明示する
+                    if (initial.length > 0) pairs.push([key, '']);
+                    return;
+                }
+                values.forEach(function(value) {
+                    if (value !== '' || initial.some(function(v) { return v !== ''; })) {
+                        pairs.push([key, value]);
+                    }
+                });
+            });
+            return pairs;
+        },
+
+        /** URLの f.* をフォームへ適用する。選択肢が未読込の select は後で再適用する。 */
+        apply: function(form, search) {
+            const self = this;
+            const params = new URLSearchParams(
+                search !== undefined ? search : window.location.search);
+            this._pendingSelects = [];
+            this.controls(form).forEach(function(el) {
+                const key = self.keyOf(el);
+                if (!params.has(self.PREFIX + key)) return;
+                const values = params.getAll(self.PREFIX + key);
+                const type = (el.type || '').toLowerCase();
+                if (type === 'checkbox' || type === 'radio') {
+                    el.checked = values.indexOf(self.checkValue(el)) !== -1
+                        || values.indexOf('true') !== -1 || values.indexOf('1') !== -1;
+                    return;
+                }
+                if (el.tagName === 'SELECT' && el.multiple && el.options) {
+                    Array.from(el.options).forEach(function(o) {
+                        o.selected = values.indexOf(o.value) !== -1;
+                    });
+                    return;
+                }
+                el.value = values[0];
+                if (el.tagName === 'SELECT' && el.value !== values[0]) {
+                    // 選択肢APIの読込前は値を保持できないため、読込後に再適用する
+                    self._pendingSelects.push({ el: el, value: values[0] });
+                }
+            });
+            return this._pendingSelects.length;
+        },
+
+        /** 既存パラメータを保持したまま f.* と page を差し替えたURLを組み立てる。 */
+        buildUrl: function(pathname, search, hash, pairs, page) {
+            const params = new URLSearchParams(search || '');
+            Array.from(params.keys()).forEach(function(key) {
+                if (key.indexOf('f.') === 0 || key === 'page') params.delete(key);
+            });
+            (pairs || []).forEach(function(pair) {
+                params.append('f.' + pair[0], pair[1]);
+            });
+            if (page && page > 1) params.set('page', String(page));
+            const query = params.toString();
+            return pathname + (query ? '?' + query : '') + (hash || '');
+        },
+
+        sync: function(page) {
+            const form = document.getElementById('searchForm');
+            const pairs = form ? this.collect(form) : [];
+            const url = this.buildUrl(window.location.pathname, window.location.search,
+                window.location.hash, pairs, page);
+            window.history.replaceState(null, '', url);
+        },
+
+        /** ページネーションのリンクからページ番号を読む（実リンクでなければ null）。 */
+        pageOfLink: function(link) {
+            if (!link || !link.getAttribute) return null;
+            const dataPage = link.getAttribute('data-page');
+            if (dataPage && /^\d+$/.test(dataPage)) return parseInt(dataPage, 10);
+            const onclick = link.getAttribute('onclick') || '';
+            const match = onclick.match(/\((\d+)\)/);
+            if (match) return parseInt(match[1], 10);
+            return null;
+        },
+
+        init: function() {
+            if (this.initialized) return;
+            this.initialized = true;
+            const self = this;
+            const form = document.getElementById('searchForm');
+            this._userDirty = new Set();
+
+            if (form) {
+                this._initial = {};
+                this.controls(form).forEach(function(el) {
+                    self._initial[self.keyOf(el)] = self.defaultValues(el);
+                });
+                // 画面側の初期読込（DOMContentLoaded）より先に復元する。
+                // common.js は画面モジュールより先に読み込まれるため、
+                // このリスナーが先に実行される。
+                this.apply(form);
+                this.watchPendingSelects(form);
+
+                form.addEventListener('submit', function() {
+                    if (!self._programmatic) self.sync(1);
+                });
+                form.addEventListener('change', function(event) {
+                    if (event.target) self._userDirty.add(event.target);
+                    if (!self._programmatic) self.sync(self.page());
+                });
+                form.addEventListener('input', function(event) {
+                    if (event.target) self._userDirty.add(event.target);
+                });
+                form.addEventListener('reset', function() {
+                    setTimeout(function() { self.sync(1); }, 0);
+                });
+            }
+
+            // ページ切替をURLへ残す（モーダル内のページングは対象外）
+            document.addEventListener('click', function(event) {
+                const link = event.target && event.target.closest
+                    ? event.target.closest('.pagination a, .pagination button, [data-page]') : null;
+                if (!link || link.closest('.modal')) return;
+                const page = self.pageOfLink(link);
+                if (page) self.sync(page);
+            }, true);
+
+            this.restorePage();
+        },
+
+        /** 選択肢の非同期読込で select の復元値が入るようになったら適用し直す。 */
+        watchPendingSelects: function(form) {
+            if (!this._pendingSelects.length || !window.MutationObserver) return;
+            const self = this;
+            let submitted = false;
+            const observer = new MutationObserver(function() {
+                let restored = false;
+                self._pendingSelects = self._pendingSelects.filter(function(pending) {
+                    if (self._userDirty && self._userDirty.has(pending.el)) return false;
+                    const exists = pending.el.options && Array.from(pending.el.options)
+                        .some(function(o) { return o.value === pending.value; });
+                    if (!exists) return true;
+                    pending.el.value = pending.value;
+                    restored = true;
+                    return false;
+                });
+                if (restored && !submitted) {
+                    submitted = true;
+                    // 初期読込は復元前の条件で走っているため、検索し直す。
+                    // ページはURLの page を保ち、restorePage が続きを担う。
+                    self._programmatic = true;
+                    try {
+                        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+                    } finally {
+                        self._programmatic = false;
+                    }
+                }
+                if (!self._pendingSelects.length) observer.disconnect();
+            });
+            observer.observe(form, { childList: true, subtree: true });
+            setTimeout(function() { observer.disconnect(); }, 10000);
+        },
+
+        /**
+         * URLの page が2以上で、画面側が1ページ目から読む場合は、
+         * 一覧描画後にそのページのリンクを1回だけ押して復元する。
+         * 主要画面は初期ページに SES.listState.page() を使うため、
+         * ここでは既に対象ページが表示されていれば何もしない。
+         */
+        restorePage: function() {
+            const target = this.page();
+            if (target <= 1 || !window.MutationObserver) return;
+            const self = this;
+            let done = false;
+            let userInteracted = false;
+            const markInteracted = function() { userInteracted = true; };
+            document.addEventListener('pointerdown', markInteracted, { once: true });
+            document.addEventListener('keydown', markInteracted, { once: true });
+
+            const tryRestore = function() {
+                if (done || userInteracted) return true;
+                const links = Array.from(document.querySelectorAll(
+                    '.pagination a, .pagination button, [data-page]'))
+                    .filter(function(link) { return !link.closest('.modal'); });
+                const current = links.find(function(link) {
+                    const item = link.closest('.page-item');
+                    return (item && item.classList.contains('active'))
+                        || link.getAttribute('aria-current') === 'page';
+                });
+                if (current && self.pageOfLink(current) === target) return true;
+                // 対象ページのリンクが無い（窓表示で範囲外等）場合は
+                // 描画が終わるまで待ち、最終的には1ページ目のままにする
+                const link = links.find(function(candidate) {
+                    const item = candidate.closest('.page-item');
+                    return self.pageOfLink(candidate) === target
+                        && !(item && (item.classList.contains('disabled')
+                            || item.classList.contains('active')))
+                        && !candidate.classList.contains('disabled');
+                });
+                if (!link) return false;
+                done = true;
+                link.click();
+                return true;
+            };
+
+            if (tryRestore()) return;
+            const observer = new MutationObserver(function() {
+                if (tryRestore()) observer.disconnect();
+            });
+            if (document.body) {
+                observer.observe(document.body, { childList: true, subtree: true });
+                setTimeout(function() { observer.disconnect(); }, 8000);
+            }
+        }
+    },
+
+    /**
+     * 一覧の読み込み失敗を表の所に残す（#1232）。
+     *
+     * 失敗時のトーストは数秒で消えるため、「読み込み中...」のまま・空のまま・
+     * 0件表示のままでは失敗だと分からない。GET /api/** の失敗を共通で拾い、
+     * 並行する取得が終わっても残っている読み込み表示を
+     * 「読み込めませんでした＋もう一度」へ差し替える。画面側が自前で
+     * エラー表示した場合は読み込み表示が残っていないため触らない。
+     * 再試行は画面を再読み込みする（条件は listState がURLに残している）。
+     * 画面側で再取得できる場合は show(target, colspan, retryFn) を使う。
+     */
+    listLoadError: {
+        _inFlight: 0,
+        _pending: false,
+        _timer: null,
+        _waitedMs: 0,
+
+        message: function() {
+            return SES.i18n.t('common.listLoadFailed', '読み込めませんでした');
+        },
+
+        retryLabel: function() {
+            return SES.i18n.t('common.listRetry', 'もう一度');
+        },
+
+        buttonHtml: function() {
+            return '<button type="button" class="btn btn-sm btn-outline-danger ms-2"'
+                + ' data-ses-list-retry>' + SES.escapeHtml(this.retryLabel()) + '</button>';
+        },
+
+        rowHtml: function(colspan) {
+            // td に role="alert" は付けられないため、メッセージを包む span へ移す
+            return '<tr data-ses-list-error><td colspan="' + (colspan || 1) + '"'
+                + ' class="text-center text-danger py-4">'
+                + '<span role="alert">' + SES.escapeHtml(this.message()) + '</span>'
+                + this.buttonHtml() + '</td></tr>';
+        },
+
+        /** tbody または任意の要素へ失敗表示を出し、再試行の動作を結び付ける。 */
+        show: function(target, colspan, retryFn) {
+            const el = typeof target === 'string' ? document.querySelector(target) : target;
+            if (!el) return false;
+            if (el.tagName === 'TBODY') {
+                el.innerHTML = this.rowHtml(colspan);
+            } else {
+                el.innerHTML = '<span class="text-danger" role="alert">'
+                    + SES.escapeHtml(this.message()) + '</span>' + this.buttonHtml();
+                el.setAttribute('data-ses-list-error', '');
+            }
+            const button = el.querySelector('[data-ses-list-retry]');
+            if (button && typeof retryFn === 'function') button._sesRetry = retryFn;
+            return true;
+        },
+
+        init: function() {
+            if (this.initialized) return;
+            this.initialized = true;
+            document.addEventListener('click', function(event) {
+                const button = event.target && event.target.closest
+                    ? event.target.closest('[data-ses-list-retry]') : null;
+                if (!button) return;
+                if (typeof button._sesRetry === 'function') button._sesRetry();
+                else window.location.reload();
+            });
+        },
+
+        /** GET /api/** の開始・終了を数え、失敗時は表示の差し替えを予約する。 */
+        trackStart: function() { this._inFlight++; },
+
+        trackEnd: function(failed) {
+            this._inFlight = Math.max(0, this._inFlight - 1);
+            if (failed) {
+                this._pending = true;
+                this._waitedMs = 0;
+                this.schedule();
+            }
+        },
+
+        schedule: function() {
+            if (this._timer) return;
+            const self = this;
+            this._timer = setTimeout(function() {
+                self._timer = null;
+                if (!self._pending) return;
+                if (self._inFlight > 0 && self._waitedMs < 30000) {
+                    // 並行する取得（本体の一覧等）が終わるまで待つ。
+                    // 成功すれば読み込み表示は消えているため誤って差し替えない。
+                    self._waitedMs += 100;
+                    self.schedule();
+                    return;
+                }
+                self._pending = false;
+                self.replaceLoadingPlaceholders();
+            }, this._waitedMs === 0 ? 50 : 100);
+        },
+
+        loadingTexts: function() {
+            const keys = ['common.loading', 'js.common.loading', 'common.msg.loading',
+                'managementReport.loading', 'reconciliation.loading',
+                'accounting.table.loading', 'accounting.table.loadingConn',
+                'document.detail.loading'];
+            const texts = new Set(['読み込み中...', '読み込み中…']);
+            keys.forEach(function(key) {
+                const text = SES.i18n.t(key);
+                if (text && text !== key) texts.add(text.trim());
+            });
+            return texts;
+        },
+
+        replaceLoadingPlaceholders: function() {
+            const main = document.querySelector('main.content-area') || document.querySelector('main');
+            if (!main) return 0;
+            const texts = this.loadingTexts();
+            const candidates = Array.from(main.querySelectorAll('td, div, p, span, li'))
+                .filter(function(el) {
+                    if (el.closest('.modal, header, nav, .dropdown-menu')) return false;
+                    if (el.querySelector('input, select, textarea, button, a')) return false;
+                    return texts.has((el.textContent || '').trim());
+                });
+            let replaced = 0;
+            const self = this;
+            candidates.forEach(function(el) {
+                if (!el.isConnected) return;
+                if (self.replacePlaceholder(el)) replaced++;
+            });
+            return replaced;
+        },
+
+        replacePlaceholder: function(el) {
+            const card = el.closest('.card');
+            const tbody = el.tagName === 'TD' ? el.closest('tbody')
+                : (card ? card.querySelector('tbody') : null);
+
+            if (tbody) {
+                if (tbody.querySelector('[data-ses-list-error]')) {
+                    // 既に失敗表示がある場合、残った読み込み文言だけ消す
+                    if (el.tagName !== 'TD') el.textContent = '';
+                    return false;
+                }
+                const rows = Array.from(tbody.querySelectorAll(':scope > tr'));
+                const hasDataRows = rows.some(function(row) {
+                    return row.querySelectorAll('td').length > 1;
+                });
+                if (el.tagName === 'TD' && hasDataRows) {
+                    // 追加読込の行だけを失敗表示にし、表示済みの行は残す
+                    el.innerHTML = '<span class="text-danger" role="alert">'
+                        + SES.escapeHtml(this.message()) + '</span>' + this.buttonHtml();
+                    el.closest('tr').setAttribute('data-ses-list-error', '');
+                    return true;
+                }
+                if (el.tagName !== 'TD' && rows.length > 0 && hasDataRows) {
+                    // 表にデータがあるのにフッター等だけ読み込み文言が残る場合
+                    el.textContent = '';
+                    return false;
+                }
+                const table = tbody.closest('table');
+                const colspan = el.getAttribute('colspan')
+                    || (table ? table.querySelectorAll('thead th').length : 0) || 1;
+                tbody.innerHTML = this.rowHtml(colspan);
+                if (el.tagName !== 'TD' && el.isConnected) el.textContent = '';
+                return true;
+            }
+
+            el.innerHTML = '<span class="text-danger" role="alert">'
+                + SES.escapeHtml(this.message()) + '</span>' + this.buttonHtml();
+            el.setAttribute('data-ses-list-error', '');
+            return true;
+        },
+
+        /**
+         * native fetch / SES.api 経由の GET /api/** 失敗を拾う。
+         * 応答・例外はそのまま呼び出し側へ渡し、ここでは観測だけを行う。
+         */
+        installFetchWatcher: function() {
+            if (this._fetchWatched || typeof window.fetch !== 'function') return;
+            this._fetchWatched = true;
+            const self = this;
+            const originalFetch = window.fetch;
+            window.fetch = function(input, init) {
+                const url = typeof input === 'string' ? input
+                    : (input && input.url) || String(input || '');
+                const method = ((init && init.method)
+                    || (input && input.method) || 'GET').toUpperCase();
+                const tracked = method === 'GET' && url.indexOf('/api/') !== -1;
+                if (tracked) self.trackStart();
+                let result;
+                try {
+                    result = originalFetch.apply(this, arguments);
+                } catch (error) {
+                    if (tracked) self.trackEnd(true);
+                    throw error;
+                }
+                if (!tracked || !result || typeof result.then !== 'function') return result;
+                result.then(function(response) {
+                    // 401はセッション切れの導線（ログインへ）に任せ、失敗行は出さない。
+                    // body.code 判定へ進むと code!==200 で失敗扱いになるため、ここで確定する。
+                    if (response && response.status === 401) {
+                        self.trackEnd(false);
+                        return;
+                    }
+                    if (response && response.status >= 400) {
+                        self.trackEnd(true);
+                        return;
+                    }
+                    const contentType = response && response.headers
+                        && response.headers.get('content-type') || '';
+                    if (response && response.status === 200 && response.clone
+                            && contentType.indexOf('application/json') !== -1) {
+                        response.clone().json().then(function(body) {
+                            self.trackEnd(!!(body && body.code !== undefined && body.code !== 200));
+                        }).catch(function() { self.trackEnd(false); });
+                    } else {
+                        self.trackEnd(false);
+                    }
+                }, function() {
+                    self.trackEnd(true);
+                });
+                return result;
+            };
         }
     },
 
@@ -1910,6 +2643,11 @@ document.addEventListener('DOMContentLoaded', function() {
     // 4. サジェストの初期化
     SES.autocomplete.init();
 
+    // 一覧の条件・ページをURLから復元する（#1238。絞り込み件数バッジより先に）
+    // ／読み込み失敗を表に残す（#1232）
+    SES.listState.init();
+    SES.listLoadError.init();
+
     // 5. 絞り込みパネルの折りたたみ（スマホのみ有効。CSS側で制御）
     SES.filterPanel.init();
 
@@ -1973,9 +2711,22 @@ SES.csrf = {
     }
 };
 
+// GET /api/** の失敗で読み込み表示が残らないよう観測する（#1232）
+SES.listLoadError.installFetchWatcher();
+
 // ================== jQuery グローバルAjaxハンドラー ==================
 // セッション切れ・未認証時に自動でログインページへリダイレクトする
 $(function() {
+    // GET /api/** の失敗で「読み込み中...」が残らないよう、並行取得の完了を待って
+    // 失敗表示へ差し替える（#1232）。判定は complete 側で行う。
+    $(document).ajaxSend(function(event, xhr, settings) {
+        const method = ((settings && (settings.type || settings.method)) || 'GET').toUpperCase();
+        if (method === 'GET' && ((settings && settings.url) || '').indexOf('/api/') !== -1) {
+            xhr._sesListTracked = true;
+            SES.listLoadError.trackStart();
+        }
+    });
+
     // 管理の変更の直前の確認（ENT-AUTH-F1 裁定7）: jQuery の要求が 403 STEP_UP_REQUIRED を受けたら、共通の modal で認証アプリの6桁を
     // 確かめ、もう一度操作するよう案内する（画面ごとの成功の処理を持つ要求は、ここで勝手にやり直さない）
     $(document).ajaxError(function(event, xhr) {
@@ -2001,6 +2752,18 @@ $(function() {
             }
         },
         complete: function(xhr, status) {
+            if (xhr && xhr._sesListTracked) {
+                if (xhr.status === 401) {
+                    // 401はセッション切れの導線に任せ、失敗行は出さない（code判定もしない）
+                    SES.listLoadError.trackEnd(false);
+                } else {
+                    const code = xhr.responseJSON && xhr.responseJSON.code;
+                    SES.listLoadError.trackEnd(
+                        xhr.status >= 400
+                        || xhr.status === 0
+                        || (xhr.status === 200 && code !== undefined && code !== 200));
+                }
+            }
             // レスポンスが JSON ではなく HTML (ログインページ) だった場合
             // → セッション切れの可能性が高い
             const contentType = xhr.getResponseHeader('Content-Type') || '';
@@ -2178,9 +2941,182 @@ SES.globalSearch = {
     }
 };
 
+// ================== 入力途中破棄の注意 (#1234) ==================
+// 登録・編集モーダルに入力したまま Esc・外側クリック・閉じるボタンで閉じたり、
+// ページを読み直したりすると、注意なしに入力が消えていた。共通部品で一括して守る。
+// 判定は「開いた時点の値の写しと今の値が違う」かつ「利用者が実際に触った」ときだけ。
+// 保存成功後のプログラムからの hide() は横取りしない（閉じる操作だけを横取りする）。
+// 除外したいモーダルは data-no-unsaved-guard を付ける（横断検索は既定で除外）。
+SES.unsavedGuard = {
+    _state: new WeakMap(),
+
+    _excluded: function(modal) {
+        return !modal || modal.id === 'globalSearchModal'
+            || modal.hasAttribute('data-no-unsaved-guard');
+    },
+
+    _snapshot: function(modal) {
+        const parts = [];
+        modal.querySelectorAll('input, select, textarea').forEach(function(el) {
+            if (el.type === 'hidden' || el.disabled || el.readOnly) return;
+            if (el.type === 'checkbox' || el.type === 'radio') {
+                parts.push(el.checked ? '1' : '0');
+            } else if (el.type === 'file') {
+                parts.push(el.files && el.files.length ? String(el.files.length) : '');
+            } else if (el.tagName === 'SELECT' && el.multiple) {
+                parts.push(Array.from(el.selectedOptions).map(function(o) { return o.value; }).join(','));
+            } else {
+                parts.push(el.value == null ? '' : String(el.value));
+            }
+        });
+        return parts.join('\u0001');
+    },
+
+    _captureBaseline: function(modal) {
+        if (this._excluded(modal)) return;
+        this._state.set(modal, { baseline: this._snapshot(modal), touched: false });
+    },
+
+    _arm: function(modal) {
+        if (this._excluded(modal)) return;
+        const self = this;
+        // 開く側の初期値投入（shown ハンドラ含む）が終わってから写しを取り直す。
+        // ただし表示直後に触られた場合は、show時点で取った写しを基準に残す
+        // （基準が無いまま touched だけ立つと、値を戻しても常時dirtyになる）。
+        setTimeout(function() {
+            if (!modal.classList.contains('show')) return;
+            const prev = self._state.get(modal);
+            if (prev && prev.touched) return;
+            self._captureBaseline(modal);
+        }, 0);
+    },
+
+    /**
+     * 日付ピッカーや候補選択のように、利用者の操作なのに合成イベントで値を確定する
+     * 部品から呼ぶ。合成イベントは isTrusted でないため通常の判定では見逃される。
+     * モーダルの外・除外モーダルでは何もしない。
+     */
+    markTouched: function(el) {
+        if (!el || !el.closest) return;
+        const modal = el.closest('.modal.show');
+        if (!modal || this._excluded(modal)) return;
+        const state = this._state.get(modal);
+        if (state) state.touched = true;
+        else this._state.set(modal, { baseline: null, touched: true });
+    },
+
+    isDirty: function(modal) {
+        if (this._excluded(modal)) return false;
+        const state = this._state.get(modal);
+        if (!state || !state.touched) return false;
+        return this._snapshot(modal) !== state.baseline;
+    },
+
+    /** 保存が済んだ等、注意を出さずに閉じてよいときに呼ぶ。 */
+    clear: function(modal) {
+        if (modal) this._state.delete(modal);
+    },
+
+    _confirmDiscard: function(modal) {
+        const self = this;
+        const discard = function() {
+            self.clear(modal);
+            if (window.bootstrap && bootstrap.Modal) {
+                const instance = bootstrap.Modal.getInstance(modal)
+                    || bootstrap.Modal.getOrCreateInstance(modal);
+                instance.hide();
+            } else if (window.jQuery) {
+                $(modal).modal('hide');
+            }
+        };
+        if (window.Swal && typeof Swal.fire === 'function') {
+            Swal.fire({
+                title: SES.i18n.t('common.unsaved.title', '保存していない入力があります'),
+                text: SES.i18n.t('common.unsaved.text', '入力した内容は保存されません。このまま閉じますか。'),
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: SES.i18n.t('common.unsaved.discard', '保存せずに閉じる'),
+                cancelButtonText: SES.i18n.t('common.unsaved.stay', '入力に戻る')
+            }).then(function(result) {
+                if (result && result.isConfirmed) discard();
+            });
+        } else if (window.confirm(SES.i18n.t('common.unsaved.text',
+                '入力した内容は保存されません。このまま閉じますか。'))) {
+            discard();
+        }
+    },
+
+    init: function() {
+        const self = this;
+        // 表示開始時点でまず写しを取る。shown後の取り直し前に触られても基準が残る。
+        document.addEventListener('show.bs.modal', function(e) {
+            if (e.target && e.target.classList && e.target.classList.contains('modal')) {
+                self._captureBaseline(e.target);
+            }
+        });
+        document.addEventListener('shown.bs.modal', function(e) {
+            if (e.target && e.target.classList && e.target.classList.contains('modal')) {
+                self._arm(e.target);
+            }
+        });
+        document.addEventListener('hidden.bs.modal', function(e) {
+            if (e.target) self.clear(e.target);
+        });
+        // 利用者の実操作だけを「触った」と数える（プログラムからの値投入・change 発火は数えない）。
+        ['input', 'change'].forEach(function(name) {
+            document.addEventListener(name, function(e) {
+                if (!e.isTrusted || !e.target || !e.target.closest) return;
+                const modal = e.target.closest('.modal.show');
+                if (!modal || self._excluded(modal)) return;
+                const state = self._state.get(modal);
+                if (state) state.touched = true;
+                else self._state.set(modal, { baseline: null, touched: true });
+            }, true);
+        });
+        // Esc: Bootstrap が閉じる前に横取りする。
+        document.addEventListener('keydown', function(e) {
+            if (e.key !== 'Escape') return;
+            // 確認ダイアログ自体への Esc はダイアログ側に任せる（二重に開かない）。
+            if (document.querySelector('.swal2-container')) return;
+            const open = document.querySelectorAll('.modal.show');
+            const modal = open[open.length - 1];
+            if (!modal || !self.isDirty(modal)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            self._confirmDiscard(modal);
+        }, true);
+        // 閉じるボタン（data-bs-dismiss）と外側（モーダル自身）クリック。
+        document.addEventListener('click', function(e) {
+            if (!e.target || !e.target.closest) return;
+            const dismiss = e.target.closest('[data-bs-dismiss="modal"]');
+            const modal = dismiss ? dismiss.closest('.modal.show')
+                : (e.target.classList && e.target.classList.contains('modal')
+                    && e.target.classList.contains('show') ? e.target : null);
+            if (!modal || !self.isDirty(modal)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            self._confirmDiscard(modal);
+        }, true);
+        // 読み直し・戻る・タブを閉じる: 入力途中のモーダルが開いている間だけ注意する
+        // （常時登録すると bfcache の対象外になるブラウザがあるため、判定はその場で行う）。
+        window.addEventListener('beforeunload', function(e) {
+            const open = document.querySelectorAll('.modal.show');
+            for (let i = 0; i < open.length; i++) {
+                if (self.isDirty(open[i])) {
+                    e.preventDefault();
+                    e.returnValue = '';
+                    return;
+                }
+            }
+        });
+    }
+};
+
 window.SES = SES;
 window.Toast = SES.toast;
 
 $(function() {
     SES.globalSearch.init();
+    SES.a11y.init();
+    SES.unsavedGuard.init();
 });

@@ -57,7 +57,7 @@
     <div class="modal-dialog">
         <div class="modal-content bg-dark text-light border-secondary">
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newCampaign}">キャンペーン作成</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button></div>
             <div class="modal-body">
                 <label for="campaign-template" class="form-label" th:text="#{survey.template}">テンプレート</label>
                 <select id="campaign-template" class="form-select bg-dark border-secondary text-light mb-2"></select>
@@ -90,10 +90,10 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content bg-dark text-light border-secondary">
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newTemplate}">テンプレート作成</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button></div>
             <div class="modal-body">
-                <input type="text" id="template-key" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.templateKey}">
-                <input type="text" id="template-title" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}">
+                <input type="text" id="template-key" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.templateKey}" th:aria-label="#{survey.templateKey}">
+                <input type="text" id="template-title" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}" th:aria-label="#{survey.title}">
                 <div id="question-rows"></div>
                 <button type="button" class="btn btn-sm btn-outline-secondary mt-2 survey-question-add" id="question-add" th:text="#{survey.addQuestion}">+ 質問を追加</button>
             </div>

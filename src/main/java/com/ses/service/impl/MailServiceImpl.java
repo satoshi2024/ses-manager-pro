@@ -50,6 +50,12 @@ public class MailServiceImpl implements MailService {
     /** メール送信失敗通知の管理者フォールバック用（#797）。未配線sliceではnull。 */
     @Autowired(required = false)
     private com.ses.mapper.SysUserMapper sysUserMapper;
+    /** 差出人の表示名の供給元（company.name）。未配線sliceではnull（#1231）。 */
+    @Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+    /** 差出人の表示名の明示設定（app.mail.from-name / MAIL_FROM_NAME）。空なら会社名設定を使う（#1231）。 */
+    @Value("${app.mail.from-name:}")
+    private String fromName;
 
     /**
      * 自分自身のproxy（{@code executeSend} の {@code @Async} を効かせるため）。Spring Framework 6.2 まで、または
@@ -277,7 +283,12 @@ public class MailServiceImpl implements MailService {
                 org.springframework.mail.javamail.MimeMessageHelper helper =
                         new org.springframework.mail.javamail.MimeMessageHelper(
                                 message, true, java.nio.charset.StandardCharsets.UTF_8.name());
-                helper.setFrom(from);
+                // #1231: 差出人に会社名の表示名を付ける（アドレスだけにしない）。
+                if (from != null && from.contains("<")) {
+                    helper.setFrom(from);
+                } else {
+                    helper.setFrom(from == null ? "" : from.trim(), displayName());
+                }
                 helper.setTo(delivery.getRecipient());
                 helper.setSubject(delivery.getSubject());
                 helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
@@ -291,7 +302,7 @@ public class MailServiceImpl implements MailService {
                 emailProviderAdapter.send(delivery.getRecipient(), delivery.getSubject(), delivery.getBody());
             } else {
                 SimpleMailMessage message = new SimpleMailMessage();
-                message.setFrom(from);
+                message.setFrom(com.ses.common.util.MailFromAddress.format(from, displayName()));
                 message.setTo(delivery.getRecipient());
                 message.setSubject(delivery.getSubject());
                 message.setText(delivery.getBody());
@@ -315,8 +326,9 @@ public class MailServiceImpl implements MailService {
             // #797: 宛先未指定のpublishはSYSTEM以外破棄されるため、tenantの管理者へ個別に送る。
             notificationServiceProvider.ifAvailable(ns ->
                     AccountingTenantContextHolder.runWithTenant(tenantId, () -> {
-                        String message = maskEmail(delivery.getRecipient())
-                                + " 宛のメール送信に失敗しました";
+                        // #1230: 本文もkey形式で保存し、表示時に閲覧者の言語で解決する。
+                        String message = com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.msg.MAIL_FAILED", maskEmail(delivery.getRecipient()));
                         String dedupeKey = "MAIL_FAILED:" + delivery.getId()
                                 + ":" + System.currentTimeMillis();
                         java.util.List<Long> adminIds = activeAdminIds(tenantId);
@@ -326,7 +338,8 @@ public class MailServiceImpl implements MailService {
                             return;
                         }
                         adminIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
-                                "メール送信失敗", message,
+                                com.ses.service.notification.NotificationMessageText.keyForm(
+                                        "notification.title.MAIL_FAILED"), message,
                                 com.ses.common.constant.NotificationLinks.AUDIT_LOG, dedupeKey));
                     }));
         }
@@ -377,6 +390,29 @@ public class MailServiceImpl implements MailService {
      */
     private String safeErrorMessage(Throwable e) {
         return e == null ? "UNKNOWN" : e.getClass().getName();
+    }
+
+    /**
+     * 差出人の表示名（#1231）。優先順は明示設定 app.mail.from-name → 会社名設定
+     * company.name（発行法人の名前。設定画面で変更できる既存設定）→ 製品名。
+     * 設定の読取に失敗しても送信自体は止めず、製品名で送る。
+     */
+    private String displayName() {
+        String name = com.ses.common.util.MailFromAddress.sanitizeDisplayName(fromName);
+        if (!name.isEmpty()) {
+            return name;
+        }
+        if (systemConfigService != null) {
+            try {
+                name = com.ses.common.util.MailFromAddress.sanitizeDisplayName(
+                        systemConfigService.getString("company.name", ""));
+            } catch (RuntimeException e) {
+                log.warn("会社名設定を読めないため差出人の表示名に製品名を使います: errorType={}",
+                        e.getClass().getName());
+                name = "";
+            }
+        }
+        return name.isEmpty() ? com.ses.common.util.MailFromAddress.FALLBACK_DISPLAY_NAME : name;
     }
 
     private String maskEmail(String email) {

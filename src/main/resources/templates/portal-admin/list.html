@@ -15,23 +15,23 @@
     <ul class="nav nav-tabs nav-tabs-dark mb-3" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-orgs" type="button"
-                    th:text="#{portalAdmin.tab.orgs}">組織</button>
+                    th:text="#{portalAdmin.tab.orgs}" role="tab" aria-selected="true" aria-controls="tab-orgs">組織</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-invitations" type="button"
-                    th:text="#{portalAdmin.tab.invitations}">招待</button>
+                    th:text="#{portalAdmin.tab.invitations}" role="tab" aria-selected="false" aria-controls="tab-invitations">招待</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-sessions" type="button"
-                    th:text="#{portalAdmin.tab.sessions}">セッション</button>
+                    th:text="#{portalAdmin.tab.sessions}" role="tab" aria-selected="false" aria-controls="tab-sessions">セッション</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-logs" type="button"
-                    th:text="#{portalAdmin.tab.logs}">アクセスログ</button>
+                    th:text="#{portalAdmin.tab.logs}" role="tab" aria-selected="false" aria-controls="tab-logs">アクセスログ</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-terms" type="button"
-                    th:text="#{portalAdmin.tab.terms}">利用規約</button>
+                    th:text="#{portalAdmin.tab.terms}" role="tab" aria-selected="false" aria-controls="tab-terms">利用規約</button>
         </li>
     </ul>
 
@@ -93,16 +93,16 @@
                     <p class="text-muted small mb-3" th:text="#{portalAdmin.invitations.guide}">72時間有効・1回限りの招待を発行します。</p>
                     <form id="invitationForm" class="row g-2 mb-3">
                         <div class="col-md-3">
-                            <select class="form-select" id="invitationOrgId" required>
+                            <select class="form-select" id="invitationOrgId" required th:aria-label="#{portalAdmin.invitations.org}">
                                 <option value="" th:text="#{portalAdmin.invitations.org}">組織を選択</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <input type="email" class="form-control" id="invitationEmail"
-                                   placeholder="email@example.com" required>
+                                   placeholder="email@example.com" required aria-label="email@example.com">
                         </div>
                         <div class="col-md-2">
-                            <select class="form-select" id="invitationRole">
+                            <select class="form-select" id="invitationRole" th:aria-label="#{portalAdmin.invitations.role}">
                                 <option value="MEMBER" th:text="#{portalAdmin.invitations.roleMember}">メンバー</option>
                                 <option value="ADMIN" th:text="#{portalAdmin.invitations.roleAdmin}">組織管理者</option>
                             </select>
@@ -138,7 +138,7 @@
                     <p class="text-muted small mb-3" th:text="#{portalAdmin.sessions.guide}">ユーザーを選択すると有効なセッションが表示されます。</p>
                     <div class="row g-2 mb-3">
                         <div class="col-md-4">
-                            <select class="form-select" id="sessionUserId" required>
+                            <select class="form-select" id="sessionUserId" required th:aria-label="#{portalAdmin.sessions.selectUser}">
                                 <option value="" th:text="#{portalAdmin.sessions.selectUser}">ユーザーを選択...</option>
                             </select>
                         </div>
@@ -204,7 +204,7 @@
                     <div class="row g-2">
                         <div class="col-md-4">
                             <input type="number" class="form-control" id="termsVersion" min="2" required
-                                   th:placeholder="#{portalAdmin.terms.versionPlaceholder}" placeholder="新しい版（例: 2）">
+                                   th:placeholder="#{portalAdmin.terms.versionPlaceholder}" placeholder="新しい版（例: 2）" th:aria-label="#{portalAdmin.terms.versionPlaceholder}">
                         </div>
                         <div class="col-md-2">
                             <button class="btn btn-primary w-100" id="termsPublishButton" sec:authorize="hasRole('管理者')"

@@ -19,12 +19,16 @@ function focusWorkRecord() {
 let workRecordDisplayedMonth = null;
 
 $(document).ready(function() {
-    const now = new Date();
-    const currentMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-    $('#workMonth').val(currentMonth);
-    // 通知から開いた時（?month=&contractId=）は対象の月にし、対象の契約の行を示す（#991）。
     const query = new URLSearchParams(window.location.search);
-    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month') || '')) $('#workMonth').val(query.get('month'));
+    // 当月デフォルトは空の場合のみ入れる（f.workMonthの復元値を上書きしない。#1238）
+    if (!$('#workMonth').val()) {
+        const now = new Date();
+        $('#workMonth').val(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
+    }
+    // 通知から開いた時（?month=&contractId=）は対象の月にし、対象の契約の行を示す（#991）。
+    // ただし f.workMonth（#1238の復元）がある場合はそちらを優先する。
+    if (!query.has('f.workMonth')
+            && /^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month') || '')) $('#workMonth').val(query.get('month'));
     if (query.has('contractId')) workRecordFocusContractId = SES.focusTarget.id('contractId');
     loadWorkRecords(1);
 });
@@ -236,6 +240,7 @@ function renderWorkRecords(list, month) {
                                 data-version="${item.version != null ? item.version : ''}"
                                 data-original-value="${item.actualHours != null ? item.actualHours : ''}"
                                 value="${item.actualHours != null ? item.actualHours : ''}"
+                                aria-label="${SES.escapeHtml(SES.i18n.t('workRecord.table.actualHours', '実績(h)'))}：${SES.escapeHtml(item.engineerName || '')}"
                                 ${readonly}
                                 ${blurHandler}>`;
 
@@ -245,6 +250,7 @@ function renderWorkRecords(list, month) {
                                 data-version="${item.version != null ? item.version : ''}"
                                 data-original-value="${SES.escapeHtml(item.remarks || '')}"
                                 value="${SES.escapeHtml(item.remarks || '')}"
+                                aria-label="${SES.escapeHtml(SES.i18n.t('workRecord.table.remarks', '備考'))}：${SES.escapeHtml(item.engineerName || '')}"
                                 ${readonly}
                                 ${blurHandler}>`;
 

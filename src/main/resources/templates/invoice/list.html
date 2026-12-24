@@ -13,13 +13,13 @@
             <div class="card">
                 <div class="card-header">
                     <ul class="nav nav-tabs card-header-tabs" id="invoiceTabs" role="tablist">
-                        <li class="nav-item">
+                        <li role="presentation" class="nav-item">
                             <a class="nav-link active" id="invoice-tab" data-bs-toggle="tab" href="#invoice" role="tab" aria-controls="invoice" aria-selected="true" th:text="#{invoice.tab.invoice}">請求書</a>
                         </li>
-                        <li class="nav-item">
+                        <li role="presentation" class="nav-item">
                             <a class="nav-link" id="bp-payment-tab" data-bs-toggle="tab" href="#bp-payment" role="tab" aria-controls="bp-payment" aria-selected="false" th:text="#{invoice.tab.bpPayment}">BP支払</a>
                         </li>
-                        <li class="nav-item">
+                        <li role="presentation" class="nav-item">
                             <a class="nav-link" id="aging-tab" data-bs-toggle="tab" href="#aging" role="tab" aria-controls="aging" aria-selected="false" th:text="#{invoice.aging.tab}">エイジング</a>
                         </li>
                     </ul>
@@ -30,7 +30,7 @@
                         <div class="tab-pane fade show active" id="invoice" role="tabpanel" aria-labelledby="invoice-tab">
                             <form id="searchForm" class="row g-2 align-items-center mb-3">
                                 <div class="col-md-2">
-                                    <input type="month" id="billingMonth" name="billingMonth" class="form-control" th:placeholder="#{invoice.filter.month}">
+                                    <input type="month" id="billingMonth" name="billingMonth" class="form-control" th:placeholder="#{invoice.filter.month}" th:aria-label="#{invoice.filter.month}">
                                 </div>
                                 <div class="col-md-3">
                                     <select id="invoiceCustomerFilter" name="customerId" class="form-select" th:aria-label="#{invoice.filter.customer}">
@@ -68,7 +68,7 @@
                                 <table class="table table-bordered table-striped align-middle" id="invoiceTable">
                                     <thead>
                                         <tr>
-                                            <th class="text-center text-nowrap" style="width: 40px;"><input type="checkbox" id="selectAllInvoices"></th>
+                                            <th class="text-center text-nowrap" style="width: 40px;"><input type="checkbox" id="selectAllInvoices" th:aria-label="#{a11y.selectAll}"></th>
                                             <th class="text-nowrap" th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.customerName}">顧客名</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.month}">対象月</th>
@@ -97,7 +97,7 @@
                         <div class="tab-pane fade" id="bp-payment" role="tabpanel" aria-labelledby="bp-payment-tab">
                             <form id="bpSearchForm" class="row g-2 align-items-center mb-3">
                                 <div class="col-md-3">
-                                    <input type="month" id="bpWorkMonth" class="form-control" th:placeholder="#{invoice.filter.month}">
+                                    <input type="month" id="bpWorkMonth" class="form-control" th:placeholder="#{invoice.filter.month}" th:aria-label="#{invoice.filter.month}">
                                 </div>
                                 <div class="col-md-3">
                                     <select id="bpPaymentStatusFilter" class="form-select" th:aria-label="#{invoice.table.status}">
@@ -132,7 +132,7 @@
                         <div class="tab-pane fade" id="aging" role="tabpanel" aria-labelledby="aging-tab">
                             <div class="row mb-3 align-items-end">
                                 <div class="col-md-3">
-                                    <label class="form-label" th:text="#{invoice.aging.asOf}">基準日</label>
+                                    <label class="form-label" th:text="#{invoice.aging.asOf}" for="agingAsOf">基準日</label>
                                     <input type="date" id="agingAsOf" class="form-control">
                                 </div>
                                 <div class="col-md-3">
@@ -175,7 +175,7 @@
                         <span th:text="#{invoice.payment.title}">入金管理</span>
                         <small class="text-muted" id="paymentInvoiceNo"></small>
                     </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-2">
@@ -202,19 +202,19 @@
                     <form id="paymentForm" class="row g-2">
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{invoice.payment.paidDate}">入金日</label>
-                            <input type="date" class="form-control" name="paidDate" required>
+                            <input type="date" class="form-control" name="paidDate" required th:aria-label="#{invoice.payment.paidDate}">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{invoice.payment.amount}">入金額</label>
-                            <input type="number" class="form-control" name="amount" min="1" max="999999999999" step="1" required>
+                            <input type="number" class="form-control" name="amount" min="1" max="999999999999" step="1" required th:aria-label="#{invoice.payment.amount}">
                         </div>
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{invoice.payment.fee}">手数料</label>
-                            <input type="number" class="form-control" name="fee" value="0">
+                            <input type="number" class="form-control" name="fee" value="0" th:aria-label="#{invoice.payment.fee}">
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{invoice.payment.remarks}">備考</label>
-                            <input type="text" class="form-control" name="remarks">
+                            <input type="text" class="form-control" name="remarks" th:aria-label="#{invoice.payment.remarks}">
                         </div>
                     </form>
                 </div>
@@ -235,24 +235,24 @@
                         <span th:text="#{invoice.reminder.title}">督促メール</span>
                         <small class="text-muted" id="reminderInvoiceNo"></small>
                     </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <ul class="nav nav-tabs mb-3" id="reminderTabs" role="tablist">
-                        <li class="nav-item">
+                        <li role="presentation" class="nav-item">
                             <a class="nav-link active" id="send-reminder-tab" data-bs-toggle="tab" href="#send-reminder" role="tab" aria-controls="send-reminder" aria-selected="true" th:text="#{invoice.reminder.tab.send}">送信</a>
                         </li>
-                        <li class="nav-item" id="history-reminder-li">
+                        <li role="presentation" class="nav-item" id="history-reminder-li">
                             <a class="nav-link" id="history-reminder-tab" data-bs-toggle="tab" href="#history-reminder" role="tab" aria-controls="history-reminder" aria-selected="false" th:text="#{invoice.reminder.tab.history}">履歴</a>
                         </li>
                     </ul>
                     <div class="tab-content" id="reminderTabsContent">
                         <div class="tab-pane fade show active" id="send-reminder" role="tabpanel" aria-labelledby="send-reminder-tab">
-                            <label class="form-label" th:text="#{invoice.reminder.selectTemplate}">テンプレートを選択</label>
+                            <label class="form-label" th:text="#{invoice.reminder.selectTemplate}" for="reminderTemplate">テンプレートを選択</label>
                             <select id="reminderTemplate" class="form-select"></select>
                             <!-- 一括督促は顧客ごとに宛先が決まるため、単一の送信先担当者は選ばせない（#1217） -->
                             <div id="reminderRecipientBlock">
-                                <label class="form-label mt-3" th:text="#{invoice.reminder.selectRecipient}">送信先担当者</label>
+                                <label class="form-label mt-3" th:text="#{invoice.reminder.selectRecipient}" for="reminderRecipient">送信先担当者</label>
                                 <select id="reminderRecipient" class="form-select">
                                     <option value="" th:text="#{invoice.reminder.legacyRecipient}">顧客の旧連絡先を使用</option>
                                 </select>
@@ -294,7 +294,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{invoice.bulkReminder.resultTitle}">一括督促送信結果</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -331,7 +331,7 @@
                         <span th:text="#{invoice.edit.title}">請求書編集</span>
                         <small class="text-muted" id="invoiceEditNo"></small>
                     </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -366,30 +366,30 @@
                     <form id="invoiceItemForm" class="row g-2">
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{invoice.edit.lineType}">種別</label>
-                            <select class="form-select" name="lineType">
+                            <select class="form-select" name="lineType" th:aria-label="#{invoice.edit.lineType}">
                                 <option value="EXPENSE" th:text="#{invoice.edit.lineTypeExpense}">立替</option>
                                 <option value="ADJUST" th:text="#{invoice.edit.lineTypeAdjust}">値引き・調整</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{invoice.edit.itemName}">品目・内容</label>
-                            <input type="text" class="form-control" name="itemName" maxlength="200" required>
+                            <input type="text" class="form-control" name="itemName" maxlength="200" required th:aria-label="#{invoice.edit.itemName}">
                         </div>
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{invoice.edit.quantity}">数量</label>
-                            <input type="number" class="form-control" name="quantity" step="0.01" value="1" required>
+                            <input type="number" class="form-control" name="quantity" step="0.01" value="1" required th:aria-label="#{invoice.edit.quantity}">
                         </div>
                         <div class="col-md-1">
                             <label class="form-label" th:text="#{invoice.edit.unit}">単位</label>
-                            <input type="text" class="form-control" name="unit" value="式" maxlength="20">
+                            <input type="text" class="form-control" name="unit" value="式" maxlength="20" th:aria-label="#{invoice.edit.unit}">
                         </div>
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{invoice.edit.unitPrice}">単価</label>
-                            <input type="number" class="form-control" name="unitPrice" step="1" required>
+                            <input type="number" class="form-control" name="unitPrice" step="1" required th:aria-label="#{invoice.edit.unitPrice}">
                         </div>
                         <div class="col-md-1">
                             <label class="form-label" th:text="#{invoice.edit.taxCategory}">税区分</label>
-                            <select class="form-select" name="taxCategory">
+                            <select class="form-select" name="taxCategory" th:aria-label="#{invoice.edit.taxCategory}">
                                 <option value="EXEMPT" th:text="#{invoice.edit.taxExempt}">対象外</option>
                                 <option value="10">10%</option>
                                 <option value="8R">8%</option>
@@ -397,7 +397,7 @@
                         </div>
                         <div class="col-md-12">
                             <label class="form-label" th:text="#{invoice.edit.detail}">内容</label>
-                            <input type="text" class="form-control" name="detailText" maxlength="500">
+                            <input type="text" class="form-control" name="detailText" maxlength="500" th:aria-label="#{invoice.edit.detail}">
                         </div>
                     </form>
                     <div class="text-end mt-2">
@@ -421,7 +421,7 @@
                         <span th:text="#{invoice.return.title}">返還請求書の発行</span>
                         <small class="text-muted" id="invoiceReturnNo"></small>
                     </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <p class="small text-muted" th:text="#{invoice.return.description}">明細ごとに返還する税抜金額を入力してください。</p>
@@ -461,19 +461,19 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{invoice.modal.title.generate}">請求書生成</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="generateForm">
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.modal.customerId}">顧客</label>
-                            <select class="form-select" name="customerId" required>
+                            <select class="form-select" name="customerId" required th:aria-label="#{invoice.modal.customerId}">
                                 <option value="" th:text="#{contract.customer.select}">顧客を選択...</option>
                             </select>
                         </div>
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.modal.billingMonth}">対象月(YYYY-MM)</label>
-                            <input type="month" class="form-control" name="billingMonth" required>
+                            <input type="month" class="form-control" name="billingMonth" required th:aria-label="#{invoice.modal.billingMonth}">
                         </div>
                     </form>
                 </div>
@@ -491,7 +491,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{invoice.bpPayment.layerAdd}">階層追加</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="bpPaymentLayerForm">
@@ -499,10 +499,10 @@
                         <input type="hidden" name="parentPaymentId">
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.bpPayment.layerOrder}">階層番号</label>
-                            <input type="number" class="form-control" name="layerOrder" readonly>
+                            <input type="number" class="form-control" name="layerOrder" readonly th:aria-label="#{invoice.bpPayment.layerOrder}">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label" th:text="#{invoice.bpPayment.payeeBpCompany}">支払先BP会社</label>
+                            <label class="form-label" th:text="#{invoice.bpPayment.payeeBpCompany}" for="bpPaymentBpCompanyId">支払先BP会社</label>
                             <select class="form-select" name="bpCompanyId" id="bpPaymentBpCompanyId" required>
                                 <option value="" th:text="#{common.select}">選択してください</option>
                             </select>
@@ -510,11 +510,11 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.bpPayment.amountYen}">金額(円)</label>
-                            <input type="number" class="form-control" name="amount" min="1" max="999999999999" step="1" required>
+                            <input type="number" class="form-control" name="amount" min="1" max="999999999999" step="1" required th:aria-label="#{invoice.bpPayment.amountYen}">
                         </div>
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.bpPayment.remarks}">備考</label>
-                            <textarea class="form-control" name="remarks" maxlength="500"></textarea>
+                            <textarea class="form-control" name="remarks" maxlength="500" th:aria-label="#{invoice.bpPayment.remarks}"></textarea>
                         </div>
                     </form>
                 </div>

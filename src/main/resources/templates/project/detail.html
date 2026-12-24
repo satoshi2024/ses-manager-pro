@@ -79,51 +79,51 @@
                         <input type="hidden" id="sp-id">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small"><span th:text="#{staffing.board.positionNo}">ポジション番号</span> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="sp-positionNo"><span th:text="#{staffing.board.positionNo}">ポジション番号</span> <span class="text-danger">*</span></label>
                                 <input type="text" id="sp-positionNo" class="form-control form-control-dark bg-secondary text-white border-dark" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small"><span th:text="#{staffing.board.roleName}">役割名</span> <span class="text-danger">*</span></label>
+                                <label class="form-label text-muted small" for="sp-roleName"><span th:text="#{staffing.board.roleName}">役割名</span> <span class="text-danger">*</span></label>
                                 <input type="text" id="sp-roleName" class="form-control form-control-dark bg-secondary text-white border-dark" required>
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.requiredCount}">募集人数</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.requiredCount}" for="sp-requiredCount">募集人数</label>
                                 <input type="number" id="sp-requiredCount" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" value="1">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.startDate}">開始日</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.startDate}" for="sp-startDate">開始日</label>
                                 <input type="date" id="sp-startDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.endDate}">終了日</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.endDate}" for="sp-endDate">終了日</label>
                                 <input type="date" id="sp-endDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-12">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.skills}">必須スキル（カンマ区切り）</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.skills}" for="sp-skills">必須スキル（カンマ区切り）</label>
                                 <input type="text" id="sp-skills" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{staffing.board.skillsPlaceholder}" placeholder="Java, Spring">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.unitPriceMin}">単価（下限）</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.unitPriceMin}" for="sp-unitPriceMin">単価（下限）</label>
                                 <input type="number" id="sp-unitPriceMin" class="form-control form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.unitPriceMax}">単価（上限）</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.unitPriceMax}" for="sp-unitPriceMax">単価（上限）</label>
                                 <input type="number" id="sp-unitPriceMax" class="form-control form-control-dark bg-secondary text-white border-dark" min="0">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.location}">勤務地</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.location}" for="sp-location">勤務地</label>
                                 <input type="text" id="sp-location" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{staffing.board.percent}">稼働率(%)</label>
+                                <label class="form-label text-muted small" th:text="#{staffing.board.percent}" for="sp-percent">稼働率(%)</label>
                                 <input type="number" id="sp-percent" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="100" value="100">
                             </div>
                         </div>
