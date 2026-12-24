@@ -39,6 +39,9 @@ public class Acceptance extends BaseEntity {
     /** 提出日時 */
     private LocalDateTime submittedAt;
 
+    /** 提出した社内利用者ID（#1196。顧客ポータルの検収・差戻し通知の宛先。旧データはNULL） */
+    private Long submittedBy;
+
     /** 顧客確認者ID */
     private Long customerContactId;
 

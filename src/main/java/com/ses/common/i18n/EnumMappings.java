@@ -40,6 +40,7 @@ public class EnumMappings {
         engineerStatus.put("退場予定", "retiring");
         engineerStatus.put("Bench", "bench");
         engineerStatus.put("提案中", "proposing");
+        engineerStatus.put("休職中", "onLeave");
         GROUPS.put("engineerStatus", engineerStatus);
 
         Map<String, String> skillCategory = new HashMap<>();

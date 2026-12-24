@@ -29,6 +29,8 @@ public class LeaveDto {
     private String approvalComment;
     /** 取消申請の却下・差戻しの理由。同上（#734）。 */
     private String cancelApprovalComment;
+    /** 出勤記録・勤怠承認済の月と競合しているか（#1134。申請中・差戻しのみ判定）。 */
+    private boolean attendanceConflict;
     private Long approvalRequestId;
     private Integer version;
 }

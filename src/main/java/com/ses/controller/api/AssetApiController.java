@@ -89,6 +89,9 @@ public class AssetApiController {
     @PostMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
     public ApiResult<Asset> changeStatus(@PathVariable Long id, @RequestBody StatusChangeRequest req) {
+        if (req == null || req.getToStatus() == null || req.getToStatus().isBlank()) {
+            throw BusinessException.of(400, "error.asset.statusInvalid");
+        }
         Long currentUserId = SecurityUtils.currentUserId();
         Asset updated = assetService.changeStatus(id, req.getToStatus(), req.getReason(), currentUserId, req.getEvidenceDocId());
         return ApiResult.success(updated);

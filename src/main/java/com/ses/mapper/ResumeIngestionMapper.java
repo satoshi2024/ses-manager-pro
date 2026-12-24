@@ -57,16 +57,18 @@ public interface ResumeIngestionMapper extends BaseMapper<ResumeIngestion> {
                             @Param("parsedJson") String parsedJson, @Param("aiProvider") String aiProvider,
                             @Param("aiModel") String aiModel, @Param("expectedVersion") Integer expectedVersion);
 
-    @Update("UPDATE t_resume_ingestion SET parsed_json = #{parsedJson}, review_note = #{reviewNote}, "
-            + "version = version + 1 WHERE id = #{id} AND tenant_id = #{tenantId} AND status = '要確認' "
-            + "AND version = #{expectedVersion} AND deleted_flag = 0")
+    // 失敗行の手入力一時保存は「要確認」へ戻す（#1188）。
+    @Update("UPDATE t_resume_ingestion SET status = '要確認', error_message = NULL, "
+            + "parsed_json = #{parsedJson}, review_note = #{reviewNote}, "
+            + "version = version + 1 WHERE id = #{id} AND tenant_id = #{tenantId} "
+            + "AND status IN ('要確認', '失敗') AND version = #{expectedVersion} AND deleted_flag = 0")
     int saveReviewForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
                             @Param("parsedJson") String parsedJson, @Param("reviewNote") String reviewNote,
                             @Param("expectedVersion") Integer expectedVersion);
 
     @Update("UPDATE t_resume_ingestion SET status = '確定済', converted_engineer_id = #{engineerId}, "
             + "review_note = #{reviewNote}, version = version + 1 WHERE id = #{id} AND tenant_id = #{tenantId} "
-            + "AND status = '要確認' AND converted_engineer_id IS NULL AND version = #{expectedVersion} "
+            + "AND status IN ('要確認', '失敗') AND converted_engineer_id IS NULL AND version = #{expectedVersion} "
             + "AND deleted_flag = 0")
     int confirmForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
                          @Param("engineerId") Long engineerId, @Param("reviewNote") String reviewNote,

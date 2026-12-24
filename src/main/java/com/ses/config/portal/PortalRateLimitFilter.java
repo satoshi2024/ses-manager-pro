@@ -10,7 +10,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -26,7 +25,6 @@ import java.util.regex.Pattern;
  * IPは {@link ClientIpResolver}（信頼プロキシが追記したXFF右端1 hopのみ）で解決する（S13-XFF-01 / FWD-SANITIZE）。
  * 対象pathの判定はX-Forwarded-Prefix・context pathを含まないアプリ内pathで行う（FWD-SANITIZE PRE-P1-1）。
  */
-@RequiredArgsConstructor
 public class PortalRateLimitFilter extends OncePerRequestFilter {
 
     private static final Pattern DOWNLOAD = Pattern.compile("^/api/portal/.*/download$");
@@ -38,6 +36,21 @@ public class PortalRateLimitFilter extends OncePerRequestFilter {
     private final PortalRateLimiter rateLimiter;
     private final PortalSecurityProperties properties;
     private final ClientIpResolver clientIpResolver;
+    private final org.springframework.context.MessageSource messageSource;
+
+    public PortalRateLimitFilter(PortalRateLimiter rateLimiter, PortalSecurityProperties properties,
+                                 ClientIpResolver clientIpResolver,
+                                 org.springframework.context.MessageSource messageSource) {
+        this.rateLimiter = rateLimiter;
+        this.properties = properties;
+        this.clientIpResolver = clientIpResolver;
+        this.messageSource = messageSource;
+    }
+
+    public PortalRateLimitFilter(PortalRateLimiter rateLimiter, PortalSecurityProperties properties,
+                                 ClientIpResolver clientIpResolver) {
+        this(rateLimiter, properties, clientIpResolver, null);
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -53,6 +66,11 @@ public class PortalRateLimitFilter extends OncePerRequestFilter {
         } else if ("POST".equals(method) && "/api/portal/auth/accept-invitation".equals(uri)) {
             key = "invite:" + clientIp(request);
             perMinute = properties.getRateLimit().getInvitePerMinute();
+        } else if ("POST".equals(method) && ("/api/portal/auth/password-reset/request".equals(uri)
+                || "/api/portal/auth/password-reset/confirm".equals(uri))) {
+            // 再設定の申請・確定はIP単位で制限する（#1202。列挙・token総当たりの抑制）
+            key = "password-reset:" + clientIp(request);
+            perMinute = properties.getRateLimit().getPasswordResetPerMinute();
         } else if ("GET".equals(method) && DOWNLOAD.matcher(uri).matches()) {
             key = "download:" + currentUserId();
             perMinute = properties.getRateLimit().getDownloadPerMinute();
@@ -66,13 +84,33 @@ public class PortalRateLimitFilter extends OncePerRequestFilter {
         }
 
         if (key != null && perMinute > 0 && !rateLimiter.tryAcquire(key, perMinute)) {
+            // #1202関連: 英語固定文でなく画面言語の文言を返し、再試行までの目安をRetry-Afterで示す。
             response.setStatus(429);
+            response.setHeader("Retry-After", "60");
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.getWriter().write("{\"code\":429,\"message\":\"Too Many Requests\"}");
+            String message = tooManyRequestsMessage(request);
+            response.getWriter().write("{\"code\":429,\"message\":\"" + escapeJson(message)
+                    + "\",\"retryAfterSeconds\":60}");
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    private String tooManyRequestsMessage(HttpServletRequest request) {
+        if (messageSource != null) {
+            try {
+                return messageSource.getMessage("portal.error.tooManyRequests", null, request.getLocale());
+            } catch (org.springframework.context.NoSuchMessageException e) {
+                // 既定文へ落とす
+            }
+        }
+        return "リクエストが多すぎます。約1分待ってから再度お試しください。";
+    }
+
+    private String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r");
     }
 
     /**

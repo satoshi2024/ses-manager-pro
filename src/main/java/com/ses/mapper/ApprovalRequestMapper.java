@@ -193,7 +193,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
               <when test="view == 'completed'">
                 AND r.status IN ('approved', 'rejected', 'withdrawn', 'conflict')
               </when>
-              <when test="view == 'inbox'">
+              <when test="view == 'inbox' or view == 'inbox-all'">
                 AND r.status IN ('requested', 'in_review')
               </when>
             </choose>
@@ -220,7 +220,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
      */
     @Select("""
             <script>
-            SELECT r.id, r.applicant_id, r.request_type, r.organization_id, r.route_snapshot_json
+            SELECT r.id, r.applicant_id, r.request_type, r.organization_id, r.route_snapshot_json, r.current_step, r.status
             FROM t_approval_request r
             WHERE r.tenant_id = #{tenantId}
               AND r.deleted_flag = 0
@@ -272,7 +272,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
               <when test="view == 'completed'">
                 AND r.status IN ('approved', 'rejected', 'withdrawn', 'conflict')
               </when>
-              <when test="view == 'inbox'">
+              <when test="view == 'inbox' or view == 'inbox-all'">
                 AND r.status IN ('requested', 'in_review')
               </when>
             </choose>

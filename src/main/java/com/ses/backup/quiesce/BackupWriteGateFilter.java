@@ -130,7 +130,7 @@ public class BackupWriteGateFilter extends OncePerRequestFilter {
             log.debug("backup の静止中のため更新の要求を 503 にしました（{} {}、分類={}）", request.getMethod(),
                     RequestPaths.forAudit(path), classification);
         }
-        writeRejection(request, response, json, retryAfter);
+        writeRejection(request, response, gate, json, retryAfter);
     }
 
     /** chain の中で静止による拒否（最後の防線の読取り専用の拒否等）が起きた: 応答が確定していなければ 503 にする。 */
@@ -147,18 +147,20 @@ public class BackupWriteGateFilter extends OncePerRequestFilter {
         }
         response.resetBuffer();
         int retryAfter = BackupQuiesceRejections.retryAfterSeconds(gate);
-        writeRejection(request, response, json, retryAfter);
+        writeRejection(request, response, gate, json, retryAfter);
     }
 
-    private void writeRejection(HttpServletRequest request, HttpServletResponse response, boolean json,
-                                int retryAfter) throws IOException {
+    private void writeRejection(HttpServletRequest request, HttpServletResponse response, BackupWriteGate gate,
+                                boolean json, int retryAfter) throws IOException {
         response.setHeader(BackupQuiesceRejections.RETRY_AFTER_HEADER, Integer.toString(retryAfter));
         response.setHeader(BackupQuiesceRejections.ERROR_CODE_HEADER, BackupQuiesceRejections.ERROR_CODE);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
+        // security chain より前の応答にも全応答共通の Referrer-Policy を付ける（#1187 追加指摘。値は /activate と同じ）
+        response.setHeader("Referrer-Policy", "no-referrer");
         if (json) {
-            String message = BackupQuiesceRejections.writeUnavailableMessage(messageSourceProvider.getIfAvailable(),
-                    resolveLocale(request));
+            String message = BackupQuiesceRejections.writeUnavailableMessage(gate,
+                    messageSourceProvider.getIfAvailable(), resolveLocale(request));
             response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
             response.setContentType("application/json");
@@ -167,6 +169,10 @@ public class BackupWriteGateFilter extends OncePerRequestFilter {
             return;
         }
         request.setAttribute(BackupWriteGate.REJECTED_ATTRIBUTE, Boolean.TRUE);
+        if (BackupQuiesceRejections.isSelfFenced(gate)) {
+            // 自己フェンス（DB 障害等）はバックアップ中の文言にしない（#1211）
+            request.setAttribute(BackupWriteGate.REJECTED_FENCED_ATTRIBUTE, Boolean.TRUE);
+        }
         response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
     }
 

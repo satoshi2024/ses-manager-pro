@@ -34,6 +34,15 @@ public class EngineerApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    /** 休職中判定（#1160）。未配線のテストスライスでは判定を省く。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.lifecycle.EngineerOnLeaveResolver onLeaveResolver;
+
+    private java.util.Set<Long> onLeaveIds(java.util.Collection<Long> engineerIds) {
+        return onLeaveResolver == null ? java.util.Set.of()
+                : onLeaveResolver.onLeaveEngineerIds(currentTenant(), engineerIds);
+    }
+
     /**
      * エンジニア一覧（ページネーション）
      */
@@ -108,6 +117,7 @@ public class EngineerApiController {
                 retentionRiskService.scoreBatchFor(engineers);
         // 紐付けも一括で引く（1件ずつ findByEngineerId を呼ぶとN+1）。
         java.util.Set<Long> linkedEngineerIds = engineerAccountLinkService.findLinkedEngineerIds(engineerIds);
+        java.util.Set<Long> onLeaveIds = onLeaveIds(engineerIds);
 
         // 生年月日・性別は管理者・HRだけ（#1119）。一覧画面には出ないため、応答にも含めない。
         boolean canViewPii = com.ses.service.security.EngineerPiiVisibility.canView();
@@ -128,9 +138,11 @@ public class EngineerApiController {
             if (risk != null) {
                 dto.setRetentionRiskScore(risk.getScore());
                 dto.setRetentionHighRisk(risk.isHighRisk());
+                dto.setRetentionRiskReasons(risk.getReasons());
             }
 
             dto.setAccountLinked(linkedEngineerIds.contains(eng.getId()));
+            dto.setOnLeave(onLeaveIds.contains(eng.getId()));
 
             dtoList.add(dto);
         }
@@ -141,12 +153,19 @@ public class EngineerApiController {
      * ドロップダウン用要員一覧（軽量化）
      */
     @GetMapping("/options")
-    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions() {
+    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions(
+            @RequestParam(defaultValue = "false") boolean includeOnLeave) {
         String tenantId = currentTenant();
         java.util.Set<Long> allowed = effectiveEngineerIds();
         if (allowed.isEmpty()) return ApiResult.success(java.util.Collections.emptyList());
-        java.util.List<com.ses.dto.common.OptionDto> options = tenantOwnershipResolver.selectEngineers(
-                tenantId, allowed, null, null, null).stream()
+        java.util.List<Engineer> engineers = tenantOwnershipResolver.selectEngineers(
+                tenantId, allowed, null, null, null);
+        // 休職中は提案・契約等の候補に出さない（#1160。復職完了で戻る）。
+        // 資産貸与・アカウント紐付け等、休職中でも対象になり得る画面は includeOnLeave で含める。
+        java.util.Set<Long> onLeaveIds = includeOnLeave ? java.util.Set.of() : onLeaveIds(
+                engineers.stream().map(Engineer::getId).collect(java.util.stream.Collectors.toList()));
+        java.util.List<com.ses.dto.common.OptionDto> options = engineers.stream()
+                .filter(e -> !onLeaveIds.contains(e.getId()))
                 .map(e -> new com.ses.dto.common.OptionDto(e.getId(), e.getFullName()))
                 .collect(java.util.stream.Collectors.toList());
         return ApiResult.success(options);

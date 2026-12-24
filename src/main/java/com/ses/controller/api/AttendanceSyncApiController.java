@@ -54,6 +54,7 @@ public class AttendanceSyncApiController {
         AttendanceSyncStatusDto dto = new AttendanceSyncStatusDto();
         dto.setProvider(attendanceSyncService.providerSource());
         dto.setProviderAvailable(attendanceSyncService.providerAvailable());
+        dto.setMockBlockedInProduction(attendanceSyncService.mockBlockedInProduction());
         dto.setLastResult(attendanceSyncService.lastResult());
         return ApiResult.success(dto);
     }
@@ -85,12 +86,15 @@ public class AttendanceSyncApiController {
     public static class AttendanceSyncStatusDto {
         private String provider;
         private boolean providerAvailable;
+        private boolean mockBlockedInProduction;
         private AttendanceSyncResultDto lastResult;
 
         public String getProvider() { return provider; }
         public void setProvider(String provider) { this.provider = provider; }
         public boolean isProviderAvailable() { return providerAvailable; }
         public void setProviderAvailable(boolean providerAvailable) { this.providerAvailable = providerAvailable; }
+        public boolean isMockBlockedInProduction() { return mockBlockedInProduction; }
+        public void setMockBlockedInProduction(boolean mockBlockedInProduction) { this.mockBlockedInProduction = mockBlockedInProduction; }
         public AttendanceSyncResultDto getLastResult() { return lastResult; }
         public void setLastResult(AttendanceSyncResultDto lastResult) { this.lastResult = lastResult; }
     }

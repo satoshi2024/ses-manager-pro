@@ -44,6 +44,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/dispatch-management", "/dispatch-management"),
             new NavRoute("/portal-admin", "/portal-admin"),
             new NavRoute("/work-record/attendance", "/work-record/attendance"),
+            new NavRoute("/work-record/overtime-agreements", "/work-record/overtime-agreements"),
             new NavRoute("/work-calendar", "/work-calendar"),
             new NavRoute("/file-quarantine", "/file-quarantine"),
             new NavRoute("/approval/routes", "/approval/routes"),
@@ -192,11 +193,74 @@ public class GlobalControllerAdvice {
      * サイドバーのメニュー表示可否の判定に使用する。
      * 機能スイッチOFFの機能のメニューは、管理者を含む全ロールで除外する（権限ではなく公開可否）。
      */
+    /** 緊急の手続の判定（#1209）。スライスでは存在しないためObjectProvider経由で取得する。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<com.ses.service.security.BreakGlassService> breakGlassServiceProvider;
+
     @ModelAttribute("allowedMenus")
-    public List<String> allowedMenus(Authentication authentication) {
+    public List<String> allowedMenus(Authentication authentication, HttpServletRequest request) {
         List<String> menuKeys = resolveAllowedMenus(authentication);
         com.ses.config.feature.FeatureSwitches switches = featureSwitches();
-        return switches == null ? menuKeys : switches.visibleMenuKeys(menuKeys);
+        List<String> visible = switches == null ? menuKeys : switches.visibleMenuKeys(menuKeys);
+        return filterBreakGlassMenus(authentication, request, visible);
+    }
+
+    /**
+     * #1209: 緊急の口座の session では、束ねた手続が許す画面だけをメニューに出す
+     * （押すと403になる項目を並べない）。判定できない時は出さない（fail-closed）。
+     */
+    private List<String> filterBreakGlassMenus(Authentication authentication, HttpServletRequest request,
+                                               List<String> menuKeys) {
+        jakarta.servlet.http.HttpSession session = request == null ? null : request.getSession(false);
+        if (session == null
+                || session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null) {
+            return menuKeys;
+        }
+        com.ses.service.security.BreakGlassService breakGlass = breakGlassServiceProvider == null
+                ? null : breakGlassServiceProvider.getIfAvailable();
+        com.ses.service.MenuCacheService menuCacheService = menuCacheServiceProvider.getIfAvailable();
+        if (breakGlass == null || menuCacheService == null) {
+            return List.of();
+        }
+        try {
+            return menuCacheService.getAllMenus().stream()
+                    .filter(menu -> menuKeys.contains(menu.getMenuKey()))
+                    .filter(menu -> {
+                        String apiPrefix = menu.getApiPrefix();
+                        if (apiPrefix == null || apiPrefix.isBlank()) {
+                            apiPrefix = "/api/" + menu.getMenuKey();
+                        }
+                        String action = com.ses.service.security.ActionPermissionResolver.resolve("GET", apiPrefix);
+                        return action != null
+                                && breakGlass.allowsInBoundSession(request, authentication, action);
+                    })
+                    .map(com.ses.entity.Menu::getMenuKey)
+                    .toList();
+        } catch (RuntimeException e) {
+            log.warn("緊急の口座のメニュー判定に失敗したためメニューを出しません: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    /** 緊急の口座で入っていることの帯（期限・ticket。#1209）。通常の session では null。 */
+    public record EmergencyAccessBanner(String expiresAt, String ticket) {
+    }
+
+    @ModelAttribute("emergencyAccess")
+    public EmergencyAccessBanner emergencyAccess(HttpServletRequest request) {
+        jakarta.servlet.http.HttpSession session = request == null ? null : request.getSession(false);
+        if (session == null
+                || session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null) {
+            return null;
+        }
+        Object expiresAt = session.getAttribute(
+                com.ses.service.security.BreakGlassService.EXPIRES_AT_ATTRIBUTE);
+        Object ticket = session.getAttribute(com.ses.service.security.BreakGlassService.TICKET_ATTRIBUTE);
+        String expiresText = expiresAt instanceof java.time.LocalDateTime dateTime
+                ? dateTime.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                : (expiresAt == null ? "" : String.valueOf(expiresAt));
+        return new EmergencyAccessBanner(expiresText, ticket == null ? "" : String.valueOf(ticket));
     }
 
     /**

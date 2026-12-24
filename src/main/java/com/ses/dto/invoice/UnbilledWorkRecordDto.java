@@ -44,4 +44,6 @@ public class UnbilledWorkRecordDto {
     private BigDecimal contractOverUnitPrice;
     /** 契約の直接指定・控除単価（売単価側。#858） */
     private BigDecimal contractUnderUnitPrice;
+    /** 契約種別（準委任/請負/派遣。#1129 派遣は品目を「派遣料金」にする）。 */
+    private String contractType;
 }

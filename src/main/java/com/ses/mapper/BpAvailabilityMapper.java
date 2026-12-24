@@ -30,6 +30,10 @@ public interface BpAvailabilityMapper extends BaseMapper<BpAvailability> {
                                               @Param("tenantId") String tenantId,
                                               @Param("status") String status);
 
+    @Select("SELECT COUNT(*) FROM t_bp_availability WHERE tenant_id = #{tenantId} "
+            + "AND status = '未確認' AND deleted_flag = 0")
+    long countPendingForTenant(@Param("tenantId") String tenantId);
+
     @Select("SELECT * FROM t_bp_availability WHERE id = #{id} "
             + "AND tenant_id = #{tenantId} AND deleted_flag = 0")
     BpAvailability selectByIdForTenant(@Param("id") Long id,

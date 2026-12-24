@@ -280,6 +280,16 @@ public final class NotificationLinks {
         return ACCEPTANCE + "?workMonth=" + workMonth;
     }
 
+    /** 外部要員在庫の未確認（確認待ち）だけを出す一覧（#1205。既定の「すべて」は未確認を含まない） */
+    public static String bpAvailabilityPending() {
+        return "/bp-availability/list?status=%E6%9C%AA%E7%A2%BA%E8%AA%8D";
+    }
+
+    /** 法定文書台帳の文書詳細（/document/detail/{id}。BP提出物の通知先。#1205） */
+    public static String document(Long documentId) {
+        return "/document/detail/" + documentId;
+    }
+
     /** 月次検収への遷移リンク（/acceptance?workMonth={workMonth}&acceptanceId={id}） */
     public static String acceptance(String workMonth, Long id) {
         if (id == null) {

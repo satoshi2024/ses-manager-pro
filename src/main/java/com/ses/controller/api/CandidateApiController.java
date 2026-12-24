@@ -59,6 +59,16 @@ public class CandidateApiController {
                 .stream().map(CandidateResponse::from).collect(Collectors.toList()));
     }
 
+    /** 重複候補の事前確認（#1149）。警告用で、登録自体は拒否しない。 */
+    @GetMapping("/duplicate-candidates")
+    public ApiResult<List<com.ses.dto.candidate.CandidateDuplicateDto>> duplicateCandidates(
+            @RequestParam(required = false) String contactEmail,
+            @RequestParam(required = false) String contactPhone,
+            @RequestParam(required = false) Long excludeId) {
+        return ApiResult.success(candidateService.findDuplicatesForCurrentTenant(
+                contactEmail, contactPhone, excludeId));
+    }
+
     /**
      * 候補者詳細
      */

@@ -1,8 +1,10 @@
 package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.ses.dto.mail.MailAttachment;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -28,4 +30,8 @@ public class MailDelivery {
     private LocalDateTime failedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    /** 添付ファイル（#1125）。DBには保存せず、非同期送信への引渡し複製にだけ載せる。 */
+    @TableField(exist = false)
+    private MailAttachment attachment;
 }

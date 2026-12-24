@@ -48,7 +48,11 @@ public class BpAvailabilityIngestionApiController {
      */
     @PostMapping("/paste")
     public ApiResult<BpAvailabilityIngestion> paste(@RequestBody Map<String, String> body) {
-        String text = body.get("text");
+        String text = body == null ? null : body.get("text");
+        if (text == null || text.isBlank()) {
+            // 空本文で取込行を作らない（#1191）。
+            throw com.ses.common.exception.BusinessException.of(400, "error.bpAvailabilityIngestion.textRequired");
+        }
         return ApiResult.success(bpAvailabilityIngestionService.createJobFromPaste(text));
     }
 

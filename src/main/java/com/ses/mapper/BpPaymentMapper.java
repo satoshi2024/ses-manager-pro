@@ -29,9 +29,16 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
             + " WHERE b.id = #{id} AND b.deleted_flag = 0")
     BpPayment selectByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
-    /** 会計・支払連携の送信候補: 現在tenantの送信可能なBP支払（新しい順）。 */
+    /**
+     * 会計・支払連携の送信候補: 現在tenantの送信可能なBP支払（新しい順）。
+     * 「支払済」も候補に出す（#1178。先に支払済みにした分の後送り用）。ただし送信済みの
+     * 支払済（未払で送って支払同期で支払済になった分）は候補を埋めるだけなので除く。
+     */
     @Select("SELECT b.* FROM t_bp_payment b" + TENANT_OWNERSHIP_JOIN
-            + " WHERE b.deleted_flag = 0 AND b.status IN ('未払', '承認済', 'CONFIRMED', 'APPROVED')"
+            + " WHERE b.deleted_flag = 0 AND b.status IN ('未払', '承認済', '支払済', 'CONFIRMED', 'APPROVED', 'PAID')"
+            + " AND (b.status <> '支払済' OR NOT EXISTS (SELECT 1 FROM t_integration_job j"
+            + " WHERE j.target_type = 'BP_PAYMENT' AND j.target_id = b.id"
+            + " AND j.job_type = 'BP_PURCHASE_SYNC' AND j.status = 'SUCCEEDED' AND j.deleted_flag = 0))"
             + " ORDER BY b.id DESC LIMIT #{limit}")
     List<BpPayment> selectSendCandidatesForTenant(@Param("tenantId") String tenantId, @Param("limit") int limit);
 

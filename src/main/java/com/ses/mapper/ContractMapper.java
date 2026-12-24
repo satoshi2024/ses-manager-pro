@@ -890,11 +890,33 @@ public interface ContractMapper extends BaseMapper<Contract> {
               WHERE cd.contract_id = c.id ORDER BY cd.id DESC LIMIT 1) AS esignStatus,
             EXISTS (
                 SELECT 1 FROM t_document_link dl
-                INNER JOIN t_document_version dv ON dv.document_id = dl.document_id
-                    AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                INNER JOIN t_document d ON d.id = dl.document_id AND d.deleted_flag = 0
+                    AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId}
                 WHERE dl.tenant_id IS NOT NULL AND dl.tenant_id = #{tenantId}
-                  AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
                   AND dl.target_type = 'CONTRACT' AND dl.target_id = c.id AND dl.deleted_flag = 0
+                  AND d.counterparty_type = 'CUSTOMER' AND d.counterparty_id = #{customerId}
+                  AND d.direction = 'OUTGOING'
+                  AND (
+                    (d.document_type = 'SIGNED_PDF' AND d.status NOT IN ('CANCELLED', 'DISPOSED'))
+                    OR (d.document_type = 'CONTRACT' AND d.status IN ('CONFIRMED', 'AMENDED'))
+                    OR (d.document_type IN ('INDIVIDUAL_CONTRACT', 'DISPATCH_NOTICE')
+                        AND d.status IN ('CONFIRMED', 'AMENDED')
+                        AND EXISTS (
+                            SELECT 1 FROM t_document_delivery dd
+                            WHERE dd.tenant_id IS NOT NULL AND dd.tenant_id = #{tenantId}
+                              AND dd.contract_id = c.id
+                              AND dd.document_id = d.id
+                              AND dd.document_type = d.document_type
+                              AND dd.delivery_status = 'DELIVERED'
+                              AND (dd.generation_state IS NULL OR dd.generation_state = 'READY')
+                              AND dd.deleted_flag = 0
+                        ))
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM t_document_version dv
+                    WHERE dv.document_id = d.id AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                      AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
+                  )
             ) AS contractDocumentAvailable
         FROM t_contract c
         INNER JOIN t_engineer e ON e.id = c.engineer_id AND e.tenant_id IS NOT NULL
@@ -945,11 +967,33 @@ public interface ContractMapper extends BaseMapper<Contract> {
               WHERE cd.contract_id = c.id ORDER BY cd.id DESC LIMIT 1) AS esignStatus,
             EXISTS (
                 SELECT 1 FROM t_document_link dl
-                INNER JOIN t_document_version dv ON dv.document_id = dl.document_id
-                    AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                INNER JOIN t_document d ON d.id = dl.document_id AND d.deleted_flag = 0
+                    AND d.tenant_id IS NOT NULL AND d.tenant_id = #{tenantId}
                 WHERE dl.tenant_id IS NOT NULL AND dl.tenant_id = #{tenantId}
-                  AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
                   AND dl.target_type = 'CONTRACT' AND dl.target_id = c.id AND dl.deleted_flag = 0
+                  AND d.counterparty_type = 'CUSTOMER' AND d.counterparty_id = #{customerId}
+                  AND d.direction = 'OUTGOING'
+                  AND (
+                    (d.document_type = 'SIGNED_PDF' AND d.status NOT IN ('CANCELLED', 'DISPOSED'))
+                    OR (d.document_type = 'CONTRACT' AND d.status IN ('CONFIRMED', 'AMENDED'))
+                    OR (d.document_type IN ('INDIVIDUAL_CONTRACT', 'DISPATCH_NOTICE')
+                        AND d.status IN ('CONFIRMED', 'AMENDED')
+                        AND EXISTS (
+                            SELECT 1 FROM t_document_delivery dd
+                            WHERE dd.tenant_id IS NOT NULL AND dd.tenant_id = #{tenantId}
+                              AND dd.contract_id = c.id
+                              AND dd.document_id = d.id
+                              AND dd.document_type = d.document_type
+                              AND dd.delivery_status = 'DELIVERED'
+                              AND (dd.generation_state IS NULL OR dd.generation_state = 'READY')
+                              AND dd.deleted_flag = 0
+                        ))
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM t_document_version dv
+                    WHERE dv.document_id = d.id AND dv.scan_status = 'CLEAN' AND dv.deleted_flag = 0
+                      AND dv.tenant_id IS NOT NULL AND dv.tenant_id = #{tenantId}
+                  )
             ) AS contractDocumentAvailable
         FROM t_contract c
         INNER JOIN t_engineer e ON e.id = c.engineer_id AND e.tenant_id IS NOT NULL

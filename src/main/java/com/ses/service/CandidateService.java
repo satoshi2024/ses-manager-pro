@@ -22,6 +22,13 @@ public interface CandidateService extends IService<Candidate> {
 
     boolean createForCurrentTenant(Candidate candidate);
 
+    /**
+     * 同じ連絡先メール・電話番号の既存候補者（#1149）。登録前の警告用で、登録自体は拒否しない。
+     * {@code excludeId} は編集時の自分自身を除くため。
+     */
+    java.util.List<com.ses.dto.candidate.CandidateDuplicateDto> findDuplicatesForCurrentTenant(
+            String contactEmail, String contactPhone, Long excludeId);
+
     boolean updateForCurrentTenant(Long candidateId, Candidate candidate, Integer expectedVersion);
 
     /**

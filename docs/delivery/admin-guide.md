@@ -562,6 +562,9 @@ app も起動し直しません。パスワードの方式とシングルサイ�
 | `scope.sales-own-data-only` | 営業ロールの閲覧を担当データのみに制限(true/false) | `true` か `false` |
 | `notification.webhook-url` | Slack互換Incoming Webhook URL(空=無効) | `https://` の URL。空にすると使いません |
 | `notification.webhook-types` | 転送対象の通知種別(カンマ区切り) | 通知の種別をカンマで区切ります |
+| `attendance.sync.provider` | 外部勤怠同期の連携先（mock=模擬連携・テスト用でどこにも届かない／freee=freee人事労務） | `mock` か `freee`。本番では `mock` のまま「雇用勤怠管理」の外部勤怠同期の「送信」「照合取得」はできません（CSV出力はできます）。freeeへ送る場合は、先に給与連携の接続と従業員の対応付けを済ませてから `freee` に変えます |
+| `attendance.submission-closing-day` | 勤怠の提出締切日（翌月の何日まで。1〜31） | 1〜31 の整数 |
+| `attendance.discrepancy.threshold-minutes` | 客先工数と雇用勤怠の差異を要確認とする許容（分） | 0 以上の整数（分） |
 
 - 形の合わない値は「システム設定の値が不正です」で拒まれ、何も保存されません。
 - `notification.webhook-url` は `********` と表示されます。そのまま保存すれば今の値が残ります。社内のネットワークや予約された宛先の URL は

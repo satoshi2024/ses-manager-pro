@@ -73,6 +73,18 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
     @org.springframework.beans.factory.annotation.Value("${freee.enabled:true}")
     private boolean freeeEnabled = true;
 
+    /** 締め済み月かどうか（#1178の理由文言用）。循環を避けるためサービスでなくMapperを任意注入する。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.MonthlyClosingMapper monthlyClosingMapper;
+
+    private boolean isMonthClosed(String tenantId, String month) {
+        if (monthlyClosingMapper == null) {
+            return false;
+        }
+        com.ses.entity.MonthlyClosing row = monthlyClosingMapper.selectByTenantAndMonth(tenantId, month);
+        return row != null && row.getConfirmedAt() != null;
+    }
+
     @Override
     public AccountingReconciliationSummaryDto reconcileMonth(String month) {
         return reconcileMonth(month, true);
@@ -113,6 +125,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
 
         List<ReconciliationItemDto> items = new ArrayList<>();
         Map<String, String> ignoreMap = loadIgnoreMap(month);
+        // 締め済み月は送信ガードが止めるため、未送信の理由に対処（締め解除して送信／除外理由の記録）を出す（#1178）。
+        boolean monthClosed = isMonthClosed(tenantId, month);
 
         IntegrationConnection conn = resolveConnection(tenantId, null, "freee", "accounting");
         boolean externalFetchFailed = false;
@@ -237,8 +251,11 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
 
         // 返還請求書はfreeeへ送らないため照合母集団から外す（INTERNAL_ONLYにしない）。
         // 原請求書のfreee取引の取消・修正はfreee側で行う。
+        // 全額返還で「返還済」になった原請求書も送れないため同じく外す（#1178 / GE-16）。
+        // 送信済みだった場合はfreee取引が EXTERNAL_ONLY として残り、freee側の取消を促す。
         invoices = invoices.stream()
                 .filter(inv -> !"RETURN".equals(inv.getInvoiceType()))
+                .filter(inv -> !"返還済".equals(inv.getStatus()))
                 .toList();
         for (Invoice inv : invoices) {
             Customer cust = inv.getCustomerId() != null ? customerMapper.selectById(inv.getCustomerId()) : null;
@@ -344,8 +361,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .partnerNameArgs(partnerNameArgs)
                         .internalAmount(inv.getTotal())
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
-                        .discrepancyReason("freee売上未送信または連携未完了")
-                        .discrepancyReasonKey("accounting.reconcileReason.salesNotSent")
+                        .discrepancyReason(monthClosed
+                                ? "締め済みの月のため送信できません。締めを解除して送信するか、除外理由を記録してください"
+                                : "freee売上未送信または連携未完了")
+                        .discrepancyReasonKey(monthClosed
+                                ? "accounting.reconcileReason.closedMonthNotSent"
+                                : "accounting.reconcileReason.salesNotSent")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -441,8 +462,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .partnerName(bp.getPayeeCompanyName())
                         .internalAmount(bp.getAmount())
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
-                        .discrepancyReason("freee仕入未送信")
-                        .discrepancyReasonKey("accounting.reconcileReason.purchaseNotSent")
+                        .discrepancyReason(monthClosed
+                                ? "締め済みの月のため送信できません。締めを解除して送信するか、除外理由を記録してください"
+                                : "freee仕入未送信")
+                        .discrepancyReasonKey(monthClosed
+                                ? "accounting.reconcileReason.closedMonthNotSent"
+                                : "accounting.reconcileReason.purchaseNotSent")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -548,8 +573,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .partnerNameArgs(partnerNameArgs)
                         .internalAmount(exp.getAmount())
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
-                        .discrepancyReason("freee経費取引未送信")
-                        .discrepancyReasonKey("accounting.reconcileReason.expenseNotSent")
+                        .discrepancyReason(monthClosed
+                                ? "締め済みの月のため送信できません。締めを解除して送信するか、除外理由を記録してください"
+                                : "freee経費取引未送信")
+                        .discrepancyReasonKey(monthClosed
+                                ? "accounting.reconcileReason.closedMonthNotSent"
+                                : "accounting.reconcileReason.expenseNotSent")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -814,8 +843,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         return switch (job.getJobType() == null ? "" : job.getJobType()) {
             case "SALES_INVOICE_SYNC" -> {
                 Invoice invoice = invoiceMapper.selectById(targetId);
+                // 返還済み・返還請求書は照合母集団から外れるため、送信済み取引は
+                // EXTERNAL_ONLY として残し、freee側の取消・修正を促す（#1178）。
                 yield invoice != null && invoice.getBillingMonth() != null
-                        && !invoice.getBillingMonth().isBlank();
+                        && !invoice.getBillingMonth().isBlank()
+                        && !"RETURN".equals(invoice.getInvoiceType())
+                        && !"返還済".equals(invoice.getStatus());
             }
             case "BP_PURCHASE_SYNC", "PURCHASE_DEAL_SYNC" -> {
                 // 実績→契約→顧客の所有権込みで引く（実績や契約が消えたBP支払は母集団に入らない）。

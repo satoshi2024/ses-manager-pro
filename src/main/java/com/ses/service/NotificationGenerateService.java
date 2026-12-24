@@ -575,7 +575,9 @@ public class NotificationGenerateService {
 
     /**
      * 月次検収の差戻し（R4.1）: 差戻し状態の検収を担当営業と管理者へ通知する。
-     * 冪等: ACCEPTANCE_REJECTED:{acceptanceId}
+     * 冪等: ACCEPTANCE_REJECTED:{acceptanceId}:v{version}（#1196。顧客ポータルの
+     * 差戻し時に即時通知する経路と同じdedupeにし、二重通知を防ぐ。versionは
+     * 差戻しのたびに進むため、再提出後の再差戻しでは新しい通知が出る）
      */
     public void acceptanceRejected() {
         List<com.ses.entity.Acceptance> rejected = acceptanceMapper.selectList(
@@ -586,7 +588,7 @@ public class NotificationGenerateService {
                 continue;
             }
             String name = getEngineerName(contract.getEngineerId());
-            String dedupeKey = "ACCEPTANCE_REJECTED:" + acceptance.getId();
+            String dedupeKey = "ACCEPTANCE_REJECTED:" + acceptance.getId() + ":v" + acceptance.getVersion();
             String message = "[\"notification.msg.ACCEPTANCE_REJECTED\", \"" + acceptance.getWorkMonth() + "\", \"" + name + "\"]";
             for (Long userId : resolveContractSalesUserIds(contract, monthEnd(acceptance.getWorkMonth()))) {
                 notificationService.publishToUser(userId, "ACCEPTANCE_REJECTED", "検収差戻し",

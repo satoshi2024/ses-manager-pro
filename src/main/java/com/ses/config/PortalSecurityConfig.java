@@ -19,6 +19,7 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -54,11 +55,12 @@ public class PortalSecurityConfig {
                                                          com.ses.service.portal.PortalSessionService portalSessionService,
                                                          PortalRateLimiter portalRateLimiter,
                                                          com.ses.common.util.ClientIpResolver clientIpResolver,
-                                                         com.ses.service.accounting.AccountingTimezoneResolver timezoneResolver) throws Exception {
+                                                         com.ses.service.accounting.AccountingTimezoneResolver timezoneResolver,
+                                                         org.springframework.context.MessageSource messageSource) throws Exception {
         PortalSessionFilter portalSessionFilter =
                 new PortalSessionFilter(portalSessionService, portalSecurityProperties, timezoneResolver);
         PortalRateLimitFilter portalRateLimitFilter =
-                new PortalRateLimitFilter(portalRateLimiter, portalSecurityProperties, clientIpResolver);
+                new PortalRateLimitFilter(portalRateLimiter, portalSecurityProperties, clientIpResolver, messageSource);
 
         http
             .securityMatcher("/portal/**", "/api/portal/**")
@@ -71,11 +73,15 @@ public class PortalSecurityConfig {
                 .requestMatchers(
                     "/portal/login",
                     "/portal/accept-invitation",
+                    "/portal/forgot-password",
+                    "/portal/reset-password",
                     "/portal/css/**",
                     "/portal/js/**",
                     "/portal/img/**",
                     "/api/portal/auth/login",
                     "/api/portal/auth/accept-invitation",
+                    "/api/portal/auth/password-reset/request",
+                    "/api/portal/auth/password-reset/confirm",
                     "/api/portal/auth/mfa/complete"
                 ).permitAll()
                 // 規約同意・logout・meは認証済みなら到達可（同意待ちでもPortalSessionFilterが許可）
@@ -117,6 +123,9 @@ public class PortalSecurityConfig {
                 .csrfTokenRepository(portalCsrfTokenRepository())
                 .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
             )
+            // #1187 追加指摘: portal 画面・API にも内部 chain と同じ Referrer-Policy（no-referrer）を付ける
+            .headers(headers -> headers.referrerPolicy(referrer -> referrer
+                .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)))
             .addFilterAfter(new PortalCsrfCookieFilter(), CsrfFilter.class);
         return http.build();
     }

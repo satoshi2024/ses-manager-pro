@@ -233,8 +233,9 @@ public class ExternalAccountApiController {
     }
 
     @GetMapping("/systems")
-    public ApiResult<List<ExternalAccountSystem>> getSystems() {
-        return ApiResult.success(externalAccountService.getAllSystems());
+    public ApiResult<List<ExternalAccountSystem>> getSystems(
+            @RequestParam(defaultValue = "false") boolean includeInactive) {
+        return ApiResult.success(externalAccountService.getAllSystems(includeInactive));
     }
 
     @PostMapping("/systems")

@@ -20,6 +20,7 @@ import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInit
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.authentication.www.BasicAuthenticationEntryPoint;
 import org.springframework.security.web.context.NullSecurityContextRepository;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -323,6 +324,9 @@ public class SecurityConfig {
                 // 新雇用勤怠の管理画面/API。営業には客先工数のwork-record権限があっても見せない。
                 .requestMatchers("/work-record/attendance/**", "/api/work-records/attendance/**")
                 .hasAnyRole("管理者", "HR", "マネージャー")
+                // 36協定の登録画面/API（#1131）。上限の登録は管理者とHRだけ。
+                .requestMatchers("/work-record/overtime-agreements/**", "/api/work-records/overtime-agreements/**")
+                .hasAnyRole("管理者", "HR")
                 // 休暇管理（T071/A2）。営業は休暇scopeを持たず、客先報告が必要な休暇の通知だけを受ける（design §5.3）。
                 // 本人申請 /my/leave は要員ロールの /my/** 規則が先に適用される。
                 .requestMatchers("/leave/**", "/api/leave/**")
@@ -353,6 +357,14 @@ public class SecurityConfig {
                 //   /api/notifications   ← 通知ベル
                 .requestMatchers("/", "/password/change", "/api/profile/**").authenticated()
                 .requestMatchers("/api/notifications", "/api/notifications/**").authenticated()
+                // #1173: タスクの担当者に要員を選べるのに、要員は /todo・/api/tasks が403で
+                // 頼まれた仕事を見られなかった。要員には自分の分（service側で担当/依頼者=本人に限定）の
+                // 閲覧とステータス更新だけを開く。作成・詳細変更（担当変更含む）は従来どおり管理側のみ。
+                .requestMatchers(HttpMethod.GET, "/todo", "/todo/**", "/tasks", "/tasks/**",
+                        "/api/tasks", "/api/tasks/**")
+                .hasAnyRole("管理者", "営業", "HR", "マネージャー", "要員")
+                .requestMatchers(HttpMethod.PUT, "/api/tasks/*/status")
+                .hasAnyRole("管理者", "営業", "HR", "マネージャー", "要員")
                 // 資産貸与証跡のdetail/downloadはDocumentServiceのDocumentLink認可を通す。
                 // 一覧/exportは要員へ開放せず、本人証跡の対象IDだけをserviceで再検証する。
                 // CERTIFICATION_EVIDENCE は本経路では認可しない（FileScopeが403）。
@@ -560,6 +572,16 @@ public class SecurityConfig {
     /** HTTPS強制とHSTSを全内部chainで同一にする（metrics chainだけ平文で到達させない）。 */
     private void applyTransportSecurity(HttpSecurity http) throws Exception {
         http.headers(headers -> {
+            // #1187 外部host禁止方針の二重防御。画像は自サイト（要員写真・発行者画像等の
+            // /api配下）とdata:/blob:（プレビュー）だけに限り、AI回答等に混入した外部
+            // 画像URLへのブラウザ通信を止める。他のdirectiveは既存画面（inline script等）
+            // への影響が大きいため付けない。
+            headers.contentSecurityPolicy(csp -> csp
+                .policyDirectives("img-src 'self' data: blob:"));
+            // #1187 追加指摘: Referrer-Policy が通常画面・API・静的ファイルに無かった。URL（path・query）を
+            // 外部へ渡さないよう、/activate の既存値と同じ no-referrer を全応答に付ける。
+            headers.referrerPolicy(referrer -> referrer
+                .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER));
             if (requireHttps) {
                 headers.httpStrictTransportSecurity(hsts -> hsts
                     .includeSubDomains(true)

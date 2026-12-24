@@ -32,6 +32,10 @@ public class PersistentSessionFilter extends OncePerRequestFilter {
     private final ObjectProvider<BreakGlassService> breakGlassServiceProvider;
     private final ObjectProvider<AuditLogService> auditLogServiceProvider;
 
+    /** 403の文言の表示言語解決（#1209）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
@@ -96,9 +100,16 @@ public class PersistentSessionFilter extends OncePerRequestFilter {
                 if (RequestPaths.isApiPath(request)) {
                     response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                     response.setContentType("application/json;charset=UTF-8");
-                    // レスポンスの message には message key ("error.breakGlass.scopeViolation") を直接設定。
-                    // common.js / クライアント側で機械可読キー "BREAK_GLASS_SCOPE_VIOLATION" および X-SES-Error-Code ヘッダーからトースト抑止・エラー制御を行う。
-                    response.getWriter().write("{\"code\":403,\"message\":\"error.breakGlass.scopeViolation\",\"data\":\"BREAK_GLASS_SCOPE_VIOLATION\"}");
+                    // #1209: message は表示言語の文言で返す（キーそのまま出さない）。
+                    // 機械可読の判定は data と X-SES-Error-Code ヘッダーが担う。
+                    String message = messageSource == null
+                            ? "緊急の口座では、この操作はできません"
+                            : messageSource.getMessage("error.breakGlass.scopeViolation", null,
+                                    "緊急の口座では、この操作はできません",
+                                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
+                    response.getWriter().write("{\"code\":403,\"message\":\""
+                            + message.replace("\\", "\\\\").replace("\"", "\\\"")
+                            + "\",\"data\":\"BREAK_GLASS_SCOPE_VIOLATION\"}");
                 } else {
                     response.sendError(HttpServletResponse.SC_FORBIDDEN);
                 }

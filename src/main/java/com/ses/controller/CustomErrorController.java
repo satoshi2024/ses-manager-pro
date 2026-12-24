@@ -67,9 +67,15 @@ public class CustomErrorController implements ErrorController {
         String requestUri = attr(request, RequestDispatcher.ERROR_REQUEST_URI);
         // backup の書込み静止で 503 にした画面の要求（RB-QUIESCE §6.10）は、静止中の文言を利用者の locale で出す
         boolean quiesced = status == 503 && Boolean.TRUE.equals(request.getAttribute(BackupWriteGate.REJECTED_ATTRIBUTE));
+        // 自己フェンス（FENCED。DB 障害等）はバックアップ中ではなく障害として伝える（#1211）
+        boolean selfFenced = quiesced
+                && Boolean.TRUE.equals(request.getAttribute(BackupWriteGate.REJECTED_FENCED_ATTRIBUTE));
         MessageSource source = messageSource == null ? null : messageSource.getIfAvailable();
         java.util.Locale locale = LocaleContextHolder.getLocale();
-        String message = quiesced
+        String message = selfFenced
+                ? BackupQuiesceRejections.message(BackupQuiesceRejections.FENCED_PAGE_MESSAGE_KEY,
+                        BackupQuiesceRejections.FENCED_PAGE_MESSAGE_FALLBACK, source, locale)
+                : quiesced
                 ? BackupQuiesceRejections.message(BackupQuiesceRejections.PAGE_MESSAGE_KEY,
                         BackupQuiesceRejections.PAGE_MESSAGE_FALLBACK, source, locale)
                 : messageFor(status, source, locale);
@@ -77,12 +83,15 @@ public class CustomErrorController implements ErrorController {
         // API / AJAX にはJSONを返す
         if (isJsonRequest(request, requestUri)) {
             return ResponseEntity.status(status).body(ApiResult.error(status, quiesced
-                    ? BackupQuiesceRejections.writeUnavailableMessage(source, locale)
+                    ? BackupQuiesceRejections.writeUnavailableMessage(selfFenced, source, locale)
                     : message));
         }
 
         model.addAttribute("status", status);
-        model.addAttribute("title", quiesced
+        model.addAttribute("title", selfFenced
+                ? BackupQuiesceRejections.message(BackupQuiesceRejections.FENCED_PAGE_TITLE_KEY,
+                        BackupQuiesceRejections.FENCED_PAGE_TITLE_FALLBACK, source, locale)
+                : quiesced
                 ? BackupQuiesceRejections.message(BackupQuiesceRejections.PAGE_TITLE_KEY,
                         BackupQuiesceRejections.PAGE_TITLE_FALLBACK, source, locale)
                 : titleFor(status, source, locale));
@@ -90,7 +99,8 @@ public class CustomErrorController implements ErrorController {
         // error.html の <title>/エラーコード欄のフォールバック表記も表示言語に合わせる（#754）
         model.addAttribute("errorLabel", localized(source, "errorPage.label", "エラー", locale));
         model.addAttribute("htmlLang", locale == null ? "ja" : locale.toLanguageTag());
-        model.addAttribute("icon", quiesced ? BackupQuiesceRejections.PAGE_ICON : iconFor(status));
+        model.addAttribute("icon", selfFenced ? BackupQuiesceRejections.FENCED_PAGE_ICON
+                : quiesced ? BackupQuiesceRejections.PAGE_ICON : iconFor(status));
         // #935: 単独カードでも導線を出し分ける（ポータルはポータル内へ、制限
         // セッションは範囲外になり得るダッシュボード導線を出さない）
         boolean portalError = requestUri != null
@@ -141,7 +151,7 @@ public class CustomErrorController implements ErrorController {
         }
         try {
             // 先に全部取ってから model へ入れる（途中で失敗したら単独カードのままにする）
-            java.util.List<String> allowedMenus = advice.allowedMenus(authentication);
+            java.util.List<String> allowedMenus = advice.allowedMenus(authentication, request);
             if (allowedMenus == null || allowedMenus.isEmpty()) {
                 return false;
             }
@@ -155,6 +165,7 @@ public class CustomErrorController implements ErrorController {
             model.addAttribute("disabledFeatures", disabledFeatures);
             model.addAttribute("privacyHoldMenuAllowed", privacyHoldMenuAllowed);
             model.addAttribute("administratorReadiness", administratorReadiness);
+            model.addAttribute("emergencyAccess", advice.emergencyAccess(request));
             model.addAttribute("securitySettingsAvailable", securitySettingsAvailable);
             model.addAttribute("currentRoleName", currentRoleName);
             model.addAttribute("currentUri", originalUri);

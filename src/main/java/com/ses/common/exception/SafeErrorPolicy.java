@@ -133,7 +133,8 @@ public final class SafeErrorPolicy {
             "MISSING_CONTRACT_DATE", "MISSING_SERVICE_PERIOD", "MISSING_JOB_DESCRIPTION",
             "MISSING_WORK_LOCATION", "MISSING_INSPECTION_DUE_DATE", "MISSING_PAYMENT_METHOD",
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
-            "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING");
+            "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING",
+            "BP_COMPANY_SUSPENDED");
     /**
      * 派遣労働者の雇用条件未登録（#1021）。差し込み値は不足項目 code 列
      * （サーバ固定の語彙）だけで、利用者入力は含まない。表示時に code を
@@ -463,12 +464,31 @@ public final class SafeErrorPolicy {
         java.util.List<String> labels = new java.util.ArrayList<>();
         for (String code : codes.split(",")) {
             String trimmed = code.trim();
+            // 日数超過は CODE@起算日>支払日>上限日数 の形で詳細が付く（#1141）。
+            // 日付・日数の形をした値だけを通し、それ以外は項目名だけに倒す。
+            String detail = null;
+            int at = trimmed.indexOf('@');
+            if (at > 0) {
+                detail = trimmed.substring(at + 1);
+                trimmed = trimmed.substring(0, at);
+            }
             if (!KNOWN_BP_COMPLIANCE_FINDING_CODES.contains(trimmed)) {
                 continue;
             }
-            String label = source.getMessage(
-                    "error.contract.bpCompliance.finding." + trimmed, null, null,
-                    locale == null ? java.util.Locale.getDefault() : locale);
+            String label = null;
+            if (detail != null && "EXCEEDS_MAX_PAYMENT_DAYS".equals(trimmed)
+                    && detail.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}>[0-9]{4}-[0-9]{2}-[0-9]{2}>[0-9]{1,4}")) {
+                String[] parts = detail.split(">");
+                label = source.getMessage(
+                        "error.contract.bpCompliance.finding.EXCEEDS_MAX_PAYMENT_DAYS.detail",
+                        new Object[]{parts[0], parts[1], parts[2]}, null,
+                        locale == null ? java.util.Locale.getDefault() : locale);
+            }
+            if (label == null || label.isBlank()) {
+                label = source.getMessage(
+                        "error.contract.bpCompliance.finding." + trimmed, null, null,
+                        locale == null ? java.util.Locale.getDefault() : locale);
+            }
             if (label != null && !label.isBlank()) {
                 labels.add(label);
             }

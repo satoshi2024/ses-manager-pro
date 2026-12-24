@@ -22,6 +22,10 @@ public final class BackupQuiesceRejections {
     public static final String WRITE_UNAVAILABLE_KEY = "error.backup.quiesce.writeUnavailable";
     public static final String PAGE_TITLE_KEY = "error.backup.quiesce.pageTitle";
     public static final String PAGE_MESSAGE_KEY = "error.backup.quiesce.pageMessage";
+    /** 自己フェンス（FENCED。DB へ heartbeat を書けない障害）の文言。本当のバックアップ中と混同させない（#1211）。 */
+    public static final String FENCED_WRITE_UNAVAILABLE_KEY = "error.backup.quiesce.fencedWriteUnavailable";
+    public static final String FENCED_PAGE_TITLE_KEY = "error.backup.quiesce.fencedPageTitle";
+    public static final String FENCED_PAGE_MESSAGE_KEY = "error.backup.quiesce.fencedPageMessage";
     /** MessageSource が無い・解決できない時の文言（基底の bundle と同じ日本語）。 */
     public static final String WRITE_UNAVAILABLE_FALLBACK =
             "バックアップを取得しているため、一時的に更新を受け付けていません。しばらく待ってから再度お試しください。";
@@ -29,6 +33,13 @@ public final class BackupQuiesceRejections {
     public static final String PAGE_MESSAGE_FALLBACK =
             "バックアップを取得しているため、更新の操作を一時的に止めています。しばらく待ってから、もう一度操作してください。";
     public static final String PAGE_ICON = "bi-hourglass-split";
+    public static final String FENCED_WRITE_UNAVAILABLE_FALLBACK =
+            "システムでエラーが発生しました。しばらく時間をおいて再度お試しください。問題が続く場合は管理者にお問い合わせください。";
+    public static final String FENCED_PAGE_TITLE_FALLBACK = "システムでエラーが発生しました";
+    public static final String FENCED_PAGE_MESSAGE_FALLBACK =
+            "システムでエラーが発生したため、操作を受け付けられません。しばらく時間をおいて、もう一度操作してください。"
+                    + "問題が続く場合は管理者にお問い合わせください。";
+    public static final String FENCED_PAGE_ICON = "bi-exclamation-octagon";
 
     static final int RETRY_AFTER_MIN_SECONDS = 5;
     static final int RETRY_AFTER_MAX_SECONDS = 60;
@@ -104,7 +115,27 @@ public final class BackupQuiesceRejections {
     }
 
     public static String writeUnavailableMessage(MessageSource source, Locale locale) {
-        return message(WRITE_UNAVAILABLE_KEY, WRITE_UNAVAILABLE_FALLBACK, source, locale);
+        return writeUnavailableMessage(false, source, locale);
+    }
+
+    /** gate の状態で文言を選ぶ: 自己フェンス（FENCED）は障害の文言、それ以外（本当の静止）はバックアップ中の文言（#1211）。 */
+    public static String writeUnavailableMessage(BackupWriteGate gate, MessageSource source, Locale locale) {
+        return writeUnavailableMessage(isSelfFenced(gate), source, locale);
+    }
+
+    public static String writeUnavailableMessage(boolean selfFenced, MessageSource source, Locale locale) {
+        return selfFenced
+                ? message(FENCED_WRITE_UNAVAILABLE_KEY, FENCED_WRITE_UNAVAILABLE_FALLBACK, source, locale)
+                : message(WRITE_UNAVAILABLE_KEY, WRITE_UNAVAILABLE_FALLBACK, source, locale);
+    }
+
+    /**
+     * 自己フェンスか: heartbeat を書けない（DB 障害等）ため自分で更新を止めた状態（FENCED）。本当のバックアップ静止
+     * （CLOSING・CLOSED）と違い、利用者には障害として伝える（#1211）。静止中に DB が落ちた場合も FENCED が優先されるため
+     * 障害の文言になる（管理者への連絡を促す方が正しい）。
+     */
+    public static boolean isSelfFenced(BackupWriteGate gate) {
+        return gate != null && gate.state() == BackupWriteGate.State.FENCED;
     }
 
     /** 最後の防線（読取り専用の拒否。server の 1792 か Connector/J の client 側の拒否）で 503 にした拒否の metric の kind（§13.2）。 */

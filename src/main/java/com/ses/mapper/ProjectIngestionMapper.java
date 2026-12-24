@@ -78,9 +78,11 @@ public interface ProjectIngestionMapper extends BaseMapper<ProjectIngestion> {
                             @Param("aiModel") String aiModel,
                             @Param("expectedVersion") Integer expectedVersion);
 
-    @Update("UPDATE t_project_ingestion SET parsed_json = #{parsedJson}, review_note = #{reviewNote}, "
+    // 失敗行の手入力一時保存は「要確認」へ戻す（#1188）。
+    @Update("UPDATE t_project_ingestion SET status = '要確認', error_message = NULL, "
+            + "parsed_json = #{parsedJson}, review_note = #{reviewNote}, "
             + "version = version + 1 WHERE id = #{id} AND tenant_id = #{tenantId} "
-            + "AND status = '要確認' AND version = #{expectedVersion} AND deleted_flag = 0")
+            + "AND status IN ('要確認', '失敗') AND version = #{expectedVersion} AND deleted_flag = 0")
     int saveReviewForTenant(@Param("id") Long id,
                             @Param("tenantId") String tenantId,
                             @Param("parsedJson") String parsedJson,
@@ -89,7 +91,7 @@ public interface ProjectIngestionMapper extends BaseMapper<ProjectIngestion> {
 
     @Update("UPDATE t_project_ingestion SET status = '確定済', converted_project_id = #{projectId}, "
             + "review_note = #{reviewNote}, version = version + 1 "
-            + "WHERE id = #{id} AND tenant_id = #{tenantId} AND status = '要確認' "
+            + "WHERE id = #{id} AND tenant_id = #{tenantId} AND status IN ('要確認', '失敗') "
             + "AND converted_project_id IS NULL AND version = #{expectedVersion} AND deleted_flag = 0")
     int confirmForTenant(@Param("id") Long id,
                          @Param("tenantId") String tenantId,

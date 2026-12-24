@@ -47,6 +47,10 @@ public class FreeeAccountingConnectServiceImpl implements FreeeAccountingConnect
     @Value("${freee.api.base-url:${freee.api-base-url:https://api.freee.co.jp}}")
     private String apiBaseUrl;
 
+    /** freee連携を使うか（freee.enabled。#1183）。falseの間はrevokeも含めfreeeへ通信しない。 */
+    @Value("${freee.enabled:true}")
+    private boolean freeeEnabled = true;
+
     public FreeeAccountingConnectServiceImpl(FreeeIntegrationService freeeIntegrationService,
                                              IntegrationConnectionService connectionService,
                                              @Qualifier("saasRestTemplate") RestTemplate restTemplate) {
@@ -91,6 +95,25 @@ public class FreeeAccountingConnectServiceImpl implements FreeeAccountingConnect
                 .build();
         connectionService.saveTokens(conn.getId(), tokens, grant.companyId(), companyName, userId);
         log.info("freee accounting connection authorized: connectionId={} companyId={}", conn.getId(), grant.companyId());
+    }
+
+    @Override
+    public void disconnect(Long connectionId) {
+        IntegrationConnection conn = requireConnectable(connectionId);
+        IntegrationTokensDto tokens = connectionService.getDecryptedTokens(conn.getId());
+        if (tokens == null) {
+            // tokenが無い＝未接続。状態だけDISCONNECTEDに寄せる（冪等）。
+            connectionService.clearTokens(conn.getId());
+            return;
+        }
+        if (freeeEnabled) {
+            // revoke成功/既失効を確認するまでローカルtokenを消さない（給与側disconnectと同じ規律）。
+            freeeIntegrationService.revokeTokens(tokens.getAccessToken(), tokens.getRefreshToken());
+        } else {
+            log.info("freee連携が無効のためrevokeせず会計接続のローカルtokenだけを消去します: connectionId={}", conn.getId());
+        }
+        connectionService.clearTokens(conn.getId());
+        log.info("freee accounting connection disconnected: connectionId={}", conn.getId());
     }
 
     /**

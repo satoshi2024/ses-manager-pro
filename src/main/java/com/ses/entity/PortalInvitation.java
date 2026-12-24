@@ -36,6 +36,9 @@ public class PortalInvitation extends BaseEntity {
     /** 使用日時。NULL=未使用（有効と同義ではない。期限を別途確認） */
     private LocalDateTime usedAt;
 
+    /** 取消日時（管理者が取り消した招待。NULL=未取消。#1200） */
+    private LocalDateTime cancelledAt;
+
     /** 受諾後に作成されたportal user ID */
     private Long acceptedBy;
 

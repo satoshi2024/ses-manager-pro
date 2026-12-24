@@ -32,9 +32,29 @@ public interface PortalInvitationMapper extends BaseMapper<PortalInvitation> {
      * 同一組織×emailで未使用・未期限切れの招待が既に存在するか（重複招待の防止）。
      */
     @Select("SELECT COUNT(*) FROM t_portal_invitation WHERE portal_org_id = #{portalOrgId}"
-            + " AND email = #{email} AND used_at IS NULL AND expires_at > #{now} AND deleted_flag = 0")
+            + " AND email = #{email} AND used_at IS NULL AND cancelled_at IS NULL"
+            + " AND expires_at > #{now} AND deleted_flag = 0")
     long countActiveInvitation(@Param("portalOrgId") Long portalOrgId, @Param("email") String email,
                                @Param("now") LocalDateTime now);
+
+    /**
+     * 招待の取消CAS（#1200）: 未使用・未取消の行だけを取り消す。
+     * 期限切れの行も取り消せる（状態表示を「取消済み」に確定させるため）。
+     * 更新0件=使用済み・取消済みのいずれか（呼出側で理由を判定する）。
+     */
+    @Update("UPDATE t_portal_invitation SET cancelled_at = #{now}"
+            + " WHERE id = #{id} AND used_at IS NULL AND cancelled_at IS NULL AND deleted_flag = 0")
+    int cancelIfUnused(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /**
+     * 招待の再送（#1200）: tokenを差し替えて期限を延ばす。旧リンクはこの時点で無効になる。
+     * 未使用・未取消の行だけが対象（期限切れの再送で復活させるため期限は条件にしない）。
+     * 更新0件=使用済み・取消済みのいずれか（呼出側で理由を判定する）。
+     */
+    @Update("UPDATE t_portal_invitation SET token_hash = #{tokenHash}, expires_at = #{expiresAt}"
+            + " WHERE id = #{id} AND used_at IS NULL AND cancelled_at IS NULL AND deleted_flag = 0")
+    int rotateTokenIfUnused(@Param("id") Long id, @Param("tokenHash") String tokenHash,
+                            @Param("expiresAt") LocalDateTime expiresAt);
 
     /**
      * emailの未使用・未期限切れ招待を失効させる（user停止時に呼ぶ。S13-R1-P0-01）。

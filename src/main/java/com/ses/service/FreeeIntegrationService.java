@@ -28,6 +28,13 @@ public interface FreeeIntegrationService {
      * 場合だけローカル接続を削除する。一時的なprovider障害では削除せずBusinessExceptionを投げる。
      */
     void disconnect();
+    /**
+     * 指定token pair（access/refresh双方）をfreee公式revoke endpointで失効させる。
+     * 成功または既に無効と確認できた場合だけ正常終了し、一時的なprovider障害では
+     * BusinessExceptionを投げる（呼出側はローカル接続を消さない）。会計接続の解除用。
+     * freee連携が無効の間は通信せずBusinessExceptionになる。
+     */
+    void revokeTokens(String accessToken, String refreshToken);
     List<FreeeEmployeeDto> employees();
     /** 給与対応付けの内部要員候補（非BP・未削除）。給与専用API。 */
     List<PayrollEngineerCandidateDto> engineerCandidates();

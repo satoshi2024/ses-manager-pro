@@ -31,6 +31,9 @@ public class PortalTermsConsent {
     /** 同意時IPのSHA-256 hash（監査用。R4.2） */
     private String ipHash;
 
+    /** 同意した本文のSHA-256 hash（#1204。V261以前の同意はNULL） */
+    private String termsBodyHash;
+
     @TableField(fill = com.baomidou.mybatisplus.annotation.FieldFill.INSERT)
     private LocalDateTime createdAt;
 }

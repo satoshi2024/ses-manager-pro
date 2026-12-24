@@ -249,16 +249,58 @@ public class ProposalApiController {
         return ApiResult.success(proposalService.findActiveDuplicates(engineerId, targetCustomerId, excludeId));
     }
 
+    /** 提案メール変数の解決に使う任意依存（#1172）。未配線sliceでは該当変数が空になり、送信前に止まる。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.EmailTemplateService emailTemplateService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerSkillMapper engineerSkillMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SkillTagMapper skillTagMapper;
+
+    /** 提案メールの解決済み文面（プレビュー・送信で共有）。 */
+    private record ProposalMailDraft(String to, String subject, String body,
+                                     java.util.List<String> missingVariables) {
+    }
+
     /**
      * 提案メール送信。
-     * テンプレートIDと宛先を受け取り、提案から変数（要員名・案件名・顧客名・提案単価）を
-     * 解決してメールを送信する。宛先未指定時は顧客担当者メールを使う。
+     * テンプレートIDと宛先を受け取り、提案・要員・案件・顧客・送信者から変数を解決して送信する。
+     * 自動で埋められない変数（面談候補日時など）は {@code variables} で受け取り、
+     * それでも未解決が残れば送信せずに変数名を返す（#1172）。
      *
      * @param id  提案ID
-     * @param req body: { templateId, to(任意) }
+     * @param req body: { templateId, to(任意), variables(任意) }
      */
     @PostMapping("/{id}/send-mail")
-    public ApiResult<MailDispatchResult> sendMail(@PathVariable Long id, @RequestBody Map<String, String> req) {
+    public ApiResult<MailDispatchResult> sendMail(@PathVariable Long id, @RequestBody Map<String, Object> req) {
+        ProposalMailDraft draft = buildProposalMail(id, req);
+        if (!draft.missingVariables().isEmpty()) {
+            throw BusinessException.of(400, "error.mail.unresolvedVariables",
+                    String.join(", ", draft.missingVariables().stream().map(k -> "{" + k + "}").toList()));
+        }
+        return ApiResult.success(mailService.send(draft.to(), draft.subject(), draft.body()));
+    }
+
+    /**
+     * 提案メールのプレビュー（#1172）。送信前に件名・本文と、自動で埋められなかった
+     * 変数（画面で入力させる）を返す。送信はしない。
+     */
+    @PostMapping("/{id}/mail-preview")
+    public ApiResult<Map<String, Object>> mailPreview(@PathVariable Long id, @RequestBody Map<String, Object> req) {
+        ProposalMailDraft draft = buildProposalMail(id, req);
+        Map<String, Object> result = new HashMap<>();
+        result.put("to", draft.to());
+        result.put("subject", draft.subject());
+        result.put("body", draft.body());
+        result.put("missingVariables", draft.missingVariables());
+        return ApiResult.success(result);
+    }
+
+    private ProposalMailDraft buildProposalMail(Long id, Map<String, Object> req) {
         if (dataScopeService.isScoped() && !dataScopeService.allowedProposalIds().contains(id)) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
@@ -266,18 +308,23 @@ public class ProposalApiController {
         if (proposal == null) {
             throw BusinessException.of("error.proposal.notFound");
         }
-        String templateIdStr = req.get("templateId");
+        String templateIdStr = req.get("templateId") != null ? String.valueOf(req.get("templateId")) : null;
         if (!StringUtils.hasText(templateIdStr)) {
             throw BusinessException.of("error.proposal.templateNotSelected");
         }
-        Long templateId = Long.valueOf(templateIdStr);
+        Long templateId;
+        try {
+            templateId = Long.valueOf(templateIdStr.trim());
+        } catch (NumberFormatException e) {
+            throw BusinessException.of("error.proposal.templateNotSelected");
+        }
 
         Engineer engineer = engineerService.getById(proposal.getEngineerId());
         Project project = projectService.getById(proposal.getProjectId());
         Customer customer = project != null ? customerService.getById(project.getCustomerId()) : null;
         fillPrimaryContact(customer);
 
-        String to = req.get("to");
+        String to = req.get("to") != null ? String.valueOf(req.get("to")) : null;
         if (!StringUtils.hasText(to)) {
             to = customer != null ? customer.getContactEmail() : null;
         }
@@ -285,24 +332,165 @@ public class ProposalApiController {
             throw BusinessException.of("error.proposal.emailNotSpecified");
         }
 
+        Map<String, String> params = proposalMailParams(proposal, engineer, project, customer);
+        mergeUserVariables(params, req.get("variables"));
+
         if (templateId == -1L) {
-            // AI提案文面を使用する
+            // AI提案文面を使用する。変数が残っていれば同じく止める（#1172）。
             if (!StringUtils.hasText(proposal.getProposalEmailText())) {
                 throw BusinessException.of("error.proposal.noEmailText");
             }
             String subject = "【ご提案】" + (project != null ? project.getProjectName() : "案件") + "につきまして";
-            String body = proposal.getProposalEmailText();
-            return ApiResult.success(mailService.send(to, subject, body));
+            String body = com.ses.common.util.TemplateRenderer.render(proposal.getProposalEmailText(), params);
+            java.util.List<String> missing = com.ses.common.util.EmailTemplateVariables.unresolvedKeys(
+                    subject, proposal.getProposalEmailText(), params);
+            return new ProposalMailDraft(to, subject, body, missing);
         }
 
-        Map<String, String> params = new HashMap<>();
-        params.put("engineerName", engineer != null ? engineer.getFullName() : "");
-        params.put("projectName", project != null ? project.getProjectName() : "");
-        params.put("customerName", customer != null ? customer.getCompanyName() : "");
-        params.put("contactPerson", customer != null && customer.getContactPerson() != null ? customer.getContactPerson() : "");
-        params.put("unitPrice", proposal.getProposedUnitPrice() != null ? proposal.getProposedUnitPrice().toPlainString() : "");
+        if (emailTemplateService == null) {
+            throw BusinessException.of(400, "error.proposal.templateNotSelected");
+        }
+        com.ses.entity.EmailTemplate template = emailTemplateService.getById(templateId);
+        if (template == null) {
+            throw BusinessException.of(400, "error.proposal.templateNotSelected");
+        }
+        String subject = com.ses.common.util.TemplateRenderer.render(template.getSubjectTemplate(), params);
+        String body = com.ses.common.util.TemplateRenderer.render(template.getBodyTemplate(), params);
+        java.util.List<String> missing = com.ses.common.util.EmailTemplateVariables.unresolvedKeys(
+                template.getSubjectTemplate(), template.getBodyTemplate(), params);
+        if (com.ses.common.util.TemplateRenderer.hasMalformedBraces(template.getSubjectTemplate())
+                || com.ses.common.util.TemplateRenderer.hasMalformedBraces(template.getBodyTemplate())) {
+            // 閉じていない波括弧は変数として入力させられないため、プレビューでも欠落として示し送信を止める。
+            java.util.List<String> withMalformed = new java.util.ArrayList<>(missing);
+            withMalformed.add("...");
+            missing = withMalformed;
+        }
+        return new ProposalMailDraft(to, subject, body, missing);
+    }
 
-        return ApiResult.success(mailService.sendWithTemplate(templateId, params, to));
+    /**
+     * 画面で入力された変数を、自動解決できなかった分だけ補う。
+     * 自動解決済みの値（要員名など）は上書きさせない（なりすまし・誤入力防止）。
+     */
+    private static void mergeUserVariables(Map<String, String> params, Object variables) {
+        if (!(variables instanceof Map<?, ?> map)) {
+            return;
+        }
+        map.forEach((key, value) -> {
+            if (key == null || value == null) {
+                return;
+            }
+            String name = String.valueOf(key).trim();
+            String text = String.valueOf(value).trim();
+            if (!name.matches("[A-Za-z][A-Za-z0-9_]*") || text.isEmpty()) {
+                return;
+            }
+            String existing = params.get(name);
+            if (existing == null || existing.isBlank()) {
+                params.put(name, text);
+            }
+        });
+    }
+
+    /**
+     * 初期テンプレートの全変数を提案・要員・案件・顧客・送信者・会社設定から解決する（#1172）。
+     * データが無い変数は空のまま返し、プレビューで入力させる／送信を止める。
+     * 面談候補日時・精算幅は提案に保持していないため、画面入力が前提。
+     */
+    private Map<String, String> proposalMailParams(Proposal proposal, Engineer engineer,
+                                                   Project project, Customer customer) {
+        Map<String, String> params = new HashMap<>();
+        params.put("engineerName", engineer != null ? nullToEmpty(engineer.getFullName()) : "");
+        params.put("engineerInitial", engineer != null
+                ? nullToEmpty(com.ses.common.form.EngineerDisplayNames.of(
+                        engineer.getInitialName(), engineer.getFullNameKana(), engineer.getFullName())) : "");
+        params.put("projectName", project != null ? nullToEmpty(project.getProjectName()) : "");
+        params.put("customerName", customer != null ? nullToEmpty(customer.getCompanyName()) : "");
+        params.put("contactPerson", customer != null ? nullToEmpty(customer.getContactPerson()) : "");
+        params.put("unitPrice", proposal.getProposedUnitPrice() != null
+                ? proposal.getProposedUnitPrice().toPlainString() : "");
+
+        java.math.BigDecimal price = proposal.getProposedUnitPrice() != null
+                ? proposal.getProposedUnitPrice()
+                : engineer != null ? engineer.getExpectedUnitPrice() : null;
+        params.put("expectedPrice", price != null
+                ? price.divide(java.math.BigDecimal.valueOf(10000)).stripTrailingZeros().toPlainString() : "");
+        params.put("gender", engineer != null ? nullToEmpty(engineer.getGender()) : "");
+        params.put("age", engineer != null && engineer.getBirthDate() != null
+                ? String.valueOf(java.time.Period.between(engineer.getBirthDate(), java.time.LocalDate.now()).getYears()) : "");
+        params.put("experienceYears", engineer != null && engineer.getExperienceYears() != null
+                ? String.valueOf(engineer.getExperienceYears()) : "");
+        params.put("japaneseLevel", engineer != null ? nullToEmpty(engineer.getJapaneseLevel()) : "");
+        params.put("availableDate", engineer != null ? formatMailDate(engineer.getAvailableDate()) : "");
+        params.put("resumeSummary", engineer != null
+                ? nullToEmpty(StringUtils.hasText(engineer.getResumeSummary())
+                        ? engineer.getResumeSummary() : engineer.getCareerSummary()) : "");
+        java.util.List<String> skills = engineerSkillNames(engineer);
+        params.put("mainSkill", skills.isEmpty() ? "" : skills.get(0));
+        params.put("mainSkills", String.join("、", skills));
+        params.put("proposalDate", proposal.getProposedAt() != null
+                ? formatMailDate(proposal.getProposedAt().toLocalDate()) : "");
+
+        com.ses.entity.SysUser sender = currentSender();
+        params.put("senderName", sender != null && StringUtils.hasText(sender.getRealName())
+                ? sender.getRealName()
+                : nullToEmpty(com.ses.common.util.SecurityUtils.currentUsername()));
+        params.put("senderEmail", sender != null && StringUtils.hasText(sender.getEmail())
+                ? sender.getEmail() : configValue("company.email"));
+        params.put("senderPhone", configValue("company.phone"));
+        params.put("companyName", configValue("company.name"));
+        return params;
+    }
+
+    private com.ses.entity.SysUser currentSender() {
+        if (sysUserMapper == null) {
+            return null;
+        }
+        Long userId = com.ses.common.util.SecurityUtils.currentUserId();
+        return userId != null ? sysUserMapper.selectById(userId) : null;
+    }
+
+    private String configValue(String key) {
+        if (systemConfigService == null) {
+            return "";
+        }
+        String value = systemConfigService.getString(key, "");
+        return value != null ? value.trim() : "";
+    }
+
+    /** 要員のスキル名を経験年数の長い順に返す（主スキル判定用）。 */
+    private java.util.List<String> engineerSkillNames(Engineer engineer) {
+        if (engineer == null || engineer.getId() == null
+                || engineerSkillMapper == null || skillTagMapper == null) {
+            return java.util.List.of();
+        }
+        java.util.List<com.ses.entity.EngineerSkill> engineerSkills = engineerSkillMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.EngineerSkill>()
+                        .eq(com.ses.entity.EngineerSkill::getEngineerId, engineer.getId())
+                        .orderByDesc(com.ses.entity.EngineerSkill::getExperienceYears));
+        if (engineerSkills == null || engineerSkills.isEmpty()) {
+            return java.util.List.of();
+        }
+        java.util.Map<Long, String> namesById = new HashMap<>();
+        skillTagMapper.selectBatchIds(engineerSkills.stream()
+                        .map(com.ses.entity.EngineerSkill::getSkillId)
+                        .filter(java.util.Objects::nonNull).distinct().toList())
+                .forEach(tag -> namesById.put(tag.getId(), tag.getSkillName()));
+        return engineerSkills.stream()
+                .map(skill -> namesById.get(skill.getSkillId()))
+                .filter(StringUtils::hasText)
+                .distinct()
+                .limit(5)
+                .toList();
+    }
+
+    private static String formatMailDate(java.time.LocalDate date) {
+        return date != null
+                ? date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日")) : "";
+    }
+
+    private static String nullToEmpty(String value) {
+        return value != null ? value.trim() : "";
     }
 
     /**

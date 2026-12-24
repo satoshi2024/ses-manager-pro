@@ -57,13 +57,19 @@ public class ProjectPosition extends BaseEntity {
     @Positive(message = "募集人数は1以上で入力してください")
     private Integer requiredCount;
 
-    /** 必須/歓迎skillのJSON配列（例: ["Java","Spring"]） */
+    /** 必須/歓迎skillのJSON配列（例: ["Java","Spring"]）。明示nullでクリア可（#1165）。 */
+    @Setter(AccessLevel.NONE)
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String skillsJson;
 
-    /** 単価帯下限（円/月） */
+    /** 単価帯下限（円/月）。明示nullでクリア可（#1166）。 */
+    @Setter(AccessLevel.NONE)
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private BigDecimal unitPriceMin;
 
-    /** 単価帯上限（円/月） */
+    /** 単価帯上限（円/月）。明示nullでクリア可（#1166）。 */
+    @Setter(AccessLevel.NONE)
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private BigDecimal unitPriceMax;
 
     /** 開始日（inclusive） */
@@ -107,6 +113,21 @@ public class ProjectPosition extends BaseEntity {
     public void setEndDate(LocalDate endDate) {
         this.endDate = endDate;
         presentAlwaysFields.add("endDate");
+    }
+
+    public void setSkillsJson(String skillsJson) {
+        this.skillsJson = skillsJson;
+        presentAlwaysFields.add("skillsJson");
+    }
+
+    public void setUnitPriceMin(BigDecimal unitPriceMin) {
+        this.unitPriceMin = unitPriceMin;
+        presentAlwaysFields.add("unitPriceMin");
+    }
+
+    public void setUnitPriceMax(BigDecimal unitPriceMax) {
+        this.unitPriceMax = unitPriceMax;
+        presentAlwaysFields.add("unitPriceMax");
     }
 
     @AssertTrue(message = "単価上限は下限以上の値を指定してください")

@@ -34,6 +34,12 @@ public class BpAvailabilityApiController {
         return ApiResult.success(bpAvailabilityService.pageForCurrentTenant(page, status));
     }
 
+    /** 確認待ち（未確認）の件数（#1205。一覧の既定表示では未確認を出さないため、件数で知らせる）。 */
+    @GetMapping("/pending-count")
+    public ApiResult<Long> pendingCount() {
+        return ApiResult.success(bpAvailabilityService.pendingCountForCurrentTenant());
+    }
+
     /**
      * 内部営業のreview（R3.1: portal提出→review→有効化）。未確認→提案可能（approved）/ 未確認→却下。
      * 状態CASはservice層（design §6.3・S13-R1-P2-10）。二重reviewの敗者は409。
@@ -123,7 +129,12 @@ public class BpAvailabilityApiController {
             throw com.ses.common.exception.BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
         }
         com.ses.common.util.EntityProtectUtil.protectForUpdate(bpAvailability);
-        return ApiResult.success(bpAvailabilityService.updateForCurrentTenant(id, bpAvailability));
+        boolean updated = bpAvailabilityService.updateForCurrentTenant(id, bpAvailability);
+        if (!updated) {
+            // 無いID（他tenant含む）を成功扱いにしない（#1191）。
+            throw com.ses.common.exception.BusinessException.of(404, "error.bpAvailability.notFound");
+        }
+        return ApiResult.success(true);
     }
 
     /**
@@ -131,7 +142,11 @@ public class BpAvailabilityApiController {
      */
     @DeleteMapping("/{id}")
     public ApiResult<Boolean> delete(@PathVariable Long id) {
-        return ApiResult.success(bpAvailabilityService.removeForCurrentTenant(id));
+        boolean removed = bpAvailabilityService.removeForCurrentTenant(id);
+        if (!removed) {
+            throw com.ses.common.exception.BusinessException.of(404, "error.bpAvailability.notFound");
+        }
+        return ApiResult.success(true);
     }
 
     /**

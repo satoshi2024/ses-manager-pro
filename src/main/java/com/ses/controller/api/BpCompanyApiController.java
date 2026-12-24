@@ -144,7 +144,7 @@ public class BpCompanyApiController {
         }
         bpCompany.setStatus(req.getStatus());
         if ("SUSPENDED".equalsIgnoreCase(req.getStatus())) {
-            bpCompany.setSuspensionReason(req.getReason());
+            bpCompany.setSuspensionReason(req.getReason() == null ? null : req.getReason().trim());
             bpCompany.setSuspensionStartDate(req.getStartDate());
             bpCompany.setSuspensionEndDate(req.getEndDate());
             bpCompany.setSuspensionApprovedBy(SecurityUtils.currentUserId());

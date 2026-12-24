@@ -73,6 +73,13 @@ public interface OrganizationService extends IService<OrganizationUnit> {
     boolean releaseAssignment(Long assignmentId, LocalDate releaseDate, Integer expectedVersion);
 
     /**
+     * 誤って登録した所属期間そのものを削除する（#1140。開始日を間違えた異動の訂正用）。
+     * 通常の解除（履歴を残す）とは別で、期間が無かったことになる。連携要員の所属は
+     * 残りの主所属へ同期し直す。
+     */
+    boolean deleteAssignmentPeriod(Long assignmentId, Integer expectedVersion);
+
+    /**
      * 退職・アカウント停止時に有効な所属をすべて閉じる。
      * 閉じないと退職者が組織scopeの母集団と部門損益の帰属に残り続ける。
      *

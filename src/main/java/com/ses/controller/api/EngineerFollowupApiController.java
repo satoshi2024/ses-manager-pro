@@ -88,6 +88,11 @@ public class EngineerFollowupApiController {
         if (followup.getFollowupDate() == null) {
             throw BusinessException.of("error.engineerFollowup.dateRequired");
         }
+        // 実施日は過去の記録。未来日を許すと最終フォローからの日数がマイナスになり
+        // 定着リスクの間隔超過が判定できなくなる（#1156）。
+        if (followup.getFollowupDate().isAfter(java.time.LocalDate.now())) {
+            throw BusinessException.of("error.engineerFollowup.dateInFuture");
+        }
         if (followup.getSatisfaction() != null && (followup.getSatisfaction() < 1 || followup.getSatisfaction() > 5)) {
             throw BusinessException.of("error.engineerFollowup.satisfactionRange");
         }

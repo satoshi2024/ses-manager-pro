@@ -1,6 +1,7 @@
 package com.ses.service;
 
 import java.util.Map;
+import com.ses.dto.mail.MailAttachment;
 import com.ses.dto.mail.MailDispatchResult;
 import com.ses.entity.MailDelivery;
 
@@ -44,6 +45,15 @@ public interface MailService {
 
     default MailDispatchResult send(String to, String subject, String body) {
         return send(to, subject, body, null);
+    }
+
+    /**
+     * 添付ファイル付きで非同期送信する（#1125 請求書PDF）。
+     * 添付を落として本文だけ送る実装は許さない（fail closed）。対応しない実装は例外にする。
+     */
+    default MailDispatchResult sendWithAttachment(String to, String subject, String body,
+                                                  Long invoiceId, MailAttachment attachment) {
+        throw new UnsupportedOperationException("添付付きメール送信に未対応の実装です");
     }
 
     /**

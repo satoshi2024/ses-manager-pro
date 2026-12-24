@@ -21,6 +21,11 @@ public class AttendanceDayDto {
     /** 保存済み休憩区間（時刻表示）。区間不明の既存行は空で、breakMinutesだけが残る。 */
     private List<AttendanceBreakDto> breaks;
     private Integer workedMinutes;
+    /** 法定内・時間外・休日・深夜の内訳（#1132。一覧・明細で残業量を見せる）。 */
+    private Integer regularMinutes;
+    private Integer overtimeMinutes;
+    private Integer holidayMinutes;
+    private Integer lateNightMinutes;
     private String workType;
     private String workplaceType;
     private String status;

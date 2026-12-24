@@ -57,4 +57,11 @@ public class ContractDocument extends BaseEntity {
     private java.time.LocalDateTime completedAt;
     private java.time.LocalDateTime lastSyncedAt;
     private String errorMessage;
+    /** CloudSign却下理由（decline_comment、最大1000文字。#1182）。 */
+    private String declineComment;
+    /** 取消・却下の区分（DECLINED / CANCELED_OR_DECLINED_NO_COMMENT。#1182）。 */
+    private String cancelKind;
+    /** 結果不明の解消方法（ATTACHED_EXTERNAL_ID / CONFIRMED_ABSENT_RESEND。#1181）。 */
+    private String reconciliationResolution;
+    private java.time.LocalDateTime reconciledAt;
 }

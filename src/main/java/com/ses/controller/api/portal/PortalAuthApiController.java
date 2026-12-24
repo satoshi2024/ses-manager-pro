@@ -56,6 +56,35 @@ public class PortalAuthApiController {
         return ApiResult.success(null);
     }
 
+    /**
+     * パスワード再設定リンクの申請（#1202）。
+     * 登録の有無によらず同じ応答を返す（列挙防止）。
+     */
+    @PostMapping("/password-reset/request")
+    public ApiResult<Void> requestPasswordReset(
+            @Valid @RequestBody com.ses.dto.portal.PortalPasswordResetRequest request,
+            HttpServletRequest httpRequest) {
+        authService.requestPasswordReset(request.getEmail(), httpRequest);
+        return ApiResult.success(null);
+    }
+
+    /** パスワード再設定の確定（#1202。tokenはbodyで送り、URL・ログへ残さない）。 */
+    @PostMapping("/password-reset/confirm")
+    public ApiResult<Void> resetPassword(
+            @Valid @RequestBody com.ses.dto.portal.PortalPasswordResetConfirmRequest request) {
+        authService.resetPassword(request);
+        return ApiResult.success(null);
+    }
+
+    /** ログイン中のパスワード変更（#1202。変更後は全session失効のため再ログインが必要）。 */
+    @PutMapping("/password")
+    public ApiResult<Void> changePassword(
+            @Valid @RequestBody com.ses.dto.portal.PortalChangePasswordRequest request) {
+        authService.changePassword(authorizationService.requireUser().getPortalUserId(),
+                request.getCurrentPassword(), request.getNewPassword());
+        return ApiResult.success(null);
+    }
+
     @PostMapping("/consent")
     public ApiResult<Void> consent(@Valid @RequestBody PortalConsentRequest request,
                                    HttpServletRequest httpRequest) {

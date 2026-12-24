@@ -102,7 +102,7 @@ public class GlobalExceptionHandler {
                         Integer.toString(BackupQuiesceRejections.retryAfterSeconds(backupWriteGate)))
                 .header(BackupQuiesceRejections.ERROR_CODE_HEADER, BackupQuiesceRejections.ERROR_CODE)
                 .body(ApiResult.<Void>error(503,
-                        BackupQuiesceRejections.writeUnavailableMessage(messageSource, LocaleContextHolder.getLocale())));
+                        BackupQuiesceRejections.writeUnavailableMessage(backupWriteGate, messageSource, LocaleContextHolder.getLocale())));
     }
 
     /**
@@ -279,6 +279,50 @@ public class GlobalExceptionHandler {
         log.warn("アクセス拒否エラー: category=BUSINESS exceptionClass={} {}",
                 LogRedaction.exceptionType(e), contextFields());
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResult.<Void>error(403, message));
+    }
+
+    /**
+     * ファイルの添付が無い・multipart形式が壊れている場合（#1191）。
+     * クライアント側の入力不足なので、汎用 Exception ハンドラ（500）へ落とさず400で返す。
+     * 上限超過（{@link org.springframework.web.multipart.MaxUploadSizeExceededException}）は
+     * MultipartException の派生だが、413として区別する（下の専用ハンドラが優先される）。
+     */
+    @ExceptionHandler({org.springframework.web.multipart.MultipartException.class,
+            org.springframework.web.multipart.support.MissingServletRequestPartException.class})
+    public ResponseEntity<ApiResult<Void>> handleMultipartException(Exception e) {
+        CorrelationContext.put(CorrelationContext.ERROR_CODE, "INVALID_MULTIPART_REQUEST");
+        CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "BUSINESS");
+        log.warn("添付ファイルの指定が不正です: category=BUSINESS exceptionClass={} {}",
+                LogRedaction.exceptionType(e), contextFields());
+        return ResponseEntity.badRequest().body(ApiResult.<Void>error(400, SafeErrorPolicy.localizedMessage(
+                "error.request.multipartInvalid", "添付ファイルを指定してください", messageSource, LocaleContextHolder.getLocale())));
+    }
+
+    /** 添付ファイルのサイズ上限超過（#1191）。400ではなく413で返し、監視でも区別できるようにする。 */
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResult<Void>> handleMaxUploadSizeExceeded(
+            org.springframework.web.multipart.MaxUploadSizeExceededException e) {
+        CorrelationContext.put(CorrelationContext.ERROR_CODE, "UPLOAD_TOO_LARGE");
+        CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "BUSINESS");
+        log.warn("添付ファイルが上限を超えています: category=BUSINESS exceptionClass={} {}",
+                LogRedaction.exceptionType(e), contextFields());
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(ApiResult.<Void>error(413,
+                SafeErrorPolicy.statusMessage(413, messageSource, LocaleContextHolder.getLocale())));
+    }
+
+    /**
+     * 必須headerが無い場合（#1191。PWAの冪等キー等）。
+     * クライアント側の入力不足なので500ではなく400で返す。
+     */
+    @ExceptionHandler(org.springframework.web.bind.MissingRequestHeaderException.class)
+    public ResponseEntity<ApiResult<Void>> handleMissingRequestHeader(
+            org.springframework.web.bind.MissingRequestHeaderException e) {
+        CorrelationContext.put(CorrelationContext.ERROR_CODE, "MISSING_REQUEST_HEADER");
+        CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "BUSINESS");
+        log.warn("必須headerがありません: category=BUSINESS exceptionClass={} {}",
+                LogRedaction.exceptionType(e), contextFields());
+        return ResponseEntity.badRequest().body(ApiResult.<Void>error(400, SafeErrorPolicy.localizedMessage(
+                "error.request.headerRequired", "必須のヘッダーが不足しています", messageSource, LocaleContextHolder.getLocale())));
     }
 
     /**

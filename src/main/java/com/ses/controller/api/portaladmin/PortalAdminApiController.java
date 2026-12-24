@@ -124,6 +124,15 @@ public class PortalAdminApiController {
         return ApiResult.success(null);
     }
 
+    /** パスワード再設定リンクの送信（#1202。管理者のみ）。 */
+    @PostMapping("/users/{id}/password-reset")
+    public ApiResult<Void> sendPasswordResetLink(@PathVariable Long id) {
+        requireAdmin();
+        assertUserVisible(id);
+        adminService.sendPasswordResetLink(id);
+        return ApiResult.success(null);
+    }
+
     @PutMapping("/users/{id}/org-admin")
     public ApiResult<Void> setOrgAdmin(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         requireAdmin();
@@ -164,12 +173,12 @@ public class PortalAdminApiController {
                                                                 HttpServletRequest request) {
         requireAdmin();
         assertOrgVisible(orgId);
-        return ApiResult.success(PortalInvitationAdminDto.from(adminService.createInvitation(orgId,
+        return ApiResult.success(adminService.invitationDto(adminService.createInvitation(orgId,
                 (String) body.get("email"), (String) body.get("role"), request)));
     }
 
     @GetMapping("/invitations")
-    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalInvitation>> invitations(
+    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalInvitationAdminDto>> invitations(
             @RequestParam(defaultValue = "1") long current,
             @RequestParam(defaultValue = "20") long size,
             @RequestParam(required = false) Long orgId) {
@@ -177,6 +186,22 @@ public class PortalAdminApiController {
             assertOrgVisible(orgId);
         }
         return ApiResult.success(adminService.invitations(current, size, orgId, salesOrgIds()));
+    }
+
+    /** 招待の取消（#1200。管理者のみ）。 */
+    @PostMapping("/invitations/{id}/cancel")
+    public ApiResult<PortalInvitationAdminDto> cancelInvitation(@PathVariable Long id) {
+        requireAdmin();
+        assertInvitationVisible(id);
+        return ApiResult.success(adminService.cancelInvitation(id));
+    }
+
+    /** 招待の送り直し（#1200。管理者のみ。旧リンクは無効になる）。 */
+    @PostMapping("/invitations/{id}/resend")
+    public ApiResult<PortalInvitationAdminDto> resendInvitation(@PathVariable Long id) {
+        requireAdmin();
+        assertInvitationVisible(id);
+        return ApiResult.success(adminService.resendInvitation(id));
     }
 
     // ===== session（失効は管理者のみ） =====
@@ -214,15 +239,15 @@ public class PortalAdminApiController {
     // ===== 利用規約 =====
 
     @GetMapping("/terms")
-    public ApiResult<Map<String, String>> terms() {
-        return ApiResult.success(Map.of("version", adminService.currentTermsVersion()));
+    public ApiResult<com.ses.dto.portal.PortalTermsAdminDto> terms() {
+        return ApiResult.success(adminService.currentTerms());
     }
 
     @PutMapping("/terms")
-    public ApiResult<Map<String, String>> publishTerms(@RequestBody Map<String, Object> body) {
+    public ApiResult<com.ses.dto.portal.PortalTermsAdminDto> publishTerms(@RequestBody Map<String, Object> body) {
         requireAdmin();
-        adminService.publishTerms((String) body.get("version"));
-        return ApiResult.success(Map.of("version", adminService.currentTermsVersion()));
+        adminService.publishTerms((String) body.get("version"), (String) body.get("body"));
+        return ApiResult.success(adminService.currentTerms());
     }
 
     // ===== ヘルパー =====
@@ -249,6 +274,18 @@ public class PortalAdminApiController {
         if (customerIds != null && !customerIds.contains(org.getCustomerId())) {
             throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
+    }
+
+    /** 招待の可視性: 管理者は全件。営業は自担当顧客の組織の招待のみ（取消・再送は管理者のみのため通常は全件）。 */
+    private void assertInvitationVisible(Long invitationId) {
+        if (isAdmin()) {
+            return;
+        }
+        PortalInvitation invitation = adminService.invitationById(invitationId);
+        if (invitation == null) {
+            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        }
+        assertOrgVisible(invitation.getPortalOrgId());
     }
 
     /** userの可視性: 管理者は全件。営業は自担当顧客の組織のuserのみ。 */
