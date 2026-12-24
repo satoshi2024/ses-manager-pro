@@ -17,7 +17,6 @@ import com.ses.service.compliance.LimitationDateService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.MessageSource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +27,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -94,7 +92,6 @@ public class ComplianceDeadlineServiceImpl implements ComplianceDeadlineService 
     private final com.ses.mapper.NotificationMapper notificationMapper;
     private final NotificationService notificationService;
     private final LimitationDateService limitationDateService;
-    private final MessageSource messageSource;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -427,7 +424,4 @@ public class ComplianceDeadlineServiceImpl implements ComplianceDeadlineService 
                 ? contract.getContractNo() : "#" + contract.getId();
     }
 
-    private String message(String key, Object... args) {
-        return messageSource.getMessage(key, args, key, Locale.JAPANESE);
-    }
 }

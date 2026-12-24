@@ -36,9 +36,15 @@ import java.util.stream.Collectors;
  * freeeを使わない会社が会計ソフトへ取り込むための経路で、画面の「CSV連携」はこれを指す。
  *
  * <p>母集団は月次照合の内部母集団に揃える。返還請求書（RETURN）と全額返還済みの原請求書は
- * 売上として取り込むと二重になるため除く。経費は承認後（承認済・会計連携済・支払済）のみ。
+ * 売上として取り込むと二重になるため除く。未送付の請求書も、まだ売上として確定して
+ * いない（取消・訂正され得る）ため除く。経費は承認後（承認済・会計連携済・支払済）のみ。
  * BP支払は送信可能ステータス（未払・承認済・支払済）のみ。ステータス列を付けるので、
  * 取り込み側でさらに絞れる。</p>
+ *
+ * <p>税区分は実値を使う。売上は請求書に保存された適用税率（0.10形式）から決める。
+ * BP支払・経費は行ごとの税率を持たないため、設定の標準税率
+ * （{@code billing.tax-rate}、既定10%）を課税仕入の税率として出す。軽減税率・
+ * 非課税の経費が混ざる場合は取り込み側で税区分を直すこと。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -51,6 +57,7 @@ public class AccountingCsvExportService {
     private final CustomerMapper customerMapper;
     private final EngineerMapper engineerMapper;
     private final MessageSource messageSource;
+    private final com.ses.service.SystemConfigService systemConfigService;
 
     private static final Set<String> BP_STATUSES = Set.of("未払", "承認済", "支払済", "CONFIRMED", "APPROVED", "PAID");
     private static final Set<String> EXPENSE_STATUSES = Set.of("承認済", "会計連携済", "支払済");
@@ -87,6 +94,7 @@ public class AccountingCsvExportService {
                 .stream()
                 .filter(inv -> !"RETURN".equals(inv.getInvoiceType()))
                 .filter(inv -> !"返還済".equals(inv.getStatus()))
+                .filter(inv -> !"未送付".equals(inv.getStatus()))
                 .toList();
         Map<Long, Customer> customers = loadByIds(
                 invoices.stream().map(Invoice::getCustomerId).filter(Objects::nonNull).distinct().toList(),
@@ -124,7 +132,7 @@ public class AccountingCsvExportService {
                     bp.getBpCompanyId() != null ? "BP-" + bp.getBpCompanyId() : "",
                     nullToEmpty(bp.getPayeeCompanyName() != null
                             ? bp.getPayeeCompanyName() : bp.getBpCompanyNameSnapshot()),
-                    msg(locale, "accounting.csv.accountPurchase"), msg(locale, "accounting.csv.taxPurchase10"),
+                    msg(locale, "accounting.csv.accountPurchase"), purchaseTaxLabel(locale),
                     amount(bp.getAmount()), nullToEmpty(bp.getStatus()), nullToEmpty(bp.getRemarks()));
         }
     }
@@ -146,7 +154,7 @@ public class AccountingCsvExportService {
                     date(exp.getExpenseDate()), "",
                     exp.getEngineerId() != null ? "ENG-" + exp.getEngineerId() : "",
                     eng != null ? nullToEmpty(eng.getFullName()) : "",
-                    msg(locale, "accounting.csv.accountExpense"), msg(locale, "accounting.csv.taxPurchase10"),
+                    msg(locale, "accounting.csv.accountExpense"), purchaseTaxLabel(locale),
                     amount(exp.getAmount()), nullToEmpty(exp.getStatus()),
                     nullToEmpty(exp.getDescription() != null ? exp.getDescription() : exp.getCategory()));
         }
@@ -160,18 +168,42 @@ public class AccountingCsvExportService {
         return loader.apply(ids).stream().collect(Collectors.toMap(idOf, Function.identity(), (a, b) -> a));
     }
 
+    /** 保存税率は0.10形式（旧データの百分数10も許容）。未保存の旧請求書は従来どおり10%。 */
     private String salesTaxLabel(Locale locale, BigDecimal taxRate) {
-        if (taxRate != null && taxRate.compareTo(new BigDecimal("8")) == 0) {
+        BigDecimal percent = taxPercent(taxRate);
+        if (percent.compareTo(new BigDecimal("8")) == 0) {
             return msg(locale, "accounting.csv.taxSales8");
         }
-        if (taxRate != null && taxRate.signum() == 0) {
+        if (percent.signum() == 0) {
             return msg(locale, "accounting.csv.taxSales0");
         }
-        return msg(locale, "accounting.csv.taxSales10");
+        if (percent.compareTo(BigDecimal.TEN) == 0) {
+            return msg(locale, "accounting.csv.taxSales10");
+        }
+        return msg(locale, "accounting.csv.taxSalesRate", percent.stripTrailingZeros().toPlainString());
     }
 
-    private String msg(Locale locale, String key) {
-        return messageSource.getMessage(key, null, key, locale);
+    /** BP支払・経費は行別税率が無いため設定の標準税率を実値として出す（既定10%）。 */
+    private String purchaseTaxLabel(Locale locale) {
+        BigDecimal configured = systemConfigService == null ? null
+                : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
+        BigDecimal percent = taxPercent(configured);
+        if (percent.compareTo(BigDecimal.TEN) == 0) {
+            return msg(locale, "accounting.csv.taxPurchase10");
+        }
+        return msg(locale, "accounting.csv.taxPurchaseRate", percent.stripTrailingZeros().toPlainString());
+    }
+
+    private static BigDecimal taxPercent(BigDecimal taxRate) {
+        if (taxRate == null) {
+            return BigDecimal.TEN;
+        }
+        return taxRate.compareTo(BigDecimal.ONE) < 0
+                ? taxRate.multiply(new BigDecimal("100")) : taxRate;
+    }
+
+    private String msg(Locale locale, String key, Object... args) {
+        return messageSource.getMessage(key, args.length == 0 ? null : args, key, locale);
     }
 
     private static String date(LocalDate date) {

@@ -17,6 +17,7 @@ import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.contract.ContractTemplateFields;
+import com.ses.common.form.FormFormats;
 import com.ses.common.form.FormLayout;
 
 import java.awt.Color;
@@ -69,11 +70,19 @@ final class ContractTemplatePdfRenderer {
     private final BaseFont baseFont;
     private final String contractNo;
     private final SignatureLabels labels;
+    /** 署名欄ラベルの言語。システム生成の区切りコロンの書式（zh/ko は全角）に使う。 */
+    private final Locale locale;
 
     ContractTemplatePdfRenderer(BaseFont baseFont, String contractNo, SignatureLabels labels) {
+        this(baseFont, contractNo, labels, Locale.JAPANESE);
+    }
+
+    ContractTemplatePdfRenderer(BaseFont baseFont, String contractNo, SignatureLabels labels,
+                                Locale locale) {
         this.baseFont = baseFont;
         this.contractNo = contractNo == null ? "" : contractNo;
         this.labels = labels == null ? SignatureLabels.japanese() : labels;
+        this.locale = locale == null ? Locale.JAPANESE : locale;
     }
 
     /** HTML本文＋署名欄をPDFバイト列にする。 */
@@ -137,7 +146,8 @@ final class ContractTemplatePdfRenderer {
         if (signature.electronicSigned()) {
             StringBuilder line = new StringBuilder(labels.electronicSigned());
             if (signature.signedDate() != null) {
-                line.append("（").append(labels.signedDate()).append(": ")
+                line.append("（").append(labels.signedDate())
+                        .append(FormFormats.labelSeparator(locale))
                         .append(signature.signedDate().format(DATE_FORMAT)).append("）");
             }
             block.add(paragraph(line.toString(), font(10, Font.BOLD), 0, 10));
@@ -186,7 +196,8 @@ final class ContractTemplatePdfRenderer {
         cell.setBorder(Rectangle.NO_BORDER);
         cell.setPaddingRight(18);
         cell.setVerticalAlignment(Element.ALIGN_BOTTOM);
-        cell.addElement(paragraph(labels.signatureLine() + ":", font(10, Font.NORMAL), 18, 0));
+        cell.addElement(paragraph(labels.signatureLine() + FormFormats.colonMark(locale),
+                font(10, Font.NORMAL), 18, 0));
         PdfPTable line = new PdfPTable(1);
         line.setWidthPercentage(100);
         PdfPCell lineCell = new PdfPCell(new Phrase(" "));

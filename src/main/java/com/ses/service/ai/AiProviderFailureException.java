@@ -34,16 +34,18 @@ public class AiProviderFailureException extends BusinessException {
 
     public AiProviderFailureException(int code, String messageKey, CopilotProviderUsage usage,
                                       Object... args) {
-        this(code, messageKey, usage, null, args);
+        this(false, code, messageKey, usage, null, args);
     }
 
     public AiProviderFailureException(int code, String messageKey, CopilotProviderUsage usage,
                                       Integer providerHttpStatus, Object... args) {
-        this(code, messageKey, usage, providerHttpStatus, false, args);
+        this(false, code, messageKey, usage, providerHttpStatus, args);
     }
 
-    private AiProviderFailureException(int code, String messageKey, CopilotProviderUsage usage,
-                                       Integer providerHttpStatus, boolean notStarted, Object... args) {
+    // notStarted を先頭に置き、public コンストラクタ（先頭 int）との曖昧さを避ける。
+    private AiProviderFailureException(boolean notStarted, int code, String messageKey,
+                                       CopilotProviderUsage usage, Integer providerHttpStatus,
+                                       Object... args) {
         super(code, messageKey, args);
         this.usage = usage;
         this.providerHttpStatus = providerHttpStatus;
@@ -52,7 +54,7 @@ public class AiProviderFailureException extends BusinessException {
 
     /** 送信前の設定検査（APIキー未設定・許可host不一致等）で止めた失敗（#1189）。 */
     public static AiProviderFailureException notStarted(int code, String messageKey) {
-        return new AiProviderFailureException(code, messageKey, null, null, true);
+        return new AiProviderFailureException(true, code, messageKey, null, null);
     }
 
     /** providerへ送っていないことが確定しているか（#1189）。 */

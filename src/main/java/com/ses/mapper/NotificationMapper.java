@@ -95,8 +95,10 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                                                    @Param("offset") int offset, @Param("fullAccess") boolean fullAccess,
                                                    @Param("organizationIds") List<Long> organizationIds);
 
-    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
-            + " UNION ALL " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
+    // 一括既読のINSERT..SELECT..UNION ALLでは、SELECTリストの裸の#{userId}はH2で型不明になるため
+    // CASTで型を付ける（MySQLのCASTはBIGINTを受け付けないため、両DB共通のDECIMAL(19,0)を使う）。
+    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
+            + " UNION ALL " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
     int markAllReadForUserScoped(@Param("userId") Long userId, @Param("fullAccess") boolean fullAccess,
                                  @Param("organizationIds") List<Long> organizationIds);
 
@@ -109,8 +111,8 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             + ") visible_counts</script>")
     long countUnread(@Param("userId") Long userId);
 
-    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
-            + " UNION ALL " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
+    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
+            + " UNION ALL " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
     int markAllReadForUser(@Param("userId") Long userId);
 
     @Select("<script>SELECT COALESCE(SUM(c), 0) FROM (" + "SELECT COUNT(*) AS c FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
@@ -188,12 +190,12 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     long countVisibleByTenant(@Param("tenantId") String tenantId, @Param("notificationId") Long notificationId,
                               @Param("userId") Long userId);
 
-    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
-            + " UNION ALL " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
+    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
+            + " UNION ALL " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
     int markAllReadForUserByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
-    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
-            + " UNION ALL " + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
+    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
+            + " UNION ALL " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
     int markAllReadForUserScopedByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                                          @Param("fullAccess") boolean fullAccess,
                                          @Param("organizationIds") List<Long> organizationIds);

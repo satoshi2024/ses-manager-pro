@@ -376,7 +376,8 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         }
         String result = detail;
         if (result.startsWith("案件: ")) {
-            result = labels.projectLabel() + ": " + result.substring("案件: ".length());
+            result = labels.projectLabel() + FormFormats.labelSeparator(locale)
+                    + result.substring("案件: ".length());
         }
         result = replaceDetailWord(result, "(^| / )期間 (?=\\d{4}/)", labels.periodLabel());
         result = replaceDetailWord(result, "(^| / )実績 (?=\\d)", labels.actualHoursLabel());
@@ -435,38 +436,40 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
     private static List<String> totalLines(InvoiceDetailDto detail, Labels labels, Locale locale) {
         List<String> lines = new ArrayList<>();
         boolean ja = locale == null || "ja".equals(locale.getLanguage());
+        // 区切りコロンはロケール書式（zh/ko は全角。ASCII のままだと描画が □ になる）
+        String sep = FormFormats.labelSeparator(locale);
         boolean hasSummary = detail.getTaxable10() != null || detail.getTaxable8() != null
                 || detail.getExemptAmount() != null;
         if (hasSummary) {
             if (detail.getTaxable10() != null && detail.getTaxable10().signum() != 0) {
-                lines.add("10%" + (ja ? "" : " ") + labels.taxableLabel() + ": "
+                lines.add("10%" + (ja ? "" : " ") + labels.taxableLabel() + sep
                         + FormFormats.yen(detail.getTaxable10(), locale)
                         + "  " + labels.taxLabel()
-                        + (ja ? ": " : japaneseSuffix(labels.taxLabel(), "消費税") + ": ")
+                        + (ja ? sep : japaneseSuffix(labels.taxLabel(), "消費税") + sep)
                         + FormFormats.yen(detail.getTax10(), locale));
             }
             if (detail.getTaxable8() != null && detail.getTaxable8().signum() != 0) {
-                lines.add("8%" + (ja ? "" : " ") + labels.taxableLabel() + ": "
+                lines.add("8%" + (ja ? "" : " ") + labels.taxableLabel() + sep
                         + FormFormats.yen(detail.getTaxable8(), locale)
                         + "  " + labels.taxLabel()
-                        + (ja ? ": " : japaneseSuffix(labels.taxLabel(), "消費税") + ": ")
+                        + (ja ? sep : japaneseSuffix(labels.taxLabel(), "消費税") + sep)
                         + FormFormats.yen(detail.getTax8(), locale));
             }
             if (detail.getExemptAmount() != null && detail.getExemptAmount().signum() != 0) {
                 lines.add(labels.exemptLabel()
-                        + (ja ? ": " : japaneseSuffix(labels.exemptLabel(), "対象外") + ": ")
+                        + (ja ? sep : japaneseSuffix(labels.exemptLabel(), "対象外") + sep)
                         + FormFormats.yen(detail.getExemptAmount(), locale));
             }
         } else {
             String taxPct = StringUtils.hasText(detail.getTaxRatePercent()) ? detail.getTaxRatePercent() : "10";
-            lines.add(taxPct + "%" + (ja ? "" : " ") + labels.taxableLabel() + ": "
+            lines.add(taxPct + "%" + (ja ? "" : " ") + labels.taxableLabel() + sep
                     + FormFormats.yen(detail.getSubtotal(), locale));
             lines.add(labels.taxLabel()
                     + (ja ? "(" : japaneseSuffix(labels.taxLabel(), "消費税") + "(")
-                    + taxPct + "%): "
+                    + taxPct + "%)" + sep
                     + FormFormats.yen(detail.getTax(), locale));
         }
-        lines.add(labels.totalLabel() + ": " + FormFormats.yen(detail.getTotal(), locale));
+        lines.add(labels.totalLabel() + sep + FormFormats.yen(detail.getTotal(), locale));
         return lines;
     }
 
@@ -684,8 +687,8 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         if (hasDispatch && hasService) {
             return switch (lang) {
                 case "en" -> "Service Fee / Staff Dispatch Fee";
-                case "zh" -> "业务委托费・派遣费";
-                case "ko" -> "업무위탁료・파견료";
+                case "zh" -> "业务委托费、派遣费";
+                case "ko" -> "업무위탁료·인력공급료";
                 default -> "業務委託料・派遣料金";
             };
         }
@@ -693,7 +696,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             return switch (lang) {
                 case "en" -> "Staff Dispatch Fee";
                 case "zh" -> "派遣费";
-                case "ko" -> "파견료";
+                case "ko" -> "인력공급료";
                 default -> "派遣料金";
             };
         }
@@ -793,7 +796,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             case "派遣料金（基本）" -> switch (lang) {
                 case "en" -> "Staff Dispatch Fee (Base)";
                 case "zh" -> "派遣费（基本）";
-                case "ko" -> "파견료(기본)";
+                case "ko" -> "인력공급료(기본)";
                 default -> name;
             };
             case "超過精算" -> switch (lang) {
@@ -811,13 +814,13 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             case "派遣料金（超過精算）" -> switch (lang) {
                 case "en" -> "Staff Dispatch Fee (Overtime Adjustment)";
                 case "zh" -> "派遣费（超额结算）";
-                case "ko" -> "파견료(초과 정산)";
+                case "ko" -> "인력공급료(초과 정산)";
                 default -> name;
             };
             case "派遣料金（控除精算）" -> switch (lang) {
                 case "en" -> "Staff Dispatch Fee (Deduction Adjustment)";
                 case "zh" -> "派遣费（扣除结算）";
-                case "ko" -> "파견료(공제 정산)";
+                case "ko" -> "인력공급료(공제 정산)";
                 default -> name;
             };
             default -> name;
@@ -861,16 +864,16 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         // 適格請求書の法定記載事項（表題・元請求書情報）は非日本語でも日本語を併記する（#858項目9）
         if (locale != null && !"ja".equals(locale.getLanguage())) {
             return new Labels(
-                    withJapanese(labels.title(), "請求書"),
-                    withJapanese(labels.returnTitle(), "返還請求書"),
+                    withJapanese(labels.title(), "請求書", locale),
+                    withJapanese(labels.returnTitle(), "返還請求書", locale),
                     labels.amountLabel(), labels.returnAmountLabel(), labels.dueLabel(),
                     labels.intro(), labels.returnIntro(), labels.bankLabel(), labels.remarksLabel(),
                     labels.colNo(), labels.colItem(), labels.colQuantity(), labels.colUnit(),
                     labels.colUnitPrice(), labels.colAmount(),
-                    withJapanese(labels.colTax(), "税率"),
+                    withJapanese(labels.colTax(), "税率", locale),
                     labels.colDescription(), labels.totalLabel(),
-                    withJapanese(labels.originalInvoiceNoLabel(), "元請求書番号"),
-                    withJapanese(labels.originalTransactionDateLabel(), "元取引年月日"),
+                    withJapanese(labels.originalInvoiceNoLabel(), "元請求書番号", locale),
+                    withJapanese(labels.originalTransactionDateLabel(), "元取引年月日", locale),
                     labels.settlementRangeLabel(), labels.actualHoursLabel(), labels.taxableLabel(),
                     labels.taxLabel(), labels.exemptLabel(), labels.reducedLabel(),
                     labels.projectLabel(), labels.periodLabel(), labels.upperLimitLabel(),
@@ -879,15 +882,15 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         return labels;
     }
 
-    /** 法定文言の日本語併記。既に含む場合は重ねない。 */
-    private static String withJapanese(String text, String japanese) {
+    /** 法定文言の日本語併記。既に含む場合は重ねない。末尾コロンはロケール書式で付け直す。 */
+    private static String withJapanese(String text, String japanese, Locale locale) {
         if (text == null || text.contains(japanese)) {
             return text;
         }
         String trimmed = text.trim();
         boolean colon = trimmed.endsWith(":") || trimmed.endsWith("：");
         String body = colon ? trimmed.substring(0, trimmed.length() - 1).trim() : trimmed;
-        return body + "（" + japanese + "）" + (colon ? ": " : "");
+        return body + "（" + japanese + "）" + (colon ? FormFormats.labelSeparator(locale) : "");
     }
 
     private String msg(String key, Locale locale, String defaultText) {

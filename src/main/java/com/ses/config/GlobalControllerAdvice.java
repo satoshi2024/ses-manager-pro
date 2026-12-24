@@ -188,15 +188,15 @@ public class GlobalControllerAdvice {
         return sb.toString();
     }
 
+    /** 緊急の手続の判定（#1209）。スライスでは存在しないためObjectProvider経由で取得する。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<com.ses.service.security.BreakGlassService> breakGlassServiceProvider;
+
     /**
      * ログイン中ユーザーのロールがアクセス可能なメニューキー一覧
      * サイドバーのメニュー表示可否の判定に使用する。
      * 機能スイッチOFFの機能のメニューは、管理者を含む全ロールで除外する（権限ではなく公開可否）。
      */
-    /** 緊急の手続の判定（#1209）。スライスでは存在しないためObjectProvider経由で取得する。 */
-    @org.springframework.beans.factory.annotation.Autowired
-    private ObjectProvider<com.ses.service.security.BreakGlassService> breakGlassServiceProvider;
-
     @ModelAttribute("allowedMenus")
     public List<String> allowedMenus(Authentication authentication, HttpServletRequest request) {
         List<String> menuKeys = resolveAllowedMenus(authentication);

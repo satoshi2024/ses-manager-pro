@@ -229,7 +229,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                 closing.add(FormLayout.paragraph(term, FormLayout.normalFont(baseFont)));
             }
             if (StringUtils.hasText(model.basicContractNote())) {
-                closing.add(FormLayout.paragraph(model.labels().remarks() + ": "
+                closing.add(FormLayout.paragraph(model.labels().remarks()
+                        + FormFormats.labelSeparator(targetLocale)
                         + model.basicContractNote(), FormLayout.normalFont(baseFont)));
             }
             if (issuer != null && StringUtils.hasText(issuer.defaultRemarks())) {
@@ -318,20 +319,23 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
     /** 取引条件の行（作業場所／契約形態／精算単位／支払条件）。 */
     private static List<String> terms(SalesOrder order, Labels labels, Locale locale) {
         List<String> terms = new ArrayList<>();
+        String sep = FormFormats.labelSeparator(locale);
         if (StringUtils.hasText(order.getWorkLocation())) {
-            terms.add(labels.workLocation() + ": " + order.getWorkLocation().trim());
+            terms.add(labels.workLocation() + sep + order.getWorkLocation().trim());
         }
         if (StringUtils.hasText(order.getContractType())) {
-            terms.add(labels.contractType() + ": " + order.getContractType().trim());
+            terms.add(labels.contractType() + sep + order.getContractType().trim());
         }
         if (order.getSettlementUnitMinutes() != null) {
-            terms.add(labels.settlementUnit() + ": " + order.getSettlementUnitMinutes()
+            terms.add(labels.settlementUnit() + sep + order.getSettlementUnitMinutes()
                     + switch (locale.getLanguage()) { case "en" -> " min units, fractions truncated"; case "ko" -> "분 단위, 엔 미만 절사"; case "zh" -> "分钟单位，不足1日元舍去"; default -> "分単位・円未満切捨て"; });
         }
         if (StringUtils.hasText(order.getPaymentTermsSnapshot())) {
             String label = labels.paymentTerms();
-            terms.add(label + (label.endsWith(":") || label.endsWith("：") ? " " : ": ")
-                    + order.getPaymentTermsSnapshot().trim());
+            // ラベル末尾のコロン（半角・全角どちらでも）は外し、ロケール書式で付け直す
+            String base = label.endsWith(":") || label.endsWith("：")
+                    ? label.substring(0, label.length() - 1) : label;
+            terms.add(base + sep + order.getPaymentTermsSnapshot().trim());
         }
         return List.copyOf(terms);
     }

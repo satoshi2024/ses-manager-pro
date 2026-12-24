@@ -209,10 +209,12 @@ public class OrganizationApiController {
         organizationScopeService.assertAllowedOrganization(existing.getOrganizationId());
         organizationScopeService.assertAllowedOrganization(request.organizationId());
         UserOrganization assignment = UserOrganization.builder()
-                .id(assignmentId).userId(userId).organizationId(request.organizationId())
+                .userId(userId).organizationId(request.organizationId())
                 .positionName(request.positionName()).managerUserId(request.managerUserId())
                 .primaryFlag(request.primaryFlag() == null ? 0 : request.primaryFlag())
                 .validFrom(request.validFrom()).validTo(request.validTo()).build();
+        // BaseEntity.id は @Builder 対象外のため build 後に設定する。
+        assignment.setId(assignmentId);
         return ApiResult.success(organizationService.updateUserOrganization(assignment, request.version()));
     }
 

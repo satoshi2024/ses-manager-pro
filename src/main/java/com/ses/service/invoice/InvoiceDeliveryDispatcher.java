@@ -73,6 +73,11 @@ public class InvoiceDeliveryDispatcher {
      *
      * <p>#1125: EMAIL送付は請求書PDFを添付し、本文に請求書番号・請求金額・
      * 支払期限を書く。PDF生成に失敗したらメール自体を作らない（fail closed）。</p>
+     *
+     * <p>承認transaction内から呼ばれた場合、宛先解決とPDF生成はそのtransaction内で
+     * 行い（失敗すれば承認ごとrollback）、実送信への引き渡しだけを
+     * {@code MailServiceImpl} がcommit後へ遅らせる（PR #1110 review 中1）。
+     * commitが失敗すればメールは送られない。</p>
      */
     public void dispatch(Long invoiceId, Long customerId) {
         Invoice invoice = invoiceId == null ? null : invoiceService.getById(invoiceId);

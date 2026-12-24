@@ -288,16 +288,39 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             // （計画 §4.1、§4.5）。全体epoch行をlock済みのtransactionでも put からは書かせない（W3-15 review P3-5）。
             throw new IllegalStateException("認可キーは updateAll でのみ更新できます: " + key);
         }
-        write(key, value, description, schema);
+        write(key, value, description, schema, false);
     }
 
-    /** schema検証済みのキーを書く（{@link #put} と、全体epochのfenceを通した {@link #updateAll} の共通部分）。 */
-    private void write(String key, String value, String description, ConfigSchema schema) {
+    /**
+     * schema検証済みのキーを書く（{@link #put} と、全体epochのfenceを通した {@link #updateAll} の共通部分）。
+     *
+     * <p>{@code grandfatherUnchanged}（一括保存だけ）は、範囲を狭める前からDBに残っている
+     * 範囲外の既存値を「変更せずそのまま再送」した行を救済する。免除するのは
+     * 数値の範囲（range／min／max）違反だけで、型・選択肢・書式の違反は未変更でも
+     * 免除しない（範囲を狭めた救済であって、不正値全般の追認ではない）。
+     * 認可キー（{@link AuthorizationConfigKeys}）も免除対象から外す。認可述語が読む値の
+     * 不正を一括保存で素通りさせないためで、範囲違反であっても400にする。
+     * 値を変えた場合は従来どおり検証するので、範囲外のまま別の値へ書き換えることは
+     * できない。既存値は残るため、管理者は範囲内の値へ直すか空欄にして保存し直すこと。</p>
+     */
+    private void write(String key, String value, String description, ConfigSchema schema,
+                       boolean grandfatherUnchanged) {
+        SystemConfig existing = systemConfigMapper.selectById(key);
         if (value != null && !value.isBlank()) {
-            validateValue(key, value, schema);
+            try {
+                validateValue(key, value, schema);
+            } catch (BusinessException e) {
+                boolean unchangedExisting = grandfatherUnchanged && existing != null
+                        && Objects.equals(existing.getConfigValue(), value)
+                        && !AuthorizationConfigKeys.contains(key)
+                        && isRangeViolation(e);
+                if (!unchangedExisting) {
+                    throw e;
+                }
+                log.warn("既存の範囲外設定値を未変更のため救済して保存します: key={}", key);
+            }
         }
 
-        SystemConfig existing = systemConfigMapper.selectById(key);
         SystemConfig config = new SystemConfig(key, value, description);
         if (existing == null) {
             systemConfigMapper.insert(config);
@@ -389,7 +412,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                     finalScopeValue = c.getConfigValue();
                 }
                 // 認可キーも含め、全体epoch行をlockしたこの経路だけが内部の書込みを直接呼ぶ（putは認可キーを拒否する）。
-                write(c.getConfigKey(), c.getConfigValue(), c.getDescription(), requireSchema(c.getConfigKey()));
+                write(c.getConfigKey(), c.getConfigValue(), c.getDescription(),
+                        requireSchema(c.getConfigKey()), true);
             }
         }
         if (!authorizationKeys.isEmpty()) {
@@ -414,6 +438,16 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             values.put(key, row == null ? null : row.getConfigValue());
         }
         return values;
+    }
+
+    /** grandfather救済の対象になる範囲違反（range／min／max）か。型・選択肢・書式は対象外。 */
+    private static boolean isRangeViolation(BusinessException e) {
+        return switch (e.getMessageKey() == null ? "" : e.getMessageKey()) {
+            case "error.config.invalidValue.range",
+                 "error.config.invalidValue.min",
+                 "error.config.invalidValue.max" -> true;
+            default -> false;
+        };
     }
 
     /**

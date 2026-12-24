@@ -423,6 +423,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      * 請求書も一緒に移す。純粋取消（rebill_excluded）の返還は対象外。
      * 新請求書の状態は「未送付」のままにし（訂正後の請求書を送る必要がある）、
      * 送付承認で「送付済」へ遷移するときに入金状況へ引き直す（changeStatus）。
+     *
+     * <p>振り替える入金の入金日が属する月が締め済みの場合は、締め済み月の入金行を
+     * 書き換えないため再請求ごと拒否する（締めを解除してから再請求する。運用は
+     * admin-guide 8.1）。振替を取り消す入口は無く、訂正は返還・再請求の通常手続で行う。</p>
      */
     private void transferPaymentsFromReturnedOriginals(Invoice newInvoice,
                                                        List<Long> workRecordIds) {
@@ -478,6 +482,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 BigDecimal value = amount.add(fee);
                 if (value.signum() <= 0) {
                     continue;
+                }
+                // 締め済み月の入金行は書き換えない。入金日の月の締め行をロックして
+                // 確認し、締め済みなら再請求全体を止める（transactionで巻き戻る）。
+                if (payment.getPaidDate() != null) {
+                    checkClosing(java.time.YearMonth.from(payment.getPaidDate()).toString());
                 }
                 BigDecimal moveValue = value.min(capacity);
                 String note = "全額返還に伴う入金振替（振替元: "

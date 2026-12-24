@@ -9,6 +9,7 @@ import com.ses.entity.ComplianceFinding;
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.ContractComplianceSnapshot;
+import com.ses.entity.ContractComplianceWorkerSnapshot;
 import com.ses.entity.CustomerContact;
 import com.ses.entity.Document;
 import com.ses.entity.DocumentDelivery;

@@ -625,7 +625,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
         if (externalId == null || externalId.isBlank() || objectType == null) return false;
         try {
             connection = requireAuthoritativeConnection(connection);
-        } catch (IllegalStateException e) {
+        } catch (IllegalStateException | BusinessException e) {
+            // freee無効時（#1183）はBusinessExceptionになる。boolean経路は通信せずfalse（fail-closed）。
             log.warn("freee master verification skipped: error_code=CONNECTION_COMPANY_ID_INVALID");
             return false;
         }

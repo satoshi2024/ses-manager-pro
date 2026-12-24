@@ -334,6 +334,13 @@ public class ProposalApiController {
 
         Map<String, String> params = proposalMailParams(proposal, engineer, project, customer);
         mergeUserVariables(params, req.get("variables"));
+        if (!com.ses.service.security.EngineerPiiVisibility.canView()) {
+            // 性別・年齢は管理者・HRだけ（#1119）。自動解決しないだけでなく、
+            // 画面入力（variables）で補って送ることもさせない。テンプレートが
+            // {gender}/{age} を使う場合は未解決としてプレビューに出し、送信を止める。
+            params.put("gender", "");
+            params.put("age", "");
+        }
 
         if (templateId == -1L) {
             // AI提案文面を使用する。変数が残っていれば同じく止める（#1172）。
@@ -371,6 +378,15 @@ public class ProposalApiController {
     /**
      * 画面で入力された変数を、自動解決できなかった分だけ補う。
      * 自動解決済みの値（要員名など）は上書きさせない（なりすまし・誤入力防止）。
+     *
+     * <p>自動解決値は camelCase（{@code senderName}）で入る一方、テンプレートと
+     * 画面の正式な変数名は snake_case（{@code sender_name}）で、
+     * {@code TemplateRenderer} は完全一致を相互変換より先に使う。そのため
+     * 入力キーと既存キーの両方を正規化して同じ変数かどうかを判定しないと、
+     * {@code sender_name} の入力が自動解決値を上書きしてしまう（PR #1110 review 中2）。
+     * 補うときは snake_case と camelCase の両表記へ同じ値を入れる。片方だけだと、
+     * 空値で入っている他方の表記が完全一致で先に引かれて入力値が使われないため。
+     * 同じ変数の表記違いが複数送られた場合は先に補った値を優先し、後続では上書きしない。
      */
     private static void mergeUserVariables(Map<String, String> params, Object variables) {
         if (!(variables instanceof Map<?, ?> map)) {
@@ -385,11 +401,73 @@ public class ProposalApiController {
             if (!name.matches("[A-Za-z][A-Za-z0-9_]*") || text.isEmpty()) {
                 return;
             }
-            String existing = params.get(name);
-            if (existing == null || existing.isBlank()) {
-                params.put(name, text);
+            String snake = normalizeVariableName(name);
+            String equivalence = variableEquivalenceKey(snake);
+            boolean alreadyResolved = params.entrySet().stream()
+                    .anyMatch(entry -> equivalence.equals(variableEquivalenceKey(entry.getKey()))
+                            && entry.getValue() != null && !entry.getValue().isBlank());
+            if (alreadyResolved) {
+                return;
             }
+            params.put(snake, text);
+            params.put(snakeToCamel(snake), text);
         });
+    }
+
+    /**
+     * 変数名を snake_case へ正規化する（{@code senderName}・{@code SenderName}・
+     * {@code SENDER_NAME}・{@code sender__name} はいずれも {@code sender_name}。
+     * 末尾の数字は区切るため {@code interviewDate1} は {@code interview_date_1}）。
+     */
+    private static String normalizeVariableName(String name) {
+        StringBuilder out = new StringBuilder(name.length() + 4);
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '_') {
+                if (!out.isEmpty() && out.charAt(out.length() - 1) != '_') {
+                    out.append('_');
+                }
+            } else if (Character.isDigit(c) && i > 0
+                    && Character.isLetter(name.charAt(i - 1))
+                    && out.charAt(out.length() - 1) != '_') {
+                out.append('_').append(c);
+            } else if (Character.isUpperCase(c)) {
+                if (!out.isEmpty() && out.charAt(out.length() - 1) != '_'
+                        && (Character.isLowerCase(name.charAt(i - 1))
+                                || Character.isDigit(name.charAt(i - 1)))) {
+                    out.append('_');
+                }
+                out.append(Character.toLowerCase(c));
+            } else {
+                out.append(Character.toLowerCase(c));
+            }
+        }
+        while (!out.isEmpty() && out.charAt(out.length() - 1) == '_') {
+            out.deleteCharAt(out.length() - 1);
+        }
+        return out.toString();
+    }
+
+    /** 表記違いを同一変数とみなすための比較キー（区切りと大文字小文字を落とす）。 */
+    private static String variableEquivalenceKey(String name) {
+        return name == null ? "" : name.replace("_", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String snakeToCamel(String snake) {
+        StringBuilder out = new StringBuilder(snake.length());
+        boolean upper = false;
+        for (int i = 0; i < snake.length(); i++) {
+            char c = snake.charAt(i);
+            if (c == '_') {
+                upper = true;
+            } else if (upper) {
+                out.append(Character.toUpperCase(c));
+                upper = false;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     /**
@@ -415,8 +493,10 @@ public class ProposalApiController {
                 : engineer != null ? engineer.getExpectedUnitPrice() : null;
         params.put("expectedPrice", price != null
                 ? price.divide(java.math.BigDecimal.valueOf(10000)).stripTrailingZeros().toPlainString() : "");
-        params.put("gender", engineer != null ? nullToEmpty(engineer.getGender()) : "");
-        params.put("age", engineer != null && engineer.getBirthDate() != null
+        // 性別・年齢は管理者・HRだけ解決する（#1119。営業の提案業務には要らない）。
+        boolean canViewPii = com.ses.service.security.EngineerPiiVisibility.canView();
+        params.put("gender", canViewPii && engineer != null ? nullToEmpty(engineer.getGender()) : "");
+        params.put("age", canViewPii && engineer != null && engineer.getBirthDate() != null
                 ? String.valueOf(java.time.Period.between(engineer.getBirthDate(), java.time.LocalDate.now()).getYears()) : "");
         params.put("experienceYears", engineer != null && engineer.getExperienceYears() != null
                 ? String.valueOf(engineer.getExperienceYears()) : "");

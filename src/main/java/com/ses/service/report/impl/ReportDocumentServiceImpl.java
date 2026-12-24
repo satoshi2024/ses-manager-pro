@@ -229,7 +229,7 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
         if (node.isObject() || node.isArray()) {
             if (node.isEmpty()) {
                 if (!prefix.isEmpty()) {
-                    lines.add(prefix + ":");
+                    lines.add(prefix + com.ses.common.form.FormFormats.colonMark(locale));
                 }
                 return;
             }
@@ -245,7 +245,8 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
             return;
         }
         String display = scalarLabel(node, locale);
-        lines.add(prefix.isEmpty() ? display : prefix + ": " + display);
+        lines.add(prefix.isEmpty() ? display
+                : prefix + com.ses.common.form.FormFormats.labelSeparator(locale) + display);
     }
 
     private String joinPrefix(String prefix, String label) {
@@ -298,11 +299,12 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
                 document.add(new Paragraph("", font));
                 document.add(new Paragraph(sectionLabel(section, locale) + " [" + factTypeLabel(section, locale)
                         + "/" + confirmationLabel(section, locale) + "]", new Font(baseFont, 11, Font.BOLD)));
-                document.add(new Paragraph(label("managementReport.status", "状態", locale) + ": "
+                String sep = com.ses.common.form.FormFormats.labelSeparator(locale);
+                document.add(new Paragraph(label("managementReport.status", "状態", locale) + sep
                         + statusLabel(section, locale)
-                        + " / " + label("managementReport.dataAsOf", "データ基準日時", locale) + ": "
+                        + " / " + label("managementReport.dataAsOf", "データ基準日時", locale) + sep
                         + dateTimeLabel(section.getDataAsOfAt())
-                        + " / " + label("managementReport.hash", "検証コード", locale) + ": "
+                        + " / " + label("managementReport.hash", "検証コード", locale) + sep
                         + nullToEmpty(section.getSnapshotHash()), font));
                 for (String line : valueLines(section.getValueJson(), locale)) {
                     Paragraph value = new Paragraph();

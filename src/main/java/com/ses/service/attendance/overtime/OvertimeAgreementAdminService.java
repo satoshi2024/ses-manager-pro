@@ -74,7 +74,8 @@ public class OvertimeAgreementAdminService {
         if (request.getVersion() == null || !request.getVersion().equals(agreement.getVersion())) {
             throw BusinessException.of(409, "overtimeAgreement.error.versionConflict");
         }
-        validate(request, id);
+        // 法人を移す変更でも旧・新どちらの法人でも重複を作らないよう、両方を錠にかける。
+        validate(request, id, agreement.getLegalEntityId());
         applyRequest(agreement, request);
         // update-strategy: not_null のため、上限や適用終了を空欄へ戻す変更は
         // updateById では書けない。全項目を明示して version 条件付きで更新する。
@@ -118,6 +119,11 @@ public class OvertimeAgreementAdminService {
     }
 
     private void validate(OvertimeAgreementSaveRequest request, Long excludeId) {
+        validate(request, excludeId, null);
+    }
+
+    private void validate(OvertimeAgreementSaveRequest request, Long excludeId,
+                          Long alsoLockLegalEntityId) {
         if (request.getValidFrom() == null || request.getValidFrom().getDayOfMonth() != 1) {
             throw BusinessException.of(400, "overtimeAgreement.validation.validFromMonthStart");
         }
@@ -126,10 +132,25 @@ public class OvertimeAgreementAdminService {
         }
         // 法人マスタは未導入で m_organization_unit.legal_entity_id が唯一の法人識別子。
         // 組織のどこにも現れない法人 ID は、判定対象の要員が居ない行になるため拒否する。
-        long knownLegalEntity = organizationUnitMapper.selectCount(
-                new LambdaQueryWrapper<OrganizationUnit>()
-                        .eq(OrganizationUnit::getLegalEntityId, request.getLegalEntityId()));
-        if (knownLegalEntity == 0) {
+        // あわせて同じ法人の組織行をX lockし、期間重複の確認→登録を法人単位で直列化する
+        // （lockが無いと同時登録が互いの未commit行を見ず、重複を許してしまう）。
+        // 旧・新の法人が異なる場合は法人ID昇順にlockしてdeadlockを避ける。
+        java.util.TreeSet<Long> legalEntityIdsToLock = new java.util.TreeSet<>();
+        if (request.getLegalEntityId() != null) {
+            legalEntityIdsToLock.add(request.getLegalEntityId());
+        }
+        if (alsoLockLegalEntityId != null) {
+            legalEntityIdsToLock.add(alsoLockLegalEntityId);
+        }
+        boolean knownLegalEntity = false;
+        for (Long legalEntityId : legalEntityIdsToLock) {
+            List<Long> lockedUnitIds = organizationUnitMapper.lockIdsByLegalEntityId(legalEntityId);
+            if (legalEntityId.equals(request.getLegalEntityId())
+                    && lockedUnitIds != null && !lockedUnitIds.isEmpty()) {
+                knownLegalEntity = true;
+            }
+        }
+        if (!knownLegalEntity) {
             throw BusinessException.of(400, "overtimeAgreement.validation.legalEntityUnknown");
         }
         LocalDate from = request.getValidFrom();

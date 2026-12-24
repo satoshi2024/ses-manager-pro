@@ -28,4 +28,13 @@ public interface OrganizationUnitMapper extends BaseMapper<OrganizationUnit> {
     @Select("<script>SELECT id FROM m_organization_unit WHERE id = #{id} "
             + "<choose><when test='exclusive'>FOR UPDATE</when><otherwise>FOR SHARE</otherwise></choose></script>")
     Long lockReferencedRow(@Param("id") long id, @Param("exclusive") boolean exclusive);
+
+    /**
+     * 法人に属する組織行をID昇順にX lockする（36協定の期間重複検査の直列化用）。
+     * 法人マスタが無いため、同じ法人の組織行が「法人単位の錠」の代わりになる。
+     * 行が1件も無ければ空（未知の法人）。
+     */
+    @Select("SELECT id FROM m_organization_unit WHERE legal_entity_id = #{legalEntityId} "
+            + "AND deleted_flag = 0 ORDER BY id FOR UPDATE")
+    java.util.List<Long> lockIdsByLegalEntityId(@Param("legalEntityId") Long legalEntityId);
 }

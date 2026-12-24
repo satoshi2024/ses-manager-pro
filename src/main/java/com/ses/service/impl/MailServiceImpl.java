@@ -53,6 +53,13 @@ public class MailServiceImpl implements MailService {
     /** 差出人の表示名の供給元（company.name）。未配線sliceではnull（#1231）。 */
     @Autowired(required = false)
     private com.ses.service.SystemConfigService systemConfigService;
+    /**
+     * commit後の受付失敗を配信履歴へ書くためのtransaction manager。
+     * afterCommit中のDB書込みは完了済みtransactionのresourceに参加してしまうため、
+     * REQUIRES_NEWで書く。未配線slice・単体テストではnull。
+     */
+    @Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
     /** 差出人の表示名の明示設定（app.mail.from-name / MAIL_FROM_NAME）。空なら会社名設定を使う（#1231）。 */
     @Value("${app.mail.from-name:}")
     private String fromName;
@@ -215,14 +222,92 @@ public class MailServiceImpl implements MailService {
         MailDelivery handoff = copyForSend(delivery);
         handoff.setBody(originalBody);
         handoff.setAttachment(attachment);
-        // thisで直接呼ぶと@Asyncのproxyを通らず、呼出元のthreadでSMTP送信まで行ってしまう。
-        MailService self = selfProvider == null ? null : selfProvider.getIfAvailable();
-        if (self != null) {
-            self.executeSend(handoff, tenantId);
-        } else {
-            executeSend(handoff, tenantId); // Springを使わない単体テスト向け（同期実行）
-        }
+        dispatchAfterCommit(handoff, tenantId);
         return accepted;
+    }
+
+    /**
+     * 実送信（{@code executeSend}）への引き渡しを呼出元transactionのcommit後に行う
+     * （PR #1110 review 中1。請求書の承認送付が該当）。
+     *
+     * <p>宛先解決・PDF生成・配信履歴（QUEUED）のinsertは呼出元transaction内で
+     * 終わらせ、失敗すれば承認ごとrollbackする。一方、送信だけは取り消せないため、
+     * commit前に非同期送信を始めると、その後の通知処理やcommitの失敗で承認と
+     * 「送付済」がrollbackされても顧客へメールが届いてしまう。また非同期側が
+     * 未commitの配信履歴行を更新しようとして結果を記録できないこともある。
+     * commit後に引き渡せば、rollback時は送信されず、配信履歴もcommit済みの行を
+     * 更新できる。transactionが無い呼出（直接API・定時処理等）は従来どおり即時送信する。
+     *
+     * <p>commit後の非同期受付失敗（executor満杯等）は、確定済みの呼出元結果を
+     * 変えないようここで捕捉する。ただし配信履歴をQUEUEDのまま残すと、
+     * 送信待ちと区別が付かず失敗が見えないため、FAILED・失敗日時・エラー種別を
+     * 配信履歴へ書いて可視化する（再送・手動確認の対象になる）。
+     */
+    private void dispatchAfterCommit(MailDelivery handoff, String tenantId) {
+        Runnable dispatch = () -> {
+            // thisで直接呼ぶと@Asyncのproxyを通らず、呼出元のthreadでSMTP送信まで行ってしまう。
+            MailService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+            if (self != null) {
+                self.executeSend(handoff, tenantId);
+            } else {
+                executeSend(handoff, tenantId); // Springを使わない単体テスト向け（同期実行）
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isActualTransactionActive()
+                && org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    try {
+                                        dispatch.run();
+                                    } catch (RuntimeException e) {
+                                        log.error("commit後のメール送信受付に失敗しました"
+                                                        + "（配信履歴をFAILEDにします）: deliveryId={} errorType={}",
+                                                handoff.getId(), e.getClass().getSimpleName());
+                                        markDispatchFailed(handoff, e);
+                                    }
+                                }
+                            });
+        } else {
+            dispatch.run();
+        }
+    }
+
+    /**
+     * commit後の受付失敗を配信履歴へFAILEDとして書く。
+     *
+     * <p>afterCommitの時点では元のtransactionの接続はまだpoolへ返っておらず、
+     * そのままmapperを呼ぶと完了済みtransactionのresourceに参加して書込みが
+     * commitされないことがあるため、transaction managerがあればREQUIRES_NEWで書く。
+     * 書込み自体が失敗しても、確定済みの呼出元結果を変えないよう例外は外へ出さず、
+     * ログだけ残す（その場合はQUEUEDのまま残る）。本文は {@link #persistResult} が
+     * tokenを伏せてから書くので、原文がDBへ書き戻ることはない。</p>
+     */
+    private void markDispatchFailed(MailDelivery handoff, RuntimeException cause) {
+        handoff.setStatus("FAILED");
+        handoff.setFailedAt(java.time.LocalDateTime.now());
+        handoff.setErrorMessage(safeErrorMessage(cause));
+        if (mailDeliveryMapper == null) {
+            return;
+        }
+        try {
+            if (transactionManager == null) {
+                persistResult(handoff);
+                return;
+            }
+            org.springframework.transaction.support.TransactionTemplate requiresNew =
+                    new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            requiresNew.setPropagationBehavior(
+                    org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            requiresNew.executeWithoutResult(status -> persistResult(handoff));
+        } catch (RuntimeException e) {
+            log.error("メール受付失敗を配信履歴へ書けませんでした: deliveryId={} errorType={}",
+                    handoff.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /** 非同期送信へ渡す配信履歴の複製（呼出元のオブジェクトと状態を共有しない）。 */
@@ -248,12 +333,12 @@ public class MailServiceImpl implements MailService {
         return copy;
     }
 
-    /** 実際の SMTP 呼び出し。send() が作成した履歴を必ず結果で更新する。 */
     /** 旧呼出し口は現在の明示tenantを要求し、非同期処理には値を引数で渡す。 */
     public void executeSend(MailDelivery delivery) {
         executeSend(delivery, AccountingTenantContextHolder.requireTenantContext());
     }
 
+    /** 実際の SMTP 呼び出し。send() が作成した履歴を必ず結果で更新する。 */
     @Override
     @Async
     public void executeSend(MailDelivery delivery, String tenantId) {

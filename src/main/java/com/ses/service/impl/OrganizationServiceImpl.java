@@ -1497,13 +1497,13 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         }
     }
 
-    /** 今日時点の主所属へ要員台帳を同期し直す（主所属の解除・期間削除・主所属外しの後。#1140）。 */
     /** 終了済みの過去期間の登録・訂正で現在の台帳所属を動かさないための判定。 */
     private boolean isCurrentOrFuture(UserOrganization assignment) {
         return assignment.getValidTo() == null
                 || !assignment.getValidTo().isBefore(LocalDate.now());
     }
 
+    /** 今日時点の主所属へ要員台帳を同期し直す（主所属の解除・期間削除・主所属外しの後。#1140）。 */
     private void syncEngineerOrganizationFromPrimary(Long userId, Engineer linkedEngineer) {
         if (linkedEngineer == null || userId == null) {
             return;

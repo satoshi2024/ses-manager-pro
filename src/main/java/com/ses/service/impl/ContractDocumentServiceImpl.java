@@ -173,8 +173,10 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
             // フッタ（契約番号・n/全体）と末尾の甲乙署名欄を付ける（#829）。
             // 生成時点は下書きのため電子署名表示は付けない（締結済みPDFはCloudSign artifact）。
             com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+            // 署名欄ラベルは表示言語で解決するため、区切りコロンの書式も同じ言語で渡す
             ContractTemplatePdfRenderer renderer = new ContractTemplatePdfRenderer(
-                    baseFont, c.getContractNo(), signatureLabels());
+                    baseFont, c.getContractNo(), signatureLabels(),
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
             ContractTemplatePdfRenderer.Signature signature = new ContractTemplatePdfRenderer.Signature(
                     resolved.partyA(), resolved.partyB(), false, null);
             try (java.io.OutputStream out = Files.newOutputStream(pdf)) {

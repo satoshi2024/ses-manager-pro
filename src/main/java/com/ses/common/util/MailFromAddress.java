@@ -1,6 +1,5 @@
 package com.ses.common.util;
 
-import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 
 import java.nio.charset.StandardCharsets;
@@ -41,7 +40,7 @@ public final class MailFromAddress {
         }
         try {
             return new InternetAddress(address, name, StandardCharsets.UTF_8.name()).toString();
-        } catch (AddressException | java.io.UnsupportedEncodingException e) {
+        } catch (java.io.UnsupportedEncodingException e) {
             return address;
         }
     }
