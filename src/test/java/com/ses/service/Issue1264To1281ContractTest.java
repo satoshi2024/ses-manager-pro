@@ -74,6 +74,19 @@ class Issue1264To1281ContractTest {
         assertThatThrownBy(() -> laborAgreementService.createAgreement(request))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getMessageKey()).isEqualTo("laborAgreement.error.duplicate"));
+
+        // 範囲の違う協定を、編集で同じ範囲へ変えることもできない。重複しない編集は通る。
+        request.setTargetScope("別の対象範囲");
+        var other = laborAgreementService.createAgreement(request);
+        request.setVersion(other.getVersion());
+        request.setTargetScope("架空の対象範囲");
+        assertThatThrownBy(() -> laborAgreementService.updateAgreement(other.getId(), request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("laborAgreement.error.duplicate"));
+        request.setTargetScope("別の対象範囲");
+        request.setCounterpartyName("架空の代表者（改）");
+        assertThat(laborAgreementService.updateAgreement(other.getId(), request).getCounterpartyName())
+                .isEqualTo("架空の代表者（改）");
     }
 
     private long contract(long engineerId, String start, String end, String status) {

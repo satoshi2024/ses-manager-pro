@@ -126,18 +126,23 @@ public final class AiPiiMasker {
     private static final Pattern SUFFIXED_BIRTH_DATE = Pattern.compile(
             "(?:" + ANY_DATE + ")(?=\\s?(?:生まれ|うまれ|" + BORN_SUFFIX + ")|\\s?\\)?\\s?生まれ)");
     /** 口座番号の直後に来たら、番号ではなく日付・数量・金額とみなす文字。 */
-    private static final String NOT_ACCOUNT_TAIL = "(?![0-9/年月円万名件本])";
+    private static final String NOT_ACCOUNT_TAIL = "(?![0-9/年月円万千名人件本行台社個])";
     /**
      * 口座番号（#1273）。「口座番号」の見出しがあれば桁数を問わず伏せる。「口座」「普通」だけのときは、
-     * 「口座管理システム 2019/04」のような経歴の日付・数量を消さないよう、番号らしい桁数に限る。
+     * 「口座管理システム 2019/04」のような経歴の日付・数量を消さないよう、番号が直後に続くか、
+     * 間に銀行・支店・預金種別があるときに4桁以上（西暦を除く）を、それ以外は7桁だけを伏せる。
      */
     private static final Pattern BANK_ACCOUNT = Pattern.compile(
             "(?i)((?:口座番号|account\\s?(?:number|no\\.?)|账号|계좌(?:번호)?)[^0-9\\n]{0,16})"
                     + "[0-9]{3,8}(?:[- ][0-9]{2,8}){0,2}" + NOT_ACCOUNT_TAIL);
+    private static final String DEPOSIT_TYPE = "(?:普通|当座|貯蓄)(?:預金|口座)?(?:口座)?(?:番号)?";
+    private static final String ACCOUNT_SEPARATOR = "[\\s:/=はがNo.#()]{0,6}";
     private static final Pattern BANK_ACCOUNT_WITHOUT_LABEL = Pattern.compile(
-            "(口座[^0-9\\n]{0,16}(?:[0-9]{3,4}[- ])?(?=[0-9]{7}(?![0-9]))"
-                    + "|(?:普通|当座|貯蓄)(?:預金|口座)?(?:口座)?(?:番号)?[\\s:/=はNo.#]{0,6}(?:[0-9]{3,4}[- ])?)"
-                    + "[0-9]{6,8}" + NOT_ACCOUNT_TAIL);
+            "((?:口座" + ACCOUNT_SEPARATOR
+                    + "|口座[^0-9\\n]{0,24}(?:銀行|信用金庫|信金|信用組合|農協|支店|本店)" + ACCOUNT_SEPARATOR
+                    + "|" + DEPOSIT_TYPE + ACCOUNT_SEPARATOR + ")(?:[0-9]{3,4}[- ])?)"
+                    + "(?!(?:19|20)[0-9]{2}(?![0-9]))[0-9]{4,8}" + NOT_ACCOUNT_TAIL
+                    + "|(口座[^0-9\\n]{0,16})[0-9]{7}" + NOT_ACCOUNT_TAIL);
     private static final Pattern POST_BANK_ACCOUNT = Pattern.compile(
             "(記号[^0-9\\n]{0,6})[0-9]{5}([^0-9\\n]{0,10}番号[^0-9\\n]{0,6})[0-9]{2,8}(?![0-9])");
     /** ハイフン類（U+2010等を含む。NFKCで半角化されないものも拾う。郵便番号・番地で共用）。 */
@@ -373,7 +378,8 @@ public final class AiPiiMasker {
         text = SUFFIXED_BIRTH_DATE.matcher(text).replaceAll("[MASKED]");
         text = POST_BANK_ACCOUNT.matcher(text).replaceAll("$1[MASKED]$2[MASKED]");
         text = BANK_ACCOUNT.matcher(text).replaceAll("$1[MASKED]");
-        text = BANK_ACCOUNT_WITHOUT_LABEL.matcher(text).replaceAll("$1[MASKED]");
+        text = BANK_ACCOUNT_WITHOUT_LABEL.matcher(text).replaceAll(match -> Matcher.quoteReplacement(
+                (match.group(1) != null ? match.group(1) : match.group(2)) + "[MASKED]"));
         if (mayContainAddress(text)) {
             text = ADDRESS.matcher(text).replaceAll("[MASKED]");
         }

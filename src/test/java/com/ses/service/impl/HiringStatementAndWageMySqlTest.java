@@ -51,6 +51,7 @@ class HiringStatementAndWageMySqlTest {
 
     @Autowired private ComplianceDocumentService complianceDocumentService;
     @Autowired private DispatchMarginService dispatchMarginService;
+    @Autowired private com.ses.service.DispatchOfficeService dispatchOfficeService;
     @Autowired private SystemConfigService systemConfigService;
     @Autowired private ComplianceMappingCanonicalizer canonicalizer;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -132,6 +133,37 @@ class HiringStatementAndWageMySqlTest {
         }
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_dispatch_wage_monthly WHERE engineer_id=?",
                 Integer.class, engineerId)).isEqualTo(1);
+    }
+
+    @Test
+    void 法人未設定の同名の事業所を同時に登録しても1件だけ残る() throws Exception {
+        CountDownLatch go = new CountDownLatch(1);
+        Callable<Integer> create = () -> {
+            TenantTestSecurity.bindAs("default", "HR");
+            try {
+                var request = new com.ses.dto.dispatch.DispatchOfficeSaveRequest();
+                request.setName("架空同時登録事業所");
+                go.await();
+                dispatchOfficeService.createOffice(request);
+                return 200;
+            } catch (BusinessException e) {
+                return e.getCode();
+            } finally {
+                TenantTestSecurity.clear();
+            }
+        };
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> first = executor.submit(create);
+            Future<Integer> second = executor.submit(create);
+            go.countDown();
+            assertThat(List.of(first.get(60, TimeUnit.SECONDS), second.get(60, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_dispatch_office WHERE name='架空同時登録事業所'",
+                Integer.class)).isEqualTo(1);
     }
 
     private long engineer(String name) {

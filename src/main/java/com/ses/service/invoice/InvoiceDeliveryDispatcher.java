@@ -113,6 +113,13 @@ public class InvoiceDeliveryDispatcher {
         }
     }
 
+    /** 顧客の送付方法がメールであることを確かめる。画面からの再送の前に使う（#1266）。 */
+    public void assertMailDelivery(Long customerId) {
+        if (!"EMAIL".equalsIgnoreCase(requireCustomer(customerId).getDeliveryPreference())) {
+            throw BusinessException.of(409, "error.invoice.resendNotEmail");
+        }
+    }
+
     /** 送付メールの本文。どの請求書か分かるよう番号・金額・支払期限を必ず入れる（#1125）。 */
     static String invoiceMailBody(InvoiceDetailDto detail) {
         StringBuilder body = new StringBuilder();

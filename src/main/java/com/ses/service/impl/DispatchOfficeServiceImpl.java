@@ -36,11 +36,13 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
 
     static final String STATUS_ACTIVE = "ACTIVE";
     static final String STATUS_INACTIVE = "INACTIVE";
+    /** 事業所の登録・変更を直列にするための行。法人が未設定でも必ずある、派遣の設定行（V249）を使う。 */
+    static final String OFFICE_LOCK_CONFIG_KEY = "dispatch.margin.fee-tax-included";
 
     private final DispatchOfficeMapper dispatchOfficeMapper;
     private final ComplianceTenantResolver tenantResolver;
     private final IssuerProfileService issuerProfileService;
-    private final com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
+    private final com.ses.mapper.SystemConfigMapper systemConfigMapper;
 
     @Override
     public List<DispatchOffice> listOffices() {
@@ -65,15 +67,12 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchOffice createOffice(DispatchOfficeSaveRequest request) {
         assertAdminOrHr();
-        // 保存の二度押しで同じ事業所が2件できないよう、法人ごとに登録を直列にする（#1121）。
-        if (request.getLegalEntityId() != null) {
-            organizationUnitMapper.lockIdsByLegalEntityId(request.getLegalEntityId());
-        }
+        lockOfficeRegistration();
         DispatchOffice office = new DispatchOffice();
         office.setTenantId(tenantId());
         assertLegalEntity(request.getLegalEntityId(), null);
         applyRequest(office, request, false);
-        assertNoDuplicateOffice(office);
+        assertNoDuplicateOffice(office, null);
         office.setVersion(0);
         dispatchOfficeMapper.insert(office);
         if (Integer.valueOf(1).equals(office.getDefaultFlag())) {
@@ -86,13 +85,21 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchOffice updateOffice(Long id, DispatchOfficeSaveRequest request) {
         assertAdminOrHr();
+        lockOfficeRegistration();
         DispatchOffice office = requireOffice(id);
         // versionが無い・古い保存は上書きせず409にする（先に保存した人の変更を守る）。
         if (request.getVersion() == null || !request.getVersion().equals(office.getVersion())) {
             throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
         }
         assertLegalEntity(request.getLegalEntityId(), office.getLegalEntityId());
+        String previousName = office.getName();
+        Long previousLegalEntityId = office.getLegalEntityId();
         applyRequest(office, request, true);
+        // 名前か法人を変えたときだけ調べる。以前から重複している行も、他の項目は直せるようにする。
+        if (!Objects.equals(previousName, office.getName())
+                || !Objects.equals(previousLegalEntityId, office.getLegalEntityId())) {
+            assertNoDuplicateOffice(office, office.getId());
+        }
         if (dispatchOfficeMapper.updateById(office) == 0) {
             throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
         }
@@ -122,11 +129,20 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
         }
     }
 
-    /** 同じ法人に同じ名前の事業所が既にあれば止める。 */
-    private void assertNoDuplicateOffice(DispatchOffice office) {
+    /**
+     * 同時の登録・変更で同じ事業所が2件できないよう直列にする（#1121）。
+     * 後の重複確認が先の登録を見落とさないよう、他の読取りより先に呼ぶ。
+     */
+    private void lockOfficeRegistration() {
+        systemConfigMapper.selectByIdForUpdate(OFFICE_LOCK_CONFIG_KEY);
+    }
+
+    /** 同じ法人に同じ名前の事業所が既にあれば止める（selfIdは変更中の自分自身）。 */
+    private void assertNoDuplicateOffice(DispatchOffice office, Long selfId) {
         LambdaQueryWrapper<DispatchOffice> wrapper = new LambdaQueryWrapper<DispatchOffice>()
                 .eq(DispatchOffice::getTenantId, office.getTenantId())
-                .eq(DispatchOffice::getName, office.getName());
+                .eq(DispatchOffice::getName, office.getName())
+                .ne(selfId != null, DispatchOffice::getId, selfId);
         if (office.getLegalEntityId() == null) {
             wrapper.isNull(DispatchOffice::getLegalEntityId);
         } else {

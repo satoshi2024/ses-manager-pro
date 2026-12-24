@@ -94,7 +94,7 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         LaborAgreement agreement = new LaborAgreement();
         agreement.setTenantId(tenantId());
         applyRequest(agreement, request);
-        assertNoDuplicateAgreement(agreement);
+        assertNoDuplicateAgreement(agreement, null);
         agreement.setVersion(0);
         laborAgreementMapper.insert(agreement);
         return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
@@ -104,6 +104,9 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     @Transactional(rollbackFor = Exception.class)
     public LaborAgreementDto updateAgreement(Long id, LaborAgreementSaveRequest request) {
         TreatmentAccess.assertAdminOrHr();
+        if (request.getDispatchOfficeId() != null) {
+            dispatchOfficeMapper.lockById(tenantId(), request.getDispatchOfficeId());
+        }
         LaborAgreement agreement = requireAgreement(id);
         if (request.getVersion() == null || !request.getVersion().equals(agreement.getVersion())) {
             throw BusinessException.of(409, "laborAgreement.error.versionConflict");
@@ -121,7 +124,17 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
                 && (agreement.getDocumentId() != null || isUsed(agreement.getId()))) {
             throw BusinessException.of(400, "laborAgreement.error.validToShortened");
         }
+        Long previousOfficeId = agreement.getDispatchOfficeId();
+        String previousScope = emptyToNull(agreement.getTargetScope());
+        LocalDate previousValidFrom = agreement.getValidFrom();
         applyRequest(agreement, request);
+        // 重複を決める項目を変えたときだけ調べる。以前から重複している行も、他の項目は直せるようにする。
+        if (!java.util.Objects.equals(previousOfficeId, agreement.getDispatchOfficeId())
+                || !java.util.Objects.equals(previousScope, agreement.getTargetScope())
+                || !java.util.Objects.equals(previousValidFrom, agreement.getValidFrom())
+                || !java.util.Objects.equals(previousValidTo, agreement.getValidTo())) {
+            assertNoDuplicateAgreement(agreement, agreement.getId());
+        }
         if (laborAgreementMapper.updateById(agreement) == 0) {
             throw BusinessException.of(409, "laborAgreement.error.versionConflict");
         }
@@ -299,13 +312,14 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     }
 
     /** 事業所・対象範囲・有効期間が同じ協定が既にあれば止める（対象範囲の違う協定は並べられる）。 */
-    private void assertNoDuplicateAgreement(LaborAgreement agreement) {
+    private void assertNoDuplicateAgreement(LaborAgreement agreement, Long selfId) {
         boolean duplicated = laborAgreementMapper.selectList(new LambdaQueryWrapper<LaborAgreement>()
                         .eq(LaborAgreement::getTenantId, agreement.getTenantId())
                         .eq(LaborAgreement::getDispatchOfficeId, agreement.getDispatchOfficeId())
                         .eq(LaborAgreement::getValidFrom, agreement.getValidFrom())
                         .eq(LaborAgreement::getValidTo, agreement.getValidTo()))
-                .stream().anyMatch(existing -> java.util.Objects.equals(
+                .stream().filter(existing -> !existing.getId().equals(selfId))
+                .anyMatch(existing -> java.util.Objects.equals(
                         emptyToNull(existing.getTargetScope()), agreement.getTargetScope()));
         if (duplicated) {
             throw BusinessException.of(409, "laborAgreement.error.duplicate");

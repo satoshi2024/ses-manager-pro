@@ -40,7 +40,8 @@ class Issue1273And1280AiTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"口座番号は1234567です", "みずほ銀行 渋谷支店 普通 1234567", "普通預金 1234567",
-            "口座番号：１２３４５６７", "口座: みずほ銀行 渋谷支店 1234567", "記号 12345 番号 1234567"})
+            "口座番号：１２３４５６７", "口座: みずほ銀行 渋谷支店 1234567", "口座 みずほ銀行 渋谷支店 12345",
+            "口座は12345です", "普通 12345", "当座 001-12345", "記号 12345 番号 1234567"})
     void 口座番号を伏せる(String text) {
         assertThat(AiPiiMasker.maskContacts(text)).contains("[MASKED]").doesNotContain("1234567", "12345");
     }
@@ -128,7 +129,7 @@ class Issue1273And1280AiTest {
     @ParameterizedTest
     @ValueSource(strings = {"2019-04-01 生命保険システムの保守", "2019/04/01 生成AIの検証", "2020年4月1日 生体認証の導入",
             "銀行の口座管理システム 2019/04から参画", "証券口座開設システム 500名規模", "口座振替バッチ 1200本",
-            "普通 2020/04から参画"})
+            "普通 2020/04から参画", "普通 2020-04から参画", "口座 2020 年度", "普通 1200行のバッチ", "口座システム 5000 TPS"})
     void 業務経歴の日付と数量は伏せない(String text) {
         assertThat(AiPiiMasker.maskContacts(text)).isEqualTo(text);
     }
