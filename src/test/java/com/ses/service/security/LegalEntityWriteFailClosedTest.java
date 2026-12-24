@@ -76,7 +76,7 @@ class LegalEntityWriteFailClosedTest {
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.save(Customer.builder().companyName("A社").build()));
-        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
+        assertLegalEntityNotAssigned(ex);
     }
 
     @Test
@@ -91,7 +91,7 @@ class LegalEntityWriteFailClosedTest {
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.save(Engineer.builder().fullName("要員A").build()));
-        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
+        assertLegalEntityNotAssigned(ex);
     }
 
     @Test
@@ -108,7 +108,7 @@ class LegalEntityWriteFailClosedTest {
         Invoice invoice = new Invoice();
         invoice.setCustomerId(1L);
         BusinessException ex = assertThrows(BusinessException.class, () -> service.save(invoice));
-        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
+        assertLegalEntityNotAssigned(ex);
     }
 
     @Test
@@ -118,7 +118,13 @@ class LegalEntityWriteFailClosedTest {
                 clock, legalEntityContextService, readiness);
 
         BusinessException ex = assertThrows(BusinessException.class, factory::create);
-        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
+        assertLegalEntityNotAssigned(ex);
+    }
+
+    /** #1062: 法人未割当は、直し方を示す文言キーで拒否する（保存を拒否する fail-closed な動作は同じ）。 */
+    private void assertLegalEntityNotAssigned(BusinessException ex) {
+        assertEquals(403, ex.getCode());
+        assertEquals("error.legalEntity.notAssigned", ex.getMessageKey());
     }
 
     private void authenticate(String tenantId, String role, Long userId) {

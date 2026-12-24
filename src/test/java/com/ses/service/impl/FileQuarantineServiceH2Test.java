@@ -7,6 +7,7 @@ import com.ses.dto.file.QuarantineRescanResult;
 import com.ses.dto.file.QuarantineTargetsDto;
 import com.ses.dto.file.QuarantinedFileDto;
 import com.ses.service.FileQuarantineService;
+import com.ses.service.notification.NotificationMessageText;
 import com.ses.service.security.FileScanResult;
 import com.ses.service.security.FileScanner;
 import com.ses.test.TenantTestSecurity;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.MessageSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,6 +32,8 @@ import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,6 +66,8 @@ class FileQuarantineServiceH2Test {
     private FileScanner scanner;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private MessageSource messageSource;
 
     private long uploader;
 
@@ -141,8 +147,23 @@ class FileQuarantineServiceH2Test {
         assertThat(jdbc.queryForObject("SELECT storage_state FROM t_file_security_metadata WHERE id = ?", String.class, id))
                 .isEqualTo("PUBLISHED");
         assertThat(audits(id)).containsExactly("FILE_RESCAN_REQUESTED", "FILE_RESCAN_CLEAN");
-        assertThat(jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ? AND type = 'FILE_RESCAN'",
-                String.class, uploader)).containsExactly("上げたファイルの検査が終わりました");
+        // #1230: 題名・本文ともkey形式で保存し、表示時に閲覧者の言語で解決する
+        List<Map<String, Object>> notices = jdbc.queryForList(
+                "SELECT title, message FROM t_notification WHERE recipient_user_id = ? AND type = 'FILE_RESCAN'",
+                uploader);
+        assertThat(notices).hasSize(1);
+        String storedTitle = (String) notices.get(0).get("title");
+        String storedMessage = (String) notices.get(0).get("message");
+        assertThat(storedTitle).isEqualTo(
+                NotificationMessageText.keyForm("fileQuarantine.notice.clean.title"));
+        assertThat(storedMessage).isEqualTo(
+                NotificationMessageText.keyForm("fileQuarantine.notice.clean.message"));
+        assertThat(NotificationMessageText.resolveTitle("FILE_RESCAN", storedTitle, messageSource,
+                Locale.JAPANESE, storedTitle)).isEqualTo("上げたファイルの検査が終わりました");
+        assertThat(NotificationMessageText.resolve(storedMessage, messageSource,
+                Locale.JAPANESE, storedMessage))
+                .isEqualTo("検査できなかったファイルを再検査し、安全と確認できました。"
+                        + "登録が完了していない場合は、画面からもう一度上げてください。");
         // もう公開されているので対象外
         assertThat(service.rescan(List.of(id))).containsExactly(new QuarantineRescanResult(id, "SKIPPED"));
     }

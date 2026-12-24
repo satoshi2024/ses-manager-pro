@@ -82,19 +82,44 @@ class ScopeSourceWriterFenceTest {
             // CASで書き戻すため、並行して変わった organization_id 等を旧値へ戻さない（根拠はFOR UPDATEではなくCAS）。
             "com/ses/service/impl/CandidateServiceImpl.java", "EngineerMapper#updateByIdForTenant", 1,
             "com/ses/service/impl/EngineerSkillServiceImpl.java", "EngineerMapper#bumpVersionForTenant", 1,
-            "com/ses/service/impl/EngineerStatusServiceImpl.java", "EngineerMapper#updateById", 3,
+            // 要員statusの自動遷移だけを書く（述語外の列。epochは進めない）。4件とも tenant付きX lock
+            // （selectByIdForUpdateForTenant）で読んだ行の status だけを変えて書き戻す:
+            // 提案作成 Bench→提案中、契約有効化 →稼動中、idle解除 →Bench、
+            // idle解除で進行中提案が残る場合 稼動中→提案中（#1219。稼動契約が無いのに稼動中のままにしない）。
+            "com/ses/service/impl/EngineerStatusServiceImpl.java", "EngineerMapper#updateById", 4,
             // W3-16b/#697（退社完了・復職完了の resigned_at。述語外の列。案件完了のlock planで rank 7 X を
             // 取得済みの行をlock後に読み、versionのCASで書き換える。engineer epochは入れ子の紐付け解除・
             // 担当営業の解除・所属の終了が進める）
             "com/ses/service/lifecycle/impl/LifecycleCaseServiceImpl.java", "EngineerMapper#updateResignedAtForTenant", 2,
             // 接続済み（W3-16a後半、組織・所属）。どれも呼出元のwriterが rank 3 → 6 → 7 → 8 のanchorをlockした後に書く。
-            // 統合（merge）の要員付替（rank 7）・会計履歴（rank 11）。
+            // 統合（merge）の要員付替（rank 7）。
             ORGANIZATION_SERVICE_IMPL, "EngineerMapper#reassignOrganization", 1,
-            ORGANIZATION_SERVICE_IMPL, "EngineerAccountingHistoryMapper#updateById", 2,
-            ORGANIZATION_SERVICE_IMPL, "EngineerAccountingHistoryMapper#insert", 1,
-            // 所属行（rank 8）: merge 4（閉じる・原地更新・後続行・主所属の分割）、配属・更新・異動・解除・一括終了。
-            ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#updateById", 7,
-            ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#deleteById", 1,
+            // 主所属の同期（#1140、syncEngineerOrganization）: 連携要員の台帳所属を主所属へ合わせる。
+            // rank 7 X lock済みの行へ organization_id と version だけを版番号CASで書く列限定更新で、
+            // 呼出元（配属・異動・期間削除は無条件、更新・解除は同期で所属が変わった場合）が
+            // actor/engineer epochを進める。所属行だけを変えて台帳所属を旧組織に残すと、要員一覧・
+            // 休暇承認の組織解決が異動前の組織のままになるため同期する。
+            ORGANIZATION_SERVICE_IMPL, "EngineerMapper#update", 1,
+            // 会計履歴（rank 11）: merge 2件（同日・未来開始の現行版の組織差替え／過去開始の現行版を閉じる）と
+            // 主所属の同期（#1140）2件（同日・未来開始の現行版の組織差替え／現行版を有効日の前日で閉じる）。
+            // どちらも対象要員のrank 7 X lock配下で、履歴の組織解決（休暇承認）が旧組織を指し続けないようにする。
+            ORGANIZATION_SERVICE_IMPL, "EngineerAccountingHistoryMapper#updateById", 4,
+            // 会計履歴の新規版: merge 1件（閉じた現行版の後継）と主所属の同期（#1140）2件
+            // （現行版が無い要員の初版／現行版を閉じた後の新版）。lock・epochの扱いは上のupdateByIdと同じ。
+            ORGANIZATION_SERVICE_IMPL, "EngineerAccountingHistoryMapper#insert", 3,
+            // 所属行（rank 8）のentity更新: merge 3件（旧行を閉じる・未開始行の原地更新・主所属の分割）、
+            // 異動で旧行を閉じる、解除、一括終了。
+            ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#updateById", 6,
+            // 所属の更新（updateUserOrganization）: 終了日をnullへ戻して閉じた期間を開き直せるよう
+            // （#1140）、entity更新ではなく列限定のwrapper更新で書く。版番号CAS付きで、組織・有効期間は
+            // nullも含めて書き、上長・主所属・役職はnullなら書かない。rank 8 lock後に書き、述語が読む列
+            // （valid_toのnull化を含む）か同期先の要員所属が変わればactor/engineer epochを進める。
+            ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#update", 1,
+            // 所属行の削除: merge 1件（未来開始で統合先に覆われる元行）と、誤登録した所属期間の削除
+            // （#1140、deleteAssignmentPeriod。版番号の一致を確認し、削除後に残りの主所属へ要員台帳を
+            // 同期し直してactor/engineer epochを無条件に進める）。
+            ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#deleteById", 2,
+            // 所属行の追加: mergeの後継行、配属、異動の新行、主所属の分割の後継行。
             ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#insert", 4,
             // 他人の所属行の上長解除。上長本人のactor epochで覆う（計画 §2.2）。
             ORGANIZATION_SERVICE_IMPL, "UserOrganizationMapper#clearManager", 1,
@@ -401,6 +426,16 @@ class ScopeSourceWriterFenceTest {
         violations.addAll(order(OWNERSHIP_REPAIR_SERVICE_IMPL, "resolve(ENGINEER_ACCOUNT_LINK)", repair,
                 "\"ENGINEER_ACCOUNT_LINK\".equals(", "engineerMapper.selectScopeAnchorForUpdate(",
                 "engineerAccountLinkMapper.assignTenantForRepair(", "advanceEngineer("));
+
+        // 理由付きの許可（述語外のstatusだけ）: 要員statusの自動遷移は、tenant付きX lockで読んだ行の
+        // statusだけを変えて書き戻す。idle解除の2件目（#1219、稼動中→提案中）も同じlockの後にあること。
+        String engineerStatus = WriterGuardSources.mainSource(
+                "com/ses/service/impl/EngineerStatusServiceImpl.java");
+        violations.addAll(order("com/ses/service/impl/EngineerStatusServiceImpl.java", "releaseIfIdle",
+                engineerStatus, "public void releaseIfIdle(",
+                "engineerMapper.selectByIdForUpdateForTenant(", "engineer.setStatus(\"Bench\")",
+                "engineerMapper.updateById(engineer)", "engineer.setStatus(\"提案中\")",
+                "engineerMapper.updateById(engineer)"));
         assertEquals(List.of(), violations, "接続済みwriterのlock順と増分（計画 §3.4・§4.2）");
     }
 
@@ -438,24 +473,47 @@ class ScopeSourceWriterFenceTest {
                 ".selectByUserOrganizationForUpdate(", "engineerMapper.reassignOrganization(",
                 "engineerAccountingHistoryMapper.updateById(", "baseMapper.updateById(current)",
                 "authorizationEpochFence.advanceAll("));
-        // 所属writer: 3 X{本人}・S{上長} →（6 X{対象組織}）→ 7 X{連携要員} → 8 X{本人の所属行} → 書込み → 増分
-        // （組織行を所属行より先に取る。§11 F-4）
+        // 所属writer: 3 X{本人}・S{上長} →（6 X{対象組織}）→ 7 X{連携要員} → 8 X{本人の所属行} → 書込み →
+        // 主所属の同期（#1140。会計履歴 rank 11・台帳所属 rank 7）→ 増分（組織行を所属行より先に取る。§11 F-4）
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "assignUser", organization,
                 "public UserOrganization assignUser(", "lockSubject(", "linkedEngineerId(", "lockOrganizations(",
                 "lockEngineer(", "userOrganizationMapper.selectByUserForUpdate(", "validateAssignment(",
-                "userOrganizationMapper.insert(", "advanceAssignmentChange("));
+                "userOrganizationMapper.insert(", "syncEngineerOrganization(linkedEngineer",
+                "advanceAssignmentChange("));
+        // 更新は終了日のnull化（#1140）のため列限定のwrapper更新で書き、同期で要員所属が変わった場合も
+        // 増分する（assignmentChanged は valid_to をnullも含めて比べる）。
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "updateUserOrganization", organization,
                 "public boolean updateUserOrganization(", "userOrganizationMapper.selectById(", "lockSubject(",
-                "lockOrganizations(", "lockEngineer(", "lockedAssignment(", "userOrganizationMapper.updateById(",
-                "advanceAssignmentChange("));
+                "lockOrganizations(", "lockEngineer(", "lockedAssignment(",
+                "userOrganizationMapper.update(null, update)", "syncEngineerOrganization(linkedEngineer",
+                "syncEngineerOrganizationFromPrimary(", "assignmentChanged(current, assignment)",
+                "engineerOrganizationChanged", "advanceAssignmentChange("));
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "transferUser", organization,
                 "public UserOrganization transferUser(", "lockSubject(", "lockOrganizations(", "lockEngineer(",
                 "userOrganizationMapper.selectByUserForUpdate(", "validateAssignmentBasics(",
-                "userOrganizationMapper.insert(", "advanceAssignmentChange("));
+                "userOrganizationMapper.insert(", "syncEngineerOrganization(linkedEngineer",
+                "advanceAssignmentChange("));
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "releaseAssignment", organization,
                 "public boolean releaseAssignment(", "userOrganizationMapper.selectById(", "lockSubject(",
                 "lockEngineer(", "lockedAssignment(", "userOrganizationMapper.updateById(patch)",
+                "syncEngineerOrganizationFromPrimary(", "engineerOrganizationChanged",
                 "advanceAssignmentChange("));
+        // 誤登録した所属期間の削除（#1140）: 解除と同じlock順で、削除後に残りの主所属へ同期してから増分する。
+        violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "deleteAssignmentPeriod", organization,
+                "public boolean deleteAssignmentPeriod(", "userOrganizationMapper.selectById(", "lockSubject(",
+                "lockEngineer(", "lockedAssignment(", "userOrganizationMapper.deleteById(",
+                "syncEngineerOrganizationFromPrimary(", "advanceAssignmentChange("));
+        // 主所属の同期の実体: 呼出元がrank 7 X lock済みの連携要員について、会計履歴（rank 11）を
+        // 先に書き、台帳所属（rank 7）を列限定のwrapper更新で書く。書換えの有無を返し、条件付きで
+        // 増分する呼出元（更新・解除）がepochの増分契機に使う。
+        violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "syncEngineerOrganization", organization,
+                "private boolean syncEngineerOrganization(", "engineerAccountingHistoryMapper.selectList(",
+                "engineerAccountingHistoryMapper.insert(", "engineerAccountingHistoryMapper.updateById(current)",
+                "engineerMapper.update(null,", "return changed;"));
+        violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "syncEngineerOrganizationFromPrimary", organization,
+                "private boolean syncEngineerOrganizationFromPrimary(",
+                "userOrganizationMapper.selectByUserForUpdate(userId)",
+                "syncEngineerOrganization(linkedEngineer"));
         // 一括終了: 3 X{本人} → 7 X{連携要員} → 8 X → 上長解除 → 増分は自分で行う（W3-15 review P3-6）
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "closeAssignmentsForUser", organization,
                 "public int closeAssignmentsForUser(", "lockSubject(", "lockEngineer(",

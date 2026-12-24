@@ -4,11 +4,13 @@ import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.entity.Engineer;
 import com.ses.entity.EngineerAccountLink;
+import com.ses.entity.EngineerAccountingHistory;
 import com.ses.entity.OrganizationRelationHistory;
 import com.ses.entity.OrganizationUnit;
 import com.ses.entity.SysUser;
 import com.ses.entity.UserOrganization;
 import com.ses.mapper.EngineerAccountLinkMapper;
+import com.ses.mapper.EngineerAccountingHistoryMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.OrganizationRelationHistoryMapper;
 import com.ses.mapper.OrganizationUnitMapper;
@@ -57,7 +59,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>統合は統合元・統合先・子組織と各祖先鎖、所属が変わる影響ユーザーのactor、統合元所属の要員と連携要員の
  *       engineerを1回ずつ進める。</li>
  *   <li>所属writerは本人のactorと本人の連携要員のengineerを進め、tenantはDBの行の値を使う。上長の変更でも進め、
- *       同じ値の更新では進めない。上長本人・他の利用者は変えない。</li>
+ *       同じ値の更新では進めない。上長本人・他の利用者は変えない。終了日をnullへ戻して閉じた期間を開き直す訂正
+ *       （#1140）と、主所属の同期で連携要員の台帳所属・会計履歴だけが変わる更新でも進める。</li>
  *   <li>所属の一括終了は自分で増分する（W3-15 review P3-6）。利用者の無効化との入れ子でも1回だけ。</li>
  *   <li>上限では409 {@code error.authorization.epochUnavailable} で止め、業務更新ごとrollback-onlyにする（E-6）。</li>
  * </ul>
@@ -85,6 +88,7 @@ class OrganizationScopeEpochWriterIntegrationTest {
     @Autowired private SysUserMapper sysUserMapper;
     @Autowired private EngineerMapper engineerMapper;
     @Autowired private EngineerAccountLinkMapper engineerAccountLinkMapper;
+    @Autowired private EngineerAccountingHistoryMapper engineerAccountingHistoryMapper;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private JdbcTemplate jdbc;
 
@@ -237,8 +241,11 @@ class OrganizationScopeEpochWriterIntegrationTest {
     void 所属の上長変更は本人のactorと連携要員のengineerを1進め同じ値の更新と上長本人は変えない() {
         long organization = insertOrganization(null);
         long user = insertUser(TENANT, "HR");
-        long engineer = insertEngineer(TENANT, null);
+        // 「同じ値」を真に無変化にするため、連携要員の台帳所属と会計履歴の現行版も主所属に合わせておく
+        // （合っていないと主所属の同期が要員所属を書き換え、それ自体がepochの増分契機になる）。
+        long engineer = insertEngineer(TENANT, organization);
         insertLink(engineer, user, TENANT);
+        insertAccountingHistory(engineer, organization);
         long manager = insertUser(TENANT, "マネージャー");
         long assignmentId = insertAssignment(user, organization, null, 1);
         long actorBefore = actorEpoch(user);
@@ -256,6 +263,71 @@ class OrganizationScopeEpochWriterIntegrationTest {
         assertEquals(engineerBefore + 1, engineerEpoch(engineer), "上長経路は連携要員のengineer epochで覆う");
         assertEquals(managerBefore, actorEpoch(manager), "上長の設定では上長本人を進めない");
         assertEquals(manager, userOrganizationMapper.selectById(assignmentId).getManagerUserId());
+    }
+
+    @Test
+    void 所属の終了日を消して期間を開き直すと本人のactorと連携要員のengineerを1進める() {
+        // #1140: valid_to を null へ戻す訂正。連携要員の台帳所属・会計履歴は主所属に合わせておき、
+        // 同期では何も変わらない状態で、終了日のクリア自体が増分契機になることを確かめる
+        // （null を「変更なし」と見なすと、所属が有効に戻ってもepochが進まない）。
+        long organization = insertOrganization(null);
+        long user = insertUser(TENANT, "HR");
+        long engineer = insertEngineer(TENANT, organization);
+        insertLink(engineer, user, TENANT);
+        insertAccountingHistory(engineer, organization);
+        long assignmentId = insertAssignment(user, organization, null, 1);
+        jdbc.update("UPDATE t_user_organization SET valid_to = ? WHERE id = ?",
+                LocalDate.of(2026, 6, 30), assignmentId);
+        long actorBefore = actorEpoch(user);
+        long engineerBefore = engineerEpoch(engineer);
+
+        assertTrue(organizationService.updateUserOrganization(
+                assignmentPatch(assignmentId, organization, null), 0));
+
+        assertNull(userOrganizationMapper.selectById(assignmentId).getValidTo(),
+                "終了日はnullへ戻る（期間が開き直る）");
+        assertEquals(actorBefore + 1, actorEpoch(user));
+        assertEquals(engineerBefore + 1, engineerEpoch(engineer));
+    }
+
+    @Test
+    void 所属行が同じ値でも主所属の同期で要員所属や会計履歴が変わればactorとengineerを1進める() {
+        // 所属行自体は同じ値の更新でも、同期（#1140）が t_engineer.organization_id や
+        // 会計履歴の現行版を書き換えればscope述語の読み先が変わるためepochを進める。
+        long organization = insertOrganization(null);
+
+        // 台帳所属が未設定（null）で会計履歴も無い連携要員: 同期が両方を書く。
+        long user = insertUser(TENANT, "HR");
+        long engineer = insertEngineer(TENANT, null);
+        insertLink(engineer, user, TENANT);
+        long assignmentId = insertAssignment(user, organization, null, 1);
+        long actorBefore = actorEpoch(user);
+        long engineerBefore = engineerEpoch(engineer);
+
+        assertTrue(organizationService.updateUserOrganization(
+                assignmentPatch(assignmentId, organization, null), 0));
+
+        assertEquals(organization, engineerMapper.selectById(engineer).getOrganizationId(),
+                "同期で要員の台帳所属が主所属になる");
+        assertEquals(organization, currentAccountingHistoryOrganization(engineer));
+        assertEquals(actorBefore + 1, actorEpoch(user));
+        assertEquals(engineerBefore + 1, engineerEpoch(engineer));
+
+        // 台帳所属は合っているが会計履歴の現行版が無い連携要員: 同期が履歴だけを書く。
+        long historyOnlyUser = insertUser(TENANT, "HR");
+        long historyOnlyEngineer = insertEngineer(TENANT, organization);
+        insertLink(historyOnlyEngineer, historyOnlyUser, TENANT);
+        long historyOnlyAssignmentId = insertAssignment(historyOnlyUser, organization, null, 1);
+        long historyOnlyActorBefore = actorEpoch(historyOnlyUser);
+        long historyOnlyEngineerBefore = engineerEpoch(historyOnlyEngineer);
+
+        assertTrue(organizationService.updateUserOrganization(
+                assignmentPatch(historyOnlyAssignmentId, organization, null), 0));
+
+        assertEquals(organization, currentAccountingHistoryOrganization(historyOnlyEngineer),
+                "同期で会計履歴の現行版が作られる");
+        assertEquals(historyOnlyActorBefore + 1, actorEpoch(historyOnlyUser));
+        assertEquals(historyOnlyEngineerBefore + 1, engineerEpoch(historyOnlyEngineer));
     }
 
     @Test
@@ -414,6 +486,18 @@ class OrganizationScopeEpochWriterIntegrationTest {
         link.setEngineerId(engineerId);
         link.setSysUserId(userId);
         engineerAccountLinkMapper.insert(link);
+    }
+
+    /** 会計履歴の現行版（valid_to IS NULL）を、fenceを通さずに作る。 */
+    private void insertAccountingHistory(long engineerId, long organizationId) {
+        engineerAccountingHistoryMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(engineerId).organizationId(organizationId)
+                .validFrom(VALID_FROM).validTo(null).build());
+    }
+
+    private Long currentAccountingHistoryOrganization(long engineerId) {
+        return jdbc.queryForObject("SELECT organization_id FROM t_engineer_accounting_history"
+                + " WHERE engineer_id = ? AND valid_to IS NULL", Long.class, engineerId);
     }
 
     private long insertAssignment(long userId, long organizationId, Long managerUserId, int primaryFlag) {

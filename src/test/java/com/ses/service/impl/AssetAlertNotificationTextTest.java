@@ -10,6 +10,7 @@ import com.ses.mapper.EngineerAccountLinkMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserOrganizationMapper;
 import com.ses.service.NotificationService;
+import com.ses.service.notification.NotificationMessageText;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,9 +20,12 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.MessageSource;
+import org.springframework.context.support.ResourceBundleMessageSource;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,7 +34,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** #319: 資産通知は内部IDでなく資産管理番号・氏名で出す。 */
+/** #319: 資産通知は内部IDでなく資産管理番号・氏名で出す。#1230: 保存はkey形式で、表示時に解決する。 */
 @ExtendWith(MockitoExtension.class)
 class AssetAlertNotificationTextTest {
 
@@ -50,6 +54,22 @@ class AssetAlertNotificationTextTest {
     @AfterEach
     void clearTenant() {
         AccountingTenantContextHolder.clear();
+    }
+
+    private static final MessageSource MESSAGES = messageSource();
+
+    private static MessageSource messageSource() {
+        ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+        source.setBasename("messages");
+        source.setDefaultEncoding("UTF-8");
+        source.setFallbackToSystemLocale(false);
+        source.setUseCodeAsDefaultMessage(true);
+        return source;
+    }
+
+    /** 保存値（key形式）を日本語画面の表示文言へ解決する。解決できなければ保存値のまま返り、断言で落ちる。 */
+    private static String displayed(String stored) {
+        return NotificationMessageText.resolve(stored, MESSAGES, Locale.JAPANESE, stored);
     }
 
     private SysUser user(Long id, String name) {
@@ -84,8 +104,13 @@ class AssetAlertNotificationTextTest {
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(notificationService, atLeastOnce()).publishToUser(any(), eq("ASSET_LOST_INCIDENT"),
                 title.capture(), message.capture(), eq("/asset/list?assetId=5"), any(), any());
-        assertThat(title.getValue()).contains("AST-PC-0007", "ThinkPad T14");
-        assertThat(message.getValue()).contains("AST-PC-0007", "報告者: 報告者太郎")
+        // 保存はkey形式（生成時の言語で解決しない）で、引数にも内部IDを入れない
+        assertThat(title.getValue()).isEqualTo(NotificationMessageText.keyForm(
+                "notification.msg.ASSET_LOST_INCIDENT.title", "AST-PC-0007（ThinkPad T14）"));
+        assertThat(message.getValue()).isEqualTo(NotificationMessageText.keyForm(
+                "notification.msg.ASSET_LOST_INCIDENT", "AST-PC-0007（ThinkPad T14）", "報告者太郎"));
+        assertThat(displayed(title.getValue())).contains("AST-PC-0007", "ThinkPad T14");
+        assertThat(displayed(message.getValue())).contains("AST-PC-0007", "報告者: 報告者太郎")
                 .doesNotContain("インシデントID", "報告者ID", "7、", ": 3");
     }
 
@@ -109,7 +134,10 @@ class AssetAlertNotificationTextTest {
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(notificationService, atLeastOnce()).publishToUser(any(), eq("ASSET_LOST_INCIDENT"),
                 any(), message.capture(), any(), any(), any());
-        assertThat(message.getValue()).contains("報告者: 不明").doesNotContain("報告者ID");
+        assertThat(message.getValue()).isEqualTo(NotificationMessageText.keyForm(
+                "notification.msg.ASSET_LOST_INCIDENT", "AST-PC-0008（MacBook）", "不明"));
+        assertThat(displayed(message.getValue())).contains("報告者: 不明")
+                .doesNotContain("報告者ID", ": 3");
     }
 
     @Test
@@ -140,13 +168,19 @@ class AssetAlertNotificationTextTest {
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(notificationService, atLeastOnce()).publishToUser(any(), eq("ASSET_OVERDUE"),
                 any(), message.capture(), any(), any(), any());
-        assertThat(message.getValue()).contains("AST-PC-0021", "貸与先: 貸与先次郎")
+        assertThat(message.getValue()).isEqualTo(NotificationMessageText.keyForm(
+                "notification.msg.ASSET_OVERDUE", "AST-PC-0021（ThinkPad X1）", "貸与先次郎",
+                overdue.getExpectedReturnDate()));
+        assertThat(displayed(message.getValue())).contains("AST-PC-0021", "貸与先: 貸与先次郎")
                 .doesNotContain("USER#5", "ID#");
 
         ArgumentCaptor<String> reminderMessage = ArgumentCaptor.forClass(String.class);
         verify(notificationService, atLeastOnce()).publishToUser(any(), eq("ASSET_RETURN_REMINDER"),
                 any(), reminderMessage.capture(), any(), any(), any());
-        assertThat(reminderMessage.getValue()).contains("AST-PC-0021", "ThinkPad X1")
+        assertThat(reminderMessage.getValue()).isEqualTo(NotificationMessageText.keyForm(
+                "notification.msg.ASSET_RETURN_REMINDER", "AST-PC-0021（ThinkPad X1）",
+                reminder.getExpectedReturnDate()));
+        assertThat(displayed(reminderMessage.getValue())).contains("AST-PC-0021", "ThinkPad X1")
                 .doesNotContain("貸与資産ID", "ID#21");
     }
 }

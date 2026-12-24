@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -26,6 +27,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -43,6 +45,14 @@ class OvertimeAgreementAdminServiceTest {
 
     @InjectMocks
     private OvertimeAgreementAdminService service;
+
+    /** 更新経路の LambdaUpdateWrapper / LambdaQueryWrapper が列名を解決できるようにする（実行順に依らない）。 */
+    @org.junit.jupiter.api.BeforeAll
+    static void initTableInfo() {
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new com.baomidou.mybatisplus.core.MybatisConfiguration(), "");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, OvertimeAgreement.class);
+    }
 
     @BeforeEach
     void authenticateHr() {
@@ -129,6 +139,78 @@ class OvertimeAgreementAdminServiceTest {
 
         assertEquals(403, e.getCode());
         verify(overtimeAgreementMapper, never()).insert(any(OvertimeAgreement.class));
+    }
+
+    /**
+     * 低1: 更新は最初の読取りで対象行をX lockし、その後に旧・新法人のlock（ID昇順）→
+     * 期間重複の確認→更新の順に進む。通常の読取りを先にすると REPEATABLE READ の
+     * snapshot が固定され、同時に commit された重複行を見落とす。
+     */
+    @Test
+    void 更新は対象行のlockから始めて旧新法人のlockの後に重複を確認する() {
+        OvertimeAgreement existing = agreement(7L, 100L, 3);
+        when(overtimeAgreementMapper.selectByIdForUpdate(7L)).thenReturn(existing);
+        when(organizationUnitMapper.lockIdsByLegalEntityId(100L)).thenReturn(List.of(1L));
+        when(organizationUnitMapper.lockIdsByLegalEntityId(200L)).thenReturn(List.of(2L));
+        when(overtimeAgreementMapper.selectList(any())).thenReturn(List.of());
+        when(overtimeAgreementMapper.update(any(), any())).thenReturn(1);
+        when(overtimeAgreementMapper.selectById(7L)).thenReturn(agreement(7L, 200L, 4));
+        when(organizationUnitMapper.selectList(any())).thenReturn(List.of());
+
+        OvertimeAgreementSaveRequest request = request();
+        request.setLegalEntityId(200L);
+        request.setVersion(3);
+        OvertimeAgreementDto dto = service.updateAgreement(7L, request);
+
+        assertEquals(200L, dto.getLegalEntityId());
+        assertEquals(4, dto.getVersion());
+        InOrder order = inOrder(overtimeAgreementMapper, organizationUnitMapper);
+        order.verify(overtimeAgreementMapper).selectByIdForUpdate(7L);
+        order.verify(organizationUnitMapper).lockIdsByLegalEntityId(100L);
+        order.verify(organizationUnitMapper).lockIdsByLegalEntityId(200L);
+        order.verify(overtimeAgreementMapper).selectList(any());
+        order.verify(overtimeAgreementMapper).update(any(), any());
+    }
+
+    @Test
+    void 更新はlockした現在値とversionが合わなければ409で法人lockも更新もしない() {
+        when(overtimeAgreementMapper.selectByIdForUpdate(7L)).thenReturn(agreement(7L, 100L, 3));
+
+        OvertimeAgreementSaveRequest request = request();
+        request.setVersion(2);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.updateAgreement(7L, request));
+
+        assertEquals(409, e.getCode());
+        assertEquals("overtimeAgreement.error.versionConflict", e.getMessageKey());
+        verify(organizationUnitMapper, never()).lockIdsByLegalEntityId(any());
+        verify(overtimeAgreementMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void 更新対象が無ければ404で法人lockも更新もしない() {
+        when(overtimeAgreementMapper.selectByIdForUpdate(99L)).thenReturn(null);
+
+        OvertimeAgreementSaveRequest request = request();
+        request.setVersion(0);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.updateAgreement(99L, request));
+
+        assertEquals(404, e.getCode());
+        verify(organizationUnitMapper, never()).lockIdsByLegalEntityId(any());
+        verify(overtimeAgreementMapper, never()).update(any(), any());
+    }
+
+    private OvertimeAgreement agreement(Long id, Long legalEntityId, int version) {
+        OvertimeAgreement agreement = new OvertimeAgreement();
+        agreement.setId(id);
+        agreement.setLegalEntityId(legalEntityId);
+        agreement.setValidFrom(LocalDate.of(2026, 4, 1));
+        agreement.setValidTo(LocalDate.of(2027, 3, 31));
+        agreement.setSpecialClause(1);
+        agreement.setNormalMonthLimitMinutes(45 * 60);
+        agreement.setVersion(version);
+        return agreement;
     }
 
     private OvertimeAgreementSaveRequest request() {
