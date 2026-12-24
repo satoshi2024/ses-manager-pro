@@ -879,9 +879,10 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     }
 
     /**
-     * 経費・休暇の却下・差戻しは、理由（コメント）入りの本人向け通知も発行する（#734）。
-     * approval engineのAPPROVAL_*通知はmenuKey=approvalで要員には不可視のため、
-     * 本人が持つメニュー（myExpenses / myLeave）へ紐付けて別途出す。
+     * 経費・休暇・変更申請の却下・差戻しは、理由（コメント）入りの本人向け通知も発行する
+     * （#734 / #1152）。approval engineのAPPROVAL_*通知はmenuKey=approvalで要員には
+     * 不可視（リンク先の承認画面も403）のため、本人が持つメニュー
+     * （myExpenses / myLeave / myProfile）へ紐付けて別途出す。
      */
     private void notifySelfServiceApplicant(ApprovalRequest request, boolean returned, String comment) {
         String type;
@@ -900,6 +901,12 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 title = returned ? "休暇申請が差し戻されました" : "休暇申請が却下されました";
                 linkUrl = NotificationLinks.myLeave(request.getTargetId());
                 menuKey = "myLeave";
+            }
+            case "profile.change", "skill.change", "career.change" -> {
+                type = returned ? "CHANGE_REQUEST_RETURNED" : "CHANGE_REQUEST_REJECTED";
+                title = returned ? "変更申請が差し戻されました" : "変更申請が却下されました";
+                linkUrl = NotificationLinks.MY_PROFILE;
+                menuKey = "myProfile";
             }
             default -> {
                 return;

@@ -101,10 +101,14 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
     /**
      * BP支払のステータス適格性（送信ガードとプレビューで同源、#647）。
      * ステータス未設定（null）の旧行は従来どおり送信を許すため、プレビューでもblockerにしない。
+     * 「支払済」も送れる（#1178。経費の SENDABLE_EXPENSE_STATUSES と同じ扱い）。先にSESで
+     * 支払済みにした分を送れないと月次照合に「未送信」が残り続ける。freee側の決済登録は
+     * 従来どおりfreeeで行い、「支払同期」で確認する。二重送信は送信キー側で409になる。
      */
     private static boolean isSendableBpStatus(String status) {
-        return status == null || "未払".equals(status) || "承認済".equals(status)
-                || "CONFIRMED".equalsIgnoreCase(status) || "APPROVED".equalsIgnoreCase(status);
+        return status == null || "未払".equals(status) || "承認済".equals(status) || "支払済".equals(status)
+                || "CONFIRMED".equalsIgnoreCase(status) || "APPROVED".equalsIgnoreCase(status)
+                || "PAID".equalsIgnoreCase(status);
     }
 
     private static boolean isSendableExpenseStatus(String status) {
@@ -212,7 +216,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         } catch (BusinessException e) {
             issueDate = null; // 対象月未設定は送信時に error.accounting.bpWorkMonthMissing で拒否される
         }
-        // 送信ガードと同じ状態判定をプレビューでも行い、支払済等は理由付きで送信不可にする（#647）。
+        // 送信ガードと同じ状態判定をプレビューでも行い、下書き等は理由付きで送信不可にする（#647）。
         List<String> blockers = isSendableBpStatus(bpPayment.getStatus())
                 ? List.of() : List.of("error.accounting.bpPaymentNotSendable");
         return AccountingSendPreviewDto.of("PURCHASE", buildPurchaseCanonical(bpPayment, connectionId, issueDate),

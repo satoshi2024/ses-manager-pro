@@ -54,6 +54,10 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
     private final ApprovalEngineService approvalEngineService;
     private final StaffingClock clock;
 
+    /** ポジション未紐付け契約を過配賦判定に含めるため（#1165）。slice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ContractMapper contractMapper;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AllocationPlan saveDraft(AllocationPlan allocation) {
@@ -273,11 +277,41 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
                 .and(w -> w.isNull(AllocationPlan::getEndDate)
                         .or().ge(AllocationPlan::getEndDate, start))
                 .last(lock ? "FOR UPDATE" : ""));
+        // actual配置の無い稼働契約（ポジション未紐付け）も100%として数える（#1165）。
+        // actual行がある契約はexisting側で計上済みのため除外する。
+        List<com.ses.entity.Contract> uncoveredContracts = List.of();
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+        if (tenantId == null) {
+            tenantId = SecurityUtils.currentTenantId();
+        }
+        if (contractMapper != null && tenantId != null && !tenantId.isBlank()) {
+            Set<Long> covered = existing.stream()
+                    .map(AllocationPlan::getSourceContractId)
+                    .filter(java.util.Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            uncoveredContracts = contractMapper.selectListForTenant(
+                    new LambdaQueryWrapper<com.ses.entity.Contract>()
+                            .eq(com.ses.entity.Contract::getEngineerId, engineerId)
+                            .in(com.ses.entity.Contract::getStatus, List.of(
+                                    com.ses.common.constant.StatusConstants.CONTRACT_PREPARING,
+                                    com.ses.common.constant.StatusConstants.CONTRACT_ACTIVE))
+                            .le(com.ses.entity.Contract::getStartDate, end)
+                            .and(w -> w.isNull(com.ses.entity.Contract::getEndDate)
+                                    .or().ge(com.ses.entity.Contract::getEndDate, start)),
+                    tenantId.trim())
+                    .stream().filter(c -> !covered.contains(c.getId())).toList();
+        }
         for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
             BigDecimal sum = percent;
             for (AllocationPlan row : existing) {
                 if (covers(row, day)) {
                     sum = sum.add(value(row.getAllocationPercent()));
+                }
+            }
+            for (com.ses.entity.Contract contract : uncoveredContracts) {
+                if (contract.getStartDate() != null && !day.isBefore(contract.getStartDate())
+                        && (contract.getEndDate() == null || !day.isAfter(contract.getEndDate()))) {
+                    sum = sum.add(new BigDecimal("100"));
                 }
             }
             if (sum.compareTo(new BigDecimal("100")) > 0) {

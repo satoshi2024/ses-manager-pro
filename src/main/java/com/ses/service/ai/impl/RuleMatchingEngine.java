@@ -150,8 +150,11 @@ public class RuleMatchingEngine {
                             .map(EngineerSkillDetailDto::getSkillName)
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
+                    // #1212 案件スキル（必須・歓迎）を渡し、必須が無い案件では充足率を渡さない。
+                    AiAllowlistFields.projectSkills(skillNames(mustIds, tagNameMap),
+                            skillNames(niceIds, tagNameMap)),
                     AiAllowlistFields.ruleScore(score, engineer.getExpectedUnitPrice(),
-                            p.getUnitPriceMin(), p.getUnitPriceMax())),
+                            p.getUnitPriceMin(), p.getUnitPriceMax(), !skillNames(mustIds, tagNameMap).isEmpty())),
                     score.getTotalScore(), score.getPriceVerdict()));
         }
         return topCandidates(candidates);
@@ -228,8 +231,10 @@ public class RuleMatchingEngine {
                             .map(id -> tagNameMap.getOrDefault(id, ""))
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
+                    AiAllowlistFields.projectSkills(skillNames(mustIds, tagNameMap),
+                            skillNames(niceIds, tagNameMap)),
                     AiAllowlistFields.ruleScore(score, e.getExpectedUnitPrice(),
-                            project.getUnitPriceMin(), project.getUnitPriceMax())),
+                            project.getUnitPriceMin(), project.getUnitPriceMax(), !skillNames(mustIds, tagNameMap).isEmpty())),
                     score.getTotalScore(), score.getPriceVerdict()));
         }
 
@@ -271,8 +276,10 @@ public class RuleMatchingEngine {
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
                     AiAllowlistFields.project(project, customerNames),
+                    AiAllowlistFields.projectSkills(skillNames(mustIds, tagNameMap),
+                            skillNames(niceIds, tagNameMap)),
                     AiAllowlistFields.ruleScore(score, bpPrice,
-                            project.getUnitPriceMin(), project.getUnitPriceMax())),
+                            project.getUnitPriceMin(), project.getUnitPriceMax(), !skillNames(mustIds, tagNameMap).isEmpty())),
                     score.getTotalScore(), score.getPriceVerdict()));
         }
         return topCandidates(scored);
@@ -337,6 +344,14 @@ public class RuleMatchingEngine {
     private Map<Long, String> tagNameMap() {
         List<SkillTag> tags = skillTagMapper.selectList(null);
         return tags.stream().collect(Collectors.toMap(SkillTag::getId, SkillTag::getSkillName));
+    }
+
+    /** スキルID集合を表示名の一覧へ（名前が解決できないIDは落とす）。 */
+    private static List<String> skillNames(Set<Long> skillIds, Map<Long, String> tagNameMap) {
+        return skillIds.stream()
+                .map(tagNameMap::get)
+                .filter(n -> n != null && !n.isBlank())
+                .toList();
     }
 
     private static Set<Long> mustSkillIds(List<ProjectSkill> skills) {

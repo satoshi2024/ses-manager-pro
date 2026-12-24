@@ -44,6 +44,9 @@ public class BpAvailabilityIngestionServiceImpl
     private static final String STATUS_REJECTED = "却下";
     private static final String STATUS_FAILED   = "失敗";
 
+    /** 複数名メールを人数分の候補に分ける上限（AI 解析の回数が際限なく増えるのを防ぐ）。 */
+    private static final int MAX_SPLIT_PERSONS = 20;
+
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
     private final BpAvailabilityParseService parseService;
@@ -189,7 +192,8 @@ public class BpAvailabilityIngestionServiceImpl
             return;
         }
 
-        boolean casOk = casStatus(id, tenantId, STATUS_PENDING, STATUS_PARSING);
+        boolean firstParse = casStatus(id, tenantId, STATUS_PENDING, STATUS_PARSING);
+        boolean casOk = firstParse;
         if (!casOk) {
             casOk = casStatus(id, tenantId, STATUS_REVIEW, STATUS_PARSING);
             if (!casOk) {
@@ -216,7 +220,36 @@ public class BpAvailabilityIngestionServiceImpl
                 return;
             }
 
-            ParsedBpAvailabilityDto parsed = parseService.parse(text);
+            // 複数名のメールは人数分の確認候補に分ける（#1186）。1 件にまとめると
+            // 氏名・単価・開始日が空になり、複数人のスキルが混ざってしまう。
+            java.util.List<String> segments =
+                    com.ses.service.skillsheet.impl.BpAvailabilityTextSupport.splitPersons(text);
+            ParsedBpAvailabilityDto parsed;
+            if (segments.size() >= 2 && segments.size() <= MAX_SPLIT_PERSONS) {
+                parsed = parseSegment(segments.get(0), 1, segments.size());
+                if (firstParse) {
+                    // 再解析で候補を増やさないよう、分割候補の作成は初回解析だけにする。
+                    for (int i = 1; i < segments.size(); i++) {
+                        createSplitSibling(job, segments.get(i), i + 1, segments.size());
+                    }
+                } else {
+                    parsed.getWarnings().add("再解析のため、この行は1人目だけを読み直しています。"
+                            + "他の方は一覧の別の行で確認するか、1人ずつ貼り直してください。");
+                }
+            } else {
+                parsed = parseService.parse(text);
+                normalizeParsed(parsed, text);
+                if (segments.size() > MAX_SPLIT_PERSONS
+                        || com.ses.service.skillsheet.impl.BpAvailabilityTextSupport
+                                .indicatesMultiplePersons(parsed.getWarnings())) {
+                    // 区切りが読み取れず分けられない複数名メールは、混ざった値を確定できないよう
+                    // 個人を特定する項目を空欄にし、日本語で次の操作を案内する（#1186）。
+                    clearPersonFields(parsed);
+                    parsed.getWarnings().add(0, "このメールには複数名の要員が書かれているようですが、"
+                            + "人の区切りを読み取れませんでした。混ざったまま確定しないよう項目を空欄にしました。"
+                            + "1人分ずつに分けて貼り直すか、原本を見ながら1人分を手入力してください。");
+                }
+            }
             String parsedJson = objectMapper.writeValueAsString(parsed);
 
             baseMapper.updateParsedForTenant(id, tenantId, STATUS_REVIEW, text, parsedJson,
@@ -230,6 +263,58 @@ public class BpAvailabilityIngestionServiceImpl
             log.error("要員空き状況メール解析失敗（予期しないエラー）: jobId={}", id, e);
             updateFailed(id, "内部エラーが発生しました。");
         }
+    }
+
+    /** 1 人分の区切りだけを解析し、分割した旨の案内を付ける。 */
+    private ParsedBpAvailabilityDto parseSegment(String segment, int index, int total) {
+        ParsedBpAvailabilityDto parsed = parseService.parse(segment);
+        normalizeParsed(parsed, segment);
+        parsed.getWarnings().add(0, "このメールには" + total + "人分の要員が書かれていたため、"
+                + "人数分の確認候補に分けました。これは" + index + "/" + total + "人目です。"
+                + "他の方は一覧の別の行で確認してください。");
+        return parsed;
+    }
+
+    /** 2 人目以降の確認候補を別ジョブとして作る。解析に失敗しても手入力できるよう失敗行として残す。 */
+    private void createSplitSibling(BpAvailabilityIngestion job, String segment, int index, int total) {
+        BpAvailabilityIngestion sibling = new BpAvailabilityIngestion();
+        sibling.setLegalEntityId(job.getLegalEntityId());
+        sibling.setOriginalFileName(job.getOriginalFileName());
+        // 再解析でメール全体を読み直して1人目に戻らないよう、区切りテキストを原本として持つ。
+        sibling.setFileExt("PASTE");
+        sibling.setExtractedText(segment);
+        sibling.setCreatedBy(job.getCreatedBy());
+        try {
+            ParsedBpAvailabilityDto parsed = parseSegment(segment, index, total);
+            sibling.setStatus(STATUS_REVIEW);
+            sibling.setParsedJson(objectMapper.writeValueAsString(parsed));
+            sibling.setAiProvider(aiConfig.getProvider());
+            sibling.setAiModel(aiConfig.getModel());
+        } catch (Exception e) {
+            log.warn("複数名メールの分割候補の解析に失敗しました: jobId={}, index={}", job.getId(), index, e);
+            sibling.setStatus(STATUS_FAILED);
+            sibling.setErrorMessage("解析に失敗しました。原本を見ながら手入力してください。");
+        }
+        baseMapper.insert(sibling);
+    }
+
+    /** AI の警告文の内部用語を利用者向けの日本語に整え、空の入れ物を補う。 */
+    private void normalizeParsed(ParsedBpAvailabilityDto parsed, String sourceText) {
+        if (parsed.getAvailability() == null) {
+            parsed.setAvailability(new ReviewedBpAvailabilityDto());
+        }
+        parsed.setWarnings(com.ses.service.skillsheet.impl.BpAvailabilityTextSupport
+                .sanitizeWarnings(parsed.getWarnings(), sourceText));
+    }
+
+    /** 複数人が混ざった値を確定させないよう、個人を特定する項目を空欄にする。 */
+    private void clearPersonFields(ParsedBpAvailabilityDto parsed) {
+        ReviewedBpAvailabilityDto availability = parsed.getAvailability();
+        availability.setInitialName(null);
+        availability.setUnitPrice(null);
+        availability.setAvailableFrom(null);
+        availability.setExperienceYears(null);
+        availability.setSkills(new java.util.ArrayList<>());
     }
 
     @Override
@@ -251,7 +336,8 @@ public class BpAvailabilityIngestionServiceImpl
         BpAvailabilityFieldRules.assertReviewNote(dto == null ? null : dto.getReviewNote());
         BpAvailabilityIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、原本を見ながら手入力して一時保存できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
         if (dto == null) {
@@ -274,7 +360,8 @@ public class BpAvailabilityIngestionServiceImpl
         if (job.getConvertedAvailabilityId() != null) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }
-        if (!STATUS_REVIEW.equals(job.getStatus())) {
+        // 解析に失敗した行も、手入力した内容で確定できる（#1188）。
+        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
 

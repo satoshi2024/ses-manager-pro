@@ -29,6 +29,8 @@ public final class AiPiiMasker {
             "project.remoteType", "project.startDate", "project.endDate", "project.requiredCount",
             "project.projectName",
             "projectSkill.skillId", "projectSkill.skillName", "projectSkill.isMust",
+            "projectSkill.mustSkillNames", "projectSkill.niceSkillNames",
+            "proposal.proposedUnitPrice",
             "bp.experienceYears", "bp.unitPrice", "bp.availableFrom", "bp.skillNames",
             "bp.initialName", "bp.bpCompany",
             "ruleScore.total", "ruleScore.mustCoverage", "ruleScore.priceScore", "ruleScore.dateScore",

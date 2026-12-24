@@ -457,6 +457,13 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                 || !Objects.equals(d.getRecipientEmail(), request.recipientEmail())) {
             throw BusinessException.of("error.contract.document.payloadChanged");
         }
+        // 件名はサーバ規則（契約形態＋契約番号。#1182）と一致するものだけ受付ける。
+        // 画面表示と実際に送られる件名がずれないようにする。
+        String expectedTitle = com.ses.service.cloudsign.CloudSignDocumentTitle.of(
+                c.getContractType(), c.getContractNo());
+        if (!expectedTitle.equals(request.title())) {
+            throw BusinessException.of("error.contract.document.payloadChanged");
+        }
         // 送信直前に原本PDFの存在・正規化path・magic/終端・size・保存hash一致を検査（HFP-02-AC-03-01）
         verifySourcePdf(d);
 

@@ -35,6 +35,15 @@ public interface AttendanceSyncService {
     String providerSource();
 
     /**
+     * 本番（prod profile）で連携先が模擬連携（mock）のままのため、送信・照合取得を
+     * 実行できない状態か（#1180）。mockはどこにも届かないため、本番で「送信成功」に
+     * 見える事故を防ぐ。CSV出力は対象外。
+     */
+    default boolean mockBlockedInProduction() {
+        return false;
+    }
+
+    /**
      * 承認/締め済みの月次勤怠をCSV出力する（G6 fallback。freee API利用不可時）。
      * 画面/APIと同じscope母集団を適用する。
      */

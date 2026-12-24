@@ -41,6 +41,10 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private java.time.Clock clock = java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo"));
 
+    /** 同じ領収書の重複照合（#1137）。既存の手動構築テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DocumentVersionMapper documentVersionMapper;
+
     @Override
     public String requestType() {
         return REQUEST_TYPE;
@@ -88,7 +92,14 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
                 expense.getAmount(), expense.getAmount()));
         diff.put("description", com.ses.service.approval.ApprovalPayloads.diff("内容",
                 expense.getDescription(), expense.getDescription()));
-        String receipt = expense.getReceiptDocumentId() == null ? "なし" : "あり";
+        // #1137: 同じ領収書ファイルが他の経費でも使われていれば承認詳細で注意する
+        // （二重払いの気づき用。承認を止める判定にはしない）。
+        int receiptDuplicateCount = receiptDuplicateCount(expense);
+        payload.put("receiptDuplicateCount", receiptDuplicateCount);
+        String receipt = expense.getReceiptDocumentId() == null ? "なし"
+                : receiptDuplicateCount > 0
+                        ? "あり（同じ領収書が他の経費 " + receiptDuplicateCount + " 件でも使われています）"
+                        : "あり";
         diff.put("receipt", com.ses.service.approval.ApprovalPayloads.diff("領収書", receipt, receipt));
         return new ApprovalSnapshot(version(expense), expense.getAmount(), organizationId(expense),
                 payload, diff);
@@ -115,6 +126,21 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
             throw BusinessException.of(409, "error.attendance.concurrent");
         }
         com.ses.service.expense.ExpenseRequestRules.validateAmount(snapshot.amountSnapshot());
+    }
+
+    /** 同じ領収書（最新版SHA-256一致）が使われている他の経費の件数（#1137）。 */
+    private int receiptDuplicateCount(ExpenseRequest expense) {
+        if (documentVersionMapper == null || expense.getReceiptDocumentId() == null) {
+            return 0;
+        }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        com.ses.entity.DocumentVersion version = documentVersionMapper
+                .findLatestByTenantAndDocumentId(tenantId, expense.getReceiptDocumentId());
+        if (version == null || version.getSha256() == null || version.getSha256().isBlank()) {
+            return 0;
+        }
+        return expenseRequestMapper.countDuplicateReceiptExpenses(
+                tenantId, expense.getId(), version.getSha256());
     }
 
     private void validateDateAndAmount(ExpenseRequest expense) {

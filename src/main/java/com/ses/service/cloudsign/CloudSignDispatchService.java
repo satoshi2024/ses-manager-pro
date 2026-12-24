@@ -275,11 +275,12 @@ public class CloudSignDispatchService {
         try {
             CloudSignDocument confirmed = api.getDocument(working.getCloudsignDocumentId());
             if (confirmed.status() != null && confirmed.status() == 1) {
-                statusSync(working, DispatchState.SENT.name(), 1, "先方確認中");
+                statusSync(working, DispatchState.SENT.name(), 1, "先方確認中", null, null);
             } else if (confirmed.status() != null && confirmed.status() == 2) {
-                statusSync(working, DispatchState.SENT.name(), 2, "締結済");
+                statusSync(working, DispatchState.SENT.name(), 2, "締結済", null, null);
             } else if (confirmed.status() != null && confirmed.status() == 3) {
-                statusSync(working, DispatchState.CANCELED.name(), 3, "取消・却下");
+                statusSync(working, DispatchState.CANCELED.name(), 3, "取消・却下",
+                        statusMapper.declineCommentOf(confirmed), statusMapper.cancelKindOf(confirmed));
             } else {
                 // 0のまま = 送信が反映されていない。運用確認後にのみ再操作（自動再送禁止）
                 fail(working, DispatchState.SENDING.name(),
@@ -365,9 +366,11 @@ public class CloudSignDispatchService {
         }
     }
 
-    private void statusSync(ContractDocument working, String to, Integer providerStatus, String businessStatus) {
+    private void statusSync(ContractDocument working, String to, Integer providerStatus, String businessStatus,
+                            String declineComment, String cancelKind) {
         int updated = inTransaction(() -> mapper.casStatusSync(working.getId(), safeVersion(working),
-                working.getDispatchState(), to, providerStatus, businessStatus, LocalDateTime.now()));
+                working.getDispatchState(), to, providerStatus, businessStatus, LocalDateTime.now(),
+                declineComment, cancelKind));
         if (updated == 0) {
             logFinding(working, "CAS_FAILED_STATUS_SYNC");
         }
@@ -448,21 +451,27 @@ public class CloudSignDispatchService {
                 || working.getRecipientEmail() == null || working.getRecipientEmail().isBlank()) {
             return null;
         }
-        String title = titleOf(working);
-        for (String languageCode : LANGUAGE_CODES) {
-            try {
-                ConfirmedSendRequest candidate = new ConfirmedSendRequest(
-                        contract.getContractNo(),
-                        working.getTemplateVersion(),
-                        working.getRecipientName(),
-                        working.getRecipientEmail(),
-                        title,
-                        languageCode);
-                if (working.getSendPayloadSha256().equals(CloudSignPayloadHasher.hash(candidate))) {
-                    return candidate;
+        // 件名は契約形態＋契約番号（#1182）。#1182以前にqueue済みの行は旧件名の
+        // payload hashで確定しているため、旧件名も候補に含めて再検証を通す。
+        List<String> titles = List.of(
+                CloudSignDocumentTitle.of(contract.getContractType(), contract.getContractNo()),
+                CloudSignDocumentTitle.legacyOf(working.getContractId()));
+        for (String title : titles) {
+            for (String languageCode : LANGUAGE_CODES) {
+                try {
+                    ConfirmedSendRequest candidate = new ConfirmedSendRequest(
+                            contract.getContractNo(),
+                            working.getTemplateVersion(),
+                            working.getRecipientName(),
+                            working.getRecipientEmail(),
+                            title,
+                            languageCode);
+                    if (working.getSendPayloadSha256().equals(CloudSignPayloadHasher.hash(candidate))) {
+                        return candidate;
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // 宛先不正等は候補不一致として次へ
                 }
-            } catch (IllegalArgumentException ignored) {
-                // 宛先不正等は候補不一致として次へ
             }
         }
         return null;
@@ -492,10 +501,6 @@ public class CloudSignDispatchService {
         } catch (RuntimeException e) {
             return null;
         }
-    }
-
-    private String titleOf(ContractDocument working) {
-        return "SES契約書 " + working.getContractId();
     }
 
     private String fileNameOf(ContractDocument working) {

@@ -81,9 +81,14 @@ public interface EngineerChangeRequestService {
      * @param skillNames payload/diff 内の skillId → スキル名（表示用。マスタに無いIDは含まれない）。
      *                   内部IDだけでは申請内容を判別できないため詳細表示で名前へ解決する（#612）。
      */
+    /**
+     * @param approvalComment 差戻し・却下の理由（承認アクションのコメント。#1152）。
+     *                        承認状態が returned / rejected のときだけ入る（再申請後に古い理由を残さない）。
+     */
     record ChangeRequestDto(Long id, String requestType, String status, String payloadJson, String diffJson,
                             String reason, Long attachmentDocumentId,
-                            Long approvalRequestId, String approvalStatus, java.time.LocalDateTime appliedAt,
+                            Long approvalRequestId, String approvalStatus, String approvalComment,
+                            java.time.LocalDateTime appliedAt,
                             boolean unappliedApproved, java.time.LocalDateTime createdAt, String engineerName,
                             java.util.Map<Long, String> skillNames) {
     }

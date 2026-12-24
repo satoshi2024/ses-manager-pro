@@ -62,6 +62,10 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.WorkRecordDailyMapper workRecordDailyMapper;
 
+    /** 月次締めガード（#1144）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+
     /**
      * 確定済みでも今日より後の日の行を含む実績は検収へ進めない（#887）。
      * 入力・提出・確定のガード導入前に確定した既存データへの縦深防御（未来月の #621 と同じ考え方）。
@@ -135,6 +139,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         applySnapshot(acceptance, workRecord);
         acceptance.setStatus(StatusConstants.ACCEPTANCE_SUBMITTED);
         acceptance.setSubmittedAt(LocalDateTime.now());
+        // #1196: 顧客ポータルで検収・差戻しされた時に提出者へ知らせるため記録する。
+        acceptance.setSubmittedBy(com.ses.common.util.SecurityUtils.currentUserId());
         acceptance.setRejectComment(null);
         updateAcceptance(acceptance, true, false);
         notifyCustomerSubmitted(contract.getCustomerId(), workMonth);
@@ -207,6 +213,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         applySnapshot(acceptance, workRecord);
         acceptance.setStatus(StatusConstants.ACCEPTANCE_SUBMITTED);
         acceptance.setSubmittedAt(LocalDateTime.now());
+        // #1196: 顧客ポータルで検収・差戻しされた時に提出者へ知らせるため記録する。
+        acceptance.setSubmittedBy(com.ses.common.util.SecurityUtils.currentUserId());
         acceptance.setRejectComment(null);
         updateAcceptance(acceptance, true, false);
         Contract contract = contractMapper.selectByIdForTenant(acceptance.getContractId(),
@@ -229,6 +237,10 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         if (acceptance.getWorkRecordId() != null
                 && baseMapper.countActiveInvoiceItemsByWorkRecordId(acceptance.getWorkRecordId()) > 0) {
             throw BusinessException.of(409, "error.acceptance.cancelBlockedByInvoice");
+        }
+        // 締め済み月の検収取消は承認適用でも止める（申請時点の事前検査と同理由 #1144）。
+        if (monthlyClosingService != null && acceptance.getWorkMonth() != null) {
+            monthlyClosingService.assertOpenForUpdate(acceptance.getWorkMonth());
         }
         acceptance.setStatus(StatusConstants.ACCEPTANCE_REJECTED);
         acceptance.setRejectComment("検収取消（承認適用）");

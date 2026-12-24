@@ -315,7 +315,9 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         List<Contract> contracts = contractMapper.selectListForTenant(new LambdaQueryWrapper<Contract>()
                 .in(Contract::getEngineerId, engineerIds)
                 .and(wrapper -> wrapper
-                        .in(Contract::getStatus, java.util.Arrays.asList("稼動中", "終了"))
+                        // #1175: ダッシュボードの稼働判定（UtilizationCalcService）は準備中も稼働に数える。
+                        // ここで準備中を外すと開始日を過ぎた準備中契約だけの要員が「空き」表示になり画面間で食い違う。
+                        .in(Contract::getStatus, java.util.Arrays.asList("稼動中", "準備中", "終了"))
                         .le(Contract::getStartDate, toDate)
                         .and(w2 -> w2.isNull(Contract::getEndDate).or().ge(Contract::getEndDate, fromDate))
                 )

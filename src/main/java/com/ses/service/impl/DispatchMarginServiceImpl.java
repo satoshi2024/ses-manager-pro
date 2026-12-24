@@ -112,6 +112,17 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     private final DataScopeService dataScopeService;
     private final Clock clock;
 
+    /** 月次締めガード（#1143）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+
+    /** 締め済み月の賃金月次変更を標準文言で止める（#1143。マージン率の元数字を守る）。 */
+    private void assertMonthOpenForUpdate(String targetMonth) {
+        if (monthlyClosingService != null && StringUtils.hasText(targetMonth)) {
+            monthlyClosingService.assertOpenForUpdate(targetMonth.trim());
+        }
+    }
+
     // ---------------------------------------------------------------- 賃金月次
 
     @Override
@@ -129,6 +140,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchMarginDtos.WageDto createWage(DispatchMarginDtos.WageSaveRequest request) {
         assertAdminOrHr();
+        assertMonthOpenForUpdate(request.getTargetMonth());
         validateWageTarget(request.getEngineerId(), request.getContractId());
         DispatchWageMonthly wage = new DispatchWageMonthly();
         wage.setTenantId(tenantId());
@@ -145,6 +157,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     public DispatchMarginDtos.WageDto updateWage(Long id, DispatchMarginDtos.WageSaveRequest request) {
         assertAdminOrHr();
         DispatchWageMonthly wage = requireWage(id);
+        // 変更前・変更後のどちらの月が締め済みでも止める（月を移す編集で逃げられない）。
+        assertMonthOpenForUpdate(wage.getTargetMonth());
+        assertMonthOpenForUpdate(request.getTargetMonth());
         if (request.getVersion() == null || !request.getVersion().equals(wage.getVersion())) {
             throw BusinessException.of(409, "dispatchMargin.error.versionConflict");
         }
@@ -163,6 +178,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     public void deleteWage(Long id) {
         assertAdminOrHr();
         DispatchWageMonthly wage = requireWage(id);
+        assertMonthOpenForUpdate(wage.getTargetMonth());
         // 論理削除した行が自然キーを持ち続けると、同じ行をCSVで入れ直せない。
         wageMapper.update(null, new LambdaUpdateWrapper<DispatchWageMonthly>()
                 .eq(DispatchWageMonthly::getTenantId, tenantId())
@@ -194,6 +210,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             auditImport(0, result.getErrors().size());
             return result;
         }
+        // 締め済み月を含む取込は、1行も入れずに標準文言で止める（#1143）。
+        rows.stream().map(ParsedWageRow::targetMonth).distinct().sorted()
+                .forEach(this::assertMonthOpenForUpdate);
         int inserted = 0;
         int updated = 0;
         int unchanged = 0;

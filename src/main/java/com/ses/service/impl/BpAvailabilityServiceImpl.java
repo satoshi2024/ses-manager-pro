@@ -75,6 +75,11 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
     }
 
     @Override
+    public long pendingCountForCurrentTenant() {
+        return baseMapper.countPendingForTenant(requireTenant());
+    }
+
+    @Override
     public BpAvailability getForCurrentTenant(Long id) {
         return baseMapper.selectByIdForTenant(id, requireTenant());
     }

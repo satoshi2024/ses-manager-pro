@@ -2,23 +2,39 @@ package com.ses.service.ai.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
+import com.ses.config.AiConfig;
 import com.ses.dto.projectingestion.ParsedProjectDto;
 import com.ses.service.ai.AiExecutionGateway;
 import com.ses.service.ai.AiGatewayRequest;
+import com.ses.service.ai.AiOrdinaryExternalSendPolicy;
 import com.ses.service.ai.ProjectParseService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Slf4j
 @Service
 // #657 AiExecutionGateway経由でprovider非依存。外部provider（gemini / openai-compatible）で共用する。
 @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("'gemini'.equalsIgnoreCase('${ai.provider:mock}') || 'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
-@RequiredArgsConstructor
 public class GeminiProjectParseServiceImpl implements ProjectParseService {
 
     private final AiExecutionGateway aiExecutionGateway;
     private final ObjectMapper objectMapper;
+    private final AiConfig aiConfig;
+    private final MockProjectParseServiceImpl ruleParser = new MockProjectParseServiceImpl();
+
+    @Autowired
+    public GeminiProjectParseServiceImpl(AiExecutionGateway aiExecutionGateway,
+                                         ObjectMapper objectMapper, AiConfig aiConfig) {
+        this.aiExecutionGateway = aiExecutionGateway;
+        this.objectMapper = objectMapper;
+        this.aiConfig = aiConfig;
+    }
+
+    /** テスト用の旧コンストラクタ。aiConfig が無い場合は許可判定を省略する。 */
+    public GeminiProjectParseServiceImpl(AiExecutionGateway aiExecutionGateway, ObjectMapper objectMapper) {
+        this(aiExecutionGateway, objectMapper, null);
+    }
 
     private static final String TRUSTED = """
             あなたはITエンジニアの案件紹介メールを解析するアシスタントです。
@@ -28,6 +44,7 @@ public class GeminiProjectParseServiceImpl implements ProjectParseService {
             日付の期間は YYYY-MM-DD 形式に変換してください。
             スキル名は正式名（例: React, AWS, Java）で列挙してください。
             単価は必ず円単位の整数で入力してください（70万円=700000）。
+            warnings は利用者が読む日本語で書き、項目名や schema 等の内部用語を使わないでください。
             {"project":{"name":"案件名","minUnitPrice":null,"maxUnitPrice":null,"location":null,"remoteAllowed":null,"startDate":null,"endDate":null,"commercialFlow":null,"headCount":null,"endClientName":null,"description":null},"skills":[{"name":"Java"}],"warnings":[]}
             """;
 
@@ -35,6 +52,12 @@ public class GeminiProjectParseServiceImpl implements ProjectParseService {
     public ParsedProjectDto parse(String extractedText) {
         if (extractedText == null || extractedText.isBlank()) {
             throw BusinessException.of("error.projectIngestion.extractFailed");
+        }
+        if (aiConfig != null
+                && !AiOrdinaryExternalSendPolicy.permits(aiConfig, AiGatewayRequest.USE_INGEST_PROJECT)) {
+            // 用途許可が無い場合は外部送信せず、規則解析の下書きで手入力に回す（#1188）。
+            // 以前は gateway で必ず失敗し、画面の「自動解析なし（手入力）」案内と矛盾していた。
+            return ruleParser.parse(extractedText);
         }
         ParsedProjectDto result = attempt(extractedText, TRUSTED);
         if (result != null) {

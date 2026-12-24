@@ -104,26 +104,31 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         // ロール不明（null）はDB上の実ロールがマネージャーの可能性を排除できないため
         // 全件取得側に倒す（fail-safe）。
         LocalDate today = LocalDate.now();
+        // #1139: 受信箱（view=inbox）は自分が今処理できる申請だけを出す。管理者は可視性が
+        // 全件のため、他人の番の申請まで「承認待ち」に並んでいた。全体の監督は
+        // view=inbox-all で従来どおり見られ、承認者と自分の番かも併記する。
+        // 状態を明示指定した検索（承認済み等）は従来どおりその状態を出す。
+        boolean inboxActionableOnly = "inbox".equals(view) && (status == null || status.isBlank());
         boolean scopeMayHideRows = organizationScopeService != null
                 && !"管理者".equals(role)
                 && !"mine".equals(view)
                 && !organizationScopeService.hasFullAccessFor("マネージャー");
-        List<ApprovalDelegation> delegationsToViewer = scopeMayHideRows
+        List<ApprovalDelegation> delegationsToViewer = (scopeMayHideRows || inboxActionableOnly)
                 ? validDelegationsToViewer(userId, today) : List.of();
         boolean scopeFilteringNeeded = scopeMayHideRows
                 && (role == null || "マネージャー".equals(role) || !delegationsToViewer.isEmpty());
-        if (!scopeFilteringNeeded) {
+        if (!scopeFilteringNeeded && !inboxActionableOnly) {
             requestMapper.selectVisiblePage(page, userId, "管理者".equals(role), tenant(),
                     LocalDate.now(), view, status);
-            Map<Long, String> applicantNames = displayNames(
-                    page.getRecords().stream().map(ApprovalRequest::getApplicantId).toList());
+            ViewerContext viewer = viewerContext(page.getRecords(), userId, role, today);
+            Map<Long, String> names = displayNames(viewer.displayNameIds(page.getRecords()));
             List<ApprovalRequestListItem> records = page.getRecords().stream()
-                    .map(r -> toListItem(r, applicantNames)).toList();
+                    .map(r -> toListItem(r, names, viewer)).toList();
             return new ApprovalRequestListResponse(records, page.getTotal(),
                     page.getCurrent(), page.getPages());
         }
         List<ApprovalRequest> scopeRows = requestMapper.selectVisibleScopeRows(
-                userId, false, tenant(), today, view, status);
+                userId, "管理者".equals(role), tenant(), today, view, status);
         ScopeCheckCache cache = new ScopeCheckCache();
         if (userId != null && role != null) {
             cache.roleByUserId.put(userId, role);
@@ -132,9 +137,14 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         scopeRows.forEach(row -> snapshotsById.put(row.getId(),
                 read(row.getRouteSnapshotJson(), RouteSnapshot.class)));
         prefetchSlotOwnerRoles(snapshotsById.values(), cache);
+        Map<Long, List<ApprovalAction>> actionsByRequest = inboxActionableOnly
+                ? actionsByRequest(scopeRows.stream().map(ApprovalRequest::getId).toList()) : Map.of();
         List<ApprovalRequest> visibleRows = scopeRows.stream()
                 .filter(row -> !isOrganizationScopeHidden(row, snapshotsById.get(row.getId()),
                         userId, role, delegationsToViewer, cache))
+                .filter(row -> !inboxActionableOnly || isMyTurn(row, snapshotsById.get(row.getId()),
+                        userId, role, actionsByRequest.getOrDefault(row.getId(), List.of()),
+                        delegationsToViewer, cache))
                 .toList();
         long total = visibleRows.size();
         long pageSize = page.getSize();
@@ -152,10 +162,10 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             pageRows = pageIds.stream().map(rowsById::get)
                     .filter(Objects::nonNull).toList();
         }
-        Map<Long, String> applicantNames = displayNames(
-                pageRows.stream().map(ApprovalRequest::getApplicantId).toList());
+        ViewerContext viewer = viewerContext(pageRows, userId, role, today);
+        Map<Long, String> names = displayNames(viewer.displayNameIds(pageRows));
         List<ApprovalRequestListItem> records = pageRows.stream()
-                .map(r -> toListItem(r, applicantNames)).toList();
+                .map(r -> toListItem(r, names, viewer)).toList();
         return new ApprovalRequestListResponse(records, total, page.getCurrent(), pages);
     }
 
@@ -190,6 +200,10 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                         displayNames.get(a.getApproverUserId()),
                         displayNames.get(a.getDelegatedFrom()))).toList();
         boolean approver = isCurrentApprover(snapshot, request, userId, role, actionRows, cache);
+        List<Long> approverIds = currentApproverIds(snapshot, request);
+        Map<Long, String> approverNames = displayNames(approverIds);
+        List<String> currentApproverNames = approverIds.stream()
+                .map(id -> approverNames.getOrDefault(id, "#" + id)).toList();
         boolean applicant = Objects.equals(request.getApplicantId(), userId);
         Map<String, Object> payload = readMap(request.getPayloadJson());
         return new ApprovalRequestView(request.getId(), request.getRequestNo(), request.getRequestType(),
@@ -197,7 +211,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 request.getOrganizationId(), request.getAmountSnapshot(), request.getStatus(), request.getCurrentStep(),
                 request.getRequestedAt(), request.getFinalizedAt(),
                 targetUrl(request.getTargetType(), request.getTargetId(), payload),
-                diffItems(request, payload, authentication), actions,
+                detailDiffItems(request, payload, authentication), actions,
                 maskMap(payload, authentication), approver && "in_review".equals(request.getStatus()),
                 approver && "in_review".equals(request.getStatus()), approver && "in_review".equals(request.getStatus()),
                 applicant && !TERMINAL.contains(request.getStatus()),
@@ -206,7 +220,28 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 // 取り下げも再申請もできない申請を抱えることになる（#627）。
                 applicant && ("returned".equals(request.getStatus()) || "conflict".equals(request.getStatus())),
                 requestTypeLabel(request, payload), targetLabel(request, payload),
-                displayNames.get(request.getApplicantId()));
+                displayNames.get(request.getApplicantId()),
+                currentApproverNames, approver && "in_review".equals(request.getStatus()));
+    }
+
+    @Override
+    public boolean canActOn(Long requestId, Long userId, String role) {
+        if (requestId == null || userId == null) {
+            return false;
+        }
+        ApprovalRequest request = requestMapper.selectByIdAndTenant(requestId, tenant());
+        if (request == null || !List.of("requested", "in_review").contains(request.getStatus())) {
+            return false;
+        }
+        ScopeCheckCache cache = new ScopeCheckCache();
+        if (role != null) {
+            cache.roleByUserId.put(userId, role);
+        }
+        List<ApprovalAction> actions = actionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+                .eq(ApprovalAction::getTenantId, tenant())
+                .eq(ApprovalAction::getRequestId, requestId));
+        return isCurrentApprover(read(request.getRouteSnapshotJson(), RouteSnapshot.class),
+                request, userId, role, actions == null ? List.of() : actions, cache);
     }
 
     private boolean viewMatches(ApprovalRequest request, String view, Long userId) {
@@ -218,13 +253,107 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                         userId, null, List.of(), new ScopeCheckCache());
     }
 
-    private ApprovalRequestListItem toListItem(ApprovalRequest r, Map<Long, String> applicantNames) {
+    private ApprovalRequestListItem toListItem(ApprovalRequest r, Map<Long, String> names,
+                                               ViewerContext viewer) {
         Map<String, Object> payload = readMap(r.getPayloadJson());
+        RouteSnapshot snapshot = viewer.snapshotsById.get(r.getId());
+        List<String> approverNames = currentApproverIds(snapshot, r).stream()
+                .map(id -> names.getOrDefault(id, "#" + id)).toList();
+        boolean myTurn = isMyTurn(r, snapshot, viewer.userId, viewer.role,
+                viewer.actionsByRequest.getOrDefault(r.getId(), List.of()),
+                viewer.delegations, viewer.cache);
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
                 r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload),
-                applicantNames.get(r.getApplicantId()));
+                names.get(r.getApplicantId()), approverNames, myTurn);
+    }
+
+    /** 一覧1ページ分の閲覧者文脈（承認者名・自分の番の判定材料をまとめて引く。#1139）。 */
+    private final class ViewerContext {
+        private final Long userId;
+        private final String role;
+        private final List<ApprovalDelegation> delegations;
+        private final Map<Long, List<ApprovalAction>> actionsByRequest;
+        private final Map<Long, RouteSnapshot> snapshotsById = new java.util.HashMap<>();
+        private final ScopeCheckCache cache = new ScopeCheckCache();
+
+        private ViewerContext(Long userId, String role, List<ApprovalDelegation> delegations,
+                              Map<Long, List<ApprovalAction>> actionsByRequest) {
+            this.userId = userId;
+            this.role = role;
+            this.delegations = delegations;
+            this.actionsByRequest = actionsByRequest;
+            if (userId != null && role != null) {
+                cache.roleByUserId.put(userId, role);
+            }
+        }
+
+        private List<Long> displayNameIds(List<ApprovalRequest> rows) {
+            List<Long> ids = new ArrayList<>();
+            for (ApprovalRequest row : rows) {
+                ids.add(row.getApplicantId());
+                ids.addAll(currentApproverIds(snapshotsById.get(row.getId()), row));
+            }
+            return ids;
+        }
+    }
+
+    private ViewerContext viewerContext(List<ApprovalRequest> rows, Long userId, String role,
+                                        LocalDate today) {
+        ViewerContext viewer = new ViewerContext(userId, role,
+                validDelegationsToViewer(userId, today),
+                actionsByRequest(rows.stream().map(ApprovalRequest::getId).toList()));
+        rows.forEach(row -> viewer.snapshotsById.put(row.getId(),
+                read(row.getRouteSnapshotJson(), RouteSnapshot.class)));
+        prefetchSlotOwnerRoles(viewer.snapshotsById.values(), viewer.cache);
+        return viewer;
+    }
+
+    private Map<Long, List<ApprovalAction>> actionsByRequest(List<Long> requestIds) {
+        List<Long> ids = requestIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return actionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+                        .eq(ApprovalAction::getTenantId, tenant())
+                        .in(ApprovalAction::getRequestId, ids))
+                .stream().collect(Collectors.groupingBy(ApprovalAction::getRequestId));
+    }
+
+    /** 現在の段の承認候補（slot順・重複なし）。終端状態では空。 */
+    private List<Long> currentApproverIds(RouteSnapshot snapshot, ApprovalRequest request) {
+        if (snapshot == null || snapshot.steps() == null || request.getCurrentStep() == null
+                || TERMINAL.contains(request.getStatus())) {
+            return List.of();
+        }
+        return snapshot.steps().stream()
+                .filter(step -> step.stepNo() == request.getCurrentStep())
+                .flatMap(step -> step.slots().stream())
+                .flatMap(slot -> slot.candidateUserIds().stream())
+                .filter(Objects::nonNull).distinct().toList();
+    }
+
+    /** 閲覧者が今この申請を処理できるか（#1139。詳細の操作ボタン判定と揃える）。 */
+    private boolean isMyTurn(ApprovalRequest request, RouteSnapshot snapshot, Long userId, String role,
+                             List<ApprovalAction> actions, List<ApprovalDelegation> delegations,
+                             ScopeCheckCache cache) {
+        return List.of("requested", "in_review").contains(request.getStatus())
+                && isCurrentApprover(snapshot, request, userId, role, actions, delegations, cache);
+    }
+
+    /** 詳細の差分。休暇は申請後の勤怠競合（#1134）も承認者に見せる。 */
+    private List<ApprovalDiffItem> detailDiffItems(ApprovalRequest request, Map<String, Object> payload,
+                                                   Authentication authentication) {
+        List<ApprovalDiffItem> items = new ArrayList<>(diffItems(request, payload, authentication));
+        String conflict = targetLabelResolver == null ? null
+                : targetLabelResolver.leaveAttendanceConflictKey(request, tenant());
+        if (conflict != null) {
+            items.add(new ApprovalDiffItem("attendanceConflict",
+                    localized("approval.diffLabel.attendanceConflict", "勤怠との競合"), null,
+                    localized(conflict, conflict), true, false));
+        }
+        return items;
     }
 
     /**
@@ -317,6 +446,9 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             Map.entry("タスクステータス", "taskStatus"), Map.entry("免除理由", "waiverReason"),
             Map.entry("是正完了期限", "remedyDeadline"), Map.entry("休暇申請の状態", "leaveStatus"),
             Map.entry("配置計画の状態", "allocationStatus"), Map.entry("状態", "status"),
+            Map.entry("BP会社", "bpCompanyName"), Map.entry("申請経路", "requestSource"),
+            Map.entry("振込先口座", "bankAccount"), Map.entry("口座名義", "bankAccountHolder"),
+            Map.entry("新しい口座の有効開始日", "bankAccountValidFrom"),
             Map.entry("スキル", "skills"));
     private static final java.util.Set<String> DIFF_FIELD_KEYS = java.util.Set.of(
             "leaveType", "requestedMinutes", "engineerId", "allocationType", "startDate", "endDate",
@@ -543,12 +675,25 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     private boolean isCurrentApprover(RouteSnapshot snapshot, ApprovalRequest request, Long userId,
                                       String role, List<ApprovalAction> actions,
                                       ScopeCheckCache cache) {
-        if (snapshot == null || snapshot.steps() == null || request.getCurrentStep() == null) return false;
-        RouteStepGroup step = snapshot.steps().stream()
+        RouteStepGroup step = currentStepGroup(snapshot, request);
+        return step != null && isCurrentApprover(snapshot, request, userId, role, actions,
+                delegationsToViewer(List.of(step), userId), cache);
+    }
+
+    private RouteStepGroup currentStepGroup(RouteSnapshot snapshot, ApprovalRequest request) {
+        if (snapshot == null || snapshot.steps() == null || request.getCurrentStep() == null) return null;
+        return snapshot.steps().stream()
                 .filter(s -> s.stepNo() == request.getCurrentStep()).findFirst().orElse(null);
+    }
+
+    private boolean isCurrentApprover(RouteSnapshot snapshot, ApprovalRequest request, Long userId,
+                                      String role, List<ApprovalAction> actions,
+                                      List<ApprovalDelegation> delegations,
+                                      ScopeCheckCache cache) {
+        RouteStepGroup step = currentStepGroup(snapshot, request);
         if (step == null) return false;
         if (approverPath(request, snapshot, List.of(step), userId,
-                delegationsToViewer(List.of(step), userId), cache) == ApproverPath.VISIBLE) {
+                delegations, cache) == ApproverPath.VISIBLE) {
             return true;
         }
         // 管理者回退（#743 review）: ROLE slotの候補が全員組織範囲外の審査中申請は
@@ -558,7 +703,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             return false;
         }
         // 範囲外の候補から委任を受けた管理者には回退の操作を出さない（エンジンと揃える）。
-        boolean delegatedFromCandidate = delegationsToViewer(List.of(step), userId).stream()
+        boolean delegatedFromCandidate = delegations.stream()
                 .filter(d -> requestTypeAllowed(d, request.getRequestType(), cache))
                 .anyMatch(d -> step.slots().stream()
                         .anyMatch(slot -> slot.candidateUserIds().contains(d.getFromUserId())));
@@ -646,6 +791,32 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             if (!paidDate.isEmpty()) {
                 diff.put("paidDate", ApprovalPayloads.diff("支払日", "", paidDate));
             }
+        }
+        if ("bp_bank_account.change".equals(type)
+                && diff.get("before") instanceof Map<?, ?> && diff.get("after") instanceof Map<?, ?>) {
+            // 旧形 {before:{approvalStatus}, after:{approvalStatus}} は画面で
+            // 「変更前 - / 変更後 -」になる（#1201）。payloadに残る新しい口座
+            // （下4桁のみ）から組み直す。変更前の口座は保存されていないため空欄。
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            String companyName = ApprovalPayloads.displayText(payload, "bpCompanyName");
+            if (!companyName.isEmpty()) {
+                normalized.put("bpCompanyName", ApprovalPayloads.diff("BP会社", companyName, companyName));
+            }
+            if ("BP_PORTAL".equals(ApprovalPayloads.displayText(payload, "source"))) {
+                normalized.put("requestSource", ApprovalPayloads.diff("申請経路", "",
+                        "approval.diffValue.bpPortal"));
+            }
+            String typeLabel = "CURRENT".equals(ApprovalPayloads.displayText(payload, "accountType"))
+                    ? "当座" : "普通";
+            String after = String.join(" ",
+                    ApprovalPayloads.displayText(payload, "bankName"),
+                    ApprovalPayloads.displayText(payload, "branchName"),
+                    typeLabel,
+                    ApprovalPayloads.displayText(payload, "maskedLabel")).trim();
+            normalized.put("bankAccount", ApprovalPayloads.diff("振込先口座", "", after));
+            normalized.put("bankAccountHolder", ApprovalPayloads.diff("口座名義", "",
+                    ApprovalPayloads.displayText(payload, "accountHolder")));
+            return normalized;
         }
         if (diff.containsKey("beforeStatus") || diff.containsKey("afterStatus")) {
             Map<String, Object> normalized = new LinkedHashMap<>();
@@ -746,12 +917,18 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
 
     /** 保存用マーカー（未指定＝承認日）を閲覧者の言語で解決する。 */
     private Object localizeDiffValue(Object value) {
-        if (!ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE.equals(value)) {
-            return value;
+        if (ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE.equals(value)) {
+            return messageSource == null ? "未指定（承認日）"
+                    : messageSource.getMessage(ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE, null,
+                            "未指定（承認日）", org.springframework.context.i18n.LocaleContextHolder.getLocale());
         }
-        return messageSource == null ? "未指定（承認日）"
-                : messageSource.getMessage(ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE, null,
-                        "未指定（承認日）", org.springframework.context.i18n.LocaleContextHolder.getLocale());
+        // 保存用マーカー（approval.diffValue.*）は閲覧者の言語で解決する（#1201）
+        if (value instanceof String marker && marker.startsWith("approval.diffValue.")
+                && messageSource != null) {
+            return messageSource.getMessage(marker, null, marker,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
+        }
+        return value;
     }
 
     private Map<String, Object> maskMap(Map<String, Object> source, Authentication authentication) {

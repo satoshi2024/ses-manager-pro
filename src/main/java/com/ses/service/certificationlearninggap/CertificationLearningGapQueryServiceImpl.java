@@ -62,6 +62,14 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CertificationEvidenceRestrictedResolver restrictedEvidenceResolver;
 
+    /** 資格番号の全桁表示の監査（#1150）。未配線では全桁を出さない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.AuditLogService auditLogService;
+
+    /** 学習計画の承認可否判定（#1151）。未配線では承認ボタンを出さない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.approval.ApprovalViewService approvalViewService;
+
     private static final String PII_ACTION = "certification.pii.view";
     private static final String DEFAULT_LIFECYCLE = "ACTIVE";
     private static final String RESIGNED = "RESIGNED";
@@ -241,6 +249,7 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
                         .eq(TrainingCourse::getTenantId, currentTenant())
                         .in(TrainingCourse::getId, courseIds)).stream()
                 .collect(Collectors.toMap(TrainingCourse::getId, Function.identity(), (a, b) -> a));
+        // 全桁そのものは応答に入れない（#1150）。ここでの真偽は「番号を表示」操作を出してよいかだけを表す。
         boolean canViewFullNumber = includeFullNumber && authorizationService.isAllowed(authentication, PII_ACTION);
 
         List<CertificationLearningGapRow> result = new ArrayList<>();
@@ -254,7 +263,8 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
                 continue;
             }
             List<CertificationLearningGapTrainingDto> trainingRows = trainingRows(
-                    plans.getOrDefault(engineer.getId(), List.of()), enrollments.getOrDefault(engineer.getId(), List.of()), courses);
+                    plans.getOrDefault(engineer.getId(), List.of()), enrollments.getOrDefault(engineer.getId(), List.of()), courses,
+                    authentication);
             SkillGapResult gap = calculateGap(engineer.getId(), filter, authentication);
             result.add(new CertificationLearningGapRow(
                     engineer.getId(), engineer.getFullName(), engineer.getStatus(),
@@ -326,7 +336,8 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
 
     private List<CertificationLearningGapTrainingDto> trainingRows(List<LearningPlan> plans,
                                                                     List<TrainingEnrollment> enrollments,
-                                                                    Map<Long, TrainingCourse> courses) {
+                                                                    Map<Long, TrainingCourse> courses,
+                                                                    Authentication authentication) {
         Map<Long, List<TrainingEnrollment>> byPlan = enrollments.stream()
                 .filter(e -> e.getPlanId() != null)
                 .collect(Collectors.groupingBy(TrainingEnrollment::getPlanId, LinkedHashMap::new, Collectors.toList()));
@@ -336,14 +347,14 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
             if (planEnrollments.isEmpty()) {
                 result.add(new CertificationLearningGapTrainingDto(plan.getId(), plan.getTitle(), plan.getStatus(),
                         plan.getPlannedStartOn(), plan.getPlannedEndOn(), plan.getPlannedCostJpy(), null, null, null, null,
-                        plan.getVersion()));
+                        plan.getVersion(), canApprovePlan(plan, authentication)));
             } else {
                 for (TrainingEnrollment enrollment : planEnrollments) {
                     TrainingCourse course = courses.get(enrollment.getCourseId());
                     result.add(new CertificationLearningGapTrainingDto(plan.getId(), plan.getTitle(), plan.getStatus(),
                             plan.getPlannedStartOn(), plan.getPlannedEndOn(), plan.getPlannedCostJpy(), enrollment.getId(),
                             enrollment.getStatus(), course == null ? null : course.getName(), enrollment.getCompletedOn(),
-                            plan.getVersion()));
+                            plan.getVersion(), canApprovePlan(plan, authentication)));
                 }
             }
         }
@@ -359,15 +370,13 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
                 && record.getExpiresOn().isBefore(asOf)) {
             effectiveState = "EXPIRED";
         }
-        String raw = null;
-        if (canViewFullNumber && record.getCertificateNumberEncrypted() != null) {
-            raw = numberCryptoService.decrypt(record.getTenantId(), record.getId(), record.getCertificateNumberEncrypted(),
-                    record.getCertificateNumberKeyVersion(), record.getCertificateNumberCipherFormat());
-        }
+        // 全桁はここでは復号しない（#1150）。末尾だけを出し、全桁は監査付きの明示操作
+        // （revealCertificateNumber）でのみ返す。canViewFullNumberはその操作を出してよいかの真偽。
         return new CertificationLearningGapCertificationDto(record.getId(), record.getCertificationId(),
                 master == null ? null : master.getDisplayName(), record.getAcquiredOn(), record.getExpiresOn(),
-                record.getRecordState(), effectiveState, record.getCurrentFlag(), record.getCertificateNumberMasked(), raw,
-                canViewFullNumber, record.getVersion(), evidenceViews(record));
+                record.getRecordState(), effectiveState, record.getCurrentFlag(), record.getCertificateNumberMasked(), null,
+                canViewFullNumber && record.getCertificateNumberEncrypted() != null,
+                record.getVersion(), evidenceViews(record));
     }
 
     private List<CertificationEvidenceView> evidenceViews(EngineerCertification record) {
@@ -413,6 +422,101 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
 
     private Set<Long> safeSet(Set<Long> ids) {
         return ids == null ? Set.of() : new HashSet<>(ids);
+    }
+
+    @Override
+    public String revealCertificateNumber(Long engineerId, Long recordId, Authentication authentication) {
+        if (!authorizationService.isAllowed(authentication, PII_ACTION)) {
+            throw BusinessException.of(403, "error.accessDenied");
+        }
+        // 可視母集団は詳細と同じ判定を通す（scope外・退社者の扱いをここだけ広げない）。
+        CertificationLearningGapRow row = detail(engineerId, null, authentication);
+        boolean visibleRecord = row.certifications().stream()
+                .anyMatch(c -> Objects.equals(c.id(), recordId));
+        if (!visibleRecord) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        EngineerCertification record = certificationRecordMapper.selectOne(
+                new LambdaQueryWrapper<EngineerCertification>()
+                        .eq(EngineerCertification::getId, recordId)
+                        .eq(EngineerCertification::getEngineerId, engineerId)
+                        .eq(EngineerCertification::getTenantId, currentTenant()));
+        if (record == null || record.getCertificateNumberEncrypted() == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (auditLogService == null) {
+            // だれが見たか残せない状態では全桁を出さない（#1150、fail-closed）。
+            throw BusinessException.of(503, "error.certification.numberRevealUnavailable");
+        }
+        // 復号はメモリ内だけに留め、必須監査を残せた場合にだけ返す。番号そのものは監査へ書かない。
+        String revealed = numberCryptoService.decrypt(record.getTenantId(), record.getId(),
+                record.getCertificateNumberEncrypted(), record.getCertificateNumberKeyVersion(),
+                record.getCertificateNumberCipherFormat());
+        com.ses.entity.AuditLog entry = new com.ses.entity.AuditLog();
+        String username = com.ses.common.util.SecurityUtils.currentUsername();
+        entry.setUsername(username != null ? username
+                : authentication == null ? null : authentication.getName());
+        entry.setMethod("POST");
+        entry.setUri("/api/certification-learning-gap/" + engineerId
+                + "/certifications/" + recordId + "/reveal-number");
+        entry.setStatus(200);
+        entry.setApplicationCode("CERTIFICATION_NUMBER_REVEALED");
+        entry.setSuccessFlag(true);
+        entry.setReferenceType("ENGINEER_CERTIFICATION");
+        entry.setReferenceId(recordId);
+        entry.setActorType(com.ses.common.audit.ActorType.HUMAN.name());
+        entry.setConfirmationSource(com.ses.common.audit.ConfirmationSource.MANUAL_API.name());
+        entry.setHumanUserId(viewerUserId(authentication));
+        entry.setAfterState("engineerId=" + engineerId);
+        auditLogService.recordDomainEventRequired(entry);
+        return revealed;
+    }
+
+    /**
+     * 閲覧者が今この学習計画を承認・却下できるか（#1151）。申請中かつ現在の段の承認者で、
+     * 自己承認にならない場合だけ真。判定材料が欠ければ偽（ボタンを出さない）。
+     */
+    private boolean canApprovePlan(LearningPlan plan, Authentication authentication) {
+        if (plan == null || !"SUBMITTED".equals(plan.getStatus())
+                || plan.getApprovalRequestId() == null || approvalViewService == null) {
+            return false;
+        }
+        Long viewerId = viewerUserId(authentication);
+        if (viewerId == null || viewerId.equals(plan.getCreatedByUserId())) {
+            return false;
+        }
+        return approvalViewService.canActOn(plan.getApprovalRequestId(), viewerId,
+                viewerRole(authentication));
+    }
+
+    private Long viewerUserId(Authentication authentication) {
+        Long fromContext = com.ses.common.util.SecurityUtils.currentUserId();
+        if (fromContext != null) {
+            return fromContext;
+        }
+        if (authentication == null || authentication.getName() == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(authentication.getName());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String viewerRole(Authentication authentication) {
+        String fromContext = com.ses.common.util.SecurityUtils.currentRole();
+        if (fromContext != null) {
+            return fromContext;
+        }
+        if (authentication == null) {
+            return null;
+        }
+        return authentication.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .filter(a -> a != null && a.startsWith("ROLE_"))
+                .map(a -> a.substring("ROLE_".length()))
+                .findFirst().orElse(null);
     }
 
     private String currentTenant() {

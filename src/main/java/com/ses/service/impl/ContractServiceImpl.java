@@ -82,6 +82,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.QuotationLineMapper quotationLineMapper;
 
+    /** 休職中の新規契約除外（#1160）。未配線の単体テストでは判定を省く。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.lifecycle.EngineerOnLeaveResolver onLeaveResolver;
+
     /** 派遣の記録（#1022）。記録のある契約の削除を止める。手動構築の試験互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.DispatchRecordService dispatchRecordService;
@@ -414,6 +418,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         bindTenantOwnership(contract, tenantId);
         validate(contract);
         validateReferencesForTenant(contract, tenantId);
+        if (onLeaveResolver != null && contract.getEngineerId() != null
+                && onLeaveResolver.isOnLeave(tenantId, contract.getEngineerId())) {
+            throw BusinessException.of(400, "error.contract.engineerOnLeave");
+        }
         if (!StringUtils.hasText(contract.getContractType())) {
             contract.setContractType("準委任");
         }
@@ -741,7 +749,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     private BusinessException bpComplianceException(
             String messageKey, List<com.ses.dto.compliance.ProcurementComplianceFinding> errors) {
         String codes = errors.stream()
-                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::codeWithDetail)
                 .filter(Objects::nonNull)
                 .distinct()
                 .collect(java.util.stream.Collectors.joining(","));

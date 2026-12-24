@@ -16,6 +16,7 @@ import com.ses.service.AssetLostIncidentService;
 import com.ses.service.AssetService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -77,7 +78,12 @@ public class AssetServiceImpl implements AssetService {
             throw BusinessException.of(400, "error.asset.createStatusInvalid");
         }
         asset.setStatus(AssetStatusPolicy.IN_STOCK);
-        assetMapper.insert(asset);
+        try {
+            assetMapper.insert(asset);
+        } catch (DuplicateKeyException duplicate) {
+            // 二度押し・同時登録で事前確認をすり抜けた一意制約違反は500にせず重複として返す（#1162）
+            throw BusinessException.of(400, "error.asset.assetTagDuplicate");
+        }
 
         assetEventService.recordEvent(
                 asset.getId(),
@@ -156,7 +162,12 @@ public class AssetServiceImpl implements AssetService {
         }
 
         validateAssetFields(current, categoryChanged, ownerCompanyChanged);
-        assetMapper.updateById(current);
+        try {
+            assetMapper.updateById(current);
+        } catch (DuplicateKeyException duplicate) {
+            // タグ変更の競合も新規登録と同様に重複として返す（#1162）
+            throw BusinessException.of(400, "error.asset.assetTagDuplicate");
+        }
 
         assetEventService.recordEvent(
                 current.getId(),
@@ -298,7 +309,8 @@ public class AssetServiceImpl implements AssetService {
     }
 
     private void assertAllowedStatus(String status) {
-        if (!AssetStatusPolicy.ALLOWED_VALUES.contains(status)) {
+        // ALLOWED_VALUES は Set.of のため contains(null) が NPE になる。未指定は400で断る（#1191）。
+        if (status == null || !AssetStatusPolicy.ALLOWED_VALUES.contains(status)) {
             throw BusinessException.of(400, "error.asset.statusInvalid");
         }
     }

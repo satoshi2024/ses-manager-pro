@@ -73,6 +73,17 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final OvertimeComplianceService overtimeComplianceService;
     private final java.time.Clock clock;
 
+    /** 月次締めガード（#1143）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+
+    /** 締め済み月の勤怠変更（追加・削除・提出・差戻し）を標準文言で止める（#1143）。 */
+    private void assertMonthOpenForUpdate(YearMonth target) {
+        if (monthlyClosingService != null && target != null) {
+            monthlyClosingService.assertOpenForUpdate(target.toString());
+        }
+    }
+
     @Override
     @Transactional(readOnly = true)
     public AttendanceOverviewDto mine(String month) {
@@ -148,8 +159,9 @@ public class AttendanceServiceImpl implements AttendanceService {
         if (request.getWorkDate().isAfter(LocalDate.now(clock))) {
             throw BusinessException.of(400, "error.attendance.futureDate");
         }
-        Long engineerId = currentEngineerId();
         YearMonth target = YearMonth.from(request.getWorkDate());
+        assertMonthOpenForUpdate(target);
+        Long engineerId = currentEngineerId();
         Long userId = SecurityUtils.currentUserId();
         AttendanceScopeSnapshot scope = attendanceScopeResolver.requireSnapshot(
                 engineerId, userId, request.getWorkDate());
@@ -180,7 +192,14 @@ public class AttendanceServiceImpl implements AttendanceService {
             employeeAttendanceMapper.updateById(values);
             replaceBreaks(existing.getId(), intervals);
         }
+        // #1130: 週の前の方を入れた・直したときは、同じ週の後ろの日も計算し直す。
+        List<AttendanceMonth> affectedMonths = recalculateLaterDaysInWeek(engineerId, request.getWorkDate());
         refreshAggregate(month);
+        for (AttendanceMonth affected : affectedMonths) {
+            if (!affected.getId().equals(month.getId())) {
+                refreshAggregate(affected);
+            }
+        }
     }
 
     @Override
@@ -191,6 +210,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         if (!target.equals(YearMonth.from(date))) {
             throw BusinessException.of(400, "error.attendance.invalidDate");
         }
+        assertMonthOpenForUpdate(target);
         Long engineerId = currentEngineerId();
         AttendanceMonth snapshot = lockExistingMonth(engineerId, target);
         assertEditable(snapshot);
@@ -205,7 +225,14 @@ public class AttendanceServiceImpl implements AttendanceService {
             employeeAttendanceBreakMapper.delete(new LambdaQueryWrapper<EmployeeAttendanceBreak>()
                     .eq(EmployeeAttendanceBreak::getAttendanceId, existing.getId()));
             employeeAttendanceMapper.deleteById(existing.getId());
+            // #1130: 前の方の日を消したときも、同じ週の後ろの日を計算し直す。
+            List<AttendanceMonth> affectedMonths = recalculateLaterDaysInWeek(engineerId, date);
             refreshAggregate(snapshot);
+            for (AttendanceMonth affected : affectedMonths) {
+                if (!affected.getId().equals(snapshot.getId())) {
+                    refreshAggregate(affected);
+                }
+            }
         }
     }
 
@@ -213,6 +240,7 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Transactional(rollbackFor = Exception.class)
     public void submitMyMonth(String month) {
         YearMonth target = parseMonth(month);
+        assertMonthOpenForUpdate(target);
         Long engineerId = currentEngineerId();
         AttendanceMonth current = lockExistingMonth(engineerId, target);
         if (!INPUT.equals(current.getStatus()) && !RETURNED.equals(current.getStatus())) {
@@ -238,6 +266,7 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Transactional(rollbackFor = Exception.class)
     public void reject(Long engineerId, String month) {
         requireManagerRole();
+        assertMonthOpenForUpdate(parseMonth(month));
         AttendanceMonth current = lockExistingMonth(allowedEngineerId(engineerId, month), month);
         if (!SUBMITTED.equals(current.getStatus()) && !APPROVED.equals(current.getStatus())) {
             throw BusinessException.of(400, "error.attendance.invalidTransition", current.getStatus(), RETURNED);
@@ -402,6 +431,10 @@ public class AttendanceServiceImpl implements AttendanceService {
             return breakDto;
         }).toList());
         dto.setWorkedMinutes(sum(day.getRegularMinutes(), day.getOvertimeMinutes(), day.getHolidayMinutes()));
+        dto.setRegularMinutes(day.getRegularMinutes());
+        dto.setOvertimeMinutes(day.getOvertimeMinutes());
+        dto.setHolidayMinutes(day.getHolidayMinutes());
+        dto.setLateNightMinutes(day.getLateNightMinutes());
         dto.setWorkType(day.getWorkType());
         dto.setWorkplaceType(day.getWorkplaceType());
         dto.setStatus(day.getStatus());
@@ -745,6 +778,11 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
     }
 
+    /**
+     * 同じ週（月曜始まり）の前日までに積み上がった「1日8時間以内の時間」の合計。
+     * 日の時間外まで足すと週40時間の判定で二重に数える（#1130）ため、
+     * {@link AttendanceCalculator#weeklyAccumulationMinutes} で頭打ちにする。
+     */
     private int priorWeekMinutes(Long engineerId, LocalDate workDate) {
         LocalDate weekStart = workDate.minusDays(workDate.getDayOfWeek().getValue() - 1L);
         LocalDate previousDay = workDate.minusDays(1);
@@ -754,8 +792,65 @@ public class AttendanceServiceImpl implements AttendanceService {
                         .ge(EmployeeAttendance::getWorkDate, weekStart)
                         .le(EmployeeAttendance::getWorkDate, previousDay))
                 .stream()
-                .mapToInt(day -> value(day.getRegularMinutes()) + value(day.getOvertimeMinutes()))
+                .mapToInt(day -> AttendanceCalculator.weeklyAccumulationMinutes(
+                        day.getWorkType(), day.getRegularMinutes(), day.getOvertimeMinutes()))
                 .sum();
+    }
+
+    /**
+     * 対象日より後ろの同じ週の日を、日付順に計算し直す（#1130）。
+     * 前の方の日を後から入れたり直したり消したりすると、後ろの日の週40時間の
+     * 判定が古いまま残るため。週が月をまたぐ場合は翌月側の月次も返し、
+     * 呼び出し側で集計し直す。翌月側が提出済み等で編集できない場合は、
+     * 提出済みの数字を黙って変えずに全体を拒否する。
+     */
+    private List<AttendanceMonth> recalculateLaterDaysInWeek(Long engineerId, LocalDate workDate) {
+        LocalDate weekEnd = workDate.plusDays(7L - workDate.getDayOfWeek().getValue());
+        if (!weekEnd.isAfter(workDate)) {
+            return List.of();
+        }
+        List<EmployeeAttendance> laterDays = employeeAttendanceMapper.selectList(
+                new LambdaQueryWrapper<EmployeeAttendance>()
+                        .eq(EmployeeAttendance::getEngineerId, engineerId)
+                        .gt(EmployeeAttendance::getWorkDate, workDate)
+                        .le(EmployeeAttendance::getWorkDate, weekEnd)
+                        .orderByAsc(EmployeeAttendance::getWorkDate)
+                        .orderByAsc(EmployeeAttendance::getId)
+                        .last("FOR UPDATE"));
+        Map<YearMonth, AttendanceMonth> affectedMonths = new java.util.LinkedHashMap<>();
+        for (EmployeeAttendance day : laterDays) {
+            YearMonth dayMonth = YearMonth.from(day.getWorkDate());
+            if (!affectedMonths.containsKey(dayMonth)) {
+                AttendanceMonth monthRow = findMonthForUpdate(engineerId, dayMonth);
+                if (monthRow != null) {
+                    assertEditable(monthRow);
+                    affectedMonths.put(dayMonth, monthRow);
+                }
+            }
+            if (day.getClockIn() == null || day.getClockOut() == null
+                    || day.getLegalEntityId() == null) {
+                // 出退勤の無い行・法人未確定の旧行は再計算の材料が無いので触らない。
+                continue;
+            }
+            List<AttendanceCalculator.BreakInterval> intervals = loadBreakOffsets(day.getId());
+            if (value(day.getBreakMinutes()) > 0 && intervals.isEmpty()) {
+                throw BusinessException.of(400, "error.attendance.breakUnknown");
+            }
+            AttendanceCalculation calculation = attendanceCalculator.calculate(
+                    day.getWorkDate(), engineerId, day.getLegalEntityId(), day.getOrganizationId(),
+                    day.getClockIn(), day.getClockOut(), intervals,
+                    priorWeekMinutes(engineerId, day.getWorkDate()));
+            day.setWorkCalendarId(calculation.workCalendarId());
+            day.setRegularMinutes(calculation.regularMinutes());
+            day.setOvertimeMinutes(calculation.overtimeMinutes());
+            day.setHolidayMinutes(calculation.holidayMinutes());
+            day.setLateNightMinutes(calculation.lateNightMinutes());
+            day.setWorkType(calculation.workType());
+            if (employeeAttendanceMapper.updateById(day) != 1) {
+                throw BusinessException.of(409, "error.attendance.concurrent");
+            }
+        }
+        return new ArrayList<>(affectedMonths.values());
     }
 
     private int scheduledMinutes(EmployeeAttendance day) {

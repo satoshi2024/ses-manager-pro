@@ -124,6 +124,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     public List<ComplianceDocumentDeliveryDto> list(Long contractId) {
         Contract contract = requireVisibleContract(contractId);
         requireAnyContractRole();
+        // 待遇明示書（派遣時・雇入れ時）は管理者・HRと本人だけ（#1026）。
+        // 契約画面の一覧にも営業・マネージャーには出さない（ダウンロード入口を残さない）。
+        boolean canSeeTreatment = com.ses.service.compliance.TreatmentAccess.isAdminOrHr();
         List<DocumentDelivery> deliveries = deliveryMapper.selectList(
                 new LambdaQueryWrapper<DocumentDelivery>()
                         .eq(DocumentDelivery::getContractId, contractId)
@@ -159,7 +162,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                     workerCandidate, LocalDate.now(), true).contentHash();
         }
         String ledgerHash = currentLedgerHash;
-        return deliveries.stream().map(delivery -> {
+        return deliveries.stream()
+                .filter(delivery -> canSeeTreatment
+                        || !ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType()))
+                .map(delivery -> {
             ComplianceDocumentDeliveryDto dto = toDto(delivery);
             if (latestIds.contains(delivery.getId()) && candidate != null
                     && !ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
@@ -900,6 +906,11 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if (delivery.getGenerationState() != null && !"READY".equals(delivery.getGenerationState())) {
             throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
+        // 待遇明示書は区分版でも営業・マネージャーには渡さない（#1026）。
+        // 生成・プレビュー・受領確認と同じく管理者・HRだけ。本人は本人向け入口を使う。
+        if (ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
+            com.ses.service.compliance.TreatmentAccess.assertAdminOrHr();
+        }
         if (ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER.equals(delivery.getDocumentType())
                 && "営業".equals(SecurityUtils.currentRole())) {
             // 台帳は営業には渡さない（#1023。マネージャーは本文を隠した版）。
@@ -1047,7 +1058,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         }
     }
 
-    /** download時にviewer roleで適用するmask（営業=LIMITED、マネージャー=MASK、管理者/HR=FULL）。 */
+    /**
+     * download時にviewer roleで適用するmask（営業=LIMITED、マネージャー=MASK、管理者/HR=FULL）。
+     * 未知のroleを全項目版へ落とさない（fail-closed）。
+     */
     private String maskLevel() {
         String role = SecurityUtils.currentRole();
         if ("営業".equals(role)) {
@@ -1056,7 +1070,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if ("マネージャー".equals(role)) {
             return "MASK";
         }
-        return "FULL";
+        if ("管理者".equals(role) || "HR".equals(role)) {
+            return "FULL";
+        }
+        throw BusinessException.of(403, "error.accessDenied");
     }
 
     @org.springframework.beans.factory.annotation.Value("${spring.jackson.time-zone:#{null}}")

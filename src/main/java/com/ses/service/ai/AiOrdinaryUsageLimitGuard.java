@@ -56,6 +56,7 @@ public class AiOrdinaryUsageLimitGuard {
 
     private static final Pattern TENANT_IN_URI = Pattern.compile("[?&]tenant=([^&]*)");
     private static final Pattern PURPOSE_IN_STATE = Pattern.compile("(?:^|;)purpose=([^;]*)");
+    private static final Pattern OUTCOME_IN_STATE = Pattern.compile("(?:^|;)outcome=([^;]*)");
     private static final Pattern TOTAL_TOKENS_IN_STATE = Pattern.compile("(?:^|;)totTok=([0-9]+)");
     private static final Pattern BYTES_IN_STATE = Pattern.compile("(?:^|;)bytes=([0-9]+)");
 
@@ -127,12 +128,15 @@ public class AiOrdinaryUsageLimitGuard {
         }
         boolean tenantLimit = dailyLimit > 0 || monthlyLimit > 0;
         // 月次上限が無ければRESULT行は当日分だけで足りる。利用者上限が無ければATTEMPT行は読まない。
+        // #1189 利用者上限だけの場合も、未送信（NOT_STARTED）のRESULT行でATTEMPTを除外するため
+        // RESULT行を読む。
         LocalDate resultSince = monthlyLimit > 0 ? YearMonth.from(today).atDay(1) : today;
         List<AuditLog> rows;
         try {
             rows = auditLogMapper.selectOrdinaryAiExternalSendForLimits(
-                    tenantLimit ? resultSince.atStartOfDay() : null,
-                    tenantLimit ? "&tenant=" + AiExternalSendAuditor.part(tenantId) + "&" : null,
+                    tenantLimit || userDailyLimit > 0 ? resultSince.atStartOfDay() : null,
+                    tenantLimit || userDailyLimit > 0
+                            ? "&tenant=" + AiExternalSendAuditor.part(tenantId) + "&" : null,
                     userDailyLimit > 0 ? today.atStartOfDay() : null,
                     userId,
                     username == null || username.isBlank() ? null : username);
@@ -149,6 +153,16 @@ public class AiOrdinaryUsageLimitGuard {
         // RESULT記録後〜予約解放前はtenant tokenだけが監査行側に移っている）。
         java.util.Set<String> attemptRecorded = new java.util.HashSet<>();
         java.util.Set<String> resultRecorded = new java.util.HashSet<>();
+        // #1189 設定検査で止まった未送信（NOT_STARTED）は上限を消費しない。
+        // RESULT行のtoken見積りにも、対応するATTEMPT行の利用者回数にも数えない。
+        java.util.Set<String> notStartedAttemptIds = new java.util.HashSet<>();
+        for (AuditLog row : rows == null ? List.<AuditLog>of() : rows) {
+            if (AiExternalSendAuditor.APPLICATION_RESULT.equals(row.getApplicationCode())
+                    && "NOT_STARTED".equals(groupIn(OUTCOME_IN_STATE, row.getAfterState()))
+                    && row.getIdempotencyKey() != null) {
+                notStartedAttemptIds.add(row.getIdempotencyKey());
+            }
+        }
         for (AuditLog row : rows == null ? List.<AuditLog>of() : rows) {
             if (row.getCreatedAt() == null) {
                 continue;
@@ -156,10 +170,12 @@ public class AiOrdinaryUsageLimitGuard {
             LocalDate rowDate = row.getCreatedAt().toLocalDate();
             if (AiExternalSendAuditor.APPLICATION_RESULT.equals(row.getApplicationCode())
                     && Objects.equals(normalizedTenant, tenantOf(row.getUri()))) {
-                long tokens = resultTokens(row);
-                monthTokens += tokens;
-                if (rowDate.equals(today)) {
-                    dayTokens += tokens;
+                if (!"NOT_STARTED".equals(groupIn(OUTCOME_IN_STATE, row.getAfterState()))) {
+                    long tokens = resultTokens(row);
+                    monthTokens += tokens;
+                    if (rowDate.equals(today)) {
+                        dayTokens += tokens;
+                    }
                 }
                 if (row.getIdempotencyKey() != null) {
                     resultRecorded.add(row.getIdempotencyKey());
@@ -167,7 +183,10 @@ public class AiOrdinaryUsageLimitGuard {
             }
             if (AiExternalSendAuditor.APPLICATION_ATTEMPT.equals(row.getApplicationCode())
                     && rowDate.equals(today) && sameUser(row, userId, username)) {
-                userRequestsToday++;
+                if (!notStartedAttemptIds.contains(row.getIdempotencyKey())) {
+                    userRequestsToday++;
+                }
+                // 未送信でも記録済みとして扱い、解放前の予約で数え直さない。
                 if (row.getIdempotencyKey() != null) {
                     attemptRecorded.add(row.getIdempotencyKey());
                 }

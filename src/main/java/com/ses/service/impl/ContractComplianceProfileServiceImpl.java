@@ -181,6 +181,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (isMaskedRole(role)) {
             // masked roleはsensitive fieldを省略できる（省略=現値維持）。省略キーの存在チェックはしない。
             missing.removeAll(SENSITIVE_FIELDS);
+            // 待遇方式・協定対象もマネージャーは変更できないため省略=現値維持とする（#1194。
+            // 画面の選択欄の既定値を送ると、profileが無い契約では現値nullと食い違い403になっていた）。
+            missing.removeAll(List.of("treatmentScheme", "agreementTargetFlag"));
         }
         if (!missing.isEmpty()) {
             throw BusinessException.of(400, "contract.compliance.missingFields", String.join(",", missing));
@@ -203,7 +206,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         syncLegacyBreakColumns(dto);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
-            guardTreatmentUnchanged(dto, existing);
+            guardTreatmentUnchanged(root, dto, existing);
         }
         if (existing == null) {
             ContractComplianceProfile entity = new ContractComplianceProfile();
@@ -796,12 +799,13 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     }
 
     /** マネージャーは方式と協定対象の印を見られるが、変えられない（#1026）。 */
-    private void guardTreatmentUnchanged(ContractComplianceProfileSaveDto dto,
+    private void guardTreatmentUnchanged(JsonNode root, ContractComplianceProfileSaveDto dto,
                                          ContractComplianceProfile existing) {
+        // 省略された項目は現値維持（#1194）。送られた場合だけ、現値と違う変更を403で断る。
         String currentScheme = existing == null ? null : existing.getTreatmentScheme();
         Integer currentFlag = existing == null ? null : existing.getAgreementTargetFlag();
-        if (!Objects.equals(currentScheme, dto.getTreatmentScheme())
-                || !Objects.equals(currentFlag, dto.getAgreementTargetFlag())) {
+        if ((root.has("treatmentScheme") && !Objects.equals(currentScheme, dto.getTreatmentScheme()))
+                || (root.has("agreementTargetFlag") && !Objects.equals(currentFlag, dto.getAgreementTargetFlag()))) {
             throw BusinessException.of(403, "contract.compliance.sensitiveForbidden");
         }
     }
@@ -960,6 +964,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private Map<String, Object> preserveSensitive(ContractComplianceProfile profile) {
         Map<String, Object> values = new java.util.HashMap<>();
         SENSITIVE_FIELDS.forEach(field -> values.put(field, readField(profile, field)));
+        // 待遇方式・協定対象も省略時はDTOのnullで消さず現値を保持する（#1194）。
+        values.put("treatmentScheme", profile.getTreatmentScheme());
+        values.put("agreementTargetFlag", profile.getAgreementTargetFlag());
         return values;
     }
 

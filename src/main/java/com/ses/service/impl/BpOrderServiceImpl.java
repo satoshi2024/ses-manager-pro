@@ -119,6 +119,10 @@ public class BpOrderServiceImpl implements BpOrderService {
             formIssueHistoryProvider;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.common.util.PdfFontUtils pdfFontUtils;
+    /** BPポータルへの注文書発行通知（#1203。未配線sliceではnull）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
+            portalNotificationServiceProvider;
 
     // ---------------------------------------------------------------- 発行
 
@@ -136,6 +140,12 @@ public class BpOrderServiceImpl implements BpOrderService {
         Long bpCompanyId = existing.isEmpty()
                 ? resolveBpCompanyId(contract)
                 : existing.get(existing.size() - 1).getBpCompanyId();
+        // 取引停止中のBP会社へ注文書を発行しない（#1142）。補充版も含め、
+        // 宛先会社が停止中なら発行自体を止める（既存版はそのまま残る）。
+        BpCompany destination = bpCompanyMapper.selectById(bpCompanyId);
+        if (destination != null && "SUSPENDED".equalsIgnoreCase(destination.getStatus())) {
+            throw BusinessException.of(400, "error.bpOrder.bpCompanySuspended");
+        }
         String deliveryMethod = resolveDeliveryMethod(req.getDeliveryMethod());
         LocalDate orderDate = req.getOrderDate() != null ? req.getOrderDate()
                 : contract.getContractDate() != null ? contract.getContractDate() : LocalDate.now();
@@ -221,6 +231,21 @@ public class BpOrderServiceImpl implements BpOrderService {
             // 台帳文書も補償取消し、孤児文書を残さない（#858 項目12）。
             compensateCancelDocument(documentId);
             throw e;
+        }
+        // #1203: 注文書の発行・差し替え（補充版）をBPポータル組織へ通知する（失敗は発行を妨げない）。
+        // ポータル組織が無いBP会社では通知側が何もしない。
+        com.ses.service.portal.PortalNotificationService notification =
+                portalNotificationServiceProvider != null ? portalNotificationServiceProvider.getIfAvailable() : null;
+        if (notification != null && bpCompanyId != null) {
+            try {
+                notification.notifyBpOrganization(bpCompanyId, "BP_ORDER_ISSUED",
+                        "portal.notification.bpOrderIssued.subject",
+                        "portal.notification.bpOrderIssued.body",
+                        new Object[]{orderNo, versionNo}, "/portal/bp");
+            } catch (RuntimeException e) {
+                log.warn("portal通知失敗: type=BP_ORDER_ISSUED bpCompanyId={} errorType={}",
+                        bpCompanyId, com.ses.common.util.LogRedaction.exceptionType(e));
+            }
         }
         return toDto(order, snapshot, warnings);
     }
@@ -369,7 +394,7 @@ public class BpOrderServiceImpl implements BpOrderService {
                 String code = finding.getCode();
                 if (NON_UNDECIDABLE_CODES.contains(code) || !isUndecidable(code)
                         || !hasUndecidedItem(undecidedItems, finding)) {
-                    blockingCodes.add(code);
+                    blockingCodes.add(finding.codeWithDetail());
                 }
             }
         }
@@ -730,7 +755,10 @@ public class BpOrderServiceImpl implements BpOrderService {
                                             MultipartFile file) {
         BpOrder order = requirePortalOrder(orderId, bpCompanyId);
         assertLatest(order);
-        if (order.getAcknowledgedAt() != null) {
+        // #1205: 受領確認（PORTAL）を先に押しても注文請書は後から提出できる。
+        // 既に注文請書を提出済み（UPLOAD）の時だけ二重提出として断る。
+        boolean alreadyClicked = order.getAcknowledgedAt() != null;
+        if (alreadyClicked && !"PORTAL".equals(order.getAckMethod())) {
             throw BusinessException.of(409, "error.bpOrder.alreadyAcknowledged");
         }
         byte[] bytes = readAckFile(file);
@@ -741,13 +769,20 @@ public class BpOrderServiceImpl implements BpOrderService {
         // 失敗した並行受領は台帳へ何も登録せず409になる。登録・確定が失敗すれば
         // この確保もrollbackし、登録済み文書は補償取消する。
         LocalDateTime now = LocalDateTime.now();
-        int claimedRows = bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
+        // 確保の条件は読み取った状態に固定する: 未受領なら acknowledged_at が空のまま、
+        // 受領確認済みなら ack_method が PORTAL のままの時だけ UPLOAD へ進める（並行提出の敗者は0件）。
+        UpdateWrapper<BpOrder> claim = new UpdateWrapper<BpOrder>()
                 .eq("id", order.getId())
-                .isNull("acknowledged_at")
-                .set("acknowledged_at", now)
-                .set("acknowledged_by", portalUserId)
                 .set("ack_method", "UPLOAD")
-                .set(order.getDeliveredAt() == null, "delivered_at", now));
+                .set(order.getDeliveredAt() == null, "delivered_at", now);
+        if (alreadyClicked) {
+            claim.eq("ack_method", "PORTAL");
+        } else {
+            claim.isNull("acknowledged_at")
+                    .set("acknowledged_at", now)
+                    .set("acknowledged_by", portalUserId);
+        }
+        int claimedRows = bpOrderMapper.update(null, claim);
         if (claimedRows == 0) {
             throw BusinessException.of(409, "error.bpOrder.alreadyAcknowledged");
         }

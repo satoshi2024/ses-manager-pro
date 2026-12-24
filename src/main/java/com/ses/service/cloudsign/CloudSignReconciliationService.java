@@ -80,19 +80,23 @@ public class CloudSignReconciliationService {
                 // 下書きのまま: どの工程まで進んだか証明できない → 停止（自動mutation再開しない）
                 fail(working, effectiveFrom, "VERIFY_STILL_DRAFT");
             }
-            case 1 -> advance(working, effectiveFrom, DispatchState.SENT.name(), 1, "先方確認中");
-            case 2 -> advance(working, effectiveFrom, DispatchState.COMPLETED.name(), 2, "締結済");
-            case 3 -> advance(working, effectiveFrom, DispatchState.CANCELED.name(), 3, "取消・却下");
+            case 1 -> advance(working, effectiveFrom, DispatchState.SENT.name(), 1, "先方確認中", remote);
+            case 2 -> advance(working, effectiveFrom, DispatchState.COMPLETED.name(), 2, "締結済", remote);
+            case 3 -> advance(working, effectiveFrom, DispatchState.CANCELED.name(), 3, "取消・却下", remote);
             case 4 -> fail(working, effectiveFrom, "VERIFY_TEMPLATE");
             default -> fail(working, effectiveFrom, "VERIFY_UNKNOWN_STATUS:" + remote.status());
         }
     }
 
     private void advance(ContractDocument working, String from, String to,
-                         Integer providerStatus, String businessStatus) {
+                         Integer providerStatus, String businessStatus, CloudSignDocument remote) {
+        String declineComment = providerStatus != null && providerStatus == 3
+                ? statusMapper.declineCommentOf(remote) : null;
+        String cancelKind = providerStatus != null && providerStatus == 3
+                ? statusMapper.cancelKindOf(remote) : null;
         Integer updated = transactionTemplate.execute(status -> mapper.casStatusSync(
                 working.getId(), safeVersion(working), from, to,
-                providerStatus, businessStatus, LocalDateTime.now()));
+                providerStatus, businessStatus, LocalDateTime.now(), declineComment, cancelKind));
         if (updated != null && updated == 1) {
             log.info("[契約書reconciliation] 外部書類を一件に特定し再開: docId={} {}→{} status={}",
                     working.getId(), from, to, providerStatus);

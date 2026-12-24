@@ -107,6 +107,8 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     private final DocumentLinkCommandService documentLinkCommandService;
     /** スキルシート確定で、文書のcommit後にlinkのtransactionを始めるために使う（RB-PRERUN 1）。 */
     private final PlatformTransactionManager transactionManager;
+    /** 差戻し・却下の理由を本人画面へ出すため（#1152）。 */
+    private final com.ses.mapper.ApprovalActionMapper approvalActionMapper;
 
     // ----------------------------------------------------------------
     // 本人
@@ -129,7 +131,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     @Transactional(readOnly = true)
     public ChangeRequestDto detailOwn(Long engineerId, Long id) {
         EngineerChangeRequest req = requireOwned(engineerId, id);
-        return toDto(req, null, null, true);
+        return toDto(req, approvalOf(req), null, true);
     }
 
     @Override
@@ -896,9 +898,11 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
                 ? engineerNamesOf(page.getRecords().stream()
                         .map(EngineerChangeRequest::getEngineerId).collect(Collectors.toSet()))
                 : Map.of();
+        Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
         List<ChangeRequestDto> dtos = page.getRecords().stream()
                 .map(r -> toDto(r, r.getApprovalRequestId() == null ? null : approvals.get(r.getApprovalRequestId()),
-                        names.get(r.getEngineerId())))
+                        names.get(r.getEngineerId()), false,
+                        r.getApprovalRequestId() == null ? null : approvalComments.get(r.getApprovalRequestId())))
                 .toList();
         Page<ChangeRequestDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(dtos);
@@ -928,14 +932,35 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
 
     private ChangeRequestDto toDto(EngineerChangeRequest request, ApprovalRequest approval, String engineerName,
                                    boolean resolveSkillNames) {
+        String approvalComment = approval == null ? null
+                : approvalCommentsOf(List.of(approval)).get(approval.getId());
+        return toDto(request, approval, engineerName, resolveSkillNames, approvalComment);
+    }
+
+    private ChangeRequestDto toDto(EngineerChangeRequest request, ApprovalRequest approval, String engineerName,
+                                   boolean resolveSkillNames, String approvalComment) {
         String approvalStatus = approval == null ? null : approval.getStatus();
         boolean unappliedApproved = STATUS_APPROVED.equals(request.getStatus())
                 && request.getAppliedAt() == null;
         return new ChangeRequestDto(request.getId(), request.getRequestType(), request.getStatus(),
                 request.getPayloadJson(), request.getDiffJson(), request.getReason(), request.getAttachmentDocumentId(),
-                request.getApprovalRequestId(), approvalStatus,
+                request.getApprovalRequestId(), approvalStatus, approvalComment,
                 request.getAppliedAt(), unappliedApproved, request.getCreatedAt(), engineerName,
                 resolveSkillNames ? skillNamesOf(request) : Map.of());
+    }
+
+    /** 差戻し・却下の理由（#1152）。再申請後に古い理由が残らないよう、その2状態のときだけ出す。 */
+    private Map<Long, String> approvalCommentsOf(java.util.Collection<ApprovalRequest> approvals) {
+        List<Long> ids = approvals.stream()
+                .filter(a -> "rejected".equals(a.getStatus()) || "returned".equals(a.getStatus()))
+                .map(ApprovalRequest::getId)
+                .toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return com.ses.service.approval.ApprovalActionComments.latestRejectOrReturnComments(
+                approvalActionMapper,
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), ids);
     }
 
     /**
