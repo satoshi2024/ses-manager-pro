@@ -37,8 +37,8 @@ function wrapper(selector) {
     };
 }
 function jquery(arg) {
-    if (typeof arg === 'function') return { ready() {} };
-    if (arg && arg.__document) return { ready() {} };
+    if (typeof arg === 'function') return { ready() {}, on() {} };
+    if (arg && arg.__document) return { ready() {}, on() {} };
     return wrapper(String(arg));
 }
 const toasts = [];

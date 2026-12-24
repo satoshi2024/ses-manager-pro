@@ -36,7 +36,7 @@ async function main() {
         };
     };
     const jquery = arg => (typeof arg === 'function' || (arg && arg.__document))
-        ? { ready() {} } : wrapper(String(arg));
+        ? { ready() {}, on() {} } : wrapper(String(arg));
     const requests = [];
     jquery.ajax = options => {
         requests.push(options.method + ' ' + options.url + ' ' + (options.data || ''));

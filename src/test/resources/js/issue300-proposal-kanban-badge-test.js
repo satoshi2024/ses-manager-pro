@@ -52,8 +52,8 @@ function bodyWrapper(status) {
     };
 }
 function jquery(arg) {
-    if (typeof arg === 'function') return { ready() {} };
-    if (arg && arg.__document) return { ready() {} };
+    if (typeof arg === 'function') return { ready() {}, on() {} };
+    if (arg && arg.__document) return { ready() {}, on() {} };
     if (arg === '.kanban-column-body') return { html() { return this; } };
     if (arg === '.kanban-column .badge') return { text() { return this; } };
     const status = STATUSES.find(s => SELECTORS[s] === arg);

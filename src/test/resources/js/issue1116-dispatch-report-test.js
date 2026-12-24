@@ -106,6 +106,8 @@ const sandbox = {
   console,
   document: { addEventListener() {}, getElementById: () => ({}) },
   SES: {
+    // 二度押しの防止（common.js）は対象外なので、そのまま送る
+    once: (key, send) => send(),
     i18n: { t: key => messages[key] || key },
     escapeHtml: v => String(v == null ? '' : v)
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')

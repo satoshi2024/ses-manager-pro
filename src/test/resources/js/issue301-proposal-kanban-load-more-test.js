@@ -67,8 +67,8 @@ function bodyWrapper(status) {
     };
 }
 function jquery(arg) {
-    if (typeof arg === 'function') return { ready() {} };
-    if (arg && arg.__document) return { ready() {} };
+    if (typeof arg === 'function') return { ready() {}, on() {} };
+    if (arg && arg.__document) return { ready() {}, on() {} };
     if (arg === '.kanban-column-body') return { html(v) {
         STATUSES.forEach(status => {
             columns[status].cards = []; columns[status].more = null;
