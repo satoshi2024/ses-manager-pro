@@ -117,6 +117,26 @@ class ApprovalUiContractTest {
         }
     }
 
+    @Test
+    void 承認ルートはステップビルダーで作れて受信箱は自分の番と全体を切り替えられる() throws Exception {
+        // #1138: JSON手書きではなく段・種類・相手（氏名選択）で作り、JSONは詳細設定に残す。
+        String routesHtml = read("templates/approval/routes.html");
+        String routesJs = read("static/js/modules/approval-routes.js");
+        assertThat(routesHtml).contains("approvalStepBuilderRows", "approvalStepAdd",
+                "approvalStepAddParallel", "#{approval.routes.stepBuilderHint}",
+                "approvalStepLoadJson");
+        assertThat(routesJs).contains("function initApprovalStepBuilder",
+                "function syncApprovalStepsJson", "parallelGroup: stepNo",
+                "/api/permission-groups", "approvalUserLabel(u)");
+        // #1139: 受信箱は既定で自分の番のみ、全体表示へ切り替えられ、承認者が出る。
+        String inboxHtml = read("templates/approval/inbox.html");
+        String approvalJs = read("static/js/modules/approval.js");
+        assertThat(inboxHtml).contains("approvalInboxScope", "#{approval.inbox.scopeMine}",
+                "#{approval.inbox.scopeAll}", "#{approval.table.currentApprover}");
+        assertThat(approvalJs).contains("currentApproverNames", "approval.inbox.myTurn",
+                "approval.detail.notMyTurn");
+    }
+
     private String read(String path) throws Exception {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }

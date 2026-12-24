@@ -231,7 +231,9 @@ async function testCommonForbiddenHandling() {
         fetch: async () => fetchResponse,
         document: { addEventListener() {}, createElement: () => ({}), body: {}, getElementById: () => null },
         // 403トーストは SES.i18n.t('error.http.403') で引くため、ja bundle の値を渡す
-        SES_MESSAGES: { 'error.http.403': 'アクセス権限がありません。' },
+        SES_MESSAGES: { 'error.http.403': 'アクセス権限がありません。',
+            'error.my.notLinked': 'ログインアカウントに要員が紐付いていません',
+            'my.notLinked.guide': '管理者へ紐付けを依頼してください' },
         $: () => ({})
     };
     sandbox.window = sandbox;
@@ -252,7 +254,8 @@ async function testCommonForbiddenHandling() {
     fetchResponse = forbidden('ログインアカウントに要員が紐付いていません');
     await assert.rejects(
         sandbox.SES.api.get('/api/my/timesheet', { month: '2026-12' }, { suppressForbiddenToast: true }),
-        (err) => err.status === 403
+        (err) => err.status === 403 && err.notLinked === true
+            && err.message === 'ログインアカウントに要員が紐付いていません'
             && err.serverMessage === 'ログインアカウントに要員が紐付いていません');
     assert.strictEqual(toasts.length, 0, '#770: 抑止指定時は権限トーストを出さない');
 
@@ -267,7 +270,7 @@ async function testCommonForbiddenHandling() {
 async function testMyTimesheetErrorDisplay() {
     const messages = {
         'error.my.notLinked': 'ログインアカウントに要員が紐付いていません',
-        'my.timesheet.notLinked.guide': '管理者へ紐付けを依頼してください',
+        'my.notLinked.guide': '管理者へ紐付けを依頼してください',
         'error.forbidden': 'この操作を行う権限がありません'
     };
     let apiError = null;
@@ -294,6 +297,11 @@ async function testMyTimesheetErrorDisplay() {
             i18n: { t: (key, fallback) => messages[key] || fallback || key },
             escapeHtml,
             api: { get: () => Promise.reject(apiError) },
+            myNotLinked: {
+                shown: 0,
+                isMessage: (m) => m === messages['error.my.notLinked'],
+                show() { this.shown++; }
+            },
             toast: { error: (m) => toasts.push(m), success() {}, info() {} }
         }
     };
@@ -312,10 +320,10 @@ async function testMyTimesheetErrorDisplay() {
     sandbox.__load();
     await tick();
     assert.strictEqual(toasts.length, 0, '#770: 未紐付けでトーストを出さない');
-    let box = elements.myContracts.children[elements.myContracts.children.length - 1];
-    assert.strictEqual(box.className, 'alert alert-warning');
-    assert.strictEqual(box.children[0].textContent, messages['error.my.notLinked']);
-    assert.strictEqual(box.children[1].textContent, messages['my.timesheet.notLinked.guide']);
+    // #1192: 案内は共通表示（SES.myNotLinked）に一本化し、画面内に二重に出さない
+    assert.strictEqual(sandbox.SES.myNotLinked.shown, 1, '#1192: 共通案内を出す');
+    assert.strictEqual(elements.myContracts.children.length, 0, '#1192: 画面内の案内を重ねない');
+    let box;
 
     // 本当の権限エラー: 未紐付けの説明で覆わず、サーバーの文言を出す
     const denied = new Error('Forbidden');

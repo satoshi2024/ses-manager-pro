@@ -328,7 +328,11 @@ class ResignationGateFailureDrillTest {
         ResignationGateResultDto.GateItemResult blockedAsset = blocked.getItems().stream()
                 .filter(i -> "ASSET_RETURN".equals(i.getCode())).findFirst().orElseThrow();
         assertFalse(blockedAsset.isPassed());
-        assertTrue(blockedAsset.getMessage().contains("blocker"));
+        // #1161: 内部用語ではなく、未返却資産の件数とタグ・未解放ライセンス件数を示す。
+        assertTrue(!blockedAsset.getMessage().contains("blocker"));
+        assertTrue(blockedAsset.getMessage().contains("未返却の資産 1 件"));
+        assertTrue(blockedAsset.getMessage().contains(asset.getAssetTag()));
+        assertTrue(blockedAsset.getMessage().contains("未解放のライセンス 1 件"));
 
         ApprovalRequest approval = ApprovalRequest.builder()
                 .requestNo("AR-GB-" + System.nanoTime())

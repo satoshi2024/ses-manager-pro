@@ -111,7 +111,7 @@ const sandbox = {
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
   },
-  Toast: { error() {} },
+  Toast: { error() {}, success() {} },
   $: Object.assign(
     selector => typeof selector === 'object' ? selector
       : selector === '.dr-adjustment-row' ? rowsCollection() : element(selector),

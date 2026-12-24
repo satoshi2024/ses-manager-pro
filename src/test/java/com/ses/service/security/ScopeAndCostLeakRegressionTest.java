@@ -355,7 +355,7 @@ class ScopeAndCostLeakRegressionTest {
         profit.setGrossProfitRate("37.5%");
         when(dashboard.getProfitAnalysis()).thenReturn(List.of(profit));
 
-        var profitRow = dashboardController.getProfitAnalysis(hr()).getData().get(0);
+        var profitRow = dashboardController.getProfitAnalysis(null, hr()).getData().get(0);
         assertNull(profitRow.getCostPrice());
         assertNull(profitRow.getGrossProfitAmount());
         assertNull(profitRow.getGrossProfitRate());
@@ -437,6 +437,6 @@ class ScopeAndCostLeakRegressionTest {
 
         var advice = new com.ses.config.GlobalControllerAdvice(menuProvider, authorizationProvider);
 
-        assertEquals(List.of("dashboard"), advice.allowedMenus(hr()));
+        assertEquals(List.of("dashboard"), advice.allowedMenus(hr(), new org.springframework.mock.web.MockHttpServletRequest()));
     }
 }

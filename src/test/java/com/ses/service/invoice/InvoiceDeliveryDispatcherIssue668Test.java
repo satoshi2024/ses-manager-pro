@@ -4,7 +4,10 @@ import com.ses.common.exception.BusinessException;
 import com.ses.entity.Customer;
 import com.ses.entity.CustomerContact;
 import com.ses.mapper.CustomerContactMapper;
+import com.ses.dto.InvoiceDetailDto;
+import com.ses.entity.Invoice;
 import com.ses.service.CustomerService;
+import com.ses.service.InvoicePdfService;
 import com.ses.service.InvoiceService;
 import com.ses.service.MailService;
 import com.ses.service.security.LegalEntityContextService;
@@ -28,6 +31,8 @@ import static org.mockito.Mockito.when;
 class InvoiceDeliveryDispatcherIssue668Test {
 
     private final CustomerService customerService = mock(CustomerService.class);
+    private final InvoiceService invoiceService = mock(InvoiceService.class);
+    private final InvoicePdfService invoicePdfService = mock(InvoicePdfService.class);
     private final MailService mailService = mock(MailService.class);
     private final CustomerContactMapper contactMapper = mock(CustomerContactMapper.class);
     private InvoiceDeliveryDispatcher dispatcher;
@@ -35,8 +40,23 @@ class InvoiceDeliveryDispatcherIssue668Test {
     @BeforeEach
     void setUp() {
         com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
-        dispatcher = new InvoiceDeliveryDispatcher(customerService, mock(InvoiceService.class),
-                mock(LegalEntityContextService.class), mailService);
+        dispatcher = new InvoiceDeliveryDispatcher(customerService, invoiceService,
+                mock(LegalEntityContextService.class), mailService, invoicePdfService);
+        // #1126: dispatch は承認完了後（送付済）の請求書だけ。#1125: PDF添付が必須。
+        Invoice invoice = new Invoice();
+        invoice.setId(480L);
+        invoice.setCustomerId(29L);
+        invoice.setStatus("送付済");
+        invoice.setInvoiceNo("INV-202610-0004");
+        when(invoiceService.getById(480L)).thenReturn(invoice);
+        InvoiceDetailDto detail = new InvoiceDetailDto();
+        detail.setId(480L);
+        detail.setInvoiceNo("INV-202610-0004");
+        detail.setTotal(new java.math.BigDecimal("110000"));
+        detail.setEffectiveTotal(new java.math.BigDecimal("110000"));
+        detail.setDueDate(java.time.LocalDate.of(2026, 11, 30));
+        when(invoiceService.detail(480L)).thenReturn(detail);
+        when(invoicePdfService.generate(detail)).thenReturn(new byte[]{1, 2, 3});
         ReflectionTestUtils.setField(dispatcher, "customerContactMapper", contactMapper);
         Customer customer = new Customer();
         customer.setId(29L);
@@ -63,7 +83,7 @@ class InvoiceDeliveryDispatcherIssue668Test {
 
         dispatcher.dispatch(480L, 29L);
 
-        verify(mailService).send(eq("primary@example.co.jp"), any(), any(), eq(480L));
+        verify(mailService).sendWithAttachment(eq("primary@example.co.jp"), any(), any(), eq(480L), any());
     }
 
     @Test
@@ -75,6 +95,6 @@ class InvoiceDeliveryDispatcherIssue668Test {
                 () -> dispatcher.dispatch(480L, 29L));
         assertEquals(400, e.getCode());
         assertEquals("error.invoice.recipientEmailRequired", e.getMessageKey());
-        verify(mailService, never()).send(any(), any(), any(), any());
+        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any());
     }
 }

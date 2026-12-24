@@ -80,6 +80,37 @@ class SysUserServiceImplTest {
         });
     }
 
+    /** #1193: 自分自身の無効化・削除は汎用文言ではなく専用文言キーで拒む。 */
+    @Test
+    void 自分自身の無効化と削除は専用文言キーで拒む() {
+        long selfId = admin();
+        Authentication authentication = authentication(selfId);
+        AccountingTenantContextHolder.setTenantId(TENANT);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> sysUserService.updateUserStatus(selfId, 0, authentication))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .satisfies(e -> {
+                    var ex = (com.ses.common.exception.BusinessException) e;
+                    org.assertj.core.api.Assertions.assertThat(ex.getCode()).isEqualTo(400);
+                    org.assertj.core.api.Assertions.assertThat(ex.getMessageKey())
+                            .isEqualTo("error.user.selfDisable");
+                });
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> sysUserService.deleteUser(selfId, authentication))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .satisfies(e -> {
+                    var ex = (com.ses.common.exception.BusinessException) e;
+                    org.assertj.core.api.Assertions.assertThat(ex.getCode()).isEqualTo(400);
+                    org.assertj.core.api.Assertions.assertThat(ex.getMessageKey())
+                            .isEqualTo("error.user.selfDelete");
+                });
+        // 拒否後も本人の行は有効なまま残る
+        assertThat(jdbc.queryForObject("SELECT status FROM sys_user WHERE id = ?", Integer.class, selfId))
+                .isEqualTo(1);
+    }
+
     private long admin() {
         String username = "su" + UUID.randomUUID().toString().substring(0, 8);
         jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "

@@ -153,4 +153,34 @@ class RetentionRiskServiceImplTest {
         assertTrue(retentionRiskService.scoreBatch(null).isEmpty());
         assertTrue(retentionRiskService.scoreBatch(java.util.List.of(999999L)).isEmpty());
     }
+
+    /** #1156: 準備中の先の契約で待機日数がマイナスにならず、加点理由も返る。未来日のフォローは無視する。 */
+    @Test
+    void 準備中契約は待機日数の基準にせず加点理由を返す() {
+        Long engineerId = insertEngineer("Bench", LocalDate.now().minusDays(200));
+        // 実際に働いた契約は90日前に終了。準備中の契約は終了日が2年先。
+        insertContract(engineerId, LocalDate.now().minusDays(90));
+        Contract preparing = new Contract();
+        preparing.setEngineerId(engineerId);
+        preparing.setStartDate(LocalDate.now().plusDays(30));
+        preparing.setEndDate(LocalDate.now().plusYears(2));
+        preparing.setStatus("準備中");
+        contractMapper.insert(preparing);
+        insertFollowup(engineerId, LocalDate.now().minusDays(84), 1);
+        // 未来日のフォロー（既存の不正データ）は満足度・最終フォロー日に使わない。
+        insertFollowup(engineerId, LocalDate.now().plusYears(1), 5);
+
+        RetentionRiskDto dto = retentionRiskService.score(engineerId);
+
+        assertEquals(90L, dto.getBenchDays());
+        assertEquals(1, dto.getLastSatisfaction());
+        assertEquals(84L, dto.getDaysSinceLastFollowup());
+        assertTrue(dto.isHighRisk(), "score=" + dto.getScore());
+        assertTrue(dto.getReasons().stream().anyMatch(r -> "BENCH".equals(r.code()) && r.value() == 90L),
+                "待機の加点理由: " + dto.getReasons());
+        assertTrue(dto.getReasons().stream().anyMatch(r -> "SATISFACTION".equals(r.code()) && r.value() == 1L),
+                "満足度の加点理由: " + dto.getReasons());
+        assertTrue(dto.getReasons().stream().anyMatch(r -> "FOLLOWUP_GAP".equals(r.code()) && r.value() == 84L),
+                "フォロー間隔の加点理由: " + dto.getReasons());
+    }
 }

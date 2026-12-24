@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS t_acceptance (
   work_month           CHAR(7) NOT NULL,
   status               VARCHAR(20) NOT NULL DEFAULT '未提出',
   submitted_at         DATETIME,
+  submitted_by         BIGINT,
   customer_contact_id  BIGINT,
   customer_contact_name_snapshot VARCHAR(100),
   accepted_at          DATETIME,

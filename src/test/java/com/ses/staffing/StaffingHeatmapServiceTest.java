@@ -126,6 +126,36 @@ class StaffingHeatmapServiceTest {
     }
 
     @Test
+    void ポジション未紐付け契約の要員は供給に入り待機原価に入らない() {
+        // #1165: 配置計画が無くても稼働中契約があれば供給1.00・待機原価0
+        jdbcTemplate.update("UPDATE t_engineer SET tenant_id = 'default' WHERE id = ?", benchEngineerId);
+        jdbcTemplate.update("INSERT INTO m_customer (tenant_id, company_name) VALUES ('default', ?)",
+                "T078hm-contract-" + suffix);
+        long customerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name = ?", Long.class, "T078hm-contract-" + suffix);
+        jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status) VALUES (?, ?, '募集中')",
+                "T078hm-contract-prj-" + suffix, customerId);
+        long contractProjectId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_project WHERE project_name = ?", Long.class, "T078hm-contract-prj-" + suffix);
+        jdbcTemplate.update("INSERT INTO t_contract (tenant_id, engineer_id, project_id, customer_id, contract_no, "
+                        + "contract_type, start_date, end_date, selling_price, cost_price, status) "
+                        + "VALUES ('default', ?, ?, ?, ?, '準委任', '2026-09-01', '2026-09-30', 800000, 600000, '稼動中')",
+                benchEngineerId, contractProjectId, customerId, "T078hm-" + suffix);
+        sqlSessionTemplate.clearCache();
+
+        HeatmapDto dto = heatmapService.heatmap(LocalDate.of(2026, 8, 1),
+                YearMonth.of(2026, 9), YearMonth.of(2026, 9));
+        HeatmapDto.DimensionRow pythonRow = rowsOf(dto, "skill").stream()
+                .filter(r -> ("T078hm-python-" + suffix).equals(r.getGroup()))
+                .findFirst().orElse(null);
+        assertNotNull(pythonRow);
+        assertEquals(0, new BigDecimal("1.00").compareTo(pythonRow.getCells().get(0).getSupplyFte()),
+                "稼働契約のある要員は供給1.00人月");
+        assertEquals(0, BigDecimal.ZERO.compareTo(pythonRow.getCells().get(0).getBenchCost()),
+                "稼働契約のある要員は待機原価に入らない");
+    }
+
+    @Test
     void 需要FTEは募集人数と稼働率と期間比で計算される() {
         // positionは9/1〜9/30（22営業日）・2人・100% → 需要 = 2.00 FTE
         HeatmapDto dto = heatmapService.heatmap(LocalDate.of(2026, 8, 1),

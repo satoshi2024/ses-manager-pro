@@ -131,6 +131,26 @@ class MailServiceImplTest {
                         && m.getText() != null && m.getText().contains("金融PJ")));
     }
 
+
+    @Test
+    void sendWithTemplate_未解決変数が残れば送信せず400_1172() {
+        EmailTemplate template = new EmailTemplate();
+        template.setSubjectTemplate("【ご提案】{engineer_initial}様");
+        template.setBodyTemplate("{company_name}の{sender_name}でございます。TEL: {sender_phone}");
+        EmailTemplateService templateService = mock(EmailTemplateService.class);
+        when(templateService.getById(1L)).thenReturn(template);
+        JavaMailSender sender = mock(JavaMailSender.class);
+        MailServiceImpl service = new MailServiceImpl(
+                templateService, senderProvider(sender), noNotification(),
+                "smtp.example.com", "noreply@example.com");
+
+        com.ses.common.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.sendWithTemplate(1L, Map.of("engineerInitial", "A."), "to@example.com"));
+        org.junit.jupiter.api.Assertions.assertEquals("error.mail.unresolvedVariables", e.getMessageKey());
+        verify(sender, never()).send(any(SimpleMailMessage.class));
+    }
+
     /** #651: 招待tokenは実送信の本文にだけ載せ、配信履歴（insert・送信結果のupdateとも）には平文で残さない。 */
     @Test
     void send_招待tokenは配信履歴へ平文で残さず実送信にだけ載せる() {
@@ -164,5 +184,50 @@ class MailServiceImplTest {
             org.junit.jupiter.api.Assertions.assertTrue(stored.contains("?token=***"), "伏せた形で履歴は残る");
             org.junit.jupiter.api.Assertions.assertTrue(stored.contains("下記リンクから受諾してください。"));
         }
+    }
+
+    /** #1125: 添付付き送信は MimeMessage（multipart）で、添付ファイル名と本文が載る。 */
+    @Test
+    void sendWithAttachment_PDF添付のMimeMessageを送る() throws Exception {
+        JavaMailSender sender = mock(JavaMailSender.class);
+        jakarta.mail.internet.MimeMessage mime = new jakarta.mail.internet.MimeMessage(
+                jakarta.mail.Session.getInstance(new java.util.Properties()));
+        when(sender.createMimeMessage()).thenReturn(mime);
+        MailServiceImpl service = new MailServiceImpl(
+                mock(EmailTemplateService.class), senderProvider(sender),
+                noNotification(), "smtp.example.com", "noreply@example.com");
+
+        service.sendWithAttachment("to@example.com", "請求書送付のお知らせ（INV-1）",
+                "請求書番号: INV-1", 12L,
+                new com.ses.dto.mail.MailAttachment("INV-1.pdf", "application/pdf",
+                        new byte[]{37, 80, 68, 70}));
+
+        verify(sender, times(1)).send(any(jakarta.mail.internet.MimeMessage.class));
+        org.junit.jupiter.api.Assertions.assertEquals("請求書送付のお知らせ（INV-1）", mime.getSubject());
+        jakarta.mail.Multipart multipart = (jakarta.mail.Multipart) mime.getContent();
+        org.junit.jupiter.api.Assertions.assertEquals(2, multipart.getCount());
+        boolean attachmentFound = false;
+        for (int i = 0; i < multipart.getCount(); i++) {
+            if ("INV-1.pdf".equals(multipart.getBodyPart(i).getFileName())) {
+                attachmentFound = true;
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(attachmentFound, "PDF添付が載ること");
+    }
+
+    /** #1125: 空の添付ではメール自体を作らない（fail closed）。 */
+    @Test
+    void sendWithAttachment_空の添付は拒否する() {
+        JavaMailSender sender = mock(JavaMailSender.class);
+        MailServiceImpl service = new MailServiceImpl(
+                mock(EmailTemplateService.class), senderProvider(sender),
+                noNotification(), "smtp.example.com", "noreply@example.com");
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.sendWithAttachment("to@example.com", "件名", "本文", 12L,
+                        new com.ses.dto.mail.MailAttachment("INV-1.pdf", "application/pdf",
+                                new byte[0])));
+        verifyNoInteractions(sender);
     }
 }

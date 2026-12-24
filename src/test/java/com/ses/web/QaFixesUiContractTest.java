@@ -323,7 +323,7 @@ class QaFixesUiContractTest {
 
         UsernamePasswordAuthenticationToken adminAuth = new UsernamePasswordAuthenticationToken(
                 "daily-admin2", "pw", List.of(new SimpleGrantedAuthority("ROLE_管理者")));
-        List<String> prodMenus = advice.allowedMenus(adminAuth);
+        List<String> prodMenus = advice.allowedMenus(adminAuth, new MockHttpServletRequest());
         assertThat(prodMenus).contains("dashboard", "engineer").doesNotContain("ai-evaluation");
 
         // 新規ルートもサイドバーでアクティブ化されること

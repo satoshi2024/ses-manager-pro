@@ -143,6 +143,9 @@ spring:
         - classpath:sql/schema-form-issue-history-h2.sql
         # V242（#1020）: 派遣管理メニュー・HR権限のseed（表は schema-dispatch-compliance-h2.sql）
         - classpath:sql/schema-dispatch-management-h2.sql
+        # V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表の catalog 行（構造行だけ。H2 でもそのまま実行できる。
+        #       catalog・sys_user の seed より後）
+        - classpath:db/migration/V262__dispatch_pii_data_element_catalog.sql
       data-locations:
         - classpath:sql/dummy.sql
 

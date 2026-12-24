@@ -186,4 +186,28 @@ class CandidateServiceImplTest {
         Candidate updated = candidateMapper.selectById(candidate.getId());
         assertEquals(42L, updated.getConvertedEngineerId());
     }
+
+    @Test
+    void findDuplicates_同じメールと電話の既存候補者を返す() {
+        Candidate existing = seedCandidate("応募受付");
+        jdbcTemplate.update("UPDATE t_candidate SET contact_email = ?, contact_phone = ? WHERE id = ?",
+                "Haruko@Example.com", "090-1234-5678", existing.getId());
+
+        // メールは大文字小文字を無視する（#1149）。
+        var byEmail = candidateService.findDuplicatesForCurrentTenant("haruko@example.com", null, null);
+        assertEquals(1, byEmail.size());
+        assertEquals(existing.getId(), byEmail.get(0).id());
+        assertEquals(List.of("EMAIL"), byEmail.get(0).matchedBy());
+
+        // 電話はハイフンの有無を無視する。
+        var byPhone = candidateService.findDuplicatesForCurrentTenant(null, "09012345678", null);
+        assertEquals(1, byPhone.size());
+        assertEquals(List.of("PHONE"), byPhone.get(0).matchedBy());
+
+        // 編集時の自分自身は除く。連絡先が無ければ候補なし。
+        assertTrue(candidateService.findDuplicatesForCurrentTenant(
+                "haruko@example.com", "090-1234-5678", existing.getId()).isEmpty());
+        assertTrue(candidateService.findDuplicatesForCurrentTenant(null, null, null).isEmpty());
+        assertTrue(candidateService.findDuplicatesForCurrentTenant("other@example.com", null, null).isEmpty());
+    }
 }

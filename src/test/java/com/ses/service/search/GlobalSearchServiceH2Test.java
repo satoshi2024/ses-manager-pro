@@ -38,6 +38,20 @@ public class GlobalSearchServiceH2Test {
     @MockitoBean
     private DataScopeService dataScopeService;
 
+    @org.junit.jupiter.api.BeforeEach
+    void authenticateAdmin() {
+        // #1170: 横断検索は未認証では全種別0件（fail-closed）。管理者として検索する。
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "admin", "n/a",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_管理者"))));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearAuthentication() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+
     @Test
     void testSearchShortQueryRejected() {
         // 2文字未満は 400 BusinessException で拒否

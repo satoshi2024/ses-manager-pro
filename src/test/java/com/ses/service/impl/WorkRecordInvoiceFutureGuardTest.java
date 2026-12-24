@@ -226,6 +226,80 @@ class WorkRecordInvoiceFutureGuardTest {
         verify(workRecordMapper, never()).updateToSubmittedForTenant(anyLong(), any(), anyString());
     }
 
+    @Test
+    void 未来月の月合計入力は拒否する() {
+        // #1124: 管理者の月合計入力（saveHours）も日次入力・提出・確定と同じく未来月を拒否する。
+        // 当月（2026-12）の保存が通ることは既存のversionテストで確認済み。
+        assertThatThrownBy(() -> workRecords.saveHours(10L, "2027-01", new BigDecimal("10"), null, null))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureMonth")
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(400));
+        verify(workRecordMapper, never()).insert(any(WorkRecord.class));
+    }
+
+    @Test
+    void 月総時間を超える実績時間は拒否し上限ちょうどは保存できる() {
+        // #1124: 2026-10 は31日＝744時間。745時間も小数で僅かに超える744.1時間も拒否する。
+        assertThatThrownBy(() -> workRecords.saveHours(10L, "2026-10", new BigDecimal("745"), null, null))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.actualHoursExceedsMonth")
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(400);
+                    assertThat(((BusinessException) e).getArgs()).containsExactly(744);
+                });
+        assertThatThrownBy(() -> workRecords.saveHours(10L, "2026-10", new BigDecimal("744.1"), null, null))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.actualHoursExceedsMonth");
+        // 2026-02 は28日＝672時間。月の日数で上限が変わることも確認する。
+        assertThatThrownBy(() -> workRecords.saveHours(10L, "2026-02", new BigDecimal("672.1"), null, null))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.actualHoursExceedsMonth")
+                .satisfies(e -> assertThat(((BusinessException) e).getArgs()).containsExactly(672));
+        verify(workRecordMapper, never()).insert(any(WorkRecord.class));
+
+        // 上限ちょうど（744時間）は保存できる。
+        activeContract();
+        when(workRecordMapper.selectByContractIdAndMonthForUpdateForTenant(10L, "2026-10", "default"))
+                .thenReturn(null);
+        when(workRecordMapper.insert(any(WorkRecord.class))).thenReturn(1);
+        WorkRecord saved = workRecords.saveHours(10L, "2026-10", new BigDecimal("744"), null, null);
+        assertThat(saved.getActualHours()).isEqualByComparingTo("744");
+    }
+
+    @Test
+    void 月総時間を超える既存行は提出承認月次確定できない() {
+        // #1124: 入力ガード導入前に保存された超過行（2026-10に745時間）も先へ進ませない。
+        WorkRecord record = new WorkRecord();
+        record.setId(5L);
+        record.setContractId(10L);
+        record.setWorkMonth("2026-10");
+        record.setActualHours(new BigDecimal("745"));
+        record.setVersion(0);
+        when(workRecordMapper.selectByIdForTenant(5L, "default")).thenReturn(record);
+        activeContract();
+
+        record.setStatus("入力中");
+        assertThatThrownBy(() -> workRecords.submit(5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.actualHoursExceedsMonth");
+        verify(workRecordMapper, never()).updateToSubmittedForTenant(anyLong(), any(), anyString());
+
+        record.setStatus("提出済");
+        assertThatThrownBy(() -> workRecords.approve(5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.actualHoursExceedsMonth");
+
+        record.setStatus("入力中");
+        when(workRecordMapper.selectByWorkMonthAndStatusesForTenant(eq("2026-10"), anyList(), eq("default")))
+                .thenReturn(List.of(record));
+        when(workRecordMapper.selectByIdForUpdateForTenant(5L, "default")).thenReturn(record);
+        when(dailyMapper.selectCount(any())).thenReturn(0L);
+        assertThatThrownBy(() -> workRecords.confirmMonth("2026-10"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.actualHoursExceedsMonth");
+        verify(workRecordMapper, never()).updateToConfirmedForTenant(anyLong(), any(), any(), any(), anyString());
+    }
+
     @SuppressWarnings("unchecked")
     private AcceptanceServiceImpl acceptanceService(AcceptanceMapper mapper) {
         AcceptanceServiceImpl service = new AcceptanceServiceImpl(contractMapper, workRecordMapper,

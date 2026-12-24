@@ -53,6 +53,20 @@ class AuthorizationServiceImplTest {
         assertFalse(service.isAllowed(SecurityContextHolder.getContext().getAuthentication(), "future-sensitive.view"));
     }
 
+
+    @Test
+    void 要員は自分宛タスクの閲覧と更新だけ許可される_1173() {
+        authenticate(9L, "要員");
+        when(userPermissionGroupMapper.selectList(any())).thenReturn(List.of());
+
+        AuthorizationServiceImpl service = service();
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertTrue(service.isAllowed(auth, "task.view"));
+        assertTrue(service.isAllowed(auth, "task.update"));
+        assertFalse(service.isAllowed(auth, "task.create"));
+        assertFalse(service.isAllowed(auth, "task.delete"));
+    }
+
     @Test
     void 管理者専用actionはpermissionGroup判定より先に拒否する() {
         authenticate(7L, "営業");

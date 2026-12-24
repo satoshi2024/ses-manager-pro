@@ -170,6 +170,36 @@ class StaffingScenarioServiceTest {
     }
 
     @Test
+    void 同じ要員の重なる仮配置は合計100パーセントまで() {
+        // #1167: 100%で入れた期間に重ねて100%を入れると、注意なく保存できて
+        // 供給FTEに二重計上されていた。
+        StaffingScenario s = scenarioService.create(scenario("S1"));
+        scenarioService.upsertAllocation(alloc(s.getId(), 100,
+                "[\"2026-09-01\",\"2026-09-02\",\"2026-09-03\"]"));
+        BusinessException e = assertThrows(BusinessException.class, () -> scenarioService.upsertAllocation(
+                alloc(s.getId(), 100, "[\"2026-09-03\",\"2026-09-04\"]")));
+        assertEquals("error.staffing.scenarioOverAllocation", e.getMessageKey());
+        // 合計ちょうど100%・重ならない期間は保存できる
+        scenarioService.upsertAllocation(alloc(s.getId(), 100, "[\"2026-09-04\"]"));
+        StaffingScenario s2 = scenarioService.create(scenario("S2"));
+        scenarioService.upsertAllocation(alloc(s2.getId(), 60, "[\"2026-09-01\",\"2026-09-02\"]"));
+        scenarioService.upsertAllocation(alloc(s2.getId(), 40, "[\"2026-09-02\",\"2026-09-03\"]"));
+        assertThrows(BusinessException.class, () -> scenarioService.upsertAllocation(
+                alloc(s2.getId(), 1, "[\"2026-09-02\"]")));
+    }
+
+    @Test
+    void 仮配置の編集で自分自身とは重ならない() {
+        StaffingScenario s = scenarioService.create(scenario("S1"));
+        StaffingScenarioAllocation saved = scenarioService.upsertAllocation(
+                alloc(s.getId(), 100, "[\"2026-09-01\",\"2026-09-02\"]"));
+        StaffingScenarioAllocation edit = alloc(s.getId(), 100, "[\"2026-09-02\",\"2026-09-03\"]");
+        edit.setId(saved.getId());
+        StaffingScenarioAllocation updated = scenarioService.upsertAllocation(edit);
+        assertEquals("[\"2026-09-02\",\"2026-09-03\"]", updated.getDates());
+    }
+
+    @Test
     void 共有シナリオは他ユーザーが参照できるが編集はownerのみ() {
         StaffingScenario s = scenarioService.create(scenario("S1"));
         s.setSharedFlag(1);

@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS t_contract_document (
   completed_at TIMESTAMP,
   last_synced_at TIMESTAMP,
   error_message VARCHAR(1000),
+  decline_comment VARCHAR(1000),
+  cancel_kind VARCHAR(40),
+  reconciliation_resolution VARCHAR(40),
+  reconciled_at TIMESTAMP,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0

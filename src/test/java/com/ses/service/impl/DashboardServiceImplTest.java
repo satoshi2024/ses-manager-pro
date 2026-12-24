@@ -177,6 +177,40 @@ class DashboardServiceImplTest {
     }
 
     @Test
+    void testGetProfitAnalysis_対象月の確定実績で契約別粗利が出る() {
+        // #1163: 10月の確定実績（精算後）で出し、対象月外の契約は含めない
+        Contract oct = createContract(1L, "C-202610-0007", 700000, 550000, LocalDate.of(2026, 10, 1));
+        oct.setStatus("終了");
+        oct.setEndDate(LocalDate.of(2026, 10, 31));
+        Contract nov = createContract(2L, "C-202611-0001", 800000, 500000, LocalDate.of(2026, 11, 1));
+        nov.setStatus("稼動中");
+        nov.setEndDate(LocalDate.of(2026, 11, 30));
+
+        WorkRecord confirmed = new WorkRecord();
+        confirmed.setContractId(1L);
+        confirmed.setWorkMonth("2026-10");
+        confirmed.setBillingAmount(new java.math.BigDecimal("738888"));
+        confirmed.setPaymentAmount(new java.math.BigDecimal("580000"));
+
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(oct, nov));
+        when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(List.of(confirmed));
+        when(engineerMapper.selectBatchIds(any())).thenReturn(List.of(createEngineer(1L, "Eng")));
+        when(projectMapper.selectBatchIds(any())).thenReturn(List.of(createProject(1L, "Proj")));
+
+        List<ContractProfitDto> result = dashboardService.getProfitAnalysis(java.time.YearMonth.of(2026, 10));
+
+        assertEquals(1, result.size());
+        assertEquals("C-202610-0007", result.get(0).getContractNo());
+        assertEquals(738888, result.get(0).getSellingPrice());
+        assertEquals(580000, result.get(0).getCostPrice());
+        assertEquals(158888, result.get(0).getGrossProfitAmount());
+        assertEquals("21.5%", result.get(0).getGrossProfitRate());
+        assertEquals("2026-10", result.get(0).getTargetMonth());
+        assertEquals(Boolean.TRUE, result.get(0).getActual());
+    }
+
+    @Test
     void testGetProfitAnalysis_大きな単価でもint溢出しない() {
         // Integer.MAX_VALUE を超える単価でも long で粗利を保持する
         Contract c1 = createContract(1L, "C-BIG", null, null, LocalDate.of(2026, 7, 1));

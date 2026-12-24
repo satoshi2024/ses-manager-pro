@@ -43,6 +43,22 @@ public class SavedViewServiceH2Test {
     }
 
     @Test
+    void testEngineerListCurrentFiltersCanBeSaved() {
+        // #1171: 要員一覧（engineer.js）が常時送る検索条件そのままで保存できること。
+        // accountLinked / includeResigned がallowlistに無く、常に400になっていた。
+        SavedView view = new SavedView();
+        view.setPageKey("engineer_list");
+        view.setName("待機・SQL");
+        view.setFilterJson("{\"fullName\":\"\",\"status\":\"待機\",\"employmentType\":\"\","
+                + "\"skillId\":\"3\",\"salesUserId\":\"\",\"riskLevel\":\"\","
+                + "\"accountLinked\":\"\",\"includeResigned\":\"\"}");
+        view.setPageSize(10);
+
+        SavedView created = savedViewService.createView(view, 100L, false);
+        assertNotNull(created.getId());
+    }
+
+    @Test
     void testPersonalAndSharedViews() {
         // 1. 一般ユーザー A が個人ビューを作成
         SavedView userAView = new SavedView();

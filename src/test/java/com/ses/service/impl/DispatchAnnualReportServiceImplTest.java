@@ -633,6 +633,16 @@ class DispatchAnnualReportServiceImplTest {
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getCode()).isEqualTo(400));
         }
+        // 空欄が0として届く経路（分類・確定版一覧・提出取消）も同じく400（#1117）。
+        assertThatThrownBy(() -> service.classificationOptions(officeId, 0))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.listSnapshots(officeId, 0))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        assertThatThrownBy(() -> service.deleteSubmission(officeId, 0, "FORM11"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
     }
 
     @Test

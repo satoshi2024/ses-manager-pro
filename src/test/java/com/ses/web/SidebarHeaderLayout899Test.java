@@ -40,7 +40,7 @@ class SidebarHeaderLayout899Test {
             "/bp-availability/list", "/bp-availability-ingestion", "/bp-company/list",
             "/proposal/kanban", "/quotation", "/sales-order", "/acceptance",
             "/contract/list", "/contract-document", "/document/list", "/work-record",
-            "/work-record/attendance", "/leave", "/approval/inbox", "/approval/routes",
+            "/work-record/attendance", "/work-record/overtime-agreements", "/leave", "/approval/inbox", "/approval/routes",
             "/engineer-change-requests", "/invoice", "/reconciliation", "/expenses",
             "/one-on-ones", "/surveys", "/payroll", "/analytics", "/sales-performance",
             "/management-reports", "/monthly-closing", "/compliance", "/todo",
@@ -66,7 +66,7 @@ class SidebarHeaderLayout899Test {
     }
 
     @Test
-    @DisplayName("左ナビ項目は72件（#1091 本人明示書を追加）、「よく使う」は重ね出し12件だけ")
+    @DisplayName("左ナビ項目は73件（#1091 本人明示書・#1131 36協定を追加）、「よく使う」は重ね出し12件だけ")
     void navItemsAreUnchanged71() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         List<NavItem> all = navItems(sidebar);
@@ -75,7 +75,7 @@ class SidebarHeaderLayout899Test {
         List<NavItem> favorites = all.stream()
                 .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
 
-        assertThat(base).hasSize(72);
+        assertThat(base).hasSize(73);
         assertThat(new TreeSet<>(base.stream().map(NavItem::href).toList()))
                 .isEqualTo(new TreeSet<>(EXPECTED_HREFS));
         // 営業・マネージャー・HR の各4件。管理者・要員には出さない条件が付く
@@ -101,7 +101,7 @@ class SidebarHeaderLayout899Test {
                 "/bp-availability-ingestion", "/bp-company/list", "/candidate/list", "/resume-ingestion",
                 "menu.section.contract", "/quotation", "/sales-order", "/contract/list",
                 "/contract-document", "/compliance-gate", "/document/list", "/document/disposal",
-                "menu.section.workAttendance", "/work-record", "/work-record/attendance", "/leave", "/acceptance",
+                "menu.section.workAttendance", "/work-record", "/work-record/attendance", "/work-record/overtime-agreements", "/leave", "/acceptance",
                 "/engineer-change-requests",
                 "menu.section.billing", "/invoice", "/reconciliation", "/expenses",
                 "/monthly-closing", "/payroll", "/accounting/integration",
@@ -209,6 +209,7 @@ class SidebarHeaderLayout899Test {
             Map.entry("/privacy/policies", "|${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyPolicyMenuAllowed == true}"),
             Map.entry("/work-record", "|${allowedMenus != null and allowedMenus.contains('work-record')}"),
             Map.entry("/work-record/attendance", "hasAnyRole('管理者','HR','マネージャー')|${allowedMenus != null and allowedMenus.contains('work-record')}"),
+            Map.entry("/work-record/overtime-agreements", "hasAnyRole('管理者','HR')|${allowedMenus != null and allowedMenus.contains('work-record')}"),
             Map.entry("/leave", "hasAnyRole('管理者','HR','マネージャー')|${allowedMenus != null and allowedMenus.contains('leaveManagement')}"),
             Map.entry("/acceptance", "|${allowedMenus != null and allowedMenus.contains('acceptance')}"),
             Map.entry("/engineer-change-requests", "|${allowedMenus != null and allowedMenus.contains('engineerChangeRequests')}"),
@@ -243,7 +244,7 @@ class SidebarHeaderLayout899Test {
             Map.entry("/privacy/holds", "|${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true}"));
 
     @Test
-    @DisplayName("71項目の可視条件（ロール・menu key）が変わっていない")
+    @DisplayName("73項目の可視条件（ロール・menu key）が変わっていない")
     void navItemConditionsAreUnchanged() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         Map<String, String> actual = navItems(sidebar).stream()

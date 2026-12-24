@@ -128,6 +128,41 @@ class LifecycleCaseServiceActiveResignationKeyTest {
         assertFalse(LifecycleCaseServiceImpl.violatesActiveResignationKey(new DuplicateKeyException(null)));
     }
 
+    @Test
+    void 同じ種別同じ基準日の進行中案件があれば二重起票を拒否する() {
+        // #1147: 入社など退社以外でも、同じ要員・種別・基準日の未終結案件があれば400。
+        SysUser applicant = new SysUser();
+        applicant.setId(APPLICANT_ID);
+        applicant.setTenantId(TENANT);
+        applicant.setRole("HR");
+        applicant.setStatus(1);
+        when(sysUserMapper.selectById(APPLICANT_ID)).thenReturn(applicant);
+        when(scopeService.requireTenant(applicant)).thenReturn(TENANT);
+        Engineer engineer = new Engineer();
+        engineer.setId(ENGINEER_ID);
+        engineer.setTenantId(TENANT);
+        engineer.setFullName("入社予定者");
+        when(engineerMapper.selectOne(any())).thenReturn(engineer);
+        when(engineerMapper.selectByIdForUpdateForTenant(ENGINEER_ID, TENANT)).thenReturn(engineer);
+        LifecycleCase existing = new LifecycleCase();
+        existing.setId(99L);
+        existing.setCaseNo("LC-202612-0001");
+        when(caseMapper.selectList(any())).thenReturn(List.of(existing));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.createCase(APPLICANT_ID,
+                CreateLifecycleCaseCommand.builder()
+                        .engineerId(ENGINEER_ID)
+                        .lifecycleType("JOIN")
+                        .templateId(TEMPLATE_ID)
+                        .anchorDate(LocalDate.of(2026, 12, 24))
+                        .build()));
+
+        assertEquals(400, ex.getCode());
+        assertEquals("error.lifecycle.duplicateActiveCaseSameDate", ex.getMessageKey());
+        assertEquals("LC-202612-0001", ex.getArgs()[0]);
+        verify(caseMapper, never()).insert(any(LifecycleCase.class));
+    }
+
     private void stubCreatePathUntilInsert() {
         SysUser applicant = new SysUser();
         applicant.setId(APPLICANT_ID);

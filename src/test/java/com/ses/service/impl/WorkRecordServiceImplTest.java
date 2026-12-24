@@ -1246,10 +1246,11 @@ class WorkRecordServiceImplTest {
     void testSaveHours_解約済み契約の解約日より後の月は拒否() {
         Long contractId = 1L;
         when(workRecordMapper.selectByContractIdAndMonthForUpdate(any(), anyString())).thenReturn(null); // 新規
+        // 対象月は未来月ガード（#1124）に先に当たらない過去月で、解約日（2026-06-30）より後にする。
         when(contractMapper.selectByIdForUpdate(contractId))
-                .thenReturn(billableContract(contractId, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), "解約"));
+                .thenReturn(billableContract(contractId, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 6, 30), "解約"));
 
-        assertThatThrownBy(() -> workRecordService.saveHours(contractId, "2027-01", new BigDecimal("150"), "x"))
+        assertThatThrownBy(() -> workRecordService.saveHours(contractId, "2026-07", new BigDecimal("150"), "x"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.contractNotBillable");
     }

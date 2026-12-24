@@ -75,29 +75,30 @@ class CancelledContractWorkRecordH2Test {
 
     @Test
     void 解約契約は解約日までの月だけ勤怠に出て実績を入力確定できる() {
-        Contract contract = seedContract("解約", LocalDate.of(2026, 4, 1), LocalDate.of(2027, 1, 31));
-        WorkRecord december = seedRecord(contract.getId(), "2026-12", "入力中");
+        // 対象月は未来月ガード（#1124）に当たらない過去月に置く（解約日 2026-11-30）。
+        Contract contract = seedContract("解約", LocalDate.of(2026, 4, 1), LocalDate.of(2026, 11, 30));
+        WorkRecord october = seedRecord(contract.getId(), "2026-10", "入力中");
 
         // 解約日より前の月（入力済み）と解約月は出て、解約日の翌月は出ない。
-        assertTrue(gridContains("2026-12", contract.getId()));
-        assertTrue(gridContains("2027-01", contract.getId()));
-        assertFalse(gridContains("2027-02", contract.getId()));
+        assertTrue(gridContains("2026-10", contract.getId()));
+        assertTrue(gridContains("2026-11", contract.getId()));
+        assertFalse(gridContains("2026-12", contract.getId()));
         // 要員ポータル側のグリッドも同じ条件。
         assertTrue(workRecordMapper.selectMonthlyGridForEngineer(
-                        contract.getEngineerId(), "2026-12", "2026-12-31", "default").stream()
+                        contract.getEngineerId(), "2026-10", "2026-10-31", "default").stream()
                 .anyMatch(row -> contract.getId().equals(row.getContractId())));
 
         // 解約月の新規実績も入力でき、期間外の月は弾かれる。
-        WorkRecord january = workRecordService.saveHours(
-                contract.getId(), "2027-01", new BigDecimal("160"), null);
-        assertNotNull(january.getId());
+        WorkRecord november = workRecordService.saveHours(
+                contract.getId(), "2026-11", new BigDecimal("160"), null);
+        assertNotNull(november.getId());
 
         // 入力済み実績は確定できる（請求対象の確定実績になる）。
-        workRecordService.confirmMonth("2026-12");
-        assertEquals("確定", workRecordMapper.selectById(december.getId()).getStatus());
+        workRecordService.confirmMonth("2026-10");
+        assertEquals("確定", workRecordMapper.selectById(october.getId()).getStatus());
 
         BusinessException ex = assertThrows(BusinessException.class, () -> workRecordService.saveHours(
-                contract.getId(), "2027-02", new BigDecimal("160"), null));
+                contract.getId(), "2026-12", new BigDecimal("160"), null));
         assertEquals("error.workRecord.contractNotBillable", ex.getMessage());
     }
 

@@ -1983,4 +1983,160 @@ public class InvoiceServiceImplTest {
         customer.setLegalEntityId(1L);
         return customer;
     }
+
+    // ===== #1129 派遣料金 =====
+
+    @Test
+    void buildWorkRecordItems_派遣契約は派遣料金の品目になる() {
+        var dto = unbilled("900000", "190", "950000");
+        dto.setContractType("派遣");
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 10));
+        assertEquals("派遣料金（基本）", items.get(0).getItemName());
+        assertEquals("派遣料金（超過精算）", items.get(1).getItemName());
+        assertTrue(items.get(0).getDescription().startsWith("派遣料金（基本）"));
+    }
+
+    @Test
+    void defaultSubject_派遣のみ混在業務委託のみで言い分ける() {
+        Customer customer = new Customer();
+        assertEquals("2026年10月分 派遣料金",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, false));
+        assertEquals("2026年10月分 業務委託料・派遣料金",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, true));
+        assertEquals("2026年10月分 業務委託料",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", false, true));
+        // 顧客既定件名が「業務委託料」でも派遣が混ざれば補う。独自件名は尊重する。
+        customer.setDefaultSubject("業務委託料");
+        assertEquals("2026年10月分 業務委託料・派遣料金",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, true));
+        customer.setDefaultSubject("システム開発費");
+        assertEquals("2026年10月分 システム開発費",
+                InvoiceServiceImpl.defaultSubject(customer, "2026-10", true, true));
+    }
+
+    @Test
+    void generate_派遣と準委任が混ざる請求書の件名と品目() {
+        var dispatch = unbilled("900000", "160", "900000");
+        dispatch.setWorkRecordId(10L);
+        dispatch.setContractType("派遣");
+        var quasi = unbilled("800000", "160", "800000");
+        quasi.setWorkRecordId(11L);
+        quasi.setContractType("準委任");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dispatch, quasi));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-10");
+
+        assertEquals("2026年10月分 業務委託料・派遣料金", invoice.getSubject());
+        var items = capturedItems();
+        assertEquals("派遣料金（基本）", items.get(0).getItemName());
+        assertEquals("SES業務委託料（基本）", items.get(1).getItemName());
+    }
+
+    // ===== #1145 全額返還後の再請求への入金振替 =====
+
+    @Test
+    void generate_全額返還した原請求書の入金を再請求へ振り替える() {
+        var dto = unbilled("900000", "160", "900000");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dto));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenAnswer(invocation -> {
+            ((Invoice) invocation.getArgument(0)).setId(200L);
+            return 1;
+        });
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        // 原請求書（返還済）の明細が同じ実績を持つ
+        InvoiceItem priorItem = new InvoiceItem();
+        priorItem.setInvoiceId(100L);
+        priorItem.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(priorItem));
+        Invoice original = new Invoice();
+        original.setId(100L);
+        original.setCustomerId(1L);
+        original.setStatus("返還済");
+        original.setInvoiceNo("INV-202610-0003");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(100L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-10");
+
+        assertEquals(200L, invoice.getId());
+        assertEquals("未送付", invoice.getStatus(), "訂正後の請求書を送れるよう未送付のまま");
+        // 入金行そのものを新請求書へ移す（複製しないので二重にならない）
+        verify(invoicePaymentMapper, times(1)).update(isNull(), any());
+        verify(invoicePaymentMapper, never()).insert(any(InvoicePayment.class));
+        verify(bankDepositMapper, times(1)).update(isNull(), any());
+    }
+
+    @Test
+    void generate_再請求額を超える入金は残額を原請求書に残す() {
+        var dto = unbilled("800000", "160", "800000");
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-10"))
+                .thenReturn(List.of(dto));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenAnswer(invocation -> {
+            ((Invoice) invocation.getArgument(0)).setId(200L);
+            return 1;
+        });
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        InvoiceItem priorItem = new InvoiceItem();
+        priorItem.setInvoiceId(100L);
+        priorItem.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(priorItem));
+        Invoice original = new Invoice();
+        original.setId(100L);
+        original.setCustomerId(1L);
+        original.setStatus("返還済");
+        original.setInvoiceNo("INV-202610-0003");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(100L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+
+        invoiceService.generate(1L, "2026-10");
+
+        // 新請求総額880,000まで振替し、残額110,000は原請求書へ新規行で残す
+        verify(invoicePaymentMapper, times(1)).insert(any(InvoicePayment.class));
+        verify(invoicePaymentMapper, times(1)).update(isNull(), any());
+    }
+
+    @Test
+    void changeStatus_振替入金で完済の再請求書は送付遷移で入金済になる() {
+        Invoice invoice = editableInvoice();
+        invoice.setTotal(new BigDecimal("990000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        InvoicePayment payment = new InvoicePayment();
+        payment.setId(300L);
+        payment.setInvoiceId(1L);
+        payment.setPaidDate(LocalDate.of(2026, 11, 30));
+        payment.setAmount(new BigDecimal("990000"));
+        payment.setFee(BigDecimal.ZERO);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of(payment));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of());
+        when(invoiceMapper.updateById(any(Invoice.class))).thenReturn(1);
+
+        invoiceService.changeStatus(1L, "送付済", null);
+
+        assertEquals("入金済", invoice.getStatus());
+        assertNotNull(invoice.getSentAt());
+    }
 }

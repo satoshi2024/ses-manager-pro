@@ -17,6 +17,8 @@ ALTER TABLE t_invoice ALTER COLUMN status SET DATA TYPE ENUM('未送付','送付
 -- ---- 1) ポータル組織 ----
 DROP TABLE IF EXISTS t_portal_access_log CASCADE;
 DROP TABLE IF EXISTS t_portal_session CASCADE;
+DROP TABLE IF EXISTS t_portal_password_reset CASCADE;
+DROP TABLE IF EXISTS t_portal_terms_version CASCADE;
 DROP TABLE IF EXISTS t_portal_terms_consent CASCADE;
 DROP TABLE IF EXISTS t_portal_user_permission CASCADE;
 DROP TABLE IF EXISTS t_portal_invitation CASCADE;
@@ -78,6 +80,7 @@ CREATE TABLE t_portal_invitation (
   token_hash    CHAR(64) NOT NULL,
   expires_at    DATETIME NOT NULL,
   used_at       DATETIME,
+  cancelled_at  DATETIME,
   accepted_by   BIGINT,
   invited_by    BIGINT,
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -107,10 +110,37 @@ CREATE TABLE t_portal_terms_consent (
   terms_version VARCHAR(50) NOT NULL,
   consented_at  DATETIME NOT NULL,
   ip_hash       VARCHAR(64),
+  terms_body_hash CHAR(64),
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_portal_terms_user FOREIGN KEY (user_id) REFERENCES t_portal_user (id)
 );
 CREATE UNIQUE INDEX uk_portal_terms_consent ON t_portal_terms_consent(user_id, terms_version);
+
+-- ---- 5b) パスワード再設定token・利用規約の版と本文（V261。#1202/#1204） ----
+CREATE TABLE t_portal_password_reset (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id       BIGINT NOT NULL,
+  token_hash    CHAR(64) NOT NULL,
+  expires_at    DATETIME NOT NULL,
+  used_at       DATETIME,
+  requested_by  VARCHAR(20) NOT NULL DEFAULT 'SELF',
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_portal_password_reset_requested_by CHECK (requested_by IN ('SELF','ADMIN')),
+  CONSTRAINT fk_portal_password_reset_user FOREIGN KEY (user_id) REFERENCES t_portal_user (id)
+);
+CREATE UNIQUE INDEX uk_portal_password_reset_token_hash ON t_portal_password_reset(token_hash);
+CREATE INDEX idx_portal_password_reset_user ON t_portal_password_reset(user_id, used_at, expires_at);
+
+CREATE TABLE t_portal_terms_version (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  version       VARCHAR(50) NOT NULL,
+  body          TEXT NOT NULL,
+  body_hash     CHAR(64) NOT NULL,
+  published_by  BIGINT,
+  published_at  DATETIME NOT NULL,
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX uk_portal_terms_version ON t_portal_terms_version(version);
 
 -- ---- menu seed（V104相当。H2 replayはV104を流さないため、MenuPermissionFilterの認可に必要） ----
 INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)

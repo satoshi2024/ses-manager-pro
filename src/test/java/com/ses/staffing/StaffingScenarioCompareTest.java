@@ -134,6 +134,32 @@ class StaffingScenarioCompareTest {
     }
 
     @Test
+    void 土日を含む1か月100パーセントは1人月になる() {
+        // #1166: 2027-01-01〜01-31 の全暦日を入れても、平日21日で割るため
+        // 100%×1人 + 50%×1人 = 1.50人月・稼働率75%（旧: 2.22・111%）
+        StaffingScenario s = scenarioService.create(scenario("S-weekend"));
+        StringBuilder dates = new StringBuilder("[");
+        for (int day = 1; day <= 31; day++) {
+            if (day > 1) {
+                dates.append(',');
+            }
+            dates.append("\"2027-01-").append(day < 10 ? "0" : "").append(day).append("\"");
+        }
+        dates.append(']');
+        scenarioService.upsertAllocation(alloc(s.getId(), engineerId1, positionId, 100, dates.toString()));
+        scenarioService.upsertAllocation(alloc(s.getId(), engineerId2, null, 50, dates.toString()));
+
+        List<StaffingScenarioCompareService.ScenarioMonthDto> rows =
+                compareService.compare(List.of(s.getId()), LocalDate.of(2027, 1, 1));
+        StaffingScenarioCompareService.ScenarioMonthDto jan = rows.stream()
+                .filter(r -> r.month().equals(YearMonth.of(2027, 1)))
+                .findFirst().orElse(null);
+        assertNotNull(jan);
+        assertEquals(0, new BigDecimal("1.50").compareTo(jan.supplyFte()));
+        assertEquals(75.0, jan.utilizationRate(), 0.1);
+    }
+
+    @Test
     void 共有シナリオは参照でき編集はownerのみ() {
         StaffingScenario s = scenarioService.create(scenario("S1"));
         scenarioService.upsertAllocation(alloc(s.getId(), engineerId1, positionId, 100,
