@@ -1118,7 +1118,7 @@
 
     function renderConflict(record) {
         const targetDate = record.payload && (record.payload.workDate || record.payload.expenseDate);
-        const heading = screenLabel(record.screen) + (targetDate ? `（${targetDate}）` : '');
+        const heading = targetDate ? uiText('pwa.queue.headingWithDate', '{0}（{1}）', screenLabel(record.screen), targetDate) : screenLabel(record.screen);
         if (record.status === 'ERROR') {
             return `<div class="pwa-queue-conflict" data-request-id="${escapeHtml(record.clientRequestId)}">` +
                 `<div class="fw-bold">${escapeHtml(uiText('pwa.queue.syncErrorTitle', '同期エラー'))}: ${escapeHtml(heading)}</div>` +

@@ -540,7 +540,7 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(auditCodes()).contains("MFA_RECOVERY_CODE_USED");
         awaitNotifications();
         assertThat(jdbc.queryForList("SELECT message FROM t_notification WHERE recipient_user_id = ? AND type = 'ACCOUNT_SECURITY'",
-                String.class, userId(BREAK_GLASS))).anySatisfy(message -> assertThat(message).contains("残り 9 個"));
+                String.class, userId(BREAK_GLASS))).anySatisfy(message -> assertThat(message).contains("securityNotice.recoveryCodeUsed.message").contains("\"9\""));
         JsonNode state = json(response(get("/api/security/mfa/status"), session)).get("data");
         assertThat(state.get("method").asText()).isEqualTo("RECOVERY_CODE");
         assertThat(state.get("remainingRecoveryCodes").asInt()).isEqualTo(9);
@@ -602,7 +602,7 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(verify(session, nextCode(secret)).getStatus()).as("止まっている間は正しい code も受けない").isEqualTo(429);
         awaitNotifications();
         assertThat(jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ?", String.class,
-                userId(BREAK_GLASS))).filteredOn(title -> title.contains("一時的に止まりました")).hasSize(1);
+                userId(BREAK_GLASS))).filteredOn(title -> title.contains("securityNotice.secondFactorLocked.title")).hasSize(1);
     }
 
     // ---------------------------------------------------------------- D
@@ -1171,8 +1171,8 @@ class SecondFactorLoginProductionIntegrationTest {
         }
         MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
         assertThat(verify(session, nextCode(secret)).getStatus()).as("止まっている間は正しい code も受けない").isEqualTo(429);
-        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("確認コードの入力を止めました"));
-        assertThat(notificationTitles(BOOTSTRAP_ADMIN)).anyMatch(title -> title.contains("利用者の確認コードの入力が止まりました"));
+        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("securityNotice.secondFactorStopped.title"));
+        assertThat(notificationTitles(BOOTSTRAP_ADMIN)).anyMatch(title -> title.contains("securityNotice.secondFactorStoppedAdmin.title"));
         CLOCK.advance(Duration.ofHours(24));
         renewIncident();
         MockHttpSession next = login(BREAK_GLASS, "/mfa/challenge");
@@ -1551,7 +1551,7 @@ class SecondFactorLoginProductionIntegrationTest {
             assertThat(String.valueOf(event.get("BOOTSTRAP"))).isEqualTo("1");
         });
         assertThat(auditCodes()).contains("ACCOUNT_LOGIN_STOP_RELEASED");
-        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("ログインの停止が解除されました"));
+        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("securityNotice.loginStopReleased.title"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ? AND menu_key IS NOT NULL",
                 Integer.class, userId(SALES))).as("menu に結ばない").isZero();
         assertThat(response(get("/api/notifications"), session).getContentAsString()).contains("あなたのログインの停止を解除しました");
@@ -1747,8 +1747,8 @@ class SecondFactorLoginProductionIntegrationTest {
                 .hasMessage("error.sensitiveActor.cooling");
         // 関わる人のどちらが冷却の間でも止まる（申請者が冷却の間・承認者が冷却の間）
         sensitiveActorPolicy.requireSettled(userId(BREAK_GLASS));
-        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("設定コードで"));
-        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("管理者のアカウントが変更されました"));
+        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("securityNotice.activationCompleted.title"));
+        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("securityNotice.accountChangedAdmin.title"));
         CLOCK.advance(Duration.ofHours(24).plusSeconds(1));
         sensitiveActorPolicy.requireSettled(userId(SALES));
     }
@@ -1823,7 +1823,7 @@ class SecondFactorLoginProductionIntegrationTest {
                         assertThat(event.get("REASON")).isEqualTo("初期の登録");
                         assertThat(String.valueOf(event.get("BOOTSTRAP"))).as("初回の bootstrap は冷却に数えない").isEqualTo("1");
                     });
-            assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("あなたのアカウントが管理者に変更されました"));
+            assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("securityNotice.accountChanged.title"));
             // 対照: 管理者でない利用者の登記は、この記録の対象ではない
             assertThat(status(json(post("/api/identity-providers/" + provider + "/external-identities"),
                     "{\"userId\":" + userId(SALES) + ",\"subject\":\"sub-ent-auth-e2-sales\"}"), admin)).isEqualTo(200);
@@ -1986,7 +1986,7 @@ class SecondFactorLoginProductionIntegrationTest {
             statuses.add(verify(login(SALES, "/mfa/challenge", source), wrongCode(secret), source).getStatus());
         }
         assertThat(statuses).isEqualTo(List.of(401, 401, 401, 401, 401, 429));
-        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("確認コード"));
+        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("securityNotice.secondFactorLocked.title"));
         // 対照: 別の /64（知らない送信元）の行は別に数える
         jdbc.update("UPDATE t_login_throttle SET attempt_count = 0, blocked_until = NULL");
         assertThat(verify(login(SALES, "/mfa/challenge", "2001:db8:1:3::1"), nextCode(secret), "2001:db8:1:3::1").getStatus())
@@ -2602,6 +2602,7 @@ class SecondFactorLoginProductionIntegrationTest {
         }
     }
 
+    /** DBの題名はkey形式で保存される（#1230）。日本語文言は表示時に解決される。 */
     private List<String> notificationTitles(String username) {
         awaitNotifications();
         return jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ?", String.class, userId(username));

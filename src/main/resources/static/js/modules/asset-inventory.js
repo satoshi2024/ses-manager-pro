@@ -89,8 +89,8 @@ $(function () {
         const unchecked = currentItems.filter(it => !it.discrepancyType || it.discrepancyType === 'UNCHECKED').length;
         if (unchecked > 0) {
             Swal.fire({
-                title: SES.i18n.t('asset.inventory.confirm.uncheckedTitle', [unchecked], '未確認の明細が {0} 件あります'),
-                text: SES.i18n.t('asset.inventory.confirm.uncheckedText', '未確認のままでは完了・確定できません。すべての明細を確認してください。'),
+                title: SES.i18n.t('asset.inventory.confirm.uncheckedTitle', [unchecked]),
+                text: SES.i18n.t('asset.inventory.confirm.uncheckedText'),
                 icon: 'warning',
                 confirmButtonText: SES.i18n.t('common.cancel')
             });

@@ -18,13 +18,13 @@
             <a class="btn btn-outline-light btn-sm text-nowrap" id="btnExportExternalAccountsCsv" href="/api/external-accounts/export.csv">
                 <i class="bi bi-filetype-csv me-1"></i><span th:text="#{asset.accounts.csvExport}">CSV出力</span>
             </a>
-            <button class="btn btn-outline-light btn-sm text-nowrap" id="btnOpenSystemModal" sec:authorize="hasAnyRole(\'管理者\',\'HR\')">
+            <button class="btn btn-outline-light btn-sm text-nowrap" id="btnOpenSystemModal" sec:authorize="hasAnyRole('管理者','HR')">
                 <i class="bi bi-hdd-network me-1"></i><span th:text="#{asset.accounts.systemRegister}">外部システム登録</span>
             </button>
-            <button class="btn btn-outline-info btn-sm text-nowrap" id="btnOpenPlanModal" sec:authorize="hasAnyRole(\'管理者\',\'HR\')">
+            <button class="btn btn-outline-info btn-sm text-nowrap" id="btnOpenPlanModal" sec:authorize="hasAnyRole('管理者','HR')">
                 <i class="bi bi-plus-circle me-1"></i><span th:text="#{asset.accounts.planRegister}">ライセンスプラン登録</span>
             </button>
-            <button class="btn btn-primary btn-sm text-nowrap" id="btnOpenAccountModal" sec:authorize="hasAnyRole(\'管理者\',\'HR\')">
+            <button class="btn btn-primary btn-sm text-nowrap" id="btnOpenAccountModal" sec:authorize="hasAnyRole('管理者','HR')">
                 <i class="bi bi-person-plus me-1"></i><span th:text="#{asset.accounts.accountRegister}">アカウント参照登録</span>
             </button>
         </div>
@@ -270,7 +270,7 @@
 
     <!-- ライセンス席割り当てモーダル（#1157） -->
     <div class="modal fade" id="seatModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title"><span th:text="#{asset.accounts.seatAssignTitle}">ライセンス席の割り当て</span>: <span id="seatPlanName"></span></h5>

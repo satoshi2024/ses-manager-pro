@@ -29,6 +29,27 @@ class FormFormatsTest {
         assertEquals("-", FormFormats.date(null, Locale.JAPANESE));
     }
 
+    /** zh/ko のシステム生成区切りは全角（ASCII のままだと帳票描画が □ になる）。 */
+    @Test
+    void labelSeparator_zhKoは全角_jaEnは半角() {
+        Locale zh = Locale.forLanguageTag("zh-CN");
+        assertEquals("：", FormFormats.labelSeparator(zh));
+        assertEquals("：", FormFormats.labelSeparator(Locale.KOREAN));
+        assertEquals(": ", FormFormats.labelSeparator(Locale.JAPANESE));
+        assertEquals(": ", FormFormats.labelSeparator(Locale.ENGLISH));
+        assertEquals(": ", FormFormats.labelSeparator(Locale.forLanguageTag("fr")));
+        assertEquals(": ", FormFormats.labelSeparator(null));
+        assertEquals("：", FormFormats.colonMark(zh));
+        assertEquals("：", FormFormats.colonMark(Locale.KOREAN));
+        assertEquals(":", FormFormats.colonMark(Locale.JAPANESE));
+        assertEquals(":", FormFormats.colonMark(Locale.ENGLISH));
+        assertEquals("；", FormFormats.semicolonSeparator(zh));
+        assertEquals("；", FormFormats.semicolonSeparator(Locale.KOREAN));
+        assertEquals("; ", FormFormats.semicolonSeparator(Locale.JAPANESE));
+        assertEquals("; ", FormFormats.semicolonSeparator(Locale.ENGLISH));
+        assertEquals("; ", FormFormats.semicolonSeparator(null));
+    }
+
     @Test
     void hoursとquantity() {
         assertEquals("160.25h", FormFormats.hours(new BigDecimal("160.25")));
