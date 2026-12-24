@@ -93,6 +93,11 @@ function createPage(bpa, companyOptions, extraRecords) {
         return chain(arg);
     };
     $.ajax = function (opts) {
+        if (opts.url === '/api/bp-availabilities/pending-count') {
+            // #1205: 初期表示で確認待ち件数を取りに行く。0件なら帯は隠れたまま。
+            opts.success({ code: 200, data: 0 });
+            return;
+        }
         if (opts.url === '/api/bp-availabilities/bp-company-options') {
             pendingOptionsSuccesses.push(() => opts.success({ code: 200, data: companyOptions }));
             return;

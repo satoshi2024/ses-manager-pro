@@ -94,7 +94,8 @@ const document = {
     querySelectorAll: () => [],
     addEventListener(type, handler) { if (type === 'DOMContentLoaded') this.ready = handler; },
     getElementById: element,
-    createElement: tag => ({ tag, textContent: '', children: [],
+    createElement: tag => ({ tag, textContent: '', children: [], handlers: {},
+        addEventListener(type, handler) { this.handlers[type] = handler; },
         appendChild(child) { this.children.push(child); this.textContent += child.textContent || ''; },
         append(...children) { this.children.push(...children); this.textContent += children.map(child => child.textContent || '').join(''); } })
 };
@@ -125,7 +126,14 @@ assert.equal(element('offline-drafts').hidden, false, '明示確認後だけDOM�
 assert.match(element('offline-draft-list').textContent, /2026-10-07/);
 
 const workerEvents = new Map();
-const cacheData = new Map([['ses-pwa-shell-v1', new Map()], ['ses-pwa-shell-v2', new Map()], ['ses-pwa-shell-v3', new Map()], ['ses-pwa-shell-v4', new Map()], ['ses-pwa-shell-v5', new Map()], ['ses-pwa-shell-v6', new Map()], ['ses-pwa-shell-v7', new Map()], ['ses-pwa-shell-v8', new Map()], ['ses-pwa-shell-v9', new Map()], ['ses-pwa-shell-v10', new Map()], ['ses-pwa-shell-v11', new Map()], ['ses-pwa-shell-v12', new Map()], ['ses-pwa-shell-v13', new Map()], ['other-cache', new Map()]]);
+// 現行cache名は固定値で持たず、service-worker.js の CACHE_NAME 定義から取る（版上げ・hash更新で壊れないため）。
+const cachePrefix = worker.match(/const CACHE_PREFIX = '([^']+)';/)?.[1];
+const cacheNameSuffix = worker.match(/const CACHE_NAME = CACHE_PREFIX \+ '([^']+)';/)?.[1];
+const cacheNameLiteral = worker.match(/const CACHE_NAME = '([^']+)';/)?.[1];
+const currentCacheName = cacheNameLiteral
+    ?? (cachePrefix && cacheNameSuffix ? cachePrefix + cacheNameSuffix : null);
+assert.ok(currentCacheName, 'service-worker.js から CACHE_NAME を読み取れる');
+const cacheData = new Map([['ses-pwa-shell-v1', new Map()], ['ses-pwa-shell-v2', new Map()], ['ses-pwa-shell-v3', new Map()], ['ses-pwa-shell-v4', new Map()], ['ses-pwa-shell-v5', new Map()], ['ses-pwa-shell-v6', new Map()], ['ses-pwa-shell-v7', new Map()], ['ses-pwa-shell-v8', new Map()], ['ses-pwa-shell-v9', new Map()], ['ses-pwa-shell-v10', new Map()], ['ses-pwa-shell-v11', new Map()], ['ses-pwa-shell-v12', new Map()], ['ses-pwa-shell-v13', new Map()], ['ses-pwa-shell-v14', new Map()], ['other-cache', new Map()]]);
 const caches = {
     async open(name) {
         if (!cacheData.has(name)) cacheData.set(name, new Map());
@@ -155,8 +163,8 @@ await installPromise;
 let activatePromise;
 workerEvents.get('activate')({ waitUntil(promise) { activatePromise = promise; } });
 await activatePromise;
-assert.deepEqual([...cacheData.keys()].sort(), ['other-cache', 'ses-pwa-shell-v14'].sort(),
-    'v14 worker activation purges v1-v13 shell caches and retains unrelated caches');
+assert.deepEqual([...cacheData.keys()].sort(), ['other-cache', currentCacheName].sort(),
+    'worker activation purges old shell caches and retains the current and unrelated caches');
 networkAvailable = false;
 let offlineResponse;
 workerEvents.get('fetch')({

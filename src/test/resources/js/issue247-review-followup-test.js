@@ -141,11 +141,18 @@ function staffingTest() {
     staffing.saveAllocation();
     assert.deepStrictEqual(calls, [['error', 'error.staffing.engineerRequired']]);
 
-    // 保存成功: 成功トーストが出て例外にならない（後続の再読込へ進める）
+    // 案件配置でポジション未指定: 保存せず Toast.error で通知される
     engineerDataId = 7;
     staffing.saveAllocation();
+    assert.strictEqual(ajaxCalls.length, 0);
+    assert.deepStrictEqual(calls[1], ['error', 'error.staffing.positionRequired']);
+
+    // 保存成功: 成功トーストが出て例外にならない（後続の再読込へ進める）
+    values['#sa-positionId'] = '11';
+    staffing.saveAllocation();
     assert.strictEqual(ajaxCalls.length, 1);
-    assert.deepStrictEqual(calls[1], ['success', 'staffing.msg.saved']);
+    assert.strictEqual(JSON.parse(ajaxCalls[0].data).positionId, 11);
+    assert.deepStrictEqual(calls[2], ['success', 'staffing.msg.saved']);
 }
 
 function bpCompanyTest() {
@@ -191,16 +198,28 @@ function commonTest() {
     const swalCalls = [];
     const toastInserts = [];
     let ajaxSetup = null;
+    let ajaxSendHandler = null;
     const jquery = function (arg) {
         if (typeof arg === 'function') { arg(); return { length: 0 }; }
-        return { length: 0, on: () => {}, ajaxError: () => {}, val: () => '', find: () => ({ val: () => '' }) };
+        return { length: 0, on: () => {}, ajaxError: () => {},
+                 // #1232: GET /api/** の開始を拾う $(document).ajaxSend 登録
+                 ajaxSend: (cb) => { ajaxSendHandler = cb; },
+                 val: () => '', find: () => ({ val: () => '' }) };
     };
+    // a11y.init 等が動的生成の監視に使う（監視自体はこの検査の対象外）
+    class MutationObserverStub {
+        observe() {}
+        disconnect() {}
+        takeRecords() { return []; }
+    }
     jquery.ajaxSetup = (opts) => { ajaxSetup = opts; };
     const container = { insertAdjacentHTML: (pos, html) => toastInserts.push(html) };
     const sandbox = {
         console, setTimeout, setInterval: () => {}, clearTimeout,
+        MutationObserver: MutationObserverStub,
         window: {
             SES_MESSAGES: { 'common.ok': 'OK-JA', 'common.btn.cancel': 'キャンセルX' },
+            MutationObserver: MutationObserverStub,
             addEventListener: () => {},
             Swal: { fire: (opts) => { swalCalls.push(opts); return Promise.resolve({ isConfirmed: true }); } }
         },
@@ -222,6 +241,8 @@ function commonTest() {
     const SES = sandbox.__SES;
     // ブラウザでは window.Toast 代入がグローバル Toast になる（vm では手で橋渡しする）
     sandbox.Toast = sandbox.window.Toast;
+
+    assert.strictEqual(typeof ajaxSendHandler, 'function', 'ajaxSend handler registered');
 
     // 既定ボタン文言が i18n され、明示指定は上書きされない
     sandbox.window.Swal.fire({ title: '確認', showCancelButton: true });
@@ -267,6 +288,7 @@ function commonTest() {
 
 function salesPerformanceTest() {
     const calls = [];
+    const loadErrorShows = [];
     let domReady = null;
     const ajaxByUrl = {};
     const elements = {
@@ -283,7 +305,13 @@ function salesPerformanceTest() {
             getElementById: (id) => elements[id] || { value: '', addEventListener: () => {} }
         },
         $,
-        SES: { i18n: { t: (key) => key } },
+        SES: {
+            i18n: { t: (key) => key },
+            // #1232: 失敗を表の所に残す共通表示。引数を記録して確認する
+            listLoadError: { show: (tbody, colspan, retry) => loadErrorShows.push([tbody, colspan, retry]) },
+            // #1238: 初期ページは URL の page（無ければ1）
+            listState: { page: () => 1 }
+        },
         Toast: toastStub(calls),
         Swal: { fire: () => Promise.resolve({}) },
         msgRuleNote: '{0} {1}'
@@ -301,28 +329,56 @@ function salesPerformanceTest() {
     // HTTPエラーは共通ハンドラ側で出すため重ねない
     perf.error({ status: 500 });
     assert.strictEqual(calls.length, 1);
+    // どちらの失敗でも表の所に失敗表示（再試行付き）が残る
+    assert.strictEqual(loadErrorShows.length, 2);
+    loadErrorShows.forEach(([tbody, colspan, retry]) => {
+        assert.strictEqual(tbody, elements.performanceTableBody);
+        assert.strictEqual(colspan, 8);
+        assert.strictEqual(typeof retry, 'function');
+    });
 }
 
 async function availabilityTest() {
     const calls = [];
     let domReady = null;
     let submitHandler = null;
+    // #1175: 件数・空表示の切替で classList / setAttribute も使う
+    const makeEl = () => {
+        const classes = new Set();
+        return {
+            value: '', textContent: '', style: {}, attrs: {},
+            appendChild: () => {},
+            addEventListener: () => {},
+            setAttribute(name, value) { this.attrs[name] = value; },
+            classList: {
+                add: (...names) => names.forEach((n) => classes.add(n)),
+                remove: (...names) => names.forEach((n) => classes.delete(n)),
+                toggle: (name, force) => {
+                    if (force === undefined ? !classes.has(name) : force) classes.add(name);
+                    else classes.delete(name);
+                },
+                contains: (name) => classes.has(name)
+            }
+        };
+    };
     const elements = {
-        fromMonth: { value: '' },
-        toMonth: { value: '' },
-        filterForm: { addEventListener: (ev, cb) => { if (ev === 'submit') submitHandler = cb; } },
-        filterEndingSoonBtn: { addEventListener: () => {} },
-        skillId: { value: '' },
-        salesUserId: { value: '' },
-        timelineChart: { getContext: () => ({}), style: {} }
+        fromMonth: makeEl(),
+        toMonth: makeEl(),
+        filterForm: Object.assign(makeEl(), {
+            addEventListener: (ev, cb) => { if (ev === 'submit') submitHandler = cb; }
+        }),
+        filterEndingSoonBtn: makeEl(),
+        skillId: makeEl(),
+        salesUserId: makeEl(),
+        timelineChart: Object.assign(makeEl(), { getContext: () => ({}) })
     };
     const sandbox = {
         console, setTimeout, URL,
         window: { location: { origin: 'http://localhost' } },
         document: {
             addEventListener: (ev, cb) => { if (ev === 'DOMContentLoaded') domReady = cb; },
-            getElementById: (id) => elements[id] || { value: '', appendChild: () => {} },
-            createElement: () => ({})
+            getElementById: (id) => elements[id] || (elements[id] = makeEl()),
+            createElement: () => makeEl()
         },
         fetch: (url) => Promise.resolve({ json: () => Promise.resolve(
             String(url).includes('availability-timeline')

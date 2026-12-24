@@ -88,6 +88,9 @@ class DocumentServiceImplTest {
         // #310: 取引先名称検索の顧客・BP解決で LambdaQueryWrapper を組み立てるため
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.Customer.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.BpCompany.class);
+        // #850: 取込原本のscope判定で ResumeIngestion の LambdaQueryWrapper を組み立てるため。
+        // 初期化しないと、他のテストが先に初期化した時だけ通る実行順依存の失敗になる。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.ResumeIngestion.class);
 
         var principal = User.withUsername("1").password("").authorities("ROLE_管理者").build();
         SecurityContextHolder.getContext().setAuthentication(

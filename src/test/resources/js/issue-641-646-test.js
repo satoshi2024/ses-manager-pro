@@ -30,6 +30,18 @@ function makeSandbox() {
         return typeof args[args.length - 1] === 'string' ? args[args.length - 1] : k;
       } },
       api: { get: () => Promise.resolve({ records: [], pages: 1, total: 0 }), post: () => Promise.resolve({}) },
+      // #1192: leave-my.js の showError が未紐付け判定に使う（common.js の SES.myNotLinked）。
+      // 上の i18n 代替は既定文言が無いキーではキー自体を返すため、判定もキーとの一致で行う。
+      myNotLinked: {
+        shown: false,
+        isMessage(message) {
+          if (!message) return false;
+          return message === 'error.my.notLinked'
+            || message === 'error.attendance.notLinked'
+            || message === '要員アカウントが紐付けられていません';
+        },
+        show() { this.shown = true; }
+      },
       util: { formatCurrency: v => '¥' + Number(v).toLocaleString('ja-JP') }
     }
   };
