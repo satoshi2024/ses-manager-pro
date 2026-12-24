@@ -46,6 +46,13 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
         if (!StringUtils.hasText(title)) {
             throw new BusinessException("棚卸し名称は必須です。");
         }
+        // DB列長（inventory_code VARCHAR(64) / title VARCHAR(128)）超過は400（#1251）。
+        if (inventoryCode.trim().length() > 64) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.codeTooLong");
+        }
+        if (title.trim().length() > 128) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.titleTooLong");
+        }
         if (targetDate == null) {
             targetDate = LocalDate.now();
         }
@@ -124,6 +131,21 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
 
         if (!StringUtils.hasText(discrepancyType)) {
             discrepancyType = "MATCH";
+        }
+        // 差異区分は許容値のみ（長すぎる文字・未知値はDBエラー500にせず400。#1251）。
+        if (!java.util.Set.of("UNCHECKED", "MATCH", "DISCREPANCY", "MISSING", "UNREGISTERED")
+                .contains(discrepancyType)) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.discrepancyTypeInvalid");
+        }
+        // DB列長超過は400（observed_location VARCHAR(128) / 理由・是正措置 VARCHAR(500)。#1251）。
+        if (observedLocation != null && observedLocation.length() > 128) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.observedLocationTooLong");
+        }
+        if (discrepancyReason != null && discrepancyReason.length() > 500) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.discrepancyReasonTooLong");
+        }
+        if (resolutionAction != null && resolutionAction.length() > 500) {
+            throw BusinessException.of(400, "error.asset.inventory.validation.resolutionActionTooLong");
         }
 
         item.setObservedStatus(normalizedObservedStatus);

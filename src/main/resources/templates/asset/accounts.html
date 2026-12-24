@@ -198,12 +198,12 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="inputPlanCode"><span th:text="#{asset.accounts.modal.planCode}">プランコード</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="inputPlanCode" required th:placeholder="#{asset.accounts.modal.planCodePlaceholder}" placeholder="例: LIC-GITHUB-ENT">
+                                   id="inputPlanCode" required maxlength="64" th:placeholder="#{asset.accounts.modal.planCodePlaceholder}" placeholder="例: LIC-GITHUB-ENT">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="inputPlanName"><span th:text="#{asset.accounts.modal.planName}">プラン名</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="inputPlanName" required th:placeholder="#{asset.accounts.modal.planNamePlaceholder}" placeholder="例: GitHub Enterprise">
+                                   id="inputPlanName" required maxlength="128" th:placeholder="#{asset.accounts.modal.planNamePlaceholder}" placeholder="例: GitHub Enterprise">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="inputSeatLimit"><span th:text="#{asset.accounts.modal.seatLimit}">購入席数上限</span> <span class="text-danger">*</span></label>
@@ -238,17 +238,17 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="inputSystemCode"><span th:text="#{asset.accounts.systemCode}">システムコード</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="inputSystemCode" required th:placeholder="#{asset.accounts.modal.systemCodePlaceholder}" placeholder="例: GOOGLE_WORKSPACE">
+                                   id="inputSystemCode" required maxlength="64" th:placeholder="#{asset.accounts.modal.systemCodePlaceholder}" placeholder="例: GOOGLE_WORKSPACE">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="inputSystemName"><span th:text="#{asset.accounts.systemName}">システム名</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="inputSystemName" required th:placeholder="#{asset.accounts.modal.systemNamePlaceholder}" placeholder="例: Google Workspace">
+                                   id="inputSystemName" required maxlength="128" th:placeholder="#{asset.accounts.modal.systemNamePlaceholder}" placeholder="例: Google Workspace">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.accounts.systemType}" for="inputSystemType">システム種別</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="inputSystemType" th:placeholder="#{asset.accounts.modal.systemTypePlaceholder}" placeholder="例: IDP, SAAS_MAIL">
+                                   id="inputSystemType" maxlength="32" th:placeholder="#{asset.accounts.modal.systemTypePlaceholder}" placeholder="例: IDP, SAAS_MAIL">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.accounts.authType}" for="inputAuthType">認可方式</label>

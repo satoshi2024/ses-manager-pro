@@ -59,6 +59,21 @@ public final class BackupQuiesceTaskDecorator implements TaskDecorator {
         };
     }
 
+    /**
+     * 呼び出し元threadでは決して実行せず、捨てる拒否の handler（#1244）。
+     * commit直後のrequest threadは元のDB接続をまだ持っており、そこで配達task
+     * （2本目の接続が要る）を実行すると接続poolの数だけ並んだ時に互いを待って詰まる。
+     * 捨てたtaskの仕事は永続化済みの行を定時処理が拾い直す前提のexecutor専用で、
+     * 数えたpermitだけは返す。
+     */
+    public static RejectedExecutionHandler discardingRejectedExecutionHandler() {
+        return (task, executor) -> {
+            if (task instanceof CountedTask counted) {
+                counted.discard();
+            }
+        };
+    }
+
     private static String owner(Runnable runnable) {
         return runnable.getClass().getName();
     }

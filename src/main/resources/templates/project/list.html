@@ -122,11 +122,11 @@
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{project.modal.price_min}" for="proj-unitPriceMin">単価下限 (円)</label>
-                                <input type="number" id="proj-unitPriceMin" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.price_min.placeholder}" placeholder="例: 600000" min="0">
+                                <input type="number" id="proj-unitPriceMin" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.price_min.placeholder}" placeholder="例: 600000" min="0" max="9999999999" step="1">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{project.modal.price_max}" for="proj-unitPriceMax">単価上限 (円)</label>
-                                <input type="number" id="proj-unitPriceMax" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.price_max.placeholder}" placeholder="例: 800000" min="0">
+                                <input type="number" id="proj-unitPriceMax" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.price_max.placeholder}" placeholder="例: 800000" min="0" max="9999999999" step="1">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
@@ -151,7 +151,7 @@
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{project.requiredCount}" for="proj-requiredCount">必要人数</label>
-                                <input type="number" id="proj-requiredCount" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" value="1">
+                                <input type="number" id="proj-requiredCount" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="2147483647" step="1" value="1">
                             </div>
                         </div>
 

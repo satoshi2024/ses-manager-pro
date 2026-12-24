@@ -3,6 +3,9 @@ package com.ses.entity;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -22,11 +25,13 @@ public class LicensePlan extends BaseEntity {
     /**
      * プランコード (例: LIC-M365-E5, LIC-GITHUB-ENT)
      */
+    @Size(max = 64, message = "error.license.validation.planCodeTooLong")
     private String planCode;
 
     /**
      * プラン名
      */
+    @Size(max = 128, message = "error.license.validation.planNameTooLong")
     private String planName;
 
     /**
@@ -37,6 +42,7 @@ public class LicensePlan extends BaseEntity {
     /**
      * 購入ライセンス席数上限
      */
+    @PositiveOrZero(message = "error.license.validation.seatLimitPositive")
     private Integer seatLimit;
 
     /**
@@ -48,6 +54,8 @@ public class LicensePlan extends BaseEntity {
     /**
      * 1席あたり月額単価 (円)
      */
+    @PositiveOrZero(message = "error.license.validation.costPerSeatNegative")
+    @Digits(integer = 10, fraction = 2, message = "error.license.validation.costPerSeatDigits")
     private BigDecimal costPerSeat;
 
     /**
@@ -64,6 +72,7 @@ public class LicensePlan extends BaseEntity {
      * ステータス: ACTIVE, EXPIRED, TERMINATED
      */
     @Builder.Default
+    @Size(max = 32, message = "error.license.validation.statusTooLong")
     private String status = "ACTIVE";
 
     /**

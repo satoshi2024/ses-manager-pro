@@ -35,7 +35,7 @@ public class AssetInventoryApiController {
 
     @PostMapping("/runs")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
-    public ApiResult<AssetInventoryRun> startRun(@RequestBody StartRunRequest req) {
+    public ApiResult<AssetInventoryRun> startRun(@jakarta.validation.Valid @RequestBody StartRunRequest req) {
         Long currentUserId = SecurityUtils.currentUserId();
         LocalDate targetDate = req.getTargetDate() != null ? req.getTargetDate() : LocalDate.now();
         AssetInventoryRun run = assetInventoryService.startInventoryRun(
@@ -54,7 +54,7 @@ public class AssetInventoryApiController {
     }
 
     @PostMapping("/items/{itemId}/check")
-    public ApiResult<AssetInventoryItem> recordCheck(@PathVariable Long itemId, @RequestBody ItemCheckRequest req) {
+    public ApiResult<AssetInventoryItem> recordCheck(@PathVariable Long itemId, @jakarta.validation.Valid @RequestBody ItemCheckRequest req) {
         Long currentUserId = SecurityUtils.currentUserId();
         AssetInventoryItem checked = assetInventoryService.recordItemCheck(
                 itemId,
@@ -78,17 +78,25 @@ public class AssetInventoryApiController {
 
     @Data
     public static class StartRunRequest {
+        // DB列長超過は500にせず項目別400にする（#1251）。
+        @jakarta.validation.constraints.Size(max = 64, message = "error.asset.inventory.validation.codeTooLong")
         private String inventoryCode;
+        @jakarta.validation.constraints.Size(max = 128, message = "error.asset.inventory.validation.titleTooLong")
         private String title;
         private LocalDate targetDate;
     }
 
     @Data
     public static class ItemCheckRequest {
+        @jakarta.validation.constraints.Size(max = 32, message = "error.asset.inventory.validation.observedStatusTooLong")
         private String observedStatus;
+        @jakarta.validation.constraints.Size(max = 128, message = "error.asset.inventory.validation.observedLocationTooLong")
         private String observedLocation;
+        @jakarta.validation.constraints.Size(max = 32, message = "error.asset.inventory.validation.discrepancyTypeTooLong")
         private String discrepancyType;
+        @jakarta.validation.constraints.Size(max = 500, message = "error.asset.inventory.validation.discrepancyReasonTooLong")
         private String discrepancyReason;
+        @jakarta.validation.constraints.Size(max = 500, message = "error.asset.inventory.validation.resolutionActionTooLong")
         private String resolutionAction;
     }
 }

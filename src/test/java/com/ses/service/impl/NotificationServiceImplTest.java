@@ -243,7 +243,9 @@ class NotificationServiceImplTest {
         verify(notificationMapper, times(1)).insert(notificationCaptor.capture());
         assertEquals("default", notificationCaptor.getValue().getTenantId());
         verify(notificationOutboxService).enqueue(any(Notification.class));
-        verify(notificationOutboxService).dispatchOne(1L);
+        // #1244: 即時配達はrequest threadで同期実行せず、別threadへ渡す。
+        verify(notificationOutboxService).dispatchOneAsync(1L);
+        verify(notificationOutboxService, never()).dispatchOne(any());
         verify(webhookNotifier, never()).notify(any(Notification.class));
     }
 

@@ -63,7 +63,7 @@ public class ComplianceGateApiController {
     // ===== mapping version =====
 
     @PostMapping("/mappings")
-    public ApiResult<ComplianceMappingVersionDto> create(@RequestBody ComplianceMappingCreateRequest request) {
+    public ApiResult<ComplianceMappingVersionDto> create(@jakarta.validation.Valid @RequestBody ComplianceMappingCreateRequest request) {
         ComplianceMappingVersion version = complianceMappingService.create(
                 request.getMappingCode(),
                 request.getMappingVersion(),
@@ -95,7 +95,7 @@ public class ComplianceGateApiController {
     @PostMapping("/mappings/{id}/requirement-groups")
     public ApiResult<com.ses.entity.ComplianceMappingReviewRequirementGroup> createRequirementGroup(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceRequirementGroupRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceRequirementGroupRequest request) {
         return ApiResult.success(complianceGateAdminService.createRequirementGroup(
                 id, request.getGroupCode(), request.getDisplayName(),
                 request.getMinimumDistinctReviewers() == null ? 1 : request.getMinimumDistinctReviewers()));
@@ -138,7 +138,7 @@ public class ComplianceGateApiController {
     }
 
     @PostMapping("/reviewer-types")
-    public ApiResult<ComplianceReviewerTypeDto> createReviewerType(@RequestBody ComplianceReviewerTypeRequest request) {
+    public ApiResult<ComplianceReviewerTypeDto> createReviewerType(@jakarta.validation.Valid @RequestBody ComplianceReviewerTypeRequest request) {
         return ApiResult.success(ComplianceReviewerTypeDto.fromEntity(
                 complianceGateAdminService.createReviewerType(
                         request.getTypeCode(),
@@ -150,7 +150,7 @@ public class ComplianceGateApiController {
 
     @PutMapping("/reviewer-types/{id}")
     public ApiResult<ComplianceReviewerTypeDto> updateReviewerType(@PathVariable Long id,
-                                                                   @RequestBody ComplianceReviewerTypeRequest request) {
+                                                                   @jakarta.validation.Valid @RequestBody ComplianceReviewerTypeRequest request) {
         return ApiResult.success(ComplianceReviewerTypeDto.fromEntity(
                 complianceGateAdminService.updateReviewerType(
                         id, request.getDisplayName(), request.getDescription(),
@@ -202,7 +202,7 @@ public class ComplianceGateApiController {
 
     @PostMapping("/external-reviews")
     public ApiResult<com.ses.dto.compliance.ComplianceExternalReviewEventDto> recordExternalReview(
-            @RequestBody ComplianceExternalReviewRequest request) {
+            @jakarta.validation.Valid @RequestBody ComplianceExternalReviewRequest request) {
         com.ses.entity.ComplianceExternalReviewEvent event = complianceGateAdminService.recordExternalReview(
                 request.getMappingId(),
                 request.getRequirementGroupId(),
@@ -252,7 +252,7 @@ public class ComplianceGateApiController {
     // R23-P1-01 P0-4: subject create path（person-stable正本・fingerprint計算）
     @PostMapping("/subjects")
     public ApiResult<ComplianceReviewerSubjectDto> createSubject(
-            @RequestBody com.ses.dto.compliance.ComplianceSubjectRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceSubjectRequest request) {
         return ApiResult.success(ComplianceReviewerSubjectDto.fromEntity(
                 complianceGateAdminService.createSubject(
                         request.getSubjectCode(), request.getDisplayName(), request.getOrganizationName())));
@@ -262,7 +262,7 @@ public class ComplianceGateApiController {
     @PostMapping("/subjects/{id}/qualifications")
     public ApiResult<com.ses.entity.ComplianceReviewerQualification> addQualification(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceQualificationRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceQualificationRequest request) {
         return ApiResult.success(complianceGateAdminService.addQualification(
                 id, request.getReviewerTypeId(),
                 request.getRegistrationIdentifierMaskedSnapshot(), request.getRegistrationIdentifierLabel()));
@@ -282,7 +282,7 @@ public class ComplianceGateApiController {
 
     @PostMapping("/verification-sources")
     public ApiResult<com.ses.entity.ComplianceVerificationSource> createVerificationSource(
-            @RequestBody com.ses.dto.compliance.ComplianceVerificationSourceRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceVerificationSourceRequest request) {
         return ApiResult.success(complianceGateAdminService.createVerificationSource(
                 request.getSourceCode(), request.getSourceName(), request.getOfficialUrl(),
                 Boolean.TRUE.equals(request.getEnabled()), request.getEffectiveFrom(), request.getEffectiveTo()));
@@ -291,7 +291,7 @@ public class ComplianceGateApiController {
     @PutMapping("/verification-sources/{id}")
     public ApiResult<com.ses.entity.ComplianceVerificationSource> updateVerificationSource(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceVerificationSourceRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceVerificationSourceRequest request) {
         return ApiResult.success(complianceGateAdminService.updateVerificationSource(
                 id, request.getSourceName(), request.getOfficialUrl(),
                 Boolean.TRUE.equals(request.getEnabled()), request.getEffectiveFrom(), request.getEffectiveTo()));
@@ -304,7 +304,7 @@ public class ComplianceGateApiController {
 
     @PostMapping("/verification-methods")
     public ApiResult<com.ses.entity.ComplianceVerificationMethod> createVerificationMethod(
-            @RequestBody com.ses.dto.compliance.ComplianceVerificationMethodRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceVerificationMethodRequest request) {
         return ApiResult.success(complianceGateAdminService.createVerificationMethod(
                 request.getMethodCode(), request.getMethodName(), request.getDescription(),
                 Boolean.TRUE.equals(request.getEnabled()), request.getEffectiveFrom(), request.getEffectiveTo()));
@@ -313,7 +313,7 @@ public class ComplianceGateApiController {
     @PutMapping("/verification-methods/{id}")
     public ApiResult<com.ses.entity.ComplianceVerificationMethod> updateVerificationMethod(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceVerificationMethodRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceVerificationMethodRequest request) {
         return ApiResult.success(complianceGateAdminService.updateVerificationMethod(
                 id, request.getMethodName(), request.getDescription(),
                 Boolean.TRUE.equals(request.getEnabled()), request.getEffectiveFrom(), request.getEffectiveTo()));
@@ -344,7 +344,7 @@ public class ComplianceGateApiController {
 
     @PostMapping("/verifications")
     public ApiResult<ComplianceVerificationEventDto> recordVerification(
-            @RequestBody ComplianceVerificationRecordRequest request) {
+            @jakarta.validation.Valid @RequestBody ComplianceVerificationRecordRequest request) {
         ComplianceExternalReviewerVerificationEvent event = verificationService.record(
                 request.getSubmittedReviewEventId(),
                 request.getReviewerSubjectId(),

@@ -272,7 +272,87 @@ class AllocationPlanServiceTest {
         authenticate(applicantUserId, "管理者");
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> allocationService.confirm(saved.getId()));
-        assertEquals("error.staffing.exceptionNotApproved", ex.getMessageKey());
+        // 却下後は承認待ちではなく「再申請できる」案内になる（#1246）
+        assertEquals("error.staffing.exceptionApprovalRequestable", ex.getMessageKey());
+    }
+
+    @Test
+    void 下書き同士で保存し確定時点で過配賦になったらその場で承認申請できる() {
+        // #1246 再現: 80%と60%（例外理由つき）を両方下書きで作ると、保存時点では
+        // 確定済みだけを数えるため承認申請は作られない。
+        AllocationPlan a = save(percent(80), SEPT, SEP30);
+        AllocationPlan draft = plan(percent(60), SEPT, SEP30);
+        draft.setExceptionReason("兼務のため");
+        AllocationPlan b = allocationService.saveDraft(draft);
+        assertNull(b.getApprovalRequestId());
+
+        allocationService.confirm(a.getId());
+        // 確定は拒否されるが、保存し直さなくても申請できることが分かるエラーになる
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> allocationService.confirm(b.getId()));
+        assertEquals("error.staffing.exceptionApprovalRequestable", ex.getMessageKey());
+
+        AllocationPlan requested = allocationService.requestExceptionApproval(b.getId());
+        assertNotNull(requested.getApprovalRequestId());
+        assertEquals(STATUS_DRAFT, requested.getStatus());
+        // 審査中の再申請では新規申請を作らない
+        AllocationPlan again = allocationService.requestExceptionApproval(b.getId());
+        assertEquals(requested.getApprovalRequestId(), again.getApprovalRequestId());
+
+        BusinessException pending = assertThrows(BusinessException.class,
+                () -> allocationService.confirm(b.getId()));
+        assertEquals("error.staffing.exceptionNotApproved", pending.getMessageKey());
+
+        authenticate(approverUserId, "管理者");
+        approvalEngineService.approve(requested.getApprovalRequestId(), approverUserId, "例外承認");
+        authenticate(applicantUserId, "管理者");
+        assertEquals(STATUS_CONFIRMED, allocationService.confirm(b.getId()).getStatus());
+    }
+
+    @Test
+    void 却下された過配賦例外は保存し直さず再申請できる() {
+        AllocationPlan a = save(percent(60), SEPT, SEP30);
+        allocationService.confirm(a.getId());
+        AllocationPlan draft = plan(percent(50), SEPT, SEP30);
+        draft.setExceptionReason("特例: 再申請検証");
+        AllocationPlan saved = allocationService.saveDraft(draft);
+        Long rejectedId = saved.getApprovalRequestId();
+        authenticate(approverUserId, "管理者");
+        approvalEngineService.reject(rejectedId, approverUserId, "却下");
+        authenticate(applicantUserId, "管理者");
+
+        AllocationPlan rerequested = allocationService.requestExceptionApproval(saved.getId());
+        assertNotNull(rerequested.getApprovalRequestId());
+        org.junit.jupiter.api.Assertions.assertNotEquals(rejectedId, rerequested.getApprovalRequestId());
+
+        authenticate(approverUserId, "管理者");
+        approvalEngineService.approve(rerequested.getApprovalRequestId(), approverUserId, "例外承認");
+        authenticate(applicantUserId, "管理者");
+        assertEquals(STATUS_CONFIRMED, allocationService.confirm(saved.getId()).getStatus());
+    }
+
+    @Test
+    void 過配賦でなければ例外理由があっても承認申請不要で確定できる() {
+        AllocationPlan draft = plan(percent(60), SEPT, SEP30);
+        draft.setExceptionReason("兼務のため");
+        AllocationPlan saved = allocationService.saveDraft(draft);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> allocationService.requestExceptionApproval(saved.getId()));
+        assertEquals("error.staffing.exceptionApprovalNotNeeded", ex.getMessageKey());
+        assertEquals(STATUS_CONFIRMED, allocationService.confirm(saved.getId()).getStatus());
+    }
+
+    @Test
+    void 例外理由が無い過配賦は承認申請できない() {
+        AllocationPlan b = save(percent(60), SEPT, SEP30);
+        AllocationPlan a = save(percent(80), SEPT, SEP30);
+        allocationService.confirm(a.getId());
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> allocationService.requestExceptionApproval(b.getId()));
+        assertEquals("error.staffing.exceptionReasonRequired", ex.getMessageKey());
+        BusinessException confirmEx = assertThrows(BusinessException.class,
+                () -> allocationService.confirm(b.getId()));
+        assertEquals("error.staffing.overAllocation", confirmEx.getMessageKey());
     }
 
     // ---------------------------------------------------------------

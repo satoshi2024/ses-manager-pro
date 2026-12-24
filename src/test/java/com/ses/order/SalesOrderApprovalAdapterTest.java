@@ -93,6 +93,17 @@ class SalesOrderApprovalAdapterTest {
     }
 
     @Test
+    @DisplayName("#1245: 下書き注文の条件差分申請は受領確認を案内する409で拒否される")
+    void conditionDiffRejectsDraftOrderWithGuidance() {
+        SalesOrder draft = order(6L);
+        draft.setStatus("下書き");
+        when(mapper.selectByIdForUpdate(6L)).thenReturn(draft);
+        assertThatThrownBy(() -> adapter.snapshot(6L, java.util.Map.of("operation", "conditionDiff")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.order.conditionDiffApprovalNotReady");
+    }
+
+    @Test
     @DisplayName("R09-P1-02: 差分が無い注文は条件差分の承認申請を作れない")
     void conditionDiffRejectsNoDiff() {
         SalesOrder noDiff = order(5L);

@@ -60,11 +60,24 @@ public class BusinessException extends RuntimeException {
         this.args = args;
     }
 
+    /** 文言キー付きで、内部診断用の原因例外も保持する（#1247。画面文言はキーの解決結果だけ）。 */
+    protected BusinessException(int code, String messageKey, Object[] args, Throwable cause) {
+        super(messageKey, cause);
+        this.code = code;
+        this.messageKey = messageKey;
+        this.args = args;
+    }
+
     public static BusinessException of(String messageKey, Object... args) {
         return new BusinessException(400, messageKey, args);
     }
 
     public static BusinessException of(int code, String messageKey, Object... args) {
         return new BusinessException(code, messageKey, args);
+    }
+
+    /** 文言キー付き業務例外に元の例外を cause として残す（ログ・診断用。画面には出さない）。 */
+    public static BusinessException withCause(int code, String messageKey, Throwable cause) {
+        return new BusinessException(code, messageKey, null, cause);
     }
 }
