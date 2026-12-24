@@ -87,6 +87,9 @@ class ScopeSourceWriterFenceTest {
             // 提案作成 Bench→提案中、契約有効化 →稼動中、idle解除 →Bench、
             // idle解除で進行中提案が残る場合 稼動中→提案中（#1219。稼動契約が無いのに稼動中のままにしない）。
             "com/ses/service/impl/EngineerStatusServiceImpl.java", "EngineerMapper#updateById", 4,
+            // 36協定の適用区分の一括登録（#1131）。overtime_exempt_flag（述語外の列）と version だけを、tenant条件付きの
+            // 列限定更新で書く。organization_id 等には触れないためepochは進めない。
+            "com/ses/service/attendance/overtime/OvertimeAgreementAdminService.java", "EngineerMapper#update", 1,
             // W3-16b/#697（退社完了・復職完了の resigned_at。述語外の列。案件完了のlock planで rank 7 X を
             // 取得済みの行をlock後に読み、versionのCASで書き換える。engineer epochは入れ子の紐付け解除・
             // 担当営業の解除・所属の終了が進める）

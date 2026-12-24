@@ -82,6 +82,22 @@ class DispatchOfficeServiceImplTest {
     }
 
     @Test
+    void 名前の変更でも同じ法人の同名の事業所は作れない() {
+        TenantTestSecurity.bindAs("default", "HR");
+        dispatchOfficeService.createOffice(request("重複元事業所", LEGAL_ENTITY_ID, false));
+        DispatchOffice second = dispatchOfficeService.createOffice(request("重複先事業所", LEGAL_ENTITY_ID, false));
+        DispatchOfficeSaveRequest rename = request("重複元事業所", LEGAL_ENTITY_ID, false);
+        rename.setVersion(second.getVersion());
+        assertThatThrownBy(() -> dispatchOfficeService.updateOffice(second.getId(), rename))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.error.duplicateOffice"));
+        // 以前から同名の行も、名前と法人を変えなければ他の項目を直せる。
+        jdbcTemplate.update("UPDATE m_dispatch_office SET name='重複元事業所' WHERE id=?", second.getId());
+        rename.setPhone("03-0000-0000");
+        assertThat(dispatchOfficeService.updateOffice(second.getId(), rename).getPhone()).isEqualTo("03-0000-0000");
+    }
+
+    @Test
     void マネージャーと営業と要員は読み書きとも403() {
         TenantTestSecurity.bindAs("default", "HR");
         DispatchOffice created = dispatchOfficeService.createOffice(request("権限確認用事業所", LEGAL_ENTITY_ID, false));
@@ -284,5 +300,19 @@ class DispatchOfficeServiceImplTest {
                 engineerId, projectId, customerId);
         return jdbcTemplate.queryForObject(
                 "SELECT id FROM t_contract WHERE engineer_id=?", Long.class, engineerId);
+    }
+
+    @Test
+    void 同じ内容の事業所を2回登録すると409になる() {
+        TenantTestSecurity.bindAs("default", "HR");
+        dispatchOfficeService.createOffice(request("二重登録の事業所", LEGAL_ENTITY_ID, false));
+        assertThatThrownBy(() -> dispatchOfficeService.createOffice(request("二重登録の事業所", LEGAL_ENTITY_ID, false)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.error.duplicateOffice");
+                });
+        // 別の法人なら同じ名前で登録できる。
+        assertThat(dispatchOfficeService.createOffice(request("二重登録の事業所", OTHER_LEGAL_ENTITY_ID, false)).getId())
+                .isNotNull();
     }
 }

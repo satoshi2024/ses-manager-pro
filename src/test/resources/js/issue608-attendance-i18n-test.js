@@ -36,6 +36,8 @@ const sandbox = {
     querySelectorAll: (sel) => sel === '[data-attendance-detail]' ? [detailButton] : []
   },
   SES: {
+    // 同じ日の退勤だけを使うため、時刻をそのまま返す（翌日の表示は common.js の役目）
+    util: { clockOutLabel: (clockIn, clockOut) => clockOut || '' },
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
     i18n: { t: (k, fb) => labels[k] || (Array.isArray(fb) ? k : (fb || k)) },
     csrf: { header: () => ({}) },

@@ -636,6 +636,11 @@ $(function () {
                 title: SES.i18n.t('asset.dispose.title', '資産を廃棄しますか？'),
                 text: SES.i18n.t('asset.dispose.text', 'この操作を行うとステータスが「廃棄済」に変更されます。'),
                 icon: 'warning',
+                input: 'textarea',
+                inputLabel: SES.i18n.t('asset.dispose.reason'),
+                inputAttributes: { maxlength: '200' },
+                inputValidator: value => (value || '').trim()
+                    ? undefined : SES.i18n.t('error.asset.disposeReasonRequired'),
                 showCancelButton: true,
                 confirmButtonText: SES.i18n.t('asset.dispose.confirm', '廃棄する'),
                 cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
@@ -646,7 +651,7 @@ $(function () {
                         url: `/api/assets/${id}/dispose`,
                         method: 'POST',
                         contentType: 'application/json',
-                        data: JSON.stringify({ reason: '手動廃棄処理' }),
+                        data: JSON.stringify({ reason: result.value.trim() }),
                         headers: SES.csrf.header(),
                         success: function (res) {
                             if (res.code === 200) {
@@ -655,6 +660,10 @@ $(function () {
                             } else {
                                 SES.toast.error(res.message || SES.i18n.t('asset.msg.disposeFailed', '廃棄に失敗しました。'));
                             }
+                        },
+                        error: function (xhr) {
+                            SES.toast.error((xhr.responseJSON && xhr.responseJSON.message)
+                                || SES.i18n.t('asset.msg.disposeFailed', '廃棄に失敗しました。'));
                         }
                     });
                 }

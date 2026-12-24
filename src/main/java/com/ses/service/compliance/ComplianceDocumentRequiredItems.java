@@ -294,6 +294,9 @@ public final class ComplianceDocumentRequiredItems {
         }
         require(missing, "cpp.responsibilityLevel", s.getResponsibilityLevel());
         require(missing, "cpp.responsibilityDetail", s.getResponsibilityDetail());
+        // 指揮命令者の役職と、派遣先の苦情の申出先の電話（ほかの帳票と同じく必須。#1272 HB-47）
+        require(missing, "cpp.commandPersonTitle", s.getCommandPersonTitle());
+        require(missing, "cpp.clientComplaintContactPhone", s.getClientComplaintContactPhone());
         // 項目14: 両責任者（部署・役職・氏名・電話）
         require(missing, "cpp.dispatchResponsibleName", s.getDispatchResponsibleName());
         require(missing, "cpp.dispatchResponsibleDepartment", s.getDispatchResponsibleDepartment());

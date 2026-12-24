@@ -16,6 +16,11 @@ public class CertificationExpiryNotificationService {
     private final CertificationExpiryService certificationExpiryService;
     private final NotificationService notificationService;
     private final Clock clock;
+    /** だれの・どの資格かを知らせに入れるための解決（#1265）。単体テスト互換のため任意注入。 */
+    @Autowired(required = false)
+    private com.ses.mapper.EngineerMapper engineerMapper;
+    @Autowired(required = false)
+    private com.ses.mapper.CertificationMapper certificationMasterMapper;
 
     public CertificationExpiryNotificationService(CertificationExpiryService certificationExpiryService,
                                                   NotificationService notificationService) {
@@ -46,12 +51,43 @@ public class CertificationExpiryNotificationService {
         if (candidate == null) {
             return false;
         }
-        notificationService.publishToUser(recipientUserId, "CERTIFICATION_EXPIRY", "資格の有効期限が近づいています",
-                "資格record " + candidate.recordId() + " の有効期限まで残り "
-                        + candidate.thresholdDays() + " 日です。",
+        notificationService.publishToUser(recipientUserId, "CERTIFICATION_EXPIRY",
+                com.ses.service.notification.NotificationMessageText.keyForm(
+                        "notification.title.CERTIFICATION_EXPIRY"),
+                com.ses.service.notification.NotificationMessageText.keyForm(
+                        "notification.msg.CERTIFICATION_EXPIRY", engineerLabel(record), certificationLabel(record),
+                        String.valueOf(candidate.thresholdDays())),
                 self ? com.ses.common.constant.NotificationLinks.MY_CERTIFICATION
                         : com.ses.common.constant.NotificationLinks.certification(candidate.engineerId(), candidate.recordId()),
                 candidate.semanticKey(), self ? "myCertificationLearningGap" : "engineer");
         return true;
+    }
+
+    /** 要員の表示名（イニシャル優先）。解決できなければ番号で特定できる表記にする。 */
+    private String engineerLabel(EngineerCertification record) {
+        com.ses.entity.Engineer engineer = engineerMapper == null || record.getEngineerId() == null ? null
+                : engineerMapper.selectByIdForTenant(record.getEngineerId(), record.getTenantId());
+        if (engineer != null) {
+            if (engineer.getInitialName() != null && !engineer.getInitialName().isBlank()) {
+                return engineer.getInitialName();
+            }
+            if (engineer.getFullName() != null && !engineer.getFullName().isBlank()) {
+                return engineer.getFullName();
+            }
+        }
+        return "#" + record.getEngineerId();
+    }
+
+    /** 資格の名前。解決できなければ番号で特定できる表記にする。 */
+    private String certificationLabel(EngineerCertification record) {
+        com.ses.entity.Certification certification =
+                certificationMasterMapper == null || record.getCertificationId() == null ? null
+                        : certificationMasterMapper.selectById(record.getCertificationId());
+        if (certification != null && certification.getDisplayName() != null
+                && !certification.getDisplayName().isBlank()
+                && java.util.Objects.equals(certification.getTenantId(), record.getTenantId())) {
+            return certification.getDisplayName();
+        }
+        return "#" + record.getCertificationId();
     }
 }

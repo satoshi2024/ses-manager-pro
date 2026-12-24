@@ -6,12 +6,16 @@ import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.attendance.overtime.OvertimeAgreementDto;
 import com.ses.dto.attendance.overtime.OvertimeAgreementSaveRequest;
+import com.ses.dto.attendance.overtime.OvertimeApplicabilityDto;
+import com.ses.dto.attendance.overtime.OvertimeApplicabilityUpdateRequest;
 import com.ses.entity.ContractComplianceProfile;
+import com.ses.entity.Engineer;
 import com.ses.entity.OrganizationUnit;
 import com.ses.entity.OvertimeAgreement;
 import com.ses.mapper.ContractComplianceProfileMapper;
 import com.ses.mapper.OrganizationUnitMapper;
 import com.ses.mapper.OvertimeAgreementMapper;
+import com.ses.service.accounting.AccountingTenantContextHolder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +44,8 @@ public class OvertimeAgreementAdminService {
     private final OvertimeAgreementMapper overtimeAgreementMapper;
     private final OrganizationUnitMapper organizationUnitMapper;
     private final ContractComplianceProfileMapper contractComplianceProfileMapper;
+    private final com.ses.service.security.OrganizationScopeService organizationScopeService;
+    private final com.ses.mapper.EngineerMapper engineerMapper;
 
     @Transactional(readOnly = true)
     public List<OvertimeAgreementDto> listAgreements() {
@@ -120,6 +126,44 @@ public class OvertimeAgreementAdminService {
             throw BusinessException.of(400, "overtimeAgreement.error.referenced");
         }
         overtimeAgreementMapper.deleteById(id);
+    }
+
+    /** 36協定の適用区分の一覧（在籍中の要員）。区分が無い要員は「未確認」で、上限を判定できない。 */
+    @Transactional(readOnly = true)
+    public List<OvertimeApplicabilityDto> listApplicability() {
+        requireAdminOrHr();
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        return engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
+                        .select(Engineer::getId, Engineer::getFullName, Engineer::getEmploymentType,
+                                Engineer::getOvertimeExemptFlag)
+                        .eq(Engineer::getTenantId, tenantId)
+                        .isNull(Engineer::getResignedAt)
+                        .orderByAsc(Engineer::getId))
+                .stream()
+                .map(engineer -> new OvertimeApplicabilityDto(engineer.getId(), engineer.getFullName(),
+                        engineer.getEmploymentType(), engineer.getOvertimeExemptFlag() == null ? null
+                        : Integer.valueOf(1).equals(engineer.getOvertimeExemptFlag())))
+                .toList();
+    }
+
+    /**
+     * 適用区分をまとめて登録する。区分だけを更新し、他の項目には触らない。
+     * 一部だけ更新できた状態を残さないよう、対象が1人でも見つからなければ全体を取り消す。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int updateApplicability(OvertimeApplicabilityUpdateRequest request) {
+        requireAdminOrHr();
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        List<Long> engineerIds = request.getEngineerIds().stream().distinct().sorted().toList();
+        int updated = engineerMapper.update(null, new LambdaUpdateWrapper<Engineer>()
+                .set(Engineer::getOvertimeExemptFlag, Boolean.TRUE.equals(request.getExempt()) ? 1 : 0)
+                .setSql("version = version + 1")
+                .eq(Engineer::getTenantId, tenantId)
+                .in(Engineer::getId, engineerIds));
+        if (updated != engineerIds.size()) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return updated;
     }
 
     private void validate(OvertimeAgreementSaveRequest request, Long excludeId) {
@@ -209,12 +253,26 @@ public class OvertimeAgreementAdminService {
         return agreement;
     }
 
-    /** 法人の表示名。組織の代表（ルート優先）の名前を借用する。 */
+    /**
+     * 法人の表示名。登録欄の選択肢（/api/autocomplete/legal-entities）と同じ、今見える組織の代表の
+     * 名前を使う（#1269。別の母集団から選ぶと、選んだ名前と違う名前が一覧に出る）。
+     * 今は有効な組織が無い法人だけ、全組織から補う。
+     */
     private Map<Long, String> legalEntityNames() {
-        Map<Long, OrganizationUnit> representative = new LinkedHashMap<>();
-        for (OrganizationUnit unit : organizationUnitMapper.selectList(
+        Map<Long, String> names = representativeNames(
+                organizationScopeService.listVisibleOrganizations(null, LocalDate.now()));
+        representativeNames(organizationUnitMapper.selectList(
                 new LambdaQueryWrapper<OrganizationUnit>()
-                        .isNotNull(OrganizationUnit::getLegalEntityId))) {
+                        .isNotNull(OrganizationUnit::getLegalEntityId))).forEach(names::putIfAbsent);
+        return names;
+    }
+
+    private static Map<Long, String> representativeNames(List<OrganizationUnit> units) {
+        Map<Long, OrganizationUnit> representative = new LinkedHashMap<>();
+        for (OrganizationUnit unit : units) {
+            if (unit.getLegalEntityId() == null) {
+                continue;
+            }
             OrganizationUnit current = representative.get(unit.getLegalEntityId());
             if (current == null || (current.getParentId() != null && unit.getParentId() == null)) {
                 representative.put(unit.getLegalEntityId(), unit);

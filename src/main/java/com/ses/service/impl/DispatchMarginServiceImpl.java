@@ -140,8 +140,12 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchMarginDtos.WageDto createWage(DispatchMarginDtos.WageSaveRequest request) {
         assertAdminOrHr();
+        // 同じ要員の登録を直列にする。後の重複確認が先に終わった登録を見落とさないよう、
+        // 他の読取りより先に要員行をlockする（#1120）。
+        engineerMapper.selectByIdForUpdate(request.getEngineerId());
         assertMonthOpenForUpdate(request.getTargetMonth());
         validateWageTarget(request.getEngineerId(), request.getContractId());
+        assertNoDuplicateWage(null, request);
         DispatchWageMonthly wage = new DispatchWageMonthly();
         wage.setTenantId(tenantId());
         applyWageRequest(wage, request);
@@ -156,6 +160,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchMarginDtos.WageDto updateWage(Long id, DispatchMarginDtos.WageSaveRequest request) {
         assertAdminOrHr();
+        engineerMapper.selectByIdForUpdate(request.getEngineerId());
         DispatchWageMonthly wage = requireWage(id);
         // 変更前・変更後のどちらの月が締め済みでも止める（月を移す編集で逃げられない）。
         assertMonthOpenForUpdate(wage.getTargetMonth());
@@ -164,6 +169,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             throw BusinessException.of(409, "dispatchMargin.error.versionConflict");
         }
         validateWageTarget(request.getEngineerId(), request.getContractId());
+        assertNoDuplicateWage(wage.getId(), request);
         applyWageRequest(wage, request);
         // 手で直した行はCSVの自然キーから外す（再取込で上書きされないようにする）。
         wage.setImportKey(null);
@@ -495,6 +501,27 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         return cols;
     }
 
+    /**
+     * 同じ要員・契約・月の賃金が既にあれば止める。2行になると賃金の平均とマージン率に
+     * 2回足される（#1120）。手入力・CSVのどちらで入れた行も対象にする。
+     */
+    private void assertNoDuplicateWage(Long selfId, DispatchMarginDtos.WageSaveRequest request) {
+        LambdaQueryWrapper<DispatchWageMonthly> wrapper = new LambdaQueryWrapper<DispatchWageMonthly>()
+                .eq(DispatchWageMonthly::getTenantId, tenantId())
+                .eq(DispatchWageMonthly::getEngineerId, request.getEngineerId())
+                .eq(DispatchWageMonthly::getTargetMonth, request.getTargetMonth())
+                .ne(selfId != null, DispatchWageMonthly::getId, selfId);
+        if (request.getContractId() == null) {
+            wrapper.isNull(DispatchWageMonthly::getContractId);
+        } else {
+            wrapper.eq(DispatchWageMonthly::getContractId, request.getContractId());
+        }
+        Long count = wageMapper.selectCount(wrapper);
+        if (count != null && count > 0) {
+            throw BusinessException.of(409, "dispatchMargin.error.duplicateWage");
+        }
+    }
+
     /** CSV以外で入れた、または画面で直した賃金が同じ要員・契約・月にあるか。 */
     private boolean hasManualWage(Long engineerId, Long contractId, String targetMonth) {
         LambdaQueryWrapper<DispatchWageMonthly> wrapper = new LambdaQueryWrapper<DispatchWageMonthly>()
@@ -752,7 +779,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         dto.setWorkerCountBasis(basis);
         dto.setPopulationWorkerCount(agg.populationWorkerCount());
         // 人数が少なくて1人の賃金が分かるときは確定の前に注意を出す。隠すことは決めない。
-        dto.setSmallPopulationWarning(agg.populationWorkerCount() > 0 && agg.populationWorkerCount() <= 2);
+        // 平均の計算に入る人数と、画面に出る派遣労働者の数のどちらが少なくても注意する（#1272 HD-12）。
+        dto.setSmallPopulationWarning(isSmallPopulation(agg.populationWorkerCount())
+                || isSmallPopulation(dto.getWorkerCount()));
         dto.setClientCount(agg.clientCount());
         dto.setFeeTotal(agg.feeTotal());
         dto.setWageTotal(agg.wageTotal());
@@ -777,6 +806,10 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
             dto.setSuggestedAgreementValidTo(agreement.getValidTo());
         }
         return dto;
+    }
+
+    private static boolean isSmallPopulation(Integer workers) {
+        return workers != null && workers > 0 && workers <= 2;
     }
 
     private String normalizeBasis(String basis) {

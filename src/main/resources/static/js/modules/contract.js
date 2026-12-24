@@ -647,6 +647,8 @@ function postStatusChange(id, newStatus, cancelDate) {
     // 事前確認ができない場合（権限なし等）は申請を止めず、サーバ側の検査に委ねる。
     if (newStatus === '稼動中') {
         preCheckBpCompliance(id).then(function (proceed) {
+            return proceed ? confirmContractOverlap(id) : false;
+        }).then(function (proceed) {
             if (proceed) {
                 doPostStatusChange(id, newStatus, cancelDate);
             }
@@ -654,6 +656,29 @@ function postStatusChange(id, newStatus, cancelDate) {
         return;
     }
     doPostStatusChange(id, newStatus, cancelDate);
+}
+
+// 同じ要員の稼働中の契約と期間が重なるときは注意を出す（#1274）。
+// 兼務はあり得るため止めない。確認できない場合（通信エラー等）もそのまま進める。
+function confirmContractOverlap(id) {
+    return $.get('/api/contracts/' + id + '/overlaps').then(function (res) {
+        const data = (res && res.data) || {};
+        const contracts = data.contracts || [];
+        const hidden = Number(data.hiddenCount || 0);
+        if (contracts.length === 0 && hidden === 0) return true;
+        const items = contracts.map(function (c) {
+            return '<li>' + SES.escapeHtml(c.contractNo + ' (' + (c.startDate || '') + ' ～ ' + (c.endDate || '') + ')') + '</li>';
+        });
+        if (hidden > 0) items.push('<li>' + SES.escapeHtml(SES.i18n.t('contract.overlap.hidden', [hidden])) + '</li>');
+        return Swal.fire({
+            icon: 'warning',
+            title: SES.i18n.t('contract.overlap.title'),
+            html: '<p>' + SES.escapeHtml(SES.i18n.t('contract.overlap.text')) + '</p><ul class="text-start">' + items.join('') + '</ul>',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.continue'),
+            cancelButtonText: SES.i18n.t('common.cancel')
+        }).then(function (result) { return result.isConfirmed; });
+    }, function () { return $.Deferred().resolve(true).promise(); });
 }
 
 // BP所属がある場合だけ不足項目を表示して false を返す。それ以外（所属なし・

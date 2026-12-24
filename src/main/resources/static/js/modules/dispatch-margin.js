@@ -185,7 +185,7 @@ const DispatchMargin = (function () {
             note: $('#dm-wage-note').val() || null
         };
         if (id) data.version = Number($('#dm-wage-version').val());
-        $.ajax({
+        SES.once('dispatch-margin.saveWage', () => $.ajax({
             url: id ? '/api/dispatch-management/margin/wages/' + id : '/api/dispatch-management/margin/wages',
             method: id ? 'PUT' : 'POST',
             contentType: 'application/json',
@@ -200,7 +200,7 @@ const DispatchMargin = (function () {
                 }
             },
             error: function (err) { Toast.error(errorMessage(err)); }
-        });
+        }));
     }
 
     function deleteWage(id) {

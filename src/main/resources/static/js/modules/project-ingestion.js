@@ -459,7 +459,7 @@
                     let html = '<div class="list-group text-start mt-3">';
                     res.data.forEach(m => {
                         html += `<div class="list-group-item bg-dark border-secondary text-light">
-                            <div class="fw-bold">${SES.escapeHtml(m.engineerName)} <span class="badge bg-success float-end">Score: ${m.matchScore}</span></div>
+                            <div class="fw-bold">${SES.escapeHtml(m.engineerName)} <span class="badge bg-success float-end">${SES.escapeHtml(t('projectIngestion.matching.score', 'スコア'))}: ${m.score != null ? SES.escapeHtml(String(m.score)) : '-'}</span></div>
                             <small class="text-muted">${SES.escapeHtml(m.reason || '')}</small>
                         </div>`;
                     });

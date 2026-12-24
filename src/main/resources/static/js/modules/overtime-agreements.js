@@ -5,9 +5,17 @@
     const API = '/api/work-records/overtime-agreements';
     let agreements = [];
     let editing = null;
+    let applicability = [];
 
     loadLegalEntities();
     load();
+    loadApplicability();
+    document.getElementById('oaApplicabilityUnconfirmedOnly').addEventListener('change', renderApplicability);
+    document.getElementById('oaApplicabilityAll').addEventListener('change', event => {
+        document.querySelectorAll('.oa-applicability-select').forEach(box => { box.checked = event.target.checked; });
+    });
+    document.querySelectorAll('[data-oa-apply]').forEach(button =>
+        button.addEventListener('click', () => applyApplicability(button.dataset.oaApply === 'true')));
     form.addEventListener('submit', save);
     document.getElementById('oaCancelEdit').addEventListener('click', () => resetForm());
     document.getElementById('overtimeAgreementBody').addEventListener('click', event => {
@@ -52,6 +60,60 @@
                     <button type="button" class="btn btn-sm btn-outline-primary" data-oa-edit="${esc(row.id)}">${esc(t('common.edit', '編集'))}</button>
                     <button type="button" class="btn btn-sm btn-outline-danger" data-oa-delete="${esc(row.id)}">${esc(t('common.delete', '削除'))}</button>
                 </td></tr>`).join('');
+    }
+
+    // ---- 要員ごとの適用区分（未確認のままだと上限を判定できない） ----
+    function loadApplicability() {
+        fetch(`${API}/applicability`).then(read).then(data => {
+            if (data.code !== 200) return showError(data.message);
+            applicability = data.data || [];
+            renderApplicability();
+        }).catch(showError);
+    }
+
+    function renderApplicability() {
+        const isUnconfirmed = row => row.exempt === null || row.exempt === undefined;
+        const unconfirmedOnly = document.getElementById('oaApplicabilityUnconfirmedOnly').checked;
+        const rows = unconfirmedOnly ? applicability.filter(isUnconfirmed) : applicability;
+        const unconfirmed = applicability.filter(isUnconfirmed).length;
+        const counter = document.getElementById('oaApplicabilityUnconfirmed');
+        counter.textContent = SES.i18n.t('overtimeAgreement.applicability.unconfirmedCount', [unconfirmed], '未確認: {0}人');
+        counter.classList.toggle('text-warning', unconfirmed > 0);
+        document.getElementById('oaApplicabilityAll').checked = false;
+        const typeKeys = { '正社員': 'engineer.employmentType.fulltime', '契約社員': 'engineer.employmentType.contract', 'BP': 'engineer.employmentType.bp' };
+        document.getElementById('oaApplicabilityBody').innerHTML = rows.length === 0
+            ? `<tr><td colspan="4" class="text-muted">${esc(t('overtimeAgreement.applicability.empty', '対象の要員はいません'))}</td></tr>`
+            : rows.map(row => {
+                const status = isUnconfirmed(row)
+                    ? ['status-warning', t('overtimeAgreement.applicability.unconfirmed', '未確認')]
+                    : row.exempt ? ['status-secondary', t('overtimeAgreement.applicability.exempt', '適用除外')]
+                        : ['status-success', t('overtimeAgreement.applicability.target', '適用対象')];
+                const type = typeKeys[row.employmentType] ? t(typeKeys[row.employmentType], row.employmentType) : row.employmentType;
+                return `<tr>
+                    <td><input type="checkbox" class="form-check-input oa-applicability-select" value="${esc(row.engineerId)}" aria-label="${esc(row.engineerName)}"></td>
+                    <td>${esc(row.engineerName)}</td>
+                    <td class="text-nowrap">${esc(type)}</td>
+                    <td><span class="status-badge ${status[0]} text-nowrap">${esc(status[1])}</span></td></tr>`;
+            }).join('');
+    }
+
+    function applyApplicability(exempt) {
+        const engineerIds = Array.from(document.querySelectorAll('.oa-applicability-select:checked'))
+            .map(box => Number(box.value));
+        if (engineerIds.length === 0) {
+            SES.toast.error(t('overtimeAgreement.applicability.validation.engineerRequired', '要員を選んでください'));
+            return;
+        }
+        SES.once('overtime-agreements.applicability', () => fetch(`${API}/applicability`, {
+            method: 'PUT',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify({ engineerIds: engineerIds, exempt: exempt })
+        }).then(read).then(data => {
+            if (data.code !== 200) return showError(data.message);
+            clearError();
+            SES.toast.success(t('common.saveSuccess', '保存しました'));
+            loadApplicability();
+        }).catch(showError));
     }
 
     function startEdit(id) {

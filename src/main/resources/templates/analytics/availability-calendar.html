@@ -70,7 +70,7 @@
                     <p id="availabilityEmptyText" class="mb-2"></p>
                     <button type="button" class="btn btn-outline-primary btn-sm" id="availabilityShowAllBtn" th:text="#{availability.calendar.showAll}">全員を表示</button>
                 </div>
-                <div class="timeline-container" id="timelineContainer">
+                <div class="timeline-container" id="timelineContainer" tabindex="0" role="region" th:aria-label="#{availability.calendar.title}">
                     <canvas id="timelineChart"></canvas>
                 </div>
             </div>

@@ -109,6 +109,74 @@ function confirmationSourceLabel(value) {
     return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.confirmationSource.LEGACY_UNRESOLVED'));
 }
 
+// 要員の派遣の雇用条件（#1077）: 監査の前後の状態を、変わった項目だけ読める形で出す。
+// 文章の項目は指紋（set#…）しか残していないため、値は出さず変わったことだけを示す。
+const DISPATCH_EMPLOYMENT_FIELDS = [
+    ['term', 'dispatchEmployment.termType'],
+    ['emp', 'dispatchEmployment.employmentPeriod'],
+    ['cont', 'dispatchEmployment.continuousFrom'],
+    ['valid', 'dispatchEmployment.validPeriod'],
+    ['flag0', 'dispatchEmployment.salaryRaiseFlag'],
+    ['flag1', 'dispatchEmployment.retirementAllowanceFlag'],
+    ['flag2', 'dispatchEmployment.bonusFlag'],
+    ['flag3', 'dispatchEmployment.agreementTargetFlag'],
+    ['agr', 'dispatchEmployment.laborAgreementId'],
+    ['wage', 'dispatchEmployment.wageDeterminationDetail'],
+    ['leave', 'dispatchEmployment.leaveDetail'],
+    ['complaint', 'dispatchEmployment.complaintHandlingDetail'],
+    ['contact', 'dispatchEmployment.explanationContactDetail']
+];
+
+function parseDispatchEmploymentState(state) {
+    if (!state || !String(state).startsWith('term=')) return null;
+    const values = {};
+    String(state).split(';').forEach(part => {
+        const at = part.indexOf('=');
+        if (at > 0) values[part.slice(0, at)] = part.slice(at + 1);
+    });
+    (values.flags || '').split('/').forEach((flag, index) => { values['flag' + index] = flag; });
+    return values;
+}
+
+function auditStateValue(field, value) {
+    if (value === undefined || value === '' || value === '-' || value === 'empty') {
+        return SES.i18n.t('auditLog.change.empty');
+    }
+    if (field === 'term') {
+        const terms = { FIXED_TERM: 'dispatchEmployment.term.fixedTerm', INDEFINITE: 'dispatchEmployment.term.indefinite' };
+        return terms[value] ? SES.i18n.t(terms[value]) : value;
+    }
+    if (field === 'emp' || field === 'valid') {
+        return value.split('..').map(date => date === '-' ? '' : date).join(' ～ ');
+    }
+    if (field === 'flag3') {
+        return SES.i18n.t(value === '1' ? 'dispatchEmployment.agreementTarget.yes' : 'dispatchEmployment.agreementTarget.no');
+    }
+    if (field.startsWith('flag')) {
+        return SES.i18n.t(value === '1' ? 'dispatchEmployment.presence.yes' : 'dispatchEmployment.presence.no');
+    }
+    return value.startsWith('set') ? SES.i18n.t('auditLog.change.entered') : value;
+}
+
+function auditChangesHtml(log) {
+    const before = parseDispatchEmploymentState(log.beforeState);
+    const after = parseDispatchEmploymentState(log.afterState);
+    if (!before && !after) return '';
+    const lines = DISPATCH_EMPLOYMENT_FIELDS.map(([field, labelKey]) => {
+        const from = before ? before[field] : undefined;
+        const to = after ? after[field] : undefined;
+        if (from === to) return '';
+        // 状態は255文字で切れることがある。片側にだけ無い項目は、変わったと決めつけない。
+        if (before && after && (from === undefined || to === undefined)) return '';
+        const isText = [from, to].every(value => String(value).startsWith('set'));
+        const change = isText
+            ? SES.i18n.t('auditLog.change.changed')
+            : `${auditStateValue(field, from)} → ${auditStateValue(field, to)}`;
+        return `<li>${SES.escapeHtml(SES.i18n.t(labelKey))}: ${SES.escapeHtml(change)}</li>`;
+    }).join('');
+    return lines ? `<ul class="list-unstyled text-muted mb-0 mt-1 audit-change-list">${lines}</ul>` : '';
+}
+
 function renderAuditLogs(records) {
     const tbody = $('#audit-log-table-body');
     tbody.empty();
@@ -127,7 +195,7 @@ function renderAuditLogs(records) {
                 <td class="ps-4 py-2 text-muted small text-nowrap font-monospace">${SES.escapeHtml(formatAuditDateTime(log.createdAt))}</td>
                 <td class="py-2 text-nowrap">${SES.escapeHtml(log.username || '-')}</td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(log.method)}</span></td>
-                <td class="py-2 font-monospace small audit-uri-cell">${SES.escapeHtml(log.uri)}</td>
+                <td class="py-2 small audit-uri-cell"><span class="font-monospace">${SES.escapeHtml(log.uri)}</span>${auditChangesHtml(log)}</td>
                 <td class="py-2 ${statusClass} fw-bold text-nowrap">${log.status}</td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(actorType)}</span></td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-info">${SES.escapeHtml(confirmationSource)}</span></td>

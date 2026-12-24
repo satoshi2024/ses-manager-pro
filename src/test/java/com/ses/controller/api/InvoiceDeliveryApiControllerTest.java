@@ -168,6 +168,18 @@ class InvoiceDeliveryApiControllerTest {
                 .andExpect(jsonPath("$.code", is(409)));
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void メール以外の顧客への再送は成功と返さず409にする() throws Exception {
+        Invoice inv = invoice(customer("Changed To Pdf Co", "PDF"), "INV-RESEND-PDF");
+        jdbcTemplate.update("UPDATE t_invoice SET status='送付済' WHERE id=?", inv.getId());
+
+        mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", containsString("送付方法")));
+        verify(deliveryDispatcher, never()).dispatch(anyLong(), anyLong());
+    }
+
     private Customer customer(String name, String preference) {
         Customer c = new Customer();
         c.setCompanyName(name);

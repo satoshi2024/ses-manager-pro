@@ -944,6 +944,28 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         validateStatusChange(contract, newStatus, cancelDate, tenantId);
     }
 
+    @Override
+    public List<Contract> findOverlappingActive(Long contractId) {
+        String tenantId = requireTenant();
+        Contract contract = this.baseMapper.selectByIdForTenant(contractId, tenantId);
+        if (contract == null) {
+            throw BusinessException.of(404, "error.contract.notFound");
+        }
+        if (contract.getEngineerId() == null || contract.getStartDate() == null) {
+            return List.of();
+        }
+        return this.baseMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Contract>()
+                        .eq(Contract::getTenantId, tenantId)
+                        .eq(Contract::getEngineerId, contract.getEngineerId())
+                        .eq(Contract::getStatus, StatusConstants.CONTRACT_ACTIVE)
+                        .ne(Contract::getId, contractId)
+                        .le(contract.getEndDate() != null, Contract::getStartDate, contract.getEndDate())
+                        .and(w -> w.isNull(Contract::getEndDate)
+                                .or().ge(Contract::getEndDate, contract.getStartDate()))
+                        .orderByAsc(Contract::getStartDate));
+    }
+
     /** 状態変更の業務検査の正本。申請時（#631）と承認時の両方から同じ内容で実行する。 */
     private void validateStatusChange(Contract contract, String newStatus, LocalDate cancelDate,
                                       String tenantId) {

@@ -136,6 +136,8 @@ $(document).ready(function() {
                 syncGanttRowDimensions();
                 alignGanttMonthLabels();
                 scrollGanttToInitialDate();
+                // 横に動く表をキーボードでも送れるようにする（#1233）。
+                $(ganttScroller()).attr({ tabindex: '0', role: 'region', 'aria-label': SES.i18n.t('contract.gantt.btn') });
             },
             error: function(err) {
                 $('#gantt-loading').hide();
@@ -190,7 +192,7 @@ $(document).ready(function() {
             $row.append(`<div class="gantt-sidebar-sub text-truncate">${SES.escapeHtml(t.customerLabel)}</div>`);
             const focusBar = () => {
                 const barEl = document.querySelector(`#gantt-target .bar-wrapper[data-id="${t.id}"] .bar`);
-                const scroller = document.getElementById('gantt-scroll-area');
+                const scroller = ganttScroller();
                 if (barEl && scroller) {
                     const bBox = barEl.getBBox();
                     scroller.scrollTo({ left: Math.max(0, bBox.x - 80), behavior: 'smooth' });
@@ -245,9 +247,15 @@ $(document).ready(function() {
     // #1168: 開いた時は選んだ期間の先頭か今日が見える位置へ送る。ライブラリの
     // set_scroll_positionはスクロール要素でない親（#gantt-target）を送るため効かず、
     // 最古の契約の年の1月（空の月）が表示されていた。
+    // 実際に横へ動くのはFrappe Ganttが作る .gantt-container（#1168）。
+    function ganttScroller() {
+        return document.querySelector('#gantt-target .gantt-container')
+            || document.getElementById('gantt-scroll-area');
+    }
+
     function scrollGanttToInitialDate() {
         if (!ganttChart || !ganttChart.gantt_start) return;
-        const scroller = document.getElementById('gantt-scroll-area');
+        const scroller = ganttScroller();
         if (!scroller) return;
         const target = ganttInitialScrollDate(currentPeriodFrom, currentPeriodTo, new Date());
         const x = ganttDateToX(target, ganttChart.gantt_start,

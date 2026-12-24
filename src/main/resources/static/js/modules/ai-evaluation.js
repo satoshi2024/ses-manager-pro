@@ -132,6 +132,7 @@ function renderDashboard(data) {
             + '</tr>'
         );
     });
+    renderUsage(data);
     const reasons = $('#aiEvalReasons');
     reasons.empty();
     if (!data.reasonDistribution || data.reasonDistribution.length === 0) {
@@ -155,6 +156,34 @@ function renderDashboard(data) {
         });
     }
     renderSamples(data.samples);
+}
+
+// 当月の用途ごとの利用量と費用の目安（#1280）。費用を見られる人だけに出す。
+function renderUsage(data) {
+    $('#aiUsageCard').toggleClass('d-none', !data.costVisible);
+    if (!data.costVisible) return;
+    const rows = data.usage || [];
+    const tbody = $('#aiUsageTable tbody');
+    tbody.empty();
+    $('#aiUsagePriceMissing').toggleClass('d-none', !rows.some(row => row.costJpy == null));
+    if (rows.length === 0) {
+        tbody.append('<tr><td colspan="5" class="text-center text-muted">'
+            + SES.escapeHtml(SES.i18n.t('ai.evaluation.empty')) + '</td></tr>');
+        return;
+    }
+    const cell = value => '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(value) + '</td>';
+    rows.forEach(function(row) {
+        const unmeasured = Number(row.unmeasuredCount || 0);
+        tbody.append('<tr><td>' + SES.escapeHtml(formatUseCase(row.useCase))
+            + (unmeasured > 0 ? '<div class="small text-muted">'
+                + SES.escapeHtml(SES.i18n.t('ai.evaluation.usage.unmeasured', [unmeasured])) + '</div>' : '')
+            + '</td>'
+            + cell(Number(row.requestCount).toLocaleString())
+            + cell(Number(row.tokenInput).toLocaleString())
+            + cell(Number(row.tokenOutput).toLocaleString())
+            + cell(row.costJpy == null ? '—' : Number(row.costJpy).toLocaleString())
+            + '</tr>');
+    });
 }
 
 function renderSamples(list) {
@@ -208,7 +237,9 @@ function formatRate(value, runCount) {
 }
 
 function formatCost(value, runCount) {
-    if (runCount === 0 || value == null) {
+    // 版ごとの実行記録は費用を測っていない（0のまま）。0円と誤解されないよう「—」にし、
+    // 費用は用途ごとの表で見せる（#1280）。
+    if (runCount === 0 || !Number(value)) {
         return '—';
     }
     return SES.escapeHtml(String(value));

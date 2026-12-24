@@ -200,7 +200,7 @@ const DispatchLedger = (function () {
 
     /** 確定して保管する（文書台帳に入り、保存期限が付く）。 */
     function store(contractId) {
-        $.ajax({
+        SES.once('dispatch-ledger.store.' + contractId, () => $.ajax({
             url: '/api/contracts/' + contractId + '/compliance-documents/generate',
             method: 'POST',
             contentType: 'application/json',
@@ -216,7 +216,7 @@ const DispatchLedger = (function () {
             error: function (err) {
                 Toast.error(errorMessage(err));
             }
-        });
+        }));
     }
 
     function download(contractId, deliveryId) {

@@ -521,7 +521,7 @@ function saveWorkplace() {
         status: $('#workplace-status').val(),
         version: $('#workplace-version').val() ? Number($('#workplace-version').val()) : null
     };
-    $.ajax({
+    SES.once('customer-detail.saveWorkplace', () => $.ajax({
         url: `/api/customers/${customerId}/workplaces${id ? '/' + id : ''}`,
         method: id ? 'PUT' : 'POST',
         contentType: 'application/json',
@@ -532,7 +532,7 @@ function saveWorkplace() {
             loadWorkplaces();
             Toast.success(SES.i18n.t('success.save'));
         } else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
-    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))));
 }
 
 function deactivateWorkplace(id) {
@@ -633,7 +633,7 @@ function saveWorkplaceUnit() {
         status: $('#workplace-unit-status').val(),
         version: $('#workplace-unit-version').val() ? Number($('#workplace-unit-version').val()) : null
     };
-    $.ajax({
+    SES.once('customer-detail.saveWorkplaceUnit', () => $.ajax({
         url: `/api/customers/${customerId}/workplaces/${workplaceId}/units${id ? '/' + id : ''}`,
         method: id ? 'PUT' : 'POST',
         contentType: 'application/json',
@@ -644,7 +644,7 @@ function saveWorkplaceUnit() {
             loadWorkplaces();
             Toast.success(SES.i18n.t('success.save'));
         } else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
-    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))));
 }
 
 function openWorkplaceNoticeModal(workplaceId) {
@@ -664,7 +664,7 @@ function saveWorkplaceNotice() {
         noticeMethod: $('#workplace-notice-method').val() || null,
         note: $('#workplace-notice-note').val() || null
     };
-    $.ajax({
+    SES.once('customer-detail.saveWorkplaceNotice', () => $.ajax({
         url: `/api/customers/${customerId}/workplaces/${workplaceId}/limitation-notices`,
         method: 'POST',
         contentType: 'application/json',
@@ -675,5 +675,5 @@ function saveWorkplaceNotice() {
             loadWorkplaces();
             Toast.success(SES.i18n.t('success.save'));
         } else Toast.error(res.message || SES.i18n.t('error.saveFailed'));
-    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed')));
+    }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))));
 }

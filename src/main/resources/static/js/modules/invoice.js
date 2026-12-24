@@ -121,6 +121,33 @@ function invoiceStatusBadge(status) {
     return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.status.' + status, status))}</span>`;
 }
 
+// 送付済の請求書のうち、最後の送付メールが失敗しているもの（#1266）。
+function invoiceDeliveryFailed(inv) {
+    return inv.deliveryStatus === 'FAILED'
+        && ['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status);
+}
+
+// 承認済みの請求書メールを送り直す。承認は済んでいるため、改めて申請はしない。
+function resendInvoiceMail(invoiceId, invoiceNo) {
+    Swal.fire({
+        title: SES.i18n.t('invoice.delivery.resend'),
+        text: SES.i18n.t('invoice.delivery.resendConfirm', [invoiceNo]),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('invoice.delivery.resend'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        SES.once('invoice.resend.' + invoiceId, () =>
+            SES.api.post(`/api/digital-invoices/dispatch/${encodeURIComponent(invoiceId)}`, {}).then(() => {
+                SES.toast.success(SES.i18n.t('invoice.delivery.resent'));
+                return loadInvoices();
+            }).catch(error => {
+                SES.toast.error((error && error.message) || SES.i18n.t('invoice.digital.dispatchFailed'));
+            }));
+    });
+}
+
 // ステータス更新はSES.apiではなくfetchのレスポンスラッパーなので、HTTPとAPIコードをここで検証する。
 async function updateInvoiceSentStatus(invoiceId) {
     const response = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}/status`, {
@@ -210,7 +237,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     <td class="text-end text-nowrap">￥${inv.subtotal.toLocaleString()}</td>
                     <td class="text-end text-nowrap">￥${inv.tax.toLocaleString()}</td>
                     <td class="text-end text-nowrap">￥${inv.total.toLocaleString()}</td>
-                    <td class="text-nowrap">${invoiceStatusBadge(inv.status)}</td>
+                    <td class="text-nowrap">${invoiceStatusBadge(inv.status)}${invoiceDeliveryFailed(inv) ? ` <span class="status-badge status-danger text-nowrap" title="${SES.escapeHtml(SES.i18n.t('invoice.delivery.failedHint'))}">${SES.escapeHtml(SES.i18n.t('invoice.delivery.failed'))}</span>` : ''}</td>
                     <td class="text-nowrap">${inv.issuedDate || ''}</td>
                     ${dueCell}
                     <td class="text-nowrap">${inv.paidDate || ''}</td>
@@ -220,11 +247,16 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) && inv.invoiceType !== 'RETURN' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="createReturnInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.return', '返還請求書'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.effectiveTotal != null ? inv.effectiveTotal : inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${invoiceDeliveryFailed(inv) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-resend">${SES.escapeHtml(SES.i18n.t('invoice.delivery.resend'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
                     </div></td>
                 `;
                 tbody.appendChild(tr);
+                const resendButton = tr.querySelector('.invoice-action-resend');
+                if (resendButton) {
+                    resendButton.addEventListener('click', () => resendInvoiceMail(inv.id, inv.invoiceNo));
+                }
                 const paymentButton = tr.querySelector('.invoice-action-payment');
                 if (paymentButton) {
                     paymentButton.addEventListener('click', () => openPaymentModal(
@@ -1162,10 +1194,10 @@ function renderInvoiceEdit(data) {
     });
     const totals = [];
     if (data.taxable10 != null && Number(data.taxable10) !== 0) {
-        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '10')}: ${invoiceEditYen(data.taxable10)} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '10')}: ${invoiceEditYen(data.tax10)}`);
+        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', ['10'], '{0}%対象 小計')}: ${invoiceEditYen(data.taxable10)} / ${SES.i18n.t('invoice.print.taxWithRate', ['10'], '消費税({0}%)')}: ${invoiceEditYen(data.tax10)}`);
     }
     if (data.taxable8 != null && Number(data.taxable8) !== 0) {
-        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '8')}: ${invoiceEditYen(data.taxable8)} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '8')}: ${invoiceEditYen(data.tax8)}`);
+        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', ['8'], '{0}%対象 小計')}: ${invoiceEditYen(data.taxable8)} / ${SES.i18n.t('invoice.print.taxWithRate', ['8'], '消費税({0}%)')}: ${invoiceEditYen(data.tax8)}`);
     }
     if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
         totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ${invoiceEditYen(data.exemptAmount)}`);
