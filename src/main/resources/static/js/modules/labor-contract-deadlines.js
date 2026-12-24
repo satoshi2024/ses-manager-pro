@@ -55,36 +55,62 @@
         }).join('');
     }
 
+    let modalMode = null;
+    let modalConditionId = null;
+
+    function todayLocal() {
+        const now = new Date();
+        const pad = function (n) { return String(n).padStart(2, '0'); };
+        return now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    }
+
+    function openModal(mode, conditionId) {
+        modalMode = mode;
+        modalConditionId = conditionId;
+        const decide = mode === 'decide';
+        document.getElementById('labor-deadline-modal-title').textContent = decide
+            ? t('laborDeadline.saveDecision', '判断を記録')
+            : t('laborDeadline.applyConversion', '無期転換の申込みを記録');
+        ['ld-decision-row', 'ld-reason-row', 'ld-notified-row'].forEach(function (id) {
+            document.getElementById(id).classList.toggle('d-none', !decide);
+        });
+        document.getElementById('ld-applied-row').classList.toggle('d-none', decide);
+        document.getElementById('ld-decision').value = 'UNDER_REVIEW';
+        document.getElementById('ld-reason').value = '';
+        document.getElementById('ld-notified-date').value = '';
+        document.getElementById('ld-applied-date').value = todayLocal();
+        bootstrap.Modal.getOrCreateInstance(
+            document.getElementById('labor-deadline-modal')).show();
+    }
+
     window.LaborDeadlines = {
-        decide: function (conditionId) {
-            const decision = window.prompt(
-                t('laborDeadline.colDecision', '判断') + ' (RENEW/NOT_RENEW/UNDER_REVIEW)',
-                'UNDER_REVIEW');
-            if (!decision) return;
-            $.ajax({
-                url: '/api/labor-conditions/decisions',
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({ laborConditionId: conditionId, decision: decision }),
-                success: function (res) {
-                    if (res.code === 200) load(''); else Toast.error(res.message);
-                },
-                error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+        decide: function (conditionId) { openModal('decide', conditionId); },
+        convert: function (conditionId) { openModal('convert', conditionId); },
+        submit: function () {
+            const decide = modalMode === 'decide';
+            const body = decide
+                ? {
+                    laborConditionId: modalConditionId,
+                    decision: document.getElementById('ld-decision').value,
+                    reason: document.getElementById('ld-reason').value || null,
+                    notifiedDate: document.getElementById('ld-notified-date').value || null
                 }
-            });
-        },
-        convert: function (conditionId) {
-            const appliedDate = window.prompt('appliedDate (yyyy-MM-dd)',
-                new Date().toISOString().substring(0, 10));
-            if (!appliedDate) return;
+                : {
+                    laborConditionId: modalConditionId,
+                    appliedDate: document.getElementById('ld-applied-date').value
+                };
             $.ajax({
-                url: '/api/labor-conditions/conversions',
+                url: decide ? '/api/labor-conditions/decisions'
+                    : '/api/labor-conditions/conversions',
                 method: 'POST',
                 contentType: 'application/json',
-                data: JSON.stringify({ laborConditionId: conditionId, appliedDate: appliedDate }),
+                data: JSON.stringify(body),
                 success: function (res) {
-                    if (res.code === 200) load(''); else Toast.error(res.message);
+                    if (res.code === 200) {
+                        bootstrap.Modal.getInstance(
+                            document.getElementById('labor-deadline-modal')).hide();
+                        load('');
+                    } else Toast.error(res.message);
                 },
                 error: function (xhr) {
                     Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');

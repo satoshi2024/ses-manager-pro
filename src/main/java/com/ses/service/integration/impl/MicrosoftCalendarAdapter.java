@@ -156,17 +156,19 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
         if (mail == null) {
             throw new CalendarProviderException("NO_MAILBOX", false);
         }
+        // Prefer ヘッダが無いと応答は既定のUTCで返り、日本時間として読むと9時間ずれる
         JsonNode json = send(jsonRequest(accessToken, apiBaseUrl + "/me/calendar/getSchedule", "POST", Map.of(
                 "schedules", List.of(mail),
                 "startTime", Map.of("dateTime", iso(from), "timeZone", "Asia/Tokyo"),
                 "endTime", Map.of("dateTime", iso(to), "timeZone", "Asia/Tokyo"),
-                "availabilityViewInterval", 30)));
+                "availabilityViewInterval", 30))
+                .header("Prefer", "outlook.timezone=\"Asia/Tokyo\""));
         List<BusyInterval> busy = new ArrayList<>();
         for (JsonNode schedule : json.path("value")) {
             for (JsonNode item : schedule.path("scheduleItems")) {
                 busy.add(new BusyInterval(
-                        LocalDateTime.parse(item.path("start").path("dateTime").asText()),
-                        LocalDateTime.parse(item.path("end").path("dateTime").asText())));
+                        parseGraphDateTime(item.path("start")),
+                        parseGraphDateTime(item.path("end"))));
             }
         }
         return busy;
@@ -217,8 +219,10 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
                 return response.body() == null || response.body().isBlank()
                         ? objectMapper.createObjectNode() : objectMapper.readTree(response.body());
             }
-            if (status == 401 || status == 403) {
-                throw new CalendarProviderException("HTTP_" + status, true);
+            // refresh token の失効は 400 invalid_grant で返る（401/403だけでは再接続にならない）
+            if (status == 401 || status == 403 || (status == 400 && isInvalidGrant(response.body()))) {
+                throw new CalendarProviderException(
+                        status == 400 ? "INVALID_GRANT" : "HTTP_" + status, true);
             }
             throw new CalendarProviderException("HTTP_" + status, false);
         } catch (CalendarProviderException e) {
@@ -229,8 +233,38 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
         }
     }
 
+    /**
+     * Graph の dateTimeTimeZone を日本時間へ直す。応答の timeZone がUTC等なら変換し、
+     * Asia/Tokyo（Windows名 Tokyo Standard Time を含む）や未指定はそのまま読む。
+     */
+    static LocalDateTime parseGraphDateTime(JsonNode node) {
+        LocalDateTime value = LocalDateTime.parse(node.path("dateTime").asText());
+        String zone = node.path("timeZone").asText(null);
+        if (zone == null || zone.isBlank() || "Asia/Tokyo".equals(zone)
+                || "Tokyo Standard Time".equals(zone)) {
+            return value;
+        }
+        ZoneId from = "UTC".equalsIgnoreCase(zone) || "Etc/UTC".equals(zone)
+                ? ZoneId.of("UTC") : ZoneId.of(zone);
+        return value.atZone(from).withZoneSameInstant(ZoneId.of("Asia/Tokyo")).toLocalDateTime();
+    }
+
     static String iso(LocalDateTime tokyo) {
         return tokyo.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    }
+
+    /** OAuth error応答が invalid_grant（許可の失効・取消）かどうか。 */
+    private boolean isInvalidGrant(String body) {
+        if (body == null || body.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode error = objectMapper.readTree(body).path("error");
+            return "invalid_grant".equals(error.isTextual() ? error.asText()
+                    : error.path("code").asText(null));
+        } catch (Exception e) {
+            return body.contains("\"invalid_grant\"");
+        }
     }
 
     private static String text(JsonNode json, String field) {

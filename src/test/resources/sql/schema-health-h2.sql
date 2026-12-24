@@ -1,8 +1,8 @@
--- V271〜V274 健康管理（#1260〜#1263）のH2変種。表・seedは本体migrationと同じ最終状態。
+-- V272〜V275 健康管理（#1260〜#1263）のH2変種。表・seedは本体migrationと同じ最終状態。
 -- 共有H2への再実行に耐えるよう CREATE TABLE IF NOT EXISTS と存在確認付きINSERTで書く。
 
 -- ============================================================
--- V271: 健康情報の土台（#1260 MR-07）
+-- V272: 健康情報の土台（#1260 MR-07）
 -- 事業場・対象者・取扱規程・保存期間・閲覧記録と、指名者だけの権限group。
 -- health-officer / stress-check-operator は誰にも割り当てない（割当は管理者が画面で行う）。
 -- 管理者・HRも役割だけでは見られない（AuthorizationServiceImpl が短絡許可しない）。
@@ -224,7 +224,7 @@ WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = CONCAT('DOCUMENT:', dt.code));
 
 -- ============================================================
--- V272: 健康診断（#1261 MR-08）。数値は持たない（した/省いた・所見の有無だけ）。
+-- V273: 健康診断（#1261 MR-08）。数値は持たない（した/省いた・所見の有無だけ）。
 -- 項目は受診日で切り替える（2027-04-01: 喀痰検査が無くなり血清クレアチニンが加わる）。
 -- ============================================================
 
@@ -310,7 +310,7 @@ CREATE TABLE IF NOT EXISTS t_health_checkup (
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
-  active_slot TINYINT DEFAULT 1,
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 AND checkup_type <> 'SPECIFIC' THEN 1 ELSE NULL END),
   UNIQUE KEY uk_health_checkup_plan (tenant_id, worker_id, checkup_type, fiscal_year, active_slot),
   INDEX idx_health_checkup_list (tenant_id, workplace_id, fiscal_year, status),
   INDEX idx_health_checkup_due (tenant_id, due_date, status),
@@ -361,22 +361,9 @@ CROSS JOIN (
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = d.data_element_id);
 
--- JOIN テンプレートへ雇入時健診の手配タスクを入れる（#1261）。結果・所見は書かず、
--- 健康管理画面で担当者が扱う。BP要員は対象外（target_employment_types）。
-INSERT INTO m_lifecycle_template_task
-    (template_id, task_code, task_name, description, relative_due_days, assignee_rule,
-     assignee_rule_value, is_mandatory, is_blocking, evidence_type, is_engineer_visible,
-     target_employment_types, sort_order)
-SELECT t.id, 'JOIN_HEALTH_CHECKUP', '雇入時健康診断の手配',
-       '健康情報の担当者が健康管理画面で対象者登録と雇入時健診の計画を行う。結果はこのタスクに書かない。3か月以内の結果による代替も担当者が確認する。',
-       0, 'ROLE', 'HR', 1, 0, 'NONE', 1, '正社員,契約社員', 900
-FROM m_lifecycle_template t
-WHERE t.template_type = 'JOIN' AND t.deleted_flag = 0
-  AND NOT EXISTS (SELECT 1 FROM m_lifecycle_template_task x
-                  WHERE x.template_id = t.id AND x.task_code = 'JOIN_HEALTH_CHECKUP' AND x.deleted_flag = 0);
 
 -- ============================================================
--- V273: 長時間労働の面接指導（#1262 MR-09）。ストレスチェックの申出も同じ表。
+-- V274: 長時間労働の面接指導（#1262 MR-09）。ストレスチェックの申出も同じ表。
 -- 面接で話した中身・病名・症状の列は作らない。意見は就業に必要なことだけ。
 -- t_overtime_followup.health_action_status は使わない（警告画面の閲覧者に
 -- 面接指導の有無が分かってしまうため）。列は残し、commentで明示する。
@@ -436,7 +423,7 @@ WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'DOCTOR_INTERVIEW');
 
 -- ============================================================
--- V274: ストレスチェックの実施管理（#1263 MR-10）。外部委託の計画と状況だけ。
+-- V275: ストレスチェックの実施管理（#1263 MR-10）。外部委託の計画と状況だけ。
 -- 回答・点数・高ストレスかどうか・面接指導が必要とされたかどうかの列は作らない。
 -- ============================================================
 

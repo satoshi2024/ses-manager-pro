@@ -294,7 +294,7 @@ class FlywayNf07PrivacyF1MigrationTest {
     void V191とV241は管理者の2group以外の全groupでdenyしprivacy_adminとrole_adminだけに明示許可を与え割当はしない() throws Exception {
         migrateFresh();
         try (Connection connection = FRESH.createConnection(""); Statement st = connection.createStatement()) {
-            assertPrivacySeed(st, "default", 4);
+            assertPrivacySeed(st, "default", 6);
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                     + "ON g.id = u.group_id WHERE g.group_key='privacy-admin'"), "privacy-adminへ誰も割り当てない");
             // V191 は privacy-retention と privacy-dsar の 2 つの menu を入れる。privacy-dsar は V222 で本人請求の機能と一緒に撤去した。
@@ -330,7 +330,7 @@ class FlywayNf07PrivacyF1MigrationTest {
         latest.validate();
 
         try (Connection connection = UPGRADE.createConnection(""); Statement st = connection.createStatement()) {
-            assertPrivacySeed(st, "default", 5);
+            assertPrivacySeed(st, "default", 7);
             assertPrivacySeed(st, "tenant-x", 0);
             assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                     + "ON g.id = a.group_id WHERE g.group_key='role-sales' AND g.tenant_id='default' "
@@ -363,7 +363,8 @@ class FlywayNf07PrivacyF1MigrationTest {
                     + "m_pii_data_element e WHERE e.tenant_id='default' AND e.data_element_id=CONCAT('DOCUMENT:', dt.code) "
                     + "AND e.subject_attribution IN ('ATTRIBUTABLE','NOT_ATTRIBUTABLE') AND e.provider_id='document-file')"), "全文書種別の要素");
             // 本人を導出できない文書種別は NOT_ATTRIBUTABLE（DocumentFileProvider.DOCUMENT_TYPE_RULES と同じ。V196・V197・V237）
-            assertEquals(List.of("DOCUMENT:IMPORT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:LABOR_AGREEMENT", "DOCUMENT:MANAGEMENT_REPORT",
+            assertEquals(List.of("DOCUMENT:HEALTH_POLICY", "DOCUMENT:HEALTH_STRESS_GROUP", "DOCUMENT:HEALTH_STRESS_RULE",
+                            "DOCUMENT:IMPORT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:LABOR_AGREEMENT", "DOCUMENT:MANAGEMENT_REPORT",
                             "DOCUMENT:SERVICE_REQUEST_ATTACHMENT"),
                     rows(st, "SELECT data_element_id FROM m_pii_data_element WHERE tenant_id='default' "
                             + "AND data_element_id LIKE 'DOCUMENT:%' AND subject_attribution='NOT_ATTRIBUTABLE' "
@@ -382,6 +383,28 @@ class FlywayNf07PrivacyF1MigrationTest {
                                     new org.springframework.core.io.ClassPathResource(script),
                                     java.nio.charset.StandardCharsets.UTF_8));
                 }
+                // V266〜V275 は全文を再実行できないため、catalog への INSERT 文だけを取り出して再実行する
+                for (String script : List.of(
+                        "db/migration/V266__labor_condition_ledger.sql",
+                        "db/migration/V267__labor_condition_notice.sql",
+                        "db/migration/V268__labor_contract_deadlines.sql",
+                        "db/migration/V269__interview_schedule.sql",
+                        "db/migration/V270__interview_slots_mail_reminders.sql",
+                        "db/migration/V271__user_calendar_connections.sql",
+                        "db/migration/V272__health_foundation.sql",
+                        "db/migration/V273__health_checkup.sql",
+                        "db/migration/V274__doctor_interview.sql",
+                        "db/migration/V275__stress_check.sql")) {
+                    String sql = new String(new org.springframework.core.io.ClassPathResource(script)
+                            .getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    for (String statement : sql.split(";")) {
+                        String body = statement.replaceAll("(?m)^--.*$", "").strip();
+                        if (body.toUpperCase(java.util.Locale.ROOT)
+                                .startsWith("INSERT INTO M_PII_DATA_ELEMENT")) {
+                            st.executeUpdate(body);
+                        }
+                    }
+                }
                 assertEquals(defaultRows, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id='default'"),
                         "再実行で既存 tenant の行は増えない");
                 assertEquals(defaultRows, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id='nf07-seed'"),
@@ -397,7 +420,7 @@ class FlywayNf07PrivacyF1MigrationTest {
      * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件、V262 の派遣の8表（#1210）。V203 の機能の開放の2件は
      * V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
      */
-    private static final long CATALOG_FIXED_ELEMENTS = 45L;
+    private static final long CATALOG_FIXED_ELEMENTS = 67L;
 
     // ---------------------------------------------------------------- helper
 

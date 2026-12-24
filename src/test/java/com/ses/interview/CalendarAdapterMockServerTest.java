@@ -2,6 +2,7 @@ package com.ses.interview;
 
 import com.ses.service.integration.CalendarProviderAdapter;
 import com.ses.service.integration.impl.GoogleCalendarAdapter;
+import com.ses.service.integration.impl.MicrosoftCalendarAdapter;
 import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpRequest;
@@ -91,6 +92,73 @@ class CalendarAdapterMockServerTest {
                 () -> adapter.createEvent("at", "cal-1", event()));
         assertEquals("HTTP_429", rateLimited.kind());
         assertTrue(!rateLimited.reconnectRequired());
+    }
+
+    /** 送信層を模擬応答へ差し替えたMicrosoft adapter。 */
+    private static class FakeMicrosoftAdapter extends MicrosoftCalendarAdapter {
+        private final Function<HttpRequest, RawResponse> handler;
+
+        FakeMicrosoftAdapter(Function<HttpRequest, RawResponse> handler) {
+            super(true, "client", "secret",
+                    "https://example.com/integrations/calendar/microsoft/callback", "common",
+                    "https://login.example.com", "https://graph.example.com/v1.0");
+            this.handler = handler;
+        }
+
+        @Override
+        protected RawResponse execute(HttpRequest request) {
+            return handler.apply(request);
+        }
+    }
+
+    @Test
+    void microsoftの空き時間はtimezoneを指定しUTC応答も日本時間へ直す() {
+        java.util.List<HttpRequest> requests = new java.util.ArrayList<>();
+        FakeMicrosoftAdapter adapter = new FakeMicrosoftAdapter(request -> {
+            requests.add(request);
+            if (request.uri().getPath().endsWith("/me")) {
+                return new FakeMicrosoftAdapter.RawResponse(200, "{\"mail\":\"a@example.com\"}");
+            }
+            // Preferが効かずUTCで返った場合でも9時間ずらさない
+            return new FakeMicrosoftAdapter.RawResponse(200,
+                    "{\"value\":[{\"scheduleItems\":[{\"start\":{\"dateTime\":\"2027-01-15T01:00:00\","
+                            + "\"timeZone\":\"UTC\"},\"end\":{\"dateTime\":\"2027-01-15T02:00:00\","
+                            + "\"timeZone\":\"UTC\"}}]}]}");
+        });
+        List<CalendarProviderAdapter.BusyInterval> busy = adapter.freeBusy("at",
+                LocalDateTime.of(2027, 1, 15, 9, 0), LocalDateTime.of(2027, 1, 15, 12, 0));
+        assertEquals(1, busy.size());
+        assertEquals(LocalDateTime.of(2027, 1, 15, 10, 0), busy.get(0).startAt());
+        assertEquals(LocalDateTime.of(2027, 1, 15, 11, 0), busy.get(0).endAt());
+        HttpRequest schedule = requests.stream()
+                .filter(r -> r.uri().getPath().endsWith("/getSchedule")).findFirst().orElseThrow();
+        assertEquals("outlook.timezone=\"Asia/Tokyo\"",
+                schedule.headers().firstValue("Prefer").orElse(null));
+    }
+
+    @Test
+    void invalid_grantは再接続が必要になる() {
+        FakeGoogleAdapter google = new FakeGoogleAdapter(request ->
+                new FakeGoogleAdapter.RawResponse(400, "{\"error\":\"invalid_grant\"}"));
+        CalendarProviderAdapter.CalendarProviderException googleError = assertThrows(
+                CalendarProviderAdapter.CalendarProviderException.class, () -> google.refresh("rt"));
+        assertTrue(googleError.reconnectRequired());
+        assertEquals("INVALID_GRANT", googleError.kind());
+
+        FakeMicrosoftAdapter microsoft = new FakeMicrosoftAdapter(request ->
+                new FakeMicrosoftAdapter.RawResponse(400,
+                        "{\"error\":\"invalid_grant\",\"error_description\":\"expired\"}"));
+        CalendarProviderAdapter.CalendarProviderException microsoftError = assertThrows(
+                CalendarProviderAdapter.CalendarProviderException.class, () -> microsoft.refresh("rt"));
+        assertTrue(microsoftError.reconnectRequired());
+        assertEquals("INVALID_GRANT", microsoftError.kind());
+
+        // invalid_grant以外の400は再接続にしない
+        FakeGoogleAdapter other = new FakeGoogleAdapter(request ->
+                new FakeGoogleAdapter.RawResponse(400, "{\"error\":\"invalid_request\"}"));
+        CalendarProviderAdapter.CalendarProviderException otherError = assertThrows(
+                CalendarProviderAdapter.CalendarProviderException.class, () -> other.refresh("rt"));
+        assertTrue(!otherError.reconnectRequired());
     }
 
     private CalendarProviderAdapter.CalendarEvent event() {

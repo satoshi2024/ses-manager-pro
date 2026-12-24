@@ -148,11 +148,11 @@ spring:
         # V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表の catalog 行（構造行だけ。H2 でもそのまま実行できる。
         #       catalog・sys_user の seed より後）
         - classpath:db/migration/V262__dispatch_pii_data_element_catalog.sql
-        # V265〜V267（#1257〜#1259）: 労働条件台帳・通知書・雇用契約期限の表と seed の H2 変種
+        # V266〜V268（#1257〜#1259）: 労働条件台帳・通知書・雇用契約期限の表と seed の H2 変種
         - classpath:sql/schema-labor-condition-h2.sql
-        # V268〜V270（#1254〜#1256）: 面談予定・候補日/案内メール/通知・カレンダー接続
+        # V269〜V271（#1254〜#1256）: 面談予定・候補日/案内メール/通知・カレンダー接続
         - classpath:sql/schema-interview-calendar-h2.sql
-        # V271〜V274（#1260〜#1263）: 健康管理の表・指名group・menu・文書種別・catalog行。
+        # V272〜V275（#1260〜#1263）: 健康管理の表・指名group・menu・文書種別・catalog行。
         #       permission group・文書・catalog・lifecycle template の作成・seed より後
         - classpath:sql/schema-health-h2.sql
       data-locations:

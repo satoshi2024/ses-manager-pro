@@ -32,10 +32,10 @@ import java.util.Base64;
 @RequestMapping("/integrations/calendar")
 public class CalendarOAuthController {
 
-    static final String SESSION_STATE = "calendar_oauth_state";
-    static final String SESSION_ISSUED = "calendar_oauth_issued";
-    static final String SESSION_PROVIDER = "calendar_oauth_provider";
-    static final String SESSION_VERIFIER = "calendar_oauth_verifier";
+    public static final String SESSION_STATE = "calendar_oauth_state";
+    public static final String SESSION_ISSUED = "calendar_oauth_issued";
+    public static final String SESSION_PROVIDER = "calendar_oauth_provider";
+    public static final String SESSION_VERIFIER = "calendar_oauth_verifier";
     static final long STATE_TTL_SECONDS = 10 * 60L;
     private static final String PAGE = "/profile/calendar";
 

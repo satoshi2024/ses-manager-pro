@@ -150,7 +150,7 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                 .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
                 .last("LIMIT 1"));
         if (existing != null && "READY".equals(existing.getGenerationState())) {
-            // 同じ版・同じ用紙は1つ。交付方法を変えて渡し直す場合は記録を更新する。
+            // 同じ版・同じ用紙は1つ。再交付しても最初の交付日・方法は上書きしない。
             return deliver(existing, condition, method, request, workerName);
         }
 
@@ -234,9 +234,13 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
     /** 交付の記録と実際の送付（メール添付・本人への通知）。 */
     private LaborNoticeDto deliver(DocumentDelivery delivery, LaborCondition condition, String method,
                                    LaborNoticeGenerateRequest request, String workerName) {
-        delivery.setDeliveryMethod(method);
+        // 再交付（メール・画面で渡し直す場合）でも、最初の交付日と方法を残す。
+        // 送付そのものは下で行うが、記録は初回のままにする。
+        if (delivery.getDeliveredAt() == null) {
+            delivery.setDeliveryMethod(method);
+            delivery.setDeliveredAt(LocalDateTime.now().withNano(0));
+        }
         delivery.setDeliveryStatus("DELIVERED");
-        delivery.setDeliveredAt(LocalDateTime.now().withNano(0));
         if (request != null && request.getRecipientWishConfirmed() != null) {
             delivery.setRecipientWishConfirmedFlag(
                     Boolean.TRUE.equals(request.getRecipientWishConfirmed()) ? 1 : 0);

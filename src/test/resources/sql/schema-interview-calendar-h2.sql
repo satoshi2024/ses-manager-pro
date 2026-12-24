@@ -1,5 +1,5 @@
--- V268〜V270（#1254〜#1256）相当のH2 schema。共有H2への再実行に耐える。
--- V268 (#1254 MR-01): 面談の共通予定（提案・候補者・1on1）
+-- V269〜V271（#1254〜#1256）相当のH2 schema。共有H2への再実行に耐える。
+-- V269 (#1254 MR-01): 面談の共通予定（提案・候補者・1on1）
 CREATE TABLE IF NOT EXISTS t_interview_schedule (
   id BIGINT NOT NULL AUTO_INCREMENT,
   tenant_id VARCHAR(64) NOT NULL,
@@ -95,7 +95,7 @@ CROSS JOIN (
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = d.data_element_id);
 
--- V269 (#1255 MR-02): 候補日・案内メール・前日/直前通知・1on1時刻
+-- V270 (#1255 MR-02): 候補日・案内メール・前日/直前通知・1on1時刻
 CREATE TABLE IF NOT EXISTS t_interview_slot (
   id BIGINT NOT NULL AUTO_INCREMENT,
   tenant_id VARCHAR(64) NOT NULL,
@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS t_interview_reminder (
   KEY idx_interview_reminder_schedule (schedule_id)
 );
 
--- メールひな型の種別追加と初期ひな型（H2ではENUM制約を外す。本番はV269のMODIFY）
+-- メールひな型の種別追加と初期ひな型（H2ではENUM制約を外す。本番はV270のMODIFY）
 ALTER TABLE m_email_template ALTER COLUMN template_type VARCHAR(30);
 
 INSERT INTO m_email_template (template_name, subject_template, body_template, template_type)
@@ -191,7 +191,7 @@ CROSS JOIN (
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = d.data_element_id);
 
--- V270 (#1256 MR-03): 購読URL・利用者ごとのカレンダー接続・同期job
+-- V271 (#1256 MR-03): 購読URL・利用者ごとのカレンダー接続・同期job
 CREATE TABLE IF NOT EXISTS t_user_calendar_subscription (
   id BIGINT NOT NULL AUTO_INCREMENT,
   tenant_id VARCHAR(64) NOT NULL,

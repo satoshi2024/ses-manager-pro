@@ -48,7 +48,7 @@ import java.util.Set;
  * 候補者の台帳は管理者・HRだけ（候補者画面は営業も見られるため）。</p>
  *
  * <p>確定した版は変更・削除できず、直すときは新しい版を作る。確定版の適用期間は
- * 重ねない。要員（候補者だけの場合は候補者）の行を先に lock してから確かめるため、
+ * 重ねず、新しい版を確定すると前の版の適用終了日は開始日の前日になる。要員（候補者だけの場合は候補者）の行を先に lock してから確かめるため、
  * 同時に2人が確定しても1つだけ通る。</p>
  */
 @Service
@@ -155,6 +155,22 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             entity.setPreviousId(previous.getId());
         }
         overlayRequest(entity, request);
+        if (request.getPreviousId() != null) {
+            // 締結日・上限説明日・移行交付の記録は版ごとの出来事なので、
+            // 明示されなければ前の版の値を引き継がない（nullで上書きする）。
+            if (request.getContractConclusionDate() == null) {
+                entity.setContractConclusionDate(null);
+            }
+            if (request.getRenewalLimitExplanationDate() == null) {
+                entity.setRenewalLimitExplanationDate(null);
+            }
+            if (request.getMigrationPaperDeliveredDate() == null) {
+                entity.setMigrationPaperDeliveredDate(null);
+            }
+            if (request.getMigrationDeliveryMethod() == null) {
+                entity.setMigrationDeliveryMethod(null);
+            }
+        }
         // 前の版の適用終了日が新しい開始日より前なら引き継がない（終了日未定の下書きにする）。
         if (entity.getEffectiveTo() != null && entity.getEffectiveFrom() != null
                 && entity.getEffectiveTo().isBefore(entity.getEffectiveFrom())) {
@@ -216,7 +232,7 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         }
         validateTarget(entity.getEngineerId(), entity.getCandidateId());
         validateForConfirm(entity);
-        assertNoConfirmedOverlap(entity);
+        truncatePreviousConfirmed(entity);
         entity.setStatus(LaborCondition.STATUS_CONFIRMED);
         entity.setConfirmedAt(LocalDateTime.now().withNano(0));
         entity.setConfirmedBy(SecurityUtils.currentUserId());
@@ -257,6 +273,9 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         request.setRevisionReason(revisionReason);
         request.setEffectiveFrom(effectiveFrom);
         request.setContractConclusionDate(null);
+        request.setRenewalLimitExplanationDate(null);
+        request.setMigrationPaperDeliveredDate(null);
+        request.setMigrationDeliveryMethod(null);
         return create(request);
     }
 
@@ -428,7 +447,15 @@ public class LaborConditionServiceImpl implements LaborConditionService {
                 && e.getRenewalLimitValue().compareTo(previous.getRenewalLimitValue()) < 0;
     }
 
-    private void assertNoConfirmedOverlap(LaborCondition e) {
+    /**
+     * 確定版の適用期間を重ねない。新しい版より前に始まって重なる確定版
+     * （無期で終了日が無い版、有期の途中の変更など）は、同じtransactionで
+     * 適用終了日を新しい開始日の前日にして履歴として残す。新しい版と
+     * 同日以後に始まる確定版と重なる場合は、後ろの版を消すことになるため
+     * 確定を断る（このとき前の版も書き換えない）。
+     */
+    private void truncatePreviousConfirmed(LaborCondition e) {
+        List<LaborCondition> truncate = new ArrayList<>();
         for (LaborCondition other : selectForPerson(e.getEngineerId(), e.getCandidateId())) {
             if (other.getId().equals(e.getId())
                     || !LaborCondition.STATUS_CONFIRMED.equals(other.getStatus())) {
@@ -438,8 +465,18 @@ public class LaborConditionServiceImpl implements LaborConditionService {
                     || !e.getEffectiveFrom().isAfter(other.getEffectiveTo());
             boolean endsAfterOtherStarts = e.getEffectiveTo() == null
                     || !e.getEffectiveTo().isBefore(other.getEffectiveFrom());
-            if (startsBeforeOtherEnds && endsAfterOtherStarts) {
+            if (!startsBeforeOtherEnds || !endsAfterOtherStarts) {
+                continue;
+            }
+            if (!other.getEffectiveFrom().isBefore(e.getEffectiveFrom())) {
                 throw BusinessException.of(400, "laborCondition.error.periodOverlap");
+            }
+            truncate.add(other);
+        }
+        for (LaborCondition other : truncate) {
+            other.setEffectiveTo(e.getEffectiveFrom().minusDays(1));
+            if (conditionMapper.updateById(other) == 0) {
+                throw BusinessException.of(409, "laborCondition.error.versionConflict");
             }
         }
     }

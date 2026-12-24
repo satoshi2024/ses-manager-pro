@@ -223,7 +223,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             return ROLE_HR.equals(role);
         }
         // 労働条件（#1257）は賃金等を扱うため管理者・HR・マネージャーだけ。
-        // group割当済みは role-hr / role-manager への labor-condition.* seed（V265）で決まり、
+        // group割当済みは role-hr / role-manager への labor-condition.* seed（V266）で決まり、
         // 営業のgroupにはseedしない。groupの無い利用者もここで営業を拒む。
         if (actionKey.startsWith("labor-condition.")) {
             return ROLE_HR.equals(role) || ROLE_MANAGER.equals(role);

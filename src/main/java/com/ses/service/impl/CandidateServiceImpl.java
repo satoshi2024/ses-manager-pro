@@ -70,8 +70,9 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.DocumentDeliveryMapper documentDeliveryMapper;
 
+    /** 文書linkの書込み窓口（文書行lock・epoch増分）。直接mapperへ書かない。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.mapper.DocumentLinkMapper documentLinkMapper;
+    private com.ses.service.document.DocumentLinkCommandService documentLinkCommandService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -432,23 +433,10 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
                     delivery.setEngineerId(engineerId);
                     documentDeliveryMapper.updateById(delivery);
                 }
-                if (documentLinkMapper != null && delivery.getDocumentId() != null) {
-                    Long existing = documentLinkMapper.selectCount(
-                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
-                                    com.ses.entity.DocumentLink>()
-                                    .eq(com.ses.entity.DocumentLink::getTenantId, tenantId)
-                                    .eq(com.ses.entity.DocumentLink::getDocumentId,
-                                            delivery.getDocumentId())
-                                    .eq(com.ses.entity.DocumentLink::getTargetType, "ENGINEER")
-                                    .eq(com.ses.entity.DocumentLink::getTargetId, engineerId));
-                    if (existing == null || existing == 0) {
-                        com.ses.entity.DocumentLink link = new com.ses.entity.DocumentLink();
-                        link.setTenantId(tenantId);
-                        link.setDocumentId(delivery.getDocumentId());
-                        link.setTargetType("ENGINEER");
-                        link.setTargetId(engineerId);
-                        documentLinkMapper.insert(link);
-                    }
+                if (documentLinkCommandService != null && delivery.getDocumentId() != null) {
+                    // 冪等。文書tenantと一致しない場合は窓口が409で止める（別tenantのlinkを作らない）。
+                    documentLinkCommandService.link(tenantId, delivery.getDocumentId(),
+                            "ENGINEER", engineerId);
                 }
             }
         }

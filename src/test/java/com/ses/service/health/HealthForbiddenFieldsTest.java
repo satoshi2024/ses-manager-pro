@@ -17,10 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class HealthForbiddenFieldsTest {
 
     private static final List<Path> TARGETS = List.of(
-            Path.of("src/main/resources/db/migration/V271__health_foundation.sql"),
-            Path.of("src/main/resources/db/migration/V272__health_checkup.sql"),
-            Path.of("src/main/resources/db/migration/V273__doctor_interview.sql"),
-            Path.of("src/main/resources/db/migration/V274__stress_check.sql"),
+            Path.of("src/main/resources/db/migration/V272__health_foundation.sql"),
+            Path.of("src/main/resources/db/migration/V273__health_checkup.sql"),
+            Path.of("src/main/resources/db/migration/V274__doctor_interview.sql"),
+            Path.of("src/main/resources/db/migration/V275__stress_check.sql"),
             Path.of("src/main/java/com/ses/dto/health/HealthDtos.java"),
             Path.of("src/main/resources/static/js/modules/health.js"),
             Path.of("src/main/resources/static/js/modules/health-profile.js"));
