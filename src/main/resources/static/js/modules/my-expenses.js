@@ -18,6 +18,11 @@ document.addEventListener('DOMContentLoaded', () => {
         timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
     }).formatToParts(new Date()).map(part => [part.type, part.value]));
     document.getElementById('expense-date').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
+    // 圏外下書きが同期送信されたら一覧を読み直す（#1241追加指摘と同型）。モーダルの入力は触らない。
+    window.addEventListener('ses:pwa-synced', event => {
+        const screens = (event.detail && event.detail.screens) || [];
+        if (screens.includes('expense')) loadExpenses(expensePage.current);
+    });
     loadExpenses(1);
 });
 

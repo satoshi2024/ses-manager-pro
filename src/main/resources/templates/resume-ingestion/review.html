@@ -24,7 +24,7 @@
         </summary>
         <div class="card-body">
             <div class="mb-2"><a id="rv-originalFile" href="#" target="_blank" rel="noopener" class="d-none"></a></div>
-            <textarea id="rv-rawText" class="form-control bg-dark border-secondary text-light" readonly rows="12" style="font-family: monospace;"></textarea>
+            <textarea id="rv-rawText" class="form-control bg-dark border-secondary text-light" readonly rows="12" style="font-family: monospace;" th:aria-label="#{mailIngestion.rawText}"></textarea>
         </div>
     </details>
 
@@ -37,16 +37,16 @@
                 </div>
                 <div class="card-body">
                     <div class="mb-3">
-                        <label class="form-label text-muted small"><span th:text="#{engineer.name}"></span> <span class="text-danger">*</span></label>
+                        <label class="form-label text-muted small" for="rv-fullName"><span th:text="#{engineer.name}"></span> <span class="text-danger">*</span></label>
                         <input type="text" id="rv-fullName" class="form-control bg-dark border-secondary text-light" maxlength="100" required>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{engineer.nameKana}"></label>
+                        <label class="form-label text-muted small" th:text="#{engineer.nameKana}" for="rv-fullNameKana"></label>
                         <input type="text" id="rv-fullNameKana" class="form-control bg-dark border-secondary text-light" maxlength="100">
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" th:text="#{engineer.gender}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.gender}" for="rv-gender"></label>
                             <select id="rv-gender" class="form-select bg-dark border-secondary text-light">
                                 <option value=""></option>
                                 <option value="男性" th:text="#{enum.gender.male}"></option>
@@ -54,7 +54,7 @@
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" th:text="#{engineer.japaneseLevel}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.japaneseLevel}" for="rv-japaneseLevel"></label>
                             <select id="rv-japaneseLevel" class="form-select bg-dark border-secondary text-light">
                                 <option value=""></option>
                                 <option value="ネイティブ" th:text="#{resumeIngestion.japaneseLevel.native}"></option>
@@ -67,7 +67,7 @@
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small"><span th:text="#{engineer.employmentType}"></span> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="rv-employmentType"><span th:text="#{engineer.employmentType}"></span> <span class="text-danger">*</span></label>
                             <select id="rv-employmentType" class="form-select bg-dark border-secondary text-light" required>
                                 <option value="" selected th:text="#{common.select}"></option>
                                 <option value="正社員" th:text="#{engineer.employmentType.fulltime}"></option>
@@ -77,44 +77,44 @@
                             <div class="small text-muted mt-1" th:text="#{resumeIngestion.employmentTypeHint}"></div>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" th:text="#{engineer.experience}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.experience}" for="rv-experienceYears"></label>
                             <input type="number" id="rv-experienceYears" class="form-control bg-dark border-secondary text-light" min="0">
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{engineer.expectedPrice}"></label>
+                        <label class="form-label text-muted small" th:text="#{engineer.expectedPrice}" for="rv-expectedUnitPrice"></label>
                         <input type="number" id="rv-expectedUnitPrice" class="form-control bg-dark border-secondary text-light" min="0" max="9999999999" step="1">
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" th:text="#{engineer.birthDate}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.birthDate}" for="rv-birthDate"></label>
                             <input type="date" id="rv-birthDate" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" th:text="#{engineer.nationality}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.nationality}" for="rv-nationality"></label>
                             <input type="text" id="rv-nationality" class="form-control bg-dark border-secondary text-light" maxlength="50">
                         </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-4">
-                            <label class="form-label text-muted small" th:text="#{engineer.nearestStation}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.nearestStation}" for="rv-nearestStation"></label>
                             <input type="text" id="rv-nearestStation" class="form-control bg-dark border-secondary text-light" maxlength="50">
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label text-muted small" th:text="#{engineer.prefecture}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.prefecture}" for="rv-prefecture"></label>
                             <input type="text" id="rv-prefecture" class="form-control bg-dark border-secondary text-light" maxlength="20">
                         </div>
                         <div class="col-md-5">
-                            <label class="form-label text-muted small" th:text="#{engineer.railwayCompany}"></label>
+                            <label class="form-label text-muted small" th:text="#{engineer.railwayCompany}" for="rv-railwayCompany"></label>
                             <input type="text" id="rv-railwayCompany" class="form-control bg-dark border-secondary text-light" maxlength="100">
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{engineer.availableDate}"></label>
+                        <label class="form-label text-muted small" th:text="#{engineer.availableDate}" for="rv-availableDate"></label>
                         <input type="date" id="rv-availableDate" class="form-control bg-dark border-secondary text-light">
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{engineer.resumeSummary}"></label>
+                        <label class="form-label text-muted small" th:text="#{engineer.resumeSummary}" for="rv-resumeSummary"></label>
                         <textarea id="rv-resumeSummary" class="form-control bg-dark border-secondary text-light" rows="3"></textarea>
                     </div>
                 </div>
@@ -162,7 +162,7 @@
     <div id="ri-action-bar" class="card bg-card border-dark shadow-sm mb-4 position-sticky bottom-0 z-3">
         <div class="card-body d-flex flex-wrap gap-3 align-items-end">
             <div class="flex-grow-1">
-                <label class="form-label text-muted small" th:text="#{resumeIngestion.reviewNote}"></label>
+                <label class="form-label text-muted small" th:text="#{resumeIngestion.reviewNote}" for="rv-reviewNote"></label>
                 <input type="text" id="rv-reviewNote" class="form-control bg-dark border-secondary text-light" maxlength="400">
             </div>
             <div class="d-flex flex-column align-items-end gap-1">

@@ -3,7 +3,7 @@ let allSkillTags = [];
 let customersPromise = null;
 
 $(document).ready(function() {
-    loadProjects();
+    loadProjects(SES.listState.page());
     Promise.all([loadCustomersForSelect(), loadAllSkillTags()]).catch(e => console.error(e));
     // #320: ヘッダー「案件を登録」から来たら登録モーダルを開く
     if (SES.util.consumeNewActionParam()) {

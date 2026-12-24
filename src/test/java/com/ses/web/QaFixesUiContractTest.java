@@ -176,7 +176,7 @@ class QaFixesUiContractTest {
         String approvalNotificationJava = Files.readString(
                 Path.of("src/main/java/com/ses/service/approval/ApprovalNotificationService.java"),
                 StandardCharsets.UTF_8);
-        assertThat(approvalNotificationJava).contains("承認ルート設定不足").doesNotContain("承認route");
+        assertThat(approvalNotificationJava).contains("notification.title.APPROVAL_CONFIG_GAP").doesNotContain("承認route");
 
         // Round 6 UI・i18n・審美回帰契約
         assertThat(commonJs).contains("Array.isArray(args[0])", "formatDateTime");

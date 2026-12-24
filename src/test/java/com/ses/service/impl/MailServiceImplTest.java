@@ -72,7 +72,10 @@ class MailServiceImplTest {
 
         service.send("to@example.com", "件名", "本文");
 
-        verify(sender, times(1)).send(any(SimpleMailMessage.class));
+        // #1231: 差出人はアドレスだけでなく表示名付き（会社名未設定時は製品名）
+        verify(sender, times(1)).send(argThat((SimpleMailMessage m) ->
+                m.getFrom() != null && m.getFrom().contains("SES Manager Pro")
+                        && m.getFrom().contains("noreply@example.com")));
     }
 
     /**
@@ -204,6 +207,11 @@ class MailServiceImplTest {
 
         verify(sender, times(1)).send(any(jakarta.mail.internet.MimeMessage.class));
         org.junit.jupiter.api.Assertions.assertEquals("請求書送付のお知らせ（INV-1）", mime.getSubject());
+        // #1231: 添付付きでも差出人に表示名が付く
+        jakarta.mail.internet.InternetAddress from =
+                (jakarta.mail.internet.InternetAddress) mime.getFrom()[0];
+        org.junit.jupiter.api.Assertions.assertEquals("noreply@example.com", from.getAddress());
+        org.junit.jupiter.api.Assertions.assertEquals("SES Manager Pro", from.getPersonal());
         jakarta.mail.Multipart multipart = (jakarta.mail.Multipart) mime.getContent();
         org.junit.jupiter.api.Assertions.assertEquals(2, multipart.getCount());
         boolean attachmentFound = false;

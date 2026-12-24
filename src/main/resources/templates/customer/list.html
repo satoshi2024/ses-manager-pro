@@ -84,7 +84,7 @@
                 <nav aria-label="Page navigation">
                     <ul class="pagination pagination-sm mb-0 pe-2">
                         <li class="page-item disabled">
-                            <a class="page-link bg-dark border-secondary text-muted" href="#" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-left"></i></a>
+                            <a class="page-link bg-dark border-secondary text-muted" href="#" tabindex="-1" aria-disabled="true" th:aria-label="#{common.page.prev}" aria-label="前へ"><i class="bi bi-chevron-left"></i></a>
                         </li>
                         <li class="page-item active" aria-current="page">
                             <a class="page-link bg-info border-info text-dark fw-bold" href="#">1</a>
@@ -94,7 +94,7 @@
                         <li class="page-item"><a class="page-link bg-dark border-secondary text-light disabled border-0"><span class="bg-transparent border-0 text-muted">...</span></a></li>
                         <li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="#">32</a></li>
                         <li class="page-item">
-                            <a class="page-link bg-dark border-secondary text-light" href="#"><i class="bi bi-chevron-right"></i></a>
+                            <a class="page-link bg-dark border-secondary text-light" href="#" th:aria-label="#{common.page.next}" aria-label="次へ"><i class="bi bi-chevron-right"></i></a>
                         </li>
                     </ul>
                 </nav>
@@ -115,7 +115,7 @@
                         <input type="hidden" id="cust-id">
                         <input type="hidden" id="cust-version">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{customer.companyName}">会社名</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="cust-companyName"><th:block th:text="#{customer.companyName}">会社名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" id="cust-companyName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{customer.placeholder.companyName}" required maxlength="100">
                         </div>
                         <!-- 会社名カナ・住所（#1068。保存APIとDBにはあるが画面に欄が無かった） -->
@@ -129,7 +129,7 @@
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.commercialFlow}">商流</label>
+                                <label class="form-label text-muted small" th:text="#{customer.commercialFlow}" for="cust-commercialFlow">商流</label>
                                 <select id="cust-commercialFlow" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="エンド直" th:text="#{customer.commercialFlow.prime}">エンド直</option>
                                     <option value="元請け" th:text="#{customer.commercialFlow.primary}">元請け</option>
@@ -138,7 +138,7 @@
                                 </select>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.trustLevel}">信頼度</label>
+                                <label class="form-label text-muted small" th:text="#{customer.trustLevel}" for="cust-trustLevel">信頼度</label>
                                 <select id="cust-trustLevel" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="S" th:text="#{customer.trustLevel.s}">Sランク (優良)</option>
                                     <option value="A" th:text="#{customer.trustLevel.a}">Aランク (良好)</option>
@@ -147,7 +147,7 @@
                                 </select>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.deliveryPreference}">送付方法</label>
+                                <label class="form-label text-muted small" th:text="#{customer.deliveryPreference}" for="cust-deliveryPreference">送付方法</label>
                                 <select id="cust-deliveryPreference" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="PDF">PDF</option>
                                     <option value="EMAIL">Email</option>
@@ -159,46 +159,46 @@
                             <!-- 締め日は月単位請求では期限計算に使わないため入力欄を出さない（列は互換のため残し、既存値は保持する） -->
                             <input type="hidden" id="cust-paymentClosingDay">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.paymentMonthOffset}">支払サイト支払月</label>
+                                <label class="form-label text-muted small" th:text="#{customer.paymentMonthOffset}" for="cust-paymentMonthOffset">支払サイト支払月</label>
                                 <input type="number" id="cust-paymentMonthOffset" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" max="12">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.paymentDay}">支払サイト支払日</label>
+                                <label class="form-label text-muted small" th:text="#{customer.paymentDay}" for="cust-paymentDay">支払サイト支払日</label>
                                 <input type="number" id="cust-paymentDay" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="99">
                             </div>
                             <div class="col-12"><div class="form-text text-muted" th:text="#{customer.paymentTermsHint}">支払月と支払日は両方入力（支払日は1〜31、月末は99）。両方空欄は全体の支払期限ルールを使います</div></div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{customer.defaultSubject}">請求書の既定件名</label>
+                            <label class="form-label text-muted small" th:text="#{customer.defaultSubject}" for="cust-defaultSubject">請求書の既定件名</label>
                             <input type="text" id="cust-defaultSubject" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{customer.bankOverride}">振込先上書き</label>
+                            <label class="form-label text-muted small" th:text="#{customer.bankOverride}" for="cust-bankNameOverride">振込先上書き</label>
                             <div class="row g-2">
                                 <div class="col-md-6"><input type="text" id="cust-bankNameOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.bankNameOverride}"></div>
-                                <div class="col-md-6"><input type="text" id="cust-branchNameOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.branchNameOverride}"></div>
-                                <div class="col-md-4"><input type="text" id="cust-accountTypeOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="20" th:placeholder="#{customer.accountTypeOverride}"></div>
-                                <div class="col-md-4"><input type="text" id="cust-accountNumberOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="20" th:placeholder="#{customer.accountNumberOverride}"></div>
-                                <div class="col-md-4"><input type="text" id="cust-accountHolderKanaOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.accountHolderKanaOverride}"></div>
+                                <div class="col-md-6"><input type="text" id="cust-branchNameOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.branchNameOverride}" th:aria-label="#{customer.branchNameOverride}"></div>
+                                <div class="col-md-4"><input type="text" id="cust-accountTypeOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="20" th:placeholder="#{customer.accountTypeOverride}" th:aria-label="#{customer.accountTypeOverride}"></div>
+                                <div class="col-md-4"><input type="text" id="cust-accountNumberOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="20" th:placeholder="#{customer.accountNumberOverride}" th:aria-label="#{customer.accountNumberOverride}"></div>
+                                <div class="col-md-4"><input type="text" id="cust-accountHolderKanaOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.accountHolderKanaOverride}" th:aria-label="#{customer.accountHolderKanaOverride}"></div>
                             </div>
                         </div>
                         <!-- 基本契約（#826。注文請書の備考既定文に差し込む） -->
                         <div class="row g-3 mb-3">
                             <div class="col-md-8">
-                                <label class="form-label text-muted small" th:text="#{customer.basicContractName}">基本契約の名称</label>
+                                <label class="form-label text-muted small" th:text="#{customer.basicContractName}" for="cust-basicContractName">基本契約の名称</label>
                                 <input type="text" id="cust-basicContractName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.basicContractDate}">基本契約の締結日</label>
+                                <label class="form-label text-muted small" th:text="#{customer.basicContractDate}" for="cust-basicContractDate">基本契約の締結日</label>
                                 <input type="date" id="cust-basicContractDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{customer.contactPerson}">担当者名</label>
+                            <label class="form-label text-muted small" th:text="#{customer.contactPerson}" for="cust-contactPerson">担当者名</label>
                             <input type="text" id="cust-contactPerson" class="form-control form-control-dark bg-secondary text-white border-dark" readonly>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{customer.contactPhone}">電話番号</label>
+                            <label class="form-label text-muted small" th:text="#{customer.contactPhone}" for="cust-contactPhone">電話番号</label>
                             <input type="text" id="cust-contactPhone" class="form-control form-control-dark bg-secondary text-white border-dark" readonly>
                         </div>
                     </form>

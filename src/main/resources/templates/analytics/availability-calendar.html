@@ -43,12 +43,12 @@
                     <input type="month" class="form-control bg-dark text-white border-secondary" id="toMonth" name="to" required>
                 </div>
                 <div class="col-12 col-sm-auto">
-                    <select class="form-select bg-dark text-white border-secondary" id="skillId" name="skillId">
+                    <select class="form-select bg-dark text-white border-secondary" id="skillId" name="skillId" th:aria-label="#{availability.calendar.allSkills}">
                         <option value="" th:text="#{availability.calendar.allSkills}">全てのスキル</option>
                     </select>
                 </div>
                 <div class="col-12 col-sm-auto">
-                    <select class="form-select bg-dark text-white border-secondary" id="salesUserId" name="salesUserId">
+                    <select class="form-select bg-dark text-white border-secondary" id="salesUserId" name="salesUserId" th:aria-label="#{availability.calendar.allSales}">
                         <option value="" th:text="#{availability.calendar.allSales}">全ての営業担当</option>
                     </select>
                 </div>

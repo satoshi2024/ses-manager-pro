@@ -494,6 +494,8 @@ function renderWorkplaces() {
 
 function openWorkplaceModal(id) {
     const w = id ? currentWorkplaces.find(x => x.id === id) : null;
+    // #1237: 追加のときは題も「事業所を追加」にする（静的な題は編集固定だった）。
+    $('#workplaceModalTitle').text(SES.i18n.t(w ? 'workplace.edit' : 'workplace.add'));
     $('#workplace-form')[0].reset();
     $('#workplace-id').val(w ? w.id : '');
     $('#workplace-version').val(w ? w.version : '');
@@ -603,6 +605,7 @@ function confirmWorkplaceDelete(titleKey, target, url) {
 function openWorkplaceUnitModal(workplaceId, unitId) {
     const w = currentWorkplaces.find(x => x.id === workplaceId);
     const u = (unitId && w) ? (w.units || []).find(x => x.id === unitId) : null;
+    $('#workplaceUnitModalTitle').text(SES.i18n.t(u ? 'workplace.unit.edit' : 'workplace.unit.add'));
     $('#workplace-unit-form')[0].reset();
     $('#workplace-unit-workplace-id').val(workplaceId);
     $('#workplace-unit-id').val(u ? u.id : '');

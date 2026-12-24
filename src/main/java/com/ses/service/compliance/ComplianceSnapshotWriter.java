@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -390,6 +391,52 @@ public class ComplianceSnapshotWriter {
             return null;
         }
         return ComplianceBreaks.format(breaks);
+    }
+
+    /**
+     * 台帳一覧（#1243）用に、複数契約の休憩印字値をまとめて解決する。
+     * 契約ごとに currentBreaks を呼ぶのと同じ値になるよう、detail行を
+     * contract_id IN で1回（1000件ずつ）だけ読む。戻り値は contractId → 印字値
+     * （null の契約はキー自体を持たない）。
+     */
+    public java.util.Map<Long, String> breakDetailsSnapshots(
+            java.util.Map<Long, ContractComplianceProfile> profileByContractId) {
+        java.util.Map<Long, List<com.ses.entity.ComplianceBreakDetail>> rowsByContract =
+                new java.util.HashMap<>();
+        if (breakDetailMapper != null && !profileByContractId.isEmpty()) {
+            List<Long> contractIds = new ArrayList<>(profileByContractId.keySet());
+            for (int i = 0; i < contractIds.size(); i += 1000) {
+                List<Long> chunk = contractIds.subList(i,
+                        Math.min(contractIds.size(), i + 1000));
+                for (com.ses.entity.ComplianceBreakDetail row : breakDetailMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                                .in(com.ses.entity.ComplianceBreakDetail::getContractId, chunk)
+                                .orderByAsc(com.ses.entity.ComplianceBreakDetail::getId))) {
+                    rowsByContract.computeIfAbsent(row.getContractId(),
+                            key -> new ArrayList<>()).add(row);
+                }
+            }
+        }
+        java.util.Map<Long, String> result = new java.util.HashMap<>();
+        profileByContractId.forEach((contractId, profile) -> {
+            List<ComplianceBreaks.BreakTime> breaks = null;
+            if (breakDetailMapper != null && contractId != null) {
+                breaks = ComplianceBreaks.currentFromDetails(
+                        rowsByContract.getOrDefault(contractId, List.of()),
+                        profile.getWorkStartMinute());
+            }
+            if (breaks == null) {
+                breaks = profile.getBreakStartMinute() == null
+                        || profile.getBreakEndMinute() == null
+                        ? null
+                        : ComplianceBreaks.fromLegacy(profile.getBreakStartMinute(),
+                                profile.getBreakEndMinute());
+            }
+            if (breaks != null) {
+                result.put(contractId, ComplianceBreaks.format(breaks));
+            }
+        });
+        return result;
     }
 
     /**

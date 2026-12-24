@@ -159,7 +159,7 @@
                             <button id="btn-export-cashflow" class="btn btn-outline-secondary btn-sm d-none me-2">
                                 <i class="bi bi-file-earmark-excel me-1"></i><span th:text="#{dashboard.btn.export_cashflow}">資金繰りExcel出力</span>
                             </button>
-                            <select id="fiscal-year-selector" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto d-inline-block">
+                            <select id="fiscal-year-selector" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto d-inline-block" th:aria-label="#{a11y.fiscalYear}">
                                 <option value="2026" th:text="#{dashboard.fiscalYear(2026)}">2026年度</option>
                                 <option value="2025" th:text="#{dashboard.fiscalYear(2025)}">2025年度</option>
                             </select>
@@ -219,7 +219,7 @@
                         <i class="bi bi-graph-up-arrow me-2 text-accent-blue"></i><span th:text="#{dashboard.utilizationForecast.title}">将来稼働率・契約なし予測</span>
                     </h6>
                     <div class="d-flex align-items-center gap-2">
-                        <select id="forecast-months-selector" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto">
+                        <select id="forecast-months-selector" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto" th:aria-label="#{dashboard.utilizationForecast.title}">
                             <option value="3" selected th:text="#{dashboard.utilizationForecast.months.3}">3ヶ月予測</option>
                             <option value="6" th:text="#{dashboard.utilizationForecast.months.6}">6ヶ月予測</option>
                         </select>

@@ -665,7 +665,7 @@ function renderSalesReps(reps) {
         if (isActive) {
             actionHtml = `
                 <div class="dropdown">
-                    <button class="btn btn-sm btn-link text-muted p-0 tap-target-32" type="button" data-bs-toggle="dropdown">
+                    <button class="btn btn-sm btn-link text-muted p-0 tap-target-32" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="${SES.escapeHtml(SES.i18n.t('common.actions', '操作'))}">
                         <i class="bi bi-three-dots-vertical"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark shadow">
@@ -1112,12 +1112,12 @@ function loadEngineerLifecycleCases(engineerId) {
                     const statusClass = c.status === 'COMPLETED' ? 'bg-success' : (c.status === 'ACTIVE' ? 'bg-primary' : 'bg-secondary');
                     html += `
                         <li class="list-group-item bg-transparent text-light border-dark d-flex justify-content-between align-items-center py-2">
-                            <div>
+                            <div class="min-w-0">
                                 <span class="badge ${statusClass} me-1">${SES.escapeHtml(typeKeys[c.lifecycleType] ? SES.i18n.t(typeKeys[c.lifecycleType]) : c.lifecycleType)}</span>
                                 <span class="small font-monospace">${SES.escapeHtml(c.caseNo)}</span>
                                 <div class="text-muted" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('engineer.lifecycle.anchorDate'))}: ${SES.escapeHtml(c.anchorDate || '-')}</div>
                             </div>
-                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>
+                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2 text-nowrap flex-shrink-0 ms-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>
                         </li>
                     `;
                 });

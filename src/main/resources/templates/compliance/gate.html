@@ -122,7 +122,7 @@
                     <span class="text-light"><i class="bi bi-list-check me-1"></i><th:block th:text="#{compliance.gate.tab.policy}">審査ポリシー</th:block></span>
                 </div>
                 <div class="card-body">
-                    <select id="policyMappingSelect" class="form-select bg-dark text-light mb-3"></select>
+                    <select id="policyMappingSelect" class="form-select bg-dark text-light mb-3" th:aria-label="#{compliance.gate.policy.selectHint}"></select>
                     <div id="policyContent">
                         <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">マッピングを選択してください</p>
                     </div>
@@ -236,23 +236,23 @@
         <div class="modal-content bg-secondary text-light">
             <div class="modal-header">
                 <h5 class="modal-title" th:text="#{compliance.gate.newMapping}">新規マッピング</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
             </div>
             <div class="modal-body">
                 <div class="mb-2">
-                    <label class="form-label small" th:text="#{compliance.gate.mapping.code}">マッピングコード</label>
+                    <label class="form-label small" th:text="#{compliance.gate.mapping.code}" for="mappingCodeInput">マッピングコード</label>
                     <input id="mappingCodeInput" class="form-control bg-dark text-light" type="text" value="G2-MAPPING" readonly>
                 </div>
                 <div class="mb-2">
-                    <label class="form-label small" th:text="#{compliance.gate.mapping.version}">バージョン</label>
+                    <label class="form-label small" th:text="#{compliance.gate.mapping.version}" for="mappingVersionInput">バージョン</label>
                     <input id="mappingVersionInput" class="form-control bg-dark text-light" type="text">
                 </div>
                 <div class="mb-2">
-                    <label class="form-label small" th:text="#{compliance.gate.mapping.effectiveFrom}">開始日</label>
+                    <label class="form-label small" th:text="#{compliance.gate.mapping.effectiveFrom}" for="mappingEffectiveFromInput">開始日</label>
                     <input id="mappingEffectiveFromInput" class="form-control bg-dark text-light" type="date">
                 </div>
                 <div class="mb-2">
-                    <label class="form-label small" th:text="#{compliance.gate.mapping.effectiveTo}">終了日</label>
+                    <label class="form-label small" th:text="#{compliance.gate.mapping.effectiveTo}" for="mappingEffectiveToInput">終了日</label>
                     <input id="mappingEffectiveToInput" class="form-control bg-dark text-light" type="date">
                 </div>
                 <div id="mappingSources">
@@ -349,7 +349,7 @@
         <div class="modal-content bg-secondary text-light">
             <div class="modal-header">
                 <h5 class="modal-title" th:text="#{compliance.gate.newReviewerType}">新規確認者種別</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
             </div>
             <form id="reviewerTypeForm">
                 <div class="modal-body">
@@ -389,7 +389,7 @@
         <div class="modal-content bg-secondary text-light">
             <div class="modal-header">
                 <h5 class="modal-title" th:text="#{compliance.gate.subject.new}">確認対象者を登録</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
             </div>
             <form id="subjectForm">
                 <div class="modal-body">

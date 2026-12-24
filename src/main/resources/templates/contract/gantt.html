@@ -17,9 +17,9 @@
         </div>
         <div class="d-flex align-items-center flex-wrap gap-2">
             <div class="d-flex align-items-center flex-wrap gap-1 me-2">
-                <input type="date" class="form-control form-control-sm bg-input border-dark text-white" id="filter-period-from" style="max-width: 150px;">
+                <input type="date" class="form-control form-control-sm bg-input border-dark text-white" id="filter-period-from" style="max-width: 150px;" th:aria-label="#{a11y.periodStart}">
                 <span class="mx-2 text-muted">~</span>
-                <input type="date" class="form-control form-control-sm bg-input border-dark text-white" id="filter-period-to" style="max-width: 150px;">
+                <input type="date" class="form-control form-control-sm bg-input border-dark text-white" id="filter-period-to" style="max-width: 150px;" th:aria-label="#{a11y.periodEnd}">
                 <button type="button" class="btn btn-sm btn-primary ms-2 text-nowrap" id="btn-reload-gantt" th:text="#{common.btn.search}">検索</button>
             </div>
             <div class="btn-group btn-group-sm me-3" role="group" id="view-mode-buttons">

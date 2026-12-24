@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 public class ProjectIngestionApiController {
 
     private final ProjectIngestionService projectIngestionService;
+    private final org.springframework.context.MessageSource messageSource;
 
     /**
      * ジョブ一覧を取得する。
@@ -36,7 +37,7 @@ public class ProjectIngestionApiController {
         Page<ProjectIngestion> page = PageUtils.safePage(current, size);
         projectIngestionService.pageForCurrentTenant(page, status);
         Page<ProjectIngestionResponse> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        result.setRecords(page.getRecords().stream().map(ProjectIngestionResponse::from)
+        result.setRecords(page.getRecords().stream().map(this::toResponse)
                 .collect(Collectors.toList()));
         return ApiResult.success(result);
     }
@@ -46,7 +47,7 @@ public class ProjectIngestionApiController {
      */
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResult<ProjectIngestionResponse> upload(@RequestParam("file") MultipartFile file) {
-        return ApiResult.success(ProjectIngestionResponse.from(projectIngestionService.createJob(file)));
+        return ApiResult.success(toResponse(projectIngestionService.createJob(file)));
     }
 
     /**
@@ -59,7 +60,7 @@ public class ProjectIngestionApiController {
             // 空本文で取込行を作らない（#1191）。
             throw com.ses.common.exception.BusinessException.of(400, "error.projectIngestion.textRequired");
         }
-        return ApiResult.success(ProjectIngestionResponse.from(projectIngestionService.createJobFromPaste(text)));
+        return ApiResult.success(toResponse(projectIngestionService.createJobFromPaste(text)));
     }
 
     /**
@@ -69,7 +70,18 @@ public class ProjectIngestionApiController {
     public ApiResult<ProjectIngestionResponse> getById(@PathVariable Long id) {
         ProjectIngestion job = projectIngestionService.getForCurrentTenant(id);
         if (job == null) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
-        return ApiResult.success(ProjectIngestionResponse.from(job));
+        return ApiResult.success(toResponse(job));
+    }
+
+    /** 失敗理由は保存形式（key）から利用者の言語で解決して返す（#1235）。 */
+    private ProjectIngestionResponse toResponse(ProjectIngestion job) {
+        ProjectIngestionResponse response = ProjectIngestionResponse.from(job);
+        if (response != null) {
+            response.setErrorMessage(com.ses.common.exception.SafeErrorPolicy.resolvePersistedMessage(
+                    response.getErrorMessage(), messageSource,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale()));
+        }
+        return response;
     }
 
     /**

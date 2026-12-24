@@ -51,7 +51,7 @@
                 <div class="card-body">
                     <form id="searchForm" class="row g-2 align-items-center">
                         <div class="col-auto">
-                            <select id="jobStatusFilter" class="form-select form-select-sm">
+                            <select id="jobStatusFilter" class="form-select form-select-sm" th:aria-label="#{accounting.filter.allStatus}">
                                 <option value="" th:text="#{accounting.filter.allStatus}">全ステータス</option>
                                 <option value="PENDING" th:text="#{accounting.jobStatus.PENDING}">待機中</option>
                                 <option value="RUNNING" th:text="#{accounting.jobStatus.RUNNING}">実行中</option>
@@ -62,7 +62,7 @@
                             </select>
                         </div>
                         <div class="col-auto">
-                            <select id="jobTypeFilter" class="form-select form-select-sm">
+                            <select id="jobTypeFilter" class="form-select form-select-sm" th:aria-label="#{accounting.filter.allJobTypes}">
                                 <option value="" th:text="#{accounting.filter.allJobTypes}">全ジョブ種別</option>
                                 <option value="SALES_INVOICE_SYNC" th:text="#{accounting.jobType.salesSync}">売上請求連携</option>
                                 <option value="SALES_INVOICE_CANCEL" th:text="#{accounting.jobType.salesCancel}">売上取消連携</option>
@@ -113,8 +113,8 @@
         <div class="tab-pane fade" id="mappings-panel" role="tabpanel">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div class="d-flex flex-wrap gap-2 align-items-center flex-grow-1" style="min-width: 0;">
-                    <select id="mappingConnSelect" class="form-select form-select-sm flex-grow-1" style="min-width: 0;"></select>
-                    <select id="mappingTypeFilter" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
+                    <select id="mappingConnSelect" class="form-select form-select-sm flex-grow-1" style="min-width: 0;" th:aria-label="#{accounting.tab.connections}"></select>
+                    <select id="mappingTypeFilter" class="form-select form-select-sm flex-grow-1" style="min-width: 0;" th:aria-label="#{accounting.filter.allObjectTypes}">
                         <option value="" th:text="#{accounting.filter.allObjectTypes}">全オブジェクト種別</option>
                         <option value="CUSTOMER_PARTNER" th:text="#{accounting.objectType.CUSTOMER_PARTNER}">顧客取引先</option>
                         <option value="BP_PARTNER" th:text="#{accounting.objectType.BP_PARTNER}">BP取引先</option>
@@ -217,7 +217,7 @@
                 <div class="card-body">
                     <div class="row g-2 align-items-center">
                         <div class="col-auto">
-                            <label class="form-label mb-0 small fw-bold" th:text="#{accounting.reconcile.monthLabel}">対象年月:</label>
+                            <label class="form-label mb-0 small fw-bold" th:text="#{accounting.reconcile.monthLabel}" for="reconciliationMonth">対象年月:</label>
                         </div>
                         <div class="col-auto">
                             <input type="month" id="reconciliationMonth" class="form-control form-control-sm" style="width: 170px;">
@@ -311,7 +311,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" th:text="#{accounting.modal.ignoreTitle}">照合差異の除外設定</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="ignoreForm">
@@ -320,11 +320,11 @@
                         <input type="hidden" id="ignoreExternalDealId">
                         <input type="hidden" id="ignoreInternalId">
                         <div class="mb-3">
-                            <label class="form-label small fw-bold" th:text="#{accounting.modal.ignoreTarget}">対象項目</label>
+                            <label class="form-label small fw-bold" th:text="#{accounting.modal.ignoreTarget}" for="ignoreTargetLabel">対象項目</label>
                             <input type="text" id="ignoreTargetLabel" class="form-control form-control-sm" readonly>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small fw-bold" th:text="#{accounting.modal.ignoreReason}">除外・承認理由 (必須)</label>
+                            <label class="form-label small fw-bold" th:text="#{accounting.modal.ignoreReason}" for="ignoreReasonInput">除外・承認理由 (必須)</label>
                             <textarea id="ignoreReasonInput" class="form-control form-control-sm" rows="3" th:placeholder="#{accounting.modal.ignoreReasonPlaceholder}" placeholder="例: 翌月合算請求のため当月連携対象外" required></textarea>
                         </div>
                     </form>
@@ -343,7 +343,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" th:text="#{accounting.modal.jobDetailTitle}">ジョブ詳細</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <div id="jobDetailInfo"></div>
@@ -376,13 +376,13 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" id="mappingModalTitle" th:text="#{accounting.modal.mappingTitle}">マッピング設定</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="mappingForm">
                         <input type="hidden" id="modalConnId">
                         <div class="mb-3">
-                            <label class="form-label small fw-bold" th:text="#{accounting.modal.objectType}">オブジェクト種別</label>
+                            <label class="form-label small fw-bold" th:text="#{accounting.modal.objectType}" for="modalObjectType">オブジェクト種別</label>
                             <select id="modalObjectType" class="form-select form-select-sm" required>
                                 <option value="CUSTOMER_PARTNER" th:text="#{accounting.objectType.CUSTOMER_PARTNER}">顧客取引先</option>
                                 <option value="BP_PARTNER" th:text="#{accounting.objectType.BP_PARTNER}">BP取引先</option>
@@ -401,21 +401,21 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small fw-bold" th:text="#{accounting.modal.internalCode}">内部キー / コード</label>
+                            <label class="form-label small fw-bold" th:text="#{accounting.modal.internalCode}" for="modalInternalSelect">内部キー / コード</label>
                             <!-- 顧客・BP会社・固定キーは名前で選べる（#1177）。候補が無い種別では隠れる -->
                             <select id="modalInternalSelect" class="form-select form-select-sm mb-1" style="display:none;"></select>
-                            <input type="text" id="modalInternalCode" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.internalCodePlaceholder}" placeholder="例: CUST-001 / SALES_DEFAULT" required>
+                            <input type="text" id="modalInternalCode" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.internalCodePlaceholder}" placeholder="例: CUST-001 / SALES_DEFAULT" required th:aria-label="#{accounting.modal.internalCodePlaceholder}">
                             <div class="form-text" th:text="#{accounting.modal.internalCodeHint}">内部キーは種別ごとに決まっています。</div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small fw-bold" th:text="#{accounting.modal.externalId}">外部システムID</label>
+                            <label class="form-label small fw-bold" th:text="#{accounting.modal.externalId}" for="modalExternalSelect">外部システムID</label>
                             <!-- freeeの勘定科目・税区分・取引先は名前で選べる（#1177）。未接続時は手入力 -->
                             <select id="modalExternalSelect" class="form-select form-select-sm mb-1" style="display:none;"></select>
-                            <input type="text" id="modalExternalId" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.externalIdPlaceholder}" placeholder="freee側のID (例: 1001)" required>
+                            <input type="text" id="modalExternalId" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.externalIdPlaceholder}" placeholder="freee側のID (例: 1001)" required th:aria-label="#{accounting.modal.externalIdPlaceholder}">
                             <div class="form-text" id="modalExternalHint" th:text="#{accounting.modal.manualEntryHint}">一覧に無い場合は下の欄へ直接入力できます。</div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small fw-bold" th:text="#{accounting.modal.externalCode}">外部システムコード / 名称</label>
+                            <label class="form-label small fw-bold" th:text="#{accounting.modal.externalCode}" for="modalExternalCode">外部システムコード / 名称</label>
                             <input type="text" id="modalExternalCode" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.externalCodePlaceholder}" placeholder="例: 売上高 / 課税売上10%">
                         </div>
                     </form>

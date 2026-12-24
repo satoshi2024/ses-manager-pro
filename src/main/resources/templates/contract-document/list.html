@@ -26,7 +26,7 @@
       <div class="card-body p-3">
           <form class="row g-3 align-items-end" id="searchForm">
               <div class="col-md-6">
-                  <label class="form-label text-muted small mb-1" th:text="#{contractDocument.selectContract}">対象の契約を選択</label>
+                  <label class="form-label text-muted small mb-1" th:text="#{contractDocument.selectContract}" for="contractIdSelect">対象の契約を選択</label>
                   <select class="form-select form-select-sm border-theme" id="contractIdSelect" onchange="loadDocuments()">
                       <option value="" th:text="#{contractDocument.selectContractPlaceholder}">契約を選択...</option>
                   </select>
@@ -81,23 +81,23 @@
               <div class="modal-body p-4">
                   <form id="createDocForm">
                       <div class="mb-3">
-                          <label class="form-label text-muted small" th:text="#{contractDocument.contract}">契約</label>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.contract}" for="newDocContractId">契約</label>
                           <select id="newDocContractId" class="form-select border-theme" required>
                               <option value="" th:text="#{common.select}">選択してください</option>
                           </select>
                       </div>
                       <div class="mb-3">
-                          <label class="form-label text-muted small" th:text="#{contractDocument.template}">テンプレート</label>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.template}" for="newDocTemplateId">テンプレート</label>
                           <select id="newDocTemplateId" class="form-select border-theme" required>
                               <option value="" th:text="#{common.select}">選択してください</option>
                           </select>
                       </div>
                       <div class="mb-3">
-                          <label class="form-label text-muted small" th:text="#{contractDocument.recipientName}">宛先名</label>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.recipientName}" for="newDocRecipientName">宛先名</label>
                           <input type="text" id="newDocRecipientName" class="form-control border-theme" maxlength="100" required>
                       </div>
                       <div class="mb-3">
-                          <label class="form-label text-muted small" th:text="#{contractDocument.recipientEmail}">メールアドレス</label>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.recipientEmail}" for="newDocRecipientEmail">メールアドレス</label>
                           <input type="email" id="newDocRecipientEmail" class="form-control border-theme" maxlength="200" required>
                       </div>
                   </form>
@@ -160,23 +160,23 @@
                       <h6 class="mb-3" th:text="#{contractDocument.templateCreateTitle}">テンプレート新規作成</h6>
                       <form id="createTemplateForm">
                           <div class="mb-2">
-                              <label class="form-label small text-muted" th:text="#{contractDocument.name}">名前</label>
+                              <label class="form-label small text-muted" th:text="#{contractDocument.name}" for="newTplName">名前</label>
                               <input type="text" id="newTplName" class="form-control form-control-sm border-theme" maxlength="200" required>
                           </div>
                           <div class="mb-2">
-                              <label class="form-label small text-muted" th:text="#{contractDocument.type}">タイプ</label>
+                              <label class="form-label small text-muted" th:text="#{contractDocument.type}" for="newTplType">タイプ</label>
                               <input type="text" id="newTplType" class="form-control form-control-sm border-theme" maxlength="30" required>
                           </div>
                           <div class="row g-2 mb-2">
                               <div class="col-md-6">
-                                  <label class="form-label small text-muted" th:text="#{contractTemplate.audience}">テンプレート種別</label>
+                                  <label class="form-label small text-muted" th:text="#{contractTemplate.audience}" for="newTplAudience">テンプレート種別</label>
                                   <select id="newTplAudience" class="form-select form-select-sm border-theme" onchange="loadTemplateFields()">
                                       <option value="CUSTOMER" th:text="#{contractTemplate.audienceCustomer}">顧客向け</option>
                                       <option value="BP" th:text="#{contractTemplate.audienceBp}">BP向け</option>
                                   </select>
                               </div>
                               <div class="col-md-6">
-                                  <label class="form-label small text-muted" th:text="#{contractTemplate.paperSize}">用紙サイズ</label>
+                                  <label class="form-label small text-muted" th:text="#{contractTemplate.paperSize}" for="newTplPaperSize">用紙サイズ</label>
                                   <select id="newTplPaperSize" class="form-select form-select-sm border-theme">
                                       <option value="A4">A4</option>
                                       <option value="A5">A5</option>
@@ -185,7 +185,7 @@
                               </div>
                           </div>
                           <div class="mb-2">
-                              <label class="form-label small text-muted" th:text="#{contractDocument.htmlContent}">HTMLコンテンツ</label>
+                              <label class="form-label small text-muted" th:text="#{contractDocument.htmlContent}" for="newTplHtml">HTMLコンテンツ</label>
                               <textarea id="newTplHtml" class="form-control form-control-sm border-theme" rows="5" required></textarea>
                           </div>
                           <div class="mb-2">

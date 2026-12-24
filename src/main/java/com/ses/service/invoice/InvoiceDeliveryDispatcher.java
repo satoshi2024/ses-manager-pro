@@ -111,6 +111,10 @@ public class InvoiceDeliveryDispatcher {
     /** 送付メールの本文。どの請求書か分かるよう番号・金額・支払期限を必ず入れる（#1125）。 */
     static String invoiceMailBody(InvoiceDetailDto detail) {
         StringBuilder body = new StringBuilder();
+        // #1231: 本文にも発行法人名を入れ、どの会社からの請求書か分かるようにする。
+        if (detail.getCompanyName() != null && !detail.getCompanyName().isBlank()) {
+            body.append(detail.getCompanyName().trim()).append("\n\n");
+        }
         body.append("請求書を添付いたします。ご確認をお願いいたします。\n\n");
         body.append("請求書番号: ").append(detail.getInvoiceNo() == null ? "-" : detail.getInvoiceNo()).append("\n");
         java.math.BigDecimal total = detail.getEffectiveTotal() != null

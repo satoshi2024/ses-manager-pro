@@ -11,8 +11,8 @@ const QUOTATION_TRANSITIONS = {
 let quotationRecordsById = {};
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadQuotations(1);
-    document.getElementById('btnSearchQuotation').addEventListener('click', () => loadQuotations(1));
+    loadQuotations(SES.listState.page());
+    document.getElementById('btnSearchQuotation').addEventListener('click', () => { SES.listState.sync(1); loadQuotations(1); });
     // 検索欄でEnterを押したときも検索する（契約管理・書類保管など他一覧と同じsubmit方式 / #182）。
     // IME変換確定のEnterではブラウザがform submitを発火しないため、変換中Enterで誤検索しない。
     document.getElementById('searchForm').addEventListener('submit', (event) => {
@@ -235,7 +235,11 @@ function loadQuotations(page = 1) {
     if (status) url += '&status=' + encodeURIComponent(status);
 
     fetch(url).then(res => res.json()).then(data => {
-        if (data.code !== 200) return;
+        if (data.code !== 200) {
+            // 空の表のままにせず、失敗と再試行を残す（#1232）
+            SES.listLoadError.show('#quotationTable tbody', 7, function() { loadQuotations(page); });
+            return;
+        }
         const tbody = document.querySelector('#quotationTable tbody');
         tbody.innerHTML = '';
         
@@ -298,6 +302,9 @@ function loadQuotations(page = 1) {
         if (data.data.total !== undefined) {
             renderPagination(data.data, 'loadQuotations');
         }
+    }).catch(err => {
+        console.error('Failed to load quotations', err);
+        SES.listLoadError.show('#quotationTable tbody', 7, function() { loadQuotations(page); });
     });
 }
 

@@ -2,8 +2,12 @@
 'use strict';
 
 const CACHE_PREFIX = 'ses-pwa-shell-';
-// shell資産（pwa-queue.js・offline.html等）はcache優先で配るため、資産を変えたら版を上げて入れ替える。
-const CACHE_NAME = CACHE_PREFIX + 'v14';
+// shell資産（pwa-queue.js・offline.html等）はcache優先で配るため、資産を変えたらcache名を変えて入れ替える。
+// 版上げ忘れ防止（MB-26）: cache名の末尾はSHELL_ASSETS全件の内容ハッシュ
+// （各資産について「パス\n内容\n」を順にSHA-256へ入れた先頭12桁）。
+// 資産を変えたらこのハッシュも更新すること。PwaAssetContractTestが再計算して照合し、
+// 更新し忘れるとテストが落ちる。ハッシュが変われば版番号を上げ忘れても旧cacheは入れ替わる。
+const CACHE_NAME = CACHE_PREFIX + 'v15-63f0979874f4';
 const SHELL_ASSETS = [
     '/manifest.webmanifest',
     '/offline.html',

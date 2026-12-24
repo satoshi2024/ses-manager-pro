@@ -106,8 +106,9 @@ public class TaskDueDateNotificationScheduler {
                 notificationService.publishToUser(
                         task.getAssigneeUserId(),
                         "TASK_OVERDUE",
-                        "タスク期限超過",
-                        "タスク「" + task.getTitle() + "」の期限が切れています (期限: " + task.getDueDate() + ")",
+                        // #1230: 題名・本文ともkey形式で保存する。
+                        com.ses.service.notification.NotificationMessageText.keyForm("notification.title.TASK_OVERDUE"),
+                        com.ses.service.notification.NotificationMessageText.keyForm("notification.msg.TASK_OVERDUE", task.getTitle(), task.getDueDate()),
                         com.ses.common.constant.NotificationLinks.task(task.getId()),
                         dedupeKey,
                         "todo"

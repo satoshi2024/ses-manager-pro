@@ -391,10 +391,12 @@ public class NotificationServiceImpl implements NotificationService {
             // 利用者入力や集約（阻害タスク名の連結等）を含む通知が列幅を超えると、
             // strict modeのinsert失敗で呼出元の業務transactionごとrollbackするため、
             // 保存直前に抜粋へ切り詰める。原文は各業務レコード側に残る。
-            // JSON形式の本文に自由文を埋める呼出元は、JSONを壊さないよう引数側で
-            // 先に切り詰めること（#734の却下・差戻し理由）。ここは最後の安全網。
-            notification.setTitle(truncateCodePoints(title, 200));
-            notification.setMessage(truncateCodePoints(message, 500));
+            // key形式（["key", 引数…]）はJSONを壊さず引数側を切り詰める
+            // （単純に切ると壊れたJSONが保存され、生JSONが表示されてしまう）。
+            notification.setTitle(com.ses.service.notification.NotificationMessageText
+                    .truncateForColumn(title, 200));
+            notification.setMessage(com.ses.service.notification.NotificationMessageText
+                    .truncateForColumn(message, 500));
             notification.setLinkUrl(linkUrl);
             notification.setMenuKey(menuKey);
             // 宛先ユーザーが明確な通知は、宛先の現在主所属へ固定する。NULLは全組織共通通知だけに残す。
@@ -442,14 +444,6 @@ public class NotificationServiceImpl implements NotificationService {
             // idempotent
             return null;
         }
-    }
-
-    /** 列幅（文字数）以内へcode point単位で切り、切った場合は末尾を「…」にする。代理対は割らない。 */
-    private static String truncateCodePoints(String value, int maxCodePoints) {
-        if (value == null || value.codePointCount(0, value.length()) <= maxCodePoints) {
-            return value;
-        }
-        return value.substring(0, value.offsetByCodePoints(0, maxCodePoints - 1)) + "…";
     }
 
     private String canonicalDedupeKey(Long userId, String dedupeKey) {

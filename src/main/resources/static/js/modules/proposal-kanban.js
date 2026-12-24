@@ -138,6 +138,27 @@ function isProposalStatusTransitionAllowed(oldStatus, newStatus) {
     return (PROPOSAL_STATUS_TRANSITIONS[oldStatus] || []).includes(newStatus);
 }
 
+/** 編集モーダルで開いている提案の現在のステータス（保存時に変更有無を比べる）。 */
+let proposalModalOriginalStatus = null;
+
+/**
+ * 編集モーダルのステータス候補を「現在値＋遷移可能な先」だけにする（#1239）。
+ * スマートフォンでドラッグできない場合の代替経路であり、遷移可否の最終判定は
+ * ドラッグと同じ PUT /api/proposals/{id}/status（サーバー側の遷移・担当範囲チェック）。
+ * 新規作成と終端ステータス（成約・見送り）では選べない。
+ */
+function renderProposalStatusOptions(currentStatus, editable) {
+    proposalModalOriginalStatus = currentStatus;
+    const select = $('#prop-status');
+    select.empty();
+    const candidates = [currentStatus].concat(editable ? (PROPOSAL_STATUS_TRANSITIONS[currentStatus] || []) : []);
+    candidates.forEach(status => {
+        select.append($('<option>').val(status).text(SES.i18n.e('proposalStatus', status)));
+    });
+    select.val(currentStatus);
+    select.prop('disabled', !editable || candidates.length <= 1);
+}
+
 function moveProposalCardBack(itemEl, fromCol, oldIndex) {
     const children = Array.from(fromCol.children).filter(child => child !== itemEl);
     const beforeNode = children[oldIndex] || null;
@@ -357,7 +378,7 @@ function createKanbanCard(item) {
     
     return `
         <div class="kanban-card" data-id="${item.id}" onclick="viewProposalDetail(${item.id})">
-            <div class="kanban-card-title">${SES.escapeHtml(item.projectName || SES.i18n.t('js.kanban.project_tbd'))}</div>
+            <button type="button" class="kanban-card-title kanban-card-open" onclick="event.stopPropagation(); viewProposalDetail(${item.id})">${SES.escapeHtml(item.projectName || SES.i18n.t('js.kanban.project_tbd'))}</button>
 
             <div class="kanban-card-subtitle">
                 <div class="avatar bg-gradient-purple text-white rounded-circle d-flex justify-content-center align-items-center me-2" style="width: 24px; height: 24px; font-size: 0.6rem;">
@@ -542,8 +563,8 @@ function viewProposalDetail(id) {
                 $('#prop-proposalEmailText').val(p.proposalEmailText || '');
                 $('#prop-matchReason').val(p.matchReason || '');
                 $('#prop-aiMatchScore').val(p.aiMatchScore || '');
-                // 選考ステータスは実際の値を出す（固定の「書類選考中」ではない。#302）。
-                $('#prop-status').val(SES.i18n.e('proposalStatus', p.status));
+                // 選考ステータスは実際の値を出し、遷移可能な先だけ選べる（#302・#1239）。
+                renderProposalStatusOptions(p.status, true);
                 $('#btn-save-proposal-label').text(SES.i18n.t('common.update'));
 
                 $('#proposalModalLabel').text(SES.i18n.t('kanban.proposal.modal.edit') || '提案編集');
@@ -586,6 +607,14 @@ function saveProposal() {
 
     const method = id ? 'PUT' : 'POST';
     const url = id ? `/api/proposals/${id}` : '/api/proposals';
+    // 編集モーダルでステータスを変えた場合だけ、保存後にドラッグと同じAPIで遷移させる（#1239）。
+    // 候補は遷移可能な先だけに絞ってあるが、遷移・担当範囲の最終判定はサーバー側。
+    const selectedStatus = $('#prop-status').val();
+    const statusChange = (id && proposalModalOriginalStatus && selectedStatus
+            && selectedStatus !== proposalModalOriginalStatus
+            && isProposalStatusTransitionAllowed(proposalModalOriginalStatus, selectedStatus))
+        ? { proposalId: id, from: proposalModalOriginalStatus, to: selectedStatus }
+        : null;
 
     let checkUrl = `/api/proposals/duplicate-check?engineerId=${engineerId}&projectId=${projectId}`;
     if (id) {
@@ -613,24 +642,25 @@ function saveProposal() {
                     cancelButtonText: SES.i18n.t('common.cancel')
                 }).then((result) => {
                     if (result.isConfirmed) {
-                        doSaveProposal(url, method, data);
+                        doSaveProposal(url, method, data, statusChange);
                     } else {
                         $btn.prop('disabled', false);
                     }
                 });
             } else {
-                doSaveProposal(url, method, data);
+                doSaveProposal(url, method, data, statusChange);
             }
         },
         error: function(err) {
             console.error(err);
-            doSaveProposal(url, method, data);
+            doSaveProposal(url, method, data, statusChange);
         }
     });
 }
 
-function doSaveProposal(url, method, data) {
+function doSaveProposal(url, method, data, statusChange) {
     const $btn = $('#btn-save-proposal');
+    let statusChangePending = false;
     $.ajax({
         url: url,
         method: method,
@@ -638,11 +668,12 @@ function doSaveProposal(url, method, data) {
         data: JSON.stringify(data),
         success: function(res) {
             if (res.code === 200) {
-                Toast.success(SES.i18n.t(method === 'PUT' ? 'js.kanban.success.update' : 'js.kanban.success.register'));
-                bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).hide();
-                $('#proposal-form')[0].reset();
-                $('#prop-id').val(''); // clear id
-                loadKanbanData(); // Refresh board
+                if (statusChange) {
+                    statusChangePending = true;
+                    changeProposalStatusFromModal(statusChange, method);
+                    return;
+                }
+                finishProposalSave(method);
             } else {
                 Toast.error(res.message || SES.i18n.t(method === 'PUT' ? 'js.kanban.error.update' : 'js.kanban.error.register'));
             }
@@ -654,6 +685,63 @@ function doSaveProposal(url, method, data) {
             Toast.error(serverMessage || SES.i18n.t('js.common.error_network'));
         },
         complete: function() {
+            // ステータス遷移の応答待ちの間は二重保存させない。
+            if (!statusChangePending) $btn.prop('disabled', false);
+        }
+    });
+}
+
+function finishProposalSave(method) {
+    Toast.success(SES.i18n.t(method === 'PUT' ? 'js.kanban.success.update' : 'js.kanban.success.register'));
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).hide();
+    $('#proposal-form')[0].reset();
+    $('#prop-id').val(''); // clear id
+    proposalModalOriginalStatus = null;
+    loadKanbanData(); // Refresh board
+}
+
+/**
+ * 編集モーダルからのステータス遷移（#1239）。ドラッグと同じAPI・同じサーバー判定を使う。
+ * 項目の保存は済んでいるため、遷移に失敗したらモーダルを開いたまま理由を出し、
+ * 板だけ再取得する（保存済みの項目を未保存のように見せない）。
+ */
+function changeProposalStatusFromModal(statusChange, method) {
+    const $btn = $('#btn-save-proposal');
+    $.ajax({
+        url: `/api/proposals/${statusChange.proposalId}/status`,
+        method: 'PUT',
+        contentType: 'application/json',
+        data: JSON.stringify({ status: statusChange.to }),
+        success: function(res) {
+            if (res.code === 200) {
+                finishProposalSave(method);
+                if (statusChange.to === '成約') {
+                    // 契約ドラフトはサーバー側で自動生成済み。ドラッグ時と同じ確認導線を出す。
+                    Swal.fire({
+                        title: SES.i18n.t('js.kanban.won.title'),
+                        text: SES.i18n.t('js.kanban.won.text'),
+                        icon: 'success',
+                        showCancelButton: true,
+                        confirmButtonText: SES.i18n.t('js.kanban.won.confirm'),
+                        cancelButtonText: SES.i18n.t('js.kanban.won.cancel')
+                    }).then((result) => {
+                        if (result.isConfirmed) {
+                            window.location.href = '/contract/list';
+                        }
+                    });
+                }
+            } else {
+                Toast.error(res.message || SES.i18n.t('js.kanban.error.update'));
+                loadKanbanData();
+            }
+        },
+        error: function(xhr) {
+            console.error(xhr);
+            const serverMessage = xhr && xhr.responseJSON && xhr.responseJSON.message;
+            Toast.error(serverMessage || SES.i18n.t('js.common.error_network'));
+            loadKanbanData();
+        },
+        complete: function() {
             $btn.prop('disabled', false);
         }
     });
@@ -662,7 +750,7 @@ function doSaveProposal(url, method, data) {
 function openNewProposalModal() {
     $('#proposal-form')[0].reset();
     $('#prop-id').val('');
-    $('#prop-status').val(SES.i18n.e('proposalStatus', '書類選考中'));
+    renderProposalStatusOptions('書類選考中', false);
     $('#btn-save-proposal-label').text(SES.i18n.t('common.register'));
     $('#proposalModalLabel').text(SES.i18n.t('kanban.proposal.modal.new') || '新規提案作成');
     bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).show();

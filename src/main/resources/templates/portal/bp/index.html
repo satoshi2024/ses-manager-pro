@@ -150,7 +150,7 @@
                 <p th:text="#{portal.bp.submission.guide}">請求書または作業報告書のPDFを選択してください（10MBまで）。</p>
                 <div class="mb-3">
                     <input type="file" class="form-control" id="submissionFile" accept=".pdf,.PDF" required
-                           aria-required="true">
+                           aria-required="true" th:aria-label="#{a11y.fileSelect}">
                 </div>
                 <div class="portal-list" id="submissionList"></div>
             </div>
@@ -177,7 +177,7 @@
                 <p th:text="#{bpOrder.ackUploadGuide}">注文請書のPDFを選択してください。提出すると受領済みになります。</p>
                 <div class="mb-3">
                     <input type="file" class="form-control" id="bpOrderAckFile" accept=".pdf,.PDF" required
-                           aria-required="true">
+                           aria-required="true" th:aria-label="#{a11y.fileSelect}">
                 </div>
             </div>
             <div class="modal-footer">

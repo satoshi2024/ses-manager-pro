@@ -48,8 +48,8 @@ import java.util.Set;
  *  - 抵触日未入力ではfinding（due_date=計算値）と抵触日通知（計算値）が同じ日付・段階・宛先に
  *    なるため、両経路でdedupeKeyを共有し1件だけ送る。登録値と計算値が食い違うmismatchは
  *    日付が異なるので両方送る（同一契約×事業所/組織×抵触日×段階×宛先で1件）。
- *  - 通知文は内部コードではなく表示名のmessage keyで作る（#1223）。通知は他の定時通知と同じく
- *    日本語で保存するが、文言は4言語bundleにキーで持つ。
+ *  - 通知文は内部コードではなく表示名のmessage keyで作る（#1223）。題名・本文とも
+ *    key形式で保存し、表示時に閲覧者の言語で解決する（#1230）。
  */
 @Slf4j
 @Service
@@ -306,9 +306,11 @@ public class ComplianceDeadlineServiceImpl implements ComplianceDeadlineService 
     private boolean publish(ComplianceFinding finding, Contract contract, int stageDays, Long userId) {
         String labelKey = FINDING_LABEL_KEYS.getOrDefault(finding.getCode(),
                 "compliance.deadline.label.unknown");
-        String title = message("compliance.deadline.notification.title");
-        String message = message("compliance.deadline.notification.message",
-                contractNo(contract), message(labelKey), stageDays, finding.getDueDate());
+        // #1230: 生成時の言語で解決して保存せず、題名・本文ともkey形式で保存する。
+        // 指摘名は表示名でなく文言keyのまま引数に入れ、表示時に解決する。
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("compliance.deadline.notification.title");
+        String message = com.ses.service.notification.NotificationMessageText.keyForm("compliance.deadline.notification.message",
+                contractNo(contract), labelKey, stageDays, finding.getDueDate());
         String kind = limitationKind(finding);
         // 抵触日系findingは抵触日通知とdedupeKeyを共有する。未入力時はdue_date（計算値）と
         // 抵触日通知の日付（計算値）が一致し、同一段階・同一宛先ではどちらか1件だけ送る。
@@ -333,15 +335,15 @@ public class ComplianceDeadlineServiceImpl implements ComplianceDeadlineService 
                 }
             }
         }
-        String kindLabel = message(LIMITATION_WORKPLACE.equals(kind)
+        String kindLabelKey = LIMITATION_WORKPLACE.equals(kind)
                 ? "compliance.deadline.limitation.workplace"
-                : "compliance.deadline.limitation.organization");
-        String title = message("compliance.deadline.limitation.title");
+                : "compliance.deadline.limitation.organization";
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("compliance.deadline.limitation.title");
         String message = STAGE_OVERDUE.equals(stage)
-                ? message("compliance.deadline.limitation.overdueMessage",
-                        contractNo(contract), kindLabel, limitationDate)
-                : message("compliance.deadline.limitation.message",
-                        contractNo(contract), kindLabel, stage, limitationDate);
+                ? com.ses.service.notification.NotificationMessageText.keyForm("compliance.deadline.limitation.overdueMessage",
+                        contractNo(contract), kindLabelKey, limitationDate)
+                : com.ses.service.notification.NotificationMessageText.keyForm("compliance.deadline.limitation.message",
+                        contractNo(contract), kindLabelKey, stage, limitationDate);
         String dedupeKey = limitationDedupeKey(contract.getId(), kind, limitationDate, stage, userId);
         return publishOnce(userId, title, message, contract.getId(), dedupeKey);
     }

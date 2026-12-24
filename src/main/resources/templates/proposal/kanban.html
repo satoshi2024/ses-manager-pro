@@ -109,13 +109,13 @@
                 <div class="modal-body">
                     <input type="hidden" id="mail-proposalId">
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{kanban.proposal.mail.template}">テンプレート</label>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.mail.template}" for="mail-template">テンプレート</label>
                         <select class="form-select bg-dark border-secondary text-light" id="mail-template">
                             <option value="" th:text="#{kanban.proposal.mail.template.select}">テンプレートを選択</option>
                         </select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label text-muted small" th:text="#{kanban.proposal.mail.to}">宛先（空欄時は顧客担当者メール）</label>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.mail.to}" for="mail-to">宛先（空欄時は顧客担当者メール）</label>
                         <input type="email" class="form-control bg-dark border-secondary text-light" id="mail-to" th:placeholder="#{kanban.proposal.mail.to.placeholder}" placeholder="client@example.com">
                     </div>
                     <div class="text-muted small">
@@ -167,12 +167,12 @@
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.template}">様式</label>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.template}" for="skillsheet-template">様式</label>
                         <select class="form-select bg-dark border-secondary text-light" id="skillsheet-template">
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.format}">出力形式</label>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.format}" for="skillsheet-format">出力形式</label>
                         <select class="form-select bg-dark border-secondary text-light" id="skillsheet-format">
                             <option value="PDF">PDF</option>
                             <option value="EXCEL">Excel</option>
@@ -200,25 +200,29 @@
                         <input type="hidden" id="prop-id">
                         <input type="hidden" id="prop-sourceOpportunityId">
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{proposal.engineer}">対象要員</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="prop-engineerId"><th:block th:text="#{proposal.engineer}">対象要員</th:block> <span class="text-danger">*</span></label>
                             <select id="prop-engineerId" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <option value="" th:text="#{proposal.engineer.select}">要員を選択...</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small"><th:block th:text="#{proposal.project}">提案先案件</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" for="prop-projectId"><th:block th:text="#{proposal.project}">提案先案件</th:block> <span class="text-danger">*</span></label>
                             <select id="prop-projectId" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <option value="" th:text="#{proposal.project.select}">案件を選択...</option>
                             </select>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{proposal.proposedPrice}">提案単価 (円)</label>
+                                <label class="form-label text-muted small" th:text="#{proposal.proposedPrice}" for="prop-proposedUnitPrice">提案単価 (円)</label>
                                 <input type="number" id="prop-proposedUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{proposal.unitPrice.placeholder}" placeholder="例: 800000" min="0" max="9999999999" step="1">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{proposal.status}">選考ステータス</label>
-                                <input type="text" id="prop-status" class="form-control form-control-dark bg-secondary text-white border-dark" th:value="#{proposal.status.documentScreening}" value="書類選考中" readonly>
+                                <label class="form-label text-muted small" th:text="#{proposal.status}" for="prop-status">選考ステータス</label>
+                                <!-- スマートフォンではドラッグで列を移せない場合があるため、編集の窓でも
+                                     遷移可能なステータスを選べる（#1239）。候補はJSが現在値＋遷移先だけを出す。 -->
+                                <select id="prop-status" class="form-select form-select-dark bg-secondary text-white border-dark" disabled>
+                                    <option value="書類選考中" th:text="#{proposal.status.documentScreening}">書類選考中</option>
+                                </select>
                             </div>
                         </div>
                         <!-- #724 AI-02: 提案の下書きは外部AI許可時だけ。local provider（mock/rule）では架空の下書きを出さないためボタン自体を出さない -->
@@ -228,15 +232,15 @@
                             </button>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{proposal.emailText}">提案メール下書き</label>
+                            <label class="form-label text-muted small" th:text="#{proposal.emailText}" for="prop-proposalEmailText">提案メール下書き</label>
                             <textarea id="prop-proposalEmailText" class="form-control form-control-dark bg-secondary text-white border-dark" rows="4"></textarea>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{proposal.matchReason}">マッチング理由</label>
+                            <label class="form-label text-muted small" th:text="#{proposal.matchReason}" for="prop-matchReason">マッチング理由</label>
                             <textarea id="prop-matchReason" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{proposal.aiMatchScore}">AIマッチスコア</label>
+                            <label class="form-label text-muted small" th:text="#{proposal.aiMatchScore}" for="prop-aiMatchScore">AIマッチスコア</label>
                             <input type="number" id="prop-aiMatchScore" class="form-control form-control-dark bg-secondary text-white border-dark" readonly>
                         </div>
                     </form>

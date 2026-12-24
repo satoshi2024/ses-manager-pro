@@ -19,7 +19,10 @@
         article dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0 0; text-align: left; }
         article dt { color: #94a3b8; }
         article dd { margin: 0; overflow-wrap: anywhere; }
-        #offline-drafts[hidden], #offline-restore-auth[hidden], #offline-restore-unavailable[hidden] { display: none; }
+        #offline-drafts[hidden], #offline-restore-auth[hidden], #offline-restore-unavailable[hidden], #offline-leave-warning[hidden] { display: none; }
+        nav { margin-top: 20px; display: flex; gap: 16px; justify-content: center; }
+        nav a { color: #7dd3fc; }
+        article button { margin: 8px 8px 0 0; padding: 8px 12px; }
     </style>
 </head>
 <body>
@@ -29,7 +32,7 @@
   無い場合は下の日本語（ja の bundle と同じ文字列）を表示する（RB-I18N P3-N4-6）。
 -->
 <main>
-    <h1 data-pwa-text="pwa.offline.heading">現在オフラインです</h1>
+    <h1 id="offline-heading" data-pwa-text="pwa.offline.heading">現在オフラインです</h1>
     <p data-pwa-text="pwa.offline.lockedNotice">保存済みの下書きはロックされています。通常の再読み込みでは表示・送信されません。通信が回復した後、パスワードを再確認し、復元を明示してください（パスワードでログインしている場合だけ復元できます）。</p>
     <button type="button" onclick="location.reload()" data-pwa-text="pwa.offline.reload">再読み込み</button>
     <section id="offline-restore" aria-live="polite">
@@ -46,7 +49,12 @@
     <section id="offline-drafts" aria-live="polite" hidden>
         <h2 data-pwa-text="pwa.offline.draftsHeading">この端末に保存した下書き</h2>
         <div id="offline-draft-list"></div>
+        <p id="offline-leave-warning" hidden data-pwa-text="pwa.offline.leaveWarning">この画面を離れると、残っている下書きは再びロックされます。競合を解決してから戻ってください。</p>
     </section>
+    <nav>
+        <a href="/my/timesheet" data-pwa-text="pwa.offline.backToTimesheet">作業報告へ戻る</a>
+        <a href="/" data-pwa-text="pwa.offline.backToTop">トップへ戻る</a>
+    </nav>
 </main>
 <script src="/js/pwa-queue.js"></script>
 <script>
@@ -85,7 +93,7 @@
         const fieldLabels = {
             attendance: { workDate: dateLabel, clockIn: T('pwa.offline.field.clockIn', '出勤'), clockOut: T('pwa.offline.field.clockOut', '退勤'),
                 breakMinutes: breakLabel, workType: T('pwa.offline.field.workType', '勤務区分'), workplaceType: T('pwa.offline.field.workplaceType', '勤務場所') },
-            timesheet: { workDate: dateLabel, startTime: T('pwa.offline.field.startTime', '開始'), endTime: T('pwa.offline.field.endTime', '終了'), breakMinutes: breakLabel },
+            timesheet: { workDate: dateLabel, startTime: T('pwa.offline.field.startTime', '開始'), endTime: T('pwa.offline.field.endTime', '終了'), breakMinutes: breakLabel, remarks: T('pwa.queue.field.remarks', '備考') },
             expense: { expenseDate: dateLabel, category: T('pwa.offline.field.category', '費目'), amount: T('pwa.offline.field.amount', '金額') }
         };
         function formatAmount(value) {
@@ -94,16 +102,51 @@
             catch (_) { formatted = new Intl.NumberFormat('ja-JP').format(Number(value)); }
             return T('pwa.offline.amount', '{0}円', formatted);
         }
+        const leaveWarning = document.getElementById('offline-leave-warning');
         function clearDrafts() {
             list.replaceChildren();
             section.hidden = true;
+            if (leaveWarning) leaveWarning.hidden = true;
             confirmRestore.hidden = true;
             password.value = '';
         }
+        function valueText(value) {
+            if (value === undefined || value === null || value === '') return T('pwa.queue.emptyValue', '（未入力）');
+            if (Array.isArray(value)) return value.map(valueText).join('、');
+            if (typeof value === 'object') return T('pwa.queue.emptyValue', '（未入力）');
+            return String(value);
+        }
+        async function reloadDrafts() {
+            const drafts = await window.SES.pwaQueue.getOfflineDrafts();
+            showDrafts(drafts);
+            if (!drafts.length) {
+                status.textContent = T('pwa.offline.resolvedAll', '下書きの処理が完了しました。');
+            }
+        }
+        function draftButton(label, action, draft) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label;
+            button.addEventListener('click', async function() {
+                button.disabled = true;
+                try {
+                    await window.SES.pwaQueue[action](draft.clientRequestId);
+                    await reloadDrafts();
+                } catch (_) {
+                    status.textContent = T('pwa.offline.restoreFailed', '復元できませんでした。下書きはロックされたままです。再認証からやり直してください。');
+                } finally {
+                    button.disabled = false;
+                }
+            });
+            return button;
+        }
         function showDrafts(drafts) {
+            const keepConfirmHidden = confirmRestore.hidden;
             clearDrafts();
+            confirmRestore.hidden = keepConfirmHidden;
             if (!drafts.length) { status.textContent = T('pwa.offline.noDrafts', '復元できる下書きがありません。'); return; }
             section.hidden = false;
+            if (leaveWarning) leaveWarning.hidden = false;
             drafts.forEach(function(draft) {
                 const article = document.createElement('article');
                 const heading = document.createElement('h3');
@@ -129,6 +172,36 @@
                     note.textContent = T('pwa.offline.changeRequestNote', '申請内容は通信回復後にログインして確認してください。');
                     article.appendChild(note);
                 }
+                // 競合はこの画面で解決できるようにする。離れると再びロックされるため（#1241）。
+                if (draft.status === 'CONFLICT' && draft.conflict) {
+                    const diffLabels = Object.assign({}, labels || {}, {
+                        clockIn: T('pwa.offline.field.clockIn', '出勤'),
+                        clockOut: T('pwa.offline.field.clockOut', '退勤'),
+                        remarks: T('pwa.queue.field.remarks', '備考')
+                    });
+                    const diffs = (draft.conflict.fields || []).filter(function(field) {
+                        return diffLabels[field.name]
+                            && JSON.stringify(field.serverValue ?? null) !== JSON.stringify(field.clientValue ?? null);
+                    });
+                    if (diffs.length) {
+                        const listEl = document.createElement('ul');
+                        diffs.forEach(function(field) {
+                            const item = document.createElement('li');
+                            item.textContent = `${diffLabels[field.name]}: `
+                                + `${T('pwa.queue.serverVersion', 'サーバー（現在）')}「${valueText(field.serverValue)}」 / `
+                                + `${T('pwa.queue.deviceVersion', '端末（あなたの入力）')}「${valueText(field.clientValue)}」`;
+                            listEl.appendChild(item);
+                        });
+                        article.appendChild(listEl);
+                    }
+                    article.appendChild(draftButton(T('pwa.queue.refreshServer', 'サーバーの最新内容を確認'), 'refreshDraft', draft));
+                    if (draft.conflict.serverVersion !== undefined && draft.conflict.serverVersion !== null) {
+                        article.appendChild(draftButton(T('pwa.queue.reapply', '端末の内容で送り直す'), 'reapplyDraft', draft));
+                    }
+                    article.appendChild(draftButton(T('pwa.queue.discardDevice', 'サーバーの内容を残す'), 'discardDraft', draft));
+                } else if (draft.status === 'PENDING') {
+                    article.appendChild(draftButton(T('pwa.queue.discardAndReenter', '破棄して再入力'), 'discardDraft', draft));
+                }
                 list.appendChild(article);
             });
         }
@@ -146,7 +219,14 @@
             password.disabled = !enabled;
             reauth.disabled = !enabled;
         }
+        const heading = document.getElementById('offline-heading');
         function updateNetwork() {
+            // 通信が戻っているのに「現在オフラインです」のままにしない（#1241）。
+            if (heading) {
+                heading.textContent = navigator.onLine
+                    ? T('pwa.offline.headingOnline', '下書きの復元')
+                    : T('pwa.offline.heading', '現在オフラインです');
+            }
             applyAvailability();
             if (!navigator.onLine) status.textContent = T('pwa.offline.needNetwork', '再認証には通信が必要です。下書きはロック中です。');
             else if (restoreAvailability === false) status.textContent = '';
