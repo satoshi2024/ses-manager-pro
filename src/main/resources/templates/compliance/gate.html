@@ -241,11 +241,11 @@
             <div class="modal-body">
                 <div class="mb-2">
                     <label class="form-label small" th:text="#{compliance.gate.mapping.code}" for="mappingCodeInput">マッピングコード</label>
-                    <input id="mappingCodeInput" class="form-control bg-dark text-light" type="text" value="G2-MAPPING" readonly>
+                    <input id="mappingCodeInput" class="form-control bg-dark text-light" type="text" value="G2-MAPPING" maxlength="100" readonly>
                 </div>
                 <div class="mb-2">
                     <label class="form-label small" th:text="#{compliance.gate.mapping.version}" for="mappingVersionInput">バージョン</label>
-                    <input id="mappingVersionInput" class="form-control bg-dark text-light" type="text">
+                    <input id="mappingVersionInput" class="form-control bg-dark text-light" type="text" maxlength="50">
                 </div>
                 <div class="mb-2">
                     <label class="form-label small" th:text="#{compliance.gate.mapping.effectiveFrom}" for="mappingEffectiveFromInput">開始日</label>

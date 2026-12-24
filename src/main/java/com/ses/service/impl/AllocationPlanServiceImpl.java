@@ -110,7 +110,7 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
         }
 
         if (over) {
-            requestExceptionApproval(allocationMapper.selectById(allocation.getId()));
+            createExceptionApproval(allocationMapper.selectById(allocation.getId()));
         }
         return allocationMapper.selectById(allocation.getId());
     }
@@ -143,17 +143,27 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
             throw BusinessException.of(400, "error.staffing.invalidTransition",
                     allocation.getStatus(), STATUS_CONFIRMED);
         }
-        if (allocation.getExceptionReason() != null || allocation.getApprovalRequestId() != null) {
-            requireApprovedException(allocation);
-        }
         // 確定済み期間行が無いと期間行FOR UPDATEだけでは直列化できないため、
         // 要員行をセンチネルとして先にロックする（S12-P1-01）。
         lockEngineerForConfirm(allocation.getEngineerId());
         // ロック付きで再検証（読んでから書くまでの競合防止。design §5.4）
         boolean over = isOverAllocated(allocation.getEngineerId(), allocation.getStartDate(),
                 normalizedEnd(allocation), allocation.getAllocationPercent(), allocation.getId(), true);
-        if (over && (allocation.getExceptionReason() == null || !isExceptionApproved(allocation))) {
-            throw BusinessException.of(400, "error.staffing.overAllocation");
+        if (over) {
+            // 例外承認が要るのは確定時点で実際に過配賦の場合だけ。保存時点で過配賦
+            // だった下書きでも、他配置の破棄等で100%以下に戻っていればそのまま確定できる。
+            if (allocation.getExceptionReason() == null || allocation.getExceptionReason().isBlank()) {
+                throw BusinessException.of(400, "error.staffing.overAllocation");
+            }
+            String approvalStatus = exceptionApprovalStatus(allocation);
+            if (!"approved".equals(approvalStatus)) {
+                if (isApprovalPending(approvalStatus)) {
+                    throw BusinessException.of(400, "error.staffing.exceptionNotApproved");
+                }
+                // 未申請・却下・取下げ・競合: 保存し直さなくても「承認申請」から
+                // （再）申請できることを案内する（#1246）。
+                throw BusinessException.of(400, "error.staffing.exceptionApprovalRequestable");
+            }
         }
         int version = value(allocation.getVersion());
         int rows = allocationMapper.update(null, new LambdaUpdateWrapper<AllocationPlan>()
@@ -166,6 +176,51 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
         if (rows != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        return allocationMapper.selectById(id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AllocationPlan requestExceptionApproval(Long id) {
+        AllocationPlan allocation = require(id);
+        if (!STATUS_DRAFT.equals(allocation.getStatus())) {
+            throw BusinessException.of(400, "error.staffing.invalidTransition",
+                    allocation.getStatus(), "承認申請");
+        }
+        if (allocation.getSourceContractId() != null) {
+            throw BusinessException.of(400, "error.staffing.actualManagedByContract");
+        }
+        if (allocation.getExceptionReason() == null || allocation.getExceptionReason().isBlank()) {
+            throw BusinessException.of(400, "error.staffing.exceptionReasonRequired");
+        }
+        // 確定と同じ直列化。ロック取得後に配置行を読み直して全条件を再判定する
+        // （読み取り〜申請作成の間に破棄・編集がcommitしても、旧version・旧payloadで
+        // 申請を作らない。#1246自review）。
+        lockEngineerForConfirm(allocation.getEngineerId());
+        allocation = require(id);
+        if (!STATUS_DRAFT.equals(allocation.getStatus())) {
+            throw BusinessException.of(400, "error.staffing.invalidTransition",
+                    allocation.getStatus(), "承認申請");
+        }
+        if (allocation.getSourceContractId() != null) {
+            throw BusinessException.of(400, "error.staffing.actualManagedByContract");
+        }
+        if (allocation.getExceptionReason() == null || allocation.getExceptionReason().isBlank()) {
+            throw BusinessException.of(400, "error.staffing.exceptionReasonRequired");
+        }
+        String approvalStatus = exceptionApprovalStatus(allocation);
+        if ("approved".equals(approvalStatus) || isApprovalPending(approvalStatus)) {
+            // 承認済み・審査中は新規申請を作らない（審査中を競合へ寄せない）。
+            return allocation;
+        }
+        boolean over = isOverAllocated(allocation.getEngineerId(), allocation.getStartDate(),
+                normalizedEnd(allocation), allocation.getAllocationPercent(), allocation.getId(), true);
+        if (!over) {
+            throw BusinessException.of(400, "error.staffing.exceptionApprovalNotNeeded");
+        }
+        // 未申請・却下・取下げ・競合はいずれも新規申請を作る（却下後の再申請を含む。#1246）。
+        // 終了状態の旧申請の冪等キーは承認engine側で外されるため、同versionでも再申請できる。
+        createExceptionApproval(allocation);
         return allocationMapper.selectById(id);
     }
 
@@ -333,7 +388,7 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
     // 例外承認（R2.2・design §5.2）
     // ---------------------------------------------------------------
 
-    private void requestExceptionApproval(AllocationPlan allocation) {
+    private void createExceptionApproval(AllocationPlan allocation) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("engineerId", allocation.getEngineerId());
         payload.put("allocationType", allocation.getAllocationType());
@@ -352,29 +407,26 @@ public class AllocationPlanServiceImpl implements AllocationPlanService {
         if (approval != null) {
             allocationMapper.update(null, new LambdaUpdateWrapper<AllocationPlan>()
                     .set(AllocationPlan::getApprovalRequestId, approval.getId())
-                    .eq(AllocationPlan::getId, allocation.getId()));
+                    .eq(AllocationPlan::getId, allocation.getId())
+                    .eq(AllocationPlan::getStatus, STATUS_DRAFT)
+                    .eq(AllocationPlan::getVersion, value(allocation.getVersion())));
         }
     }
 
-    private void requireApprovedException(AllocationPlan allocation) {
-        if (allocation.getExceptionReason() == null || allocation.getExceptionReason().isBlank()) {
-            throw BusinessException.of(400, "error.staffing.exceptionReasonRequired");
-        }
+    /** 現在指している例外承認申請の状態（未申請・読めない場合はnull）。 */
+    private String exceptionApprovalStatus(AllocationPlan allocation) {
         if (allocation.getApprovalRequestId() == null) {
-            throw BusinessException.of(400, "error.staffing.exceptionApprovalRequired");
-        }
-        if (!isExceptionApproved(allocation)) {
-            throw BusinessException.of(400, "error.staffing.exceptionNotApproved");
-        }
-    }
-
-    private boolean isExceptionApproved(AllocationPlan allocation) {
-        if (allocation.getApprovalRequestId() == null) {
-            return false;
+            return null;
         }
         ApprovalRequest approval = approvalRequestMapper.selectByIdAndTenant(allocation.getApprovalRequestId(),
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
-        return approval != null && "approved".equals(approval.getStatus());
+        return approval == null ? null : approval.getStatus();
+    }
+
+    /** 審査中（再申請ではなく承認待ちとして案内する状態）。差戻しも申請者側の再提出待ちとして含める。 */
+    private boolean isApprovalPending(String approvalStatus) {
+        return "requested".equals(approvalStatus) || "in_review".equals(approvalStatus)
+                || "returned".equals(approvalStatus);
     }
 
     // ---------------------------------------------------------------

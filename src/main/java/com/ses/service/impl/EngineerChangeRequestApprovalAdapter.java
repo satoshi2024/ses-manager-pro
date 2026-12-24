@@ -33,8 +33,10 @@ import java.util.stream.Collectors;
  * 変更申請を既存approval engineへ接続するadapter（T089 / design §6.3）。
  * requestType=profile.change / skill.change / career.change、targetType=CHANGE_REQUEST。
  * 最終承認時だけ反映transactionを実行する。承認前はEngineer masterを一切変更しない（R5）。
- * targetVersionにはmaster fingerprint（承認対象masterが外部更新されると不一致になる）を使用し、
- * 競合時はengineがconflictへ遷移して再申請を要求する（自動マージしない）。
+ * targetVersionには申請対象項目だけのmaster fingerprint（対象項目が外部更新されると不一致になる）を
+ * 使用し、競合時はengineがconflictへ遷移して再申請を要求する（自動マージしない）。
+ * 対象外項目の更新（別種別の申請の反映で進む要員行のupdated_at等）では不一致にしないため、
+ * 同じ要員の非重複な同時申請（スキルと職務経歴等）は両方とも反映できる（#1152追加コメント）。
  * 反映は1回だけ（状態CAS+version CAS。既に反映済ならno-opでなくエラー）。
  */
 @Component
@@ -379,24 +381,49 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
     }
 
     /**
-     * 承認対象masterのfingerprint。profile/skill/careerが外部（HR等）から同時更新されると
-     * 値が変わるため、approval engineのtargetVersion照合で「master側の同時更新」を検出する
-     * （design §6.3「承認済→反映済: 状態CAS＋対象entityのversion再検証」）。
+     * 承認対象masterのfingerprint。申請対象項目だけを含める: profileはpayloadに含まれる項目、
+     * skill/careerは一覧全体（全件置換のため一覧のどの変更も重複になる）。対象項目が外部
+     * （HR等）から同時更新されると値が変わるため、approval engineのtargetVersion照合で
+     * 「master側の同時更新」を検出する（design §6.3「承認済→反映済: 状態CAS＋対象entityの
+     * version再検証」）。
+     *
+     * <p>要員行のupdated_atは含めない。スキル反映（version bump）やプロフィール反映でも進むため、
+     * 含めると同じ要員の非重複な同時申請が片方の承認後にもう片方まで必ずconflictになる
+     * （#1152追加コメント）。代わりに、どの申請の反映でも変わらない所属・状態
+     * （status/resignedAt/organizationId/legalEntityId）だけを共通部に残し、退社・所属変更等の
+     * 本当の対象変更は従来どおりconflictでfail-closedにする。</p>
      */
+    private static String lenPrefixed(String value) {
+        return value == null ? "-1:" : value.length() + ":" + value;
+    }
+
     private long fingerprint(EngineerChangeRequest change, Engineer engineer) {
         if (engineer == null) {
             return 0L;
         }
         StringBuilder sb = new StringBuilder();
-        sb.append(engineer.getId()).append('|').append(engineer.getUpdatedAt());
+        sb.append(engineer.getId()).append('|').append(change.getRequestType())
+                .append('|').append(engineer.getStatus())
+                .append('|').append(engineer.getResignedAt())
+                .append('|').append(engineer.getOrganizationId())
+                .append('|').append(engineer.getLegalEntityId());
         switch (change.getRequestType()) {
             case TYPE_PROFILE -> {
-                Long linkedUserId = linkedUserId(engineer.getId());
+                // payloadの項目だけが申請対象。payloadが読めない/対象項目が無い場合は
+                // 全項目に広げてfail-closedにする（従来の判定より緩めない）。
+                Set<String> targetFields = readJson(change.getPayloadJson()).keySet().stream()
+                        .filter(PROFILE_ALLOWED::contains)
+                        .collect(Collectors.toSet());
+                if (targetFields.isEmpty()) {
+                    targetFields = PROFILE_ALLOWED;
+                }
+                Long linkedUserId = targetFields.contains("email") ? linkedUserId(engineer.getId()) : null;
                 SysUser linkedUser = linkedUserId == null ? null : sysUserMapper.selectById(linkedUserId);
-                for (String field : PROFILE_ALLOWED.stream().sorted().toList()) {
+                for (String field : targetFields.stream().sorted().toList()) {
                     if ("email".equals(field)) {
                         String emailVal = (linkedUser == null || linkedUser.getEmail() == null) ? "" : linkedUser.getEmail();
-                        sb.append('|').append(field).append('=').append(emailVal);
+                        sb.append('|').append(field).append('=').append(linkedUserId).append(':')
+                                .append(emailVal.length()).append(':').append(emailVal);
                     } else {
                         sb.append('|').append(field).append('=').append(fieldValue(engineer, field));
                     }
@@ -419,19 +446,23 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
                                 .eq(EngineerCareer::getEngineerId, engineer.getId())
                                 .orderByAsc(EngineerCareer::getId));
                 for (EngineerCareer c : rows) {
-                    sb.append("|c").append(c.getId()).append(':')
+                    // 行idは含めない。職務経歴の反映は全件delete+insertのため、同内容の
+                    // 再登録でもidが変わり、内容が同じなのにconflictになってしまう。
+                    // 文字列項目は長さ前置で境界を固定する（区切り文字を含む値で
+                    // 別内容が同一fingerprintにならないように）。
+                    sb.append("|c:")
                             .append(c.getPeriodFrom()).append(':')
                             .append(c.getPeriodTo()).append(':')
-                            .append(c.getProjectName() == null ? "" : c.getProjectName()).append(':')
-                            .append(c.getClientIndustry() == null ? "" : c.getClientIndustry()).append(':')
-                            .append(c.getRole() == null ? "" : c.getRole()).append(':')
-                            .append(c.getDescription() == null ? "" : c.getDescription()).append(':')
-                            .append(c.getTechStack() == null ? "" : c.getTechStack()).append(':')
+                            .append(lenPrefixed(c.getProjectName())).append(':')
+                            .append(lenPrefixed(c.getClientIndustry())).append(':')
+                            .append(lenPrefixed(c.getRole())).append(':')
+                            .append(lenPrefixed(c.getDescription())).append(':')
+                            .append(lenPrefixed(c.getTechStack())).append(':')
                             .append(c.getTeamSize() == null ? "" : c.getTeamSize());
                 }
             }
-            default -> {
-            }
+            // 未知の種別は反映自体が拒否される。判定を緩めないよう従来どおりupdated_atで見る。
+            default -> sb.append('|').append(engineer.getUpdatedAt());
         }
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256")

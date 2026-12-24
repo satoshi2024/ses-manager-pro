@@ -412,8 +412,15 @@ function openSalesOrderDetail(id, fromLink) {
             d.diffs.forEach(diff => {
                 html += `<li>${SES.escapeHtml(diff.label)}: ${SES.escapeHtml(diff.before)} → ${SES.escapeHtml(diff.after)} (${SES.escapeHtml(diff.target)})</li>`;
             });
-            html += `</ul>
-                <button type="button" class="btn btn-sm btn-warning" id="btnConditionDiffApproval">${SES.i18n.t('salesOrder.btn.conditionDiffApproval', '差分を承認申請')}</button></div>`;
+            html += `</ul>`;
+            // 差分の承認申請は受領確認・注文請提出・契約化でのみ受け付ける（サーバも409で拒否）。
+            // 下書きでは押しても必ず失敗するボタンを出さず、先に受領確認するよう案内する（#1245）。
+            if (['受領確認', '注文請提出', '契約化'].includes(d.status)) {
+                html += `<button type="button" class="btn btn-sm btn-warning" id="btnConditionDiffApproval">${SES.i18n.t('salesOrder.btn.conditionDiffApproval', '差分を承認申請')}</button>`;
+            } else if (d.status === '下書き') {
+                html += `<div>${SES.i18n.t('salesOrder.detail.conditionDiffDraftHint', '差分の承認申請は、受領確認の後に行えます。先に受領確認をしてください。')}</div>`;
+            }
+            html += `</div>`;
         }
         html += `<div class="d-flex flex-wrap gap-2 mt-2">`;
         // 編集は下書きのみ（サーバも下書き以外を409で拒否する）。編集できない状態では出さない（#245）。

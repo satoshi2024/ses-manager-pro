@@ -675,7 +675,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `263`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `264`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -961,7 +961,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V263（versioned 257件。SQL 256件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V264（versioned 258件。SQL 257件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -980,9 +980,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '263'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '264'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 257
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 258
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1209,6 +1209,11 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - 失敗: ERROR log `[schema guard] DBのschemaがartifactと一致しないため起動を中止します。...`（未適用・失敗行・artifactに無いmigration・最新versionの不一致・一度も適用されていないRepeatableを列挙する）。jobの結果（§3.4）とartifactのSHA（§1.4）を確認する。
   - guardはplaceholderを置換しないため、アプリへ初期管理者hashを渡す必要は無い。placeholderを含むRepeatable（初期管理者）は「同じscriptの成功適用が履歴にある」ことだけを確認する。jobが `db/migration-prod` を落として実行された（`-Dflyway.locations` 等の上書き）場合は、prodのRepeatableが一度も適用されていないとして起動を止める。
 - `/actuator/health/readiness` がUPであることを確認する。UPであれば §1.0 の18 の鍵検査も通っている（検査に失敗した起動はUPにならずに停止する）。
+- **暖機（#1249。readiness UP＝利用者へ開けてよい、ではない）**: 起動直後の数分はJIT・SQL準備でCPUが張り付き、75人規模の同時利用では画面表示が通常時の10倍ほど遅くなる実測がある（中央10.6秒・95% 36秒。数分使った後は中央1.2〜1.5秒）。エラーは出ないため、気付かずに全員へ開けると朝の集中で体感が大きく落ちる。次を行う。
+  1. **CPU**: app containerは2 vCPU以上を推奨する（雛形 `infra/ecs/task-definition.prod.json` のappは1024＝1 vCPU。1 vCPUのまま使う場合は、下の暖機と配備時刻の配慮を必須とし、利用者数が増えたら見直す）。task全体のCPU・memoryを上げる時はClamAV sidecar分と合わせてtask definitionを照合し直す（上のvalidator）。
+  2. **暖機してから知らせる**: readiness UPの後、利用者へ再開を知らせる前に、配備担当がログインして主な画面を一通り開く（ダッシュボード・要員一覧・案件一覧・契約一覧・勤怠・請求一覧・承認一覧など、その日に全員が使う画面）。各画面を2〜3回開き、表示が通常の速さに落ち着いたことを確かめてから再開を周知する。暖機は読み取りだけにし、業務データを作る操作（登録・提出・承認等）はしない。専用の暖機用口座を使う場合は、配備記録に残し、通常の権限groupのまま放置しない。
+  3. **流入の制御**: ALBのtarget groupへ登録するとreadiness UPで流入が始まる構成では、暖機が終わるまでtargetへ登録しない（または利用者への周知を暖機後にする）など、暖機前に全員が入らない順序を配備手順に明記する。readiness自体はDB到達性の判定であり、暖機完了の判定には使わない。
+  4. **配備時刻**: 全停止方式のため、朝の全員ログイン直前・月末の勤怠提出集中の時間帯を避けて配備し、暖機の時間を確保する。やむを得ずその時間帯に配備する場合は、最初の数分が遅いことを事前に利用者へ知らせる。
 - **readiness が UP になった後、backup の書込み静止の instance の行を確かめ、backup を再開する**（RB-QUIESCE。§4.7 の1〜4）: instance の行（1行、`RUNNING`、heartbeat が10秒以内、`gate_state = 'OPEN'`）を確かめ、`.env.backup` の `FLYWAY_VERSION` を §3.4 の最新 version にしてから §2 の0 で止めた定期起動を再開し、再開後の最初の ONLINE の checkpoint が VALID になることを確かめて配備記録に残す（初回は §1.7 の 004b）。
 - schedulerは、次の 2 つが済んだ後に `APP_SCHEDULING_ENABLED=true` で再起動して有効化する（有効化は 2026-12-17 に利用者が決定。通常運用（Steady）では有効にするのが常態で、CloudFormation の `SchedulerEnabled` の既定も `true`。Bootstrap の間は `false` の明示が要る）。この task definition は `-Phase Steady -Scheduler Enabled` で照合し、以後の常態の revision も同じく照合する。
   - **有効にする条件**: (1) bootstrap を無効にした起動である（§5.5 の 2 以後。初回起動と bootstrap の間は `-Phase Initial` が `APP_SCHEDULING_ENABLED=false` を強制するため、有効にできない）。(2) §4.7 の 1〜4 が済んでいる（backup の書込み静止の instance の行の確認、backup の定期起動の再開、最初の ONLINE の checkpoint が VALID）。両方を満たしていれば §5.5 の 2 の再起動から有効にしてよく、満たしていなければ `-Scheduler Disabled` で起動し、満たした後の再起動で有効にする。
@@ -1372,6 +1377,7 @@ held な本人・element の実体は、論理削除・却下・link の削除�
 | 業務 CRUD の明細・対応表の物理削除・置換（勤怠の休憩、作業実績の日次、請求明細、権限・スキルの対応 等） | 現在値の編集 | 対象外（業務上の編集で保持期限による消去ではない。主要 entity は論理削除で行が残り、F2 provider が論理削除済みを含めて返す） |
 | MFA・portal の資格情報の初期化（列の NULL 化） | secret | 対象外（保持する個人データではない） |
 | `LoginProtectionCleanupScheduler`（毎日 04:20 JST） | `t_login_throttle` の使われていない行と、保存期間（`ACCOUNT_RECORD_RETENTION_DAYS`、既定 400 日、90〜3650）を過ぎた `t_login_known_source`・終わった `t_user_activation`・`t_account_security_event` の物理削除（1000 行ずつ）。期限を過ぎた設定コードを終わらせる（有効なコードの行は消さない） | 対象外。節流と知っている送信元の行は鍵付きの hash・回数・日時だけで、本人の記録ではない。設定コードの行は HMAC と日時だけ。口座の安全の出来事（誰が・いつ・何を・なぜ）と設定コードの発行・使用・取消しは、同じ内容が必須の監査（`t_audit_log` の `ACCOUNT_*`。名前の変更は `ACCOUNT_USERNAME_CHANGED`）に残り、冷却の判定に使うのは24時間だけ。名前の変更の行は「最近のログイン」（90日）で前の人の記録を見せない境目にも使うため、保存期間の下限は90日。業務 record ではなく catalog に element が無い。保存期間は企業が決める（**Privacy Owner の確認は未取得**。ENT-AUTH-E2） |
+| `NotificationRetentionScheduler`（毎日 03:40 JST） | 保持期間（`NOTIFICATION_RETENTION_DAYS`、既定 180 日、最短 30 日）を過ぎた「既読」の `t_notification` の物理削除（1000 行ずつ。既読行は FK cascade）。未読・口座の安全（ACCOUNT_SECURITY）・見えるはずの利用者に未読が残る全員宛は消さない（#1248） | **残余（個人情報の責任者が知っておく）**。お知らせは業務 record の副本的な通知で、元の業務 record は別に保存される。catalog に element が無い（未登録）。接続する場合は後の batch で catalog の element と gate を足す |
 | `db/migration-prod/R__remove_v2_sample_data.sql` | V2 の見本行 | 対象外（初回・FRESH の状態でだけ動き、hold の対象のデータが存在する前） |
 
 **D14: 撤去した DSAR の開示 package の削除（NF07-A2b。gate に接続しない＝対象外）**

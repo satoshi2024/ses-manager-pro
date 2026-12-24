@@ -26,7 +26,7 @@ import java.util.Set;
 public class BackupQuiesceDestructionOrderPostProcessor implements BeanFactoryPostProcessor {
 
     static final String DATA_SOURCE = "dataSource";
-    static final List<String> EXECUTORS = List.of("taskExecutor", "taskScheduler");
+    static final List<String> EXECUTORS = List.of("taskExecutor", "taskScheduler", "notificationOutboxExecutor");
 
     @Override
     public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {

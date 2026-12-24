@@ -390,6 +390,11 @@ app:
     context-secret: ${PWA_CONTEXT_SECRET:dev-only-change-this-pwa-context-secret}
     queue-retention-days: ${PWA_QUEUE_RETENTION_DAYS:30}
     cleanup-cron: ${PWA_QUEUE_CLEANUP_CRON:0 20 3 * * *}
+  # お知らせ（t_notification）の保持期間（日。既定180、最短30に丸める）。
+  # 期間を過ぎた「既読」だけを毎日消す。未読・口座の安全のお知らせは消さない（#1248）。
+  notification:
+    retention-days: ${NOTIFICATION_RETENTION_DAYS:180}
+    cleanup-cron: ${NOTIFICATION_CLEANUP_CRON:0 40 3 * * *}
   # ===== 外部顧客/BPポータル（S13。内部管理画面と分離したchain/session/rate limit: G3） =====
   portal:
     # portal session cookie名（内部JSESSIONIDと分離）

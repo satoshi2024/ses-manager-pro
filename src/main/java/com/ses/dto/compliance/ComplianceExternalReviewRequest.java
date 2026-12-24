@@ -1,5 +1,6 @@
 package com.ses.dto.compliance;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -13,7 +14,9 @@ public class ComplianceExternalReviewRequest {
     private Long mappingId;
     private Long requirementGroupId;
     private Long reviewerTypeId;
+    @Size(max = 200, message = "error.compliance.validation.reviewerNameTooLong")
     private String reviewerName;
+    @Size(max = 255, message = "error.compliance.validation.organizationTooLong")
     private String organization;
     private String credentialRaw;
     private LocalDateTime reviewedAt;

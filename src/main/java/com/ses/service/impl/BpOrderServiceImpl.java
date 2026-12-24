@@ -602,7 +602,23 @@ public class BpOrderServiceImpl implements BpOrderService {
             throw e;
         } catch (IOException | RuntimeException e) {
             compensateCancelDocument(documentId);
-            log.error("[BP注文書] 台帳登録に失敗しました: orderId={} error={}", orderId, e.getMessage());
+            // Storage書込み失敗（容量不足を含む）は台帳登録失敗に化けさせず、保存場所の
+            // 問題として出す（#1247。通常は文書台帳側で変換済みの業務例外として届く）。
+            if (com.ses.service.storage.DocumentStorageException.isStorageWriteFailure(e)) {
+                log.error("[BP注文書] 文書保存に失敗しました: orderId={} failureKind={} "
+                                + "exceptionClass={} causeMessage={} detail={}",
+                        orderId,
+                        com.ses.service.storage.DocumentStorageException.failureKindName(e),
+                        com.ses.common.util.LogRedaction.exceptionType(e),
+                        com.ses.common.util.LogRedaction.redact(
+                                com.ses.service.storage.DocumentStorageException.rootCauseMessage(e)),
+                        com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+                throw BusinessException.withCause(500, "error.file.storageWriteFailed", e);
+            }
+            log.error("[BP注文書] 台帳登録に失敗しました: orderId={} exceptionClass={} detail={}",
+                    orderId,
+                    com.ses.common.util.LogRedaction.exceptionType(e),
+                    com.ses.common.util.LogRedaction.safeThrowableSummary(e));
             throw BusinessException.of(500, "error.bpOrder.ledgerRegistrationFailed");
         }
     }

@@ -519,7 +519,7 @@ class CloudFormationUpgradeRunbookTest {
         assertThat(section(text(), "### 11.12")).contains("外部システムの担当者に知らせてから、README の 7.6 の");
         assertThat(section(text(), "## 10.")).contains("外部システムの担当者に知らせてから、README の 7.6 の");
         // 画面の操作で作られた通知は、定期の処理を待たずに、その操作の直後に送られる（9 章で書き込みの操作をした時だけ関係する）
-        assertThat(sources).contains("Runnable dispatch = () -> notificationOutboxService.dispatchOne(dispatchOutboxId);", "public void afterCommit() {");
+        assertThat(sources).contains("Runnable dispatch = () -> notificationOutboxService.dispatchOneAsync(dispatchOutboxId);", "public void afterCommit() {");
         assertThat(sends).contains("ただし、画面の操作で作られた通知は、その操作の直後に送られる（9 章で登録などの操作をした時だけ）",
                 "9 章の操作で送られた通知は、社内の chat の読み手に、無い物として扱うよう知らせる");
     }
