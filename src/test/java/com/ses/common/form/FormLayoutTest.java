@@ -128,7 +128,7 @@ class FormLayoutTest {
     }
 
     @Test
-    void normalizeLocale_地域なしzhはzh_CNへ寄せ他は変えない() {
+    void normalizeLocale_地域なしzhはzh_CNへ寄せ対応言語は変えず未対応言語はjaへ寄せる() {
         // #997: 文言束は messages_zh_CN だけのため、lang=zh のままでは
         // MessageSource が基底（日本語）へ落ち、見出しだけ日本語になっていた
         assertEquals(Locale.SIMPLIFIED_CHINESE,
@@ -141,6 +141,12 @@ class FormLayoutTest {
         assertEquals(Locale.US, FormLayout.normalizeLocale(Locale.US));
         assertEquals(Locale.JAPANESE, FormLayout.normalizeLocale(Locale.JAPANESE));
         assertEquals(Locale.JAPANESE, FormLayout.normalizeLocale(null));
+        // #1252: 対応言語以外は日本語へ寄せる（束だけ日本語へ落ちて
+        // 「消費税（消費税）」と併記が重なる食い違いを防ぐ）
+        assertEquals(Locale.JAPANESE,
+                FormLayout.normalizeLocale(Locale.forLanguageTag("fr")));
+        assertEquals(Locale.JAPANESE,
+                FormLayout.normalizeLocale(Locale.forLanguageTag("de-DE")));
     }
 
     @Test
