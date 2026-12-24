@@ -40,7 +40,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (task.getAssigneeUserId() != null) {
-            notificationService.publishToUser(task.getAssigneeUserId(), "TASK_DUE_SOON", title, message, link, dedupeKey);
+            publishToRecipient(task.getAssigneeUserId(), lcCase, "TASK_DUE_SOON", title, message, link, dedupeKey);
         } else {
             // #797: 宛先未指定のpublishは破棄されるため、未割当タスクは管理者・HRへ送る。
             publishToFallbackRecipients(lcCase, "TASK_DUE_SOON", title, message, link, dedupeKey);
@@ -57,10 +57,10 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (task.getAssigneeUserId() != null) {
-            notificationService.publishToUser(task.getAssigneeUserId(), "TASK_OVERDUE", title, message, link, dedupeKey);
+            publishToRecipient(task.getAssigneeUserId(), lcCase, "TASK_OVERDUE", title, message, link, dedupeKey);
         }
         if (lcCase.getApplicantUserId() != null && !lcCase.getApplicantUserId().equals(task.getAssigneeUserId())) {
-            notificationService.publishToUser(lcCase.getApplicantUserId(), "TASK_OVERDUE", title, message, link, dedupeKey + "-applicant");
+            publishToRecipient(lcCase.getApplicantUserId(), lcCase, "TASK_OVERDUE", title, message, link, dedupeKey + "-applicant");
         }
     }
 
@@ -75,7 +75,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (lcCase.getApplicantUserId() != null) {
-            notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_BLOCKED", title, message, link, dedupeKey);
+            publishToRecipient(lcCase.getApplicantUserId(), lcCase, "CASE_BLOCKED", title, message, link, dedupeKey);
         } else {
             publishToFallbackRecipients(lcCase, "CASE_BLOCKED", title, message, link, dedupeKey);
         }
@@ -90,7 +90,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (lcCase.getApplicantUserId() != null) {
-            notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_COMPLETED", title, message, link, dedupeKey);
+            publishToRecipient(lcCase.getApplicantUserId(), lcCase, "CASE_COMPLETED", title, message, link, dedupeKey);
         } else {
             publishToFallbackRecipients(lcCase, "CASE_COMPLETED", title, message, link, dedupeKey);
         }
@@ -114,8 +114,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         // 提出者本人は自分の提出を確認できない（確認者のroleでも canDecide=false）ため「確認待ち」を送らない（D-3）
         recipients.remove(submitterUserId);
         for (Long recipient : recipients) {
-            notificationService.publishToUser(recipient, "DUAL_CONFIRMATION_PENDING", title, message, link, dedupeKey,
-                    "lifecycle");
+            publishToRecipient(recipient, lcCase, "DUAL_CONFIRMATION_PENDING", title, message, link, dedupeKey);
         }
     }
 
@@ -168,8 +167,30 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
                     type, lcCase.getId());
             return;
         }
-        recipients.forEach(recipient -> notificationService.publishToUser(
-                recipient, type, title, message, link, dedupeKey));
+        recipients.forEach(recipient -> publishToRecipient(recipient, lcCase, type, title, message, link, dedupeKey));
+    }
+
+    /**
+     * #1225: 要員の宛先には管理画面（/lifecycle/{id}・menu=lifecycle。開けず、menuも無いため
+     * お知らせ自体が隠れていた）ではなく本人の手続き画面（/my/lifecycle・menu=myLifecycle）で出す。
+     * それ以外の宛先は従来どおり管理画面へ。menu_keyは必ず付ける（無いと非管理者から不可視）。
+     */
+    private void publishToRecipient(Long recipientId, LifecycleCase lcCase, String type, String title,
+                                    String message, String link, String dedupeKey) {
+        boolean engineer = isEngineer(recipientId, lcCase == null ? null : lcCase.getTenantId());
+        notificationService.publishToUser(recipientId, type, title, message,
+                engineer ? com.ses.common.constant.NotificationLinks.MY_LIFECYCLE : link, dedupeKey,
+                engineer ? "myLifecycle" : "lifecycle");
+    }
+
+    private boolean isEngineer(Long userId, String tenantId) {
+        if (userId == null) {
+            return false;
+        }
+        SysUser user = tenantId == null || tenantId.isBlank()
+                ? sysUserMapper.selectById(userId)
+                : sysUserMapper.selectByIdAndTenant(userId, tenantId.trim());
+        return user != null && "要員".equals(user.getRole());
     }
 
     /** 担当者が有効（status=1・未削除。tenantがあればそのtenant内）か（W3-21b review P3-3(a)）。 */
@@ -192,7 +213,9 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
                 : String.format("案件番号:%s のタスク「%s」の証跡が差し戻されました。内容を確認して再提出してください。",
                         lcCase.getCaseNo(), task.getTaskName());
         String link = selfService ? com.ses.common.constant.NotificationLinks.MY_LIFECYCLE : com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
+        // #1225: menu_keyが無いと非管理者から不可視になる。本人画面か管理画面かに合わせて付ける。
         notificationService.publishToUser(submitterUserId, confirmed ? "DUAL_CONFIRMATION_CONFIRMED"
-                : "DUAL_CONFIRMATION_REJECTED", title, message, link, dedupeKey);
+                : "DUAL_CONFIRMATION_REJECTED", title, message, link, dedupeKey,
+                selfService ? "myLifecycle" : "lifecycle");
     }
 }

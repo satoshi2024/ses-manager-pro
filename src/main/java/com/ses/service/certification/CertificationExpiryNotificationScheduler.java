@@ -116,12 +116,16 @@ public class CertificationExpiryNotificationScheduler {
                             + escapeJson(engineerLabel(tenantId, record.getEngineerId())) + "\", \""
                             + escapeJson(certificationLabel(tenantId, record.getCertificationId())) + "\", \""
                             + record.getExpiresOn() + "\"]";
+                    // #1225: 要員本人は資格管理画面（menu=engineer）を開けないため本人の画面へ寄せる。
+                    boolean self = recipientId.equals(population.selfUserId());
                     genericNotificationService.publishToUser(recipientId, "CERTIFICATION_REINSTATEMENT",
                             "復職後の資格期限確認", message,
-                            com.ses.common.constant.NotificationLinks.certification(record.getEngineerId(), record.getId()), key,
-                            "engineer");
+                            self ? com.ses.common.constant.NotificationLinks.MY_CERTIFICATION
+                                    : com.ses.common.constant.NotificationLinks.certification(record.getEngineerId(), record.getId()),
+                            key, self ? "myCertificationLearningGap" : "engineer");
                     attempted++;
-                } else if (notificationService.publishIfDue(record, asOf, recipientId)) {
+                } else if (notificationService.publishIfDue(record, asOf, recipientId,
+                        recipientId.equals(population.selfUserId()))) {
                     attempted++;
                 }
             }

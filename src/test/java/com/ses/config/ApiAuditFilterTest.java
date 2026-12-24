@@ -91,6 +91,32 @@ class ApiAuditFilterTest {
                 eq(403), eq("FILE_DOWNLOAD_REJECTED"), eq(false));
     }
 
+    // #1226: 一覧出力（CSV/Excel/ZIP）も成功・拒否とも FILE_DOWNLOAD 系で残す。通常のGETは残さない。
+    @Test
+    void 一覧出力を成功と拒否とも監査し通常GETは監査しない() throws Exception {
+        @SuppressWarnings("unchecked") ObjectProvider<AuditLogService> provider = mock(ObjectProvider.class);
+        AuditLogService auditLogService = mock(AuditLogService.class);
+        when(provider.getIfAvailable()).thenReturn(auditLogService);
+        ApiAuditFilter filter = new ApiAuditFilter(provider);
+
+        filter.doFilter(new MockHttpServletRequest("GET", "/api/engineers/export"),
+                new MockHttpServletResponse(), (req, res) -> { });
+        verify(auditLogService).record(any(), eq("GET"), eq("/api/engineers/export"),
+                eq(200), eq("FILE_DOWNLOAD"), eq(true));
+
+        MockHttpServletResponse rejectedResponse = new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("GET", "/api/documents/export/zip"),
+                rejectedResponse,
+                (req, res) -> ((jakarta.servlet.http.HttpServletResponse) res).setStatus(403));
+        verify(auditLogService).record(any(), eq("GET"), eq("/api/documents/export/zip"),
+                eq(403), eq("FILE_DOWNLOAD_REJECTED"), eq(false));
+
+        filter.doFilter(new MockHttpServletRequest("GET", "/api/engineers"),
+                new MockHttpServletResponse(), (req, res) -> { });
+        verify(auditLogService, never()).record(any(), eq("GET"), eq("/api/engineers"),
+                any(Integer.class), any(), any(Boolean.class));
+    }
+
     @Test
     void 検収書postUploadをfileDownload監査へ誤分類しない() throws Exception {
         @SuppressWarnings("unchecked") ObjectProvider<AuditLogService> provider = mock(ObjectProvider.class);

@@ -431,6 +431,103 @@ class SkillSheetGeneratorTest {
                 .contains("製造").contains("試験").contains("運用").contains("自己PR");
     }
 
+    /**
+     * #1229: 「■ 技術サマリ」見出しの下部に直下の表の上罫線が重なって
+     * 切れていた。見出し段落の spacingAfter は直後の表に効かないため、
+     * 表の spacingBefore で本文段落が続く見出しと同じ間隔を確保する。
+     * テキスト抽出では重なりが見えないため、描画画素で罫線の位置を
+     * 見出しベースラインと比較して固定する（職務経歴表も同型）。
+     */
+    @Test
+    void testGeneratePdf_技術サマリと職務経歴の見出しに表の罫線が重ならない() throws Exception {
+        useRealFont();
+        mockEngineer.setEmploymentType("正社員");
+        mockEngineer.setCareerSummary("Javaを中心に基幹システム開発へ従事。");
+        EngineerSkillDetailDto java = new EngineerSkillDetailDto();
+        java.setSkillName("Java");
+        java.setCategory("言語");
+        java.setProficiency("上級");
+        java.setExperienceYears(8);
+        when(engineerSkillService.listDetail(1L)).thenReturn(List.of(java));
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(List.of(career(0, "基幹システム刷新の詳細設計を担当。")));
+
+        byte[] pdfBytes = skillSheetGenerator.generatePdf(1L, new SkillSheetOptions());
+
+        for (String heading : new String[]{"技術サマリ", "職務経歴"}) {
+            float baseline = headingBaseline(pdfBytes, heading);
+            float rule = firstTableRuleNear(pdfBytes, baseline);
+            assertThat(rule)
+                    .as("%s 見出し直下の表の上罫線が見つかること", heading)
+                    .isGreaterThan(0);
+            // 罫線が見出し文字の下端（ベースライン付近）より下にあり、
+            // 間隔が開き過ぎてもいないこと（他見出しの spacingAfter=6 相当）
+            assertThat(rule)
+                    .as("%s 見出しに表の罫線が重ならないこと: baseline=%f rule=%f",
+                            heading, baseline, rule)
+                    .isGreaterThan(baseline + 1);
+            assertThat(rule)
+                    .as("%s 見出しと表の間隔が開き過ぎないこと: baseline=%f rule=%f",
+                            heading, baseline, rule)
+                    .isLessThan(baseline + 16);
+        }
+    }
+
+    /** 見出し文字列のベースライン（ページ上端からのpt）。 */
+    private float headingBaseline(byte[] pdfBytes, String heading) throws Exception {
+        java.util.List<String> glyphs = new java.util.ArrayList<>();
+        java.util.List<Float> baselines = new java.util.ArrayList<>();
+        try (org.apache.pdfbox.pdmodel.PDDocument pdf =
+                     org.apache.pdfbox.Loader.loadPDF(pdfBytes)) {
+            org.apache.pdfbox.text.PDFTextStripper stripper =
+                    new org.apache.pdfbox.text.PDFTextStripper() {
+                        @Override
+                        protected void processTextPosition(
+                                org.apache.pdfbox.text.TextPosition text) {
+                            glyphs.add(text.getUnicode());
+                            baselines.add(text.getYDirAdj());
+                        }
+                    };
+            stripper.setSortByPosition(false);
+            stripper.setStartPage(1);
+            stripper.setEndPage(1);
+            stripper.getText(pdf);
+        }
+        String joined = String.join("", glyphs);
+        int index = joined.indexOf(heading);
+        assertThat(index).as("見出し %s が見つかること: %s", heading, joined)
+                .isGreaterThanOrEqualTo(0);
+        return baselines.get(index);
+    }
+
+    /**
+     * 見出し付近（ベースライン-10pt〜+16pt）で最初に現れる、ページ幅の
+     * 半分以上に渡る水平罫線の位置（ページ上端からのpt）。無ければ-1。
+     */
+    private float firstTableRuleNear(byte[] pdfBytes, float baselinePt) throws Exception {
+        try (org.apache.pdfbox.pdmodel.PDDocument pdf =
+                     org.apache.pdfbox.Loader.loadPDF(pdfBytes)) {
+            java.awt.image.BufferedImage image =
+                    new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+                            .renderImageWithDPI(0, 150);
+            double scale = 150.0 / 72.0;
+            int yFrom = Math.max(0, (int) ((baselinePt - 10) * scale));
+            int yTo = Math.min(image.getHeight(), (int) ((baselinePt + 16) * scale));
+            for (int y = yFrom; y < yTo; y++) {
+                int dark = 0;
+                for (int x = 0; x < image.getWidth(); x++) {
+                    if ((image.getRGB(x, y) & 0xFFFFFF) < 0xA0A0A0) {
+                        dark++;
+                    }
+                }
+                if (dark > image.getWidth() / 2) {
+                    return (float) (y / scale);
+                }
+            }
+        }
+        return -1;
+    }
+
     @Test
     void testGeneratePdfExcel_匿名化で氏名と顧客名が出ない() throws Exception {
         useRealFont();

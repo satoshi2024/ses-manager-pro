@@ -73,6 +73,12 @@ public class SkillSheetGenerator {
     static final int[] EXCEL_COLUMN_WIDTHS = {6, 16, 38, 6, 6, 6, 6, 6, 6, 14, 12, 12, 12, 18};
     /** 小節見出しの孤立防止: 残り高さがこれ未満なら見出しごと次ページへ送る。 */
     private static final float SECTION_MIN_REMAINING = 56f;
+    /**
+     * 小節見出し直後の表の前の余白（#1229）。見出し段落の spacingAfter(6) は
+     * 直後の PdfPTable には効かないため、同じ6ptを表の spacingBefore で確保し、
+     * 本文段落が続く見出しと間隔を揃える。
+     */
+    static final float SECTION_TABLE_SPACING_BEFORE = 6f;
 
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy/MM/dd");
     private static final DateTimeFormatter YEAR_MONTH = DateTimeFormatter.ofPattern("yyyy/MM");
@@ -136,6 +142,10 @@ public class SkillSheetGenerator {
             if (dto.getTechnicalSummary() != null && !dto.getTechnicalSummary().isEmpty()) {
                 PdfPTable skillTable = new PdfPTable(2);
                 skillTable.setWidthPercentage(100);
+                // 見出し段落の spacingAfter は直後の表には効かず、表の上罫線が
+                // 見出しの下部に重なっていた（#1229。#872/#995 と同型）。
+                // 本文段落が続く見出し（保有資格等）の間隔に揃えて表側で空ける。
+                skillTable.setSpacingBefore(SECTION_TABLE_SPACING_BEFORE);
                 skillTable.setSpacingAfter(10);
                 skillTable.setWidths(new float[]{2f, 8f});
                 for (SkillSheetSkillCategoryDto category : dto.getTechnicalSummary()) {
@@ -161,6 +171,8 @@ public class SkillSheetGenerator {
                 List<String> headers = careerHeaders(options);
                 PdfPTable careerTable = new PdfPTable(headers.size());
                 careerTable.setWidthPercentage(100);
+                // 技術サマリ表と同じく、見出し直後の表は spacingBefore で空ける（#1229）
+                careerTable.setSpacingBefore(SECTION_TABLE_SPACING_BEFORE);
                 careerTable.setSpacingAfter(10);
                 careerTable.setWidths(careerWidths());
                 careerTable.setHeaderRows(1);

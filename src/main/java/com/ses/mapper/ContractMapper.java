@@ -114,6 +114,34 @@ public interface ContractMapper extends BaseMapper<Contract> {
     List<Contract> selectByIdsForTenant(@org.apache.ibatis.annotations.Param("ids") Collection<Long> ids,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /**
+     * コンプライアンス期限通知専用: 契約行そのものの存在（同一tenant・未削除）だけを見る。
+     * 顧客・要員・案件・担当営業のownership（論理削除等）で絞らない。関連行が消えただけで
+     * 稼動中契約の指摘を「契約削除済み」として閉じたり、通知を落としたりしないため。
+     * 通常画面・通常業務の取得には使わないこと（ownership境界を迂回する）。
+     */
+    @Select("<script>SELECT c.* FROM t_contract c "
+            + "WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} "
+            + "AND c.deleted_flag = 0 "
+            + "<choose><when test='ids != null and ids.size() > 0'>AND c.id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</when><otherwise>AND 1 = 0</otherwise></choose></script>")
+    List<Contract> selectByIdsForComplianceDeadline(@org.apache.ibatis.annotations.Param("ids") Collection<Long> ids,
+                                                    @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
+    /**
+     * コンプライアンス期限通知専用: 抵触日通知の母集団（稼動中・準備中の派遣契約）。
+     * {@link #selectByIdsForComplianceDeadline} と同じく関連ownershipで絞らない。
+     * 担当営業や要員が論理削除されても抵触日通知を落とさず、宛先解決側でHRへ落とす。
+     * 状態値は StatusConstants.CONTRACT_ACTIVE / CONTRACT_PREPARING と一致させること。
+     */
+    @Select("SELECT c.* FROM t_contract c "
+            + "WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} "
+            + "AND c.deleted_flag = 0 AND c.contract_type = '派遣' "
+            + "AND c.status IN ('稼動中', '準備中') ORDER BY c.id")
+    List<Contract> selectDispatchContractsForComplianceDeadline(
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
     @Select("SELECT ct.* FROM t_contract ct INNER JOIN m_customer c ON c.id = ct.customer_id "
             + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 "
             + "WHERE ct.id = #{id} AND ct.customer_id = #{customerId} "

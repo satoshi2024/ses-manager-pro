@@ -369,8 +369,21 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
             throw BusinessException.of(404, "error.managementReport.runNotFound");
         }
         snapshotService.assertAccessible(run);
-        return deliveryMapper.selectList(new QueryWrapper<ReportDelivery>()
+        List<ReportDelivery> deliveries = deliveryMapper.selectList(new QueryWrapper<ReportDelivery>()
                 .eq("tenant_id", tenantId).eq("run_id", runId).orderByAsc("id"));
+        // #1220: 宛先は内部IDだけでなく氏名で出す（同一tenantの利用者だけを解決する）。
+        for (ReportDelivery delivery : deliveries) {
+            if (delivery.getRecipientUserId() == null) {
+                continue;
+            }
+            SysUser recipient = sysUserMapper.selectByIdAndTenant(delivery.getRecipientUserId(), tenantId);
+            if (recipient != null) {
+                delivery.setRecipientName(recipient.getRealName() != null
+                        && !recipient.getRealName().isBlank()
+                        ? recipient.getRealName() : recipient.getUsername());
+            }
+        }
+        return deliveries;
     }
 
     private ResolvedDownload resolveDownload(Long deliveryId, String token, String format,

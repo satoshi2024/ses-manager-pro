@@ -153,10 +153,11 @@ class ReportDeliveryMySqlIntegrationTest {
                 "SELECT link_url FROM t_notification_outbox WHERE dedupe_key = ?", String.class, canonicalDedupeKey);
         assertThat(notificationCount).isEqualTo(1);
         assertThat(outboxCount).isEqualTo(1);
-        assertThat(notificationLink).contains("/api/management-reports/deliveries/")
-                .doesNotContain("token=").doesNotContain("delivery:");
-        assertThat(outboxLink).contains("/api/management-reports/deliveries/")
-                .doesNotContain("token=").doesNotContain("delivery:");
+        // #1220: 通知リンクはdownload API直リンクではなく受取画面（再認証の窓）。
+        assertThat(notificationLink).startsWith("/management-reports?delivery=")
+                .doesNotContain("token=");
+        assertThat(outboxLink).startsWith("/management-reports?delivery=")
+                .doesNotContain("token=");
         assertThat(runId).isPositive();
     }
 

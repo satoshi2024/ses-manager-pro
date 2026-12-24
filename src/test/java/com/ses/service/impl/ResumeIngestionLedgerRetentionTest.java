@@ -80,6 +80,43 @@ class ResumeIngestionLedgerRetentionTest {
     }
 
     @Test
+    void 要確認と失敗のまま期限を過ぎた取込も原本と本文と抽出結果を消し副本を合わせる() {
+        // #1224: 確定・却下しないと保存期限を過ぎても原本・本文・抽出結果と文書台帳の
+        // 副本が残っていた。状態によらず同じ期限で消し、副本も処分対象にする。
+        long pendingReview = resumeWithCopy(71, TENANT, OLD, "DRAFT", false, "要確認");
+        long failed = resumeWithCopy(72, TENANT, OLD, "DRAFT", false, "失敗");
+        long notExpired = resumeWithCopy(73, TENANT, LocalDateTime.now(), "DRAFT", false, "要確認");
+        long otherTenant = resumeWithCopy(74, OTHER_TENANT, OLD, "DRAFT", false, "失敗");
+
+        LocalDate before = LocalDate.now();
+        cleanup.cleanupTenant(TENANT, LocalDateTime.now().minusDays(30));
+        LocalDate after = LocalDate.now();
+
+        for (int offset : new int[] {71, 72}) {
+            Map<String, Object> job = jdbc.queryForMap(
+                    "SELECT original_file_name, stored_file_name, extracted_text, parsed_json, status "
+                            + "FROM t_resume_ingestion WHERE id = ?", BASE + offset);
+            assertThat(job.get("ORIGINAL_FILE_NAME")).as("原本名は消える").isNull();
+            assertThat(job.get("STORED_FILE_NAME")).as("原本は消える").isNull();
+            assertThat(job.get("EXTRACTED_TEXT")).as("本文は消える").isNull();
+            assertThat(job.get("PARSED_JSON")).as("抽出結果は消える").isNull();
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM t_resume_ingestion WHERE id = ?",
+                String.class, BASE + 71)).as("状態は書き換えず監査行として残す").isEqualTo("要確認");
+        assertThat(document(pendingReview).get("STATUS")).isEqualTo("CONFIRMED");
+        assertThat(retentionUntil(pendingReview)).isBetween(before, after);
+        assertThat(document(failed).get("STATUS")).isEqualTo("CONFIRMED");
+        assertThat(retentionUntil(failed)).isBetween(before, after);
+        // 期限前の要確認と他 tenant の失敗は触らない
+        assertThat(jdbc.queryForObject("SELECT stored_file_name FROM t_resume_ingestion WHERE id = ?",
+                String.class, BASE + 73)).isNotNull();
+        assertThat(document(notExpired).get("STATUS")).isEqualTo("DRAFT");
+        assertThat(jdbc.queryForObject("SELECT stored_file_name FROM t_resume_ingestion WHERE id = ?",
+                String.class, BASE + 74)).isNotNull();
+        assertThat(document(otherTenant).get("STATUS")).isEqualTo("DRAFT");
+    }
+
+    @Test
     void legal_hold中の副本と他tenantの副本と未期限の原本の副本は変えない() {
         long held = resumeWithCopy(11, TENANT, OLD, "DRAFT", true);
         long other = resumeWithCopy(12, OTHER_TENANT, OLD, "DRAFT", false);
@@ -253,11 +290,16 @@ class ResumeIngestionLedgerRetentionTest {
 
     /** 原本を持つ履歴取込ジョブと、文書台帳の副本（同じ tenant の link 付き）を作る。 */
     private long resumeWithCopy(int offset, String tenant, LocalDateTime updatedAt, String documentStatus, boolean held) {
+        return resumeWithCopy(offset, tenant, updatedAt, documentStatus, held, "確定済");
+    }
+
+    private long resumeWithCopy(int offset, String tenant, LocalDateTime updatedAt, String documentStatus,
+                                boolean held, String jobStatus) {
         long jobId = BASE + offset;
         jdbc.update("INSERT INTO t_resume_ingestion (id, tenant_id, original_file_name, stored_file_name, file_ext, "
-                        + "status, extracted_text, version, created_at, updated_at, deleted_flag) "
-                        + "VALUES (?, ?, 'resume.pdf', ?, 'pdf', '確定済', 'text', 0, ?, ?, 0)",
-                jobId, tenant, "nf07-rr-" + jobId + ".pdf", updatedAt, updatedAt);
+                        + "status, extracted_text, parsed_json, version, created_at, updated_at, deleted_flag) "
+                        + "VALUES (?, ?, 'resume.pdf', ?, 'pdf', ?, 'text', '{\"name\":\"x\"}', 0, ?, ?, 0)",
+                jobId, tenant, "nf07-rr-" + jobId + ".pdf", jobStatus, updatedAt, updatedAt);
         long documentId = copy(offset, tenant, documentStatus, held, null);
         link(documentId, tenant, jobId);
         return documentId;

@@ -558,27 +558,55 @@ public final class FormLayout {
     /**
      * 台帳正本の写しへ再発行印を重ねる（#858。注文請書・BP注文書の
      * 再ダウンロード用。正本自体は変更しない）。1ページ目右上に印字する。
+     *
+     * <p>印の文字は PdfStamper のキャンバスへ直接描かず、請求書・見積書・
+     * 作業報告書と同じ PdfWriter 生成で印だけの1ページ（オーバーレイ）を
+     * 作り、Form XObject として正本へ重ねる（#1228）。直接描く方式では
+     * zh/ko の Noto Sans CJK サブセット（CIDキー付きCFF）の埋め込みが
+     * 壊れ（MuPDF: broken table）、漢字・ハングルだけが空白になった。
+     * テキスト抽出は ToUnicode 経由で正しく読めるため抽出検査では
+     * 見つからず、通常生成の帳票では同じフォントで正しく描画される。
+     * オーバーレイ方式ならフォント埋め込みは通常生成と同じ経路を通り、
+     * PdfStamper は埋め込み済みフォントを含む XObject を写すだけになる。
      */
     public static byte[] stampReissue(byte[] pdf, LocalDate firstIssuedDate,
                                       Locale locale, BaseFont base) throws Exception {
+        String text = reissueText(firstIssuedDate, locale);
         PdfReader reader = new PdfReader(pdf);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        PdfStamper stamper = new PdfStamper(reader, out);
         try {
-            PdfContentByte canvas = stamper.getOverContent(1);
-            canvas.beginText();
-            canvas.setFontAndSize(base, 10);
-            String text = reissueText(firstIssuedDate, locale);
-            float width = base.getWidthPoint(text, 10);
-            float x = reader.getPageSize(1).getWidth() - 42 - width;
-            float y = reader.getPageSize(1).getHeight() - 30;
-            canvas.setTextMatrix(x, y);
-            canvas.showText(text);
-            canvas.endText();
+            byte[] overlay = renderReissueOverlay(reader.getPageSize(1), text, base);
+            PdfReader overlayReader = new PdfReader(overlay);
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                PdfStamper stamper = new PdfStamper(reader, out);
+                try {
+                    PdfContentByte canvas = stamper.getOverContent(1);
+                    canvas.addTemplate(stamper.getImportedPage(overlayReader, 1), 0, 0);
+                } finally {
+                    stamper.close();
+                }
+                return out.toByteArray();
+            } finally {
+                overlayReader.close();
+            }
         } finally {
-            stamper.close();
             reader.close();
         }
+    }
+
+    /** 再発行印だけを描いた、正本1ページ目と同じ大きさのオーバーレイPDF。 */
+    private static byte[] renderReissueOverlay(Rectangle pageSize, String text, BaseFont base)
+            throws Exception {
+        Document document = new Document(pageSize, 0, 0, 0, 0);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PdfWriter writer = PdfWriter.getInstance(document, out);
+        document.open();
+        // 流し込み要素が無いため、空ページとして捨てられないようにする
+        writer.setPageEmpty(false);
+        ColumnText.showTextAligned(writer.getDirectContent(), Element.ALIGN_RIGHT,
+                new Phrase(chunk(text, new Font(base, 10))),
+                pageSize.getWidth() - 42, pageSize.getHeight() - 30, 0);
+        document.close();
         return out.toByteArray();
     }
 

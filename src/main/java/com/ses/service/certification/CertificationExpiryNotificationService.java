@@ -36,6 +36,12 @@ public class CertificationExpiryNotificationService {
     }
 
     public boolean publishIfDue(EngineerCertification record, LocalDate asOf, Long recipientUserId) {
+        return publishIfDue(record, asOf, recipientUserId, false);
+    }
+
+    /** #1225: 要員本人宛（self）は資格管理画面ではなく本人の資格画面へ寄せる。 */
+    public boolean publishIfDue(EngineerCertification record, LocalDate asOf, Long recipientUserId,
+                                boolean self) {
         CertificationExpiryCandidate candidate = certificationExpiryService.evaluate(record, asOf, recipientUserId);
         if (candidate == null) {
             return false;
@@ -43,8 +49,9 @@ public class CertificationExpiryNotificationService {
         notificationService.publishToUser(recipientUserId, "CERTIFICATION_EXPIRY", "資格の有効期限が近づいています",
                 "資格record " + candidate.recordId() + " の有効期限まで残り "
                         + candidate.thresholdDays() + " 日です。",
-                com.ses.common.constant.NotificationLinks.certification(candidate.engineerId(), candidate.recordId()),
-                candidate.semanticKey(), "engineer");
+                self ? com.ses.common.constant.NotificationLinks.MY_CERTIFICATION
+                        : com.ses.common.constant.NotificationLinks.certification(candidate.engineerId(), candidate.recordId()),
+                candidate.semanticKey(), self ? "myCertificationLearningGap" : "engineer");
         return true;
     }
 }

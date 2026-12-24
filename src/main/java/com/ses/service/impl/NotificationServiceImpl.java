@@ -101,12 +101,101 @@ public class NotificationServiceImpl implements NotificationService {
                         .equals(com.ses.common.util.SecurityUtils.currentRole())) {
             dto.setLinkUrl(com.ses.common.constant.NotificationLinks.USER_LIST);
         }
+        rewriteLinkForRecipient(dto);
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
         // 題名も本文と同じく表示時に訳す（#1215。key形式の題名・旧い派遣お知らせの英語題名）。
         dto.setTitle(com.ses.service.notification.NotificationMessageText.resolveTitle(
                 dto.getType(), dto.getTitle(), messageSource,
                 LocaleContextHolder.getLocale(), dto.getTitle()));
+    }
+
+    /**
+     * 保存済み通知のリンクを、閲覧者本人が開ける画面へ読み替える（#1220 / #1225）。
+     *
+     * <p>発行側は宛先 role に合わせて本人画面のリンクで作るよう直したが、既存行には
+     * download API 直リンク（再認証の窓が無く403のJSONだけが出る）や、要員が開けない
+     * 管理画面リンク（承認・雇用勤怠・資格管理・ライフサイクル詳細・要員一覧等）が残る。
+     * 本人宛として一覧に出す以上、押して開ける先へ寄せる。認可は緩めない:
+     * 読み替え先はいずれも本人の画面で、他人のデータは出ない。</p>
+     */
+    private void rewriteLinkForRecipient(NotificationDto dto) {
+        String link = dto.getLinkUrl();
+        if (link == null || link.isBlank()) {
+            return;
+        }
+        // #1220: 旧・月次管理レポート通知（download API直リンク）→ 受取画面（再認証の窓）。
+        java.util.regex.Matcher delivery = java.util.regex.Pattern
+                .compile("^/api/management-reports/deliveries/(\\d+)/download(?:\\?.*)?$").matcher(link);
+        if (delivery.matches()) {
+            dto.setLinkUrl(com.ses.common.constant.NotificationLinks
+                    .managementReport(Long.valueOf(delivery.group(1))));
+            return;
+        }
+        if (!"要員".equals(com.ses.common.util.SecurityUtils.currentRole())) {
+            return;
+        }
+        String type = dto.getType() == null ? "" : dto.getType();
+        switch (type) {
+            case "APPROVAL_APPROVED", "APPROVAL_STEP_APPROVED", "APPROVAL_CONFLICT" -> {
+                if (link.startsWith("/approval/")) {
+                    dto.setLinkUrl(selfServiceLinkForApproval(dto.getMessage()));
+                }
+            }
+            case "OVERTIME_COMPLIANCE" -> {
+                if (link.startsWith("/work-record")) {
+                    java.util.regex.Matcher month = java.util.regex.Pattern
+                            .compile("[?&]month=(\\d{4}-\\d{2})").matcher(link);
+                    dto.setLinkUrl(month.find()
+                            ? com.ses.common.constant.NotificationLinks.myTimesheet(month.group(1))
+                            : com.ses.common.constant.NotificationLinks.MY_TIMESHEET);
+                }
+            }
+            case "CERTIFICATION_EXPIRY", "CERTIFICATION_REINSTATEMENT" -> {
+                if (link.startsWith("/certification-learning-skill-gap")) {
+                    dto.setLinkUrl(com.ses.common.constant.NotificationLinks.MY_CERTIFICATION);
+                }
+            }
+            case "TASK_DUE_SOON", "TASK_OVERDUE", "CASE_BLOCKED", "CASE_COMPLETED",
+                    "DUAL_CONFIRMATION_PENDING", "DUAL_CONFIRMATION_CONFIRMED",
+                    "DUAL_CONFIRMATION_REJECTED" -> {
+                if (link.startsWith("/lifecycle/")) {
+                    dto.setLinkUrl(com.ses.common.constant.NotificationLinks.MY_LIFECYCLE);
+                }
+            }
+            case "FILE_RESCAN" -> {
+                if (!link.startsWith("/my/")) {
+                    dto.setLinkUrl(com.ses.common.constant.NotificationLinks.MY_PROFILE);
+                }
+            }
+            default -> {
+                // その他は発行側のリンクをそのまま使う。
+            }
+        }
+    }
+
+    /** 承認結果通知の本文（key形式JSONの4要素目=申請種別）から本人の画面を決める。 */
+    private String selfServiceLinkForApproval(String message) {
+        String requestType = "";
+        if (message != null && message.startsWith("[")) {
+            try {
+                java.util.List<String> parts = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readValue(message, new com.fasterxml.jackson.core.type.TypeReference<>() {
+                        });
+                if (parts.size() > 3 && parts.get(3) != null) {
+                    requestType = parts.get(3);
+                }
+            } catch (Exception ignored) {
+                // 読めない本文は本人のダッシュボードへ寄せる（開けない承認画面へは送らない）。
+            }
+        }
+        return switch (requestType) {
+            case "leave.request", "leave.cancel" -> com.ses.common.constant.NotificationLinks.MY_LEAVE;
+            case "expense.request" -> com.ses.common.constant.NotificationLinks.MY_EXPENSES;
+            case "profile.change", "skill.change", "career.change" ->
+                    com.ses.common.constant.NotificationLinks.MY_PROFILE;
+            default -> com.ses.common.constant.NotificationLinks.MY_DASHBOARD;
+        };
     }
 
     /**
@@ -212,6 +301,9 @@ public class NotificationServiceImpl implements NotificationService {
             case "LEAVE_REJECTED", "LEAVE_RETURNED" -> "myLeave";
             case "SURVEY_CAMPAIGN", "SURVEY_REMINDER" -> "mySurveys";
             case "CERTIFICATION_EXPIRY" -> "engineer";
+            // #1225: タスク担当者本人宛。menu_keyが無いと非管理者から不可視になる。
+            // 要員にもtodoメニューを付与済み（V256）で、/todoは本人のタスクだけを出す。
+            case "TASK_ASSIGNED", "TASK_DUE_CHANGED", "TASK_DUE_SOON", "TASK_OVERDUE" -> "todo";
             case "ASSET_OVERDUE", "ASSET_RETURN_REMINDER", "ASSET_LEASE_EXPIRING",
                     "ASSET_LOST_INCIDENT" -> "asset-management";
             default -> null;

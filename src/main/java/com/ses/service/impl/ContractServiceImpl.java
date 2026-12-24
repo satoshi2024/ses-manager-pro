@@ -94,6 +94,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.compliance.ClientTreatmentInfoRetentionService treatmentInfoRetentionService;
 
+    /** 契約削除時に指摘を閉じる（#1223）。手動構築の試験互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ComplianceFindingMapper complianceFindingMapper;
+
     /** 契約の終了日を書き換えたら、受領済みの派遣先待遇情報の保存期限も延ばす。 */
     private void extendTreatmentInfoRetention(Long contractId, LocalDate endDate) {
         if (treatmentInfoRetentionService != null) {
@@ -162,6 +166,20 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         boolean removed = true;
+        // 削除した契約の指摘を閉じる（#1223）。残すと期限通知が開けない契約のお知らせを出し続ける。
+        // 例外承認中も含め、解決済み以外をすべて閉じる。
+        if (complianceFindingMapper != null) {
+            complianceFindingMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.ses.entity.ComplianceFinding>()
+                            // 契約IDはtenantを跨いで一意。finding側tenant表記の揺れで閉じ漏らさないよう契約IDだけで引く。
+                            .eq(com.ses.entity.ComplianceFinding::getContractId, contractId)
+                            .ne(com.ses.entity.ComplianceFinding::getStatus,
+                                    com.ses.service.compliance.ComplianceFindingStore.STATUS_RESOLVED)
+                            .set(com.ses.entity.ComplianceFinding::getStatus,
+                                    com.ses.service.compliance.ComplianceFindingStore.STATUS_RESOLVED)
+                            .set(com.ses.entity.ComplianceFinding::getResolutionNote,
+                                    "契約が削除されたため自動解消"));
+        }
         // 契約削除後、要員が稼働中契約を持たなくなった場合は Bench に戻す
         // （releaseIfIdle は承認済み・稼働中以外の契約も参照するため安全に呼べる。実際の判定はメソッド内）。
         if (removed && target.getEngineerId() != null) {

@@ -176,6 +176,58 @@ class NotificationMapperIntegrationTest {
                 .collect(java.util.stream.Collectors.toSet()));
     }
 
+    /**
+     * #1225: 本人宛に作られる種類は、menuを持たないroleでも本人には一覧・件数・既読で出る。
+     * 他人宛・宛先なし・本人向け別通知がある却下（APPROVAL_REJECTED）は従来どおり隠れる。
+     */
+    @Test
+    void 本人宛の承認結果等はmenuの無いroleにも出て他人宛は出ない() {
+        SysUser user = new SysUser();
+        user.setUsername("notification_self_types");
+        user.setPassword("password");
+        user.setRealName("menu の無い role");
+        user.setRole("menuの無いrole");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        java.util.List<Long> mine = new java.util.ArrayList<>();
+        for (String type : java.util.List.of("APPROVAL_APPROVED", "APPROVAL_STEP_APPROVED",
+                "APPROVAL_CONFLICT", "OVERTIME_COMPLIANCE", "CERTIFICATION_EXPIRY",
+                "CERTIFICATION_REINSTATEMENT", "TASK_ASSIGNED", "TASK_DUE_CHANGED",
+                "TASK_DUE_SOON", "TASK_OVERDUE", "CASE_BLOCKED", "CASE_COMPLETED",
+                "DUAL_CONFIRMATION_PENDING", "DUAL_CONFIRMATION_CONFIRMED",
+                "DUAL_CONFIRMATION_REJECTED", "FILE_RESCAN")) {
+            mine.add(insertSelfNotification("self-" + type, user.getId(), type, "approval"));
+        }
+        insertSelfNotification("self-other", 1L, "APPROVAL_APPROVED", "approval");
+        insertSelfNotification("self-broadcast", null, "APPROVAL_APPROVED", "approval");
+        insertSelfNotification("self-rejected", user.getId(), "APPROVAL_REJECTED", "approval");
+        String tenant = notificationMapper.selectById(mine.get(0)).getTenantId();
+
+        assertEquals((long) mine.size(), notificationMapper.countUnread(user.getId()));
+        assertEquals((long) mine.size(), notificationMapper.countUnreadByTenant(tenant, user.getId()));
+        assertEquals(new java.util.HashSet<>(mine),
+                new java.util.HashSet<>(notificationMapper
+                        .selectPageForUserByTenant(tenant, user.getId(), null, true, 100, 0)
+                        .stream().map(com.ses.dto.notification.NotificationDto::getId).toList()));
+        assertEquals(1L, notificationMapper.countVisibleByTenant(tenant, mine.get(0), user.getId()));
+        assertEquals(mine.size(), notificationMapper.markAllReadForUserByTenant(tenant, user.getId()));
+        assertEquals(0L, notificationMapper.countUnread(user.getId()));
+    }
+
+    private Long insertSelfNotification(String dedupeKey, Long recipientUserId, String type,
+                                        String menuKey) {
+        Notification n = new Notification();
+        n.setType(type);
+        n.setRecipientUserId(recipientUserId);
+        n.setMenuKey(menuKey);
+        n.setTitle("title");
+        n.setMessage("message");
+        n.setDedupeKey(dedupeKey);
+        n.setCreatedAt(LocalDateTime.now());
+        notificationMapper.insert(n);
+        return n.getId();
+    }
+
     private Long insertAccountSecurity(String dedupeKey, Long recipientUserId, String type) {
         Notification n = new Notification();
         n.setType(type);

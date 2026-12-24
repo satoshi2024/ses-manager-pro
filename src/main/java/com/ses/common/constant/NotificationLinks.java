@@ -231,10 +231,13 @@ public final class NotificationLinks {
         return "/lifecycle/" + caseId;
     }
 
-    /** 月次管理レポートの受取（認証済みの download） */
+    /** 月次管理レポートの受取画面（#1220。再認証の窓を出してから落とす。download APIへ直接送らない） */
     public static String managementReport(Long deliveryId) {
-        return "/api/management-reports/deliveries/" + deliveryId + "/download";
+        return "/management-reports?delivery=" + deliveryId;
     }
+
+    /** 本人の資格・学習計画（/my/certification-learning-skill-gap） */
+    public static final String MY_CERTIFICATION = "/my/certification-learning-skill-gap";
 
     /**
      * 再検査が終わったファイルを上げ直す画面。登録が完了していないため指せる行は無く、

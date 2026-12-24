@@ -172,7 +172,61 @@ $(function () {
     loadReportTemplates();
     loadRunHistory();
     loadReportSchedules();
+    // #1220: お知らせ（/management-reports?delivery={id}）から来たら再認証の窓を出す。
+    $('#report-reauth-submit').on('click', submitReportReauth);
+    $('#report-reauth-password').on('keydown', function (event) {
+        if (event.key === 'Enter') submitReportReauth();
+    });
+    const deliveryId = new URLSearchParams(window.location.search).get('delivery');
+    if (deliveryId && /^\d+$/.test(deliveryId)) {
+        openReportReauth(Number(deliveryId));
+    }
 });
+
+// 配布レポートの受取（#1220）。給与明細と同じく、パスワード再認証の窓を出してから落とす。
+// download APIへ直接遷移すると、再認証前は403のJSONだけの画面になる。
+let reportReauthDeliveryId = null;
+let reportReauthModal = null;
+
+function openReportReauth(deliveryId) {
+    reportReauthDeliveryId = deliveryId;
+    $('#report-reauth-password').val('');
+    $('#report-reauth-error').addClass('d-none').text('');
+    if (!reportReauthModal) {
+        reportReauthModal = new bootstrap.Modal(document.getElementById('report-reauth-modal'));
+    }
+    reportReauthModal.show();
+    $('#report-reauth-password').trigger('focus');
+}
+
+function submitReportReauth() {
+    if (!reportReauthDeliveryId) return;
+    const button = $('#report-reauth-submit');
+    if (button.prop('disabled')) return;
+    button.prop('disabled', true);
+    fetch(`/api/management-reports/deliveries/${reportReauthDeliveryId}/reauthenticate`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+        body: JSON.stringify({ password: $('#report-reauth-password').val() })
+    }).then(response => response.json()).then(data => {
+        if (data.code === 200) {
+            reportReauthModal.hide();
+            $('#report-reauth-password').val('');
+            const deliveryId = reportReauthDeliveryId;
+            reportReauthDeliveryId = null;
+            SES.download(`/api/management-reports/deliveries/${deliveryId}/download`, 'management-report.pdf');
+            return;
+        }
+        $('#report-reauth-error')
+            .text(data.message || SES.i18n.t('managementReport.reauthFailed', 'パスワードが正しくありません。'))
+            .removeClass('d-none');
+    }).catch(() => {
+        $('#report-reauth-error')
+            .text(SES.i18n.t('managementReport.reauthFailed', 'パスワードが正しくありません。'))
+            .removeClass('d-none');
+    }).finally(() => button.prop('disabled', false));
+}
 
 function loadReportTemplates() {
     $.get('/api/management-reports/templates', function (res) {
@@ -252,7 +306,7 @@ function loadDeliveries(runId) {
         const deliveries = res.data || [];
         if (deliveries.length === 0) return;
         const admin = isReportAdmin();
-        const rows = deliveries.map(d => `<div class="small text-muted">${SES.i18n.t('managementReport.deliveryLabel', d.id, '配布 {0}')}: ${SES.escapeHtml(reportStatusLabel(d.deliveryStatus))} / ${SES.i18n.t('managementReport.recipientLabel', d.recipientUserId, '受信者: ユーザーID {0}')}
+        const rows = deliveries.map(d => `<div class="small text-muted">${SES.i18n.t('managementReport.deliveryLabel', d.id, '配布 {0}')}: ${SES.escapeHtml(reportStatusLabel(d.deliveryStatus))} / ${SES.escapeHtml(SES.i18n.t('managementReport.recipientLabel', d.recipientName || d.recipientUserId, '受信者: {0}'))}
             ${admin && d.deliveryStatus !== 'CANCELLED' ? `<button class="btn btn-outline-danger btn-sm ms-2" onclick="cancelDelivery(${d.id}, ${runId})">${SES.i18n.t('managementReport.cancelDelivery', '取消')}</button>` : ''}</div>`).join('');
         $('#runResult').append(`<div class="mt-2">${rows}</div>`);
     });
@@ -388,7 +442,7 @@ function deliverRun(runId) {
             if (preview.code !== 200) { Toast.error(preview.message); return; }
             const allowed = (preview.data.recipients || []).filter(r => r.scopeDecision === 'ALLOW');
             const denied = (preview.data.recipients || []).filter(r => r.scopeDecision !== 'ALLOW');
-            const lines = allowed.map(r => SES.escapeHtml(SES.i18n.t('managementReport.recipientLine', r.recipientUserId, r.recipientRole || '', '・ユーザーID {0}（{1}）'))).join('<br>');
+            const lines = allowed.map(r => SES.escapeHtml(SES.i18n.t('managementReport.recipientLine', r.recipientName || r.recipientUserId, r.recipientRole || '', '・{0}（{1}）'))).join('<br>');
             const deniedText = denied.length > 0 ? `<div class="text-muted small mt-2">${SES.escapeHtml(SES.i18n.t('managementReport.deniedRecipients', denied.length, '権限範囲外のため配布されない受信者: {0}件'))}</div>` : '';
             Swal.fire({
                 title: SES.i18n.t('managementReport.deliverConfirmTitle', '受信者を確認して配布しますか？'),

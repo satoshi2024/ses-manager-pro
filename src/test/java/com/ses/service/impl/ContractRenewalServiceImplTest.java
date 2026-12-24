@@ -129,6 +129,41 @@ class ContractRenewalServiceImplTest {
     }
 
     @Test
+    void generateRenewalDrafts_検収条件と費用部門と指揮命令フラグを引き継ぐ() {
+        // #1221: 検収不要・理由・費用負担の部門・指揮命令の実態が写らず、更新後の
+        // 請求書生成が未検収で止まっていた。成立由来（提案・見積・注文明細）と
+        // 更新判断は引き継がない。
+        when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
+        Contract original = sourceContract(1L, LocalDate.now().plusDays(10));
+        original.setAcceptanceRequired(false);
+        original.setAcceptanceExemptionReason("検収不要の合意あり");
+        original.setCostCenterId(55L);
+        original.setDirectCommandFlag(true);
+        original.setProposalId(61L);
+        original.setQuotationId(62L);
+        original.setOrderLineId(63L);
+        original.setQuotationLineId(64L);
+        original.setRenewalDecision("CONTINUE");
+        when(contractMapper.selectList(any())).thenReturn(List.of(original));
+        when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
+
+        assertEquals(1, service.generateRenewalDrafts());
+
+        ArgumentCaptor<Contract> captor = ArgumentCaptor.forClass(Contract.class);
+        verify(contractService, times(1)).saveWithBusinessRules(captor.capture());
+        Contract draft = captor.getValue();
+        assertEquals(false, draft.getAcceptanceRequired());
+        assertEquals("検収不要の合意あり", draft.getAcceptanceExemptionReason());
+        assertEquals(55L, draft.getCostCenterId());
+        assertEquals(true, draft.getDirectCommandFlag());
+        assertEquals(null, draft.getProposalId());
+        assertEquals(null, draft.getQuotationId());
+        assertEquals(null, draft.getOrderLineId());
+        assertEquals(null, draft.getQuotationLineId());
+        assertEquals(null, draft.getRenewalDecision());
+    }
+
+    @Test
     void generateRenewalDrafts_更新ドラフト通知は担当営業へ個別に送る() {
         // #797: 宛先未指定のpublishは破棄され、通知が一切作成されなかった。
         when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);

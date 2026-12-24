@@ -90,9 +90,20 @@ public interface ResumeIngestionMapper extends BaseMapper<ResumeIngestion> {
             + "AND deleted_flag = 0 AND status != '却下' AND stored_file_name IS NOT NULL")
     List<String> selectAllStoredFileNamesForTenant(@Param("tenantId") String tenantId);
 
+    /**
+     * 保存期限を過ぎた取込ジョブ（#1224）。状態で絞らない: 「要確認」「失敗」のまま
+     * 置かれた履歴書も、確定・却下済みと同じ期限で原本・本文・抽出結果を消す
+     * （「取込待ち」「抽出中」で止まった行も同じ。purge は status/version CAS で、
+     * 遅れて戻った解析結果の保存は版不一致で弾かれ、消した本文は復活しない）。
+     * 原本が先に消えて本文・抽出結果だけ残った行も拾うため、対象は個人情報を
+     * 含む列のいずれかが残っている行とし、purge 済みの行は再び出ない。
+     * 保全 hold の判定は呼出側（ResumeRetentionCleanupServiceImpl）が行う。
+     */
     @Select("SELECT r.* FROM t_resume_ingestion r WHERE r.tenant_id = #{tenantId} "
-            + "AND r.deleted_flag = 0 AND r.status IN ('確定済','却下') "
-            + "AND r.updated_at < #{cutoff} AND r.stored_file_name IS NOT NULL "
+            + "AND r.deleted_flag = 0 "
+            + "AND r.updated_at < #{cutoff} "
+            + "AND (r.stored_file_name IS NOT NULL OR r.original_file_name IS NOT NULL "
+            + "OR r.extracted_text IS NOT NULL OR r.parsed_json IS NOT NULL) "
             + "ORDER BY r.updated_at, r.id")
     List<ResumeIngestion> selectExpiredOriginalsForTenant(@Param("tenantId") String tenantId,
                                                           @Param("cutoff") LocalDateTime cutoff);

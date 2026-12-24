@@ -60,7 +60,7 @@ class ReportDeliveryIssueServiceImplTest {
         ReportRun run = run();
         ReportRecipientPreview recipient = recipient();
         when(bridge.publish(2L, "MANAGEMENT_REPORT", "月次管理レポート", "[\"notification.msg.MANAGEMENT_REPORT\"]",
-                "/api/management-reports/deliveries/7/download", "REPORT:10:2:a1", "management-report"))
+                "/management-reports?delivery=7", "REPORT:10:2:a1", "management-report"))
                 .thenReturn(null);
         NotificationOutbox existing = new NotificationOutbox();
         existing.setId(88L);

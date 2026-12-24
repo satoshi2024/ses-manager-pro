@@ -19,6 +19,12 @@ import java.util.List;
  * 重ねると、本人が異動した瞬間に自分宛の通知が一覧から消え既読にもできなくなる。
  *
  * <p>口座の安全の通知（{@code ACCOUNT_SECURITY}）の本人宛は、menu に結ばずに本人へ出す（menu の無い role にも届く。ENT-AUTH-E B13）。
+ * <p>#1225: 本人宛に作られる種類（承認結果・時間外注意・資格期限・タスク割当・ライフサイクル手続き・
+ * ファイル再検査等）も同じく、宛先本人にだけは menu の有無で隠さない。発行側は宛先の role に合わせて
+ * 本人が開ける menu・リンクで作るが、既存行（menu=approval/work-record/engineer 等）も本人には出す。
+ * 他人宛・宛先なしは従来どおり menu で絞り、リンク先の認可は緩めない（要員向けリンクの読み替えは
+ * {@code NotificationServiceImpl} が表示時に行う）。承認却下・差戻し（APPROVAL_REJECTED/RETURNED）は
+ * 本人向けの別通知（LEAVE_REJECTED 等）があるため二重表示を避けて対象外。
  */
 @Mapper
 public interface NotificationMapper extends BaseMapper<Notification> {
@@ -34,7 +40,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             + "</when><otherwise>n.type = #{type}</otherwise></choose> </if>";
 
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
             + "AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) "
@@ -43,7 +49,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                            @Param("organizationIds") List<Long> organizationIds);
 
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} LEFT JOIN t_notification_read r ON r.notification_id=n.id AND r.user_id=#{userId} "
-            + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
+            + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
             + "AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) "
             + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if></script>")
     long countPageForUserScoped(@Param("userId") Long userId, @Param("type") String type,
@@ -51,7 +57,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                                 @Param("organizationIds") List<Long> organizationIds);
 
     @Select("<script>SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} LEFT JOIN t_notification_read r ON r.notification_id=n.id AND r.user_id=#{userId} "
-            + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
+            + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
             + "AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) "
             + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if>"
             + " ORDER BY is_read ASC, n.created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
@@ -60,15 +66,15 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                                                    @Param("offset") int offset, @Param("fullAccess") boolean fullAccess,
                                                    @Param("organizationIds") List<Long> organizationIds);
 
-    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id=n.id AND r.user_id=#{userId})</script>")
+    @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id=n.id AND r.user_id=#{userId})</script>")
     int markAllReadForUserScoped(@Param("userId") Long userId, @Param("fullAccess") boolean fullAccess,
                                  @Param("organizationIds") List<Long> organizationIds);
 
-    @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>)</script>")
+    @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>)</script>")
     long countVisibleScoped(@Param("notificationId") Long notificationId, @Param("userId") Long userId,
                             @Param("fullAccess") boolean fullAccess, @Param("organizationIds") List<Long> organizationIds);
     @Select("SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE " +
-            "((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
+            "((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
             "AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id=n.id AND r.user_id=#{userId})")
     long countUnread(@Param("userId") Long userId);
 
@@ -78,7 +84,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
      */
     @Insert("INSERT INTO t_notification_read (notification_id, user_id, read_at) " +
             "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE " +
-            "((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) AND " +
+            "((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) AND " +
             "NOT EXISTS (SELECT 1 FROM t_notification_read r " +
             "WHERE r.notification_id = n.id AND r.user_id = #{userId})")
     int markAllReadForUser(@Param("userId") Long userId);
@@ -86,7 +92,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     @Select("<script>" +
             "SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} " +
             "LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} " +
-            "<where> ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
+            "<where> ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
             TYPE_FILTER + " " +
             "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if> " +
             "</where> " +
@@ -96,7 +102,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     @Select("<script>" +
             "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} " +
             "LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} " +
-            "<where> ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
+            "<where> ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
             TYPE_FILTER + " " +
             "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if> " +
             "</where> " +
@@ -104,19 +110,19 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             "</script>")
     List<NotificationDto> selectPageForUser(@Param("userId") Long userId, @Param("type") String type, @Param("unreadOnly") Boolean unreadOnly, @Param("limit") int limit, @Param("offset") int offset);
 
-    @Select("SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId}))")
+    @Select("SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId}))")
     long countVisible(@Param("notificationId") Long notificationId, @Param("userId") Long userId);
 
     /** 明示tenant context下の通知参照。旧メソッドは単一tenant互換用に残す。 */
     @Select("SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id=n.id AND r.user_id=#{userId})")
     long countUnreadByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND (#{fullAccess}=true OR n.recipient_user_id IS NOT NULL OR (n.type='SYSTEM' AND n.organization_id IS NULL) OR "
@@ -130,7 +136,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
 
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
             + "LEFT JOIN t_notification_read r ON r.notification_id=n.id AND r.user_id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND (#{fullAccess}=true OR n.recipient_user_id IS NOT NULL OR (n.type='SYSTEM' AND n.organization_id IS NULL) OR "
@@ -145,7 +151,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                                         @Param("organizationIds") List<Long> organizationIds);
 
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + TYPE_FILTER + " "
@@ -157,7 +163,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     @Select("<script>SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n "
             + "LEFT JOIN sys_user u ON u.id=#{userId} LEFT JOIN t_notification_read r "
             + "ON r.notification_id=n.id AND r.user_id=#{userId} WHERE n.tenant_id=#{tenantId} "
-            + "AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + TYPE_FILTER + " "
@@ -170,7 +176,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     @Select("<script>SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n "
             + "LEFT JOIN sys_user u ON u.id=#{userId} LEFT JOIN t_notification_read r "
             + "ON r.notification_id=n.id AND r.user_id=#{userId} WHERE n.tenant_id=#{tenantId} "
-            + "AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND (#{fullAccess}=true OR n.recipient_user_id IS NOT NULL OR (n.type='SYSTEM' AND n.organization_id IS NULL) OR "
@@ -189,7 +195,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                                                            @Param("organizationIds") List<Long> organizationIds);
 
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR "
+            + "WHERE n.tenant_id=#{tenantId} AND n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR "
             + "(n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id "
             + "WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND (#{fullAccess}=true OR n.recipient_user_id IS NOT NULL OR (n.type='SYSTEM' AND n.organization_id IS NULL) OR "
@@ -201,7 +207,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
                                     @Param("organizationIds") List<Long> organizationIds);
 
     @Select("SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE n.tenant_id=#{tenantId} "
-            + "AND n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "AND n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId}))")
     long countVisibleByTenant(@Param("tenantId") String tenantId, @Param("notificationId") Long notificationId,
@@ -209,7 +215,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
 
     @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) "
             + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id=n.id AND r.user_id=#{userId})</script>")
@@ -217,7 +223,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
 
     @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) "
             + "SELECT n.id, #{userId}, CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
-            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
+            + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN ('ACCOUNT_SECURITY','APPROVAL_APPROVED','APPROVAL_STEP_APPROVED','APPROVAL_CONFLICT','OVERTIME_COMPLIANCE','CERTIFICATION_EXPIRY','CERTIFICATION_REINSTATEMENT','TASK_ASSIGNED','TASK_DUE_CHANGED','TASK_DUE_SOON','TASK_OVERDUE','CASE_BLOCKED','CASE_COMPLETED','DUAL_CONFIRMATION_PENDING','DUAL_CONFIRMATION_CONFIRMED','DUAL_CONFIRMATION_REJECTED','FILE_RESCAN')) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
             + "AND (#{fullAccess}=true OR n.recipient_user_id IS NOT NULL OR (n.type='SYSTEM' AND n.organization_id IS NULL) OR "
