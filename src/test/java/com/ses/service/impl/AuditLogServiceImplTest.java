@@ -93,6 +93,40 @@ class AuditLogServiceImplTest {
                 .contains("%ali%", "AUTH", 501L);
     }
 
+
+    @Test
+    void page_期間URI対象結果で絞り込める_1174() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), AuditLog.class);
+        when(auditLogMapper.selectPage(any(), any())).thenReturn(new Page<>());
+
+        service.page(1, 10, new com.ses.dto.audit.AuditLogSearchCriteria(
+                null, "PUT", "/api/contracts",
+                LocalDateTime.of(2026, 12, 1, 0, 0), LocalDateTime.of(2026, 12, 24, 0, 0),
+                "CONTRACT", 42L, com.ses.dto.audit.AuditLogSearchCriteria.RESULT_FAILURE));
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AuditLog>> captor =
+                ArgumentCaptor.captor();
+        verify(auditLogMapper, times(1)).selectPage(any(), captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        assertThat(sql).contains("method =", "uri LIKE", "created_at >=", "created_at <",
+                "reference_type =", "reference_id =", "success_flag =");
+        assertThat(captor.getValue().getParamNameValuePairs().values())
+                .contains("PUT", "%/api/contracts%", "CONTRACT", 42L, false);
+    }
+
+    @Test
+    void criteria_期間逆転と不正な結果は400_1174() {
+        assertThrows(com.ses.common.exception.BusinessException.class, () ->
+                new com.ses.dto.audit.AuditLogSearchCriteria(null, null, null,
+                        LocalDateTime.of(2026, 12, 24, 0, 0), LocalDateTime.of(2026, 12, 1, 0, 0),
+                        null, null, null));
+        assertThrows(com.ses.common.exception.BusinessException.class, () ->
+                new com.ses.dto.audit.AuditLogSearchCriteria(null, null, null, null, null,
+                        null, null, "MAYBE"));
+    }
+
     // ---------------------------------------------------------------- backup の書込み静止（RB-QUIESCE BWQ-005）
 
     private BackupWriteGate closedGate() {

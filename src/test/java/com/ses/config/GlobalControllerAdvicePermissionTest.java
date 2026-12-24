@@ -36,7 +36,7 @@ class GlobalControllerAdvicePermissionTest {
 
         GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
 
-        assertEquals(List.of("invoice"), advice.allowedMenus(authentication));
+        assertEquals(List.of("invoice"), advice.allowedMenus(authentication, new org.springframework.mock.web.MockHttpServletRequest()));
     }
 
     /** #724 AI-08（D-1=A）: 経営Copilotは凍結中。付与が残っていても全ロールでメニューを出さない。 */
@@ -63,8 +63,8 @@ class GlobalControllerAdvicePermissionTest {
 
         GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
 
-        assertEquals(List.of("dashboard"), advice.allowedMenus(admin));
-        assertEquals(List.of("invoice"), advice.allowedMenus(sales));
+        assertEquals(List.of("dashboard"), advice.allowedMenus(admin, new org.springframework.mock.web.MockHttpServletRequest()));
+        assertEquals(List.of("invoice"), advice.allowedMenus(sales, new org.springframework.mock.web.MockHttpServletRequest()));
     }
 
     private Menu menu(String key, String apiPrefix) {

@@ -13,7 +13,11 @@
     <section class="portal-card portal-terms" th:aria-label="#{portal.terms.title}" aria-label="利用規約">
         <h2 th:text="#{portal.terms.title}">利用規約</h2>
         <p class="portal-version" th:text="#{portal.terms.versionLabel(${termsVersion})}">Version 1</p>
-        <div class="portal-terms-body">
+        <!-- 管理者が編集して発行した本文（#1204）。無い旧版は既定本文（多言語）を表示する -->
+        <div class="portal-terms-body" th:if="${termsBody != null}">
+            <p style="white-space: pre-wrap;" th:text="${termsBody}">利用規約本文</p>
+        </div>
+        <div class="portal-terms-body" th:if="${termsBody == null}">
             <p th:text="#{portal.terms.body.1}">本規約は、本ポータルの利用条件を定めるものです。</p>
             <p th:text="#{portal.terms.body.2}">お客様または協力会社様は、本ポータルを自社の契約・検収・請求等の確認用途に限り利用できます。</p>
             <p th:text="#{portal.terms.body.3}">本ポータルから取得した情報は、第三者へ開示・提供してはなりません。</p>

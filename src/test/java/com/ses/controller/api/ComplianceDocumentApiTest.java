@@ -236,6 +236,44 @@ class ComplianceDocumentApiTest {
     }
 
     @Test
+    void 待遇明示書は契約画面から営業とマネージャーが一覧もダウンロードもできない() throws Exception {
+        // #1106追加指摘: 派遣時の待遇明示書は管理者・HRと本人だけ（#1026）。
+        // 区分版（伏せ字・限定）でも営業・マネージャーには渡さず、一覧にも出さない。
+        long contractId = insertContractWithProfile();
+        long deliveryId = generate(contractId, "EMPLOYMENT_CONDITIONS_STATEMENT", "EMAIL");
+        // 生成済み交付行を派遣時の待遇明示書として扱う（版・PDFはそのまま使う）。
+        jdbcTemplate.update("UPDATE t_document_delivery SET document_type='DISPATCH_TREATMENT_STATEMENT'"
+                + " WHERE id=?", deliveryId);
+        String list = "/api/contracts/" + contractId + "/compliance-documents";
+        String download = list + "/" + deliveryId + "/download";
+
+        // 管理者・HRは一覧・ダウンロード可
+        mockMvc.perform(get(list)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mockMvc.perform(get(list).with(tenantAuthentication(4L, "HR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mockMvc.perform(get(download)).andExpect(status().isOk());
+        mockMvc.perform(get(download).with(tenantAuthentication(4L, "HR")))
+                .andExpect(status().isOk());
+
+        // マネージャー・営業は一覧に出ず、直接URLでも403
+        mockMvc.perform(get(list).with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mockMvc.perform(get(list).with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mockMvc.perform(get(download).with(tenantAuthentication(2L, "マネージャー")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(download).with(tenantAuthentication(3L, "営業")))
+                .andExpect(status().isForbidden());
+        // 未知のroleも403（fail-closed。全項目版へ落とさない）
+        mockMvc.perform(get(download).with(tenantAuthentication(5L, "監査")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     @WithMockUser(username = "1", roles = "営業")
     void 営業は一覧とmaskedDownloadができ生成は403() throws Exception {
         long contractId = insertContractWithProfile();

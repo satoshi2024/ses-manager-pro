@@ -313,6 +313,25 @@ class ContractComplianceProfileApiTest {
         assertEquals("加入済み", insurance);
     }
 
+    /** #1194: profileが無い契約でも、マネージャーは待遇方式・協定対象を省略して保存できる（403にしない）。 */
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void マネージャーはprofileが無い契約でも待遇方式を省略して保存できる() throws Exception {
+        long contractId = insertDispatchContract();
+
+        Map<String, Object> payload = fullPayload();
+        SENSITIVE_KEYS.forEach(payload::remove);
+        payload.remove("treatmentScheme");
+        payload.remove("agreementTargetFlag");
+        payload.put("workDescription", "マネージャーによる新規保存");
+
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.workDescription").value("マネージャーによる新規保存"));
+    }
+
     @Test
     @WithMockUser(roles = "管理者")
     void 存在しない契約は404になる() throws Exception {

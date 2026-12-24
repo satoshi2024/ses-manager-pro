@@ -142,7 +142,11 @@ class CertificationLearningGapQueryServiceImplTest {
                 .map(CertificationLearningGapRow::engineerId).toList();
         assertEquals(listIds, exportIds);
         assertEquals(2, service.count(filter, authentication));
-        assertEquals("CERT-1234", service.detail(1L, filter, authentication).certifications().get(0).certificateNumber());
+        // #1150: 詳細でも全桁は含めず、末尾と「表示操作を出してよい」真偽だけを返す。
+        var detailCert = service.detail(1L, filter, authentication).certifications().get(0);
+        assertNull(detailCert.certificateNumber());
+        assertEquals("********1234", detailCert.certificateNumberMasked());
+        assertTrue(detailCert.canViewFullNumber());
         assertFalse(service.export(filter, authentication).get(0).certifications().get(0).canViewFullNumber());
         assertNull(service.export(filter, authentication).get(0).certifications().get(0).certificateNumber());
         assertEquals(10, service.page(filter, 1, 0, authentication).getSize(), "size=0はsafePageの既定値へ補正");
@@ -226,5 +230,70 @@ class CertificationLearningGapQueryServiceImplTest {
         engineer.setFullName(name);
         engineer.setStatus("稼動中");
         return engineer;
+    }
+
+    @Test
+    void 資格番号の全桁は監査を残した明示操作でのみ返す() {
+        EngineerCertification record = new EngineerCertification();
+        record.setId(11L);
+        record.setEngineerId(1L);
+        record.setCertificationId(21L);
+        record.setTenantId("default");
+        record.setRecordState("ACTIVE");
+        record.setCurrentFlag(1);
+        record.setCertificateNumberEncrypted(new byte[]{1, 2, 3});
+        record.setCertificateNumberMasked("********1234");
+        record.setCertificateNumberKeyVersion("v1");
+        record.setCertificateNumberCipherFormat("CNF1");
+        when(certificationRecordMapper.selectList(any())).thenReturn(List.of(record));
+        when(certificationRecordMapper.selectOne(any())).thenReturn(record);
+        when(authorizationService.isAllowed(authentication, "certification.pii.view")).thenReturn(true);
+        when(numberCryptoService.decrypt(eq("default"), eq(11L), any(), eq("v1"), eq("CNF1")))
+                .thenReturn("CERT-1234");
+        com.ses.service.AuditLogService audit = org.mockito.Mockito.mock(com.ses.service.AuditLogService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "auditLogService", audit);
+
+        assertEquals("CERT-1234", service.revealCertificateNumber(1L, 11L, authentication));
+        org.mockito.ArgumentCaptor<com.ses.entity.AuditLog> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.AuditLog.class);
+        org.mockito.Mockito.verify(audit).recordDomainEventRequired(captor.capture());
+        assertEquals("CERTIFICATION_NUMBER_REVEALED", captor.getValue().getApplicationCode());
+        assertEquals(11L, captor.getValue().getReferenceId());
+        assertEquals("engineerId=1", captor.getValue().getAfterState());
+    }
+
+    @Test
+    void 資格番号の全桁は権限が無ければ監査も復号もしない() {
+        when(authorizationService.isAllowed(authentication, "certification.pii.view")).thenReturn(false);
+        org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.revealCertificateNumber(1L, 11L, authentication));
+        org.mockito.Mockito.verify(numberCryptoService, org.mockito.Mockito.never())
+                .decrypt(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 学習計画の承認ボタンは現在の承認者にだけ出す() {
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), anyBoolean()))
+                .thenReturn(List.of(engineer(1L, "対象 一郎")));
+        LearningPlan plan = new LearningPlan();
+        plan.setId(13L);
+        plan.setEngineerId(1L);
+        plan.setTitle("スキル強化計画");
+        plan.setStatus("SUBMITTED");
+        plan.setVersion(3);
+        plan.setApprovalRequestId(77L);
+        plan.setCreatedByUserId(999L);
+        when(learningPlanMapper.selectList(any())).thenReturn(List.of(plan));
+        com.ses.service.approval.ApprovalViewService approvalView =
+                org.mockito.Mockito.mock(com.ses.service.approval.ApprovalViewService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "approvalViewService", approvalView);
+        CertificationLearningGapFilter filter = new CertificationLearningGapFilter(1L, null, null,
+                null, null, LocalDate.of(2026, 8, 28), null, SkillGapService.DemandSource.COMBINED);
+
+        // HR等、現在の段の承認者でない閲覧者には出さない（#1151）。
+        when(approvalView.canActOn(eq(77L), eq(100L), any())).thenReturn(false);
+        assertFalse(service.detail(1L, filter, authentication).trainings().get(0).canApprove());
+        when(approvalView.canActOn(eq(77L), eq(100L), any())).thenReturn(true);
+        assertTrue(service.detail(1L, filter, authentication).trainings().get(0).canApprove());
     }
 }

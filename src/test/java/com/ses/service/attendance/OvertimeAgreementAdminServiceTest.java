@@ -1,0 +1,146 @@
+package com.ses.service.attendance;
+
+import com.ses.common.exception.BusinessException;
+import com.ses.dto.attendance.overtime.OvertimeAgreementDto;
+import com.ses.dto.attendance.overtime.OvertimeAgreementSaveRequest;
+import com.ses.entity.OvertimeAgreement;
+import com.ses.mapper.ContractComplianceProfileMapper;
+import com.ses.mapper.OrganizationUnitMapper;
+import com.ses.mapper.OvertimeAgreementMapper;
+import com.ses.service.attendance.overtime.OvertimeAgreementAdminService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** #1131: 36協定の登録入口（権限・期間の重なり・月初）の回帰。 */
+@ExtendWith(MockitoExtension.class)
+class OvertimeAgreementAdminServiceTest {
+
+    @Mock
+    private OvertimeAgreementMapper overtimeAgreementMapper;
+    @Mock
+    private OrganizationUnitMapper organizationUnitMapper;
+    @Mock
+    private ContractComplianceProfileMapper contractComplianceProfileMapper;
+
+    @InjectMocks
+    private OvertimeAgreementAdminService service;
+
+    @BeforeEach
+    void authenticateHr() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("92001", "n/a",
+                        List.of(new SimpleGrantedAuthority("ROLE_HR"))));
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void HRが36協定を登録できる() {
+        when(organizationUnitMapper.selectCount(any())).thenReturn(1L);
+        when(overtimeAgreementMapper.selectList(any())).thenReturn(List.of());
+        when(overtimeAgreementMapper.insert(any(OvertimeAgreement.class))).thenAnswer(invocation -> {
+            OvertimeAgreement agreement = invocation.getArgument(0);
+            agreement.setId(7L);
+            return 1;
+        });
+        when(overtimeAgreementMapper.selectById(7L)).thenAnswer(invocation -> {
+            OvertimeAgreement agreement = new OvertimeAgreement();
+            agreement.setId(7L);
+            agreement.setLegalEntityId(100L);
+            agreement.setValidFrom(LocalDate.of(2026, 4, 1));
+            agreement.setSpecialClause(1);
+            agreement.setNormalMonthLimitMinutes(45 * 60);
+            agreement.setVersion(0);
+            return agreement;
+        });
+        when(organizationUnitMapper.selectList(any())).thenReturn(List.of());
+
+        OvertimeAgreementDto dto = service.createAgreement(request());
+
+        assertEquals(7L, dto.getId());
+        assertEquals(45 * 60, dto.getNormalMonthLimitMinutes());
+        ArgumentCaptor<OvertimeAgreement> captor = ArgumentCaptor.forClass(OvertimeAgreement.class);
+        verify(overtimeAgreementMapper).insert(captor.capture());
+        assertEquals(1, captor.getValue().getSpecialClause());
+        assertEquals(LocalDate.of(2026, 4, 1), captor.getValue().getValidFrom());
+    }
+
+    @Test
+    void 適用期間が重なる協定は登録できない() {
+        when(organizationUnitMapper.selectCount(any())).thenReturn(1L);
+        OvertimeAgreement existing = new OvertimeAgreement();
+        existing.setId(3L);
+        existing.setLegalEntityId(100L);
+        existing.setValidFrom(LocalDate.of(2026, 4, 1));
+        existing.setValidTo(LocalDate.of(2027, 3, 31));
+        when(overtimeAgreementMapper.selectList(any())).thenReturn(List.of(existing));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.createAgreement(request()));
+
+        assertEquals("overtimeAgreement.validation.periodOverlap", e.getMessageKey());
+        verify(overtimeAgreementMapper, never()).insert(any(OvertimeAgreement.class));
+    }
+
+    @Test
+    void 適用開始が月初でない協定は登録できない() {
+        OvertimeAgreementSaveRequest request = request();
+        request.setValidFrom(LocalDate.of(2026, 4, 15));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.createAgreement(request));
+
+        assertEquals("overtimeAgreement.validation.validFromMonthStart", e.getMessageKey());
+        verify(overtimeAgreementMapper, never()).insert(any(OvertimeAgreement.class));
+    }
+
+    @Test
+    void マネージャーは登録できない() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("92002", "n/a",
+                        List.of(new SimpleGrantedAuthority("ROLE_マネージャー"))));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.createAgreement(request()));
+
+        assertEquals(403, e.getCode());
+        verify(overtimeAgreementMapper, never()).insert(any(OvertimeAgreement.class));
+    }
+
+    private OvertimeAgreementSaveRequest request() {
+        OvertimeAgreementSaveRequest request = new OvertimeAgreementSaveRequest();
+        request.setLegalEntityId(100L);
+        request.setValidFrom(LocalDate.of(2026, 4, 1));
+        request.setValidTo(LocalDate.of(2027, 3, 31));
+        request.setSpecialClause(true);
+        request.setNormalMonthLimitMinutes(45 * 60);
+        request.setNormalYearLimitMinutes(360 * 60);
+        request.setSpecialYearLimitMinutes(720 * 60);
+        request.setTotalMonthLimitMinutes(100 * 60);
+        request.setMultiMonthAverageLimitMinutes(80 * 60);
+        request.setExceedMonthCountLimit(6);
+        return request;
+    }
+}

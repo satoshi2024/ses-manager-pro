@@ -325,9 +325,11 @@ class ApprovalViewServiceImplTest {
         assertThat(mine.total()).isEqualTo(1L);
         assertThat(mine.records()).hasSize(1);
 
-        var sales = service.list("inbox", null, 1, 20, 20L, "営業", authentication);
-        assertThat(sales.total()).isEqualTo(1L);
-        assertThat(sales.records()).hasSize(1);
+        // 受信箱（inbox）は#1139で自分の番だけに絞るため全件取得経路を使う。
+        // 全体表示（inbox-all）は従来どおりSQLページング。
+        var inboxAll = service.list("inbox-all", null, 1, 20, 20L, "営業", authentication);
+        assertThat(inboxAll.total()).isEqualTo(1L);
+        assertThat(inboxAll.records()).hasSize(1);
 
         var completed = service.list("completed", null, 1, 20, 20L, "HR", authentication);
         assertThat(completed.total()).isEqualTo(1L);
@@ -471,19 +473,52 @@ class ApprovalViewServiceImplTest {
             assertThat(a.delegatedFromName()).isEqualTo("it.mgr0");
         });
 
-        // 一覧（受信箱）: 申請者の氏名
+        // 一覧（受信箱）: 申請者と現在の承認者の氏名、自分の番か
         ApprovalRequest listed = request("in_review", 10L, "{}");
+        when(requestMapper.selectVisibleScopeRows(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                any(), any(), any(), any())).thenReturn(List.of(listed));
+        when(requestMapper.selectByIdsAndTenant(any(), any())).thenReturn(List.of(listed));
+        var list = service.list("inbox", null, 1, 20, 20L, "マネージャー", authentication);
+        assertThat(list.records()).singleElement().satisfies(r -> {
+            assertThat(r.applicantName()).isEqualTo("田中 次郎");
+            assertThat(r.currentApproverNames()).containsExactly("佐藤 部長");
+            assertThat(r.myTurn()).isTrue();
+        });
+    }
+
+    @Test
+    void 管理者の受信箱は自分の番だけ全体表示では他人の番も承認者付きで出る() throws Exception {
+        // #1139: 管理者は全件見えるため、他人の番の申請が受信箱に並んでいた。
+        ApprovalRequest mine = requestWithSlot("USER", 10L, 40L);
+        ApprovalRequest others = requestWithSlot("USER", 10L, 20L);
+        others.setId(2L);
+        List<ApprovalRequest> rows = List.of(mine, others);
+        when(requestMapper.selectVisibleScopeRows(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                any(), any(), any(), any())).thenReturn(rows);
+        when(requestMapper.selectByIdsAndTenant(any(), any())).thenAnswer(inv -> {
+            java.util.Collection<Long> ids = inv.getArgument(0);
+            return rows.stream().filter(row -> ids.contains(row.getId())).toList();
+        });
+
+        var inbox = service.list("inbox", null, 1, 20, 40L, "管理者", authentication);
+        assertThat(inbox.total()).isEqualTo(1L);
+        assertThat(inbox.records()).extracting(r -> r.id()).containsExactly(1L);
+        assertThat(inbox.records().get(0).myTurn()).isTrue();
+
+        // 全体表示（監督用）はSQLページングで全件、承認者と自分の番かが見分けられる。
         org.mockito.Mockito.doAnswer(invocation -> {
             com.baomidou.mybatisplus.extension.plugins.pagination.Page<ApprovalRequest> page =
                     invocation.getArgument(0);
-            page.setRecords(List.of(listed));
-            page.setTotal(1);
+            page.setRecords(rows);
+            page.setTotal(2);
             return page;
-        }).when(requestMapper).selectVisiblePage(any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
-                any(), any(), any(), any());
-        var list = service.list("inbox", null, 1, 20, 20L, "マネージャー", authentication);
-        assertThat(list.records()).singleElement()
-                .satisfies(r -> assertThat(r.applicantName()).isEqualTo("田中 次郎"));
+        }).when(requestMapper).selectVisiblePage(any(), any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any(), any());
+        var all = service.list("inbox-all", null, 1, 20, 40L, "管理者", authentication);
+        assertThat(all.total()).isEqualTo(2L);
+        assertThat(all.records().get(0).myTurn()).isTrue();
+        assertThat(all.records().get(1).myTurn()).isFalse();
+        assertThat(all.records().get(1).currentApproverNames()).containsExactly("#20");
     }
 
     private ApprovalRequest targetRequest(String targetType, Long targetId, String payloadJson)

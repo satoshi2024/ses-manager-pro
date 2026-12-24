@@ -17,6 +17,16 @@
     <!-- アラート -->
     <div id="ri-check-summary" class="alert alert-info d-none"></div>
     <div id="ri-warnings" class="alert alert-warning d-none"></div>
+    <!-- 原本テキスト: 解析に失敗した場合も見ながら手入力できる（#1188） -->
+    <details id="ri-rawText-wrap" class="card bg-card border-dark shadow-sm mb-4 d-none">
+        <summary class="card-header border-dark text-light fw-bold" style="cursor:pointer;">
+            <i class="bi bi-file-text me-2"></i><span th:text="#{mailIngestion.rawText}">原本テキスト</span>
+        </summary>
+        <div class="card-body">
+            <div class="mb-2"><a id="rv-originalFile" href="#" target="_blank" rel="noopener" class="d-none"></a></div>
+            <textarea id="rv-rawText" class="form-control bg-dark border-secondary text-light" readonly rows="12" style="font-family: monospace;"></textarea>
+        </div>
+    </details>
 
     <div class="row g-4">
         <!-- 左列: 要員基本情報 -->

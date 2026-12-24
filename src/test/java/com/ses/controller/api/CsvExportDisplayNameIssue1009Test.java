@@ -118,7 +118,7 @@ class CsvExportDisplayNameIssue1009Test {
                 10L, 1L, BigDecimal.TEN, "in_review", 1, null, null, "/contract/list?id=2",
                 List.of(new ApprovalDiffItem("status", "状態", "DRAFT", "APPROVED", true, false),
                         new ApprovalDiffItem("cost", "原価", null, null, true, true)),
-                List.of(), Map.of(), true, true, true, false, false, "契約", "CT-1", "申請 太郎");
+                List.of(), Map.of(), true, true, true, false, false, "契約", "CT-1", "申請 太郎", List.of("承認 花子"), true);
         when(viewService.detail(any(), any(), any(), any())).thenReturn(view);
         ApprovalApiController controller = new ApprovalApiController(
                 mock(ApprovalEngineService.class), viewService);

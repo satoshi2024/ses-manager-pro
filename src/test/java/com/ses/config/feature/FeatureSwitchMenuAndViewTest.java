@@ -59,7 +59,7 @@ class FeatureSwitchMenuAndViewTest {
     void OFFの機能のメニューは管理者のサイドバーからも消え他の機能のメニューは残る(Feature disabled) {
         GlobalControllerAdvice advice = adminAdvice(disabledOnly(disabled));
 
-        List<String> visible = advice.allowedMenus(admin());
+        List<String> visible = advice.allowedMenus(admin(), new org.springframework.mock.web.MockHttpServletRequest());
 
         List<String> expected = new ArrayList<>(ALL_MENU_KEYS);
         expected.removeAll(disabled.menuKeys());
@@ -68,9 +68,9 @@ class FeatureSwitchMenuAndViewTest {
 
     @Test
     void 全機能OFFでもNF以外のメニューは変わらず全機能ONでは何も隠さない() {
-        assertThat(adminAdvice(allOff()).allowedMenus(admin()))
+        assertThat(adminAdvice(allOff()).allowedMenus(admin(), new org.springframework.mock.web.MockHttpServletRequest()))
                 .containsExactly("dashboard", "engineer", "invoice");
-        assertThat(adminAdvice(allOn()).allowedMenus(admin())).containsExactlyElementsOf(ALL_MENU_KEYS);
+        assertThat(adminAdvice(allOn()).allowedMenus(admin(), new org.springframework.mock.web.MockHttpServletRequest())).containsExactlyElementsOf(ALL_MENU_KEYS);
     }
 
     @Test
@@ -93,9 +93,9 @@ class FeatureSwitchMenuAndViewTest {
         GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
 
         ReflectionTestUtils.setField(advice, "featureSwitchesProvider", provider(enabledOnly(Feature.NF03)));
-        assertThat(advice.allowedMenus(hr)).containsExactly("invoice");
+        assertThat(advice.allowedMenus(hr, new org.springframework.mock.web.MockHttpServletRequest())).containsExactly("invoice");
         ReflectionTestUtils.setField(advice, "featureSwitchesProvider", provider(enabledOnly(Feature.NF01)));
-        assertThat(advice.allowedMenus(hr)).containsExactly("lifecycle", "invoice");
+        assertThat(advice.allowedMenus(hr, new org.springframework.mock.web.MockHttpServletRequest())).containsExactly("lifecycle", "invoice");
     }
 
     @Test
@@ -106,7 +106,7 @@ class FeatureSwitchMenuAndViewTest {
         // 子だけOFFなら親のメニュー・導線は残り、資格番号入力欄だけが隠れる。
         GlobalControllerAdvice childOff = adminAdvice(disabledOnly(Feature.NF03_CERTIFICATION_PII));
         assertThat(childOff.disabledFeatures()).containsExactly("nf03-certification-pii");
-        assertThat(childOff.allowedMenus(admin())).containsExactlyElementsOf(ALL_MENU_KEYS);
+        assertThat(childOff.allowedMenus(admin(), new org.springframework.mock.web.MockHttpServletRequest())).containsExactlyElementsOf(ALL_MENU_KEYS);
 
         GlobalControllerAdvice withoutSwitches = new GlobalControllerAdvice(null, null);
         assertThat(withoutSwitches.disabledFeatures()).isEmpty();
@@ -114,7 +114,7 @@ class FeatureSwitchMenuAndViewTest {
         assertThat(withoutSwitches.disabledFeatures()).isEmpty();
         // FeatureSwitchesを取得できないスライスでは、既存のメニュー判定結果をそのまま返す。
         GlobalControllerAdvice sliceAdvice = adminAdvice(null);
-        assertThat(sliceAdvice.allowedMenus(admin())).containsExactlyElementsOf(ALL_MENU_KEYS);
+        assertThat(sliceAdvice.allowedMenus(admin(), new org.springframework.mock.web.MockHttpServletRequest())).containsExactlyElementsOf(ALL_MENU_KEYS);
     }
 
     /** 保全 hold の導線は NF07_RETENTION が ON で privacy.hold.view を持つ管理者だけ（本人請求（DSAR）は V222 で撤去）。 */
@@ -165,9 +165,9 @@ class FeatureSwitchMenuAndViewTest {
                 "sales", null, List.of(new SimpleGrantedAuthority("ROLE_営業")));
 
         ReflectionTestUtils.setField(controller, "featureSwitchesProvider", provider(disabledOnly(Feature.NF01)));
-        assertThat(controller.index(sales)).isEqualTo("redirect:/project/list");
+        assertThat(controller.index(sales, new org.springframework.mock.web.MockHttpServletRequest())).isEqualTo("redirect:/project/list");
         ReflectionTestUtils.setField(controller, "featureSwitchesProvider", provider(allOn()));
-        assertThat(controller.index(sales)).isEqualTo("redirect:/lifecycle");
+        assertThat(controller.index(sales, new org.springframework.mock.web.MockHttpServletRequest())).isEqualTo("redirect:/lifecycle");
     }
 
     private static GlobalControllerAdvice adminAdvice(FeatureSwitches switches) {

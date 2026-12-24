@@ -26,7 +26,7 @@ class ApprovalApiControllerTest {
         ApprovalRequestView view = new ApprovalRequestView(1L, "AR-1", "CONTRACT", "CONTRACT", 2L, 1L,
                 10L, 1L, BigDecimal.TEN, "in_review", 1, null, null, "/contract/list?id=2",
                 List.of(new ApprovalDiffItem("cost", "原価", null, null, true, true)), List.of(),
-                Map.of(), true, true, true, false, false, "契約の単価改定", "CT-1 / 山田 太郎", "申請 太郎");
+                Map.of(), true, true, true, false, false, "契約の単価改定", "CT-1 / 山田 太郎", "申請 太郎", List.of("承認 花子"), true);
         when(viewService.detail(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(view);
         ApprovalApiController controller = new ApprovalApiController(mock(ApprovalEngineService.class), viewService);

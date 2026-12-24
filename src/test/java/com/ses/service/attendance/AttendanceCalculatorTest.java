@@ -361,6 +361,73 @@ class AttendanceCalculatorTest {
         assertEquals(480, calculator.scheduledMinutesOrNull(LocalDate.of(2026, 12, 22), 20L, 100L, 10L));
     }
 
+    @Test
+    void 月から金まで毎日11時間でも週の時間外は二重に数えない() {
+        // #1130: 9:00-21:00・休憩1時間（実働11時間）を月〜金。
+        // 8時間以内は5日で40時間ちょうどなので、毎日 通常480分・時間外180分、週計15時間。
+        day("通常", 480);
+        int priorWeekLegalMinutes = 0;
+        int overtimeTotal = 0;
+        for (int offset = 0; offset < 5; offset++) {
+            AttendanceCalculation result = calculator.calculate(
+                    LocalDate.of(2026, 12, 7).plusDays(offset), 20L, 100L, 10L,
+                    LocalTime.of(9, 0), LocalTime.of(21, 0),
+                    List.of(new AttendanceCalculator.BreakInterval(180, 240)),
+                    priorWeekLegalMinutes);
+            assertEquals(480, result.regularMinutes());
+            assertEquals(180, result.overtimeMinutes());
+            overtimeTotal += result.overtimeMinutes();
+            priorWeekLegalMinutes += AttendanceCalculator.weeklyAccumulationMinutes(
+                    result.workType(), result.regularMinutes(), result.overtimeMinutes());
+        }
+        assertEquals(15 * 60, overtimeTotal);
+        assertEquals(40 * 60, priorWeekLegalMinutes);
+    }
+
+    @Test
+    void 週40時間を超えた8時間以内の時間だけが時間外になる() {
+        // #1130: 月〜金8時間（8時間以内で40時間）＋土曜8時間は全て週の時間外。
+        day("通常", 480);
+        int priorWeekLegalMinutes = 0;
+        for (int offset = 0; offset < 5; offset++) {
+            AttendanceCalculation result = calculator.calculate(
+                    LocalDate.of(2026, 12, 7).plusDays(offset), 20L, 100L, 10L,
+                    LocalTime.of(9, 0), LocalTime.of(18, 0),
+                    List.of(new AttendanceCalculator.BreakInterval(180, 240)),
+                    priorWeekLegalMinutes);
+            assertEquals(480, result.regularMinutes());
+            assertEquals(0, result.overtimeMinutes());
+            priorWeekLegalMinutes += AttendanceCalculator.weeklyAccumulationMinutes(
+                    result.workType(), result.regularMinutes(), result.overtimeMinutes());
+        }
+        AttendanceCalculation saturday = calculator.calculate(
+                LocalDate.of(2026, 12, 12), 20L, 100L, 10L,
+                LocalTime.of(9, 0), LocalTime.of(18, 0),
+                List.of(new AttendanceCalculator.BreakInterval(180, 240)),
+                priorWeekLegalMinutes);
+        assertEquals(0, saturday.regularMinutes());
+        assertEquals(480, saturday.overtimeMinutes());
+
+        // 週の途中（積み上げ35時間）で8時間働くと、40時間を超えた3時間だけ時間外。
+        AttendanceCalculation partial = calculator.calculate(
+                LocalDate.of(2026, 12, 11), 20L, 100L, 10L,
+                LocalTime.of(9, 0), LocalTime.of(18, 0),
+                List.of(new AttendanceCalculator.BreakInterval(180, 240)), 35 * 60);
+        assertEquals(300, partial.regularMinutes());
+        assertEquals(180, partial.overtimeMinutes());
+    }
+
+    @Test
+    void 週への積み上げは8時間で頭打ちし休日は積まない() {
+        // #1130: 日の時間外・所定休日・法定休日を週40時間へ二重に積まない。
+        assertEquals(480, AttendanceCalculator.weeklyAccumulationMinutes("通常", 480, 180));
+        assertEquals(420, AttendanceCalculator.weeklyAccumulationMinutes("通常", 420, 0));
+        assertEquals(480, AttendanceCalculator.weeklyAccumulationMinutes("所定日", 0, 660));
+        assertEquals(0, AttendanceCalculator.weeklyAccumulationMinutes("所定休日", 0, 480));
+        assertEquals(0, AttendanceCalculator.weeklyAccumulationMinutes("法定休日", 0, 0));
+        assertEquals(0, AttendanceCalculator.weeklyAccumulationMinutes("通常", null, null));
+    }
+
     private void day(String type, Integer scheduledMinutes) {
         when(workCalendarDayMapper.selectOne(any())).thenReturn(WorkCalendarDay.builder()
                 .calendarId(1L).calendarDate(LocalDate.of(2026, 8, 3))

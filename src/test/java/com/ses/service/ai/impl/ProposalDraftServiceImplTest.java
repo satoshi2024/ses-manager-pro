@@ -148,6 +148,9 @@ class ProposalDraftServiceImplTest {
         assertEquals("[TASK:PROPOSAL_DRAFT]", request.getTaskMarker());
         assertEquals("Y.T", request.getAllowlistedFields().get("engineer.initialName"));
         assertFalse(request.getAllowlistedFields().containsKey("engineer.fullName"));
+        // #1213 提案単価未入力では単価項目を渡さず、指示文で単価に触れさせない。
+        assertFalse(request.getAllowlistedFields().containsKey("proposal.proposedUnitPrice"));
+        assertTrue(request.getTrustedInstruction().contains("単価・金額には一切触れない"));
         assertFalse(String.valueOf(request.getAllowlistedFields()).contains("山田 太郎"));
         // プロンプトのJSON例にスコアを含めない（AIからスコアを受け取らない）。
         assertFalse(request.getTrustedInstruction().contains("matchScore"));
@@ -177,6 +180,49 @@ class ProposalDraftServiceImplTest {
                 () -> proposalDraftService.generateDraft(1L, 1L));
         assertEquals(503, ex.getCode());
         org.mockito.Mockito.verifyNoInteractions(aiExecutionGateway);
+    }
+
+    @Test
+    void generateDraft_客先文へ規則判定と希望単価と社内状態を渡さず提案単価だけ渡す() {
+        // #1213 再現条件: 希望単価900,000円・案件上限750,000円・状態Bench・提案単価780,000円入力。
+        mockEngineer.setStatus("Bench");
+        mockEngineer.setExpectedUnitPrice(new BigDecimal("900000"));
+        mockProject.setUnitPriceMin(new BigDecimal("500000"));
+        mockProject.setUnitPriceMax(new BigDecimal("750000"));
+        when(engineerMapper.selectById(1L)).thenReturn(mockEngineer);
+        when(projectMapper.selectById(1L)).thenReturn(mockProject);
+        when(engineerSkillMapper.selectDetailByEngineerId(1L)).thenReturn(mockSkills);
+        com.ses.dto.ai.MatchScore ruleScore = new com.ses.dto.ai.MatchScore();
+        ruleScore.setTotalScore(70);
+        when(ruleScoreCalculator.calculate(mockEngineer, mockProject)).thenReturn(ruleScore);
+
+        String dummyJson = "{\"emailText\":\"ご提案いたします。\",\"matchReason\":\"Java経験\",\"sellingPoints\":\"即戦力\"}";
+        ArgumentCaptor<AiGatewayRequest> captor = ArgumentCaptor.forClass(AiGatewayRequest.class);
+        when(aiExecutionGateway.execute(captor.capture()))
+                .thenReturn(new AiGatewayResult(dummyJson, "trace-2", 10L, "outbound"));
+
+        ProposalDraftDto result = proposalDraftService.generateDraft(
+                1L, 1L, context, new BigDecimal("780000"));
+
+        assertEquals(new BigDecimal("70"), result.getMatchScore());
+        AiGatewayRequest request = captor.getValue();
+        java.util.Map<String, Object> fields = request.getAllowlistedFields();
+        // 社内判定・希望単価・案件レンジ・社内状態はキーも値も渡らない。
+        assertFalse(fields.containsKey("ruleScore.priceVerdict"));
+        assertFalse(fields.keySet().stream().anyMatch(k -> k.startsWith("ruleScore.")));
+        assertFalse(fields.containsKey("engineer.expectedUnitPrice"));
+        assertFalse(fields.containsKey("engineer.status"));
+        assertFalse(fields.containsKey("project.unitPriceMin"));
+        assertFalse(fields.containsKey("project.unitPriceMax"));
+        String values = String.valueOf(fields);
+        assertFalse(values.contains("900000"));
+        assertFalse(values.contains("750000"));
+        assertFalse(values.contains("Bench"));
+        assertFalse(values.contains("希望単価"));
+        // 入力した提案単価だけが渡る。
+        assertEquals(new BigDecimal("780000"), fields.get("proposal.proposedUnitPrice"));
+        assertFalse(request.getTrustedInstruction().contains("規則判定のとおり"));
+        assertTrue(request.getTrustedInstruction().contains("提案単価"));
     }
 
     @Test

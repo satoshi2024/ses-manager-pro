@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -8,9 +9,10 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <span id="survey-write-permission" sec:authorize="hasAnyRole('管理者','HR')" hidden></span>
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-ui-checks me-2 text-primary"></i><th:block th:text="#{menu.surveyManagement}">サーベイ管理</th:block></h2>
-        <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#campaignModal">
+        <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#campaignModal" sec:authorize="hasAnyRole('管理者','HR')">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{survey.newCampaign}">キャンペーン作成</th:block>
         </button>
     </div>
@@ -38,7 +40,7 @@
                     <tbody id="template-body"></tbody>
                 </table>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#templateModal" th:text="#{survey.newTemplate}">テンプレート作成</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#templateModal" sec:authorize="hasAnyRole('管理者','HR')" th:text="#{survey.newTemplate}">テンプレート作成</button>
         </div>
     </div>
 
@@ -51,7 +53,7 @@
     </div>
 
     <!-- キャンペーンモーダル -->
-<div class="modal fade" id="campaignModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="campaignModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
     <div class="modal-dialog">
         <div class="modal-content bg-dark text-light border-secondary">
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newCampaign}">キャンペーン作成</h5>
@@ -61,6 +63,9 @@
                 <select id="campaign-template" class="form-select bg-dark border-secondary text-light mb-2"></select>
                 <label for="campaign-title" class="form-label" th:text="#{survey.title}">タイトル</label>
                 <input type="text" id="campaign-title" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}">
+                <label for="campaign-targets" class="form-label" th:text="#{survey.targets}">対象要員（未選択=全員）</label>
+                <select id="campaign-targets" class="form-select bg-dark border-secondary text-light mb-2" multiple size="6"></select>
+                <div class="form-text text-muted mb-2" th:text="#{survey.targets.hint}">選んだ要員だけへ配信します。未選択の場合はアカウントのある要員全員が対象です。</div>
                 <div class="survey-campaign-period">
                     <div>
                         <label for="campaign-from" class="form-label" th:text="#{survey.periodFrom}">開始日</label>
@@ -81,7 +86,7 @@
 </div>
 
 <!-- テンプレートモーダル -->
-<div class="modal fade" id="templateModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="templateModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content bg-dark text-light border-secondary">
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newTemplate}">テンプレート作成</h5>

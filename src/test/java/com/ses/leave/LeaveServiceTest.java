@@ -480,6 +480,57 @@ class LeaveServiceTest {
         verify(approvalEngineService, org.mockito.Mockito.times(2)).request(any());
     }
 
+    @Test
+    void 半休と時間休は有給残数から引かれる() {
+        // #1133: 有給9日分（4320分）あれば半休240分・時間休120分が申請でき、
+        // 残数表示は有給の1行にまとまり申請中360分になる。
+        when(systemConfigService.getString(eq("leave.balance.source"), any())).thenReturn("internal");
+        stubApproval(1133L);
+        authenticate(92023L, "HR");
+        grant(4320);
+        authenticate(USER_ID, "要員");
+
+        leaveService.apply(request("半休", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null));
+        leaveService.apply(request("時間休", LocalDate.of(2026, 8, 4), LocalDate.of(2026, 8, 4),
+                LocalTime.of(15, 0), LocalTime.of(17, 0)));
+
+        List<LeaveBalanceDto> balances = leaveService.myBalance();
+        assertEquals(1, balances.stream().filter(b -> "有給".equals(b.getLeaveType())).count());
+        assertEquals(0, balances.stream()
+                .filter(b -> "半休".equals(b.getLeaveType()) || "時間休".equals(b.getLeaveType())).count());
+        LeaveBalanceDto paid = balances.stream()
+                .filter(b -> "有給".equals(b.getLeaveType())).findFirst().orElseThrow();
+        assertEquals(4320, paid.getBalanceMinutes());
+        assertEquals(360, paid.getPendingMinutes());
+    }
+
+    @Test
+    void 出勤記録がある日の全日休暇と勤怠承認済の月の休暇は申請できない() {
+        // #1134: 出勤記録のある日（8/3）の有給全日は止まり、半休は両立し得るため通る。
+        stubApproval(1134L);
+        jdbcTemplate.update("INSERT INTO t_employee_attendance (engineer_id, legal_entity_id, organization_id, "
+                        + "work_date, clock_in, clock_out, regular_minutes) VALUES (?, 70001, ?, '2026-08-03', "
+                        + "'09:00', '21:00', 660)", engineerId, organizationId);
+        assertEquals("error.leave.attendanceRecordExists", assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("有給", LocalDate.of(2026, 8, 3),
+                        LocalDate.of(2026, 8, 3), null, null))).getMessageKey());
+        // 時間休も出退勤と重なれば止まる。
+        assertEquals("error.leave.attendanceRecordExists", assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("時間休", LocalDate.of(2026, 8, 3),
+                        LocalDate.of(2026, 8, 3), LocalTime.of(15, 0), LocalTime.of(17, 0)))).getMessageKey());
+        leaveService.apply(request("半休", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null));
+
+        // 勤怠が承認済の月は取得形態によらず止まる。
+        jdbcTemplate.update("INSERT INTO t_attendance_month (engineer_id, legal_entity_id, organization_id, "
+                        + "work_month, status, leave_minutes) VALUES (?, 70001, ?, '2026-08-01', '承認済', 480)",
+                engineerId, organizationId);
+        assertEquals("error.leave.attendanceMonthApproved", assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("半休", LocalDate.of(2026, 8, 4),
+                        LocalDate.of(2026, 8, 4), null, null))).getMessageKey());
+        // 申請済みの半休は一覧で競合として見える。
+        assertTrue(leaveService.mine().stream().anyMatch(dto -> dto.isAttendanceConflict()));
+    }
+
     private long insertApproval(String requestType, long targetId, String status) {
         jdbcTemplate.update("INSERT INTO t_approval_request (tenant_id, request_type, target_type, target_id, "
                         + "target_version, applicant_id, payload_json, route_snapshot_json, status) "

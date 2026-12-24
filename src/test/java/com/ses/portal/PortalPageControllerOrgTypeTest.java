@@ -15,7 +15,8 @@ import static org.mockito.Mockito.mock;
 class PortalPageControllerOrgTypeTest {
 
     private final PortalPageController controller =
-            new PortalPageController(mock(com.ses.service.SystemConfigService.class));
+            new PortalPageController(mock(com.ses.service.SystemConfigService.class),
+                    mock(com.ses.service.portal.PortalTermsService.class));
 
     @AfterEach
     void clear() {

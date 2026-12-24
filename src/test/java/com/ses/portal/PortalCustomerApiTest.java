@@ -352,4 +352,136 @@ class PortalCustomerApiTest extends PortalTestSupport {
         mockMvc.perform(get("/api/portal/customer/contracts/" + draftId).cookie(session))
                 .andExpect(status().isNotFound());
     }
+
+    /** 文書台帳へ文書・CLEAN版・契約リンクを入れる（#1207）。 */
+    private long insertLinkedDocument(long contractId, long customerId, String documentType,
+                                      String status, String counterpartyType, Long counterpartyId,
+                                      String direction) {
+        jdbcTemplate.update("INSERT INTO t_document (tenant_id, document_type, title, counterparty_type,"
+                        + " counterparty_id, direction, status) VALUES ('default', ?, ?, ?, ?, ?, ?)",
+                documentType, documentType + "-title", counterpartyType, counterpartyId, direction, status);
+        long documentId = jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_document", Long.class);
+        jdbcTemplate.update("INSERT INTO t_document_version (tenant_id, document_id, version_no, storage_key,"
+                        + " original_name, sha256, source_type, business_key, version_discriminator, scan_status)"
+                        + " VALUES ('default', ?, 1, ?, 'doc.pdf', ?, 'GENERATED', ?, ?, 'CLEAN')",
+                documentId, "test/" + documentId + ".pdf",
+                "0".repeat(63) + (documentId % 10), "TEST:" + documentId, "v" + documentId);
+        jdbcTemplate.update("INSERT INTO t_document_link (tenant_id, document_id, target_type, target_id)"
+                        + " VALUES ('default', ?, 'CONTRACT', ?)",
+                documentId, contractId);
+        return documentId;
+    }
+
+    /**
+     * #1207: 就業条件明示書・派遣先待遇情報・派遣元管理台帳しかリンクされていない契約では
+     * 契約書PDFを出さない。署名済みPDFがあれば出し、個別契約書は交付記録のある
+     * 全項目版だけを出す（伏せ字・限定版には交付記録が無い）。
+     */
+    @Test
+    void 契約書PDFは顧客に渡してよい文書だけを出す() throws Exception {
+        PortalOrganization orgA = createCustomerOrg("doc-" + unique());
+        UserFixture userA = readyUser(orgA, "doc-" + unique() + "@example.com");
+        CustomerData data = seedCustomerData(orgA, "2026-08");
+        MockCookie session = userA.sessionCookie();
+        long customerId = orgA.getCustomerId();
+
+        // 本人向け・社内向け文書だけがリンクされている状態
+        insertLinkedDocument(data.contractId(), customerId,
+                "EMPLOYMENT_CONDITIONS_STATEMENT", "CONFIRMED", "CUSTOMER", customerId, "OUTGOING");
+        insertLinkedDocument(data.contractId(), customerId,
+                "CLIENT_TREATMENT_INFO", "CONFIRMED", "CUSTOMER", customerId, "INCOMING");
+        insertLinkedDocument(data.contractId(), customerId,
+                "DISPATCH_LEDGER", "CONFIRMED", "INTERNAL", null, "INTERNAL");
+        // 未署名の契約書原本（DRAFT）も出さない
+        insertLinkedDocument(data.contractId(), customerId,
+                "CONTRACT", "DRAFT", "CUSTOMER", customerId, "OUTGOING");
+
+        mockMvc.perform(get("/api/portal/customer/contracts").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].contractDocumentAvailable").value(false));
+        mockMvc.perform(get("/api/portal/customer/contracts/" + data.contractId()
+                        + "/document/download").cookie(session))
+                .andExpect(status().isNotFound());
+
+        // 個別契約書の伏せ字版（交付記録なし）だけでも出さない
+        long individualId = insertLinkedDocument(data.contractId(), customerId,
+                "INDIVIDUAL_CONTRACT", "CONFIRMED", "CUSTOMER", customerId, "OUTGOING");
+        mockMvc.perform(get("/api/portal/customer/contracts").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].contractDocumentAvailable").value(false));
+
+        // 交付済みの全項目版（交付記録が指す文書）になれば出す
+        jdbcTemplate.update("INSERT INTO t_document_delivery (tenant_id, contract_id, document_id,"
+                        + " document_type, delivery_method, delivery_status, delivered_at, generation_state)"
+                        + " VALUES ('default', ?, ?, 'INDIVIDUAL_CONTRACT', 'PORTAL', 'DELIVERED', NOW(), 'READY')",
+                data.contractId(), individualId);
+        mockMvc.perform(get("/api/portal/customer/contracts").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].contractDocumentAvailable").value(true));
+
+        // 別契約では署名済みPDFで出す。相手先が別顧客の署名済みPDFは出さない。
+        CustomerData data2 = seedCustomerData(orgA, "2026-09");
+        insertLinkedDocument(data2.contractId(), customerId,
+                "SIGNED_PDF", "DRAFT", "CUSTOMER", customerId + 999999, "OUTGOING");
+        mockMvc.perform(get("/api/portal/customer/contracts/" + data2.contractId()).cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contractDocumentAvailable").value(false));
+        insertLinkedDocument(data2.contractId(), customerId,
+                "SIGNED_PDF", "DRAFT", "CUSTOMER", customerId, "OUTGOING");
+        mockMvc.perform(get("/api/portal/customer/contracts/" + data2.contractId()).cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contractDocumentAvailable").value(true));
+    }
+
+    /** #1197: 一覧の電子署名状態が「3」「2」「1」ではなく業務状態で出る。 */
+    @Test
+    void 契約一覧の電子署名状態は業務状態で表示される() throws Exception {
+        PortalOrganization orgA = createCustomerOrg("esign-" + unique());
+        UserFixture userA = readyUser(orgA, "esign-" + unique() + "@example.com");
+        MockCookie session = userA.sessionCookie();
+        int[] providerStatuses = {1, 2, 3};
+        for (int providerStatus : providerStatuses) {
+            CustomerData data = seedCustomerData(orgA, "2026-10");
+            jdbcTemplate.update("INSERT INTO t_contract_document (contract_id, template_id, template_version,"
+                            + " rendered_html, status, recipient_name, recipient_email, cloudsign_status)"
+                            + " VALUES (?, 1, 1, '<html></html>', '送信済', '先方', 'a@example.com', ?)",
+                    data.contractId(), providerStatus);
+        }
+
+        mockMvc.perform(get("/api/portal/customer/contracts?size=10").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.records[0].esignStatus").value("取消・却下"))
+                .andExpect(jsonPath("$.data.records[1].esignStatus").value("締結済"))
+                .andExpect(jsonPath("$.data.records[2].esignStatus").value("先方確認中"));
+    }
+
+    /** #1196: 顧客が差し戻すと社内通知が作られる（担当営業・提出者が居なければ管理者等へ）。 */
+    @Test
+    void 差戻しで社内通知が作られる() throws Exception {
+        PortalOrganization orgA = createCustomerOrg("ntf-" + unique());
+        UserFixture userA = readyUser(orgA, "ntf-" + unique() + "@example.com");
+        CustomerData data = seedCustomerData(orgA, "2026-11");
+        CsrfPair csrf = fetchPortalCsrf(mockMvc);
+        MockCookie session = userA.sessionCookie();
+
+        mockMvc.perform(portalPost("/api/portal/customer/acceptances/" + data.acceptanceId() + "/reject",
+                        csrf, session)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"comment\":\"工数が誤っています\"}"))
+                .andExpect(status().isOk());
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ACCEPTANCE_REJECTED'"
+                        + " AND dedupe_key LIKE ?",
+                Integer.class, "ACCEPTANCE_REJECTED:" + data.acceptanceId() + ":v%");
+        org.junit.jupiter.api.Assertions.assertTrue(count != null && count >= 1,
+                "差戻しで社内通知が作られること");
+        String message = jdbcTemplate.queryForObject(
+                "SELECT message FROM t_notification WHERE type = 'ACCEPTANCE_REJECTED'"
+                        + " AND dedupe_key LIKE ? ORDER BY id LIMIT 1",
+                String.class, "ACCEPTANCE_REJECTED:" + data.acceptanceId() + ":v%");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                message != null && message.contains("2026-11") && !message.contains("工数が誤っています"),
+                "通知に対象月が入り、差戻し理由の本文は載らないこと: " + message);
+    }
 }

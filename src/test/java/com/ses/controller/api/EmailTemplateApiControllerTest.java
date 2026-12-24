@@ -135,4 +135,21 @@ class EmailTemplateApiControllerTest {
                 .andExpect(status().isOk());
         assertEquals("更新後", emailTemplateService.getById(id).getTemplateName());
     }
+
+    @Test
+    void 未知変数と閉じていない波括弧は400で保存されない_1172() throws Exception {
+        mockMvc.perform(post("/api/email-templates").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("未知変数", "件名", "{foo_bar}様", "提案")))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/email-templates").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("未閉鎖", "件名", "{sender_name", "提案")))
+                .andExpect(status().isBadRequest());
+        // 既知変数は保存できる
+        mockMvc.perform(post("/api/email-templates").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("既知変数", "{engineer_initial}様", "{sender_name} / {interview_date_1}", "提案")))
+                .andExpect(status().isOk());
+    }
 }

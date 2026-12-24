@@ -109,6 +109,29 @@ class AiParseFailureRetryIssue875Test {
         verify(gateway, times(2)).execute(any(AiGatewayRequest.class));
     }
 
+    /** #1188: 用途許可が false でも失敗にせず、規則解析の下書きで手入力に回す。 */
+    @Test
+    void 用途許可が無ければ案件とBP空きは外部送信せず手入力下書きを返す() {
+        AiExecutionGateway gateway = mock(AiExecutionGateway.class);
+        AiConfig config = new AiConfig();
+        config.setEnabled(true);
+        config.setProvider("gemini");
+        config.getOrdinaryExternalSend().setEnabled(true);
+        config.getOrdinaryExternalSend().setIngestProject(false);
+        config.getOrdinaryExternalSend().setIngestBpAvailability(false);
+
+        var project = new GeminiProjectParseServiceImpl(gateway, new ObjectMapper(), config)
+                .parse("案件名：手入力案件\n勤務地：東京\n必須スキル：Java");
+        assertThat(project.getProject().getName()).isEqualTo("手入力案件");
+
+        var bp = new GeminiBpAvailabilityParseServiceImpl(gateway, new ObjectMapper(), config)
+                .parse("イニシャル K.S、Java 6年、580,000円/月、2027年1月10日から稼働可");
+        assertThat(bp.getAvailability().getInitialName()).isEqualTo("K.S");
+        assertThat(bp.getAvailability().getUnitPrice()).isEqualTo(580_000L);
+
+        verify(gateway, times(0)).execute(any(AiGatewayRequest.class));
+    }
+
     @Test
     void 履歴書取込は項目構成不一致でも1回再試行してAI補完する() {
         AiExecutionGateway gateway = mock(AiExecutionGateway.class);

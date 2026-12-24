@@ -102,6 +102,22 @@
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
+                            <div class="col-md-12">
+                                <label class="form-label text-muted small" th:text="#{staffing.board.skills}">必須スキル（カンマ区切り）</label>
+                                <input type="text" id="sp-skills" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{staffing.board.skillsPlaceholder}" placeholder="Java, Spring">
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{staffing.board.unitPriceMin}">単価（下限）</label>
+                                <input type="number" id="sp-unitPriceMin" class="form-control form-control-dark bg-secondary text-white border-dark" min="0">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{staffing.board.unitPriceMax}">単価（上限）</label>
+                                <input type="number" id="sp-unitPriceMax" class="form-control form-control-dark bg-secondary text-white border-dark" min="0">
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{staffing.board.location}">勤務地</label>
                                 <input type="text" id="sp-location" class="form-control form-control-dark bg-secondary text-white border-dark">
@@ -120,6 +136,8 @@
             </div>
         </div>
     </div>
+
+    <div th:replace="~{staffing/allocation-modal :: allocationModal}"></div>
 
 </div>
 

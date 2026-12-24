@@ -375,7 +375,8 @@ class FlywayNf07PrivacyF1MigrationTest {
                 for (String script : List.of("db/migration/V196__nf07_privacy_data_element_catalog_seed.sql",
                         "db/migration/V197__resume_ingestion_and_import_document_types.sql",
                         "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql",
-                        "db/migration/V225__certification_number_and_evidence_retention_5_years.sql")) {
+                        "db/migration/V225__certification_number_and_evidence_retention_5_years.sql",
+                        "db/migration/V262__dispatch_pii_data_element_catalog.sql")) {
                     org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
                             new org.springframework.core.io.support.EncodedResource(
                                     new org.springframework.core.io.ClassPathResource(script),
@@ -393,10 +394,10 @@ class FlywayNf07PrivacyF1MigrationTest {
     }
 
     /**
-     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件。V203 の機能の開放の2件は
+     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件、V262 の派遣の8表（#1210）。V203 の機能の開放の2件は
      * V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
      */
-    private static final long CATALOG_FIXED_ELEMENTS = 37L;
+    private static final long CATALOG_FIXED_ELEMENTS = 45L;
 
     // ---------------------------------------------------------------- helper
 

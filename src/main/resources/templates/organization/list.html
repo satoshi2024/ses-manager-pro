@@ -166,12 +166,13 @@
         <div class="modal-dialog"><div class="modal-content bg-card text-light border-secondary">
             <div class="modal-header border-secondary"><h5 class="modal-title" id="assignmentModalTitle" th:text="#{organization.assignment.new}">所属登録</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
             <div class="modal-body">
-                <input type="hidden" id="assignmentTransferMode"><input type="hidden" id="assignmentVersion">
+                <input type="hidden" id="assignmentTransferMode"><input type="hidden" id="assignmentVersion"><input type="hidden" id="assignmentEditId">
                 <div class="row g-3">
                     <div class="col-12"><label class="form-label" for="assignmentOrganization" th:text="#{organization.name}">組織</label><select id="assignmentOrganization" class="form-select bg-dark border-secondary text-light"></select></div>
                     <div class="col-md-6"><label class="form-label" for="assignmentPosition" th:text="#{organization.assignment.position}">役職</label><input id="assignmentPosition" class="form-control bg-dark border-secondary text-light"></div>
                     <div class="col-md-6"><label class="form-label" for="assignmentManager" th:text="#{organization.assignment.manager}">上長</label><select id="assignmentManager" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select></div>
                     <div class="col-md-6"><label class="form-label" for="assignmentValidFrom" th:text="#{organization.validFrom}">開始日</label><input id="assignmentValidFrom" type="date" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-md-6"><label class="form-label" for="assignmentValidTo" th:text="#{organization.validTo}">終了日</label><input id="assignmentValidTo" type="date" class="form-control bg-dark border-secondary text-light"></div>
                     <div class="col-md-6 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="assignmentPrimary"><label class="form-check-label" for="assignmentPrimary" th:text="#{organization.assignment.primary}">主所属</label></div></div>
                 </div>
             </div>

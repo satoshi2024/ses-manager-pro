@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -7,6 +8,7 @@
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
+    <span id="lifecycle-template-write-permission" sec:authorize="hasAnyRole('管理者','HR')" hidden></span>
     <!-- パンくずリスト & ヘッダー -->
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
@@ -21,7 +23,7 @@
             </h2>
         </div>
         <div>
-            <button class="btn btn-primary" onclick="SES.lifecycle.openTemplateModal()">
+            <button class="btn btn-primary" onclick="SES.lifecycle.openTemplateModal()" sec:authorize="hasAnyRole('管理者','HR')">
                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{lifecycle.templates.new}">新規テンプレート</th:block>
             </button>
         </div>

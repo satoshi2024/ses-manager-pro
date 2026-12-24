@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<body>
+    <!-- 配置計画モーダル（要員詳細・案件詳細で共有。#1164） -->
+    <!-- 配置計画モーダル（staffing-capacity-planning T077） -->
+    <div th:fragment="allocationModal" class="modal fade" id="staffingAllocationModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-calendar-range me-2 text-accent-green"></i><span th:text="#{staffing.timeline.title}">配置計画</span></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <form id="staffing-allocation-form">
+                        <input type="hidden" id="sa-id">
+                        <div class="mb-3 d-none" id="sa-engineer-select-wrap">
+                            <label class="form-label text-muted small"><span th:text="#{staffing.timeline.engineer}">要員</span> <span class="text-danger">*</span></label>
+                            <select id="sa-engineerId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
+                        </div>
+                        <div class="mb-3" id="sa-engineer-name-wrap">
+                            <label class="form-label text-muted small" th:text="#{staffing.timeline.engineer}">要員</label>
+                            <div class="text-white fw-bold" id="sa-engineer-name" data-engineer-id="">—</div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small"><span th:text="#{staffing.timeline.type}">配置種別</span> <span class="text-danger">*</span></label>
+                                <select id="sa-type" class="form-select form-select-dark bg-secondary text-white border-dark" onchange="SES_staffing.onTypeChanged()">
+                                    <option value="案件" th:text="#{staffing.timeline.type.project}">案件</option>
+                                    <option value="社内" th:text="#{staffing.timeline.type.internal}">社内</option>
+                                    <option value="待機" th:text="#{staffing.timeline.type.bench}">待機</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{staffing.timeline.startDate}">開始日</label>
+                                <input type="date" id="sa-startDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{staffing.timeline.endDate}">終了日</label>
+                                <input type="date" id="sa-endDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4" id="sa-project-wrap">
+                                <label class="form-label text-muted small" th:text="#{staffing.timeline.project}">案件</label>
+                                <select id="sa-projectId" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="">—</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4" id="sa-position-wrap">
+                                <label class="form-label text-muted small" th:text="#{staffing.timeline.position}">ポジション</label>
+                                <select id="sa-positionId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{staffing.timeline.percent}">配賦率(%)</label>
+                                <input type="number" id="sa-percent" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="100" value="100">
+                            </div>
+                        </div>
+                        <div class="mb-3 d-none" id="sa-internal-hint">
+                            <div class="text-muted small" th:text="#{staffing.timeline.internalHint}">社内/待機はポジションを指定せずに登録します</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{staffing.timeline.exceptionReason}">例外理由（過配賦時のみ）</label>
+                            <input type="text" id="sa-exceptionReason" class="form-control form-control-dark bg-secondary text-white border-dark">
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="SES_staffing.saveAllocation()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

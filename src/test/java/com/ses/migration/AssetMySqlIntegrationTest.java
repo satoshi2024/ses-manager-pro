@@ -587,6 +587,12 @@ class AssetMySqlIntegrationTest {
         assertEquals(1, ownItems.size(), "自分で作った資産の明細が棚卸に1件写ること");
         AssetInventoryItem ownItem = ownItems.get(0);
         assetInventoryService.recordItemCheck(ownItem.getId(), "IN_STOCK", "MYSQL", "MATCH", null, null, 1L);
+        // 未確認が残ると完了できない（#1159）ため、他の明細も確認する。
+        for (AssetInventoryItem item : items) {
+            if (!item.getId().equals(ownItem.getId())) {
+                assetInventoryService.recordItemCheck(item.getId(), "IN_STOCK", "MYSQL", "MATCH", null, null, 1L);
+            }
+        }
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);

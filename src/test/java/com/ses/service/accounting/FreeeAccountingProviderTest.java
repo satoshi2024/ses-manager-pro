@@ -637,6 +637,41 @@ class FreeeAccountingProviderTest {
     }
 
     @Test
+    @DisplayName("listMasters: 勘定科目・取引先・税区分を名前付きで一覧する (#1177)")
+    void listMasters_returnsNamedOptions() {
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/account_items?company_id=99999"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"account_items\": [{\"id\": 201, \"name\": \"売上高\"},"
+                        + " {\"id\": 202, \"name\": \"外注費\"}]}", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/partners?company_id=99999&limit=100&offset=0"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"partners\": [{\"id\": 101, \"name\": \"取引先A\", \"code\": \"A001\"}]}",
+                        MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"taxes\": [{\"code\": 21, \"name\": \"課税売上10%\"}]}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(freeeProvider.listMasters(testConnection, "ACCOUNT_SALES"))
+                .extracting(AccountingProvider.ExternalMasterOption::externalId,
+                        AccountingProvider.ExternalMasterOption::name)
+                .containsExactly(org.assertj.core.api.Assertions.tuple("201", "売上高"),
+                        org.assertj.core.api.Assertions.tuple("202", "外注費"));
+        assertThat(freeeProvider.listMasters(testConnection, "CUSTOMER_PARTNER"))
+                .singleElement()
+                .satisfies(o -> {
+                    assertThat(o.externalId()).isEqualTo("101");
+                    assertThat(o.name()).isEqualTo("取引先A");
+                });
+        assertThat(freeeProvider.listMasters(testConnection, "TAX_SALES_10"))
+                .singleElement()
+                .satisfies(o -> assertThat(o.externalId()).isEqualTo("21"));
+        // 未知種別は通信せず空（画面は手入力へ倒す）
+        assertThat(freeeProvider.listMasters(testConnection, "CUSTOMER")).isEmpty();
+        mockServer.verify();
+    }
+
+    @Test
     @DisplayName("タイムアウト未知結果照合: ページネーションにより次ページで作成済み取引を検知すること (R4-T02)")
     void unknownOutcome_verifyDealCreatedByRefNumber_pagination() {
         CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
@@ -1873,5 +1908,34 @@ class FreeeAccountingProviderTest {
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.isRetryable()).isFalse();
         assertThat(result.getErrorMessageSafe()).isEqualTo("error.accounting.freeeWalletTxnWriteForbidden");
+    }
+
+    @Test
+    @DisplayName("#1183: FREEE_ENABLED=falseでは有効なtokenが残っていても送信・取得・接続テストでfreeeへ通信しない")
+    void freeeDisabled_neverCommunicates() {
+        Object previous = ReflectionTestUtils.getField(freeeProvider, "freeeEnabled");
+        try {
+            ReflectionTestUtils.setField(freeeProvider, "freeeEnabled", false);
+            CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
+                    .invoiceId(1183L).invoiceNo("INV-1183").customerCode("CUST-1183")
+                    .total(new BigDecimal("1100000")).build();
+            assertThatThrownBy(() -> freeeProvider.upsertSalesInvoice(testConnection, invoice))
+                    .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                    .hasMessage("error.accounting.freeeDisabled");
+            assertThatThrownBy(() -> freeeProvider.fetchBankDeposits(testConnection,
+                    LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31)))
+                    .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                    .hasMessage("error.accounting.freeeDisabled");
+            assertThatThrownBy(() -> freeeProvider.fetchPayments(testConnection,
+                    LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31)))
+                    .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                    .hasMessage("error.accounting.freeeDisabled");
+            // booleanを返す経路も通信せずfalse（接続テスト・照会・マスタ確認）
+            assertThat(freeeProvider.validateConnection(testConnection)).isFalse();
+            assertThat(freeeProvider.verifyMaster(testConnection, "ACCOUNT_SALES", "1", null)).isFalse();
+            mockServer.verify(); // freeeへのリクエストは1件も無い
+        } finally {
+            ReflectionTestUtils.setField(freeeProvider, "freeeEnabled", previous);
+        }
     }
 }

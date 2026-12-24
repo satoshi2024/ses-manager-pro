@@ -42,7 +42,7 @@
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <p class="text-muted small mb-0" th:text="#{portalAdmin.orgs.guide}">顧客・BP会社の組織とポータルユーザーを管理します。</p>
-                        <button class="btn btn-primary btn-sm" id="orgCreateButton"
+                        <button class="btn btn-primary btn-sm" id="orgCreateButton" sec:authorize="hasRole('管理者')"
                                 th:text="#{portalAdmin.orgs.create}">組織を作成</button>
                     </div>
                     <div class="table-responsive">
@@ -108,7 +108,7 @@
                             </select>
                         </div>
                         <div class="col-md-2">
-                            <button type="submit" class="btn btn-primary w-100"
+                            <button type="submit" class="btn btn-primary w-100" sec:authorize="hasRole('管理者')"
                                     th:text="#{portalAdmin.invitations.send}">招待を送る</button>
                         </div>
                     </form>
@@ -116,10 +116,12 @@
                         <table class="table table-dark table-hover align-middle mb-0">
                             <thead>
                                 <tr class="text-muted small">
+                                    <th th:text="#{portalAdmin.invitations.company}">会社</th>
                                     <th th:text="#{portalAdmin.invitations.email}">メールアドレス</th>
                                     <th th:text="#{portalAdmin.invitations.role}">役割</th>
+                                    <th th:text="#{portalAdmin.invitations.status}">状態</th>
                                     <th th:text="#{portalAdmin.invitations.expires}">期限</th>
-                                    <th th:text="#{portalAdmin.invitations.used}">使用</th>
+                                    <th></th>
                                 </tr>
                             </thead>
                             <tbody id="invitationTableBody"></tbody>
@@ -191,25 +193,44 @@
         <div class="tab-pane fade" id="tab-terms" role="tabpanel">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body">
-                    <p class="text-muted small mb-3" th:text="#{portalAdmin.terms.guide}">新しい版を発行すると、未同意の全ポータルユーザーへ再同意が要求されます。</p>
+                    <p class="text-muted small mb-3" th:text="#{portalAdmin.terms.guide}">本文を編集して新しい版として発行すると、未同意の全ポータルユーザーへ再同意が要求されます。</p>
+                    <p class="mb-2" id="termsCurrent"></p>
+                    <div class="mb-3">
+                        <label class="form-label" for="termsBody" th:text="#{portalAdmin.terms.body}">利用規約本文</label>
+                        <textarea class="form-control" id="termsBody" rows="12" maxlength="20000"
+                                  th:placeholder="#{portalAdmin.terms.bodyPlaceholder}" placeholder="利用規約の本文を入力してください"></textarea>
+                        <div class="form-text" th:text="#{portalAdmin.terms.bodyHint}">発行した本文がそのまま利用者に表示されます。現行と同じ本文では発行できません。</div>
+                    </div>
                     <div class="row g-2">
                         <div class="col-md-4">
                             <input type="number" class="form-control" id="termsVersion" min="2" required
                                    th:placeholder="#{portalAdmin.terms.versionPlaceholder}" placeholder="新しい版（例: 2）">
                         </div>
                         <div class="col-md-2">
-                            <button class="btn btn-primary w-100" id="termsPublishButton"
+                            <button class="btn btn-primary w-100" id="termsPublishButton" sec:authorize="hasRole('管理者')"
                                     th:text="#{portalAdmin.terms.publish}">発行</button>
                         </div>
                     </div>
-                    <p class="mt-3 mb-0" id="termsCurrent"></p>
+                    <h5 class="mt-4" th:text="#{portalAdmin.terms.history}">発行履歴</h5>
+                    <div class="table-responsive">
+                        <table class="table table-dark table-hover align-middle mb-0">
+                            <thead>
+                                <tr class="text-muted small">
+                                    <th th:text="#{portalAdmin.terms.version}">版</th>
+                                    <th th:text="#{portalAdmin.terms.publishedAt}">発行日時</th>
+                                    <th th:text="#{portalAdmin.terms.body}">利用規約本文</th>
+                                </tr>
+                            </thead>
+                            <tbody id="termsHistoryTableBody"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- 組織を作成モーダル（#921: 他モーダルと同じ見出し帯・×・入力枠、O2でキャンセル左・確定右） -->
-    <div class="modal fade" id="orgCreateModal" tabindex="-1" aria-labelledby="orgCreateModalTitle" aria-hidden="true">
+    <div class="modal fade" id="orgCreateModal" tabindex="-1" aria-labelledby="orgCreateModalTitle" aria-hidden="true" sec:authorize="hasRole('管理者')">
         <div class="modal-dialog">
             <div class="modal-content bg-card">
                 <div class="modal-header">
@@ -225,14 +246,16 @@
                         </select>
                     </div>
                     <div>
-                        <label class="form-label" for="orgCreateTarget" th:text="#{portalAdmin.orgs.targetPlaceholder}">顧客ID / BP会社ID</label>
-                        <input type="number" class="form-control" id="orgCreateTarget" min="1"
-                               th:placeholder="#{portalAdmin.orgs.targetPlaceholder}" placeholder="顧客ID / BP会社ID">
+                        <label class="form-label" for="orgCreateTarget" th:text="#{portalAdmin.orgs.targetLabel}">会社名で検索して選択</label>
+                        <input type="text" class="form-control" id="orgCreateTarget" autocomplete="off"
+                               th:placeholder="#{portalAdmin.orgs.targetPlaceholder}" placeholder="会社名を入力して候補から選択">
+                        <div class="form-text" th:text="#{portalAdmin.orgs.targetHint}">候補から会社を選んでください。番号の入力は不要です。</div>
+                        <div class="alert alert-info mt-3 mb-0 d-none" id="orgCreateSelected" role="status"></div>
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary" id="orgCreateConfirmButton" th:text="#{common.btn.confirm}">確定する</button>
+                    <button type="button" class="btn btn-primary" id="orgCreateConfirmButton" disabled th:text="#{common.btn.confirm}">確定する</button>
                 </div>
             </div>
         </div>

@@ -176,6 +176,35 @@ class CustomErrorControllerTest {
                 .build();
     }
 
+    /** #1211: 自己フェンス（DB 障害等）の 503 はバックアップ中ではなく障害の文言・icon にする。 */
+    @Test
+    void 自己フェンスの503は障害の文言で描かれる() throws Exception {
+        MockMvc localized = localizedMockMvc();
+        localized.perform(get("/error")
+                        .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 503)
+                        .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/login")
+                        .requestAttr(com.ses.backup.quiesce.BackupWriteGate.REJECTED_ATTRIBUTE, Boolean.TRUE)
+                        .requestAttr(com.ses.backup.quiesce.BackupWriteGate.REJECTED_FENCED_ATTRIBUTE, Boolean.TRUE)
+                        .locale(java.util.Locale.JAPANESE)
+                        .header("Accept", "text/html"))
+                .andExpect(status().isOk())
+                .andExpect(model().attribute("title", "システムでエラーが発生しました"))
+                .andExpect(model().attribute("message",
+                        "システムでエラーが発生したため、操作を受け付けられません。しばらく時間をおいて、もう一度操作してください。"
+                                + "問題が続く場合は管理者にお問い合わせください。"))
+                .andExpect(model().attribute("icon", "bi-exclamation-octagon"));
+        localized.perform(get("/error")
+                        .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 503)
+                        .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/api/engineers")
+                        .requestAttr(com.ses.backup.quiesce.BackupWriteGate.REJECTED_ATTRIBUTE, Boolean.TRUE)
+                        .requestAttr(com.ses.backup.quiesce.BackupWriteGate.REJECTED_FENCED_ATTRIBUTE, Boolean.TRUE)
+                        .locale(java.util.Locale.ENGLISH))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(
+                        "A system error has occurred. Please wait a moment and try again. "
+                                + "If the problem continues, please contact your administrator."));
+    }
+
     @Test
     void 静止の属性があっても単体の構成では日本語の固定文言にする() throws Exception {
         mockMvc.perform(get("/error")

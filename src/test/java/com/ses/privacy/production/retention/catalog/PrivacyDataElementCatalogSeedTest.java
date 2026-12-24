@@ -30,8 +30,8 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V196（F2 data element catalog seed）と V198（NF01 二者確認 B0 の catalog 行）を H2 で確認する（application-test.yml が
- * 起動時に V196・V198 をそのまま実行する）。
+ * V196（F2 data element catalog seed）と V198（NF01 二者確認 B0 の catalog 行）と V262（派遣の8表の catalog 行、#1210）を
+ * H2 で確認する（application-test.yml が起動時に V196・V198・V262 をそのまま実行する）。
  *
  * <ul>
  *   <li>C-2-2: §3.4.1 で hold の gate に接続する data element は seed で UNKNOWN にならない</li>
@@ -50,6 +50,8 @@ class PrivacyDataElementCatalogSeedTest {
     /** V198: NF01 二者確認（B0）の7表と自由記述2列の catalog 行。 */
     private static final String B0_SEED = "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql";
     private static final String CERTIFICATION_SEED = "db/migration/V225__certification_number_and_evidence_retention_5_years.sql";
+    /** V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表の catalog 行。 */
+    private static final String DISPATCH_SEED = "db/migration/V262__dispatch_pii_data_element_catalog.sql";
     private static final String TENANT = "default";
 
     /** V198 が入れる B0 の data element と保存先（V195 の7表と、別の data element にした自由記述2列）。 */
@@ -63,6 +65,17 @@ class PrivacyDataElementCatalogSeedTest {
             "LIFECYCLE_DUAL_PROJECTION", "t_lifecycle_dual_projection",
             "LIFECYCLE_DUAL_IDEMPOTENCY", "t_lifecycle_dual_idempotency",
             "LIFECYCLE_DUAL_EVENT", "t_lifecycle_dual_event");
+
+    /** V262（#1210）が入れる派遣の8表の data element と保存先（表名そのもの）。 */
+    static final Map<String, String> DISPATCH_ELEMENTS = Map.of(
+            "ENGINEER_DISPATCH_EMPLOYMENT", "t_engineer_dispatch_employment",
+            "DISPATCH_WAGE_MONTHLY", "t_dispatch_wage_monthly",
+            "COMPLIANCE_COMPLAINT_HISTORY", "t_compliance_complaint_history",
+            "EMPLOYMENT_STABILITY_HISTORY", "t_employment_stability_history",
+            "TRAINING_HISTORY", "t_training_history",
+            "CAREER_CONSULTING_HISTORY", "t_career_consulting_history",
+            "TREATMENT_EXPLANATION_HISTORY", "t_treatment_explanation_history",
+            "TRAINING_ENROLLMENT", "t_training_enrollment");
 
     /** §3.4.1 で hold の gate に接続する data element（D4〜D7・D9。D1〜D3 は下の文書種別ごと）。 */
     static final List<String> GATE_CONNECTED = List.of("RESUME_INGESTION_ORIGINAL", "RESUME_INGESTION_TEXT",
@@ -119,10 +132,11 @@ class PrivacyDataElementCatalogSeedTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = ? AND "
                 + "(owner_state <> 'UNKNOWN' OR data_class <> 'UNKNOWN' OR inventory_status <> 'UNKNOWN' "
                 + "OR owner_ref IS NOT NULL)", Long.class, TENANT)).isZero();
-        // V196 の27件と V198（NF01 二者確認 B0）の9件（V203 の機能の開放の署名の2件は V211 が消す。ENT-FE-C4）
+        // V196 の27件と V198（NF01 二者確認 B0）の9件と V262（派遣の8表、#1210）の8件
+        // （V203 の機能の開放の署名の2件は V211 が消す。ENT-FE-C4）
         long fixed = jdbc.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = ? "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'", Long.class, TENANT);
-        assertThat(fixed).isEqualTo(37L); // V196 の27件＋V198 の9件＋V225 の CERTIFICATION_PII 1件（#698）
+        assertThat(fixed).isEqualTo(45L); // V196 の27件＋V198 の9件＋V225 の CERTIFICATION_PII 1件（#698）＋V262 の派遣の8表（#1210）
         // 配備の手順（RB §3.4 の DBA 立会いの照合 SQL）の件数も seed と同じ（review rb-fe-a1 P2-4。migration を足した時の書き漏れを防ぐ）
         java.util.regex.Matcher runbook = java.util.regex.Pattern.compile(
                 "data_element_id NOT LIKE 'DOCUMENT:%';\\s*--\\s*(\\d+)").matcher(java.nio.file.Files.readString(
@@ -207,6 +221,37 @@ class PrivacyDataElementCatalogSeedTest {
         assertThat(report.registeredElements()).noneMatch(entry -> B0_ELEMENTS.containsKey(entry.dataElementId()));
         assertThat(report.uncatalogedProviderElements())
                 .noneMatch(missing -> missing.dataElementId().startsWith("LIFECYCLE_DUAL_"));
+    }
+
+    /**
+     * V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表は、V198 の未登録の data element と同じ形
+     * （provider 無し・分類 UNKNOWN・owner・データ分類・inventory 状態は UNKNOWN の構造行。保持期間は持たない）で
+     * catalog にあり、保全の「データの種類」と保存期間のルールで選べる。coverage report では欠落
+     * （CATALOG_MISSING）ではなく PROVIDER_UNREGISTERED として報告される。
+     */
+    @Test
+    void 派遣の8表はprovider未登録の構造行としてcatalogにある() {
+        List<PiiDataElement> rows = catalog(TENANT).stream()
+                .filter(row -> DISPATCH_ELEMENTS.containsKey(row.getDataElementId())).toList();
+        assertThat(rows).extracting(PiiDataElement::getDataElementId)
+                .containsExactlyInAnyOrderElementsOf(DISPATCH_ELEMENTS.keySet());
+        for (PiiDataElement row : rows) {
+            String id = row.getDataElementId();
+            assertThat(row.getStorageRef()).as(id).isEqualTo(DISPATCH_ELEMENTS.get(id));
+            assertThat(row.getStorageKind()).as(id).isEqualTo("DB_COLUMN");
+            assertThat(row.getProviderId()).as(id).isNull();
+            assertThat(row.getSubjectAttribution()).as(id).isEqualTo("UNKNOWN");
+            assertThat(row.getOwnerState()).as(id).isEqualTo("UNKNOWN");
+            assertThat(row.getDataClass()).as(id).isEqualTo("UNKNOWN");
+            assertThat(row.getInventoryStatus()).as(id).isEqualTo("UNKNOWN");
+            assertThat(row.getInventoryRef()).as(id).matches("pii-inventory\\.md#DB-16[1-8]");
+        }
+
+        PrivacyCoverageReport report = PrivacyCoverageReport.build(TENANT, catalog(TENANT), registry);
+        assertThat(report.unregisteredElements()).filteredOn(entry -> DISPATCH_ELEMENTS.containsKey(entry.dataElementId()))
+                .hasSize(DISPATCH_ELEMENTS.size())
+                .allSatisfy(entry -> assertThat(entry.reason()).isEqualTo(PrivacyCoverageReport.PROVIDER_UNREGISTERED));
+        assertThat(report.registeredElements()).noneMatch(entry -> DISPATCH_ELEMENTS.containsKey(entry.dataElementId()));
     }
 
     /**
@@ -313,9 +358,9 @@ class PrivacyDataElementCatalogSeedTest {
         return mapper.selectList(new LambdaQueryWrapper<PiiDataElement>().eq(PiiDataElement::getTenantId, tenant));
     }
 
-    /** catalog の seed（V196・V198）を再実行する。 */
+    /** catalog の seed（V196・V198・V225・V262）を再実行する。 */
     private static void runSeed(Connection connection) throws java.io.IOException {
-        for (String script : List.of(SEED, B0_SEED, CERTIFICATION_SEED)) {
+        for (String script : List.of(SEED, B0_SEED, CERTIFICATION_SEED, DISPATCH_SEED)) {
             ScriptUtils.executeSqlScript(connection, new EncodedResource(new ClassPathResource(script),
                     StandardCharsets.UTF_8));
         }

@@ -121,10 +121,18 @@
                     <div class="text-muted small">
                         <i class="bi bi-info-circle me-1"></i><th:block th:text="#{kanban.proposal.mail.info}">SMTP未設定の場合はログ出力（ドライラン）になります。</th:block>
                     </div>
+                    <!-- #1172: 送信前プレビューと、自動で埋められなかった変数の入力欄 -->
+                    <div id="mail-preview-area" class="d-none mt-3">
+                        <div id="mail-missing-variables" class="mb-3"></div>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.mail.previewSubject}">件名</label>
+                        <div id="mail-preview-subject" class="form-control bg-dark border-secondary text-light mb-2"></div>
+                        <label class="form-label text-muted small" th:text="#{kanban.proposal.mail.previewBody}">本文</label>
+                        <pre id="mail-preview-body" class="form-control bg-dark border-secondary text-light mb-0" style="white-space:pre-wrap; max-height:320px; overflow:auto;"></pre>
+                    </div>
                 </div>
                 <div class="modal-footer border-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary" onclick="sendProposalMail()"><i class="bi bi-send me-1"></i><th:block th:text="#{kanban.proposal.mail.send}">送信</th:block></button>
+                    <button type="button" class="btn btn-primary" id="mail-send-btn" onclick="sendProposalMail()"><i class="bi bi-eye me-1"></i><span id="mail-send-btn-label" th:text="#{kanban.proposal.mail.preview}">内容を確認</span></button>
                 </div>
             </div>
         </div>

@@ -210,4 +210,60 @@ class FreeeAccountingConnectServiceImplTest {
         assertThrows(BusinessException.class, () -> service.requireConnectable(null));
         verify(freeeIntegrationService, never()).exchangeAuthorizationCode(anyString());
     }
+
+    private IntegrationTokensDto storedTokens() {
+        return IntegrationTokensDto.builder()
+                .accessToken("fixture-access-token").refreshToken("fixture-refresh-token").build();
+    }
+
+    @Test
+    @DisplayName("#1183: 接続解除はtokenをrevokeしてからローカルtokenを消す")
+    void 接続解除はrevoke後に消す() {
+        connection(123L);
+        when(connectionService.getDecryptedTokens(1L)).thenReturn(storedTokens());
+
+        service.disconnect(1L);
+
+        verify(freeeIntegrationService).revokeTokens("fixture-access-token", "fixture-refresh-token");
+        verify(connectionService).clearTokens(1L);
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("#1183: revokeが一時障害ならローカルtokenを消さない（再実行可能に保つ）")
+    void revoke失敗時は消さない() {
+        connection(123L);
+        when(connectionService.getDecryptedTokens(1L)).thenReturn(storedTokens());
+        org.mockito.Mockito.doThrow(BusinessException.of("error.payroll.revokeFailed"))
+                .when(freeeIntegrationService).revokeTokens(anyString(), anyString());
+
+        assertThrows(BusinessException.class, () -> service.disconnect(1L));
+        verify(connectionService, never()).clearTokens(anyLong());
+    }
+
+    @Test
+    @DisplayName("#1183: freee無効構成では通信せずローカルtokenだけを消して解除できる")
+    void 無効構成ではローカル消去だけ() {
+        connection(123L);
+        when(connectionService.getDecryptedTokens(1L)).thenReturn(storedTokens());
+        ReflectionTestUtils.setField(service, "freeeEnabled", false);
+
+        service.disconnect(1L);
+
+        verify(freeeIntegrationService, never()).revokeTokens(anyString(), anyString());
+        verify(connectionService).clearTokens(1L);
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("#1183: 未接続の解除は冪等（状態だけDISCONNECTEDに寄せる）")
+    void 未接続の解除は冪等() {
+        connection(null);
+        when(connectionService.getDecryptedTokens(1L)).thenReturn(null);
+
+        service.disconnect(1L);
+
+        verify(freeeIntegrationService, never()).revokeTokens(anyString(), anyString());
+        verify(connectionService).clearTokens(1L);
+    }
 }

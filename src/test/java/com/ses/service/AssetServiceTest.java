@@ -540,6 +540,11 @@ class AssetServiceTest extends BaseIntegrationTest {
             assetInventoryService.recordItemCheck(item2.getId(), "IN_STOCK", "名古屋営業所", "DISCREPANCY", "場所異動未届出", "台帳場所更新", 1L);
         }
 
+        // 未確認が残ると完了できない（#1159）ため、残りも確認する。
+        for (int i = 2; i < items.size(); i++) {
+            assetInventoryService.recordItemCheck(items.get(i).getId(), "IN_STOCK", "東京本社", "MATCH", "確認完了", null, 1L);
+        }
+
         // 棚卸し完了
         AssetInventoryRun completed = assetInventoryService.completeInventoryRun(run.getId(), 1L);
         assertThat(completed.getStatus()).isEqualTo("COMPLETED");
