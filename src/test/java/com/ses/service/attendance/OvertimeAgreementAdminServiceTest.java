@@ -43,6 +43,11 @@ class OvertimeAgreementAdminServiceTest {
     @Mock
     private ContractComplianceProfileMapper contractComplianceProfileMapper;
 
+    @Mock
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+    @Mock
+    private com.ses.mapper.EngineerMapper engineerMapper;
+
     @InjectMocks
     private OvertimeAgreementAdminService service;
 
@@ -226,5 +231,34 @@ class OvertimeAgreementAdminServiceTest {
         request.setMultiMonthAverageLimitMinutes(80 * 60);
         request.setExceedMonthCountLimit(6);
         return request;
+    }
+
+    @Test
+    void 適用区分は全員が見つからなければ更新しない() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), com.ses.entity.Engineer.class);
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        try {
+            var update = new com.ses.dto.attendance.overtime.OvertimeApplicabilityUpdateRequest();
+            update.setEngineerIds(List.of(1L, 2L, 2L));
+            update.setExempt(false);
+            when(engineerMapper.update(any(), any())).thenReturn(2);
+            assertEquals(2, service.updateApplicability(update));
+            when(engineerMapper.update(any(), any())).thenReturn(1);
+            assertEquals(404, assertThrows(BusinessException.class,
+                    () -> service.updateApplicability(update)).getCode());
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
+    }
+
+    @Test
+    void 営業は適用区分を変えられない() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("92002", "n/a",
+                        List.of(new SimpleGrantedAuthority("ROLE_営業"))));
+        assertThrows(BusinessException.class, () -> service.listApplicability());
+        verify(engineerMapper, never()).selectList(any());
     }
 }

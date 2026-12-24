@@ -351,8 +351,37 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         }
     }
 
+    /**
+     * 未来の月と、前の月が開いたままの締めを断る（#1275）。
+     * 前の月を求めるのは、締めの運用が始まっている（より前に締めた月がある）か、
+     * 前の月に実績がある場合だけ。導入した最初の月は、前の月が無くても締められる。
+     */
+    private void assertClosingOrder(String month) {
+        YearMonth target = YearMonth.parse(month);
+        if (target.isAfter(YearMonth.now())) {
+            throw BusinessException.of(400, "error.closing.futureMonth", month);
+        }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        String previous = target.minusMonths(1).toString();
+        if (isConfirmed(findRecord(tenantId, previous))) {
+            return;
+        }
+        boolean closingStarted = monthlyClosingMapper.selectClosedMonths(tenantId).stream()
+                .anyMatch(closed -> closed.compareTo(month) < 0);
+        if (closingStarted || hasWorkRecord(tenantId, previous)) {
+            throw BusinessException.of(400, "error.closing.previousOpen", previous);
+        }
+    }
+
+    private boolean hasWorkRecord(String tenantId, String month) {
+        return workRecordMapper.selectMonthlyGrid(
+                        month, YearMonth.parse(month).atEndOfMonth().toString(), tenantId)
+                .stream().anyMatch(row -> row.getWorkRecordId() != null);
+    }
+
     /** 締め成立条件の正本。申請時（#631）と承認時（ロック取得後）の両方から同じ内容で実行する。 */
     private void assertReadyToClose(String month) {
+        assertClosingOrder(month);
         // 締め可否は閲覧者scopeで狭めない全社母集団で判定する（#625）。
         // 会計照合は直後の assertReconciledForClosing（全社母集団）が正本。ここでは外部取得を繰り返さない。
         MonthlyClosingSummaryDto s = summary(month, false, false);

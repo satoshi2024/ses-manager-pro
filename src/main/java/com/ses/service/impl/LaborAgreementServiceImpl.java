@@ -83,12 +83,18 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     @Transactional(rollbackFor = Exception.class)
     public LaborAgreementDto createAgreement(LaborAgreementSaveRequest request) {
         TreatmentAccess.assertAdminOrHr();
+        // 保存の二度押しで同じ協定が2件できないよう、事業所ごとに登録を直列にする（#1121）。
+        // 後の重複確認が先の登録を見落とさないよう、他の読取りより先にlockする。
+        if (request.getDispatchOfficeId() != null) {
+            dispatchOfficeMapper.lockById(tenantId(), request.getDispatchOfficeId());
+        }
         validate(request);
         // #1095: 中身の無い協定を登録させない（消すにも3年かかるため入口で止める）。
         requireComplete(request);
         LaborAgreement agreement = new LaborAgreement();
         agreement.setTenantId(tenantId());
         applyRequest(agreement, request);
+        assertNoDuplicateAgreement(agreement);
         agreement.setVersion(0);
         laborAgreementMapper.insert(agreement);
         return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
@@ -290,6 +296,20 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         agreement.setGeneralWageFiscalYear(request.getGeneralWageFiscalYear());
         agreement.setStatus(StringUtils.hasText(request.getStatus())
                 ? request.getStatus() : LaborAgreement.STATUS_ACTIVE);
+    }
+
+    /** 事業所・対象範囲・有効期間が同じ協定が既にあれば止める（対象範囲の違う協定は並べられる）。 */
+    private void assertNoDuplicateAgreement(LaborAgreement agreement) {
+        boolean duplicated = laborAgreementMapper.selectList(new LambdaQueryWrapper<LaborAgreement>()
+                        .eq(LaborAgreement::getTenantId, agreement.getTenantId())
+                        .eq(LaborAgreement::getDispatchOfficeId, agreement.getDispatchOfficeId())
+                        .eq(LaborAgreement::getValidFrom, agreement.getValidFrom())
+                        .eq(LaborAgreement::getValidTo, agreement.getValidTo()))
+                .stream().anyMatch(existing -> java.util.Objects.equals(
+                        emptyToNull(existing.getTargetScope()), agreement.getTargetScope()));
+        if (duplicated) {
+            throw BusinessException.of(409, "laborAgreement.error.duplicate");
+        }
     }
 
     private LaborAgreement requireAgreement(Long id) {

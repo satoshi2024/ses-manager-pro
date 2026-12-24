@@ -168,6 +168,7 @@ public class CustomErrorController implements ErrorController {
             model.addAttribute("emergencyAccess", advice.emergencyAccess(request));
             model.addAttribute("securitySettingsAvailable", securitySettingsAvailable);
             model.addAttribute("currentRoleName", currentRoleName);
+            model.addAttribute("currentDisplayName", advice.currentDisplayName(authentication));
             model.addAttribute("currentUri", originalUri);
             model.addAttribute("currentNavKey", advice.currentNavKeyForUri(originalUri));
             // 言語切替は /error ではなく元の画面へ戻す（403・404 は切替先で再び出る）。

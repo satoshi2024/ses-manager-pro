@@ -244,9 +244,14 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
             });
         }
 
-        List<ContractRow> contracts = queryMapper.selectOfficeContracts(tenantId(), officeId);
         List<WorkRecordRow> records = queryMapper.selectWorkRecords(
                 tenantId(), officeId, period[0].toString(), period[1].toString());
+        // 稼働した契約だけを数える。実績のある契約は状態を問わず残す（#1272 HD-69）。
+        Set<Long> recordedContractIds = records.stream()
+                .map(WorkRecordRow::getContractId).collect(Collectors.toSet());
+        List<ContractRow> contracts = queryMapper.selectOfficeContracts(tenantId(), officeId).stream()
+                .filter(c -> dispatched(c) || recordedContractIds.contains(c.getContractId()))
+                .toList();
         List<WorkRecordRow> confirmed = records.stream()
                 .filter(r -> StatusConstants.WORK_RECORD_CONFIRMED.equals(r.getStatus()))
                 .toList();
@@ -367,6 +372,9 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         }
         // 派遣元事業所が決まっていない契約（どの事業所の集計にも入らない）
         for (ContractRow contract : queryMapper.selectContractsWithoutOffice(tenantId())) {
+            if (!dispatched(contract)) {
+                continue;
+            }
             if (overlaps(contract, periodStart, periodEnd) || activeOn(contract, june1)) {
                 Missing m = new Missing("MISSING_OFFICE", "派遣元事業所の無い契約",
                         contractLabel(contract));
@@ -2036,6 +2044,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 fiscalYear, office.getFiscalYearEndMonth());
         dto.setUnclassifiedContracts(queryMapper.selectOfficeContracts(tenantId(), officeId)
                 .stream()
+                .filter(this::dispatched)
                 .filter(c -> overlaps(c, periodStart, periodEnd)
                         || activeOn(c, DispatchAnnualReportCalculator.june1AsOf(formYear)))
                 .filter(c -> !StringUtils.hasText(c.getClassificationCode()))
@@ -2133,6 +2142,16 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
 
     private boolean overlaps(ContractRow contract, LocalDate from, LocalDate to) {
         return DispatchWorkMonthCoverage.overlaps(contract, from, to);
+    }
+
+    /** 派遣が始まった契約か。準備中の契約と、始まる前に解約した契約は人数に入れない。 */
+    private boolean dispatched(ContractRow contract) {
+        if (StatusConstants.CONTRACT_PREPARING.equals(contract.getContractStatus())) {
+            return false;
+        }
+        return !(StatusConstants.CONTRACT_CANCELLED.equals(contract.getContractStatus())
+                && contract.getStartDate() != null && contract.getEndDate() != null
+                && contract.getEndDate().isBefore(contract.getStartDate()));
     }
 
     private boolean activeOn(ContractRow contract, LocalDate date) {

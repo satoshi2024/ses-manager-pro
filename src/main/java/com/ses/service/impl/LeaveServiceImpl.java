@@ -545,11 +545,19 @@ public class LeaveServiceImpl implements LeaveService {
     }
 
     private boolean overlapsOnDay(LeaveRequest left, LeaveRequest right) {
-        if ("時間休".equals(left.getLeaveType()) && "時間休".equals(right.getLeaveType())) {
+        // 半休・時間休は時刻が決まっていれば時刻で比べる。同じ日でも重ならなければ取れる（#1133）。
+        if (hasTimeRange(left) && hasTimeRange(right)) {
             return left.getStartTime().isBefore(right.getEndTime())
                     && right.getStartTime().isBefore(left.getEndTime());
         }
         return true;
+    }
+
+    /** 1日の一部を取る休暇で、開始・終了時刻が正しく入っているか（無ければ1日全体とみなす）。 */
+    private boolean hasTimeRange(LeaveRequest leave) {
+        return !"full".equals(LeaveMinutesCalculator.allocationType(leave.getLeaveType()))
+                && leave.getStartTime() != null && leave.getEndTime() != null
+                && leave.getStartTime().isBefore(leave.getEndTime());
     }
 
     private Set<LocalDate> daysOf(LeaveRequest leave) {

@@ -66,6 +66,13 @@
     function lang() {
         return window.SES_LANG || document.documentElement.lang || 'ja';
     }
+    /** 形式の誤りの案内。例は欄の種類に合わせる（月の欄に年月日の例を出さない。#1269）。 */
+    function invalidMessage(type) {
+        var example = { month: '2026-12', time: '09:30' }[type];
+        var text = msg('invalid');
+        return example ? text.replace('2026-12-22', example) : text;
+    }
+
     function msg(key) {
         var messages = window.SES_MESSAGES || window.PORTAL_MESSAGES || {};
         if (messages['datePicker.' + key]) return messages['datePicker.' + key];
@@ -266,7 +273,7 @@
         if (!type) return true;
         var normalized = normalize(type, input.value);
         if (normalized === null) {
-            setValidity(input, msg('invalid'));
+            setValidity(input, invalidMessage(type));
             return false;
         }
         var error = validateValue(input, type, normalized);
@@ -1079,7 +1086,7 @@
         validate: function (input) {
             var type = input.dataset.sesPickerType;
             var normalized = normalize(type, input.value);
-            if (normalized === null) return msg('invalid');
+            if (normalized === null) return invalidMessage(type);
             return validateValue(input, type, normalized);
         }
     };

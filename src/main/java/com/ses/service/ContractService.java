@@ -135,4 +135,7 @@ public interface ContractService extends IService<Contract> {
      * @param decision "CONTINUE"（継続確定）/"END"（更新不要）/null（未定に戻す）
      */
     void updateRenewalDecision(Long contractId, String decision);
+
+    /** 同じ要員の稼働中の契約のうち、指定した契約と期間が重なるもの（自分自身を除く。#1274）。 */
+    java.util.List<com.ses.entity.Contract> findOverlappingActive(Long contractId);
 }

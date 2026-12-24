@@ -40,6 +40,7 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
     private final DispatchOfficeMapper dispatchOfficeMapper;
     private final ComplianceTenantResolver tenantResolver;
     private final IssuerProfileService issuerProfileService;
+    private final com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
 
     @Override
     public List<DispatchOffice> listOffices() {
@@ -64,10 +65,15 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchOffice createOffice(DispatchOfficeSaveRequest request) {
         assertAdminOrHr();
+        // 保存の二度押しで同じ事業所が2件できないよう、法人ごとに登録を直列にする（#1121）。
+        if (request.getLegalEntityId() != null) {
+            organizationUnitMapper.lockIdsByLegalEntityId(request.getLegalEntityId());
+        }
         DispatchOffice office = new DispatchOffice();
         office.setTenantId(tenantId());
         assertLegalEntity(request.getLegalEntityId(), null);
         applyRequest(office, request, false);
+        assertNoDuplicateOffice(office);
         office.setVersion(0);
         dispatchOfficeMapper.insert(office);
         if (Integer.valueOf(1).equals(office.getDefaultFlag())) {
@@ -113,6 +119,22 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
                 .eq(DispatchOffice::getId, office.getId())
                 .eq(DispatchOffice::getVersion, version)) == 0) {
             throw BusinessException.of(409, "dispatchMgmt.error.versionConflict");
+        }
+    }
+
+    /** 同じ法人に同じ名前の事業所が既にあれば止める。 */
+    private void assertNoDuplicateOffice(DispatchOffice office) {
+        LambdaQueryWrapper<DispatchOffice> wrapper = new LambdaQueryWrapper<DispatchOffice>()
+                .eq(DispatchOffice::getTenantId, office.getTenantId())
+                .eq(DispatchOffice::getName, office.getName());
+        if (office.getLegalEntityId() == null) {
+            wrapper.isNull(DispatchOffice::getLegalEntityId);
+        } else {
+            wrapper.eq(DispatchOffice::getLegalEntityId, office.getLegalEntityId());
+        }
+        Long count = dispatchOfficeMapper.selectCount(wrapper);
+        if (count != null && count > 0) {
+            throw BusinessException.of(409, "dispatchMgmt.error.duplicateOffice");
         }
     }
 

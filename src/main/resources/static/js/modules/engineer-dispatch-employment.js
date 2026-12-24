@@ -368,8 +368,8 @@
         $('#treatment-explanation-list').html(items.map(function (item) {
             const correction = item.correctionOfId != null
                 ? '<span class="badge bg-warning text-dark me-2">'
-                    + SES.escapeHtml(t('treatmentExplanation.correctionOf', '訂正（元の記録 #{0}）')
-                        .replace('{0}', item.correctionOfId)) + '</span>'
+                    + SES.escapeHtml(SES.i18n.t('treatmentExplanation.correctionOf',
+                        [item.correctionOfId], '訂正（元の記録 #{0}）')) + '</span>'
                 : '';
             const material = item.materialDocumentId
                 ? ' <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 tap-target-32" onclick="downloadTreatmentExplanationMaterial('

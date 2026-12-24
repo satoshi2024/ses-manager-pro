@@ -2269,7 +2269,6 @@ input[data-ses-picker-type="datetime-local"] {
     background-color: var(--bg-secondary) !important;
     border-color: var(--border-color) !important;
     color: var(--text-muted) !important;
-    opacity: 0.6 !important;
 }
 
 /* Bootstrap lg 未満（d-lg-none と一致）。ちょうど 992px ではドロワー化しない */
@@ -3315,4 +3314,13 @@ input[data-ses-picker-type="datetime-local"] {
 @keyframes focus-target-fade {
     0%, 60% { box-shadow: inset 0 0 0 9999px rgba(255, 193, 7, 0.3); }
     100% { box-shadow: inset 0 0 0 9999px rgba(255, 193, 7, 0); }
+}
+
+/* #1233: 既定の青字は暗い地・薄い地の上で 4.5:1 に届かないため、テーマの文字色にする */
+.content-area .nav-pills .nav-link:not(.active) {
+    color: var(--text-secondary);
+}
+:root:not([data-bs-theme="light"]) .content-area h6.text-primary,
+[data-bs-theme="dark"] .content-area h6.text-primary {
+    color: #6ea8fe !important;
 }

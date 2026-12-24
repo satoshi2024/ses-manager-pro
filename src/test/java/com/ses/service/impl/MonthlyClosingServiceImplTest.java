@@ -337,4 +337,32 @@ class MonthlyClosingServiceImplTest {
 
         assertEquals(1, s.getComplianceCount());
     }
+
+    @Test
+    void まだ来ていない月は締められない() {
+        stubEmptyAll();
+        String future = java.time.YearMonth.now().plusMonths(1).toString();
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.validateConfirmClosing(future));
+        assertEquals("error.closing.futureMonth", ex.getMessageKey());
+    }
+
+    @Test
+    void 前の月に実績があって開いていれば締められない() {
+        stubEmptyAll();
+        WorkRecordGridDto entered = new WorkRecordGridDto();
+        entered.setWorkRecordId(5L);
+        lenient().when(workRecordMapper.selectMonthlyGrid(eq("2026-05"), anyString(), eq("default")))
+                .thenReturn(List.of(entered));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.validateConfirmClosing("2026-06"));
+        assertEquals("error.closing.previousOpen", ex.getMessageKey());
+        assertArrayEquals(new Object[]{"2026-05"}, ex.getArgs());
+    }
+
+    @Test
+    void 締めの運用が始まった後は実績の無い前の月も先に締める() {
+        stubEmptyAll();
+        lenient().when(monthlyClosingMapper.selectClosedMonths("default")).thenReturn(List.of("2026-04"));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.validateConfirmClosing("2026-06"));
+        assertEquals("error.closing.previousOpen", ex.getMessageKey());
+    }
 }

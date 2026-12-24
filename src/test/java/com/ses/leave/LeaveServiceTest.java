@@ -595,4 +595,14 @@ class LeaveServiceTest {
                 new UsernamePasswordAuthenticationToken(String.valueOf(userId), "n/a",
                         List.of(new SimpleGrantedAuthority("ROLE_" + role))));
     }
+
+    @Test
+    void 同じ日の午前半休と午後の時間休は時刻が重ならなければ取れる() {
+        LocalDate day = LocalDate.of(2026, 8, 5);
+        leaveService.apply(request("半休", day, day, LocalTime.of(9, 0), LocalTime.of(13, 0)));
+        leaveService.apply(request("時間休", day, day, LocalTime.of(15, 0), LocalTime.of(17, 0)));
+        BusinessException ex = assertThrows(BusinessException.class, () -> leaveService.apply(
+                request("時間休", day, day, LocalTime.of(12, 0), LocalTime.of(14, 0))));
+        assertEquals("error.leave.overlap", ex.getMessageKey());
+    }
 }

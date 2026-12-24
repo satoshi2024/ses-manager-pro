@@ -121,6 +121,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // どこからも読まれていない旧キー（V2 seedのみ）。一覧から隠し、書込みも未知キーとして拒否する。
         // DBの既存行は消さない（参照が無いため残っても動作に影響しない）。
         // 計算側は小数(0.10=10%)で乗算するため上限は1。commission.rate(百分数0–100)とは別の基準。
+        SCHEMAS.put("ai.price.input-yen-per-million-tokens", ConfigSchema.decimal("0", "1000000"));
+        SCHEMAS.put("ai.price.output-yen-per-million-tokens", ConfigSchema.decimal("0", "1000000"));
         SCHEMAS.put("billing.tax-rate", ConfigSchema.decimal("0", "1"));
         SCHEMAS.put("billing.payment-due-rule", ConfigSchema.enumOf("next-month-end", "next-next-month-end"));
         // #824: 消費税の端数処理（税率ごとに1回。V230 seed。既定DOWN=従来どおり切捨て）

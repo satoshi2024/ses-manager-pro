@@ -112,7 +112,7 @@
                     ? `<tr><td colspan="10" class="text-muted">${esc(SES.i18n.t('attendance.noRecord', 'まだ入力がありません'))}</td></tr>`
                     : days.map(day => `<tr><td class="text-nowrap">${esc(day.workDate || '-')}</td>`
                         + `<td class="text-nowrap">${esc(day.clockIn || '-')}</td>`
-                        + `<td class="text-nowrap">${esc(day.clockOut || '-')}</td>`
+                        + `<td class="text-nowrap">${esc(SES.util.clockOutLabel(day.clockIn, day.clockOut) || '-')}</td>`
                         + `<td class="text-end">${esc(day.breakMinutes ?? 0)}</td>`
                         + `<td class="text-end">${esc(day.workedMinutes ?? 0)}</td>`
                         + `<td class="text-end">${esc(day.overtimeMinutes ?? 0)}</td>`

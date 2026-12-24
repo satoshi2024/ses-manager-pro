@@ -312,6 +312,24 @@ public class ContractApiController {
     }
 
     /**
+     * 同じ要員の稼働中の契約のうち、期間が重なるもの（#1274）。稼働にする前の注意に使う。
+     * 閲覧範囲の外の契約は番号を出さず、件数だけを返す。
+     */
+    @GetMapping("/{id}/overlaps")
+    public ApiResult<com.ses.dto.contract.ContractOverlapDto> overlaps(@PathVariable Long id) {
+        assertContractVisible(id);
+        java.util.List<Contract> overlapping = contractService.findOverlappingActive(id);
+        java.util.Set<Long> allowed = effectiveContractIds();
+        java.util.List<com.ses.dto.contract.ContractOverlapDto.Item> visible = overlapping.stream()
+                .filter(c -> allowed == null || allowed.contains(c.getId()))
+                .map(c -> new com.ses.dto.contract.ContractOverlapDto.Item(
+                        c.getContractNo(), c.getStartDate(), c.getEndDate()))
+                .toList();
+        return ApiResult.success(new com.ses.dto.contract.ContractOverlapDto(
+                visible, overlapping.size() - visible.size()));
+    }
+
+    /**
      * 更新判断の設定・解除（FR-06 契約更新カレンダー）。
      * decision: "CONTINUE"（継続確定）/"END"（更新不要）/null（未定に戻す）。
      */

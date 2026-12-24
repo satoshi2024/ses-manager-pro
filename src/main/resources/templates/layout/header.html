@@ -52,7 +52,8 @@
             <!-- Notifications: break-glass・本番初回bootstrap sessionではbackground APIを発行しない（scope外で403になるため） -->
             <div class="dropdown" th:if="${session.SES_BREAK_GLASS_INCIDENT_ID == null and session.SES_BOOTSTRAP_SESSION == null}">
                 <button class="btn btn-link text-secondary hover-text-white position-relative border-0 header-icon-btn" type="button" id="notificationDropdown" data-bs-toggle="dropdown" aria-expanded="false">
-                    <i class="bi bi-bell fs-5"></i>
+                    <i class="bi bi-bell fs-5" aria-hidden="true"></i>
+                    <span class="visually-hidden" th:text="#{notification.title}">通知</span>
                     <span id="notification-badge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-accent-red" style="display: none; font-size: 0.65rem; padding: 0.25em 0.4em;">
                         0
                         <span class="visually-hidden" th:text="#{notification.unreadCount}">件の未読通知</span>
@@ -74,7 +75,7 @@
             <div class="dropdown">
                 <button class="btn btn-link text-secondary hover-text-white border-0 header-icon-btn account-avatar-btn" type="button" id="profileDropdown" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" th:aria-label="#{header.account.menu}">
                     <span class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center shadow-sm account-avatar">
-                        <span sec:authentication="name" class="fw-bold text-uppercase" th:text="${#strings.substring(#authentication.name,0,1)}">A</span>
+                        <span class="fw-bold text-uppercase" th:with="displayName=${#strings.defaultString(currentDisplayName, #authentication.name)}" th:text="${#strings.substring(displayName,0,1)}">A</span>
                     </span>
                     <i class="bi bi-chevron-down account-avatar-chevron" aria-hidden="true"></i>
                 </button>
@@ -82,10 +83,10 @@
                     <li>
                         <div class="dropdown-item-text d-flex align-items-center gap-2 py-2">
                             <span class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center shadow-sm account-avatar">
-                                <span sec:authentication="name" class="fw-bold text-uppercase" th:text="${#strings.substring(#authentication.name,0,1)}">A</span>
+                                <span class="fw-bold text-uppercase" th:with="displayName=${#strings.defaultString(currentDisplayName, #authentication.name)}" th:text="${#strings.substring(displayName,0,1)}">A</span>
                             </span>
                             <span class="overflow-hidden">
-                                <span class="fw-bold d-block text-truncate" sec:authentication="name">User Name</span>
+                                <span class="fw-bold d-block text-truncate" th:text="${#strings.defaultString(currentDisplayName, #authentication.name)}">User Name</span>
                                 <!-- principal.authorities をそのまま出すと内部表現が見えるため、表示用ロール名を使う -->
                                 <span class="badge bg-tertiary text-secondary border border-dark rounded-pill px-2"
                                       th:text="${currentRoleName}">Role</span>

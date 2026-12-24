@@ -437,4 +437,24 @@ class MailServiceImplTest {
                                 new byte[0])));
         verifyNoInteractions(sender);
     }
+
+    /** #1266: 添付のあるメールも送信の境界を通り、送信済みになる（以前は必ず失敗していた）。 */
+    @Test
+    void 添付のあるメールは添付ごと送信の境界へ渡り結果がSENTになる() {
+        var adapter = mock(com.ses.service.integration.EmailProviderAdapter.class);
+        MailServiceImpl service = new MailServiceImpl(mock(EmailTemplateService.class),
+                senderProvider(mock(JavaMailSender.class)), noNotification(), "smtp.example.com", "noreply@example.com");
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "emailProviderAdapter", adapter);
+        var attachment = new com.ses.dto.mail.MailAttachment("請求書.pdf", "application/pdf", new byte[]{1, 2});
+        com.ses.entity.MailDelivery delivery = new com.ses.entity.MailDelivery();
+        delivery.setRecipient("to@example.com");
+        delivery.setSubject("件名");
+        delivery.setBody("本文");
+        delivery.setAttachment(attachment);
+
+        service.executeSend(delivery, "default");
+
+        verify(adapter).sendWithAttachment("to@example.com", "件名", "本文", attachment);
+        org.junit.jupiter.api.Assertions.assertEquals("SENT", delivery.getStatus());
+    }
 }

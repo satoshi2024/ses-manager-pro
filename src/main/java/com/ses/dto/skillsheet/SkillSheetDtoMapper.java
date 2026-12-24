@@ -190,7 +190,8 @@ public class SkillSheetDtoMapper {
                 }
             }
         }
-        return result;
+        // 自由文に書かれた電話番号・メールアドレスも伏せる（#1273）。
+        return com.ses.service.ai.AiPiiMasker.maskEmailAndPhone(result, "（非公開）");
     }
 
     private static List<SkillSheetSkillCategoryDto> technicalSummary(List<SkillSheetSkillDto> skills) {

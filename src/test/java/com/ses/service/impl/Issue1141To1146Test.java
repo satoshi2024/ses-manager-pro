@@ -221,6 +221,8 @@ class Issue1141To1146Test {
         DispatchMarginServiceImpl service = Mockito.mock(DispatchMarginServiceImpl.class,
                 Mockito.CALLS_REAL_METHODS);
         ReflectionTestUtils.setField(service, "monthlyClosingService", closedMonth());
+        // 登録は要員行のlockから始まる（#1120）。
+        ReflectionTestUtils.setField(service, "engineerMapper", mock(com.ses.mapper.EngineerMapper.class));
         // assertAdminOrHr は実メソッドのまま使うため管理者ロールを立てる。
         org.springframework.security.core.context.SecurityContextHolder.getContext()
                 .setAuthentication(new org.springframework.security.authentication

@@ -285,4 +285,18 @@ class DispatchOfficeServiceImplTest {
         return jdbcTemplate.queryForObject(
                 "SELECT id FROM t_contract WHERE engineer_id=?", Long.class, engineerId);
     }
+
+    @Test
+    void 同じ内容の事業所を2回登録すると409になる() {
+        TenantTestSecurity.bindAs("default", "HR");
+        dispatchOfficeService.createOffice(request("二重登録の事業所", LEGAL_ENTITY_ID, false));
+        assertThatThrownBy(() -> dispatchOfficeService.createOffice(request("二重登録の事業所", LEGAL_ENTITY_ID, false)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.error.duplicateOffice");
+                });
+        // 別の法人なら同じ名前で登録できる。
+        assertThat(dispatchOfficeService.createOffice(request("二重登録の事業所", OTHER_LEGAL_ENTITY_ID, false)).getId())
+                .isNotNull();
+    }
 }

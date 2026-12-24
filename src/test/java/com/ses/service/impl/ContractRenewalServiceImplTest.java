@@ -181,7 +181,7 @@ class ContractRenewalServiceImplTest {
         assertEquals(1, service.generateRenewalDrafts());
 
         verify(notificationService).publishToUser(eq(5L), eq("CONTRACT_RENEWAL_DRAFT"),
-                eq("契約更新ドラフトを作成しました"), anyString(),
+                eq("[\"notification.title.CONTRACT_RENEWAL_DRAFT\"]"), anyString(),
                 eq(com.ses.common.constant.NotificationLinks.contract(77L)),
                 eq("CONTRACT_RENEWAL_DRAFT:1"));
         verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
@@ -254,12 +254,12 @@ class ContractRenewalServiceImplTest {
         // （nullだと実MySQLで保存できず定時処理が止まる）。リンクは元の契約を指す。
         verify(notificationService).publish(
                 eq("SYSTEM"),
-                eq("契約更新ドラフト作成エラー"),
+                eq("[\"notification.title.CONTRACT_RENEWAL_DRAFT_ERROR\"]"),
                 messageCaptor.capture(),
                 eq(com.ses.common.constant.NotificationLinks.contract(1L)),
                 eq("CONTRACT_RENEWAL_DRAFT_ERROR:1:" + LocalDate.now()));
         String message = messageCaptor.getValue();
-        assertEquals("契約 C-202607-0001 の自動更新でエラーが発生しました。", message);
+        assertEquals("[\"notification.msg.CONTRACT_RENEWAL_DRAFT_ERROR\",\"C-202607-0001\"]", message);
         assertFalse(message.contains("secret"));
         assertFalse(message.contains("password"));
     }
@@ -283,7 +283,7 @@ class ContractRenewalServiceImplTest {
         assertEquals(0, service.generateRenewalDrafts());
 
         verify(notificationService).publishToUser(eq(9L), eq("CONTRACT_RENEWAL_DRAFT_ERROR"),
-                eq("契約更新ドラフト作成エラー"), anyString(),
+                eq("[\"notification.title.CONTRACT_RENEWAL_DRAFT_ERROR\"]"), anyString(),
                 eq(com.ses.common.constant.NotificationLinks.contract(1L)),
                 eq("CONTRACT_RENEWAL_DRAFT_ERROR:1:" + LocalDate.now()));
         verify(notificationService, never()).publish(anyString(), anyString(), anyString(),

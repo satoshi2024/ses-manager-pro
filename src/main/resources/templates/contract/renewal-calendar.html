@@ -179,7 +179,8 @@
             border-color: var(--text-secondary);
         }
         .renewal-day-cell.other-month {
-            opacity: 0.4;
+            /* 文字を薄くすると読めないため、地の色で当月と分ける（#1233） */
+            background: var(--bg-primary);
         }
         .renewal-day-cell.is-today {
             box-shadow: inset 0 0 0 2px var(--accent-blue);

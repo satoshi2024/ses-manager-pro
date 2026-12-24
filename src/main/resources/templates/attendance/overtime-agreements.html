@@ -96,6 +96,32 @@
             <p class="text-muted small mt-2 mb-0" th:text="#{overtimeAgreement.limitHint}">上限を空欄にすると、システム設定・法定の既定値（月45時間・年360時間・特別条項は年720時間・月合計100時間・複数月平均80時間・超過6回）で判定します。</p>
         </div>
     </div>
+    <div class="card mt-3">
+        <div class="card-body">
+            <h6 th:text="#{overtimeAgreement.applicability.title}">要員ごとの適用区分</h6>
+            <p class="text-muted small" th:text="#{overtimeAgreement.applicability.hint}">区分が「未確認」の要員は、時間外労働の上限を判定できません。適用対象か適用除外（管理監督者など）かを登録してください。登録した区分は、次に勤怠を締めるときの判定から使われます。</p>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <span id="oaApplicabilityUnconfirmed" class="small" aria-live="polite"></span>
+                <div class="form-check ms-2">
+                    <input id="oaApplicabilityUnconfirmedOnly" type="checkbox" class="form-check-input">
+                    <label class="form-check-label" for="oaApplicabilityUnconfirmedOnly" th:text="#{overtimeAgreement.applicability.unconfirmedOnly}">未確認だけを表示</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-oa-apply="false" th:text="#{overtimeAgreement.applicability.setTarget}">選んだ要員を適用対象にする</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-oa-apply="true" th:text="#{overtimeAgreement.applicability.setExempt}">選んだ要員を適用除外にする</button>
+            </div>
+            <div class="table-responsive" style="max-height: 28rem;" tabindex="0" role="region" th:attr="aria-label=#{overtimeAgreement.applicability.title}">
+                <table class="table table-sm align-middle">
+                    <thead><tr>
+                        <th><input id="oaApplicabilityAll" type="checkbox" class="form-check-input" th:attr="aria-label=#{overtimeAgreement.applicability.selectAll}"></th>
+                        <th class="text-nowrap" th:text="#{overtimeAgreement.applicability.engineer}">要員</th>
+                        <th class="text-nowrap" th:text="#{overtimeAgreement.applicability.employmentType}">雇用形態</th>
+                        <th class="text-nowrap" th:text="#{overtimeAgreement.applicability.status}">適用区分</th>
+                    </tr></thead>
+                    <tbody id="oaApplicabilityBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
 </div>
 <th:block layout:fragment="page-js"><script src="/js/modules/overtime-agreements.js"></script></th:block>
 </body>

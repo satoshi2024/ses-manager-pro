@@ -2404,6 +2404,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                         BigDecimal::add);
             }
         }
+        // 請求書は送付済でもメールの送信は後から失敗し得る。最新の送付結果を添える（#1266）。
+        java.util.Map<Long, String> deliveryStatuses = latestDeliveryStatuses(pageIds);
         result.setRecords(source.getRecords().stream()
                 .map(invoice -> {
                     com.ses.dto.invoice.InvoiceListDto dto = com.ses.dto.invoice.InvoiceListDto.from(
@@ -2417,10 +2419,29 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                             : returnedTotals.getOrDefault(invoice.getId(), BigDecimal.ZERO);
                     dto.setReturnedTotal(returnedTotal);
                     dto.setEffectiveTotal(total.add(returnedTotal));
+                    dto.setDeliveryStatus(deliveryStatuses.get(invoice.getId()));
                     return dto;
                 })
                 .toList());
         return result;
+    }
+
+    /** 請求書ごとの最新の送付メールの状態。1ページ分をまとめて読む（N+1を作らない）。 */
+    private java.util.Map<Long, String> latestDeliveryStatuses(java.util.Set<Long> invoiceIds) {
+        if (mailDeliveryMapper == null || invoiceIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.List<com.ses.entity.MailDelivery> deliveries = mailDeliveryMapper.selectList(
+                new QueryWrapper<com.ses.entity.MailDelivery>()
+                        .select("id", "invoice_id", "status")
+                        .eq("purpose", com.ses.entity.MailDelivery.PURPOSE_INVOICE_DELIVERY)
+                        .in("invoice_id", invoiceIds)
+                        .orderByAsc("id"));
+        java.util.Map<Long, String> statuses = new java.util.HashMap<>();
+        if (deliveries != null) {
+            deliveries.forEach(delivery -> statuses.put(delivery.getInvoiceId(), delivery.getStatus()));
+        }
+        return statuses;
     }
 
     @Override

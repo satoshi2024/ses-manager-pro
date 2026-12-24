@@ -19,6 +19,10 @@ function openSkillSheetModal() {
 }
 
 function exportSkillSheetDirect() {
+    SES.confirmAnonymizedFreeText($('#skillsheet-anonymize').is(':checked'), doExportSkillSheetDirect);
+}
+
+function doExportSkillSheetDirect() {
     const anonymize = $('#skillsheet-anonymize').is(':checked');
     const template = $('#skillsheet-template').val();
     const formatRaw = $('#skillsheet-format').val().toLowerCase();

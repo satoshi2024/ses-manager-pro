@@ -522,7 +522,7 @@ function loadBankAccounts() {
                             <td>${escapeHtml(bpBankAccountTypeLabel(b.accountType))}</td>
                             <td>${escapeHtml(b.accountHolder || '')}</td>
                             <td class="fw-bold text-info">${escapeHtml(b.maskedLabel)}</td>
-                            <td>${escapeHtml(b.validFrom || '')} ～ ${escapeHtml(b.validTo || bpMessage('bpCompany.bank.noExpiry', '無期限'))}</td>
+                            <td>${escapeHtml(bpBankPeriodLabel(b))}</td>
                             <td><span class="badge ${bpBankApprovalBadgeClass(b.approvalStatus)}">${escapeHtml(bpBankApprovalLabel(b.approvalStatus))}</span></td>
                             <td class="text-end text-nowrap">${b.approvalStatus === 'PENDING' ? `
                                 <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="decideBankAccount(${b.id}, true)">${escapeHtml(bpMessage('bpCompany.bank.approve', '承認'))}</button>
@@ -545,6 +545,15 @@ function bpBankAccountTypeLabel(accountType) {
 }
 
 /** 承認状態の表示名（#569/#571）。 */
+// 使い始めた日のうちに別の口座へ替わった口座は、終わりの日が始まりの日より前になる。
+// 逆向きの期間をそのまま出さず、使われなかったことを示す（#1268）。
+function bpBankPeriodLabel(account) {
+    if (account.validFrom && account.validTo && account.validTo < account.validFrom) {
+        return bpMessage('bpCompany.bank.neverUsed', '使用期間なし（同じ日に変更）');
+    }
+    return `${account.validFrom || ''} ～ ${account.validTo || bpMessage('bpCompany.bank.noExpiry', '無期限')}`;
+}
+
 function bpBankApprovalLabel(approvalStatus) {
     const map = { PENDING: '承認待ち', APPROVED: '承認済', REJECTED: '却下' };
     if (!map[approvalStatus]) {

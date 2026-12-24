@@ -115,6 +115,21 @@ public final class AiPiiMasker {
     private static final String PHONE_SEPARATOR = "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\u30FC ()]?";
     private static final Pattern PHONE = Pattern.compile("(?<![0-9])(?:\\+81" + PHONE_SEPARATOR + "|0)[0-9]{1,4}"
             + PHONE_SEPARATOR + "[0-9]{1,4}" + PHONE_SEPARATOR + "[0-9]{3,4}(?![0-9])");
+    /** 「生年月日」などの見出しに続く日付、または「生まれ」「生」が付く日付（和暦・区切り無しを含む。#1273）。 */
+    private static final String ANY_DATE = "(?:(?:明治|大正|昭和|平成|令和|[MTSHR])\\s?(?:[0-9]{1,2}|元)|[0-9]{4})"
+            + "\\s?(?:年|[-/.])\\s?[0-9]{1,2}\\s?(?:月|[-/.])\\s?[0-9]{1,2}\\s?日?(?![0-9])|(?<![0-9])[0-9]{8}(?![0-9])";
+    private static final Pattern LABELED_BIRTH_DATE = Pattern.compile(
+            "(?i)((?:生年月日|誕生日|生まれ|birth\\s?date|birthday|date of birth|born|DOB|出生日期|생년월일)[^0-9\\n]{0,12}?)(?:"
+                    + ANY_DATE + ")");
+    private static final Pattern SUFFIXED_BIRTH_DATE = Pattern.compile(
+            "(?:" + ANY_DATE + ")(?=\\s?(?:生まれ|うまれ|生(?![産徒活]))|\\s?\\)?\\s?生まれ)");
+    /** 口座番号（見出し・預金種別に続く6〜8桁、ゆうちょの記号・番号。#1273）。金額と取り違えないよう見出しを必須にする。 */
+    private static final Pattern BANK_ACCOUNT = Pattern.compile(
+            "(?i)((?:口座(?:番号)?|account\\s?(?:number|no\\.?)|账号|계좌(?:번호)?)[^0-9\\n]{0,16}"
+                    + "|(?:普通|当座|貯蓄)(?:預金|口座)?(?:口座)?(?:番号)?[\\s:/=はNo.#]{0,6})"
+                    + "[0-9]{3,8}(?:[- ][0-9]{2,8}){0,2}(?![0-9年月円万])");
+    private static final Pattern POST_BANK_ACCOUNT = Pattern.compile(
+            "(記号[^0-9\\n]{0,6})[0-9]{5}([^0-9\\n]{0,10}番号[^0-9\\n]{0,6})[0-9]{2,8}(?![0-9])");
     /** ハイフン類（U+2010等を含む。NFKCで半角化されないものも拾う。郵便番号・番地で共用）。 */
     private static final String HYPHEN_CLASS = "[-\\u2010-\\u2015\\u2212]";
     /** 〒付き（ハイフン任意）と、〒無しの3桁-4桁（#880。日付2026-09-08等とは形が違う）。 */
@@ -343,12 +358,33 @@ public final class AiPiiMasker {
         }
         String normalized = stripPromptDelimiters(normalizeNfkc(raw));
         String text = EMAIL.matcher(normalized).replaceAll("[MASKED]");
+        // 生年月日・口座番号は、電話番号などの短い数字列の検出で一部だけ残らないよう先に伏せる（#1273）。
+        text = LABELED_BIRTH_DATE.matcher(text).replaceAll("$1[MASKED]");
+        text = SUFFIXED_BIRTH_DATE.matcher(text).replaceAll("[MASKED]");
+        text = POST_BANK_ACCOUNT.matcher(text).replaceAll("$1[MASKED]$2[MASKED]");
+        text = BANK_ACCOUNT.matcher(text).replaceAll("$1[MASKED]");
         if (mayContainAddress(text)) {
             text = ADDRESS.matcher(text).replaceAll("[MASKED]");
         }
         // 電話番号（090-1111-2222）の前半を郵便番号と誤認しないよう電話を先に伏せる。
         text = PHONE.matcher(text).replaceAll("[MASKED]");
         return POSTAL_CODE.matcher(text).replaceAll("[MASKED]");
+    }
+
+    /**
+     * 自由文のメールアドレスと電話番号だけを伏せる（匿名のスキルシート用。#1273）。
+     * 該当が無ければ原文をそのまま返し、表記（半角カナ・丸数字など）を変えない。
+     */
+    public static String maskEmailAndPhone(String raw, String replacement) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        String normalized = normalizeNfkc(raw);
+        if (!EMAIL.matcher(normalized).find() && !PHONE.matcher(normalized).find()) {
+            return raw;
+        }
+        String safe = Matcher.quoteReplacement(replacement);
+        return PHONE.matcher(EMAIL.matcher(normalized).replaceAll(safe)).replaceAll(safe);
     }
 
     /** 顧客名マスクの置換先（#879）。 */
