@@ -136,6 +136,15 @@
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formAddress">
                             </div>
                         </div>
+                        <!-- 担当営業（#1199。BPポータルの口座変更申請に必須のため画面で選べるようにする） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{contract.salesUser}">担当営業</label>
+                                <select class="form-select form-select-sm form-bg-dark text-light border-secondary" id="formPrimarySalesUserId">
+                                    <option value="" th:text="#{contract.salesRep.unassigned}">担当営業なし（未設定）</option>
+                                </select>
+                            </div>
+                        </div>
                         <!-- 基本契約（#858 項目7。BP注文書の基本契約行に印字する） -->
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">

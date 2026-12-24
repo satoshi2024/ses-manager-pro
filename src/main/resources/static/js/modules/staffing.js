@@ -18,6 +18,7 @@ window.SES_staffing = (function () {
     // ---------------- 配置モーダル（共有） ----------------
 
     let modalEngineerId = null;   // 保存先の要員ID
+    let modalProjectId = null;    // 案件が固定されている場合の案件ID（案件詳細）
     let modalAllocationId = null; // null=新規
     let modalVersion = null;
 
@@ -27,6 +28,7 @@ window.SES_staffing = (function () {
      */
     function openAllocationModal(opts) {
         modalEngineerId = opts.engineerId;
+        modalProjectId = opts.projectId != null ? opts.projectId : null;
         modalAllocationId = opts.allocation ? opts.allocation.id : null;
         modalVersion = opts.allocation ? opts.allocation.version : null;
 
@@ -41,11 +43,15 @@ window.SES_staffing = (function () {
         $('#sa-endDate').val(alloc.endDate || '');
         $('#sa-percent').val(alloc.allocationPercent != null ? alloc.allocationPercent : '100');
         $('#sa-exceptionReason').val(alloc.exceptionReason || '');
-        $('#sa-projectId').val('');
-        $('#sa-project-wrap').toggleClass('d-none', opts.projectId != null);
+        $('#sa-projectId').empty().append($('<option>').val('').text('—'));
         $('#sa-positionId').empty();
         if (opts.projectId != null) {
             loadPositions(opts.projectId, alloc.positionId != null ? alloc.positionId : (opts.positionId != null ? opts.positionId : null));
+        } else {
+            // 要員詳細など案件が固定されていない画面では案件一覧を読み込む（#1164）。
+            // 編集時は既存配置の案件・ポジションを選択状態にする。
+            loadProjectOptions(alloc.projectId != null ? alloc.projectId : null,
+                alloc.positionId != null ? alloc.positionId : null);
         }
         onTypeChanged();
         if (opts.engineerId == null) {
@@ -57,7 +63,28 @@ window.SES_staffing = (function () {
     function onTypeChanged() {
         const type = $('#sa-type').val();
         $('#sa-position-wrap').toggleClass('d-none', type !== TYPE_PROJECT);
+        $('#sa-project-wrap').toggleClass('d-none', type !== TYPE_PROJECT || modalProjectId != null);
         $('#sa-internal-hint').toggleClass('d-none', type === TYPE_PROJECT);
+    }
+
+    /** 案件optionsをロードしてセレクトへ入れる（要員詳細用。#1164）。 */
+    function loadProjectOptions(selectedProjectId, selectedPositionId) {
+        $.ajax({
+            url: '/api/projects/options',
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200) { return; }
+                const select = $('#sa-projectId');
+                select.empty().append($('<option>').val('').text('—'));
+                (res.data || []).forEach(function (project) {
+                    $('<option>').val(project.id).text(project.name || project.id).appendTo(select);
+                });
+                if (selectedProjectId != null) {
+                    select.val(String(selectedProjectId));
+                    loadPositions(selectedProjectId, selectedPositionId);
+                }
+            }
+        });
     }
 
     /** 案件配下のポジションをロードしてセレクトへ入れる。 */
@@ -122,6 +149,10 @@ window.SES_staffing = (function () {
         }
         if (endDate && endDate < startDate) {
             Toast.error(t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください'));
+            return;
+        }
+        if ($('#sa-type').val() === TYPE_PROJECT && !$('#sa-positionId').val()) {
+            Toast.error(t('error.staffing.positionRequired', '案件配置にはポジションが必要です'));
             return;
         }
         const payload = {
@@ -244,6 +275,9 @@ window.SES_staffing = (function () {
                 endDate: col.position.endDate || '',
                 location: col.position.location || '',
                 allocationPercent: col.position.allocationPercent != null ? col.position.allocationPercent : 100,
+                skillsJson: col.position.skillsJson || '',
+                unitPriceMin: col.position.unitPriceMin != null ? col.position.unitPriceMin : '',
+                unitPriceMax: col.position.unitPriceMax != null ? col.position.unitPriceMax : '',
                 allocations: col.allocations || []
             };
         });
@@ -454,7 +488,21 @@ window.SES_staffing = (function () {
         $('#sp-endDate').val(column ? (column.endDate || '') : '');
         $('#sp-location').val(column ? (column.location || '') : '');
         $('#sp-percent').val(column && column.allocationPercent != null ? column.allocationPercent : 100);
+        $('#sp-skills').val(column ? skillsTextOf(column.skillsJson) : '');
+        $('#sp-unitPriceMin').val(column ? column.unitPriceMin : '');
+        $('#sp-unitPriceMax').val(column ? column.unitPriceMax : '');
         bootstrap.Modal.getOrCreateInstance(document.getElementById('staffingPositionModal')).show();
+    }
+
+    /** skillsJson（JSON配列）をカンマ区切り表示へ。壊れた値はそのまま返す。 */
+    function skillsTextOf(skillsJson) {
+        if (!skillsJson) { return ''; }
+        try {
+            const skills = JSON.parse(skillsJson);
+            return Array.isArray(skills) ? skills.join(', ') : String(skillsJson);
+        } catch (e) {
+            return String(skillsJson);
+        }
     }
 
     function savePosition() {
@@ -473,6 +521,15 @@ window.SES_staffing = (function () {
             endDate: $('#sp-endDate').val() || null,
             location: $('#sp-location').val() || null,
             allocationPercent: Number($('#sp-percent').val() || 100),
+            // 必須スキル・単価帯（#1165/#1166補足: ヒートマップのスキル別需要と
+            // シナリオ粗利の売上に使う）。空欄はnullで明示しクリアできるようにする。
+            skillsJson: (function () {
+                const skills = ($('#sp-skills').val() || '').split(/[,、]/)
+                    .map(function (v) { return v.trim(); }).filter(function (v) { return v; });
+                return skills.length ? JSON.stringify(skills) : null;
+            })(),
+            unitPriceMin: $('#sp-unitPriceMin').val() ? Number($('#sp-unitPriceMin').val()) : null,
+            unitPriceMax: $('#sp-unitPriceMax').val() ? Number($('#sp-unitPriceMax').val()) : null,
             priority: null
         };
         const method = payload.id ? 'PUT' : 'POST';

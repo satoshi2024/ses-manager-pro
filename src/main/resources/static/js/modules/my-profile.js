@@ -130,7 +130,14 @@ function renderRequests(requests) {
             : (r.approvalStatus === 'returned' || r.approvalStatus === 'conflict')
                 ? `<button class="btn btn-sm btn-outline-warning" data-id="${r.id}" data-action="resubmit">${SES.escapeHtml(SES.i18n.t('my.changeRequest.resubmit','再申請'))}</button>`
                 : (r.status === '申請中' ? `<button class="btn btn-sm btn-outline-secondary" data-id="${r.id}" data-action="withdraw">${SES.escapeHtml(SES.i18n.t('my.changeRequest.withdraw','取下げ'))}</button>` : '&nbsp;');
-        return `<tr><td>${SES.escapeHtml(type)}</td><td>${SES.escapeHtml(labelFromKeys(CHANGE_REQUEST_STATUS_KEYS, r.status))}${r.unappliedApproved ? ' <span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('my.changeRequest.unapplied', '未反映')) + '</span>' : ''}</td><td>${SES.escapeHtml(approvalStatusLabel(r.approvalStatus))}</td><td>${ops}</td></tr>`;
+        // 差戻し・却下・競合は保存状態が「申請中」のままのため、状態欄も承認状態に合わせて出す（#1152）。
+        const effectiveStatus = (r.approvalStatus === 'returned' || r.approvalStatus === 'rejected' || r.approvalStatus === 'conflict')
+            ? approvalStatusLabel(r.approvalStatus)
+            : labelFromKeys(CHANGE_REQUEST_STATUS_KEYS, r.status);
+        const reasonHtml = r.approvalComment
+            ? `<div class="small text-muted mt-1">${SES.escapeHtml(SES.i18n.t('my.changeRequest.approvalComment', '却下・差戻しの理由'))}: ${SES.escapeHtml(r.approvalComment)}</div>`
+            : '';
+        return `<tr><td>${SES.escapeHtml(type)}</td><td>${SES.escapeHtml(effectiveStatus)}${r.unappliedApproved ? ' <span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('my.changeRequest.unapplied', '未反映')) + '</span>' : ''}${reasonHtml}</td><td>${SES.escapeHtml(approvalStatusLabel(r.approvalStatus))}</td><td>${ops}</td></tr>`;
     }).join('');
     el.querySelectorAll('button[data-action]').forEach(btn => {
         btn.addEventListener('click', () => changeRequestAction(btn.dataset.action, btn.dataset.id));

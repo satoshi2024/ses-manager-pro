@@ -80,11 +80,16 @@ const DispatchReport = (function () {
     function officeId() { return Number($('#dr-office').val()); }
     function fiscalYear() { return Number($('#dr-fiscal-year').val()); }
 
-    // 事業年度は2000〜2100だけ受け付ける。空欄は0になるため、ここで止める（#1117）。
+    // 事業年度は2000〜2100だけ受け付ける（#1117）。
+    // 空欄を Number('') の 0 として集計へ送らないよう、変換前の文字列で空欄を弾き、
+    // 知らせを出して入力欄へ戻す。サーバー側でも同じ範囲を400で守る。
     function fiscalYearValid() {
+        const raw = $('#dr-fiscal-year').val();
         const year = fiscalYear();
-        if (Number.isInteger(year) && year >= 2000 && year <= 2100) return true;
+        if (raw != null && String(raw).trim() !== ''
+            && Number.isInteger(year) && year >= 2000 && year <= 2100) return true;
         Toast.error(t('dispatchReport.error.fiscalYearRange'));
+        $('#dr-fiscal-year').focus();
         return false;
     }
 
@@ -95,7 +100,8 @@ const DispatchReport = (function () {
     }
 
     function load() {
-        if (!officeId() || !fiscalYearValid()) return;
+        // 事業所未選択でも、空欄の事業年度は知らせを出す（短絡で握り潰さない。#1117）。
+        if (!fiscalYearValid() || !officeId()) return;
         $.ajax({
             url: '/api/dispatch-management/annual-report/summary?officeId=' + officeId()
                 + '&fiscalYear=' + fiscalYear(),
@@ -495,8 +501,13 @@ const DispatchReport = (function () {
             contentType: 'application/json',
             data: JSON.stringify(payload()),
             success: function (res) {
-                if (res.code === 200) render(res.data);
-                else Toast.error(res.message || t('common.msg.networkError'));
+                if (res.code === 200) {
+                    render(res.data);
+                    // 保存できたことを他タブと同様に知らせる（#1123）。
+                    Toast.success(t('dispatchReport.msg.draftSaved'));
+                } else {
+                    Toast.error(res.message || t('common.msg.networkError'));
+                }
             },
             error: function (err) { Toast.error(errorMessage(err)); }
         });

@@ -2,9 +2,14 @@
 document.addEventListener('DOMContentLoaded', () => {
     loadTemplates();
     loadCampaigns();
-    document.getElementById('campaign-save').addEventListener('click', createCampaign);
-    document.getElementById('template-save').addEventListener('click', createTemplate);
-    document.getElementById('question-add').addEventListener('click', () => {
+    loadTargetEngineers();
+    // テンプレート/キャンペーン作成は管理者・HRのみ（#1194）。権限が無い人にはモーダル自体を出さないため、要素が無い場合がある。
+    const campaignSave = document.getElementById('campaign-save');
+    if (campaignSave) campaignSave.addEventListener('click', createCampaign);
+    const templateSave = document.getElementById('template-save');
+    if (templateSave) templateSave.addEventListener('click', createTemplate);
+    const questionAdd = document.getElementById('question-add');
+    if (questionAdd) questionAdd.addEventListener('click', () => {
         document.getElementById('question-rows').insertAdjacentHTML('beforeend', questionRow());
     });
 });
@@ -35,6 +40,18 @@ function surveyQuestionTypeLabel(type) {
     return type;
 }
 
+// 対象要員の選択肢（#1155）。未選択なら従来どおり全員対象。
+function loadTargetEngineers() {
+    const sel = document.getElementById('campaign-targets');
+    if (!sel) return;
+    SES.api.get('/api/engineers', { current: 1, size: 100 }).then(d => {
+        const rows = d.records || [];
+        sel.innerHTML = rows.map(e => `<option value="${e.id}">${SES.escapeHtml(e.fullName || '')}</option>`).join('');
+    }).catch(error => {
+        console.error(error);
+    });
+}
+
 function loadTemplates() {
     SES.api.get('/api/surveys/templates', { current: 1, size: 100 }).then(d => {
         const body = document.getElementById('template-body');
@@ -43,6 +60,7 @@ function loadTemplates() {
             <td class="text-nowrap">${surveyStatusBadge(t.status)}</td><td class="text-end text-nowrap">${(t.questions || []).length}</td></tr>`).join('')
             : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
         const sel = document.getElementById('campaign-template');
+        if (!sel) return;
         sel.innerHTML = rows.map(t => `<option value="${t.id}">${SES.escapeHtml(t.title)}</option>`).join('');
     }).catch(error => {
         console.error(error);
@@ -53,6 +71,11 @@ function loadTemplates() {
 // 配信開始・締め切りの確認ダイアログで対象キャンペーン名を示すための id → タイトル（#526）
 const surveyCampaignTitles = new Map();
 
+// 配信・催促・締切も管理者・HRのみ（#1194）。集計はマネージャーも使える。
+function canWriteSurvey() {
+    return document.getElementById('survey-write-permission') !== null;
+}
+
 function loadCampaigns() {
     SES.api.get('/api/surveys', { current: 1, size: 100 }).then(d => {
         const body = document.getElementById('campaign-body');
@@ -60,16 +83,17 @@ function loadCampaigns() {
         surveyCampaignTitles.clear();
         rows.forEach(c => surveyCampaignTitles.set(Number(c.id), c.title || ''));
         body.innerHTML = rows.length ? rows.map(c => `<tr>
-            <td class="prose-cell">${SES.escapeHtml(c.title)}</td>
+            <td class="prose-cell">${SES.escapeHtml(c.title)}${(c.targetEngineerIds || []).length ? `<div class="text-muted small">${SES.escapeHtml(SES.i18n.t('survey.targetCount', '対象{n}人').replace('{n}', c.targetEngineerIds.length))}</div>` : ''}</td>
             <td class="text-nowrap">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
             <td class="text-nowrap">${surveyStatusBadge(c.status)}</td>
-            <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-2">${c.status === 'DRAFT' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap survey-state-btn" data-act="activate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.activate','配信開始'))}</button>` : ''}${c.status === 'ACTIVE' ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap survey-state-btn" data-act="close" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.close','締め切り'))}</button>` : ''}<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-act="aggregate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.aggregate','集計'))}</button></div></td></tr>`).join('')
+            <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-2">${canWriteSurvey() && c.status === 'DRAFT' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap survey-state-btn" data-act="activate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.activate','配信開始'))}</button>` : ''}${canWriteSurvey() && c.status === 'ACTIVE' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" data-act="remind" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.remind','未回答者へ催促'))}</button><button type="button" class="btn btn-sm btn-outline-secondary text-nowrap survey-state-btn" data-act="close" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.close','締め切り'))}</button>` : ''}<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-act="aggregate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.aggregate','集計'))}</button></div></td></tr>`).join('')
             : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
         body.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
             const id = Number(b.dataset.id);
             const act = b.dataset.act;
             if (act === 'activate') runSurveyAction(id, 'activate');
             else if (act === 'close') runSurveyAction(id, 'close');
+            else if (act === 'remind') remindNonRespondents(id);
             else if (act === 'aggregate') loadAggregate(id);
         }));
     }).catch(error => {
@@ -90,13 +114,22 @@ function loadAggregate(campaignId) {
             if (q.hidden) {
                 return `<div class="text-muted">${SES.escapeHtml(hiddenText(q))} : ${SES.escapeHtml(q.text)}</div>`;
             }
+            // 自由記述本文（#1154。全体集計でHR/管理者のときだけ入る。名前は付かない）
+            const commentsHtml = (q.comments || []).length
+                ? '<ul class="mb-1">' + q.comments.map(c => `<li>${SES.escapeHtml(c)}</li>`).join('') + '</ul>'
+                : '';
             if (q.type === 'COMMENT') {
-                return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(commentText(q))}</div>`;
+                return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(commentText(q))}${commentsHtml}</div>`;
             }
             const answered = SES.i18n.t('survey.aggregate.answeredCount', '{n}件回答').replace('{n}', q.answeredCount);
-            return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(SES.i18n.t('survey.average','平均'))}: ${q.average != null ? q.average : '—'}（${SES.escapeHtml(answered)}）${q.commentCount > 0 ? '・' + SES.escapeHtml(commentText(q)) : ''}</div>`;
+            return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(SES.i18n.t('survey.average','平均'))}: ${q.average != null ? q.average : '—'}（${SES.escapeHtml(answered)}）${q.commentCount > 0 ? '・' + SES.escapeHtml(commentText(q)) : ''}${commentsHtml}</div>`;
         };
         let html = `<h6>${SES.escapeHtml(a.title)}</h6>`;
+        // 回答率（#1155）
+        if (a.targetCount != null && a.answeredCount != null) {
+            const rate = a.responseRatePercent != null ? a.responseRatePercent + '%' : '—';
+            html += `<div class="mb-2">${SES.escapeHtml(SES.i18n.t('survey.aggregate.responseRate', { answered: a.answeredCount, target: a.targetCount, rate: rate }, '回答 {answered}／対象 {target} 人（{rate}）'))}</div>`;
+        }
         html += (a.questions || []).map(fmt).join('');
         html += '<hr><div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('survey.segments','組織別（匿名閾値適用）')) + '</div>';
         html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>${s.hidden ? '' : SES.escapeHtml(SES.i18n.t('survey.aggregate.respondents', '（回答要員{n}名）').replace('{n}', s.answeredEngineers))}
@@ -142,7 +175,9 @@ async function createCampaign() {
             templateId: Number(document.getElementById('campaign-template').value),
             title: document.getElementById('campaign-title').value,
             periodFrom: document.getElementById('campaign-from').value || null,
-            periodTo: document.getElementById('campaign-to').value || null
+            periodTo: document.getElementById('campaign-to').value || null,
+            targetEngineerIds: Array.from(document.getElementById('campaign-targets').selectedOptions)
+                .map(o => Number(o.value))
         });
         loadCampaigns();
         SES.toast.success(SES.i18n.t('survey.toast.campaignCreated', 'キャンペーンを作成しました'));
@@ -195,6 +230,31 @@ async function createTemplate() {
         console.error(e);
         console.error(e.message || 'サーベイテンプレートの作成に失敗しました');
     }
+}
+
+// 未回答の対象者へ催促通知を送る（#1155）。
+function remindNonRespondents(id) {
+    const name = surveyCampaignTitles.get(Number(id)) || '';
+    Swal.fire({
+        title: SES.i18n.t('survey.confirm.remind.title', '未回答者へ催促しますか？'),
+        text: SES.i18n.t('survey.confirm.remind.text', { name: name },
+            '「{name}」にまだ答えていない対象者へお知らせを送ります。'),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('survey.remind', '未回答者へ催促'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        SES.api.post('/api/surveys/' + encodeURIComponent(id) + '/remind', {})
+            .then(d => {
+                SES.toast.success(SES.i18n.t('survey.toast.reminded', '{n}人へ催促しました')
+                    .replace('{n}', d && d.sentCount != null ? d.sentCount : 0));
+            })
+            .catch(error => {
+                console.error(error);
+                SES.toast.error(error.message || SES.i18n.t('error.networkError', '通信エラーが発生しました'));
+            });
+    });
 }
 
 // 配信開始は全対象要員へ配信され、締め切りは以後回答できなくなる（どちらも取り消せない）ため、

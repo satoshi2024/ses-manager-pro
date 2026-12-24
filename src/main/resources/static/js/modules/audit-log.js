@@ -3,8 +3,8 @@
 let auditLogUri = '';
 
 $(document).ready(function() {
-    $('#searchUsername').on('input', updateAuditLogExportLink);
-    $('#searchMethod').on('change', updateAuditLogExportLink);
+    $('#searchUsername, #searchUriKeyword, #searchReferenceType, #searchReferenceId').on('input', updateAuditLogExportLink);
+    $('#searchMethod, #searchFromDate, #searchToDate, #searchResult').on('change', updateAuditLogExportLink);
     // 通知から開いた時（?uri=）は、対象の操作の記録だけを出す（#991）。
     const uri = new URLSearchParams(window.location.search).get('uri');
     if (uri && uri.startsWith('/api/')) {
@@ -26,29 +26,36 @@ function searchAuditLogs() {
     loadAuditLogs(1);
 }
 
-// 絞り込み条件（実行者・メソッド）をCSV出力リンクへ反映する（#260）
+// 絞り込み条件を集める（#1174: 期間・URI・対象・結果を含む）。一覧とCSVで同じ条件を使う。
+function auditLogFilters() {
+    const filters = {};
+    const fields = {
+        username: '#searchUsername',
+        method: '#searchMethod',
+        fromDate: '#searchFromDate',
+        toDate: '#searchToDate',
+        uriKeyword: '#searchUriKeyword',
+        referenceType: '#searchReferenceType',
+        referenceId: '#searchReferenceId',
+        result: '#searchResult'
+    };
+    Object.entries(fields).forEach(([key, selector]) => {
+        const value = ($(selector).val() || '').trim();
+        if (value) filters[key] = value;
+    });
+    return filters;
+}
+
+// 絞り込み条件をCSV出力リンクへ反映する（#260・#1174）
 function updateAuditLogExportLink() {
-    const params = new URLSearchParams();
-    const username = ($('#searchUsername').val() || '').trim();
-    const method = $('#searchMethod').val() || '';
-    if (username) {
-        params.set('username', username);
-    }
-    if (method) {
-        params.set('method', method);
-    }
+    const params = new URLSearchParams(auditLogFilters());
     const query = params.toString();
     $('#auditLogExportLink').attr('href', '/api/audit-logs/export.csv' + (query ? '?' + query : ''));
 }
 
 function loadAuditLogs(page = 1) {
     updateAuditLogExportLink();
-    const data = {
-        current: page,
-        size: 10,
-        username: $('#searchUsername').val(),
-        method: $('#searchMethod').val()
-    };
+    const data = Object.assign({ current: page, size: 10 }, auditLogFilters());
     if (auditLogUri) data.uri = auditLogUri;
 
     $.ajax({
@@ -62,7 +69,7 @@ function loadAuditLogs(page = 1) {
                     renderPagination(res.data);
                 }
             } else {
-                Toast.error(SES.i18n.t('common.msg.fetchFail'));
+                Toast.error(res.message || SES.i18n.t('common.msg.fetchFail'));
             }
         },
         error: function(err) {

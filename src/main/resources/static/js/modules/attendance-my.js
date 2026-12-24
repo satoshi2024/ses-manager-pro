@@ -42,11 +42,12 @@
 
     function render(row) {
         const state = document.getElementById('attendanceState');
-        state.textContent = row ? `${t('attendance.status', '状態')}: ${statusLabel(row.status)} / ${t('attendance.totalMinutes', '実働(分)')}: ${row.workedMinutes || 0}` : t('attendance.noRecord', 'まだ入力がありません');
+        // #1132: 本人も月の時間外・深夜・休日の合計を確認できるようにする。
+        state.textContent = row ? `${t('attendance.status', '状態')}: ${statusLabel(row.status)} / ${t('attendance.totalMinutes', '実働(分)')}: ${row.workedMinutes || 0} / ${t('attendance.overtimeMinutes', '時間外(分)')}: ${row.overtimeMinutes || 0} / ${t('attendance.lateNightMinutes', '深夜(分)')}: ${row.lateNightMinutes || 0} / ${t('attendance.holidayMinutes', '休日(分)')}: ${row.holidayMinutes || 0}` : t('attendance.noRecord', 'まだ入力がありません');
         const locked = row && !['入力中', '差戻し'].includes(row.status);
         document.getElementById('attendanceSubmit').disabled = !row || locked;
         form.querySelectorAll('input,select,button').forEach(el => { el.disabled = !!locked; });
-        document.getElementById('attendanceDayBody').innerHTML = (row?.days || []).map(day => `<tr><td>${esc(day.workDate)}</td><td>${esc(day.clockIn || '')}</td><td>${esc(day.clockOut || '')}</td><td>${esc(day.breakMinutes || 0)}</td><td>${esc(breakText(day))}</td><td>${esc(workTypeLabel(day.workType))}</td><td>${locked ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-action="delete" data-date="${esc(day.workDate)}">${esc(t('attendance.delete','削除'))}</button>`}</td></tr>`).join('');
+        document.getElementById('attendanceDayBody').innerHTML = (row?.days || []).map(day => `<tr><td>${esc(day.workDate)}</td><td>${esc(day.clockIn || '')}</td><td>${esc(day.clockOut || '')}</td><td>${esc(day.breakMinutes || 0)}</td><td>${esc(breakText(day))}</td><td class="text-end">${esc(day.workedMinutes ?? 0)}</td><td class="text-end">${esc(day.overtimeMinutes ?? 0)}</td><td class="text-end">${esc(day.lateNightMinutes ?? 0)}</td><td class="text-end">${esc(day.holidayMinutes ?? 0)}</td><td>${esc(workTypeLabel(day.workType))}</td><td>${locked ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-action="delete" data-date="${esc(day.workDate)}">${esc(t('attendance.delete','削除'))}</button>`}</td></tr>`).join('');
     }
 
     // 状態・勤務区分の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#480）。
@@ -156,6 +157,8 @@
         const el = document.getElementById('attendanceError');
         // Errorインスタンスをそのまま文字列化すると「Error: ...」になるため本文だけ出す（#478）。
         const message = error && error.message ? error.message : error;
+        // #1192: 未紐付けは共通案内（入力無効化付き）だけにし、短い文言を重ねない。
+        if (SES.myNotLinked.isMessage(message)) { SES.myNotLinked.show(); el.classList.add('d-none'); return; }
         el.textContent = message || t('attendance.error', '勤怠の処理に失敗しました');
         el.classList.remove('d-none');
     }

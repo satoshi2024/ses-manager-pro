@@ -1,6 +1,8 @@
 $(document).ready(function() {
     let ganttChart = null;
     let currentViewMode = 'Month';
+    let currentPeriodFrom = null;
+    let currentPeriodTo = null;
 
     // Set initial dates to current fiscal year (e.g. April 1 to March 31)
     const now = new Date();
@@ -16,6 +18,8 @@ $(document).ready(function() {
         
         const startParam = $('#filter-period-from').val() || `${currentYear}-04-01`;
         const endParam = $('#filter-period-to').val() || `${currentYear + 1}-03-31`;
+        currentPeriodFrom = startParam;
+        currentPeriodTo = endParam;
         if (startParam > endParam) {
             $('#gantt-loading').hide();
             $('#gantt-wrapper').removeClass('d-none');
@@ -130,6 +134,8 @@ $(document).ready(function() {
                     }
                 });
                 syncGanttRowDimensions();
+                alignGanttMonthLabels();
+                scrollGanttToInitialDate();
             },
             error: function(err) {
                 $('#gantt-loading').hide();
@@ -167,6 +173,8 @@ $(document).ready(function() {
         if (ganttChart) {
             ganttChart.change_view_mode(mode);
             syncGanttRowDimensions();
+            alignGanttMonthLabels();
+            scrollGanttToInitialDate();
         }
     });
 
@@ -208,7 +216,86 @@ $(document).ready(function() {
             if (rh > 0) wrapper.style.setProperty('--gantt-row-h', rh + 'px');
         }
     }
+
+    // #1168: Month表示の月・年の文字を、棒・縦線と同じ日付比例の位置へ置き直す。
+    // ライブラリは列index×column_widthで置くため、暦月（28〜31日）と30日固定の
+    // 棒の縮尺がずれ、右へ行くほど文字が列から左へ離れていく。
+    function alignGanttMonthLabels() {
+        if (!ganttChart || currentViewMode !== 'Month' || !ganttChart.dates) return;
+        const columnWidth = ganttChart.options.column_width;
+        const lowerTexts = document.querySelectorAll('#gantt-target .lower-text');
+        ganttChart.dates.forEach(function(monthStart, i) {
+            if (i < lowerTexts.length) {
+                lowerTexts[i].setAttribute('x',
+                    ganttMonthLabelCenterX(monthStart, ganttChart.gantt_start, columnWidth));
+            }
+        });
+        const upperTexts = document.querySelectorAll('#gantt-target .upper-text');
+        let upperIndex = 0;
+        ganttChart.dates.forEach(function(monthStart, i) {
+            // 年の文字は先頭と各年1月にだけ出る（ライブラリのget_date_infoと同じ条件）
+            if ((i === 0 || monthStart.getMonth() === 0) && upperIndex < upperTexts.length) {
+                upperTexts[upperIndex].setAttribute('x',
+                    ganttYearLabelCenterX(monthStart.getFullYear(), ganttChart.gantt_start, columnWidth));
+                upperIndex++;
+            }
+        });
+    }
+
+    // #1168: 開いた時は選んだ期間の先頭か今日が見える位置へ送る。ライブラリの
+    // set_scroll_positionはスクロール要素でない親（#gantt-target）を送るため効かず、
+    // 最古の契約の年の1月（空の月）が表示されていた。
+    function scrollGanttToInitialDate() {
+        if (!ganttChart || !ganttChart.gantt_start) return;
+        const scroller = document.getElementById('gantt-scroll-area');
+        if (!scroller) return;
+        const target = ganttInitialScrollDate(currentPeriodFrom, currentPeriodTo, new Date());
+        const x = ganttDateToX(target, ganttChart.gantt_start,
+            ganttChart.options.step, ganttChart.options.column_width);
+        scroller.scrollLeft = Math.max(0, x - 80);
+    }
 });
+
+// ---- ガントの日付→x座標（#1168。Nodeテストからも使う純関数） ----
+// Frappe Ganttの棒・縦線は step時間=column_width px の日付比例で置かれる
+// （Month: step=720時間=30日、column_width=120 → 1日=4px）。
+function ganttDaysBetween(from, to) {
+    const a = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+    const b = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+    return Math.round((b - a) / 86400000);
+}
+
+function ganttDateToX(date, ganttStart, stepHours, columnWidth) {
+    return ganttDaysBetween(ganttStart, date) * columnWidth / (stepHours / 24);
+}
+
+/** Month表示で、その月の列（暦月の実日数ぶん）の中央に来るラベルx。 */
+function ganttMonthLabelCenterX(monthStart, ganttStart, columnWidth) {
+    const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
+    return (ganttDaysBetween(ganttStart, monthStart) + daysInMonth / 2) * columnWidth / 30;
+}
+
+/** Month表示で、その年の中央に来る年ラベルx。 */
+function ganttYearLabelCenterX(year, ganttStart, columnWidth) {
+    const jan1 = new Date(year, 0, 1);
+    const daysInYear = ganttDaysBetween(jan1, new Date(year + 1, 0, 1));
+    return (ganttDaysBetween(ganttStart, jan1) + daysInYear / 2) * columnWidth / 30;
+}
+
+/** 初期スクロール先: 今日が選択期間内なら今日、そうでなければ期間の先頭。 */
+function ganttInitialScrollDate(periodFrom, periodTo, today) {
+    const parse = function(v) {
+        if (!v) return null;
+        const parts = String(v).split('-').map(Number);
+        return parts.length === 3 && parts.every(Number.isFinite)
+            ? new Date(parts[0], parts[1] - 1, parts[2]) : null;
+    };
+    const from = parse(periodFrom);
+    const to = parse(periodTo);
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (from && to && day >= from && day <= to) return day;
+    return from || day;
+}
 
 function calculateProgress(startStr, endStr) {
     if (!startStr || !endStr) return 0;

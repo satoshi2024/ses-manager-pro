@@ -629,7 +629,7 @@
                                     <option value="DISPATCH_NOTICE" th:text="#{doc.title.DISPATCH_NOTICE}">派遣先通知書</option>
                                     <option value="DISPATCH_LEDGER" th:text="#{doc.title.DISPATCH_LEDGER}">派遣元管理台帳</option>
                                     <option value="INDIVIDUAL_CONTRACT" th:text="#{doc.title.INDIVIDUAL_CONTRACT}">個別契約書</option>
-                                    <option value="DISPATCH_TREATMENT_STATEMENT" th:text="#{doc.title.DISPATCH_TREATMENT_STATEMENT}">派遣時の待遇明示書</option>
+                                    <option value="DISPATCH_TREATMENT_STATEMENT" sec:authorize="hasAnyRole('管理者','HR')" th:text="#{doc.title.DISPATCH_TREATMENT_STATEMENT}">派遣時の待遇明示書</option>
                                 </select>
                             </div>
                             <div class="col-5">

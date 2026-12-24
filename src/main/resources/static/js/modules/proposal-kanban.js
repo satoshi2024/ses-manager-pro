@@ -689,7 +689,10 @@ function generateAiDraft() {
         contentType: 'application/json',
         data: JSON.stringify({
             engineerId: parseInt(engineerId),
-            projectId: parseInt(projectId)
+            projectId: parseInt(projectId),
+            // #1213 画面で入力した提案単価だけを渡す（未入力なら単価に触れない文になる）
+            proposedUnitPrice: $('#prop-proposedUnitPrice').val()
+                ? parseInt($('#prop-proposedUnitPrice').val()) : null
         }),
         success: function(res) {
             btn.prop('disabled', false);
@@ -720,6 +723,13 @@ function generateAiDraft() {
 function openMailModal(proposalId) {
     $('#mail-proposalId').val(proposalId);
     $('#mail-to').val('');
+    resetMailPreview();
+    const templateEl = document.getElementById('mail-template');
+    if (templateEl && !templateEl.dataset.previewResetBound) {
+        templateEl.dataset.previewResetBound = '1';
+        templateEl.addEventListener('change', resetMailPreview);
+        document.getElementById('mail-to').addEventListener('input', resetMailPreview);
+    }
     const $select = $('#mail-template');
     $select.html('<option value="">' + SES.i18n.t('js.common.loading') + '</option>');
     
@@ -752,17 +762,60 @@ function openMailModal(proposalId) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('mailModal')).show();
 }
 
+// #1172: 送信前に必ずプレビュー（件名・本文）を見せ、自動で埋められなかった
+// 変数は入力欄を出して埋めさせる。未入力のままでは送信できない（サーバー側でも止める）。
+let mailPreviewReady = false;
+let mailVariableValues = {};
+
+function resetMailPreview() {
+    mailPreviewReady = false;
+    mailVariableValues = {};
+    $('#mail-preview-area').addClass('d-none');
+    $('#mail-missing-variables').empty();
+    $('#mail-send-btn-label').text(SES.i18n.t('kanban.proposal.mail.preview'));
+}
+
+function collectMailVariables() {
+    // プレビュー再描画で入力欄が消えても値を保持する
+    document.querySelectorAll('#mail-missing-variables input[data-variable]').forEach(input => {
+        const value = input.value.trim();
+        if (value) mailVariableValues[input.dataset.variable] = value;
+    });
+    return Object.assign({}, mailVariableValues);
+}
+
 function sendProposalMail() {
     const proposalId = $('#mail-proposalId').val();
     const templateId = $('#mail-template').val();
     const to = $('#mail-to').val();
     if (!templateId) { Toast.error(SES.i18n.t('js.kanban.mail.select_template')); return; }
 
+    if (!mailPreviewReady) {
+        $.ajax({
+            url: `/api/proposals/${proposalId}/mail-preview`,
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({ templateId: templateId, to: to, variables: collectMailVariables() }),
+            success: function(res) {
+                if (res.code !== 200 || !res.data) {
+                    Toast.error(res.message || SES.i18n.t('js.kanban.mail.preview_error'));
+                    return;
+                }
+                renderMailPreview(res.data);
+            },
+            error: function(xhr) {
+                const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('js.kanban.mail.preview_error');
+                Toast.error(msg);
+            }
+        });
+        return;
+    }
+
     $.ajax({
         url: `/api/proposals/${proposalId}/send-mail`,
         method: 'POST',
         contentType: 'application/json',
-        data: JSON.stringify({ templateId: templateId, to: to }),
+        data: JSON.stringify({ templateId: templateId, to: to, variables: collectMailVariables() }),
         success: function(res) {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('js.kanban.mail.success'));
@@ -776,4 +829,34 @@ function sendProposalMail() {
             Toast.error(msg);
         }
     });
+}
+
+function renderMailPreview(data) {
+    const missing = (data.missingVariables || []).filter(name => name !== '...');
+    const $missing = $('#mail-missing-variables');
+    $missing.empty();
+    if (missing.length > 0) {
+        $missing.append(`<div class="alert alert-warning py-2 small">${SES.escapeHtml(SES.i18n.t('kanban.proposal.mail.missingVariables'))}</div>`);
+        missing.forEach(name => {
+            const id = 'mail-var-' + name.replace(/[^A-Za-z0-9_]/g, '_');
+            $missing.append(`
+                <div class="mb-2">
+                    <label class="form-label text-muted small" for="${id}">{${SES.escapeHtml(name)}}</label>
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="${id}" data-variable="${SES.escapeHtml(name)}" value="${SES.escapeHtml(mailVariableValues[name] || '')}">
+                </div>`);
+        });
+        // 入力したらプレビューを更新できるよう、確認ボタンへ戻す
+        $missing.find('input[data-variable]').on('input', function() {
+            mailVariableValues[this.dataset.variable] = this.value.trim();
+            mailPreviewReady = false;
+            $('#mail-send-btn-label').text(SES.i18n.t('kanban.proposal.mail.preview'));
+        });
+    }
+    $('#mail-preview-subject').text(data.subject || '');
+    $('#mail-preview-body').text(data.body || '');
+    $('#mail-preview-area').removeClass('d-none');
+    mailPreviewReady = missing.length === 0;
+    $('#mail-send-btn-label').text(mailPreviewReady
+        ? SES.i18n.t('kanban.proposal.mail.confirmSend')
+        : SES.i18n.t('kanban.proposal.mail.preview'));
 }

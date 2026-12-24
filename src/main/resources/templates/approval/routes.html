@@ -48,12 +48,23 @@
           <div class="col-md-3"><label class="form-label" th:text="#{approval.routes.validTo}">適用終了日</label><input name="validTo" type="date" class="form-control"></div>
           <div class="col-md-3"><label class="form-label" th:text="#{approval.routes.targetRoute}">対象ルート</label><select name="routeId" class="form-select" id="approvalRouteIdSelect"><option value="">—</option></select></div>
           <div class="col-12">
+            <!-- #1138: JSON手書きではなく、段・種類・相手を選んでステップを作る -->
+            <label class="form-label" th:text="#{approval.routes.stepBuilder}">承認ステップ</label>
+            <div class="form-text mb-2" th:text="#{approval.routes.stepBuilderHint}">段の小さい順に承認します。同じ段に複数行ある場合は全員の承認が必要です。ロール・権限グループを1行で指定した場合は、その中の誰か1人の承認で進みます。</div>
+            <div id="approvalStepBuilderRows" class="d-flex flex-column gap-2"></div>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              <button type="button" class="btn btn-sm btn-outline-primary" id="approvalStepAdd"><i class="bi bi-plus-lg me-1"></i><span th:text="#{approval.routes.addStep}">次の段を追加</span></button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="approvalStepAddParallel"><i class="bi bi-people me-1"></i><span th:text="#{approval.routes.addParallelApprover}">同じ段に承認者を追加（全員承認）</span></button>
+            </div>
+          </div>
+          <div class="col-12">
             <button type="button" class="btn btn-sm btn-outline-secondary mb-2" data-bs-toggle="collapse" data-bs-target="#approvalRouteStepsJsonCollapse" aria-expanded="false" aria-controls="approvalRouteStepsJsonCollapse">
               <i class="bi bi-code-slash me-1"></i><span th:text="#{approval.routes.stepsJson}">承認ステップ JSON</span>（<span th:text="#{approval.routes.advancedSettings}">詳細設定</span>）
             </button>
-            <div class="collapse show" id="approvalRouteStepsJsonCollapse">
+            <div class="collapse" id="approvalRouteStepsJsonCollapse">
               <textarea name="steps" class="form-control font-monospace small" rows="3" required>[{"stepNo":1,"parallelGroup":1,"approverType":"USER","approverValue":"","slaHours":null}]</textarea>
               <div class="form-text" th:text="#{approval.routes.stepsHint}">USER/ROLE/PERMISSION_GROUP/APPLICANT_MANAGER/ORGANIZATION_MANAGER/FINANCE_MANAGER。PERMISSION_GROUPは権限グループキーを指定し、後3種は責任者割当てから解決します。既存ルートを編集する場合は一覧のIDを指定。</div>
+              <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="approvalStepLoadJson" th:text="#{approval.routes.loadStepsFromJson}">JSONをステップ欄へ読み込む</button>
             </div>
           </div>
           <!-- O2: キャンセルが左・主ボタンが右。キャンセルで欄を閉じる（#936） -->

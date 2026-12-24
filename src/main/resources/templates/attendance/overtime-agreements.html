@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <meta charset="UTF-8">
+    <title th:text="#{overtimeAgreement.title}">36協定</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h3 mb-0"><i class="bi bi-file-earmark-text me-2 text-primary"></i><span th:text="#{overtimeAgreement.title}">36協定</span></h2>
+    </div>
+    <div class="card mb-3">
+        <div class="card-body">
+            <p class="text-muted small" th:text="#{overtimeAgreement.hint}">法人ごとに36協定を登録すると、勤怠の締め時に時間外労働の上限（月45時間・年360時間など）が判定され、上限を超えた場合に知らせが出ます。</p>
+            <div id="overtimeAgreementError" class="alert alert-danger d-none" role="alert"></div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle" id="overtimeAgreementTable">
+                    <thead><tr>
+                        <th class="text-nowrap" th:text="#{overtimeAgreement.legalEntity}">法人</th>
+                        <th class="text-nowrap" th:text="#{overtimeAgreement.period}">適用期間</th>
+                        <th class="text-nowrap" th:text="#{overtimeAgreement.specialClause}">特別条項</th>
+                        <th class="text-end text-nowrap" th:text="#{overtimeAgreement.normalMonthLimit}">月上限(時間)</th>
+                        <th class="text-end text-nowrap" th:text="#{overtimeAgreement.normalYearLimit}">年上限(時間)</th>
+                        <th class="text-end text-nowrap" th:text="#{overtimeAgreement.specialYearLimit}">特別条項・年上限(時間)</th>
+                        <th class="text-end text-nowrap" th:text="#{overtimeAgreement.totalMonthLimit}">月合計上限(時間)</th>
+                        <th class="text-end text-nowrap" th:text="#{overtimeAgreement.multiMonthAverageLimit}">複数月平均上限(時間)</th>
+                        <th class="text-end text-nowrap" th:text="#{overtimeAgreement.exceedMonthCountLimit}">超過月数上限(回)</th>
+                        <th class="text-end text-nowrap" th:text="#{attendance.actions}">操作</th>
+                    </tr></thead>
+                    <tbody id="overtimeAgreementBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-body">
+            <h6 id="overtimeAgreementFormTitle" th:text="#{overtimeAgreement.add}">36協定を登録</h6>
+            <form id="overtimeAgreementForm" class="row g-2 align-items-end">
+                <div class="col-12 col-md-4 col-xl-3">
+                    <label class="form-label" for="oaLegalEntity" th:text="#{overtimeAgreement.legalEntity}">法人</label>
+                    <select id="oaLegalEntity" class="form-select" required></select>
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaValidFrom" th:text="#{overtimeAgreement.validFrom}">適用開始(月初)</label>
+                    <input id="oaValidFrom" type="month" class="form-control" required>
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaValidTo" th:text="#{overtimeAgreement.validTo}">適用終了</label>
+                    <input id="oaValidTo" type="date" class="form-control">
+                </div>
+                <div class="col-6 col-md-2 col-xl-2">
+                    <div class="form-check">
+                        <input id="oaSpecialClause" type="checkbox" class="form-check-input">
+                        <label class="form-check-label" for="oaSpecialClause" th:text="#{overtimeAgreement.specialClause}">特別条項</label>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaNormalMonthLimit" th:text="#{overtimeAgreement.normalMonthLimit}">月上限(時間)</label>
+                    <input id="oaNormalMonthLimit" type="number" min="0" step="0.25" class="form-control">
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaNormalYearLimit" th:text="#{overtimeAgreement.normalYearLimit}">年上限(時間)</label>
+                    <input id="oaNormalYearLimit" type="number" min="0" step="0.25" class="form-control">
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaSpecialYearLimit" th:text="#{overtimeAgreement.specialYearLimit}">特別条項・年上限(時間)</label>
+                    <input id="oaSpecialYearLimit" type="number" min="0" step="0.25" class="form-control">
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaTotalMonthLimit" th:text="#{overtimeAgreement.totalMonthLimit}">月合計上限(時間)</label>
+                    <input id="oaTotalMonthLimit" type="number" min="0" step="0.25" class="form-control">
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaMultiMonthAverageLimit" th:text="#{overtimeAgreement.multiMonthAverageLimit}">複数月平均上限(時間)</label>
+                    <input id="oaMultiMonthAverageLimit" type="number" min="0" step="0.25" class="form-control">
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaExceedMonthCountLimit" th:text="#{overtimeAgreement.exceedMonthCountLimit}">超過月数上限(回)</label>
+                    <input id="oaExceedMonthCountLimit" type="number" min="0" step="1" class="form-control">
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label" for="oaWarningThreshold" th:text="#{overtimeAgreement.warningThreshold}">警告閾値(%)</label>
+                    <input id="oaWarningThreshold" type="number" min="0" max="100" step="1" class="form-control">
+                </div>
+                <div class="col-12 col-md-4 col-xl-3">
+                    <label class="form-label" for="oaWarningRecipients" th:text="#{overtimeAgreement.warningRecipients}">警告の通知先</label>
+                    <input id="oaWarningRecipients" type="text" maxlength="100" class="form-control">
+                </div>
+                <div class="col-12 col-md-4 col-xl-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-success flex-fill" th:text="#{common.save}">保存</button>
+                    <button type="button" id="oaCancelEdit" class="btn btn-outline-secondary d-none" th:text="#{common.cancel}">キャンセル</button>
+                </div>
+            </form>
+            <p class="text-muted small mt-2 mb-0" th:text="#{overtimeAgreement.limitHint}">上限を空欄にすると、システム設定・法定の既定値（月45時間・年360時間・特別条項は年720時間・月合計100時間・複数月平均80時間・超過6回）で判定します。</p>
+        </div>
+    </div>
+</div>
+<th:block layout:fragment="page-js"><script src="/js/modules/overtime-agreements.js"></script></th:block>
+</body>
+</html>

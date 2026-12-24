@@ -20,7 +20,7 @@
             <div id="managementError" class="alert alert-danger d-none" role="alert"></div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle table-sticky-first-col" id="attendanceManagementTable">
-                    <thead><tr><th class="text-nowrap" th:text="#{attendance.engineer}">要員</th><th class="text-nowrap" th:text="#{attendance.status}">状態</th><th class="text-end text-nowrap" th:text="#{attendance.totalMinutes}">実働(分)</th><th class="text-end text-nowrap" th:text="#{attendance.actions}">操作</th></tr></thead>
+                    <thead><tr><th class="text-nowrap" th:text="#{attendance.engineer}">要員</th><th class="text-nowrap" th:text="#{attendance.status}">状態</th><th class="text-end text-nowrap" th:text="#{attendance.totalMinutes}">実働(分)</th><th class="text-end text-nowrap" th:text="#{attendance.overtimeMinutes}">時間外(分)</th><th class="text-end text-nowrap" th:text="#{attendance.lateNightMinutes}">深夜(分)</th><th class="text-end text-nowrap" th:text="#{attendance.holidayMinutes}">休日(分)</th><th class="text-end text-nowrap" th:text="#{attendance.actions}">操作</th></tr></thead>
                     <tbody id="attendanceManagementBody"></tbody>
                 </table>
             </div>
@@ -40,6 +40,8 @@
                 <h2 class="h6 mb-0" th:text="#{attendance.sync.title}">外部勤怠同期</h2>
                 <span id="attendanceSyncProvider" class="badge text-bg-secondary"></span>
             </div>
+            <div id="attendanceSyncMockWarning" class="alert alert-warning d-none" role="alert"
+                 th:text="#{attendance.sync.mockInProduction}">本番環境では連携先が模擬連携（テスト用）のままでは送信・照合取得できません。システム設定の attendance.sync.provider を freee に切り替えてください（CSV出力は利用できます）。</div>
             <div id="attendanceSyncError" class="alert alert-danger d-none" role="alert"></div>
             <div class="d-flex flex-wrap gap-2 align-items-center">
                 <label class="form-label mb-0" for="syncMonth" th:text="#{attendance.month}">対象月</label>
@@ -97,6 +99,9 @@
                                 <th class="text-nowrap" th:text="#{attendance.clockOut}">退勤</th>
                                 <th class="text-end text-nowrap" th:text="#{attendance.breakMinutes}">休憩(分)</th>
                                 <th class="text-end text-nowrap" th:text="#{attendance.totalMinutes}">実働(分)</th>
+                                <th class="text-end text-nowrap" th:text="#{attendance.overtimeMinutes}">時間外(分)</th>
+                                <th class="text-end text-nowrap" th:text="#{attendance.lateNightMinutes}">深夜(分)</th>
+                                <th class="text-end text-nowrap" th:text="#{attendance.holidayMinutes}">休日(分)</th>
                                 <th class="text-nowrap" th:text="#{attendance.workType}">勤務区分</th>
                                 <th th:text="#{common.remarks}">備考</th>
                             </tr></thead>

@@ -466,6 +466,7 @@
                     Toast.success(approved ? t('bpAvailability.msg.approved', '承認しました')
                         : t('bpAvailability.msg.rejected', '却下しました'));
                     loadList(1);
+                    loadPendingCount();
                 },
                 error: function (xhr) {
                     if (xhr.status === 409) {
@@ -479,8 +480,39 @@
         });
     }
 
+    /** 確認待ち（未確認）の件数を帯で知らせる（#1205。既定の「すべて」には未確認が出ない）。 */
+    function loadPendingCount() {
+        $.ajax({
+            url: '/api/bp-availabilities/pending-count',
+            success: function (res) {
+                const count = res && res.code === 200 ? Number(res.data) || 0 : 0;
+                const alertBox = $('#bpa-pending-alert');
+                if (count > 0 && $('#filterStatus').val() !== '未確認') {
+                    alertBox.removeClass('d-none').html(
+                        SES.escapeHtml(SES.i18n.t('bpAvailability.pending.count', [count],
+                            '確認待ちの空き要員が {0} 件あります。'))
+                        + ' <button type="button" class="btn btn-sm btn-warning ms-2" id="bpa-pending-show">'
+                        + SES.escapeHtml(t('bpAvailability.pending.show', '未確認を表示')) + '</button>');
+                    $('#bpa-pending-show').on('click', function () {
+                        $('#filterStatus').val('未確認');
+                        loadList(1);
+                        loadPendingCount();
+                    });
+                } else {
+                    alertBox.addClass('d-none').empty();
+                }
+            }
+        });
+    }
+
     $(function () {
+        // 通知リンク（?status=未確認）から来たら、その絞り込みで開く（#1205）
+        const statusParam = new URLSearchParams(window.location.search).get('status');
+        if (statusParam && STATUS_LABEL_KEYS[statusParam]) {
+            $('#filterStatus').val(statusParam);
+        }
         loadList(1);
+        loadPendingCount();
         // #321: 横断検索から ?id= で来たら該当要員の詳細（編集モーダル）を開く
         const targetId = new URLSearchParams(window.location.search).get('id');
         if (targetId && /^\d+$/.test(targetId)) {

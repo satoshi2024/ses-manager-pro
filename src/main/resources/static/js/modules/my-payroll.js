@@ -171,6 +171,13 @@ function itemCategoryLabel(category) {
 function renderError(data) {
     document.getElementById('payrollRows').innerHTML = '';
     hideMessage('payrollUnlinked');
+    // #1192: 要員未紐付けは共通案内（入力無効化付き）だけにする。
+    // 給与連携未設定（linked=false）とは別物なので、そちらは従来どおり。
+    if (data && SES.myNotLinked.isMessage(data.message)) {
+        hideMessage('payrollError');
+        SES.myNotLinked.show();
+        return;
+    }
     const message = data && data.message
         ? data.message
         : SES.i18n.t('error.my.payroll.unavailable', '給与情報を取得できませんでした。');

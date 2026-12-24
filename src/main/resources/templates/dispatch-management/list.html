@@ -2,6 +2,31 @@
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{dispatchMgmt.title}">派遣管理</title>
+    <th:block layout:fragment="page-css">
+        <style>
+            /* #1122: 台帳表は列幅を指定しないと、折り返せる「派遣先」列だけが
+               操作ボタンの nowrap に押されて2文字幅まで潰れる（1366px幅）。
+               列幅の合計は 130+170+120+76+118+84+112+186=996px で、
+               1366px幅のコンテンツ幅に収まる。table-layout: fixed で
+               他列の内容に押されず、それより狭い画面では table-responsive の
+               横スクロール＋操作列固定（table-sticky-actions）で操作を見せる。 */
+            .dispatch-ledger-table {
+                table-layout: fixed;
+                min-width: 996px;
+            }
+            /* 長い会社名・事業所名・保管バッジは列の中で折り返す */
+            .dispatch-ledger-table td:nth-child(1),
+            .dispatch-ledger-table td:nth-child(2),
+            .dispatch-ledger-table td:nth-child(3),
+            .dispatch-ledger-table td:nth-child(7) {
+                overflow-wrap: anywhere;
+            }
+            /* 操作ボタンは列幅に合わせて折り返し、横スクロールなしで押せるようにする */
+            .dispatch-ledger-table .btn {
+                white-space: normal;
+            }
+        </style>
+    </th:block>
 </head>
 <body>
 
@@ -362,7 +387,17 @@
             <div class="card bg-card border-theme shadow-sm">
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-theme table-hover table-striped mb-0 align-middle">
+                        <table class="table table-theme table-hover table-striped mb-0 align-middle dispatch-ledger-table table-sticky-first-col table-sticky-actions">
+                            <colgroup>
+                                <col style="width: 130px;">
+                                <col style="width: 170px;">
+                                <col style="width: 120px;">
+                                <col style="width: 76px;">
+                                <col style="width: 118px;">
+                                <col style="width: 84px;">
+                                <col style="width: 112px;">
+                                <col style="width: 186px;">
+                            </colgroup>
                             <thead class="table-theme-header border-theme">
                                 <tr>
                                     <th class="px-3 py-3 text-muted small text-uppercase" th:text="#{dispatchLedger.col.worker}">派遣労働者</th>

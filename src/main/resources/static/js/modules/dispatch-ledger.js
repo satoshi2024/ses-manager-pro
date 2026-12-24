@@ -117,17 +117,19 @@ const DispatchLedger = (function () {
                 + '<td class="py-2">' + esc(row.customerName || '—') + '</td>'
                 + '<td class="py-2">' + esc(row.dispatchOfficeName || '—') + '</td>'
                 + '<td class="py-2">' + esc(termLabel(row.employmentTermType)) + '</td>'
-                + '<td class="py-2 text-nowrap">' + esc(row.dispatchFrom || '—')
+                // 期間と操作は列幅の中で折り返す。nowrap のままだと「派遣先」列が
+                // 潰れて会社名が読めず、操作も横スクロールしないと押せない（#1122）。
+                + '<td class="py-2">' + esc(row.dispatchFrom || '—')
                 + ' 〜 ' + esc(row.dispatchTo || '—') + '</td>'
                 + '<td class="py-2 text-nowrap">' + retention + '</td>'
                 + '<td class="py-2">' + stored + '</td>'
-                + '<td class="px-3 py-2 text-end text-nowrap">'
-                + '<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="DispatchLedger.current('
+                + '<td class="px-3 py-2"><div class="d-flex flex-wrap gap-1 justify-content-end">'
+                + '<button type="button" class="btn btn-sm btn-outline-primary" onclick="DispatchLedger.current('
                 + row.contractId + ')">' + esc(t('dispatchLedger.btn.current', '今の内容を表示・印刷')) + '</button>'
-                + '<button type="button" class="btn btn-sm btn-primary me-1" onclick="DispatchLedger.store('
+                + '<button type="button" class="btn btn-sm btn-primary" onclick="DispatchLedger.store('
                 + row.contractId + ')">' + esc(t('dispatchLedger.btn.store', '確定して保管')) + '</button>'
                 + downloadButton
-                + '</td></tr>');
+                + '</div></td></tr>');
         });
     }
 

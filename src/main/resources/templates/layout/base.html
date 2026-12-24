@@ -49,6 +49,11 @@
          ヘッダー高さ＋8px に置く。z-index 1060 はモーダル 1055 より上なので、モーダル表示中でも見える） -->
     <div id="toast-container" class="toast-container position-fixed end-0 px-3 pb-3" style="z-index: 1060; pointer-events: none;"></div>
 
+    <!-- 緊急の口座で入っていること・期限・ticket（#1209） -->
+    <div th:if="${emergencyAccess != null}" id="emergency-access-banner"
+         class="alert alert-danger rounded-0 mb-0 small no-print" role="alert"
+         th:text="#{emergencyAccess.banner(${emergencyAccess.expiresAt}, ${emergencyAccess.ticket})}">緊急の口座でログインしています</div>
+
     <!-- 本番の管理者の人数の不足（管理者の画面だけ。ENT-AUTH-F1） -->
     <div th:if="${administratorReadiness != null}" id="administrator-readiness" class="alert alert-warning rounded-0 mb-0 small no-print" role="alert">
         <div th:if="${administratorReadiness.shortage}" th:text="#{admin.readiness.shortage(${administratorReadiness.daily}, ${administratorReadiness.requiredDaily()}, ${administratorReadiness.emergency}, ${administratorReadiness.requiredEmergency()})}">管理者の人数が足りません</div>

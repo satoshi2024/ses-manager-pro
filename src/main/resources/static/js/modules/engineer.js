@@ -527,7 +527,9 @@ function renderEngineers(records) {
         const statusLabel = eng.status ? SES.i18n.e('engineerStatus', eng.status) : '-';
         const resignedBadge = eng.resignedAt
             ? ' <span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('engineer.resigned.badge', [eng.resignedAt])) + '</span>' : '';
-        const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>${resignedBadge}`;
+        const onLeaveBadge = eng.onLeave
+            ? ' <span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('engineer.onLeave.badge', '休職中')) + '</span>' : '';
+        const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>${onLeaveBadge}${resignedBadge}`;
 
         const priceStr = eng.expectedUnitPrice ? eng.expectedUnitPrice.toLocaleString() + SES.i18n.t('engineer.expectedPrice.currency') : '-';
         const expStr = eng.experienceYears ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-';
@@ -548,7 +550,7 @@ function renderEngineers(records) {
                 <td class="text-end tabular-nums text-nowrap">${expStr}</td>
                 <td class="text-end tabular-nums text-nowrap">${priceStr}</td>
                 <td class="text-light">${SES.escapeHtml(eng.primarySalesUserName || '-')}</td>
-                <td class="text-end tabular-nums text-nowrap">${eng.retentionHighRisk ? '<span class="badge bg-danger">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}</td>
+                <td class="text-end tabular-nums">${eng.retentionHighRisk ? '<span class="badge bg-danger text-nowrap">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}${retentionRiskReasonsHtml(eng.retentionRiskReasons)}</td>
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/engineer/detail?id=${eng.id}" class="btn btn-outline-secondary text-light border-secondary"><i class="bi bi-eye"></i></a>
@@ -561,6 +563,28 @@ function renderEngineers(records) {
         `;
         tbody.append(tr);
     });
+}
+
+// 定着リスクの加点理由（#1156）。code→文言は i18n、value/points を差し込む。
+function retentionRiskReasonText(reason) {
+    if (!reason) return '';
+    const keys = {
+        BENCH: 'engineerFollowup.riskReason.bench',
+        SATISFACTION: 'engineerFollowup.riskReason.satisfaction',
+        FOLLOWUP_GAP: 'engineerFollowup.riskReason.followupGap'
+    };
+    const fallbacks = {
+        BENCH: '待機{0}日（+{1}）',
+        SATISFACTION: '満足度が低い（{0}）（+{1}）',
+        FOLLOWUP_GAP: '最後のフォローから{0}日（+{1}）'
+    };
+    if (!keys[reason.code]) return '';
+    return SES.i18n.t(keys[reason.code], [reason.value, reason.points], fallbacks[reason.code]);
+}
+function retentionRiskReasonsHtml(reasons) {
+    const texts = (reasons || []).map(retentionRiskReasonText).filter(Boolean);
+    if (!texts.length) return '';
+    return '<div class="text-muted small mt-1">' + texts.map(t => SES.escapeHtml(t)).join('<br>') + '</div>';
 }
 
 function editEngineer(id) {

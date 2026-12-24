@@ -35,8 +35,11 @@ function loadMyTimesheet() {
             if (err && (err.status === 403 || err.message === 'Forbidden')) {
                 // 未紐付けの403だけ案内付きの説明を出す。それ以外の403（本当の権限エラー）は
                 // サーバーの文言をそのまま出し、未紐付けの説明で覆わない。
-                if (err.serverMessage && err.serverMessage === SES.i18n.t('error.my.notLinked')) {
-                    renderMyError({ code: 403, notLinked: true });
+                if (err.notLinked || (err.serverMessage && SES.myNotLinked.isMessage(err.serverMessage))) {
+                    // #1192: 案内は共通表示（SES.myNotLinked）に一本化し、ここでは二重に出さない。
+                    document.getElementById('myTimesheetSummary').innerHTML = '';
+                    document.getElementById('myContracts').innerHTML = '';
+                    SES.myNotLinked.show();
                 } else {
                     renderMyError({ code: 403, message: err.serverMessage
                         || SES.i18n.t('error.forbidden', 'アクセス権限がありません。') });
@@ -120,7 +123,7 @@ function renderMyError(data) {
         title.textContent = data.message || SES.i18n.t('error.my.notLinked');
         const guide = document.createElement('div');
         guide.className = 'small';
-        guide.textContent = SES.i18n.t('my.timesheet.notLinked.guide');
+        guide.textContent = SES.i18n.t('my.notLinked.guide');
         box.appendChild(title);
         box.appendChild(guide);
     } else {

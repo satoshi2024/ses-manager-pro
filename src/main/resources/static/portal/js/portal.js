@@ -359,6 +359,130 @@
             });
         },
 
+
+        /** パスワード再設定の申請画面（#1202。登録有無によらず同じ案内を出す） */
+        initForgotPasswordPage: function () {
+            $('#forgotForm').on('submit', function (event) {
+                event.preventDefault();
+                hideError('forgotError');
+                const email = $('#forgotEmail').val().trim();
+                if (!email) {
+                    showError('forgotError', portalMsg('portal.login.required', 'メールアドレスを入力してください'));
+                    return;
+                }
+                $('#forgotButton').prop('disabled', true);
+                postJson('/api/portal/auth/password-reset/request', {email: email})
+                    .done(function () {
+                        $('#forgotSent').removeClass('d-none');
+                    })
+                    .fail(function (xhr) {
+                        handleApiFailure(xhr, 'forgotError');
+                    })
+                    .always(function () {
+                        $('#forgotButton').prop('disabled', false);
+                    });
+            });
+        },
+
+        /** パスワード再設定の確定画面（#1202。tokenはメールリンクのクエリから読む） */
+        initResetPasswordPage: function () {
+            $('#resetForm').on('submit', function (event) {
+                event.preventDefault();
+                hideError('resetError');
+                const email = $('#resetEmail').val().trim();
+                const password = $('#resetPassword').val();
+                const confirm = $('#resetPasswordConfirm').val();
+                if (!email || !password || !confirm) {
+                    showError('resetError', portalMsg('portal.accept.allRequired', 'すべての項目を入力してください'));
+                    return;
+                }
+                if (password !== confirm) {
+                    showError('resetError', portalMsg('portal.accept.passwordMismatch', 'パスワード（確認）が一致しません'));
+                    return;
+                }
+                if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+                    showError('resetError', portalMsg('portal.accept.passwordPolicy',
+                        'パスワードは8文字以上で英字と数字を含めてください'));
+                    return;
+                }
+                if (new TextEncoder().encode(password).length > 72) {
+                    showError('resetError', portalMsg('portal.accept.passwordTooLong',
+                        'パスワードが長すぎます。72バイト以内で入力してください'));
+                    return;
+                }
+                const params = new URLSearchParams(window.location.search);
+                const token = params.get('token') || '';
+                if (!token) {
+                    showError('resetError', portalMsg('portal.passwordReset.invalidUrl',
+                        '再設定URLが正しくありません。再設定メールのリンクから開いてください。'));
+                    return;
+                }
+                $('#resetButton').prop('disabled', true);
+                postJson('/api/portal/auth/password-reset/confirm', {
+                    token: token,
+                    email: email,
+                    password: password
+                }).done(function (res) {
+                    if (!res || res.code !== 200) {
+                        showError('resetError', res ? res.message : portalMsg('portal.passwordReset.failed', 'パスワードの設定に失敗しました'));
+                        return;
+                    }
+                    window.location.href = '/portal/login?passwordReset=1';
+                }).fail(function (xhr) {
+                    handleApiFailure(xhr, 'resetError');
+                }).always(function () {
+                    $('#resetButton').prop('disabled', false);
+                });
+            });
+        },
+
+        /** ログイン中のパスワード変更画面（#1202。変更後は全session失効のためログインへ戻す） */
+        initChangePasswordPage: function () {
+            $('#changePasswordForm').on('submit', function (event) {
+                event.preventDefault();
+                hideError('changeError');
+                const currentPassword = $('#currentPassword').val();
+                const password = $('#newPassword').val();
+                const confirm = $('#newPasswordConfirm').val();
+                if (!currentPassword || !password || !confirm) {
+                    showError('changeError', portalMsg('portal.accept.allRequired', 'すべての項目を入力してください'));
+                    return;
+                }
+                if (password !== confirm) {
+                    showError('changeError', portalMsg('portal.accept.passwordMismatch', 'パスワード（確認）が一致しません'));
+                    return;
+                }
+                if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+                    showError('changeError', portalMsg('portal.accept.passwordPolicy',
+                        'パスワードは8文字以上で英字と数字を含めてください'));
+                    return;
+                }
+                if (new TextEncoder().encode(password).length > 72) {
+                    showError('changeError', portalMsg('portal.accept.passwordTooLong',
+                        'パスワードが長すぎます。72バイト以内で入力してください'));
+                    return;
+                }
+                $('#changePasswordButton').prop('disabled', true);
+                $.ajax({
+                    url: '/api/portal/auth/password',
+                    method: 'PUT',
+                    contentType: 'application/json',
+                    headers: csrfHeader(),
+                    data: JSON.stringify({currentPassword: currentPassword, newPassword: password})
+                }).done(function (res) {
+                    if (!res || res.code !== 200) {
+                        showError('changeError', res ? res.message : portalMsg('portal.changePassword.failed', 'パスワードの変更に失敗しました'));
+                        return;
+                    }
+                    window.location.href = '/portal/login?passwordReset=1';
+                }).fail(function (xhr) {
+                    handleApiFailure(xhr, 'changeError');
+                }).always(function () {
+                    $('#changePasswordButton').prop('disabled', false);
+                });
+            });
+        },
+
         /** 規約同意画面 */
         initTermsPage: function (options) {
             $('#termsAgreeButton').on('click', function () {
@@ -570,7 +694,8 @@
             function loadAcceptances() {
                 $.get('/api/portal/customer/acceptances?current=1&size=100').done(function (res) {
                     if (res.code !== 200) { showError(res.message); return; }
-                    const rows = (res.data.records || []).map(function (a) {
+                    const records = res.data.records || [];
+                    const rows = records.map(function (a) {
                         const doc = a.documentAvailable
                             ? '<a class="btn btn-sm btn-outline-primary" href="/api/portal/customer/acceptances/'
                                 + a.id + '/document/download" target="_blank" rel="noopener">' + escapeHtml(portalT('portal.customer.acceptancePdf')) + '</a>' : '';
@@ -591,18 +716,34 @@
                     }).join('');
                     $('#acceptanceList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.customer.empty.acceptances')) + '</p>');
                     $('[data-acceptance-id]').on('click', function () {
-                        openAcceptanceModal($(this).data('acceptance-id'), $(this).data('month'), 'accept');
+                        const id = $(this).data('acceptance-id');
+                        openAcceptanceModal(records.find(function (a) { return a.id === id; }), 'accept');
                     });
                     $('[data-reject-id]').on('click', function () {
-                        openAcceptanceModal($(this).data('reject-id'), $(this).data('month'), 'reject');
+                        const id = $(this).data('reject-id');
+                        openAcceptanceModal(records.find(function (a) { return a.id === id; }), 'reject');
                     });
                 }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
-            function openAcceptanceModal(id, month, mode) {
+            function openAcceptanceModal(acceptance, mode) {
+                if (!acceptance) return;
+                const id = acceptance.id;
                 $('#acceptanceModalError').addClass('d-none');
                 $('#rejectCommentGroup').toggleClass('d-none', mode !== 'reject');
-                $('#acceptanceModalTitle').text(portalT('portal.customer.acceptanceModalTitle', month, id));
+                // Title shows the month and contract number, not the internal acceptance id.
+                // Body shows engineer, hours and amount so the target is clear in the modal.
+                $('#acceptanceModalTitle').text(portalT('portal.customer.acceptanceModalTitle',
+                    acceptance.workMonth, acceptance.contractNo || '-'));
+                $('#acceptanceModalBody').html(
+                    '<dt>' + escapeHtml(portalT('portal.customer.acceptance.contract')) + '</dt><dd>'
+                    + escapeHtml(acceptance.contractNo || '-') + '</dd>'
+                    + '<dt>' + escapeHtml(portalT('portal.customer.acceptance.engineer')) + '</dt><dd>'
+                    + escapeHtml(acceptance.engineerName || '-') + '</dd>'
+                    + '<dt>' + escapeHtml(portalT('portal.customer.acceptance.hours')) + '</dt><dd>'
+                    + escapeHtml(acceptance.hoursSnapshot == null ? '-' : String(acceptance.hoursSnapshot)) + '</dd>'
+                    + '<dt>' + escapeHtml(portalT('portal.customer.acceptance.amount')) + '</dt><dd>'
+                    + money(acceptance.amountSnapshot) + '</dd>');
                 $('#acceptButton').prop('disabled', mode !== 'accept');
                 $('#rejectButton').prop('disabled', mode !== 'reject');
                 bootstrap.Modal.getOrCreateInstance('#acceptanceModal').show();
@@ -804,16 +945,21 @@
                                 + p.id + '">' + escapeHtml(portalT('portal.bp.payment.confirmReceipt')) + '</button>' : '';
                         const submitBtn = '<button type="button" class="btn btn-sm btn-outline-primary" data-submit-id="'
                             + p.id + '" data-title="' + escapeHtml(p.workMonth || '') + '">' + escapeHtml(portalT('portal.bp.payment.submit')) + '</button>';
+                        // 支払日は日付だけ出す（#1198。旧APIの時刻付き文字列でも T 以降を落とす）
+                        const paidDateOnly = p.paidDate ? String(p.paidDate).slice(0, 10) : '';
                         const paid = p.status === '支払済'
-                            ? '<span class="portal-badge">' + escapeHtml(portalT('portal.bp.payment.paidOn', p.paidDate || '')) + '</span>'
+                            ? '<span class="portal-badge">' + escapeHtml(portalT('portal.bp.payment.paidOn', paidDateOnly)) + '</span>'
                             : '<span class="portal-badge">' + escapeHtml(portalStatusLabel(p.status)) + '</span>';
+                        // 支払済に支払予定は出さない（#1198）
+                        const schedule = p.status === '支払済' ? ''
+                            : escapeHtml(portalT('portal.bp.payment.schedule',
+                                p.paymentScheduleDate || portalT('portal.bp.payment.scheduleUndecided'))) + ' / ';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(p.workMonth || '-') + ' ' + paid + '</div>'
                             + '<div class="portal-muted">' + escapeHtml(portalT('portal.bp.payment.hours', p.actualHours == null ? '-' : p.actualHours))
                             + ' / ' + escapeHtml(portalT('portal.bp.payment.amount', money(p.amount))) + '</div>'
-                            + '<div class="portal-muted">' + escapeHtml(portalT('portal.bp.payment.schedule',
-                                p.paymentScheduleDate || portalT('portal.bp.payment.scheduleUndecided')))
-                            + ' / ' + escapeHtml(portalT('portal.bp.payment.submissions', p.submissionCount)) + '</div>'
+                            + '<div class="portal-muted">' + schedule
+                            + escapeHtml(portalT('portal.bp.payment.submissions', p.submissionCount)) + '</div>'
                             + '<div class="portal-row-actions">' + confirmBtn + submitBtn + '</div></div>';
                     }).join('');
                     $('#paymentList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.bp.payment.empty')) + '</p>');
@@ -925,12 +1071,14 @@
                                 portalT('bpOrder.undecided.field.' + u.field), u.reason || '', u.decideBy || ''))
                                 + '</div>';
                         }).join('');
-                        const ackBtn = !o.acknowledgedAt
+                        // #1205: 受領確認（クリック）の後も注文請書を提出できる。提出済み（UPLOAD）の時だけ出さない。
+                        const ackBtn = (!o.acknowledgedAt
                             ? '<button type="button" class="btn btn-sm btn-outline-success" data-bp-order-ack-id="'
-                                + o.id + '">' + escapeHtml(portalT('bpOrder.acknowledge')) + '</button>'
-                                + '<button type="button" class="btn btn-sm btn-outline-primary" data-bp-order-upload-id="'
-                                + o.id + '" data-title="' + escapeHtml((o.orderNo || '') + ' ' + version) + '">'
-                                + escapeHtml(portalT('bpOrder.ackUpload')) + '</button>' : '';
+                                + o.id + '">' + escapeHtml(portalT('bpOrder.acknowledge')) + '</button>' : '')
+                            + (o.ackMethod !== 'UPLOAD'
+                                ? '<button type="button" class="btn btn-sm btn-outline-primary" data-bp-order-upload-id="'
+                                    + o.id + '" data-title="' + escapeHtml((o.orderNo || '') + ' ' + version) + '">'
+                                    + escapeHtml(portalT('bpOrder.ackUpload')) + '</button>' : '');
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(o.orderNo || '')
                             + ' ' + escapeHtml(version) + ' ' + ackState + '</div>'
@@ -1084,7 +1232,12 @@
                 });
             }
 
+            let availabilitySaving = false;
             function saveAvailability(id) {
+                // #1206: 送っている間は保存を押せなくし、二重押しで同じ要員を2件作らない。
+                if (availabilitySaving) {
+                    return;
+                }
                 const payload = {
                     initialName: $('#avName').val().trim(),
                     skillsJson: $('#avSkills').val().trim() || null,
@@ -1101,6 +1254,8 @@
                 }
                 const url = id ? '/api/portal/bp/availabilities/' + id : '/api/portal/bp/availabilities';
                 const method = id ? 'PUT' : 'POST';
+                availabilitySaving = true;
+                $('#availabilitySaveButton').prop('disabled', true);
                 self.request({url: url, method: method, contentType: 'application/json', data: JSON.stringify(payload)})
                     .done(function (res) {
                         if (res.code !== 200) {
@@ -1114,6 +1269,10 @@
                         $('#availabilityModalError').text(
                             xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : portalT('portal.bp.availability.saveFailed')
                         ).removeClass('d-none');
+                    })
+                    .always(function () {
+                        availabilitySaving = false;
+                        $('#availabilitySaveButton').prop('disabled', false);
                     });
             }
 

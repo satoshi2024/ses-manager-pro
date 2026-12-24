@@ -419,6 +419,7 @@
                 </div>
                 <div class="modal-body">
                     <p class="small text-muted" th:text="#{invoice.return.description}">明細ごとに返還する税抜金額を入力してください。</p>
+                    <div class="alert alert-warning d-none" id="invoiceReturnPaidWarning" role="alert"></div>
                     <div class="table-responsive">
                         <table class="table table-sm table-bordered" id="invoiceReturnItemsTable">
                             <thead>

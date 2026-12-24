@@ -145,7 +145,37 @@ function openBpCompanyModal() {
     $('#bpCompanyVersionHidden').val('');
     setProvisionalOptionVisible(false);
     $('#bpCompanyModalTitle').text(bpMessage('bpCompany.btn.new', '新規BP登録'));
-    new bootstrap.Modal('#bpCompanyModal').show();
+    loadPrimarySalesUserOptions(null, null).always(function () {
+        new bootstrap.Modal('#bpCompanyModal').show();
+    });
+}
+
+/**
+ * 担当営業の選択肢（#1199）。有効な営業ユーザー一覧を入れ、現在値が一覧に
+ * 無い場合（退職・無効化等）も現在値を選択肢として残し、編集保存で
+ * 意図せず未設定へ落ちないようにする。
+ */
+function loadPrimarySalesUserOptions(selectedId, selectedName) {
+    const select = $('#formPrimarySalesUserId');
+    const unassigned = bpMessage('contract.salesRep.unassigned', '担当営業なし（未設定）');
+    return $.get('/api/engineers/sales-user-options').then(function (res) {
+        select.empty().append(`<option value="">${escapeHtml(unassigned)}</option>`);
+        const users = (res && res.code === 200 && Array.isArray(res.data)) ? res.data : [];
+        users.forEach(function (u) {
+            select.append(`<option value="${u.id}">${escapeHtml(u.realName || u.username || ('#' + u.id))}</option>`);
+        });
+        if (selectedId != null && select.find(`option[value="${selectedId}"]`).length === 0) {
+            select.append(`<option value="${selectedId}">${escapeHtml(selectedName || ('#' + selectedId))}</option>`);
+        }
+        select.val(selectedId != null ? String(selectedId) : '');
+    }, function () {
+        // 選択肢が取れなくても現在値だけは残し、保存で消えないようにする
+        select.empty().append(`<option value="">${escapeHtml(unassigned)}</option>`);
+        if (selectedId != null) {
+            select.append(`<option value="${selectedId}">${escapeHtml(selectedName || ('#' + selectedId))}</option>`);
+            select.val(String(selectedId));
+        }
+    });
 }
 
 /** 仮登録の区分は新規登録では選ばせず、仮BPの編集時だけ表示する。 */
@@ -180,7 +210,9 @@ function openBpCompanyEditModal(id) {
             const t = (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
                 ? SES.i18n.t('bpCompany.edit.title', 'BP会社編集') : 'BP会社編集';
             $('#bpCompanyModalTitle').text(t);
-            new bootstrap.Modal('#bpCompanyModal').show();
+            loadPrimarySalesUserOptions(c.primarySalesUserId, c.primarySalesUserName).always(function () {
+                new bootstrap.Modal('#bpCompanyModal').show();
+            });
         }
     });
 }
@@ -201,6 +233,9 @@ function saveBpCompany() {
         invoiceRegistrationNumber: $('#formInvoiceRegistrationNumber').val(),
         representative: $('#formRepresentative').val(),
         address: $('#formAddress').val(),
+        // 担当営業（#1199）。空欄はnullで送り明示クリアとして扱う。
+        primarySalesUserId: $('#formPrimarySalesUserId').val()
+            ? Number($('#formPrimarySalesUserId').val()) : null,
         // 基本契約（#858 項目7）。空欄は空文字/nullで送り明示クリアとして扱う。
         basicContractName: $('#formBasicContractName').val(),
         basicContractDate: $('#formBasicContractDate').val() || null
@@ -334,6 +369,7 @@ function loadBpCompanyDetail(id) {
                 $('#detailCorporateNumber').text(c.corporateNumber || '-');
                 $('#detailInvoiceRegistrationNumber').text(c.invoiceRegistrationNumber || '-');
                 $('#detailRepresentative').text(c.representative || '-');
+                $('#detailPrimarySalesUser').text(c.primarySalesUserName || '-');
                 $('#detailAddress').text(c.address || '-');
                 $('#detailBasicContractName').text(c.basicContractName || '-');
                 $('#detailBasicContractDate').text(c.basicContractDate || '-');
@@ -390,27 +426,71 @@ function toggleBpStatus(targetStatus) {
     const id = $('#bpCompanyId').val();
     if (!id) return;
 
+    // 取引停止は理由・期間が必須（#1142）。固定のダミー理由は送らない。
+    // 承認者はサーバー側で実行者（管理者）を記録する。
+    const suspending = targetStatus === 'SUSPENDED';
+    const today = (window.SES && SES.util && SES.util.getLocalDateString)
+        ? SES.util.getLocalDateString(new Date()) : '';
+    const html = suspending
+        ? '<div class="text-start">'
+            + '<label class="form-label" for="bpSuspensionReason">' + escapeHtml(bpMessage('bpCompany.suspension.reason', '停止理由')) + ' *</label>'
+            + '<textarea id="bpSuspensionReason" class="form-control mb-2" rows="3" maxlength="500"></textarea>'
+            + '<label class="form-label" for="bpSuspensionStart">' + escapeHtml(bpMessage('bpCompany.suspension.startDate', '停止開始日')) + ' *</label>'
+            + '<input id="bpSuspensionStart" type="date" class="form-control mb-2" value="' + today + '">'
+            + '<label class="form-label" for="bpSuspensionEnd">' + escapeHtml(bpMessage('bpCompany.suspension.endDate', '停止終了日')) + ' *</label>'
+            + '<input id="bpSuspensionEnd" type="date" class="form-control">'
+            + '</div>'
+        : undefined;
     Swal.fire({
         title: bpMessage('bpCompany.statusUpdate.title', 'ステータス更新'),
-        text: bpMessageArgs('bpCompany.statusUpdate.confirm', [bpStatusLabel(targetStatus)],
+        text: suspending ? undefined : bpMessageArgs('bpCompany.statusUpdate.confirm', [bpStatusLabel(targetStatus)],
             `取引状況を [${bpStatusLabel(targetStatus)}] に変更しますか？`),
+        html: html,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: bpMessage('bpCompany.btn.execute', '実行'),
-        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
+        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル'),
+        preConfirm: function () {
+            if (!suspending) return true;
+            const reason = document.getElementById('bpSuspensionReason').value.trim();
+            const startDate = document.getElementById('bpSuspensionStart').value;
+            const endDate = document.getElementById('bpSuspensionEnd').value;
+            if (!reason) {
+                Swal.showValidationMessage(bpMessage('bpCompany.suspension.reasonRequired', '停止理由を入力してください'));
+                return false;
+            }
+            if (!startDate || !endDate) {
+                Swal.showValidationMessage(bpMessage('bpCompany.suspension.periodRequired', '停止期間（開始日・終了日）を入力してください'));
+                return false;
+            }
+            if (endDate < startDate) {
+                Swal.showValidationMessage(bpMessage('bpCompany.suspension.periodInvalid', '停止終了日は開始日以降を指定してください'));
+                return false;
+            }
+            return { reason: reason, startDate: startDate, endDate: endDate };
+        }
     }).then((result) => {
         if (result.isConfirmed) {
+            const payload = suspending
+                ? { status: targetStatus, reason: result.value.reason, startDate: result.value.startDate, endDate: result.value.endDate }
+                : { status: targetStatus };
             $.ajax({
                 url: `/api/bp-companies/${id}/status`,
                 type: 'PUT',
                 contentType: 'application/json',
-                data: JSON.stringify({ status: targetStatus, reason: '画面からの変更操作' }),
+                data: JSON.stringify(payload),
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
                         if (window.Toast) Toast.success(bpMessage('bpCompany.msg.statusUpdated', 'ステータスを更新しました'));
                         loadBpCompanyDetail(id);
+                    } else if (window.Toast) {
+                        Toast.error(res.message || bpMessage('bpCompany.msg.statusUpdateFailed', 'ステータスを更新できませんでした'));
                     }
+                },
+                error: function(xhr) {
+                    if (window.Toast) Toast.error((xhr.responseJSON && xhr.responseJSON.message)
+                        || bpMessage('bpCompany.msg.statusUpdateFailed', 'ステータスを更新できませんでした'));
                 }
             });
         }

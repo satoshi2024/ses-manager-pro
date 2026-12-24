@@ -99,7 +99,16 @@
             originalTransactionDate: [[#{invoice.print.originalTransactionDate}]],
             actual: [[#{invoice.print.actual}]],
             settlementRange: [[#{invoice.print.settlementRange}]],
-            taxReduced: [[#{invoice.print.taxReduced}]]
+            taxReduced: [[#{invoice.print.taxReduced}]],
+            itemBaseServiceFee: [[#{invoice.item.baseServiceFee}]],
+            itemBaseDispatchFee: [[#{invoice.item.baseDispatchFee}]],
+            itemOverSettlement: [[#{invoice.item.overSettlement}]],
+            itemUnderSettlement: [[#{invoice.item.underSettlement}]],
+            itemOverDispatchFee: [[#{invoice.item.overDispatchFee}]],
+            itemUnderDispatchFee: [[#{invoice.item.underDispatchFee}]],
+            subjectServiceFee: [[#{invoice.subject.serviceFee}]],
+            subjectDispatchFee: [[#{invoice.subject.dispatchFee}]],
+            subjectMixedFee: [[#{invoice.subject.mixedFee}]]
         };
     </script>
     <script th:inline="javascript">
@@ -157,6 +166,29 @@
                     : new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' })
                         .format(new Date(y, m - 1, d));
             };
+            // #1129: システム生成の品目名・既定件名だけをロケール表示へ変換する
+            // （保存値は日本語の正本。手入力・顧客既定件名は原文のまま。PDF版と揃える）。
+            const systemItemNames = {
+                'SES業務委託料（基本）': labels.itemBaseServiceFee,
+                '派遣料金（基本）': labels.itemBaseDispatchFee,
+                '超過精算': labels.itemOverSettlement,
+                '控除精算': labels.itemUnderSettlement,
+                '派遣料金（超過精算）': labels.itemOverDispatchFee,
+                '派遣料金（控除精算）': labels.itemUnderDispatchFee
+            };
+            const localizeItemName = name => systemItemNames[name] || name;
+            const localizeSubject = subject => {
+                const m = /^(\d{4})年(\d{1,2})月分 (業務委託料・派遣料金|業務委託料|派遣料金)(（返還）)?$/
+                    .exec(String(subject || '').trim());
+                if (!m || locale.startsWith('ja')) return subject;
+                const fee = m[3] === '業務委託料・派遣料金' ? labels.subjectMixedFee
+                    : m[3] === '派遣料金' ? labels.subjectDispatchFee : labels.subjectServiceFee;
+                const head = locale.startsWith('en')
+                    ? `${m[1]}-${String(m[2]).padStart(2, '0')} ${fee}`
+                    : locale.startsWith('ko') ? `${m[1]}년 ${Number(m[2])}월 ${fee}`
+                    : `${m[1]}年${Number(m[2])}月 ${fee}`;
+                return head + (m[4] || '');
+            };
             const isReturn = data.invoiceType === 'RETURN';
             // 明細に税区分が無い旧請求書は従来の摘要・金額の形で出す（再計算しない。#824）。
             const legacy = !(data.items || []).some(item => item.lineType);
@@ -206,8 +238,10 @@
                     for (const suffix of [` ${display} 様`, `　${display} 様`, ` ${display}`, `　${display}`]) {
                         if (itemTitle.endsWith(suffix)) { itemTitle = itemTitle.slice(0, -suffix.length).trim(); break; }
                     }
+                    itemTitle = localizeItemName(itemTitle);
                     itemTitle += ' ' + display + (locale.startsWith('en') ? '' : ' ' + labels.honorific);
                 }
+                if (!display) itemTitle = localizeItemName(itemTitle);
                 const detail = item.detailText || '';
                 const meta = [];
                 if ((item.workPeriodFrom || item.workPeriodTo) && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
@@ -292,7 +326,7 @@
                         </td>
                     </tr>
                 </table>
-                ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(data.subject)}</div>` : ''}
+                ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(localizeSubject(data.subject))}</div>` : ''}
                 ${isReturn && (data.originalInvoiceNo || data.originalTransactionDate) ? `<div style="margin-bottom: 10px;">${data.originalInvoiceNo ? esc(labels.originalInvoiceNo) + ': ' + esc(data.originalInvoiceNo) : ''}${data.originalInvoiceNo && data.originalTransactionDate ? '　' : ''}${data.originalTransactionDate ? esc(labels.originalTransactionDate) + ': ' + esc(fmtDate(data.originalTransactionDate)) : ''}</div>` : ''}
                 <div class="amount-box keep-together">
                     <strong>${esc(isReturn ? labels.returnTotalAmount : labels.totalAmount)}</strong>

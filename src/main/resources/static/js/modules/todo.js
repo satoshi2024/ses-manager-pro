@@ -89,6 +89,8 @@ function renderTaskTable(tasks) {
         'CANCELLED': `<span class="badge bg-dark text-muted">${SES.i18n.t('todo.task.status.cancelled')}</span>`
     };
 
+    // #1173: 要員は自分宛タスクの閲覧・ステータス更新のみ。詳細編集（担当変更含む）は出さない。
+    const isMemberRole = (document.getElementById('todoRoot')?.dataset.currentRole || '') === '要員';
     let html = '';
     tasks.forEach(t => {
         const isTerminal = t.status === 'COMPLETED' || t.status === 'CANCELLED';
@@ -108,7 +110,7 @@ function renderTaskTable(tasks) {
                 <td class="text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.due', '期限'))}">${dueText}</td>
                 <td class="text-end pe-4 text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.action', '操作'))}">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${!isTerminal ? `
-                        <button class="btn btn-sm btn-outline-warning text-nowrap" onclick="openEditTaskModal(this)" data-id="${t.id}" data-assignee="${t.assigneeUserId}" data-due-date="${t.dueDate || ''}" data-title="${SES.escapeHtml(t.title || '')}" data-description="${SES.escapeHtml(t.description || '')}" data-priority="${t.priority || 'MEDIUM'}" title="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}" aria-label="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}"><i class="bi bi-pencil me-1" aria-hidden="true"></i>${SES.i18n.t('todo.task.btn.edit')}</button>
+                        ${isMemberRole ? '' : `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="openEditTaskModal(this)" data-id="${t.id}" data-assignee="${t.assigneeUserId}" data-due-date="${t.dueDate || ''}" data-title="${SES.escapeHtml(t.title || '')}" data-description="${SES.escapeHtml(t.description || '')}" data-priority="${t.priority || 'MEDIUM'}" title="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}" aria-label="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}"><i class="bi bi-pencil me-1" aria-hidden="true"></i>${SES.i18n.t('todo.task.btn.edit')}</button>`}
                         ${t.status === 'NOT_STARTED' ? `<button class="btn btn-sm btn-outline-info text-nowrap" onclick="updateTaskStatus(${t.id}, 'IN_PROGRESS')">${SES.i18n.t('todo.task.btn.toInProgress')}</button>` : ''}
                         ${t.status === 'IN_PROGRESS' ? `<button class="btn btn-sm btn-outline-success text-nowrap" onclick="updateTaskStatus(${t.id}, 'COMPLETED')">${SES.i18n.t('todo.task.btn.complete')}</button>` : ''}
                         <button class="btn btn-sm btn-outline-secondary text-nowrap" onclick="updateTaskStatus(${t.id}, 'CANCELLED')">${SES.i18n.t('todo.task.btn.cancelTask')}</button>

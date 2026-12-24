@@ -197,13 +197,25 @@ async function confirmClosing() {
 
 async function reopenClosing() {
     const month = document.getElementById('closingMonth').value;
+    // 締め解除は理由必須（#1146）。承認画面に理由が残る。
     const result = await Swal.fire({
         title: SES.i18n.t('closing.reopen.title'),
         text: SES.i18n.t('closing.reopen.text', [month]),
+        input: 'textarea',
+        inputLabel: SES.i18n.t('closing.reopen.reason', '解除理由'),
+        inputPlaceholder: SES.i18n.t('closing.reopen.reasonPlaceholder', '解除する理由を入力してください'),
+        inputAttributes: { maxlength: 500 },
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: SES.i18n.t('closing.btn.reopenRequest'),
-        cancelButtonText: SES.i18n.t('common.btn.cancel')
+        cancelButtonText: SES.i18n.t('common.btn.cancel'),
+        preConfirm: (value) => {
+            if (!value || !value.trim()) {
+                Swal.showValidationMessage(SES.i18n.t('closing.reopen.reasonRequired', '解除理由を入力してください'));
+                return false;
+            }
+            return value.trim();
+        }
     });
     if (!result.isConfirmed) return;
     const button = document.getElementById('btnReopenClosing');
@@ -211,7 +223,7 @@ async function reopenClosing() {
     fetch('/api/monthly-closing/reopen', {
         method: 'POST',
         headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-        body: JSON.stringify({ month })
+        body: JSON.stringify({ month, reason: result.value })
     }).then(res => res.json()).then(data => {
         if (data.code === 200) { SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。')); loadClosing(); }
         else (window.Toast || SES.toast).error(data.message);

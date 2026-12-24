@@ -32,6 +32,7 @@ SES.myLifecycle = {
             this.renderCases(cases);
         } catch (e) {
             console.error(e);
+            if (e && e.notLinked) return; // #1192: 共通案内を表示済み
             const tbody = document.getElementById('myCasesTableBody');
             if (tbody) {
                 tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">'
@@ -115,6 +116,7 @@ SES.myLifecycle = {
             this.renderPendingTasks(tasks);
         } catch (e) {
             console.error(e);
+            if (e && e.notLinked) return; // #1192: 共通案内を表示済み
             const list = document.getElementById('myPendingTasksList');
             if (list) {
                 list.innerHTML = '<li class="list-group-item bg-transparent text-center py-4 text-muted">'

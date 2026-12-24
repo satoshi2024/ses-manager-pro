@@ -119,7 +119,14 @@ function renderRow(d) {
     if (d.status === '締結済') {
         statusBadge = `<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>${SES.escapeHtml(statusLabel)}</span>`;
     } else if (d.status === '取消・却下') {
-        statusBadge = `<span class="badge bg-danger">${SES.escapeHtml(statusLabel)}</span>`;
+        // 却下理由がある場合は「却下」と理由を出し、無い場合は理由登録なしと分かる表示にする（#1182）
+        const cancelLabel = d.cancelKind === 'DECLINED'
+            ? SES.i18n.t('contractDocument.statusDeclined')
+            : (d.cancelKind ? SES.i18n.t('contractDocument.statusCanceledNoReason') : statusLabel);
+        statusBadge = `<span class="badge bg-danger">${SES.escapeHtml(cancelLabel)}</span>`;
+        if (d.declineComment) {
+            statusBadge += `<div class="text-danger small mt-1">${SES.escapeHtml(SES.i18n.t('contractDocument.declineReason'))}: ${SES.escapeHtml(d.declineComment)}</div>`;
+        }
     } else if (d.status === '要確認' || d.dispatchState === 'RECONCILIATION_REQUIRED') {
         statusBadge = `<span class="badge bg-danger"><i class="bi bi-exclamation-triangle me-1"></i>${SES.escapeHtml(SES.i18n.t('contractDocument.unknownResult'))}</span>`;
     } else if (d.status === '先方確認中') {
@@ -138,8 +145,21 @@ function renderRow(d) {
     if (CLOUDSIGN_ENABLED && CAN_SEND && d.dispatchState === 'NONE' && d.status === '下書き') {
         actions += `<button class="btn btn-sm btn-outline-success" onclick="openSendConfirm(${d.id})"><i class="bi bi-send" aria-hidden="true"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.send'))}</button>`;
     }
-    if (CLOUDSIGN_ENABLED && CAN_SYNC && (d.dispatchState === 'SENT' || d.dispatchState === 'RECONCILIATION_REQUIRED')) {
+    // 同期は外部書類IDがある行だけ（ID不明の結果不明行で押しても必ず失敗するため出さない。#1181）
+    if (CLOUDSIGN_ENABLED && CAN_SYNC && d.cloudsignDocumentId
+            && (d.dispatchState === 'SENT' || d.dispatchState === 'RECONCILIATION_REQUIRED')) {
         actions += `<button class="btn btn-sm btn-outline-info" onclick="syncDoc(${d.id})"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.sync'))}</button>`;
+    }
+    // 結果不明で外部ID不明: 引き継ぎ／外部に無いことの確認による送り直し（#1181）
+    if (CAN_SYNC && d.dispatchState === 'RECONCILIATION_REQUIRED' && !d.cloudsignDocumentId) {
+        if (CLOUDSIGN_ENABLED) {
+            actions += `<button class="btn btn-sm btn-outline-warning" onclick="reconcileAttach(${d.id})">${SES.escapeHtml(SES.i18n.t('contractDocument.reconcileAttach'))}</button>`;
+        }
+        actions += `<button class="btn btn-sm btn-outline-danger" onclick="reconcileAbandon(${d.id})">${SES.escapeHtml(SES.i18n.t('contractDocument.reconcileAbandon'))}</button>`;
+    }
+    // 送信後の取消はCloudSign画面で行う案内（取消APIは未採用。#1182）
+    if (d.dispatchState === 'SENT') {
+        actions += `<div class="text-muted small w-100 text-end">${SES.escapeHtml(SES.i18n.t('contractDocument.cancelGuidance'))}</div>`;
     }
     // 三artifact（availabilityごと）。原本未生成行では「原本」を出さない（#420）
     if (d.sourcePdfSha256) {
@@ -241,13 +261,14 @@ function openSendConfirm(id) {
                 templateVersion: d.templateVersion,
                 recipientName: d.recipientName,
                 recipientEmail: d.recipientEmail,
-                title: `SES契約書 ${d.contractId}`,
+                title: d.sendTitle || ('契約書 ' + (d.contractNo || '')),
                 languageCode: 'ja'
             };
             const hashPrefix = d.sourcePdfSha256 ? d.sourcePdfSha256.substring(0, 8) : '-';
             const company = d.recipientCompany || '-';
             $('#sendConfirmBody').html(`
                 <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.contractNo'))}</th><td class="px-3 py-2">${SES.escapeHtml(sendTarget.contractNo)}</td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.sendTitle'))}</th><td class="px-3 py-2">${SES.escapeHtml(sendTarget.title)}</td></tr>
                 <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.sourceHash'))}</th><td class="px-3 py-2"><code>${SES.escapeHtml(hashPrefix)}...</code></td></tr>
                 <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.recipientName'))}</th><td class="px-3 py-2">${SES.escapeHtml(d.recipientName)}</td></tr>
                 <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.recipientCompany'))}</th><td class="px-3 py-2">${SES.escapeHtml(company)}</td></tr>
@@ -293,6 +314,45 @@ function syncDoc(id) {
         if (r.code === 200) {
             SES.toast.success(SES.i18n.t('contractDocument.synced'));
             loadDocuments();
+        }
+    });
+}
+
+/** 結果不明の手動引き継ぎ（#1181）: CloudSign側で確認した書類IDを入力して紐付ける。 */
+function reconcileAttach(id) {
+    const externalId = window.prompt(SES.i18n.t('contractDocument.reconcileAttachPrompt'));
+    if (!externalId || !externalId.trim()) {
+        return;
+    }
+    $.ajax({
+        url: `/api/contract-documents/${id}/reconcile/attach`,
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ cloudsignDocumentId: externalId.trim() }),
+        success: function(res) {
+            if (res.code === 200) {
+                SES.toast.success(SES.i18n.t('contractDocument.reconcileAttached'));
+                loadDocuments();
+            }
+        }
+    });
+}
+
+/** 結果不明の「外部に無い」確認による送り直し（#1181）。 */
+function reconcileAbandon(id) {
+    if (!window.confirm(SES.i18n.t('contractDocument.reconcileAbandonConfirm'))) {
+        return;
+    }
+    $.ajax({
+        url: `/api/contract-documents/${id}/reconcile/abandon`,
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ confirmedAbsent: true }),
+        success: function(res) {
+            if (res.code === 200) {
+                SES.toast.success(SES.i18n.t('contractDocument.reconcileAbandoned'));
+                loadDocuments();
+            }
         }
     });
 }

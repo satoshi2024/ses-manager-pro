@@ -205,6 +205,9 @@ const ContractCompliance = (function () {
 
         if (detail.canEdit) {
             $('#cd-save-btn').prop('disabled', false);
+        } else {
+            // 書けない人（営業）には保存ボタンを出さない（#1194）。
+            $('#cd-save-btn').addClass('d-none');
         }
 
         loadBpCompliance();
@@ -671,6 +674,11 @@ const ContractCompliance = (function () {
         $('[data-key]').each(function () {
             const key = $(this).data('key');
             if (detail.maskLevel !== 'FULL' && $(this).closest('.cpp-sensitive').length > 0) {
+                return;
+            }
+            // 待遇方式・協定対象はマネージャー（MASK）が変更できない。選択欄の既定値を送ると
+            // profileが無い契約で403になるため、省略して現値維持にする（#1194）。
+            if (detail.maskLevel === 'MASK' && (key === 'treatmentScheme' || key === 'agreementTargetFlag')) {
                 return;
             }
             if (detail.maskLevel === 'LIMITED' && $(this).closest('.cpp-manager-visible').length > 0) {

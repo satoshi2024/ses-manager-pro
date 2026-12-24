@@ -34,6 +34,7 @@ function loadSalesUsers() {
         }
     }).catch(error => {
         console.error(error);
+        if (error && error.notLinked) return; // #1192: 共通案内を表示済み
         Toast.error(error.message || SES.i18n.t('my.oneOnOne.noCounterpart', '相談相手が未設定です'));
     });
 }
@@ -54,6 +55,7 @@ function load() {
         })
         .catch(error => {
             console.error(error);
+            if (error && error.notLinked) return; // #1192: 共通案内を表示済み
             Toast.error(error.message || SES.i18n.t('myOneOnOne.msg.listFetchFailed'));
         });
 }

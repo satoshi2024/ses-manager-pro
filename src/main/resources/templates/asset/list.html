@@ -32,7 +32,7 @@
                 <i class="bi bi-pc-display me-1"></i><span th:text="#{asset.tab.ledger}">資産台帳</span>
             </a>
         </li>
-        <li class="nav-item">
+        <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')">
             <a class="nav-link text-secondary" href="/asset/inventory">
                 <i class="bi bi-clipboard-check me-1"></i><span th:text="#{asset.tab.inventory}">棚卸し管理</span>
             </a>
@@ -211,9 +211,8 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted"><span th:text="#{asset.assign.targetId}">貸与先ID (要員ID / ユーザーID)</span> <span class="text-danger">*</span></label>
-                            <input type="number" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="assignTargetId" required th:placeholder="#{asset.assign.targetIdPlaceholder}" placeholder="対象IDを入力">
+                            <label class="form-label small text-muted"><span th:text="#{asset.assign.targetName}">貸与先（氏名で選択）</span> <span class="text-danger">*</span></label>
+                            <select class="form-select form-select-sm bg-dark text-white border-secondary" id="assignTargetId" required></select>
                         </div>
                         <div class="row g-2 mb-3">
                             <div class="col-md-6">

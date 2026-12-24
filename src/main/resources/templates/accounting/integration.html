@@ -194,6 +194,9 @@
                                 <option value="" th:text="#{accounting.preview.selectTarget}">対象を選択...</option>
                             </select>
                         </div>
+                        <div class="col-12">
+                            <div class="form-text" th:text="#{accounting.preview.paidBpNote}">「支払済」のBP支払も送信できます。</div>
+                        </div>
                         <div class="col-auto">
                             <button type="button" id="btnRunPreview" class="btn btn-sm btn-primary">
                                 <i class="bi bi-search me-1"></i><span th:text="#{accounting.btn.runPreview}">検証 & プレビュー表示</span>
@@ -224,9 +227,18 @@
                                 <i class="bi bi-search me-1"></i><span th:text="#{accounting.btn.runReconciliation}">月次照合を実行</span>
                             </button>
                         </div>
+                        <div class="col-auto" sec:authorize="hasRole('管理者')">
+                            <!-- freeeを使わない会社向けの仕訳CSV（対象月の請求・BP支払・経費。#1179） -->
+                            <button type="button" id="btnCsvExport" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-filetype-csv me-1"></i><span th:text="#{accounting.btn.csvExport}">仕訳CSVをダウンロード</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
+
+            <!-- どの月の結果かを見出しに出す（月を変えた直後の取り違え防止。#1176） -->
+            <h6 class="fw-bold mb-2" id="reconcileResultMonth" style="display:none;"></h6>
 
             <!-- サマリーカード -->
             <div class="row g-3 mb-3" id="reconcileSummaryCards" style="display: none;">
@@ -382,7 +394,7 @@
                                 <option value="TAX_SALES_0" th:text="#{accounting.objectType.TAX_SALES_0}">売上税区分 (0%)</option>
                                 <option value="TAX_PURCHASE_10" th:text="#{accounting.objectType.TAX_PURCHASE_10}">仕入税区分 (10%)</option>
                                 <option value="SECTION" th:text="#{accounting.objectType.SECTION}">部門</option>
-                                <option value="CUSTOMER" th:text="#{accounting.objectType.CUSTOMER}">顧客取引先</option>
+                                <!-- 旧種別 CUSTOMER は新規登録できない（CUSTOMER_PARTNER と重複表示になるため出さない。#1177） -->
                                 <option value="ACCOUNT_OUTSOURCING" th:text="#{accounting.objectType.ACCOUNT_OUTSOURCING}">外注費勘定科目</option>
                                 <option value="TAX_EXPENSE_10" th:text="#{accounting.objectType.TAX_EXPENSE_10}">経費税区分 (10%)</option>
                                 <option value="COST_CENTER" th:text="#{accounting.objectType.COST_CENTER}">原価部門</option>
@@ -390,12 +402,17 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label small fw-bold" th:text="#{accounting.modal.internalCode}">内部キー / コード</label>
+                            <!-- 顧客・BP会社・固定キーは名前で選べる（#1177）。候補が無い種別では隠れる -->
+                            <select id="modalInternalSelect" class="form-select form-select-sm mb-1" style="display:none;"></select>
                             <input type="text" id="modalInternalCode" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.internalCodePlaceholder}" placeholder="例: CUST-001 / SALES_DEFAULT" required>
                             <div class="form-text" th:text="#{accounting.modal.internalCodeHint}">内部キーは種別ごとに決まっています。</div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label small fw-bold" th:text="#{accounting.modal.externalId}">外部システムID</label>
+                            <!-- freeeの勘定科目・税区分・取引先は名前で選べる（#1177）。未接続時は手入力 -->
+                            <select id="modalExternalSelect" class="form-select form-select-sm mb-1" style="display:none;"></select>
                             <input type="text" id="modalExternalId" maxlength="64" class="form-control form-control-sm" th:placeholder="#{accounting.modal.externalIdPlaceholder}" placeholder="freee側のID (例: 1001)" required>
+                            <div class="form-text" id="modalExternalHint" th:text="#{accounting.modal.manualEntryHint}">一覧に無い場合は下の欄へ直接入力できます。</div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label small fw-bold" th:text="#{accounting.modal.externalCode}">外部システムコード / 名称</label>
@@ -463,6 +480,12 @@
          th:data-freee-state="#{accounting.msg.freeeState}"
          th:data-connection-healthy="#{accounting.msg.connectionHealthy}"
          th:data-connection-unhealthy="#{accounting.msg.connectionUnhealthy}"
+         th:data-freee-disabled="#{accounting.status.freeeDisabled}"
+         th:data-btn-freee-disconnect="#{accounting.btn.freeeDisconnect}"
+         th:data-freee-disconnect-confirm-title="#{accounting.msg.freeeDisconnectConfirmTitle}"
+         th:data-freee-disconnect-confirm-text="#{accounting.msg.freeeDisconnectConfirmText}"
+         th:data-freee-disconnected="#{accounting.msg.freeeDisconnected}"
+         th:data-freee-disconnect-failed="#{accounting.msg.freeeDisconnectFailed}"
          th:data-preview-header="#{accounting.preview.header}"
          th:data-customer-code="#{accounting.preview.customerCode}"
          th:data-customer-name="#{accounting.preview.customerName}"
@@ -523,6 +546,13 @@
          th:data-cancel-reason-duplicate="#{accounting.cancelReason.duplicate}"
          th:data-cancel-reason-dispute="#{accounting.cancelReason.dispute}"
          th:data-cancel-reason-other="#{accounting.cancelReason.other}"
+         th:data-btn-delete="#{common.delete}"
+         th:data-mapping-deleted="#{accounting.msg.mappingDeleted}"
+         th:data-delete-mapping-confirm-title="#{accounting.msg.deleteMappingConfirmTitle}"
+         th:data-delete-mapping-confirm-text="#{accounting.msg.deleteMappingConfirmText}"
+         th:data-mapping-saved-unverified="#{accounting.msg.mappingSavedUnverified}"
+         th:data-select-from-list="#{accounting.modal.selectFromList}"
+         th:data-external-options-unavailable="#{accounting.modal.externalOptionsUnavailable}"
     ></div>
 </div>
 

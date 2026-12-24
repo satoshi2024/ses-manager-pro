@@ -1039,6 +1039,8 @@ SES.lifecycle = {
     },
 
     renderTemplates: function(templates) {
+        // テンプレートの改定・無効化は管理者・HRのみ（#1194）。
+        const canWriteTemplate = document.getElementById('lifecycle-template-write-permission') !== null;
         const tbody = document.getElementById('templatesTableBody');
         if (!tbody) return;
         if (templates.length === 0) {
@@ -1062,12 +1064,12 @@ SES.lifecycle = {
                     <td>${statusBadge}</td>
                     <td class="text-end pe-4">
                         <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.openTemplateModal(${tpl.id})" title="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}" aria-label="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}">
+                            ${canWriteTemplate ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.openTemplateModal(${tpl.id})" title="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}" aria-label="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}">
                                 <i class="bi bi-pencil me-1"></i>${this.msg('lifecycle.templates.revise', '改定')}
                             </button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="SES.lifecycle.toggleTemplateStatus(${tpl.id}, '${tpl.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'}')">
                                 ${tpl.status === 'ACTIVE' ? this.msg('lifecycle.templates.deactivate', '無効化') : this.msg('lifecycle.templates.activate', '有効化')}
-                            </button>
+                            </button>` : ''}
                         </div>
                     </td>
                 </tr>

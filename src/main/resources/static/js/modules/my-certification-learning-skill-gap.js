@@ -7,7 +7,7 @@
     let uploadRecordId = null;
     const t = (key, ...args) => SES.i18n.t(key, ...args);
     const esc = value => SES.escapeHtml(value == null ? '' : String(value));
-    const showError = error => { const el = document.getElementById('my-cert-error'); el.textContent = error?.message || t('myCertGap.msg.failed'); el.classList.remove('d-none'); };
+    const showError = error => { if (error?.notLinked || SES.myNotLinked.isMessage(error?.message)) { SES.myNotLinked.show(); return; } const el = document.getElementById('my-cert-error'); el.textContent = error?.message || t('myCertGap.msg.failed'); el.classList.remove('d-none'); };
     const hideError = () => document.getElementById('my-cert-error').classList.add('d-none');
     // モーダル内の入力エラーはモーダル内に表示する（背景バナーは閉じるまで見えない。#488）。
     const showModalError = (id, error) => { const el = document.getElementById(id); if (!el) { showError(error); return; } el.textContent = error?.message || t('myCertGap.msg.failed'); el.classList.remove('d-none'); };

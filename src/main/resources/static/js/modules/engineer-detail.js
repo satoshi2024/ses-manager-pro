@@ -925,6 +925,28 @@ function loadFollowups(engineerId) {
     });
 }
 
+// 定着リスクの加点理由（#1156）。code→文言は i18n、value/points を差し込む。
+function retentionRiskReasonText(reason) {
+    if (!reason) return '';
+    const keys = {
+        BENCH: 'engineerFollowup.riskReason.bench',
+        SATISFACTION: 'engineerFollowup.riskReason.satisfaction',
+        FOLLOWUP_GAP: 'engineerFollowup.riskReason.followupGap'
+    };
+    const fallbacks = {
+        BENCH: '待機{0}日（+{1}）',
+        SATISFACTION: '満足度が低い（{0}）（+{1}）',
+        FOLLOWUP_GAP: '最後のフォローから{0}日（+{1}）'
+    };
+    if (!keys[reason.code]) return '';
+    return SES.i18n.t(keys[reason.code], [reason.value, reason.points], fallbacks[reason.code]);
+}
+function retentionRiskReasonsHtml(reasons) {
+    const texts = (reasons || []).map(retentionRiskReasonText).filter(Boolean);
+    if (!texts.length) return '';
+    return '<div class="text-muted small mt-1">' + texts.map(t => SES.escapeHtml(t)).join('<br>') + '</div>';
+}
+
 function loadRetentionRisk(engineerId) {
     $.ajax({
         url: '/api/engineers/' + engineerId + '/retention-risk',
@@ -934,7 +956,8 @@ function loadRetentionRisk(engineerId) {
                 const risk = res.data;
                 const badgeClass = risk.highRisk ? 'text-danger fw-bold' : 'text-white';
                 $('#followup-risk-score').html(`<span class="${badgeClass}">${risk.score}</span>` +
-                    (risk.highRisk ? ` <span class="badge bg-danger ms-1">${SES.i18n.t('engineerFollowup.riskLevel.high')}</span>` : ''));
+                    (risk.highRisk ? ` <span class="badge bg-danger ms-1">${SES.i18n.t('engineerFollowup.riskLevel.high')}</span>` : '') +
+                    retentionRiskReasonsHtml(risk.reasons));
             }
         }
     });

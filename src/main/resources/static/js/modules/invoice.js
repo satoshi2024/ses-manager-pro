@@ -994,11 +994,13 @@ function openDigitalInvoiceModal(invoiceId) {
 }
 
 function dispatchDigitalInvoice(invoiceId) {
-    SES.api.post(`/api/digital-invoices/dispatch/${encodeURIComponent(invoiceId)}`).then(() => {
-        SES.toast.success(SES.i18n.t('invoice.digital.dispatchStarted', '請求書の送付処理を開始しました。'));
-        return updateInvoiceSentStatus(invoiceId).then(() => loadInvoices());
+    // #1126: ここでは顧客へメールを送らない。送付の承認申請（invoice.send）だけを行い、
+    // 承認完了後にサーバー側（InvoiceApprovalAdapter）がPDF添付メールを送る。
+    // 以前は dispatch（メール送信）を先に呼んでいたため、承認前・却下後でも顧客へ届いていた。
+    updateInvoiceSentStatus(invoiceId).then(() => {
+        SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
+        return loadInvoices();
     }).catch(error => {
-        // 送信受付に失敗したら「送付済」へ進めず、理由を画面に出す（#410）
         console.error(error);
         SES.toast.error(error.message || SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。'));
     });
@@ -1196,6 +1198,20 @@ function createReturnInvoice(invoiceId, invoiceNo) {
             if (data.code !== 200) {
                 SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。'));
                 return;
+            }
+            // #1145: 入金済みの原請求書を全額返還すると、入金は再請求した請求書へ
+            // 自動で振り替えられる。再請求しない（純粋取消）場合は返金が別途必要。
+            const paidWarning = document.getElementById('invoiceReturnPaidWarning');
+            const paidTotal = Number(data.data.paidTotal || 0);
+            if (paidWarning) {
+                if (paidTotal > 0) {
+                    paidWarning.textContent = SES.i18n.t('invoice.return.paidWarning',
+                        { amount: '¥' + paidTotal.toLocaleString() });
+                    paidWarning.classList.remove('d-none');
+                } else {
+                    paidWarning.textContent = '';
+                    paidWarning.classList.add('d-none');
+                }
             }
             invoiceReturnItems = data.data.items || [];
             const tbody = document.querySelector('#invoiceReturnItemsTable tbody');

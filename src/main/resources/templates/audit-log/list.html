@@ -38,6 +38,34 @@
                     </select>
                 </div>
                 <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.fromDate}">開始日</label>
+                    <input type="date" class="form-control bg-dark border-secondary text-light" id="searchFromDate">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.toDate}">終了日</label>
+                    <input type="date" class="form-control bg-dark border-secondary text-light" id="searchToDate">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.uriKeyword}">URI（部分一致）</label>
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchUriKeyword" th:placeholder="#{auditLog.placeholder.uriKeyword}" placeholder="/api/contracts">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.referenceType}">対象種別</label>
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchReferenceType">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.referenceId}">対象番号</label>
+                    <input type="number" min="1" class="form-control bg-dark border-secondary text-light" id="searchReferenceId">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label text-muted small" th:text="#{auditLog.filter.result}">結果</label>
+                    <select class="form-select bg-dark border-secondary text-light" id="searchResult">
+                        <option value="" th:text="#{common.label.all}">すべて</option>
+                        <option value="SUCCESS" th:text="#{auditLog.result.success}">成功</option>
+                        <option value="FAILURE" th:text="#{auditLog.result.failure}">失敗</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
                     <button type="submit" class="btn btn-outline-primary w-100">
                         <i class="bi bi-search me-1"></i><th:block th:text="#{common.btn.search}">検索</th:block>
                     </button>
