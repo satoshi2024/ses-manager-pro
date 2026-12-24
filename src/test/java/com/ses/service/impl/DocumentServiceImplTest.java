@@ -185,6 +185,32 @@ class DocumentServiceImplTest {
         assertEquals(1L, result.getId());
     }
 
+    /** #1247: 保存先の容量不足は汎用500ではなく保存場所の文言キーで返し、元の例外を cause に残す。 */
+    @Test
+    void registerGenerated_storageNoSpace_throwsStorageWriteFailedWithCause() {
+        when(documentVersionMapper.findByIdempotencyKey(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(null);
+        var io = new IOException("No space left on device");
+        doThrow(new com.ses.service.storage.DocumentStorageException("書き込み", "k", io))
+                .when(documentStorage).put(anyString(), any(InputStream.class), anyBoolean());
+
+        var req = DocumentRegisterRequest.builder()
+                .documentType("BP_ORDER")
+                .sourceType("GENERATED")
+                .businessKey("BP_ORDER:1")
+                .versionDiscriminator("1")
+                .direction("OUTGOING")
+                .build();
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                sut.registerGenerated(req, new ByteArrayInputStream("pdf".getBytes())));
+
+        assertEquals(500, ex.getCode());
+        assertEquals("error.file.storageWriteFailed", ex.getMessageKey());
+        assertTrue(com.ses.service.storage.DocumentStorageException.isNoSpace(ex));
+        verify(documentMapper, never()).insert(any(Document.class));
+    }
+
     @Test
     void registerGenerated_scanInfected_throws400ScanRejected() {
         when(fileScanner.scan(any(), any())).thenReturn(FileScanResult.infected("test"));

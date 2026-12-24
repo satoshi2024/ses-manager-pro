@@ -240,7 +240,7 @@ public class ExternalAccountApiController {
 
     @PostMapping("/systems")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
-    public ApiResult<ExternalAccountSystem> saveSystem(@RequestBody ExternalAccountSystem system) {
+    public ApiResult<ExternalAccountSystem> saveSystem(@jakarta.validation.Valid @RequestBody ExternalAccountSystem system) {
         ExternalAccountSystem saved = externalAccountService.saveSystem(system);
         return ApiResult.success(saved);
     }

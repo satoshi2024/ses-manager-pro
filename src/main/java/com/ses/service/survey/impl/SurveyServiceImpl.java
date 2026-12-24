@@ -89,6 +89,7 @@ public class SurveyServiceImpl implements SurveyService {
                                       List<QuestionDef> questions) {
         requireManagementRole();
         validateTemplate(templateKey, title, questions);
+        assertDescriptionLength(description);
         // 重複キーは一意制約違反の500ではなく業務エラーで返す（#289）。
         // 論理削除済み行との衝突は事前確認をすり抜けるため、下の catch でも同じエラーにする。
         Long existing = templateMapper.selectCount(new LambdaQueryWrapper<SurveyTemplate>()
@@ -123,6 +124,7 @@ public class SurveyServiceImpl implements SurveyService {
             throw BusinessException.of(400, "error.survey.templateNotDraft");
         }
         validateTemplate(template.getTemplateKey(), title, questions);
+        assertDescriptionLength(description);
         int version = template.getVersion() == null ? 0 : template.getVersion();
         int updated = templateMapper.update(null, new UpdateWrapper<SurveyTemplate>()
                 .eq("id", id).eq("version", version)
@@ -166,6 +168,10 @@ public class SurveyServiceImpl implements SurveyService {
         }
         if (title == null || title.isBlank()) {
             throw BusinessException.of(400, "error.survey.titleRequired");
+        }
+        // t_survey_campaign.title は VARCHAR(200)。超過は500にせず項目別400（#1251）。
+        if (title.trim().length() > 200) {
+            throw BusinessException.of(400, "error.survey.validation.titleTooLong");
         }
         if (periodFrom != null && periodTo != null && periodFrom.isAfter(periodTo)) {
             throw BusinessException.of(400, "error.survey.invalidPeriod");
@@ -722,12 +728,23 @@ public class SurveyServiceImpl implements SurveyService {
     // 内部
     // ----------------------------------------------------------------
 
+    /** m_survey_template.description は VARCHAR(1000)（#1251）。 */
+    private void assertDescriptionLength(String description) {
+        if (description != null && description.trim().length() > 1000) {
+            throw BusinessException.of(400, "error.survey.validation.descriptionTooLong");
+        }
+    }
+
     private void validateTemplate(String templateKey, String title, List<QuestionDef> questions) {
         if (templateKey == null || templateKey.isBlank() || templateKey.length() > 50) {
             throw BusinessException.of(400, "error.survey.templateKeyRequired");
         }
         if (title == null || title.isBlank()) {
             throw BusinessException.of(400, "error.survey.titleRequired");
+        }
+        // m_survey_template.title は VARCHAR(200)（#1251）。
+        if (title.trim().length() > 200) {
+            throw BusinessException.of(400, "error.survey.validation.titleTooLong");
         }
         if (questions == null || questions.isEmpty() || questions.size() > MAX_QUESTIONS) {
             throw BusinessException.of(400, "error.survey.questionsRequired");

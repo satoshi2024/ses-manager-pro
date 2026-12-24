@@ -120,12 +120,12 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="startCode"><th:block th:text="#{asset.inventory.modal.code}">棚卸しコード</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="startCode" required th:placeholder="#{asset.inventory.modal.codePlaceholder}" placeholder="例: INV-2026-H1">
+                                   id="startCode" required maxlength="64" th:placeholder="#{asset.inventory.modal.codePlaceholder}" placeholder="例: INV-2026-H1">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="startTitle"><th:block th:text="#{asset.inventory.modal.name}">棚卸し名称</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="startTitle" required th:placeholder="#{asset.inventory.modal.namePlaceholder}" placeholder="例: 2026年度上期 定期棚卸し">
+                                   id="startTitle" required maxlength="128" th:placeholder="#{asset.inventory.modal.namePlaceholder}" placeholder="例: 2026年度上期 定期棚卸し">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="startDate"><th:block th:text="#{asset.inventory.modal.targetDate}">基準日</th:block> <span class="text-danger">*</span></label>
@@ -167,7 +167,7 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedLocation}" for="checkObservedLocation">実地確認場所</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkObservedLocation" th:placeholder="#{asset.inventory.checkModal.observedLocationPlaceholder}" placeholder="確認した場所を入力">
+                                   id="checkObservedLocation" maxlength="128" th:placeholder="#{asset.inventory.checkModal.observedLocationPlaceholder}" placeholder="確認した場所を入力">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="checkDiscrepancyType"><th:block th:text="#{asset.inventory.checkModal.discrepancyType}">差異区分</th:block> <span class="text-danger">*</span></label>
@@ -181,12 +181,12 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.discrepancyReason}" for="checkDiscrepancyReason">差異理由</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkDiscrepancyReason" th:placeholder="#{asset.inventory.checkModal.discrepancyReasonPlaceholder}" placeholder="例: 拠点間移管の未申請">
+                                   id="checkDiscrepancyReason" maxlength="500" th:placeholder="#{asset.inventory.checkModal.discrepancyReasonPlaceholder}" placeholder="例: 拠点間移管の未申請">
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.resolutionAction}" for="checkResolutionAction">是正措置</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkResolutionAction" th:placeholder="#{asset.inventory.checkModal.resolutionActionPlaceholder}" placeholder="例: 台帳場所更新、返却手続き">
+                                   id="checkResolutionAction" maxlength="500" th:placeholder="#{asset.inventory.checkModal.resolutionActionPlaceholder}" placeholder="例: 台帳場所更新、返却手続き">
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">

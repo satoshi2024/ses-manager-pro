@@ -1,6 +1,7 @@
 package com.ses.service.storage.impl;
 
 import com.ses.service.storage.DocumentStorage;
+import com.ses.service.storage.DocumentStorageException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -71,7 +72,7 @@ public class LocalDocumentStorage implements DocumentStorage {
                 log.error("[LocalDocumentStorage] 部分書込みのcleanup失敗: target={} error={}",
                         target, cleanupError.getMessage());
             }
-            throw new RuntimeException("Storage書き込み失敗: " + key, e);
+            throw new DocumentStorageException("書き込み", key, e);
         }
     }
 
@@ -92,7 +93,7 @@ public class LocalDocumentStorage implements DocumentStorage {
                 log.debug("[LocalDocumentStorage] promote: src={} -> dest={}", src, dest);
             }
         } catch (IOException e) {
-            throw new RuntimeException("Storage昇格失敗: " + key, e);
+            throw new DocumentStorageException("昇格", key, e);
         }
     }
 

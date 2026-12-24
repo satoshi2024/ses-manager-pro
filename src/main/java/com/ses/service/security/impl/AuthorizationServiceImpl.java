@@ -143,6 +143,12 @@ public class AuthorizationServiceImpl implements AuthorizationService {
             }
             return legacyRoleAllows(role, actionKey);
         } catch (RuntimeException e) {
+            if (com.ses.common.util.InfrastructureFailures.isInfrastructureFailure(e)) {
+                // #1244: 接続pool枯渇等の基盤障害を「権限なし」に化けさせない。
+                // 呼び出し側（MenuPermissionFilter）が503で返し、アクセスは許可しない。
+                log.warn("action権限のDB判定が基盤障害で失敗しました: action={}", actionKey, e);
+                throw e;
+            }
             log.warn("action権限のDB判定に失敗したため拒否します: action={}", actionKey, e);
             return false;
         }

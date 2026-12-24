@@ -1,5 +1,6 @@
 package com.ses.dto.compliance;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -10,8 +11,11 @@ import java.time.LocalDate;
  */
 @Data
 public class ComplianceVerificationSourceRequest {
+    @Size(max = 50, message = "error.compliance.validation.sourceCodeTooLong")
     private String sourceCode;
+    @Size(max = 200, message = "error.compliance.validation.sourceNameTooLong")
     private String sourceName;
+    @Size(max = 1000, message = "error.compliance.validation.officialUrlTooLong")
     private String officialUrl;
     private Boolean enabled;
     private LocalDate effectiveFrom;

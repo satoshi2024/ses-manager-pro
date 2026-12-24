@@ -412,7 +412,7 @@ public class NotificationServiceImpl implements NotificationService {
                 outboxId = notificationOutboxService.enqueue(notification);
                 if (outboxId != null && dispatchAfterCommit) {
                     final Long dispatchOutboxId = outboxId;
-                    Runnable dispatch = () -> notificationOutboxService.dispatchOne(dispatchOutboxId);
+                    Runnable dispatch = () -> notificationOutboxService.dispatchOneAsync(dispatchOutboxId);
                     if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
                         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                                 new org.springframework.transaction.support.TransactionSynchronization() {

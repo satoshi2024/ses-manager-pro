@@ -41,7 +41,7 @@ public class LicenseApiController {
 
     @PostMapping("/plans")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
-    public ApiResult<LicensePlan> savePlan(@RequestBody LicensePlan plan) {
+    public ApiResult<LicensePlan> savePlan(@jakarta.validation.Valid @RequestBody LicensePlan plan) {
         Long currentUserId = SecurityUtils.currentUserId();
         LicensePlan saved = licenseService.savePlan(plan, currentUserId);
         return ApiResult.success(saved);

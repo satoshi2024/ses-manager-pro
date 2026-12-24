@@ -15,6 +15,39 @@ window.SES_staffing = (function () {
         return (window.SES && SES.i18n && SES.i18n.t) ? SES.i18n.t(key) : fallback;
     };
 
+    /** 過配賦例外の承認状態バッジ（却下は承認待ちと区別する。#1246）。 */
+    function approvalBadge(alloc) {
+        if (alloc.approvalStatus === 'approved') {
+            return '<span class="badge bg-success text-light ms-1">' + t('staffing.timeline.approval.approved', '承認済') + '</span>';
+        }
+        if (alloc.approvalStatus === 'rejected') {
+            return '<span class="badge bg-danger text-light ms-1">' + t('staffing.timeline.approval.rejected', '却下') + '</span>';
+        }
+        if (alloc.approvalStatus === 'requested' || alloc.approvalStatus === 'in_review' || alloc.approvalStatus === 'returned') {
+            return '<span class="badge bg-warning text-dark ms-1">' + t('staffing.timeline.approval.pending', '承認待ち') + '</span>';
+        }
+        return '';
+    }
+
+    /**
+     * 過配賦例外の承認申請ボタン（#1246）。例外理由のある下書きで、未申請・却下・
+     * 取下げ・競合のときに出す。保存時点では過配賦でなくても、他の配置が先に確定
+     * すれば確定時点で過配賦になるため、保存し直さなくてもその場で（再）申請できる。
+     */
+    function btnRequestApproval(alloc, cls) {
+        const isActual = alloc.sourceContractId != null;
+        const pending = ['requested', 'in_review', 'returned'].includes(alloc.approvalStatus);
+        if (isActual || alloc.status !== STATUS_DRAFT || !alloc.exceptionReason
+                || alloc.approvalStatus === 'approved' || pending) {
+            return '';
+        }
+        const label = alloc.approvalStatus === 'rejected'
+            ? t('staffing.timeline.rerequestApproval', '再申請')
+            : t('staffing.timeline.requestApproval', '承認申請');
+        return '<button type="button" class="btn btn-sm btn-outline-warning py-0 px-1 ' + cls + '" data-alloc-id="'
+            + alloc.id + '">' + label + '</button>';
+    }
+
     // ---------------- 配置モーダル（共有） ----------------
 
     let modalEngineerId = null;   // 保存先の要員ID
@@ -205,6 +238,25 @@ window.SES_staffing = (function () {
         });
     }
 
+    /** 過配賦例外の承認申請（却下後の再申請を含む。#1246）。 */
+    function requestExceptionApproval(allocationId, engineerId) {
+        $.ajax({
+            url: '/api/engineers/' + engineerId + '/allocations/' + allocationId + '/exception-approval',
+            method: 'POST',
+            success: function (res) {
+                if (res.code !== 200) {
+                    Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
+                    return;
+                }
+                Toast.success(t('staffing.msg.approvalRequested', '過配賦例外の承認を申請しました。承認後に確定してください'));
+                reloadCurrentView();
+            },
+            error: function (xhr) {
+                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
+            }
+        });
+    }
+
     function discardAllocation(allocationId, engineerId) {
         Swal.fire({
             title: t('staffing.confirm.discardTitle', '配置を破棄しますか'),
@@ -325,9 +377,8 @@ window.SES_staffing = (function () {
         const isDraft = alloc.status === STATUS_DRAFT;
         const statusClass = isActual ? 'bg-success' : (isDraft ? 'bg-warning text-dark' : 'bg-primary');
         const statusLabel = isActual ? t('staffing.timeline.actual', '実績') : (isDraft ? t('staffing.timeline.draft', '下書き') : t('staffing.timeline.plan', '計画'));
-        const approval = alloc.approvalStatus === 'approved'
-            ? '<span class="badge bg-success text-light ms-1">' + t('staffing.timeline.approval.approved', '承認済') + '</span>'
-            : (alloc.approvalStatus ? '<span class="badge bg-warning text-dark ms-1">' + t('staffing.timeline.approval.pending', '承認待ち') + '</span>' : '');
+        const approval = approvalBadge(alloc);
+        const btnApproval = btnRequestApproval(alloc, 'staff-alloc-request-approval');
         const btnEdit = isActual ? '' :
             '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 staff-alloc-edit" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.edit', '編集') + '"><i class="bi bi-pencil"></i></button>';
         const btnConfirm = isActual || !isDraft ? '' :
@@ -353,7 +404,7 @@ window.SES_staffing = (function () {
                 '    <span class="text-white fw-bold">' + SES.escapeHtml(alloc.engineerName || '—') + '</span>' +
                 '    <span class="badge ' + statusClass + ' ms-1">' + statusLabel + '</span>' + approval +
                 '  </div>' +
-                '  <div class="d-flex gap-1 flex-shrink-0">' + btnEdit + btnConfirm + btnDiscard + '</div>' +
+                '  <div class="d-flex gap-1 flex-shrink-0">' + btnApproval + btnEdit + btnConfirm + btnDiscard + '</div>' +
                 '</div>' +
                 '<div class="text-muted">' + SES.escapeHtml(alloc.allocationType || '') + ' ' +
                 (alloc.allocationPercent != null ? alloc.allocationPercent : '') + '% · ' +
@@ -441,6 +492,10 @@ window.SES_staffing = (function () {
         $(document).on('click', '.staff-alloc-confirm', function () {
             const alloc = cardDataOf($(this).data('alloc-id'));
             confirmAllocation(alloc.id, alloc.engineerId);
+        });
+        $(document).on('click', '.staff-alloc-request-approval', function () {
+            const alloc = cardDataOf($(this).data('alloc-id'));
+            requestExceptionApproval(alloc.id, alloc.engineerId);
         });
         $(document).on('click', '.staff-alloc-discard', function () {
             const alloc = cardDataOf($(this).data('alloc-id'));
@@ -622,9 +677,8 @@ window.SES_staffing = (function () {
             const isDraft = alloc.status === STATUS_DRAFT;
             const statusClass = isActual ? 'bg-success' : (isDraft ? 'bg-warning text-dark' : 'bg-primary');
             const statusLabel = isActual ? t('staffing.timeline.actual', '実績') : (isDraft ? t('staffing.timeline.draft', '下書き') : t('staffing.timeline.plan', '計画'));
-            const approval = alloc.approvalStatus === 'approved'
-                ? '<span class="badge bg-success text-light ms-1">' + t('staffing.timeline.approval.approved', '承認済') + '</span>'
-                : (alloc.approvalStatus ? '<span class="badge bg-warning text-dark ms-1">' + t('staffing.timeline.approval.pending', '承認待ち') + '</span>' : '');
+            const approval = approvalBadge(alloc);
+            const btnApproval = btnRequestApproval(alloc, 'st-request-approval');
             const btnEdit = isActual ? '' :
                 '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 st-edit" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.edit', '編集') + '"><i class="bi bi-pencil"></i></button>';
             const btnConfirm = isActual || !isDraft ? '' :
@@ -647,7 +701,7 @@ window.SES_staffing = (function () {
                 (alloc.exceptionReason ? ' · <span class="text-warning">' + SES.escapeHtml(alloc.exceptionReason) + '</span>' : '') +
                 '    </div>' +
                 '  </div>' +
-                '  <div class="d-flex gap-1 flex-shrink-0">' + btnEdit + btnConfirm + btnDiscard + '</div>' +
+                '  <div class="d-flex gap-1 flex-shrink-0">' + btnApproval + btnEdit + btnConfirm + btnDiscard + '</div>' +
                 '</div>'
             );
         });
@@ -657,6 +711,9 @@ window.SES_staffing = (function () {
         });
         $body.find('.st-confirm').on('click', function () {
             confirmAllocation(Number($(this).data('alloc-id')), timelineEngineerId);
+        });
+        $body.find('.st-request-approval').on('click', function () {
+            requestExceptionApproval(Number($(this).data('alloc-id')), timelineEngineerId);
         });
         $body.find('.st-discard').on('click', function () {
             discardAllocation(Number($(this).data('alloc-id')), timelineEngineerId);

@@ -1,5 +1,6 @@
 package com.ses.dto.compliance;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -9,6 +10,8 @@ import lombok.Data;
 @Data
 public class ComplianceQualificationRequest {
     private Long reviewerTypeId;
+    @Size(max = 255, message = "error.compliance.validation.registrationIdentifierMaskedSnapshotTooLong")
     private String registrationIdentifierMaskedSnapshot;
+    @Size(max = 200, message = "error.compliance.validation.registrationIdentifierLabelTooLong")
     private String registrationIdentifierLabel;
 }

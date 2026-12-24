@@ -53,6 +53,7 @@ public final class SafeErrorPolicy {
             "error.contract.statusTransitionInvalid", "error.quotation.statusTransitionInvalid",
             "error.workRecord.statusTransitionInvalid", "error.opportunity.statusTransitionInvalid",
             "error.order.statusTransitionInvalid", "error.order.notEditable",
+            "error.order.conditionDiffApprovalNotReady",
             "error.order.deleteNotAllowed", "error.order.contractNotAllowed", "error.order.ackNotAllowed",
             "error.acceptance.statusTransitionInvalid", "error.attendance.invalidTransition",
             "error.leave.invalidTransition", "error.staffing.invalidTransition",
@@ -74,6 +75,8 @@ public final class SafeErrorPolicy {
             "準備中", "終了", "解約",
             "応募受付", "書類選考", "一次面談", "最終面談", "内定", "内定辞退", "入社", "不採用",
             "下書き", "受領確認", "注文請提出", "契約化", "完了", "取消",
+            // サーバ固定の操作ラベル（状態遷移の到達先として差し込む。#1245・#1246）
+            "条件差分承認", "承認申請",
             "入力中", "提出済", "差戻し", "確定", "検収済", "未提出",
             // 請求・見積・商談・提案
             "一部入金", "入金済", "支払済", "未払", "未消込", "未送付", "送付済", "発行済", "一部返還", "返還済",

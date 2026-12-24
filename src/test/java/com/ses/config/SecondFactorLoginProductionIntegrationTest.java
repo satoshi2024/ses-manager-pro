@@ -2300,7 +2300,7 @@ class SecondFactorLoginProductionIntegrationTest {
             logger.detachAppender(logged);
         }
         assertThat(threads).isNotEmpty().allMatch(name -> name.startsWith("async-"));
-        org.mockito.Mockito.verify(notificationOutboxService, org.mockito.Mockito.never()).dispatchOne(any());
+        org.mockito.Mockito.verify(notificationOutboxService, org.mockito.Mockito.never()).dispatchOneAsync(any());
         assertThat(logged.list).extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).isEmpty();
         List<Map<String, Object>> notices = jdbc.queryForList("SELECT id FROM t_notification WHERE recipient_user_id = ? "
                 + "AND dedupe_key LIKE 'SECURITY:ACTIVATION_COMPLETED:%'", userId(SALES));

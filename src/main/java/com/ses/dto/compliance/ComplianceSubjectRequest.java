@@ -1,5 +1,6 @@
 package com.ses.dto.compliance;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -7,7 +8,10 @@ import lombok.Data;
  */
 @Data
 public class ComplianceSubjectRequest {
+    @Size(max = 100, message = "error.compliance.validation.subjectCodeTooLong")
     private String subjectCode;
+    @Size(max = 200, message = "error.compliance.validation.displayNameTooLong")
     private String displayName;
+    @Size(max = 200, message = "error.compliance.validation.organizationNameTooLong")
     private String organizationName;
 }

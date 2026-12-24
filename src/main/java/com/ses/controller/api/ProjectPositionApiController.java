@@ -1,5 +1,6 @@
 package com.ses.controller.api;
 
+import com.ses.common.exception.BusinessException;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.staffing.PositionBoardDto;
 import com.ses.entity.ProjectPosition;
@@ -63,7 +64,9 @@ public class ProjectPositionApiController {
     public ApiResult<ProjectPosition> update(@PathVariable Long projectId, @PathVariable Long positionId,
                                              @Valid @RequestBody ProjectPosition position) {
         dataScopeService.assertAllowedProject(projectId);
+        findOwnedOrThrow(projectId, positionId);
         position.setId(positionId);
+        position.setProjectId(projectId);
         return ApiResult.success(positionService.update(position));
     }
 
@@ -72,6 +75,7 @@ public class ProjectPositionApiController {
     public ApiResult<ProjectPosition> changeStatus(@PathVariable Long projectId, @PathVariable Long positionId,
                                                    @RequestBody Map<String, String> body) {
         dataScopeService.assertAllowedProject(projectId);
+        findOwnedOrThrow(projectId, positionId);
         String status = body == null ? null : body.get("status");
         return ApiResult.success(positionService.changeStatus(positionId, status));
     }
@@ -80,7 +84,21 @@ public class ProjectPositionApiController {
     @DeleteMapping("/{projectId}/positions/{positionId}")
     public ApiResult<Boolean> delete(@PathVariable Long projectId, @PathVariable Long positionId) {
         dataScopeService.assertAllowedProject(projectId);
+        findOwnedOrThrow(projectId, positionId);
         positionService.delete(positionId);
         return ApiResult.success(true);
+    }
+
+    /**
+     * 指定IDのポジションがURLの案件に属することを確認して返す（#1250）。
+     * 属さない／存在しない場合は404。担当案件のURLに担当外案件のポジションIDを
+     * 組み合わせて更新・状態遷移・削除できてしまうIDORを防ぐ（経歴・フォロー記録と同じガード）。
+     */
+    private ProjectPosition findOwnedOrThrow(Long projectId, Long positionId) {
+        ProjectPosition existing = positionService.get(positionId);
+        if (existing == null || !projectId.equals(existing.getProjectId())) {
+            throw BusinessException.of(404, "error.staffing.positionNotFound");
+        }
+        return existing;
     }
 }

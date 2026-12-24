@@ -426,8 +426,8 @@ function renderPolicy(mappingId, m) {
         <div id="policyGroups" class="mt-2"></div>`;
     if (canManage && isDraft) {
         html += `<div class="mt-3 d-flex gap-2 flex-wrap">
-            <input id="newGroupCode" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.groupCode', 'グループコード'))}" style="max-width:180px">
-            <input id="newGroupName" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.displayName', '表示名'))}" style="max-width:180px">
+            <input id="newGroupCode" maxlength="100" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.groupCode', 'グループコード'))}" style="max-width:180px">
+            <input id="newGroupName" maxlength="200" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.displayName', '表示名'))}" style="max-width:180px">
             <button class="btn btn-sm btn-outline-primary" onclick="createPolicyGroup(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addGroup', 'グループ追加'))}</button>
             <button class="btn btn-sm btn-outline-warning" onclick="freezeMapping(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.freezeProvisional', '仮レビューへ凍結'))}</button>
         </div>`;
@@ -561,9 +561,10 @@ function gateSelectHtml(id, labelKey, labelFallback, width) {
         + ` aria-label="${label}" title="${label}"><option value="">${SES.escapeHtml(SES.i18n.t('js.common.loading', '読み込み中...'))}</option></select>`;
 }
 
-function gateInputHtml(id, placeholderKey, placeholderFallback, width) {
+function gateInputHtml(id, placeholderKey, placeholderFallback, width, maxLength) {
     const ph = SES.escapeHtml(SES.i18n.t(placeholderKey, placeholderFallback));
-    return `<input id="${id}" class="form-control form-control-sm bg-dark text-light" placeholder="${ph}" aria-label="${ph}" style="max-width:${width || 140}px">`;
+    const max = maxLength ? ` maxlength="${maxLength}"` : '';
+    return `<input id="${id}" class="form-control form-control-sm bg-dark text-light" placeholder="${ph}" aria-label="${ph}" style="max-width:${width || 140}px"${max}>`;
 }
 
 // 先頭に「〜を選択」の空選択肢を置き、items を label で並べる。再読込時は選択中の値を保つ。
@@ -875,8 +876,8 @@ function loadExternalReviewTab() {
             ${gateSelectHtml('extMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 280)}
             ${gateSelectHtml('extGroupId', 'compliance.gate.select.group', '審査要件グループを選択', 240)}
             ${gateSelectHtml('extTypeId', 'compliance.gate.select.reviewerType', '確認者種別を選択', 240)}
-            ${gateInputHtml('extName', 'compliance.gate.external.name', '氏名', 140)}
-            ${gateInputHtml('extOrg', 'compliance.gate.external.organization', '組織', 140)}
+            ${gateInputHtml('extName', 'compliance.gate.external.name', '氏名', 140, 200)}
+            ${gateInputHtml('extOrg', 'compliance.gate.external.organization', '組織', 140, 255)}
             ${gateInputHtml('extCredential', 'compliance.gate.external.credential', '資格登録情報', 160)}
             <button class="btn btn-sm btn-outline-primary" onclick="submitExternalReview()">${SES.escapeHtml(SES.i18n.t('compliance.gate.external.submit', '提出登録'))}</button>
         </div>
@@ -955,9 +956,9 @@ function loadVerificationTab() {
                 <option value="FAILED">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.failed', '不合格'))}</option>
                 <option value="INCONCLUSIVE">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.inconclusive', '判定保留'))}</option>
             </select>
-            ${gateInputHtml('verMethod', 'compliance.gate.verification.method', '確認手法コード（候補から選択可）', 200)}
-            ${gateInputHtml('verSource', 'compliance.gate.verification.source', '照会元コード（候補から選択可）', 200)}
-            ${gateInputHtml('verSourceName', 'compliance.gate.verification.sourceName', '照会元名称', 160)}
+            ${gateInputHtml('verMethod', 'compliance.gate.verification.method', '確認手法コード（候補から選択可）', 200, 50)}
+            ${gateInputHtml('verSource', 'compliance.gate.verification.source', '照会元コード（候補から選択可）', 200, 50)}
+            ${gateInputHtml('verSourceName', 'compliance.gate.verification.sourceName', '照会元名称', 160, 200)}
             ${gateInputHtml('verRegId', 'compliance.gate.verification.registrationId', '登録識別子（任意）', 160)}
             ${gateEvidencePickerHtml('ver')}
             <button class="btn btn-sm btn-outline-primary" id="btnRecordVerification" onclick="submitVerification()">${SES.escapeHtml(SES.i18n.t('compliance.gate.verification.record', '記録'))}</button>
