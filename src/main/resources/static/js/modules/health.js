@@ -128,7 +128,7 @@
                 + table([t('health.field.version'), t('health.field.decidedOn'), t('health.field.notifiedOn'), ''],
                     (data.policies || []).map(function (p) {
                         return '<tr><td>' + esc(p.versionLabel) + '</td><td>' + esc(p.decidedOn) + '</td><td>' + esc(p.notifiedOn) + '</td><td>'
-                            + (p.documentId ? link('/api/health-workers/policies/' + p.id + '/download', t('health.document.download')) : '') + '</td></tr>';
+                            + (p.documentId ? link('/api/health-workers/policies/' + p.id + '/download', t('health.document.open')) : '') + '</td></tr>';
                     }))
                 + '<form id="policyForm" class="row g-2" enctype="multipart/form-data">'
                 + field('polVersion', t('health.field.version')) + field('polDecided', t('health.field.decidedOn'), 'date')
@@ -750,7 +750,7 @@
             + '<form id="ruleDocForm" class="row g-2 mt-2"><div class="col-md-4"><label class="form-label small" for="ruleDoc">' + esc(t('health.stress.rule')) + '</label>'
             + '<input class="form-control form-control-sm" id="ruleDoc" type="file" accept="application/pdf"></div>'
             + '<div class="col-md-5 align-self-end"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.document.upload')) + '</button> '
-            + (r.ruleDocumentId ? link('/api/stress-checks/' + r.id + '/rule-document/download', t('health.document.download')) : '')
+            + (r.ruleDocumentId ? link('/api/stress-checks/' + r.id + '/rule-document/download', t('health.document.open')) : '')
             + '</div></form><hr>';
     }
     function bindRoundEdit(v) {
