@@ -2380,7 +2380,7 @@ public class HealthServiceImpl {
                     round.getFinishedDate().plusYears(1));
             if (days == 90 || days == 30) {
                 for (Long userId : groupMemberIds("stress-check-operator")) {
-                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + days, NotificationLinks.HEALTH);
+                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + days, NotificationLinks.HEALTH_STRESS);
                 }
                 sent++;
             }
