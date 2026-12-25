@@ -143,6 +143,10 @@
                     ? ' <span class="badge bg-success">' + esc(t('laborCondition.noticeDelivered', '通知書交付済み')) + '</span>'
                     : ' <span class="badge bg-warning text-dark">' + esc(t('laborCondition.noticeUndelivered', '通知書未交付')) + '</span>')
                 : '';
+            const revert = item.status === 'DRAFT' && item.remarks
+                && item.remarks.indexOf('【自動作成】') >= 0
+                ? ' <span class="badge bg-warning text-dark">'
+                    + esc(t('laborCondition.revertDraft', '復帰版（自動作成）')) + '</span>' : '';
             const changed = (item.changedFields && item.changedFields.length)
                 ? '<div class="text-muted small">' + esc(t('laborCondition.changedFields', '前の版との違い'))
                     + ': ' + esc(item.changedFields.join(', ')) + '</div>' : '';
@@ -162,7 +166,7 @@
             }
             return '<li class="list-group-item bg-transparent text-light py-3">'
                 + '<div class="d-flex justify-content-between align-items-start gap-2"><div>'
-                + status + current + notice
+                + status + current + notice + revert
                 + ' <span class="fw-bold">' + esc(t('laborCondition.reason.' + item.revisionReason, item.revisionReason)) + '</span>'
                 + ' <span class="text-muted small">' + esc(item.effectiveFrom || '-') + ' 〜 ' + esc(item.effectiveTo || '-') + '</span>'
                 + '<div class="small">' + esc(t('laborCondition.term.' + item.termType, item.termType || ''))
@@ -351,7 +355,20 @@
                 url: '/api/labor-conditions/' + id + '/confirm?version=' + item.version,
                 method: 'POST',
                 success: function (res) {
-                    if (res.code === 200) load(); else Toast.error(res.message);
+                    if (res.code !== 200) { Toast.error(res.message); return; }
+                    load();
+                    if (res.data && res.data.revertDraftId) {
+                        const created = res.data.revertDraftCreated === true;
+                        const message = t(created
+                            ? 'laborCondition.revertDraftCreated'
+                            : 'laborCondition.revertDraftExists',
+                            created
+                                ? 'この版の終了後（{0}〜）に有効な労働条件が無くなるため、元の条件に戻す復帰版の下書きを自動作成しました。内容を確認して確定してください。'
+                                : 'この版の終了後（{0}〜）に有効な労働条件が無くなります。既にある下書きを確認して確定してください。')
+                            .replace('{0}', res.data.revertDraftEffectiveFrom || '');
+                        if (window.Swal) Swal.fire({icon: 'warning', text: message});
+                        else Toast.error(message);
+                    }
                 },
                 error: function (xhr) {
                     Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');

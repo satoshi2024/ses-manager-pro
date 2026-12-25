@@ -57,6 +57,10 @@ class CloudFormationRulesTest {
             "MailEnabled=true;SmtpHost=smtp.example.com|MailFrom を書いて",
             "FreeeEnabled=true;FreeeRedirectUri=https://ses.example.com/f|FreeeClientId を書いて",
             "FreeeEnabled=true;FreeeClientId=client|FreeeRedirectUri を書いて",
+            "CalendarGoogleEnabled=true;CalendarGoogleRedirectUri=https://ses.example.com/g|CalendarGoogleClientId を書いて",
+            "CalendarGoogleEnabled=true;CalendarGoogleClientId=g|CalendarGoogleRedirectUri を書いて",
+            "CalendarMicrosoftEnabled=true;CalendarMicrosoftRedirectUri=https://ses.example.com/m|CalendarMicrosoftClientId を書いて",
+            "CalendarMicrosoftEnabled=true;CalendarMicrosoftClientId=m|CalendarMicrosoftRedirectUri を書いて",
             "ClamavProxyServer=proxy.example.com|両方を書くか、両方を空",
             "ClamavProxyPort=3128|両方を書くか、両方を空",
             "AppSubnetA=subnet-0a1b00000000000a1|ALB の subnet と app の subnet は、別の物",
@@ -287,6 +291,7 @@ class CloudFormationRulesTest {
         List<String> observed = new ArrayList<>();
         for (Map<String, String> wrong : List.of(with(steady(), "Phase", "Bootstrap", "SchedulerEnabled", "true", "PrivacyTrustAnchorFile",
                         "/app/privacy-trust/trust.json", "ClientCidr2", "0.0.0.0/0", "ClamavProxyPort", "3128", "MailEnabled", "true", "FreeeEnabled", "true",
+                        "CalendarGoogleEnabled", "true", "CalendarMicrosoftEnabled", "true",
                         "AlbSubnetB", CfnFixtures.ALB_A, "AppSubnetA", CfnFixtures.ALB_A, "AppSubnetB", CfnFixtures.ALB_A),
                 with(bootstrap(), "Phase", "Steady"),
                 // 追加の機能と準備の task

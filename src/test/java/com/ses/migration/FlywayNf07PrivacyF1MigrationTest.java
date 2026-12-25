@@ -331,7 +331,9 @@ class FlywayNf07PrivacyF1MigrationTest {
 
         try (Connection connection = UPGRADE.createConnection(""); Statement st = connection.createStatement()) {
             assertPrivacySeed(st, "default", 7);
-            assertPrivacySeed(st, "tenant-x", 0);
+            // tenant-x にも role-admin があるため、V272 が health-officer・stress-check-operator と
+            // その privacy.* deny 2件を足す（無効な role-admin でも対象）
+            assertPrivacySeed(st, "tenant-x", 2);
             assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                     + "ON g.id = a.group_id WHERE g.group_key='role-sales' AND g.tenant_id='default' "
                     + "AND a.action_key='privacy.*' AND a.deny_flag=1 AND a.deleted_flag=0"),
@@ -417,8 +419,8 @@ class FlywayNf07PrivacyF1MigrationTest {
     }
 
     /**
-     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件、V262 の派遣の8表（#1210）。V203 の機能の開放の2件は
-     * V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
+     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件、V262 の派遣の8表（#1210）、
+     * V266〜V275 の22件。V203 の機能の開放の2件は V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
      */
     private static final long CATALOG_FIXED_ELEMENTS = 67L;
 

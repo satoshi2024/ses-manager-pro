@@ -66,7 +66,7 @@ class CloudFormationReadmeTest {
             }
         }
         assertThat(documented).isEqualTo(expected);
-        assertThat(text()).contains("Secrets Manager（既定で 17 個と、DB の管理者の 1 個）").contains("自動の 13 個に値があり");
+        assertThat(text()).contains("Secrets Manager（既定で 19 個と、DB の管理者の 1 個）").contains("自動の 13 個に値があり");
     }
 
     @Test

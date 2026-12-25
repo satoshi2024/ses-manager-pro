@@ -443,6 +443,294 @@ class LaborConditionApiTest {
         assertEquals("2026-09-30", effectiveToOf(firstId));
     }
 
+    private long copyDraft(long sourceId, String reason, String effectiveFrom) throws Exception {
+        String copied = mockMvc.perform(post("/api/labor-conditions/" + sourceId + "/copy")
+                        .param("revisionReason", reason)
+                        .param("effectiveFrom", effectiveFrom).with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(copied).path("data").path("id").asLong();
+    }
+
+    /** 無期の版（2026-10-01〜、賃金40万円）を確定して返す。 */
+    private long confirmIndefinite(long engineerId) throws Exception {
+        String indefinite = fullBody("engineerId", engineerId, "HIRE")
+                .replace("\"effectiveFrom\":\"2026-04-01\"", "\"effectiveFrom\":\"2026-10-01\"")
+                .replace("\"effectiveTo\":\"2027-03-31\"", "\"effectiveTo\":null")
+                .replace("\"termType\":\"FIXED_TERM\"", "\"termType\":\"INDEFINITE\"")
+                .replace("\"contractEndDate\":\"2027-03-31\"", "\"contractEndDate\":null");
+        return createAndConfirm(indefinite);
+    }
+
+    /** 2027-02-01〜2027-03-31 の期間限定の変更版（賃金45万円）の下書きを作って返す。 */
+    private long shortChangeDraft(long engineerId, long sourceId) throws Exception {
+        long changeId = copyDraft(sourceId, "CHANGE", "2027-02-01");
+        String update = fullBody("engineerId", engineerId, "CHANGE")
+                .replace("\"effectiveFrom\":\"2026-04-01\"", "\"effectiveFrom\":\"2027-02-01\"")
+                .replace("\"termType\":\"FIXED_TERM\"", "\"termType\":\"INDEFINITE\"")
+                .replace("\"contractEndDate\":\"2027-03-31\"", "\"contractEndDate\":null")
+                .replace("\"wageAmount\":400000", "\"wageAmount\":450000")
+                .replace("\"allowances\"", "\"version\":0,\"allowances\"");
+        mockMvc.perform(put("/api/labor-conditions/" + changeId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isOk());
+        return changeId;
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 期間の短い変更版を確定すると元の条件に戻す復帰版の下書きができる() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.revertDraftCreated").value(true))
+                .andExpect(jsonPath("$.data.revertDraftEffectiveFrom").value("2027-04-01"))
+                .andReturn().getResponse().getContentAsString();
+        long revertId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftId").asLong();
+        assertEquals("2027-01-31", effectiveToOf(firstId));
+
+        // 復帰版は元の条件（賃金40万円・手当）を継承した下書きで、終了日は無い。
+        mockMvc.perform(get("/api/labor-conditions/" + revertId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.revisionReason").value("CHANGE"))
+                .andExpect(jsonPath("$.data.previousId").value(changeId))
+                .andExpect(jsonPath("$.data.effectiveFrom").value("2027-04-01"))
+                .andExpect(jsonPath("$.data.effectiveTo").doesNotExist())
+                .andExpect(jsonPath("$.data.wageAmount").value(400000))
+                .andExpect(jsonPath("$.data.remarks", containsString("自動作成")))
+                .andExpect(jsonPath("$.data.allowances[0].name").value("通勤手当"));
+
+        // 確定すれば4月1日以降も有効な版があり、期間が空かない。
+        mockMvc.perform(post("/api/labor-conditions/" + revertId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.revertDraftId").doesNotExist());
+        mockMvc.perform(get("/api/labor-conditions")
+                        .param("engineerId", String.valueOf(engineerId))
+                        .param("asOf", "2027-03-31"))
+                .andExpect(jsonPath("$.data.items[0].id").value(changeId));
+        mockMvc.perform(get("/api/labor-conditions")
+                        .param("engineerId", String.valueOf(engineerId))
+                        .param("asOf", "2027-04-01"))
+                .andExpect(jsonPath("$.data.items[0].id").value(revertId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 変更版の終了日が元の版と同じなら復帰版の下書きはできない() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        long changeId = copyDraft(firstId, "CHANGE", "2026-10-01");
+        mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.revertDraftId").doesNotExist());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 空く期間を覆う下書きが既にあれば重ねて作らない() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        long existingDraftId = copyDraft(firstId, "CHANGE", "2027-04-01");
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.revertDraftCreated").value(false))
+                .andExpect(jsonPath("$.data.revertDraftId").value(existingDraftId));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 後続の確定版がある場合は復帰版がその前日で終わる() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        jdbcTemplate.update("INSERT INTO t_labor_condition (tenant_id, engineer_id, "
+                + "revision_reason, effective_from, status, term_type, contract_start_date, "
+                + "work_start_time, work_end_time) VALUES "
+                + "('default', ?, 'CHANGE', '2027-06-01', 'CONFIRMED', 'INDEFINITE', "
+                + "'2026-10-01', '09:00', '18:00')", engineerId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.revertDraftCreated").value(true))
+                .andReturn().getResponse().getContentAsString();
+        long revertId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftId").asLong();
+        assertEquals("2027-05-31", effectiveToOf(revertId));
+    }
+
+    /** 期間限定の変更版（version 1）を確定し、応答本文を返す。 */
+    private String confirmShortChange(long changeId) throws Exception {
+        return mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    private long revertDraftIdOf(String confirmed) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftId").asLong();
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 空く期間の途中までしか覆わない下書きがあっても残りの復帰版ができる() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        // 2027-04-01〜2027-05-31 だけを覆う下書き（6月以降は空く）。
+        long partialDraftId = copyDraft(firstId, "CHANGE", "2027-04-01");
+        jdbcTemplate.update("UPDATE t_labor_condition SET effective_to='2027-05-31' WHERE id=?",
+                partialDraftId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        long revertId = revertDraftIdOf(confirmed);
+        assertEquals(true, new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftCreated").asBoolean());
+        // 復帰版は覆えていない残り（2027-06-01〜、終了日なし）だけ。
+        mockMvc.perform(get("/api/labor-conditions/" + revertId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.effectiveFrom").value("2027-06-01"))
+                .andExpect(jsonPath("$.data.effectiveTo").doesNotExist())
+                .andExpect(jsonPath("$.data.wageAmount").value(400000));
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 空く期間の途中までしか覆わない確定版があっても残りの復帰版ができる() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        // 2027-04-01〜2027-05-31 の確定版（6月以降は空く）。
+        jdbcTemplate.update("INSERT INTO t_labor_condition (tenant_id, engineer_id, "
+                + "revision_reason, effective_from, effective_to, status, term_type, "
+                + "contract_start_date, work_start_time, work_end_time) VALUES "
+                + "('default', ?, 'CHANGE', '2027-04-01', '2027-05-31', 'CONFIRMED', "
+                + "'INDEFINITE', '2026-10-01', '09:00', '18:00')", engineerId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        long revertId = revertDraftIdOf(confirmed);
+        mockMvc.perform(get("/api/labor-conditions/" + revertId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.effectiveFrom").value("2027-06-01"))
+                .andExpect(jsonPath("$.data.effectiveTo").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 開始日が確定した版以前で確定できない下書きはカバーとして数えない() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        // 変更版と同じ 2027-02-01 開始で無期の下書き。4月以降も覆う形だが、
+        // 確定しようとすると変更版（同日開始）と重なって断られる。
+        copyDraft(firstId, "CHANGE", "2027-02-01");
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        long revertId = revertDraftIdOf(confirmed);
+        assertEquals(true, new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftCreated").asBoolean());
+        mockMvc.perform(get("/api/labor-conditions/" + revertId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.effectiveFrom").value("2027-04-01"))
+                .andExpect(jsonPath("$.data.effectiveTo").doesNotExist());
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 下書きが連続して最後まで覆えば重ねて作らない() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        // 2027-04-01〜2027-05-31 と 2027-06-01〜（無期）の下書きで連続して覆う。
+        long firstDraftId = copyDraft(firstId, "CHANGE", "2027-04-01");
+        jdbcTemplate.update("UPDATE t_labor_condition SET effective_to='2027-05-31' WHERE id=?",
+                firstDraftId);
+        copyDraft(firstId, "CHANGE", "2027-06-01");
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        assertEquals(false, new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftCreated").asBoolean());
+        assertEquals(firstDraftId, revertDraftIdOf(confirmed));
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 元の版の終了日まで覆う下書きがあれば復帰版はできない() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        // 元の版は 2027-05-31 まで。2027-04-01〜2027-05-31 の下書きで最後まで覆える。
+        jdbcTemplate.update("UPDATE t_labor_condition SET effective_to='2027-05-31' WHERE id=?",
+                firstId);
+        long existingDraftId = copyDraft(firstId, "CHANGE", "2027-04-01");
+        jdbcTemplate.update("UPDATE t_labor_condition SET effective_to='2027-05-31' WHERE id=?",
+                existingDraftId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        assertEquals(false, new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(confirmed).path("data").path("revertDraftCreated").asBoolean());
+        assertEquals(existingDraftId, revertDraftIdOf(confirmed));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 途中まで覆う下書きと後続の確定版がある場合は残りが後続の前日で終わる() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        long partialDraftId = copyDraft(firstId, "CHANGE", "2027-04-01");
+        jdbcTemplate.update("UPDATE t_labor_condition SET effective_to='2027-05-31' WHERE id=?",
+                partialDraftId);
+        jdbcTemplate.update("INSERT INTO t_labor_condition (tenant_id, engineer_id, "
+                + "revision_reason, effective_from, status, term_type, contract_start_date, "
+                + "work_start_time, work_end_time) VALUES "
+                + "('default', ?, 'CHANGE', '2027-09-01', 'CONFIRMED', 'INDEFINITE', "
+                + "'2026-10-01', '09:00', '18:00')", engineerId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        long revertId = revertDraftIdOf(confirmed);
+        // 残りは 2027-06-01〜2027-08-31（後続の確定版の前日まで）。
+        mockMvc.perform(get("/api/labor-conditions/" + revertId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.effectiveFrom").value("2027-06-01"));
+        assertEquals("2027-08-31", effectiveToOf(revertId));
+    }
+
     @Test
     @WithMockUser(roles = "HR")
     void 後ろの確定版と重なる版は確定できず前の版も書き換えない() throws Exception {

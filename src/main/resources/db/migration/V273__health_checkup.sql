@@ -85,7 +85,9 @@ CREATE TABLE t_health_checkup (
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
-  active_slot           TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END) STORED,
+  -- 特定業務（SPECIFIC）は年2回実施するため、同一年度に複数行を許す（active_slotをNULLにする）。
+  -- それ以外は同一年度1件に限る。H2のテストschema（schema-health-h2.sql）と同じ式にすること。
+  active_slot           TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 AND checkup_type <> 'SPECIFIC' THEN 1 ELSE NULL END) STORED,
   UNIQUE KEY uk_health_checkup_plan (tenant_id, worker_id, checkup_type, fiscal_year, active_slot),
   INDEX idx_health_checkup_list (tenant_id, workplace_id, fiscal_year, status),
   INDEX idx_health_checkup_due (tenant_id, due_date, status),
@@ -136,16 +138,7 @@ CROSS JOIN (
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = d.data_element_id);
 
--- JOIN テンプレートへ雇入時健診の手配タスクを入れる（#1261）。結果・所見は書かず、
--- 健康管理画面で担当者が扱う。BP要員は対象外（target_employment_types）。
-INSERT INTO m_lifecycle_template_task
-    (template_id, task_code, task_name, description, relative_due_days, assignee_rule,
-     assignee_rule_value, is_mandatory, is_blocking, evidence_type, is_engineer_visible,
-     target_employment_types, sort_order)
-SELECT t.id, 'JOIN_HEALTH_CHECKUP', '雇入時健康診断の手配',
-       '健康情報の担当者が健康管理画面で対象者登録と雇入時健診の計画を行う。結果はこのタスクに書かない。3か月以内の結果による代替も担当者が確認する。',
-       0, 'ROLE', 'HR', 1, 0, 'NONE', 1, '正社員,契約社員', 900
-FROM m_lifecycle_template t
-WHERE t.template_type = 'JOIN' AND t.deleted_flag = 0
-  AND NOT EXISTS (SELECT 1 FROM m_lifecycle_template_task x
-                  WHERE x.template_id = t.id AND x.task_code = 'JOIN_HEALTH_CHECKUP' AND x.deleted_flag = 0);
+-- 既存のJOINテンプレートへ雇入時健診の必須タスクは自動では足さない（#1261）。
+-- 必要な場合は管理者がテンプレート編集画面で追加する。JOIN起票時は
+-- LifecycleCaseServiceImpl が健康情報の担当者へ内容なしで通知するため、
+-- テンプレート側のタスクが無くても手配の促しは行われる。

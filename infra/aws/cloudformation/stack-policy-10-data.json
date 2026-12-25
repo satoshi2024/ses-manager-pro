@@ -35,6 +35,8 @@
         "LogicalResourceId/OidcSecret",
         "LogicalResourceId/SmtpSecret",
         "LogicalResourceId/FreeeSecret",
+        "LogicalResourceId/CalendarGoogleSecret",
+        "LogicalResourceId/CalendarMicrosoftSecret",
         "LogicalResourceId/IntegrationTruststoreSecret",
         "LogicalResourceId/ImportRowReferenceKeySecret",
         "LogicalResourceId/IntegrationPublicIdKeySecret",

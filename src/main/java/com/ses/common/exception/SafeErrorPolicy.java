@@ -59,12 +59,12 @@ public final class SafeErrorPolicy {
             "error.leave.invalidTransition", "error.staffing.invalidTransition",
             "error.expense.invalidTransition", "error.changeRequest.invalidTransition",
             "error.oneOnOne.invalidTransition", "error.survey.invalidTransition",
-            "error.crm.leadStatusTransitionInvalid");
+            "error.crm.leadStatusTransitionInvalid", "error.interview.invalidTransition");
 
     /**
      * 差し込みを許可する既知の状態語彙。文字種・長さだけで判定すると、利用者が送った
      * 新状態（newStatus等）に氏名や任意の漢字・かな文字列を入れても通ってしまうため、
-     * 実在する状態値との照合で通す。値は StatusConstants と、上記19keyを投げる各サービスの
+     * 実在する状態値との照合で通す。値は StatusConstants と、上記22keyを投げる各サービスの
      * 状態定数・リテラルから収集した。新しい状態値を追加したらここにも追加すること
      * （漏れても「入力値」に置き換わるだけで、情報は漏れない）。
      */
@@ -85,7 +85,10 @@ public final class SafeErrorPolicy {
             "承認済", "取消済", "締め済", "申請中", "会計連携済", "反映済", "取下げ",
             "申請", "日程確定", "実施済", "破棄", "未対応", "対応中", "転換済",
             // サーベイ（英語コード）
-            "DRAFT", "ACTIVE", "CLOSED");
+            "DRAFT", "ACTIVE", "CLOSED",
+            // 面談（英語コード。表示文言は interview.status.<code>、RESCHEDULE は状態でなく
+            // 日程変更の到達先ラベルとして InterviewServiceImpl が差し込む）
+            "ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW", "RESCHEDULE");
 
     /**
      * 差し込み値が許可拡張子の一覧であることが文言定義から決まっているkey（#548）。
@@ -176,7 +179,9 @@ public final class SafeErrorPolicy {
      * 従来どおり「入力値」に倒す。codeの正本は LaborNoticeServiceImpl。
      */
     private static final Set<String> LABOR_CONDITION_FIELD_ARG_KEYS = Set.of(
-            "laborNotice.error.missingFields", "laborNotice.error.dispatchDifference");
+            "laborNotice.error.missingFields", "laborNotice.error.dispatchDifference",
+            // 労働条件台帳の確定時の必須不足（LaborConditionServiceImpl）。code は同じ台帳の項目code
+            "laborCondition.error.missingFields");
     private static final Set<String> KNOWN_LABOR_CONDITION_FIELD_CODES = Set.of(
             "bonusFlag", "breakMinutes", "consultationContactDetail", "continuousStartDate", "contractConclusionDate", "contractEndDate", "contractStartDate", "conversionConditionChangeFlag", "conversionOpportunityDetail", "deductionFlag", "dismissalGroundsDetail", "employmentInsuranceDetail", "explanationRequestContactDetail", "holidaysDetail", "jobInitial", "jobScope", "leaveDetail", "overtimeFlag", "overtimePremiumRate", "renewalCriteria", "renewalLimitType", "renewalLimitValue", "renewalType", "resignationNoticeDays", "retirementAllowanceFlag", "retirementDetail", "salaryRaiseFlag", "socialInsuranceDetail", "termType", "wageAmount", "wageClosingDay", "wagePaymentDay", "wagePaymentMethod", "wageType", "weeklyScheduledHours", "workEndTime", "workRulesLocation", "workStartTime", "workStyle", "workplaceInitial", "workplaceScope");
 
@@ -210,61 +215,6 @@ public final class SafeErrorPolicy {
             "error.bpOrder.noBpAffiliation", "error.bpPayment.noBpAffiliation");
     private static final Pattern ENGINEER_NAME = Pattern.compile("[\\p{L}\\p{N}\\p{M}.\\-・'’ \u3000]{1,100}");
     private static final Pattern TERMS_VERSION = Pattern.compile("[0-9]{1,10}");
-
-    /**
-     * keyごとに、差し込み値の形を決めて通すもの（#1267）。形を決めないと、契約番号や課題名など
-     * 利用者が次に何を直すかの手掛かりまで「入力値」になる。値はサーバーがDBや固定の語彙から
-     * 作るものだけを載せ、利用者が送った自由な文字列をそのまま返すkeyは載せない。
-     * 新しいkeyで文字列を差し込むときはここへ足す（SafeErrorPolicyArgumentLedgerTest が漏れを止める）。
-     */
-    private static final Pattern ARG_CODE_LIST = Pattern.compile(
-            "[A-Za-z0-9][A-Za-z0-9_.:\\-]{0,99}(?:, ?[A-Za-z0-9][A-Za-z0-9_.:\\-]{0,99}){0,49}");
-    /** 契約番号・請求書番号・案件番号。番号が無いときの「-」と、書式設定で使える日本語も通す。 */
-    private static final Pattern ARG_DOCUMENT_NO_LIST = Pattern.compile(
-            "-|[\\p{L}\\p{N}][\\p{L}\\p{N}_./#\\-]{0,63}(?:, [\\p{L}\\p{N}][\\p{L}\\p{N}_./#\\-]{0,63}){0,99}");
-    private static final Pattern ARG_LINE_LIST = Pattern.compile("[0-9]{1,6}(?:, ?[0-9]{1,6}){0,199}(?:[ ,、]*(?:…|\\.\\.\\.))?");
-    private static final Pattern ARG_DATE_RANGE = Pattern.compile(
-            "[0-9]{4}-[0-9]{2}-[0-9]{2}(?:〜[0-9]{4}-[0-9]{2}-[0-9]{2})?");
-    private static final Pattern ARG_DECIMAL = Pattern.compile("-?[0-9]{1,12}(?:\\.[0-9]{1,6})?");
-    /** 画面で管理者が付けた名前（課題名・設問）や固定の説明。メールアドレス・長い数字列・改行は通さない。 */
-    private static final Pattern ARG_LABEL = Pattern.compile("(?!.*[0-9]{8,})[^\\p{Cntrl}@<>]{1,500}");
-    private static final Pattern ARG_VARIABLE_LIST = Pattern.compile(
-            "\\{?[\\p{L}\\p{N}_.]{1,64}}?(?:, \\{?[\\p{L}\\p{N}_.]{1,64}}?){0,49}");
-    private static final Map<String, java.util.List<Pattern>> SHAPED_ARGS_BY_KEY = Map.ofEntries(
-            Map.entry("error.lifecycle.duplicateActiveCaseSameDate", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
-            Map.entry("error.lifecycle.resignationRequiredTasks", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.contract.quotationDraftNotReusable",
-                    java.util.List.of(ARG_DOCUMENT_NO_LIST, Pattern.compile("準備中|稼動中|終了|解約"))),
-            Map.entry("error.contract.quotationDraftPriceHistory", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
-            Map.entry("error.workRecord.invoicedEdit2", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
-            Map.entry("error.workRecord.invoicedDelete2", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
-            Map.entry("error.contract.document.reconcileExternalCheckFailed", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.changeRequest.unknownField", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("contract.compliance.missingFields", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.privacy.holdPartialStart", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.survey.duplicateQuestionKey", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.survey.unknownQuestion", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.workCalendar.holidayInvalidLines", java.util.List.of(ARG_LINE_LIST)),
-            Map.entry("error.workCalendar.holidayDuplicateLines", java.util.List.of(ARG_LINE_LIST)),
-            Map.entry("error.staffing.scenarioOverAllocation", java.util.List.of(ARG_DATE_RANGE, ARG_DECIMAL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed", java.util.List.of(ARG_LABEL, ARG_LABEL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed.engineerSelf", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed.organizationManager", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed.primarySales", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed.specificUser", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed.role", java.util.List.of(ARG_LABEL, ARG_LABEL)),
-            Map.entry("error.lifecycle.assigneeResolutionFailed.applicant", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.payroll.contractError", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.survey.answerRequiredForQuestion", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.survey.invalidAnswerForQuestion", java.util.List.of(ARG_LABEL)),
-            Map.entry("error.mail.unresolvedVariables", java.util.List.of(ARG_VARIABLE_LIST)),
-            Map.entry("error.emailTemplate.unknownVariable", java.util.List.of(ARG_VARIABLE_LIST)));
-
-    private static boolean matchesShape(String messageKey, int index, Object arg) {
-        java.util.List<Pattern> shapes = messageKey == null ? null : SHAPED_ARGS_BY_KEY.get(messageKey);
-        return shapes != null && index < shapes.size() && arg instanceof String value
-                && shapes.get(index).matcher(value).matches();
-    }
 
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
@@ -817,8 +767,6 @@ public final class SafeErrorPolicy {
                     && arg instanceof String value && ENGINEER_NAME.matcher(value).matches()
                     && !LONG_DIGIT_RUN.matcher(value).matches()) {
                 result[i] = value;
-            } else if (matchesShape(messageKey, i, arg)) {
-                result[i] = arg;
             } else {
                 result[i] = "入力値";
             }

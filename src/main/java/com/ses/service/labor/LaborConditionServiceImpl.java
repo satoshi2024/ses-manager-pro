@@ -49,7 +49,14 @@ import java.util.Set;
  *
  * <p>確定した版は変更・削除できず、直すときは新しい版を作る。確定版の適用期間は
  * 重ねず、新しい版を確定すると前の版の適用終了日は開始日の前日になる。要員（候補者だけの場合は候補者）の行を先に lock してから確かめるため、
+ * 確定した版は変更・削除できず、直すときは新しい版を作る。確定版の適用期間は
+ * 重ねず、新しい版を確定すると前の版の適用終了日は開始日の前日になる。要員（候補者だけの場合は候補者）の行を先に lock してから確かめるため、
  * 同時に2人が確定しても1つだけ通る。</p>
+ *
+ * <p>期間の短い変更版を確定して前の版を切り詰めた結果、その後の期間に有効な
+ * 確定版が無くなる場合は、元の条件を継承する復帰版の下書きを同じ transaction で
+ * 自動作成し、確定の応答（{@code revertDraftId} 等）と画面の警告で知らせる。
+ * 復帰版は下書きのままなので、内容を確認して確定するまでは有効にならない。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -232,14 +239,16 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         }
         validateTarget(entity.getEngineerId(), entity.getCandidateId());
         validateForConfirm(entity);
-        truncatePreviousConfirmed(entity);
+        List<LaborCondition> truncated = truncatePreviousConfirmed(entity);
         entity.setStatus(LaborCondition.STATUS_CONFIRMED);
         entity.setConfirmedAt(LocalDateTime.now().withNano(0));
         entity.setConfirmedBy(SecurityUtils.currentUserId());
         if (conditionMapper.updateById(entity) == 0) {
             throw BusinessException.of(409, "laborCondition.error.versionConflict");
         }
-        return toDto(conditionMapper.selectById(id));
+        LaborConditionDto dto = toDto(conditionMapper.selectById(id));
+        createRevertDraftIfGap(entity, truncated, dto);
+        return dto;
     }
 
     @Override
@@ -453,8 +462,10 @@ public class LaborConditionServiceImpl implements LaborConditionService {
      * 適用終了日を新しい開始日の前日にして履歴として残す。新しい版と
      * 同日以後に始まる確定版と重なる場合は、後ろの版を消すことになるため
      * 確定を断る（このとき前の版も書き換えない）。
+     *
+     * @return 切り詰める前の姿の写し（復帰版の下書きの継承元に使う）
      */
-    private void truncatePreviousConfirmed(LaborCondition e) {
+    private List<LaborCondition> truncatePreviousConfirmed(LaborCondition e) {
         List<LaborCondition> truncate = new ArrayList<>();
         for (LaborCondition other : selectForPerson(e.getEngineerId(), e.getCandidateId())) {
             if (other.getId().equals(e.getId())
@@ -473,12 +484,193 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             }
             truncate.add(other);
         }
+        List<LaborCondition> snapshots = new ArrayList<>();
         for (LaborCondition other : truncate) {
+            LaborCondition snapshot = new LaborCondition();
+            BeanUtils.copyProperties(other, snapshot);
+            snapshots.add(snapshot);
             other.setEffectiveTo(e.getEffectiveFrom().minusDays(1));
             if (conditionMapper.updateById(other) == 0) {
                 throw BusinessException.of(409, "laborCondition.error.versionConflict");
             }
         }
+        return snapshots;
+    }
+
+    /** 自動作成した復帰版の下書きであることを、備考と画面の表示で分かるようにする印。 */
+    static final String REVERT_DRAFT_MARKER = "【自動作成】";
+
+    /**
+     * 期間の短い版を確定して前の版を切り詰めたため、その後の期間に有効な
+     * 確定版が無くなる場合に、元の条件を継承する復帰版の下書きを作る。
+     *
+     * <p>空く期間の開始日（確定した版の終了日の翌日）だけではなく、元の版の
+     * 終了日（後続の確定版がある場合はその開始日の前日）まで、確定版と
+     * 確定できる下書きで連続して覆えているかを見る。途中までしか覆えていない
+     * 場合は、覆えていない残りの期間について復帰版の下書きを作る。確定版と
+     * 重なって確定できない下書き（開始日が今回確定した版の開始日以前で
+     * その版と重なる下書きなど）は、カバーとして数えない。最後まで覆う
+     * 下書きが既にあれば重ねて作らず、その下書きを応答で知らせる。</p>
+     */
+    private void createRevertDraftIfGap(LaborCondition confirmed,
+                                        List<LaborCondition> truncated, LaborConditionDto dto) {
+        if (confirmed.getEffectiveTo() == null) {
+            return;
+        }
+        LocalDate gapStart = confirmed.getEffectiveTo().plusDays(1);
+        // 切り詰める前は空く期間を覆っていた版のうち、直近のものを継承元にする。
+        LaborCondition source = null;
+        for (LaborCondition snapshot : truncated) {
+            if (snapshot.getEffectiveTo() != null && snapshot.getEffectiveTo().isBefore(gapStart)) {
+                continue;
+            }
+            if (source == null || snapshot.getEffectiveFrom().isAfter(source.getEffectiveFrom())
+                    || (snapshot.getEffectiveFrom().equals(source.getEffectiveFrom())
+                    && snapshot.getId() > source.getId())) {
+                source = snapshot;
+            }
+        }
+        if (source == null) {
+            return;
+        }
+        List<LaborCondition> others = new ArrayList<>();
+        for (LaborCondition other : selectForPerson(confirmed.getEngineerId(),
+                confirmed.getCandidateId())) {
+            if (!other.getId().equals(confirmed.getId())) {
+                others.add(other);
+            }
+        }
+        // gapStart から元の版の終了日まで、連続して覆えているか順に辿る。
+        // 後続の確定版にぶつかる場合は、その前日までが覆うべき期間になる
+        // （復帰版の終了日の上限として下で使う）。
+        LocalDate cursor = gapStart;
+        LaborCondition coveringDraft = null;
+        while (source.getEffectiveTo() == null || !cursor.isAfter(source.getEffectiveTo())) {
+            LaborCondition cover = null;
+            for (LaborCondition other : others) {
+                boolean isConfirmed = LaborCondition.STATUS_CONFIRMED.equals(other.getStatus());
+                boolean isDraft = LaborCondition.STATUS_DRAFT.equals(other.getStatus());
+                if (!isConfirmed && !isDraft) {
+                    continue;
+                }
+                if (other.getEffectiveFrom().isAfter(cursor)
+                        || (other.getEffectiveTo() != null && other.getEffectiveTo().isBefore(cursor))) {
+                    continue;
+                }
+                if (isDraft && !isConfirmableDraft(other, confirmed, others)) {
+                    continue;
+                }
+                // 同じ日を覆う版が複数あれば、長く覆う方を採る（同点なら確定版を優先し、
+                // 確定版で足りるのに下書きの確定を促さない）。
+                if (cover == null || endsAfter(other, cover)
+                        || (sameEnd(other, cover) && isConfirmed
+                        && !LaborCondition.STATUS_CONFIRMED.equals(cover.getStatus()))) {
+                    cover = other;
+                }
+            }
+            if (cover == null) {
+                break;
+            }
+            if (LaborCondition.STATUS_DRAFT.equals(cover.getStatus()) && coveringDraft == null) {
+                coveringDraft = cover;
+            }
+            if (cover.getEffectiveTo() == null) {
+                cursor = null;
+                break;
+            }
+            cursor = cover.getEffectiveTo().plusDays(1);
+        }
+        if (cursor == null
+                || (source.getEffectiveTo() != null && cursor.isAfter(source.getEffectiveTo()))) {
+            // 元の版の終了日まで連続して覆えている。
+            if (coveringDraft != null) {
+                dto.setRevertDraftId(coveringDraft.getId());
+                dto.setRevertDraftEffectiveFrom(coveringDraft.getEffectiveFrom());
+                dto.setRevertDraftCreated(false);
+            }
+            return;
+        }
+        // 覆えていない残りの期間（cursor 以降）について復帰版を作る。
+        // 終了日は元の版の終了日まで。後続の確定版がある場合はその前日で止める
+        // （重ねると復帰版自体が確定できなくなるため）。
+        LocalDate revertFrom = cursor;
+        LocalDate revertTo = source.getEffectiveTo();
+        for (LaborCondition other : others) {
+            if (LaborCondition.STATUS_CONFIRMED.equals(other.getStatus())
+                    && other.getEffectiveFrom().isAfter(revertFrom)) {
+                LocalDate cap = other.getEffectiveFrom().minusDays(1);
+                if (revertTo == null || revertTo.isAfter(cap)) {
+                    revertTo = cap;
+                }
+            }
+        }
+        LaborCondition revert = new LaborCondition();
+        BeanUtils.copyProperties(source, revert,
+                "id", "status", "confirmedAt", "confirmedBy", "version",
+                "createdAt", "updatedAt", "deletedFlag");
+        revert.setPreviousId(confirmed.getId());
+        revert.setRevisionReason(LaborCondition.REASON_CHANGE);
+        revert.setEffectiveFrom(revertFrom);
+        revert.setEffectiveTo(revertTo);
+        revert.setStatus(LaborCondition.STATUS_DRAFT);
+        revert.setConfirmedAt(null);
+        revert.setConfirmedBy(null);
+        revert.setVersion(0);
+        // 締結日・上限説明日・移行交付の記録は版ごとの出来事なので引き継がない。
+        revert.setContractConclusionDate(null);
+        revert.setRenewalLimitExplanationDate(null);
+        revert.setMigrationPaperDeliveredDate(null);
+        revert.setMigrationDeliveryMethod(null);
+        String note = REVERT_DRAFT_MARKER
+                + "期間限定の変更版の確定で後続期間が空くため、元の条件に戻す復帰版の下書きを"
+                + "自動作成しました。内容を確認して確定してください。";
+        revert.setRemarks(source.getRemarks() == null || source.getRemarks().isBlank()
+                ? note : source.getRemarks() + "\n" + note);
+        validateBasic(revert);
+        conditionMapper.insert(revert);
+        replaceAllowances(revert, null, allowancesOf(source.getId()));
+        dto.setRevertDraftId(revert.getId());
+        dto.setRevertDraftEffectiveFrom(revertFrom);
+        dto.setRevertDraftCreated(true);
+    }
+
+    /**
+     * 下書きがそのまま確定できるか。開始日以後に始まる確定版と重なる下書きは
+     * 確定を断られる（{@link #truncatePreviousConfirmed}）ため、カバーとして
+     * 数えない。今回確定した版より前に始まる確定版は、確定時に切り詰められる
+     * だけなので妨げにならない。
+     */
+    private boolean isConfirmableDraft(LaborCondition draft, LaborCondition confirmed,
+                                       List<LaborCondition> others) {
+        if (overlaps(draft, confirmed)
+                && !confirmed.getEffectiveFrom().isBefore(draft.getEffectiveFrom())) {
+            return false;
+        }
+        for (LaborCondition other : others) {
+            if (LaborCondition.STATUS_CONFIRMED.equals(other.getStatus())
+                    && overlaps(draft, other)
+                    && !other.getEffectiveFrom().isBefore(draft.getEffectiveFrom())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean overlaps(LaborCondition a, LaborCondition b) {
+        return (b.getEffectiveTo() == null || !a.getEffectiveFrom().isAfter(b.getEffectiveTo()))
+                && (a.getEffectiveTo() == null || !a.getEffectiveTo().isBefore(b.getEffectiveFrom()));
+    }
+
+    /** {@code a} の終了日が {@code b} より後か（終了日が無い方が後）。 */
+    private boolean endsAfter(LaborCondition a, LaborCondition b) {
+        if (a.getEffectiveTo() == null) {
+            return b.getEffectiveTo() != null;
+        }
+        return b.getEffectiveTo() != null && a.getEffectiveTo().isAfter(b.getEffectiveTo());
+    }
+
+    private boolean sameEnd(LaborCondition a, LaborCondition b) {
+        return Objects.equals(a.getEffectiveTo(), b.getEffectiveTo());
     }
 
     // ===== 派遣の雇用条件との写し・食い違い（#1257 §3） =====

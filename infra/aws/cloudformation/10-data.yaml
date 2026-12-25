@@ -1231,6 +1231,24 @@ Resources:
       Description: Enter by hand when freee is used - JSON key client_secret
       KmsKeyId: !GetAtt SecretsKey.Arn
 
+  CalendarGoogleSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/calendar-google
+      Description: Enter by hand when the Google calendar is used - JSON key client_secret
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
+  CalendarMicrosoftSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/calendar-microsoft
+      Description: Enter by hand when the Microsoft calendar is used - JSON key client_secret
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
   IntegrationTruststoreSecret:
     Type: AWS::SecretsManager::Secret
     Condition: UsePartnerIntegration
@@ -1426,6 +1444,16 @@ Outputs:
     Value: !Ref FreeeSecret
     Export:
       Name: !Sub ${AWS::StackName}-FreeeSecretArn
+  CalendarGoogleSecretArn:
+    Description: Google カレンダーの client secret を入れる secret
+    Value: !Ref CalendarGoogleSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CalendarGoogleSecretArn
+  CalendarMicrosoftSecretArn:
+    Description: Microsoft カレンダーの client secret を入れる secret
+    Value: !Ref CalendarMicrosoftSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CalendarMicrosoftSecretArn
   ImportRowReferenceKeySecretArn:
     Condition: UseDataImport
     Value: !Ref ImportRowReferenceKeySecret

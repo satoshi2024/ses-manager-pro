@@ -170,4 +170,13 @@ public class LaborConditionDto {
     private Boolean noticeDelivered;
     /** 前の版との違い（項目名だけ）。 */
     private List<String> changedFields;
+    /**
+     * 確定の応答だけに入る。期間の短い版を確定して後続期間が空く場合に、
+     * 元の条件に戻す復帰版の下書き（自動作成、または既にあった下書き）のID。
+     */
+    private Long revertDraftId;
+    /** 上の復帰版の下書きの適用開始日（確定した版の終了日の翌日）。 */
+    private LocalDate revertDraftEffectiveFrom;
+    /** 復帰版の下書きをこの確定で自動作成したか（既にあった下書きなら false）。 */
+    private Boolean revertDraftCreated;
 }
