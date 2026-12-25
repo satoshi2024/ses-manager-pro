@@ -418,6 +418,16 @@ class ComposedMessageKeyCoverageTest {
         registry.put("interview.js|interview.status.", Entry.domain(
                 Set.of("ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW"),
                 "InterviewServiceImpl.STATUSES"));
+        // 本人の面談予定（/my/interviews）: 同じ値域を本人画面でも使う
+        registry.put("my-interviews.js|interview.kind.", Entry.domain(
+                Set.of("CLIENT_MEETING", "WORKPLACE_VISIT", "RECRUIT_INTERVIEW", "ONE_ON_ONE"),
+                "InterviewServiceImpl.KINDS"));
+        registry.put("my-interviews.js|interview.status.", Entry.domain(
+                Set.of("ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW"),
+                "InterviewServiceImpl.STATUSES"));
+        registry.put("my-interviews.js|interview.locationType.", Entry.domain(
+                Set.of("ONSITE", "ONLINE", "PHONE"),
+                "InterviewServiceImpl.LOCATION_TYPES"));
         registry.put("labor-condition.js|laborCondition.reason.", Entry.domain(
                 Set.of("HIRE", "RENEWAL", "CHANGE", "INDEFINITE_CONVERSION", "MIGRATION"),
                 "LaborCondition の revisionReason（labor-condition/card.html の選択肢）"));

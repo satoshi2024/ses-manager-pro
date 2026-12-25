@@ -226,12 +226,17 @@
             </div>
 
             <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('myOneOnOnes') or allowedMenus.contains('mySurveys') or allowedMenus.contains('myLifecycle'))}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-procedures" aria-controls="nav-section-my-procedures" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/one-on-ones' or currentNavKey == '/my/surveys' or currentNavKey == '/my/lifecycle'}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-procedures" aria-controls="nav-section-my-procedures" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/interviews' or currentNavKey == '/my/one-on-ones' or currentNavKey == '/my/surveys' or currentNavKey == '/my/lifecycle'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.myProcedures}">面談・手続き</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-my-procedures" th:classappend="${(currentNavKey == '/my/one-on-ones' or currentNavKey == '/my/surveys' or currentNavKey == '/my/lifecycle') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-my-procedures" th:classappend="${(currentNavKey == '/my/interviews' or currentNavKey == '/my/one-on-ones' or currentNavKey == '/my/surveys' or currentNavKey == '/my/lifecycle') ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
+                        <li class="nav-item" sec:authorize="hasRole('要員')">
+                            <a th:href="@{/my/interviews}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/interviews' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar-event me-2"></i><span th:text="#{menu.myInterviews}">自分の面談予定</span>
+                            </a>
+                        </li>
                         <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myOneOnOnes')}">
                             <a th:href="@{/my/one-on-ones}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/one-on-ones' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-chat-dots me-2"></i><span th:text="#{menu.myOneOnOnes}">1on1</span>

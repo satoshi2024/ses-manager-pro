@@ -467,6 +467,9 @@ public final class ActionPermissionResolver {
                 Map.entry("/project", "project"),
                 Map.entry("/proposal", "proposal"),
                 Map.entry("/interview", "interview"),
+                // 本人の面談予定。管理側の interview.view ではなく本人向け my.view で開く
+                // （要員は interview.* を持たない。データは /api/my/interviews が本人分に限る）。
+                Map.entry("/my/interviews", "my"),
                 Map.entry("/contract", "contract"),
                 Map.entry("/invoice", "invoice"),
                 Map.entry("/work-record", "work-record"),

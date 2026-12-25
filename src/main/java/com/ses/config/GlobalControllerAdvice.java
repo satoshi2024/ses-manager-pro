@@ -34,6 +34,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/my/expenses", "/my/expenses"),
             new NavRoute("/my/certification-learning-skill-gap", "/my/certification-learning-skill-gap"),
             new NavRoute("/my/one-on-ones", "/my/one-on-ones"),
+            new NavRoute("/my/interviews", "/my/interviews"),
             new NavRoute("/my/surveys", "/my/surveys"),
             new NavRoute("/my/lifecycle", "/my/lifecycle"),
             new NavRoute("/engineer-change-requests", "/engineer-change-requests"),
@@ -469,21 +470,6 @@ public class GlobalControllerAdvice {
                 .filter(key -> !"management-copilot".equals(key))
                 .filter(key -> !prod || !"ai-evaluation".equals(key))
                 .toList();
-    }
-
-    /**
-     * ヘッダーに出す利用者の名前（#1280）。氏名が無い主体（テストの素のUserDetails等）はログインIDを出す。
-     */
-    @ModelAttribute("currentDisplayName")
-    public String currentDisplayName(Authentication authentication) {
-        if (authentication == null) {
-            return "";
-        }
-        if (authentication.getPrincipal() instanceof LoginUser loginUser && loginUser.getSysUser() != null
-                && org.springframework.util.StringUtils.hasText(loginUser.getSysUser().getRealName())) {
-            return loginUser.getSysUser().getRealName().strip();
-        }
-        return authentication.getName();
     }
 
     /**

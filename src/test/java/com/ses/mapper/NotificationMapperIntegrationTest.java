@@ -196,7 +196,7 @@ class NotificationMapperIntegrationTest {
                 "CERTIFICATION_REINSTATEMENT", "TASK_ASSIGNED", "TASK_DUE_CHANGED",
                 "TASK_DUE_SOON", "TASK_OVERDUE", "CASE_BLOCKED", "CASE_COMPLETED",
                 "DUAL_CONFIRMATION_PENDING", "DUAL_CONFIRMATION_CONFIRMED",
-                "DUAL_CONFIRMATION_REJECTED", "FILE_RESCAN")) {
+                "DUAL_CONFIRMATION_REJECTED", "FILE_RESCAN", "HEALTH_GROUP_CHANGED")) {
             mine.add(insertSelfNotification("self-" + type, user.getId(), type, "approval"));
         }
         insertSelfNotification("self-other", 1L, "APPROVAL_APPROVED", "approval");
@@ -211,6 +211,52 @@ class NotificationMapperIntegrationTest {
                         .selectPageForUserByTenant(tenant, user.getId(), null, true, 100, 0)
                         .stream().map(com.ses.dto.notification.NotificationDto::getId).toList()));
         assertEquals(1L, notificationMapper.countVisibleByTenant(tenant, mine.get(0), user.getId()));
+        assertEquals(mine.size(), notificationMapper.markAllReadForUserByTenant(tenant, user.getId()));
+        assertEquals(0L, notificationMapper.countUnread(user.getId()));
+    }
+
+    /**
+     * #1283 review 中1: 要員ロール（sys_user.role='要員'。V1/V32 の ENUM 実値）本人あての
+     * 健康・面談・1on1 通知は、対応 menu（health-worker / interview / oneOnOneManagement）を
+     * 持たなくても一覧・未読数・既読に出る。他人宛・宛先なしは従来どおり隠れる。
+     */
+    @Test
+    void 要員本人あての健康面談1on1通知は一覧と未読数に出る() {
+        SysUser user = new SysUser();
+        user.setUsername("notification_engineer_role");
+        user.setPassword("password");
+        user.setRealName("要員ロール本人");
+        user.setRole("要員");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        java.util.Map<String, String> menuByType = java.util.Map.of(
+                "HEALTH_NOTICE", "health-worker",
+                "INTERVIEW_CONFIRMED", "interview",
+                "INTERVIEW_CHANGED", "interview",
+                "INTERVIEW_CANCELLED", "interview",
+                "INTERVIEW_REMINDER", "interview",
+                "ONE_ON_ONE_REQUESTED", "oneOnOneManagement",
+                "ONE_ON_ONE_SCHEDULED", "oneOnOneManagement",
+                "ONE_ON_ONE_CANCELLED", "oneOnOneManagement");
+        java.util.List<Long> mine = new java.util.ArrayList<>();
+        menuByType.forEach((type, menuKey) ->
+                mine.add(insertSelfNotification("engineer-" + type, user.getId(), type, menuKey)));
+        insertSelfNotification("engineer-other", 1L, "HEALTH_NOTICE", "health-worker");
+        insertSelfNotification("engineer-broadcast", null, "INTERVIEW_REMINDER", "interview");
+        String tenant = notificationMapper.selectById(mine.get(0)).getTenantId();
+
+        assertEquals((long) mine.size(), notificationMapper.countUnread(user.getId()));
+        assertEquals((long) mine.size(), notificationMapper.countUnreadByTenant(tenant, user.getId()));
+        assertEquals((long) mine.size(),
+                notificationMapper.countUnreadScopedByTenant(tenant, user.getId(), false, java.util.List.of()));
+        assertEquals(new java.util.HashSet<>(mine),
+                new java.util.HashSet<>(notificationMapper
+                        .selectPageForUserByTenant(tenant, user.getId(), null, true, 100, 0)
+                        .stream().map(com.ses.dto.notification.NotificationDto::getId).toList()));
+        for (Long id : mine) {
+            assertEquals(1L, notificationMapper.countVisibleByTenant(tenant, id, user.getId()));
+            assertEquals(1L, notificationMapper.countVisible(id, user.getId()));
+        }
         assertEquals(mine.size(), notificationMapper.markAllReadForUserByTenant(tenant, user.getId()));
         assertEquals(0L, notificationMapper.countUnread(user.getId()));
     }
