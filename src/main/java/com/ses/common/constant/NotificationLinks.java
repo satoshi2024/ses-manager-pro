@@ -106,8 +106,9 @@ public final class NotificationLinks {
     public static final String HEALTH = "/health";
     /** 本人の健康（/profile/health）— 認証済み全員が自分の分だけ開ける本人画面。 */
     public static final String PROFILE_HEALTH = "/profile/health";
-    /** カレンダー接続の設定（/profile/calendar）— 再接続の本人通知の遷移先。 */
+    /** ストレスチェック（/health/stress-checks）— ストレスチェック担当への通知の遷移先。 */
     public static final String HEALTH_STRESS = "/health/stress-checks";
+    /** カレンダー接続の設定（/profile/calendar）— 再接続の本人通知の遷移先。 */
     public static final String PROFILE_CALENDAR = "/profile/calendar";
     /** 面談の予定一覧（/interview/list）— 社内参加者あての面談の通知の遷移先。要員は開けない。 */
     public static final String INTERVIEW_LIST = "/interview/list";

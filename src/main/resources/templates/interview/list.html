@@ -110,6 +110,7 @@
                         <div class="col-md-6">
                             <label class="form-label" for="iv-subject-id" th:text="#{interview.subjectName}">対象の名前</label>
                             <select id="iv-subject-id" class="form-select bg-dark border-secondary text-light"></select>
+                            <div id="iv-subject-capped" class="form-text text-warning d-none" th:text="#{interview.subject.capped}">直近の500件だけを表示しています。</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" for="iv-kind" th:text="#{interview.kind}">種類</label>

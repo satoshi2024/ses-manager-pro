@@ -2,6 +2,7 @@ package com.ses.service.health;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
+import com.ses.entity.DoctorInterview;
 import com.ses.entity.HealthCheckup;
 import com.ses.entity.HealthPolicy;
 import com.ses.entity.HealthWorker;
@@ -29,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -152,6 +154,59 @@ class HealthScreenGapH2Test {
         healthService.confirmSubmittedDocument(checkup.getId(), true);
         assertEquals("CONFIRMED", healthService.checkups(workplace.getId(), 2026, null)
                 .checkups().get(0).checkup().getSubmittedStatus());
+    }
+
+    @Test
+    void 差し戻し後の出し直しも担当者に通知される() {
+        String key = "health-checkup-submitted:" + checkup.getId() + ":";
+        authenticate(workerUser);
+        healthService.submitOwnCheckupDocument(checkup.getId(), pdf());
+        authenticate(officer);
+        healthService.confirmSubmittedDocument(checkup.getId(), false);
+        authenticate(workerUser);
+        healthService.submitOwnCheckupDocument(checkup.getId(), pdf());
+        assertEquals(2, notifications(key));
+    }
+
+    @Test
+    void 希望ありで保存すると申出日が入り記録済みの日は上書きしない() {
+        DoctorInterview input = new DoctorInterview();
+        input.setWorkerId(checkup.getWorkerId());
+        input.setRequestedFlag(1);
+        DoctorInterview saved = healthService.saveInterview(input, null);
+        assertEquals(LocalDate.now(), saved.getRequestedDate());
+
+        jdbc.update("UPDATE t_doctor_interview SET requested_date = ? WHERE id = ?",
+                LocalDate.now().minusDays(10), saved.getId());
+        DoctorInterview again = new DoctorInterview();
+        again.setId(saved.getId());
+        again.setWorkerId(checkup.getWorkerId());
+        again.setRequestedFlag(1);
+        assertEquals(LocalDate.now().minusDays(10), healthService.saveInterview(again, null).getRequestedDate());
+    }
+
+    @Test
+    void 実施済みは申し出られず日程確定は状態を戻さない() {
+        DoctorInterview done = new DoctorInterview();
+        done.setWorkerId(checkup.getWorkerId());
+        done.setImplementedDate(LocalDate.now().minusDays(1));
+        Long doneId = healthService.saveInterview(done, null).getId();
+        DoctorInterview scheduled = new DoctorInterview();
+        scheduled.setWorkerId(checkup.getWorkerId());
+        scheduled.setScheduledAt(LocalDateTime.now().plusDays(3));
+        Long scheduledId = healthService.saveInterview(scheduled, null).getId();
+
+        authenticate(workerUser);
+        assertThrows(BusinessException.class, () -> healthService.requestOwnInterview(doneId, null, null));
+        DoctorInterview after = healthService.requestOwnInterview(scheduledId, null, null);
+        assertEquals("SCHEDULED", after.getStatus());
+        assertEquals(1, after.getRequestedFlag());
+        assertEquals(LocalDate.now(), after.getRequestedDate());
+    }
+
+    private MockMultipartFile pdf() {
+        return new MockMultipartFile("file", "kenshin.pdf", "application/pdf",
+                "%PDF-1.4\n%%EOF\n".getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

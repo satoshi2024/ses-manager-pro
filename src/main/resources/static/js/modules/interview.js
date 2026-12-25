@@ -193,6 +193,9 @@
         }).filter(p => p.participantType === 'OTHER' ? p.displayName : p.participantId);
     }
 
+    // サーバーの対象候補の上限（直近の件数）
+    const SUBJECT_LIMIT = 500;
+
     function loadSubjects() {
         const select = byId('iv-subject-id');
         const type = byId('iv-subject-type').value;
@@ -204,6 +207,7 @@
             select.innerHTML = '<option value=""></option>' + list
                 .map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('');
             select.value = subjectSelection.id;
+            byId('iv-subject-capped').classList.toggle('d-none', rows.length < SUBJECT_LIMIT);
         };
         apply([]);
         SES.api.get('/api/interviews/subjects', { subjectType: type }).then(rows => {

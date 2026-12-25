@@ -264,7 +264,7 @@ class LaborConditionApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"deliveryMethod\":\"PAPER\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("salaryRaiseFlag")));
+                .andExpect(jsonPath("$.message", containsString("昇給の有無")));
     }
 
     @Test
@@ -317,7 +317,10 @@ class LaborConditionApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"deliveryMethod\":\"PAPER\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("workplaceInitial")));
+                .andExpect(jsonPath("$.message", containsString("就業場所（雇入れ直後）")))
+                .andExpect(jsonPath("$.message", not(containsString("workplaceInitial"))))
+                .andExpect(jsonPath("$.message", containsString("更新の有無")))
+                .andExpect(jsonPath("$.message", not(containsString("renewalType"))));
 
         long engineer2 = insertEngineer("契約社員");
         long id = createAndConfirm(fullBody("engineerId", engineer2, "HIRE"));
@@ -427,6 +430,29 @@ class LaborConditionApiTest {
                 .andExpect(jsonPath("$.data.nonRenewalNoticeDate").value("2027-02-01"))
                 .andExpect(jsonPath("$.data.workerWish").value("更新を希望"))
                 .andExpect(jsonPath("$.data.reason").value("案件の終了"));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void クーリングの判断と理由が同じなら判断した人と日は変わらない() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long id = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        String head = "{\"laborConditionId\":" + id + ",\"decision\":\"UNDER_REVIEW\",\"coolingJudgment\":\"RESET\",";
+        mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(head + "\"coolingJudgmentDetail\":\"6か月の空白\"}"))
+                .andExpect(status().isOk());
+        jdbcTemplate.update("UPDATE t_labor_contract_decision SET cooling_judged_by=999, "
+                + "cooling_judged_date=DATE '2026-01-05' WHERE labor_condition_id=?", id);
+
+        mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(head + "\"coolingJudgmentDetail\":\"6か月の空白\",\"reason\":\"理由だけ直す\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coolingJudgedBy").value(999))
+                .andExpect(jsonPath("$.data.coolingJudgedDate").value("2026-01-05"));
+        mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(head + "\"coolingJudgmentDetail\":\"判断理由を直す\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coolingJudgedDate", not("2026-01-05")));
     }
 
     private long copyAndConfirm(long sourceId, String reason, String effectiveFrom)

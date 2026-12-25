@@ -458,6 +458,9 @@ public final class SafeErrorPolicy {
                     safeArgs = documentMissingItemArgs(exception, source, locale);
                 }
                 if (safeArgs == null) {
+                    safeArgs = laborConditionFieldArgs(exception, source, locale);
+                }
+                if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
@@ -716,6 +719,34 @@ public final class SafeErrorPolicy {
             }
         }
         return new Object[]{labels.isEmpty() ? "入力値" : String.join("; ", labels)};
+    }
+
+    /**
+     * 労働条件の不足・食い違いの項目 code 列を、利用者の言語の項目名（laborCondition.*）へ解決する。
+     * 対象 key でない場合は null。既知 code だけの列でなければ「入力値」に倒す。
+     */
+    private static Object[] laborConditionFieldArgs(BusinessException exception,
+                                                    org.springframework.context.MessageSource source,
+                                                    java.util.Locale locale) {
+        if (exception.getMessageKey() == null
+                || !LABOR_CONDITION_FIELD_ARG_KEYS.contains(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String codes)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.Locale target = locale == null ? java.util.Locale.getDefault() : locale;
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String code : codes.split(",")) {
+            String trimmed = code.trim();
+            if (!KNOWN_LABOR_CONDITION_FIELD_CODES.contains(trimmed)) {
+                return new Object[]{"入力値"};
+            }
+            labels.add(source.getMessage("laborCondition." + trimmed, null, trimmed, target));
+        }
+        return new Object[]{String.join(target.getLanguage().equals("en") || target.getLanguage().equals("ko")
+                ? ", " : "、", labels)};
     }
 
     /**

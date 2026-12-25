@@ -758,7 +758,7 @@ public class HealthServiceImpl {
     public List<HealthDtos.Option> restrictionManagers() {
         require(CHECKUP_EDIT);
         return userOptions(sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
-                .eq(SysUser::getTenantId, tenantId()).eq(SysUser::getRole, "マネージャー")
+                .eq(SysUser::getTenantId, tenantId()).eq(SysUser::getRole, "マネージャー").eq(SysUser::getStatus, 1)
                 .orderByAsc(SysUser::getId)));
     }
 
@@ -1151,7 +1151,8 @@ public class HealthServiceImpl {
                 .eq("id", checkup.getId()).eq("tenant_id", tenantId())
                 .set("submitted_document_id", documentId).set("submitted_status", "PENDING")
                 .set("updated_at", LocalDateTime.now(clock)));
-        notifyOfficers("health-checkup-submitted:" + checkup.getId());
+        // 提出のたびに文書が新しくなるので、差し戻し後の出し直しも担当者へ届く。
+        notifyOfficers("health-checkup-submitted:" + checkup.getId() + ":" + documentId);
         return requireCheckup(checkupId);
     }
 
@@ -1410,7 +1411,7 @@ public class HealthServiceImpl {
         }
         SysUser manager = sysUserMapper.selectById(managerUserId);
         if (manager == null || !tenantId().equals(manager.getTenantId())
-                || !"マネージャー".equals(manager.getRole())) {
+                || !"マネージャー".equals(manager.getRole()) || !Integer.valueOf(1).equals(manager.getStatus())) {
             throw BusinessException.of(400, "error.health.managerInvalid");
         }
         checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
@@ -1599,6 +1600,11 @@ public class HealthServiceImpl {
         if (input.getTriggerType() == null && input.getId() == null) {
             input.setTriggerType("LONG_HOURS");
         }
+        // 希望ありは申出日が要る（実施期限と「申出から2週間」の通知の起点）。記録済みの日は上書きしない。
+        if (Integer.valueOf(1).equals(input.getRequestedFlag()) && input.getRequestedDate() == null) {
+            LocalDate recorded = input.getId() == null ? null : requireInterview(input.getId()).getRequestedDate();
+            input.setRequestedDate(recorded != null ? recorded : today());
+        }
         if (input.getStatus() == null) {
             input.setStatus(deriveInterviewStatus(input));
         }
@@ -1667,15 +1673,23 @@ public class HealthServiceImpl {
             if (!own.getId().equals(interview.getWorkerId())) {
                 throw notFound();
             }
+            if (interview.getImplementedDate() != null
+                    || Set.of("IMPLEMENTED", "OPINION_HEARD", "MEASURED").contains(interview.getStatus())) {
+                throw BusinessException.of(400, "error.health.interviewAlreadyImplemented");
+            }
+            boolean scheduled = "SCHEDULED".equals(interview.getStatus());
             if (Integer.valueOf(1).equals(interview.getRequestedFlag())
-                    && "REQUESTED".equals(interview.getStatus())) {
+                    && (scheduled || "REQUESTED".equals(interview.getStatus()))) {
                 // 既に申し出済み。押すたびに通知・監査を増やさない
                 return interview;
             }
+            // 日程が決まっている面接は、希望と申出日だけを記録して状態は戻さない。
             interviewMapper.update(null, new UpdateWrapper<DoctorInterview>()
                     .eq("id", interview.getId()).eq("tenant_id", tenantId())
-                    .set("requested_flag", 1).set("requested_date", today())
-                    .set("status", "REQUESTED").set("updated_at", LocalDateTime.now(clock)));
+                    .set("requested_flag", 1)
+                    .set("requested_date", scheduled && interview.getRequestedDate() != null
+                            ? interview.getRequestedDate() : today())
+                    .set(!scheduled, "status", "REQUESTED").set("updated_at", LocalDateTime.now(clock)));
             interview = requireInterview(interviewId);
         } else {
             // 同じきっかけで未対応の申出が既にあれば増やさない（押すたびに申込みが増えるのを防ぐ）

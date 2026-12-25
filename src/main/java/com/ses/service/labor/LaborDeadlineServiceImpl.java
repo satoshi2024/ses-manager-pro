@@ -178,12 +178,22 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         entity.setCoolingJudgment(request.getCoolingJudgment());
         entity.setCoolingJudgmentDetail(request.getCoolingJudgmentDetail());
         if (request.getCoolingJudgment() != null) {
-            entity.setCoolingJudgedBy(SecurityUtils.currentUserId());
-            entity.setCoolingJudgedDate(LocalDate.now());
+            // 判断と理由が直前と同じなら、判断した人と日はそのまま引き継ぐ。
+            LaborContractDecision previous = latestDecision(condition.getId());
+            boolean unchanged = previous != null
+                    && request.getCoolingJudgment().equals(previous.getCoolingJudgment())
+                    && java.util.Objects.equals(blankToNull(request.getCoolingJudgmentDetail()),
+                            blankToNull(previous.getCoolingJudgmentDetail()));
+            entity.setCoolingJudgedBy(unchanged ? previous.getCoolingJudgedBy() : SecurityUtils.currentUserId());
+            entity.setCoolingJudgedDate(unchanged ? previous.getCoolingJudgedDate() : LocalDate.now());
         }
         entity.setVersion(0);
         decisionMapper.insert(entity);
         return decisionMapper.selectById(entity.getId());
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     @Override
