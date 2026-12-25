@@ -27,6 +27,9 @@
                 return '<tr><td>' + esc(c.checkupType) + '</td><td>' + esc(c.status) + '</td><td>' + esc(c.dueDate)
                     + '</td><td>' + esc(c.takenDate) + '</td><td>'
                     + (c.documentId ? '<a href="/api/profile/health/checkups/' + c.id + '/document/download">' + esc(t('health.document.download')) + '</a>' : '')
+                    + (c.submittedStatus ? ' <span class="badge ' + (c.submittedStatus === 'REJECTED' ? 'bg-danger' : 'bg-secondary') + '">'
+                        + esc(t('health.submission.' + c.submittedStatus)) + '</span>' : '')
+                    + (c.submittedStatus === 'REJECTED' ? ' <span class="small text-warning">' + esc(t('health.submission.resubmit')) + '</span>' : '')
                     + ' <form class="d-inline" data-submit-doc="' + c.id + '"><input type="file" accept="application/pdf" class="form-control form-control-sm d-inline-block w-auto">'
                     + '<button class="btn btn-sm btn-outline-secondary" type="submit">' + esc(t('health.profile.submitDocument')) + '</button></form>'
                     + '</td></tr>';
