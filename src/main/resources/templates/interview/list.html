@@ -138,13 +138,13 @@
                         <h6 th:text="#{interview.slots}">候補日</h6>
                         <div id="interview-slots" class="mb-2"></div>
                         <div class="d-flex flex-wrap gap-2">
-                            <input id="iv-slot-start" type="datetime-local" class="form-control form-control-sm bg-dark border-secondary text-light" style="max-width:220px">
+                            <input id="iv-slot-start" type="datetime-local" th:aria-label="#{interview.slots}" aria-label="候補日" class="form-control form-control-sm bg-dark border-secondary text-light" style="max-width:220px">
                             <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-slot" th:text="#{interview.slotAdd}">候補を追加</button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-copy-slots" th:text="#{interview.slotCopy}">候補日の文をコピー</button>
                         </div>
                         <hr>
                         <h6 th:text="#{interview.mail}">案内メール</h6>
-                        <select id="iv-mail-kind" class="form-select form-select-sm bg-dark border-secondary text-light mb-2" style="max-width:220px">
+                        <select id="iv-mail-kind" th:aria-label="#{interview.mail}" aria-label="案内メール" class="form-select form-select-sm bg-dark border-secondary text-light mb-2" style="max-width:220px">
                             <option value="INVITE" th:text="#{emailTemplate.type.interviewInvite}">面談案内</option>
                             <option value="CHANGE" th:text="#{emailTemplate.type.interviewChange}">面談変更</option>
                             <option value="CANCEL" th:text="#{emailTemplate.type.interviewCancel}">面談取消</option>

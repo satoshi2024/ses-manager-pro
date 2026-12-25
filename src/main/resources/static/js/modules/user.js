@@ -457,7 +457,10 @@ const ROLE_MENU_LABEL_KEYS = {
     'engineer': 'menu.engineer', 'engineerChangeRequests': 'menu.engineerChangeRequests',
     'expenseManagement': 'menu.expenseManagement',
     'file-quarantine': 'menu.fileQuarantine',
-    'invoice': 'menu.invoice',
+    'health-checkup': 'health.tab.checkups', 'health-doctor-interview': 'health.tab.interviews',
+    'health-stress-check': 'health.tab.stress', 'health-worker': 'health.title',
+    'interview': 'menu.interview', 'invoice': 'menu.invoice',
+    'labor-contract-deadlines': 'laborDeadline.title',
     'leaveManagement': 'menu.leaveManagement', 'lifecycle': 'menu.lifecycle',
     'management-accounting': 'menu.management.accounting', 'management-copilot': 'menu.management.copilot',
     'management-report': 'menu.managementReport', 'monthly-closing': 'menu.monthlyClosing',
@@ -481,11 +484,6 @@ const ROLE_MENU_LABEL_KEYS = {
     'work-calendar': 'menu.workCalendar', 'work-record': 'menu.workRecord'
 };
 
-// 画面の無いメニュー（#1276）。API の権限（/api/digital-invoices/**）は請求書の画面が使うため残し、
-// 設定の一覧には出さない。割当ては保存のときにそのまま送り返す。
-const SCREENLESS_MENU_KEYS = ['digital-invoice'];
-let screenlessGrantedMenuIds = [];
-
 function roleMenuLabel(menu) {
     const fallback = (menu.menuName || '').replace(/稼動/g, '稼働');
     const key = ROLE_MENU_LABEL_KEYS[menu.menuKey];
@@ -496,10 +494,7 @@ function renderRoleMenuCheckboxes(allowedKeys) {
     const container = $('#role-menu-checkboxes');
     container.empty();
 
-    screenlessGrantedMenuIds = allMenus
-        .filter(menu => SCREENLESS_MENU_KEYS.includes(menu.menuKey) && allowedKeys.includes(menu.menuKey))
-        .map(menu => menu.id);
-    allMenus.filter(menu => !SCREENLESS_MENU_KEYS.includes(menu.menuKey)).forEach(menu => {
+    allMenus.forEach(menu => {
         const checked = allowedKeys.includes(menu.menuKey) ? 'checked' : '';
         container.append(`
             <div class="form-check form-switch">
@@ -512,7 +507,7 @@ function renderRoleMenuCheckboxes(allowedKeys) {
 
 function saveRoleMenus() {
     const role = $('#permissionRole').val();
-    const menuIds = screenlessGrantedMenuIds.slice();
+    const menuIds = [];
     $('.role-menu-checkbox:checked').each(function() {
         menuIds.push(parseInt($(this).val()));
     });

@@ -79,13 +79,13 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" th:aria-label="#{common.close}"></button>
             </div>
             <div class="modal-body p-4">
-                <div class="mb-3"><label class="form-label text-muted small" th:text="#{laborNotice.formType}">用紙</label>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-formType" th:text="#{laborNotice.formType}">用紙</label>
                     <select id="ln-formType" class="form-select form-select-dark bg-secondary text-white border-dark">
                         <option value="" th:text="#{laborDeadline.filterAll}">自動</option>
                         <option value="GENERAL" th:text="#{laborNotice.form.GENERAL}">一般用</option>
                         <option value="DISPATCH" th:text="#{laborNotice.form.DISPATCH}">派遣用</option>
                     </select></div>
-                <div class="mb-3"><label class="form-label text-muted small" th:text="#{laborNotice.method}">交付方法</label>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-method" th:text="#{laborNotice.method}">交付方法</label>
                     <select id="ln-method" class="form-select form-select-dark bg-secondary text-white border-dark">
                         <option value="PAPER" th:text="#{laborNotice.method.PAPER}">書面</option>
                         <option value="EMAIL" th:text="#{laborNotice.method.EMAIL}">メール</option>
@@ -95,9 +95,9 @@
                     <input class="form-check-input" type="checkbox" id="ln-wish">
                     <label class="form-check-label text-muted small" for="ln-wish" th:text="#{laborNotice.wishConfirmed}">本人の希望を確認した</label>
                 </div>
-                <div class="mb-3"><label class="form-label text-muted small" th:text="#{laborNotice.wishConfirmedDate}">希望を確認した日</label>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-wishDate" th:text="#{laborNotice.wishConfirmedDate}">希望を確認した日</label>
                     <input type="date" id="ln-wishDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                <div class="mb-3"><label class="form-label text-muted small">Email</label>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-email">Email</label>
                     <input type="email" id="ln-email" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
                 <ul class="list-group list-group-flush" id="labor-notice-list"></ul>
             </div>
