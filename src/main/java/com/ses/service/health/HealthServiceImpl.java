@@ -835,12 +835,18 @@ public class HealthServiceImpl {
     }
 
     public HealthDtos.CheckupListView checkups(Long workplaceId, Integer fiscalYear, String status) {
+        return checkups(workplaceId, fiscalYear, status, null);
+    }
+
+    public HealthDtos.CheckupListView checkups(Long workplaceId, Integer fiscalYear, String status,
+                                               String checkupType) {
         require(CHECKUP_VIEW);
         LambdaQueryWrapper<HealthCheckup> query = new LambdaQueryWrapper<HealthCheckup>()
                 .eq(HealthCheckup::getTenantId, tenantId())
                 .eq(workplaceId != null, HealthCheckup::getWorkplaceId, workplaceId)
                 .eq(fiscalYear != null, HealthCheckup::getFiscalYear, fiscalYear)
                 .eq(StringUtils.hasText(status), HealthCheckup::getStatus, status)
+                .eq(StringUtils.hasText(checkupType), HealthCheckup::getCheckupType, checkupType)
                 .orderByAsc(HealthCheckup::getDueDate).orderByAsc(HealthCheckup::getId);
         List<HealthCheckup> rows = checkupMapper.selectList(query);
         LocalDate today = today();

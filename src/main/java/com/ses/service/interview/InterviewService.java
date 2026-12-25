@@ -14,6 +14,9 @@ public interface InterviewService {
 
     InterviewDto detail(Long id);
 
+    /** 面談の対象を名前で選ぶための候補。見える範囲は一覧と同じ。 */
+    List<SubjectOption> subjectOptions(String subjectType);
+
     InterviewDto create(SaveRequest request);
 
     InterviewDto update(Long id, SaveRequest request);
@@ -87,7 +90,10 @@ public interface InterviewService {
                         String meetingUrl, String status, Long organizerUserId, String internalMemo,
                         String resultMemo, String calendarUid, Integer calendarSequence, Integer version,
                         List<ParticipantDto> participants, List<String> warnings,
-                        Long lastMailDeliveryId, String lastMailStatus) {
+                        Long lastMailDeliveryId, String lastMailStatus, String subjectName) {
+    }
+
+    record SubjectOption(Long id, String name) {
     }
 
     record MyInterviewDto(Long id, String kind, LocalDateTime startAt, LocalDateTime endAt,

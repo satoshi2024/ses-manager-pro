@@ -29,6 +29,11 @@
             </div>
             <div class="modal-body p-4">
                 <form id="labor-condition-form">
+                    <div class="mb-3">
+                        <label class="form-label text-muted small" for="lc-templateId" th:text="#{laborTemplate.select}">ひな型</label>
+                        <select id="lc-templateId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
+                        <div class="form-text" th:text="#{laborTemplate.note}">版を作るときに選ぶと、空いている欄だけに入ります。入力した値は上書きしません。</div>
+                    </div>
                     <div class="row g-3" id="lc-fields"></div>
                     <div class="alert alert-warning small mt-3 d-none" id="lc-premium-warning" th:text="#{laborCondition.premiumRateWarning}">法定の初期値より下げています。</div>
                     <h6 class="text-white fw-bold mt-4" th:text="#{laborCondition.allowances}">手当</h6>
@@ -65,6 +70,29 @@
             <div class="modal-footer border-dark bg-dark">
                 <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
                 <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.submitCopy()" th:text="#{laborCondition.copy}">新しい版を作る</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 受け取りの記録 Modal -->
+<div class="modal fade" id="labor-receipt-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content bg-card border-dark shadow-lg">
+            <div class="modal-header border-dark bg-dark">
+                <h5 class="modal-title text-white fw-bold" th:text="#{laborNotice.recordReceipt}">受け取りを記録</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="small text-muted" th:text="#{laborNotice.receiptNote}">受け取りの記録であって、労働条件への同意ではありません。</p>
+                <div class="mb-3"><label class="form-label text-muted small" for="lr-date" th:text="#{laborNotice.receivedDate}">受け取った日</label>
+                    <input type="date" id="lr-date" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
+                <div class="mb-3"><label class="form-label text-muted small" for="lr-note" th:text="#{laborNotice.receiptMemo}">備考（受け取りの方法など）</label>
+                    <textarea id="lr-note" rows="2" maxlength="500" class="form-control form-control-dark bg-secondary text-white border-dark"></textarea></div>
+            </div>
+            <div class="modal-footer border-dark bg-dark">
+                <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
+                <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.submitReceipt()" th:text="#{laborCondition.save}">保存</button>
             </div>
         </div>
     </div>

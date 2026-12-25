@@ -42,6 +42,11 @@ public class InterviewApiController {
                 from, to, current, size));
     }
 
+    @GetMapping("/subjects")
+    public ApiResult<List<InterviewService.SubjectOption>> subjects(@RequestParam String subjectType) {
+        return ApiResult.success(interviewService.subjectOptions(subjectType));
+    }
+
     @GetMapping("/{id}")
     public ApiResult<InterviewService.InterviewDto> detail(@PathVariable Long id) {
         return ApiResult.success(interviewService.detail(id));

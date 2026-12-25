@@ -2,6 +2,17 @@
 (function () {
     let range = 'upcoming';
     let current = null;
+    let page = 1;
+    const PAGE_SIZE = 20;
+    // 一覧から開いた対象は、候補の読み込みより先に選ぶ値が決まる。
+    let subjectSelection = { id: '', name: '' };
+
+    const esc = v => SES.escapeHtml(v == null ? '' : String(v));
+    const t = (key, fallback) => SES.i18n.t(key, fallback);
+    const byId = id => document.getElementById(id);
+    // SES.api が失敗をトーストで出すので、ここでは記録だけする。
+    const report = e => console.error(e);
+    const localIso = d => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 
     function fmt(value) {
         return value ? String(value).replace('T', ' ').substring(0, 16) : '—';
@@ -10,7 +21,7 @@
     function rangeParams() {
         const now = new Date();
         const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const iso = d => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+        const iso = localIso;
         if (range === 'today') {
             const end = new Date(startOfDay); end.setDate(end.getDate() + 1);
             return { from: iso(startOfDay), to: iso(end) };
@@ -23,21 +34,57 @@
         return { from: iso(startOfDay) };
     }
 
+    function filterParams() {
+        const params = {};
+        const add = (key, id) => { if (byId(id).value) params[key] = byId(id).value; };
+        add('subjectType', 'iv-filter-subject-type');
+        add('kind', 'iv-filter-kind');
+        add('status', 'iv-filter-status');
+        const from = byId('iv-filter-from').value;
+        const to = byId('iv-filter-to').value;
+        // 期間を指定したときは、上のボタンより指定した期間を使う。
+        if (!from && !to) return Object.assign(params, rangeParams());
+        if (from) params.from = from + 'T00:00:00';
+        if (to) params.to = to + 'T23:59:59';
+        return params;
+    }
+
     function load() {
-        const params = Object.assign({ current: 1, size: 50 }, rangeParams());
-        SES.api.get('/api/interviews', params).then(page => render(page.records || []))
-            .catch(e => console.error(e));
+        const params = Object.assign({ current: page, size: PAGE_SIZE }, filterParams());
+        SES.api.get('/api/interviews', params).then(result => {
+            render(result.records || []);
+            renderPager(result.total || 0);
+        }).catch(e => {
+            byId('interview-body').innerHTML = '<tr><td colspan="7" class="text-center py-4 text-danger">'
+                + esc(t('interview.loadFailed')) + '</td></tr>';
+            byId('interview-pagination').innerHTML = '';
+            report(e);
+        });
+    }
+
+    function renderPager(total) {
+        const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+        const box = byId('interview-pagination');
+        box.innerHTML = `<span>${esc(t('interview.total'))}: ${Number(total)}</span>
+            <span class="d-flex gap-2 align-items-center">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-page="${page - 1}"${page <= 1 ? ' disabled' : ''}>${esc(t('interview.prevPage'))}</button>
+                <span>${page} / ${pages}</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-page="${page + 1}"${page >= pages ? ' disabled' : ''}>${esc(t('interview.nextPage'))}</button>
+            </span>`;
+        box.querySelectorAll('[data-page]').forEach(btn =>
+            btn.addEventListener('click', () => { page = Number(btn.dataset.page); load(); }));
     }
 
     function render(rows) {
         const body = document.getElementById('interview-body');
         if (!rows.length) {
-            body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">—</td></tr>';
+            body.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">—</td></tr>';
             return;
         }
         body.innerHTML = rows.map(r => `<tr>
             <td class="text-nowrap">${SES.escapeHtml(fmt(r.startAt))}</td>
             <td class="text-nowrap">${SES.escapeHtml(SES.i18n.t('interview.kind.' + r.kind, r.kind))}</td>
+            <td>${esc(r.subjectName)}<div class="text-muted">${esc(t('interview.subjectType.' + r.subjectType, r.subjectType))}</div></td>
             <td>${SES.escapeHtml((r.participants || []).map(p => p.displayName).join('、'))}</td>
             <td>${SES.escapeHtml(r.locationText || r.meetingUrl || '')}</td>
             <td class="text-nowrap">${SES.escapeHtml(SES.i18n.t('interview.status.' + r.status, r.status))}</td>
@@ -146,13 +193,58 @@
         }).filter(p => p.participantType === 'OTHER' ? p.displayName : p.participantId);
     }
 
+    function loadSubjects() {
+        const select = byId('iv-subject-id');
+        const type = byId('iv-subject-type').value;
+        const apply = rows => {
+            const list = rows.slice();
+            if (subjectSelection.id && !list.some(o => String(o.id) === subjectSelection.id)) {
+                list.unshift({ id: subjectSelection.id, name: subjectSelection.name || '#' + subjectSelection.id });
+            }
+            select.innerHTML = '<option value=""></option>' + list
+                .map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('');
+            select.value = subjectSelection.id;
+        };
+        apply([]);
+        SES.api.get('/api/interviews/subjects', { subjectType: type }).then(rows => {
+            if (byId('iv-subject-type').value === type) apply(rows || []);
+        }).catch(report);
+    }
+
+    function selectSubject(id, name) {
+        subjectSelection = { id: id == null ? '' : String(id), name: name || '' };
+        loadSubjects();
+    }
+
+    function loadOrganizers() {
+        SES.api.get('/api/autocomplete/assignable-users').then(rows => {
+            const select = byId('iv-organizer');
+            const keep = select.value;
+            select.innerHTML = '<option value=""></option>' + (rows || [])
+                .map(o => `<option value="${esc(o.id)}">${esc(o.realName || o.username)}</option>`).join('');
+            setOrganizer(keep);
+        }).catch(report);
+    }
+
+    function setOrganizer(id) {
+        const select = byId('iv-organizer');
+        const value = id == null ? '' : String(id);
+        if (value && !Array.from(select.options).some(o => o.value === value)) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = '#' + value;
+            select.appendChild(option);
+        }
+        select.value = value;
+    }
+
     function payload() {
         const value = id => document.getElementById(id).value || null;
         return {
             subjectType: value('iv-subject-type'),
             subjectId: Number(value('iv-subject-id')) || null,
             kind: value('iv-kind'),
-            roundNo: current && current.roundNo ? current.roundNo : 1,
+            roundNo: Number(value('iv-round-no')) || 1,
             expectedContractForm: value('iv-contract-form'),
             workerRequested: document.getElementById('iv-worker-requested').checked,
             workerRequestedDate: value('iv-worker-requested-date'),
@@ -161,9 +253,9 @@
             locationType: value('iv-location-type'),
             locationText: value('iv-location'),
             meetingUrl: value('iv-meeting-url'),
-            organizerUserId: null,
+            organizerUserId: Number(value('iv-organizer')) || null,
             internalMemo: value('iv-internal-memo'),
-            resultMemo: current ? current.resultMemo : null,
+            resultMemo: value('iv-result-memo'),
             version: current ? current.version : null,
             participants: parseParticipants()
         };
@@ -182,7 +274,9 @@
     function fill(r) {
         current = r;
         const set = (id, v) => { document.getElementById(id).value = v == null ? '' : v; };
-        set('iv-subject-type', r.subjectType); set('iv-subject-id', r.subjectId);
+        set('iv-subject-type', r.subjectType); selectSubject(r.subjectId, r.subjectName);
+        set('iv-round-no', r.roundNo || 1); setOrganizer(r.organizerUserId);
+        set('iv-result-memo', r.resultMemo);
         set('iv-kind', r.kind); set('iv-contract-form', r.expectedContractForm || 'UNDECIDED');
         document.getElementById('iv-worker-requested').checked = !!r.workerRequested;
         set('iv-worker-requested-date', r.workerRequestedDate);
@@ -194,6 +288,7 @@
         document.getElementById('interview-detail-actions').classList.remove('d-none');
         showWarnings(r.warnings);
         loadSlots();
+        loadMailHistory();
     }
 
     // 新規登録では前の面談の入力（参加者・社内メモ等）を残さない
@@ -201,6 +296,7 @@
         current = null;
         const set = (id, v) => { document.getElementById(id).value = v; };
         set('iv-subject-type', 'PROPOSAL'); set('iv-subject-id', '');
+        set('iv-round-no', '1'); set('iv-organizer', ''); set('iv-result-memo', '');
         set('iv-kind', 'CLIENT_MEETING'); set('iv-contract-form', 'UNDECIDED');
         document.getElementById('iv-worker-requested').checked = false;
         set('iv-worker-requested-date', ''); set('iv-start', ''); set('iv-end', '');
@@ -211,6 +307,7 @@
         const preview = document.getElementById('interview-mail-preview');
         preview.textContent = '';
         preview.classList.add('d-none');
+        document.getElementById('interview-mail-history').innerHTML = '';
         showWarnings([]);
         document.getElementById('interview-detail-actions').classList.add('d-none');
     }
@@ -219,7 +316,51 @@
         SES.api.get('/api/interviews/' + id).then(r => {
             fill(r);
             bootstrap.Modal.getOrCreateInstance(document.getElementById('interviewModal')).show();
-        }).catch(e => alert(e.message || e));
+        }).catch(report);
+    }
+
+    // 送信は非同期なので、状態は「更新」で読み直す。
+    function loadMailHistory() {
+        if (!current) return;
+        const id = current.id;
+        SES.api.get(`/api/interviews/${id}/mail`).then(rows => {
+            if (!current || current.id !== id) return;
+            const names = {};
+            (current.participants || []).forEach(p => { names[p.id] = p.displayName; });
+            byId('interview-mail-history').innerHTML = (rows || []).map((m, index) =>
+                `<div class="d-flex flex-wrap gap-2 align-items-center mb-1">
+                    <span>${esc(fmt(m.sentAt))}</span>
+                    <span>${esc(t(MAIL_KIND_KEYS[m.mailKind], m.mailKind))}</span>
+                    <span>${esc(names[m.participantId] || '')} ${esc(m.recipient)}</span>
+                    <span class="badge ${m.status === 'FAILED' ? 'bg-danger' : 'bg-secondary'}">${esc(t('interview.mailStatus.' + m.status, m.status))}</span>
+                    ${m.status === 'FAILED' && names[m.participantId] != null ? `<button type="button" class="btn btn-sm btn-outline-warning" data-resend="${index}">${esc(t('interview.mailResend'))}</button>` : ''}
+                </div>`).join('') || esc(t('common.msg.noData'));
+            byId('interview-mail-history').querySelectorAll('[data-resend]').forEach(btn =>
+                btn.addEventListener('click', () => {
+                    const m = rows[Number(btn.dataset.resend)];
+                    sendMail(m.mailKind, [m.participantId]);
+                }));
+        }).catch(report);
+    }
+
+    const MAIL_KIND_KEYS = {
+        INVITE: 'emailTemplate.type.interviewInvite',
+        CHANGE: 'emailTemplate.type.interviewChange',
+        CANCEL: 'emailTemplate.type.interviewCancel'
+    };
+
+    function mailBody(kind, participantIds) {
+        return {
+            mailKind: kind, participantIds: participantIds || null,
+            showEngineerName: byId('iv-mail-show-name').checked,
+            subject: null, body: null
+        };
+    }
+
+    function sendMail(kind, participantIds) {
+        SES.api.post(`/api/interviews/${current.id}/mail`, mailBody(kind, participantIds))
+            .then(() => { Toast.success(t('interview.mailQueued')); loadMailHistory(); })
+            .catch(report);
     }
 
     function loadSlots() {
@@ -228,7 +369,7 @@
             document.getElementById('interview-slots').innerHTML = (slots || []).map(s =>
                 `<div class="d-flex flex-wrap gap-2 align-items-center mb-1">
                     <span>${SES.escapeHtml(fmt(s.startAt))}〜${SES.escapeHtml(fmt(s.endAt).substring(11))}</span>
-                    <span class="badge bg-secondary">${SES.escapeHtml(s.status)}</span>
+                    <span class="badge bg-secondary">${esc(t('interview.slotStatus.' + s.status, s.status))}</span>
                     ${s.busy ? `<span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('interview.slotBusy', '予定あり'))}</span>` : ''}
                     ${s.busyReason === 'UNKNOWN' ? `<span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('interview.slotUnknown', '確認できない'))}</span>` : ''}
                     ${s.status === 'CANDIDATE' ? `<button type="button" class="btn btn-sm btn-outline-success" data-slot="${s.id}">${SES.escapeHtml(SES.i18n.t('interview.confirm', '確定'))}</button>` : ''}
@@ -247,9 +388,15 @@
                 range = btn.dataset.range;
                 document.querySelectorAll('#interview-range [data-range]')
                     .forEach(b => b.classList.toggle('active', b === btn));
+                page = 1;
                 load();
             }));
         loadParticipantOptions();
+        loadOrganizers();
+        byId('iv-subject-type').addEventListener('change', () => selectSubject('', ''));
+        byId('interview-filter').addEventListener('submit', e => { e.preventDefault(); page = 1; load(); });
+        byId('interview-filter').addEventListener('reset', () => setTimeout(() => { page = 1; load(); }, 0));
+        byId('btn-mail-refresh').addEventListener('click', loadMailHistory);
         renderParticipants([]);
         document.getElementById('btn-add-participant').addEventListener('click', () => {
             document.getElementById('iv-participants').appendChild(participantRow(null));
@@ -257,7 +404,7 @@
         document.getElementById('btn-new-interview').addEventListener('click', () => {
             resetForm();
             if (params.get('subjectType')) document.getElementById('iv-subject-type').value = params.get('subjectType');
-            if (params.get('subjectId')) document.getElementById('iv-subject-id').value = params.get('subjectId');
+            selectSubject(params.get('subjectId'), '');
             bootstrap.Modal.getOrCreateInstance(document.getElementById('interviewModal')).show();
         });
         // 提案/候補者画面からの遷移では登録モーダルをすぐ開く
@@ -273,8 +420,9 @@
             request.then(r => {
                 fill(r); load();
                 // 段階は自動で変えない。新規登録時のみ確認し、押したときだけ既存APIで進める。
+                Toast.success(t('common.msg.saved'));
                 if (wasNew) maybeAdvanceStage(r);
-            }).catch(e => alert(e.message || e));
+            }).catch(report);
         });
         document.querySelectorAll('#interview-detail-actions [data-action]').forEach(btn =>
             btn.addEventListener('click', () => {
@@ -283,26 +431,27 @@
                 const body = action === 'reschedule'
                     ? { startAt: document.getElementById('iv-start').value,
                         endAt: document.getElementById('iv-end').value || null, version: current.version }
-                    : { version: current.version, resultMemo: current.resultMemo };
+                    : { version: current.version, resultMemo: document.getElementById('iv-result-memo').value || null };
                 SES.api.post(`/api/interviews/${current.id}/${action}`, body)
-                    .then(r => { fill(r); load(); }).catch(e => alert(e.message || e));
+                    .then(r => { fill(r); load(); }).catch(report);
             }));
         document.getElementById('btn-add-slot').addEventListener('click', () => {
             const start = document.getElementById('iv-slot-start').value;
             if (!current || !start) return;
-            SES.api.post(`/api/interviews/${current.id}/slots`, { slots: [{ startAt: start, endAt: null }] })
-                .then(loadSlots).catch(e => alert(e.message || e));
+            const end = localIso(new Date(new Date(start).getTime()
+                + Number(document.getElementById('iv-slot-minutes').value) * 60000));
+            SES.api.post(`/api/interviews/${current.id}/slots`, { slots: [{ startAt: start, endAt: end }] })
+                .then(loadSlots).catch(report);
         });
-        document.getElementById('btn-copy-slots').addEventListener('click', () => {
+        const copySlots = language => {
             if (!current) return;
-            SES.api.get(`/api/interviews/${current.id}/slots/copy-text`, { language: 'ja' })
-                .then(r => navigator.clipboard && navigator.clipboard.writeText(r.text));
-        });
-        const mailBody = kind => ({
-            mailKind: kind, participantIds: null,
-            showEngineerName: document.getElementById('iv-mail-show-name').checked,
-            subject: null, body: null
-        });
+            SES.api.get(`/api/interviews/${current.id}/slots/copy-text`, { language })
+                .then(r => navigator.clipboard.writeText(r.text))
+                .then(() => Toast.success(t('interview.copied')))
+                .catch(e => { Toast.error(t('interview.copyFailed')); report(e); });
+        };
+        document.getElementById('btn-copy-slots').addEventListener('click', () => copySlots('ja'));
+        document.getElementById('btn-copy-slots-en').addEventListener('click', () => copySlots('en'));
         document.getElementById('btn-mail-preview').addEventListener('click', () => {
             if (!current) return;
             SES.api.post(`/api/interviews/${current.id}/mail-preview`, mailBody(document.getElementById('iv-mail-kind').value)).then(r => {
@@ -310,16 +459,21 @@
                 box.textContent = r.subject + '\n\n' + r.body + '\n\n' + (r.recipients || []).join(', ');
                 box.style.whiteSpace = 'pre-wrap';
                 box.classList.remove('d-none');
-            }).catch(e => alert(e.message || e));
+            }).catch(report);
         });
         document.getElementById('btn-mail-send').addEventListener('click', () => {
             if (!current) return;
-            SES.api.post(`/api/interviews/${current.id}/mail`, mailBody(document.getElementById('iv-mail-kind').value))
-                .then(() => alert(SES.i18n.t('interview.mailSend', '送信する')))
-                .catch(e => alert(e.message || e));
+            sendMail(document.getElementById('iv-mail-kind').value, null);
         });
         load();
     });
+
+    function askStage(advance) {
+        Swal.fire({
+            icon: 'question', text: SES.i18n.t('interview.stagePrompt', '段階も進めますか？'), showCancelButton: true,
+            confirmButtonText: t('common.ok'), cancelButtonText: t('common.btn.cancel')
+        }).then(result => { if (result.isConfirmed) advance().catch(report); });
+    }
 
     // 現在の段階が目標より前のときだけ確認して進める（後ろへ戻さない）。失敗は画面に出す。
     function maybeAdvanceStage(r) {
@@ -328,21 +482,19 @@
         if (r.subjectType === 'PROPOSAL' && r.kind === 'CLIENT_MEETING') {
             SES.api.get(`/api/proposals/${r.subjectId}/detail`).then(p => {
                 const proposalIndex = proposalStages.indexOf(p.status);
-                if (proposalIndex >= 0 && proposalIndex < proposalStages.indexOf('一次面接')
-                        && confirm(SES.i18n.t('interview.stagePrompt', '段階も進めますか？'))) {
-                    return SES.api.put(`/api/proposals/${r.subjectId}/status`, { status: '一次面接' });
+                if (proposalIndex >= 0 && proposalIndex < proposalStages.indexOf('一次面接')) {
+                    askStage(() => SES.api.put(`/api/proposals/${r.subjectId}/status`, { status: '一次面接' }));
                 }
-            }).catch(e => alert(e.message || e));
+            }).catch(report);
         }
         if (r.subjectType === 'CANDIDATE' && r.kind === 'RECRUIT_INTERVIEW') {
             SES.api.get(`/api/candidates/${r.subjectId}`).then(c => {
                 const candidateIndex = candidateStages.indexOf(c.currentStage);
-                if (candidateIndex >= 0 && candidateIndex < candidateStages.indexOf('一次面談')
-                        && confirm(SES.i18n.t('interview.stagePrompt', '段階も進めますか？'))) {
-                    return SES.api.post(`/api/candidates/${r.subjectId}/activities`,
-                        { stage: '一次面談', reason: null, remarks: null });
+                if (candidateIndex >= 0 && candidateIndex < candidateStages.indexOf('一次面談')) {
+                    askStage(() => SES.api.post(`/api/candidates/${r.subjectId}/activities`,
+                        { stage: '一次面談', reason: null, remarks: null }));
                 }
-            }).catch(e => alert(e.message || e));
+            }).catch(report);
         }
     }
 })();

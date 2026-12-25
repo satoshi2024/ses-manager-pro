@@ -27,14 +27,27 @@
         }).join('');
         if (current) { select.value = current; }
     }
-    function loadWorkplaceOptions(id) {
+    function loadWorkplaceOptions(id, value) {
         // 選択肢が取れない権限でも画面自体は開けるよう、ここではエラーを出さない。
         $.get('/api/health-workers/foundation').done(function (res) {
             if (res.code === 200 && res.data) {
                 fillSelect(id, (res.data.workplaces || []).map(function (v) { return v.workplace; }),
                     function (w) { return w.name; });
+                if (value != null) { setVal(id, value); }
             }
         });
+    }
+    var CHECKUP_TYPES = ['PERIODIC', 'HIRE', 'SPECIFIC', 'OVERSEAS_BEFORE', 'OVERSEAS_AFTER'];
+    var CHECKUP_STATUSES = ['UNBOOKED', 'BOOKED', 'TAKEN', 'RESULT_RECEIVED', 'COMPLETED', 'EXCLUDED'];
+    function options(group, codes, blank) {
+        return (blank == null ? [] : [['', blank]]).concat(codes.map(function (c) { return [c, label(group, c)]; }));
+    }
+    // 1 と 0 は「あり・なし」、分は「○時間○分」で出す。
+    function yesNo(flag) { return flag == null ? '' : label('health.yesNo', flag); }
+    function flagOptions() { return [['', '-'], ['1', yesNo(1)], ['0', yesNo(0)]]; }
+    function duration(minutes) {
+        if (minutes == null) { return ''; }
+        return Math.floor(minutes / 60) + t('health.unit.hour') + (minutes % 60) + t('health.unit.minute');
     }
     function val(id) { var v = $('#' + id).val(); return v === '' ? null : v; }
     // 年度は4月始まり（1〜3月は前年度）。
@@ -201,10 +214,10 @@
         get('/api/health-workers').done(function (res) { ok(res, function (rows) {
             var body = (rows || []).map(function (v) {
                 var w = v.worker;
-                return '<tr><td>' + w.id + '</td><td>' + esc(w.displayName) + '</td><td>' + esc(w.workerType) + '</td><td>'
-                    + esc(v.checkupEligibility) + ' <span class="text-muted small">' + esc(v.checkupReason) + '</span>'
+                return '<tr><td>' + w.id + '</td><td>' + esc(w.displayName) + '</td><td>' + esc(label('health.workerType', w.workerType)) + '</td><td>'
+                    + esc(label('health.eligibility', v.checkupEligibility)) + ' <span class="text-muted small">' + esc(label('health.reason', v.checkupReason)) + '</span>'
                     + (v.checkupRecommended ? ' <span class="badge bg-info text-dark">' + esc(t('health.recommended')) + '</span>' : '')
-                    + '</td><td>' + esc(v.stressEligibility) + '</td><td>' + esc(v.specificEligibility) + '</td><td>'
+                    + '</td><td>' + esc(label('health.eligibility', v.stressEligibility)) + '</td><td>' + esc(label('health.eligibility', v.specificEligibility)) + '</td><td>'
                     + button('btn-outline-primary', 'data-edit-worker="' + w.id + '"', t('common.btn.edit')) + '</td></tr>';
             });
             var html = card(t('health.worker.title'),
@@ -302,9 +315,13 @@
     }
 
     // ---------- 健康診断 ----------
+    var checkupFilter = null;
     function loadCheckups() {
-        var year = fiscalYear();
-        get('/api/health-checks', {fiscalYear: year}).done(function (res) { ok(res, function (data) {
+        if (!checkupFilter) { checkupFilter = {fiscalYear: fiscalYear(), workplaceId: '', status: '', checkupType: ''}; }
+        var year = checkupFilter.fiscalYear || fiscalYear();
+        var query = {};
+        Object.keys(checkupFilter).forEach(function (key) { if (checkupFilter[key]) { query[key] = checkupFilter[key]; } });
+        get('/api/health-checks', query).done(function (res) { ok(res, function (data) {
             var s = data.summary;
             $('#healthSummary').html([
                 [t('health.summary.unbooked'), s.unbooked], [t('health.summary.overdue'), s.overdue],
@@ -315,9 +332,9 @@
             }).join(''));
             var rows = (data.checkups || []).map(function (v) {
                 var c = v.checkup;
-                return '<tr><td>' + c.id + '</td><td>' + esc(v.workerName) + '</td><td>' + esc(c.checkupType) + '</td><td>'
-                    + esc(c.status) + '</td><td>' + esc(c.dueUnknownFlag ? t('health.dueUnknown') : c.dueDate) + '</td><td>'
-                    + esc(c.takenDate) + '</td><td>' + esc(c.findingFlag == null ? '' : c.findingFlag) + '</td><td>'
+                return '<tr><td>' + c.id + '</td><td>' + esc(v.workerName) + '</td><td>' + esc(label('health.checkupType', c.checkupType)) + '</td><td>'
+                    + esc(label('health.checkupStatus', c.status)) + '</td><td>' + esc(c.dueUnknownFlag ? t('health.dueUnknown') : c.dueDate) + '</td><td>'
+                    + esc(c.takenDate) + '</td><td>' + esc(yesNo(c.findingFlag)) + '</td><td>'
                     + (c.submittedStatus ? '<span class="badge ' + (c.submittedStatus === 'PENDING' ? 'bg-warning text-dark' : 'bg-secondary') + '">'
                         + esc(label('health.submission', c.submittedStatus)) + '</span>' : '') + '</td>'
                     + '<td><button class="btn btn-sm btn-outline-primary" data-checkup="' + c.id + '">' + esc(t('common.btn.edit')) + '</button></td></tr>';
@@ -326,9 +343,16 @@
                 '<form id="planForm" class="row g-2 mb-3">'
                 + selectField('planWorkplaceId', t('health.field.workplaceId'))
                 + field('planYear', t('health.field.fiscalYear'), 'number', year)
-                + '<div class="col-md-3"><label class="form-label small">' + esc(t('health.field.type')) + '</label>'
-                + '<select class="form-select form-select-sm" id="planType"><option>PERIODIC</option><option>HIRE</option><option>SPECIFIC</option><option>OVERSEAS_BEFORE</option><option>OVERSEAS_AFTER</option></select></div>'
-                + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('health.plan.create')) + '</button></div></form>'
+                + selectOf('planType', t('health.field.type'), options('health.checkupType', CHECKUP_TYPES), 'PERIODIC')
+                + '<div class="col-md-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('health.plan.preview')) + '</button> '
+                + button('btn-outline-secondary', 'id="specificCandidates"', t('health.plan.specificCandidates')) + '</div></form>'
+                + '<div id="planPreview" class="mb-3"></div>'
+                + '<form id="checkupFilterForm" class="row g-2 mb-2">'
+                + field('fltYear', t('health.field.fiscalYear'), 'number', year)
+                + selectField('fltWorkplaceId', t('health.field.workplaceId'))
+                + selectOf('fltStatus', t('health.field.status'), options('health.checkupStatus', CHECKUP_STATUSES, t('health.filter.all')), checkupFilter.status)
+                + selectOf('fltType', t('health.field.type'), options('health.checkupType', CHECKUP_TYPES, t('health.filter.all')), checkupFilter.checkupType)
+                + '<div class="col-12"><button class="btn btn-sm btn-outline-primary" type="submit">' + esc(t('health.filter.apply')) + '</button></div></form>'
                 + table(['ID', t('health.field.name'), t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), t('health.field.finding'), t('health.field.submission'), ''], rows)
                 + '<form id="checkupCsvForm" class="row g-2 mt-3"><div class="col-md-4"><label class="form-label small">'
                 + esc(t('health.csv.import')) + '</label><input class="form-control form-control-sm" id="checkupCsv" type="file" accept=".csv"></div>'
@@ -342,15 +366,26 @@
             $('#healthMain').html(html);
             loadWorkplaceOptions('planWorkplaceId');
             loadWorkplaceOptions('rpWorkplaceId');
+            loadWorkplaceOptions('fltWorkplaceId', checkupFilter.workplaceId);
+            $('#checkupFilterForm').on('submit', function (e) {
+                e.preventDefault();
+                checkupFilter = {fiscalYear: num('fltYear'), workplaceId: val('fltWorkplaceId'),
+                    status: val('fltStatus'), checkupType: val('fltType')};
+                $('#healthDetail').empty();
+                loadCheckups();
+            });
+            $('#specificCandidates').on('click', function () {
+                get('/api/health-checks/specific-candidates').done(function (r) { ok(r, function (list) {
+                    $('#planPreview').html(workerReasons(t('health.plan.specificCandidates'), list, 'specificReason'));
+                }); });
+            });
             $('#checkupReportForm').on('submit', function (e) {
                 e.preventDefault();
                 if (val('rpWorkplaceId')) { showCheckupReport(num('rpWorkplaceId'), num('rpYear')); }
             });
             $('#planForm').on('submit', function (e) {
                 e.preventDefault();
-                send('POST', '/api/health-checks/plan', {
-                    workplaceId: num('planWorkplaceId'), fiscalYear: num('planYear'), checkupType: val('planType')
-                }).done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadCheckups(); }); });
+                previewPlan({workplaceId: num('planWorkplaceId'), fiscalYear: num('planYear'), checkupType: val('planType')});
             });
             $('#checkupCsvForm').on('submit', function (e) {
                 e.preventDefault();
@@ -364,6 +399,28 @@
             });
         }); });
     }
+    function workerReasons(title, views, reasonField) {
+        return '<h6 class="fw-bold small mt-2">' + esc(title) + ' (' + views.length + ')</h6>'
+            + table([t('health.field.name'), t('health.field.reason')], views.map(function (v) {
+                var reason = reasonField === 'hire' ? (v.worker.retirementDate ? 'RETIRED' : 'ELIGIBLE') : v[reasonField];
+                return '<tr><td>' + esc(v.worker.displayName) + '</td><td>' + esc(label('health.reason', reason)) + '</td></tr>';
+            }));
+    }
+    // 予定を作る前に、対象者と対象外を理由つきで確かめる。
+    function previewPlan(plan) {
+        var query = {checkupType: plan.checkupType};
+        if (plan.workplaceId) { query.workplaceId = plan.workplaceId; }
+        get('/api/health-checks/plan-preview', query).done(function (res) { ok(res, function (preview) {
+            var reasonField = plan.checkupType === 'SPECIFIC' ? 'specificReason'
+                : plan.checkupType === 'HIRE' ? 'hire' : 'checkupReason';
+            $('#planPreview').html(workerReasons(t('health.plan.targets'), preview.targets, reasonField)
+                + workerReasons(t('health.plan.excluded'), preview.excluded, reasonField)
+                + button('btn-primary', 'id="planCreate"' + (preview.targets.length ? '' : ' disabled'), t('health.plan.create')));
+            $('#planCreate').on('click', function () {
+                send('POST', '/api/health-checks/plan', plan).done(saved(loadCheckups));
+            });
+        }); });
+    }
     function loadCheckupDetail(id) {
         get('/api/health-checks/' + id).done(function (res) { ok(res, function (v) {
             var c = v.checkup;
@@ -374,26 +431,25 @@
                 return '<tr><td>' + esc(d.itemName) + '</td><td><select class="form-select form-select-sm" data-item-status="' + esc(d.itemCode) + '">'
                     + '<option value=""' + (!existing.resultStatus ? ' selected' : '') + '>-</option>'
                     + ['DONE', 'OMITTED_BY_DOCTOR', 'SUBSTITUTED'].map(function (s) {
-                        return '<option' + (existing.resultStatus === s ? ' selected' : '') + '>' + s + '</option>';
+                        return '<option value="' + s + '"' + (existing.resultStatus === s ? ' selected' : '') + '>' + esc(label('health.itemStatus', s)) + '</option>';
                     }).join('') + '</select></td>'
                     + '<td><input class="form-control form-control-sm" data-item-reason="' + esc(d.itemCode) + '" value="' + esc(existing.omitReason) + '"></td>'
                     + '<td><select class="form-select form-select-sm" data-item-finding="' + esc(d.itemCode) + '">'
-                    + '<option value="">-</option><option value="0"' + (existing.findingFlag === 0 ? ' selected' : '') + '>0</option>'
-                    + '<option value="1"' + (existing.findingFlag === 1 ? ' selected' : '') + '>1</option></select></td></tr>';
+                    + flagOptions().map(function (o) {
+                        return '<option value="' + o[0] + '"' + (String(existing.findingFlag) === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+                    }).join('') + '</select></td></tr>';
             });
             var html = card(t('health.checkup.detail') + ' #' + c.id + ' ' + esc(v.workerName),
                 '<form id="checkupForm" class="row g-2">'
-                + '<div class="col-md-3"><label class="form-label small">' + esc(t('health.field.status')) + '</label>'
-                + '<select class="form-select form-select-sm" id="ckStatus">'
-                + ['UNBOOKED', 'BOOKED', 'TAKEN', 'RESULT_RECEIVED', 'COMPLETED', 'EXCLUDED'].map(function (s) {
-                    return '<option' + (c.status === s ? ' selected' : '') + '>' + s + '</option>';
-                }).join('') + '</select></div>'
+                + selectOf('ckStatus', t('health.field.status'), options('health.checkupStatus', CHECKUP_STATUSES), c.status)
                 + field('ckAppointment', t('health.field.appointmentDate'), 'date', c.appointmentDate)
                 + field('ckTaken', t('health.field.takenDate'), 'date', c.takenDate)
                 + field('ckInstitution', t('health.field.institution'), 'text', c.institutionName)
                 + field('ckResultReceived', t('health.field.resultReceivedDate'), 'date', c.resultReceivedDate)
                 + field('ckNotified', t('health.field.notifiedDate'), 'date', c.notifiedDate)
-                + field('ckFinding', t('health.field.finding'), 'number', c.findingFlag)
+                + selectOf('ckFinding', t('health.field.finding'), flagOptions(), c.findingFlag)
+                + selectOf('ckInstruction', t('health.field.doctorInstruction'), flagOptions(), c.doctorInstructionFlag)
+                + field('ckSubstitute', t('health.field.substituteDate'), 'date', c.substituteDate)
                 + field('ckOpinionDate', t('health.field.opinionDate'), 'date', c.opinionDate)
                 + field('ckDoctor', t('health.field.doctorName'), 'text', c.doctorName)
                 + field('ckWorkCategory', t('health.field.workCategory'), 'text', c.workCategory)
@@ -432,6 +488,7 @@
                     status: val('ckStatus'), appointmentDate: val('ckAppointment'), takenDate: val('ckTaken'),
                     institutionName: val('ckInstitution'), resultReceivedDate: val('ckResultReceived'),
                     notifiedDate: val('ckNotified'), findingFlag: num('ckFinding'),
+                    doctorInstructionFlag: num('ckInstruction'), substituteDate: val('ckSubstitute'),
                     opinionDate: val('ckOpinionDate'), doctorName: val('ckDoctor'),
                     workCategory: val('ckWorkCategory'), measureDate: val('ckMeasureDate'),
                     excludedReason: val('ckExcludedReason'),
@@ -512,19 +569,27 @@
     }
 
     // ---------- 面接指導 ----------
+    var candidateMonth = '';
     function loadInterviews() {
-        get('/api/doctor-interviews/candidates').done(function (res) { ok(res, function (candidates) {
+        get('/api/doctor-interviews/candidates', candidateMonth ? {month: candidateMonth} : {}).done(function (res) { ok(res, function (candidates) {
             var rows = (candidates || []).map(function (c) {
                 return '<tr><td>' + esc(c.workerName) + '</td><td>' + esc(c.month) + '</td><td>'
-                    + esc(c.unknownHours ? t('health.hoursUnknown') : c.workedMinutes) + '</td><td>'
-                    + esc(c.excessMinutes) + (c.provisional ? ' <span class="badge bg-secondary">' + esc(t('health.provisional')) + '</span>' : '')
+                    + esc(c.unknownHours ? t('health.hoursUnknown') : duration(c.workedMinutes)) + '</td><td>'
+                    + esc(duration(c.excessMinutes)) + (c.provisional ? ' <span class="badge bg-secondary">' + esc(t('health.provisional')) + '</span>' : '')
                     + (c.lateNightHint ? ' <span class="badge bg-info text-dark">' + esc(t('health.lateNightHint')) + '</span>' : '')
                     + '</td><td>' + (c.excessMinutes > 0
                         ? '<button class="btn btn-sm btn-outline-primary" data-create-interview="' + c.workerId + '" data-month="' + esc(c.month) + '">' + esc(t('health.interview.createAndNotify')) + '</button>' : '')
                     + '</td></tr>';
             });
             $('#healthMain').html(card(t('health.interview.candidates'),
-                table([t('health.field.name'), t('health.field.month'), t('health.field.workedMinutes'), t('health.field.excessMinutes'), ''], rows)));
+                '<form id="candidateForm" class="row g-2 mb-2">' + field('cdMonth', t('health.field.month'), 'month', candidateMonth)
+                + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-outline-primary" type="submit">' + esc(t('health.filter.apply')) + '</button></div></form>'
+                + table([t('health.field.name'), t('health.field.month'), t('health.field.workedMinutes'), t('health.field.excessMinutes'), ''], rows)));
+            $('#candidateForm').on('submit', function (e) {
+                e.preventDefault();
+                candidateMonth = val('cdMonth') || '';
+                loadInterviews();
+            });
             $('#healthMain').off('click', '[data-create-interview]').on('click', '[data-create-interview]', function () {
                 send('POST', '/api/doctor-interviews/create', {
                     workerId: Number($(this).attr('data-create-interview')),
@@ -534,8 +599,8 @@
             get('/api/doctor-interviews').done(function (r2) { ok(r2, function (list) {
                 var body = (list || []).map(function (v) {
                     var i = v.interview;
-                    return '<tr><td>' + i.id + '</td><td>' + esc(v.workerName) + '</td><td>' + esc(i.triggerType) + '</td><td>'
-                        + esc(i.status) + '</td><td>' + esc(i.requestedDate) + '</td><td>' + esc(i.implementedDate) + '</td>'
+                    return '<tr><td>' + i.id + '</td><td>' + esc(v.workerName) + '</td><td>' + esc(label('health.trigger', i.triggerType)) + '</td><td>'
+                        + esc(label('health.interviewStatus', i.status)) + '</td><td>' + esc(i.requestedDate) + '</td><td>' + esc(i.implementedDate) + '</td>'
                         + '<td><button class="btn btn-sm btn-outline-primary" data-interview="' + i.id + '">' + esc(t('common.btn.edit')) + '</button></td></tr>';
                 });
                 $('#healthDetail').html(card(t('health.tab.interviews'),
@@ -551,7 +616,11 @@
             var i = v.interview;
             var html = card(t('health.tab.interviews') + ' #' + i.id + ' ' + esc(v.workerName),
                 '<form id="interviewForm" class="row g-2">'
-                + field('ivStatus', t('health.field.status'), 'text', i.status)
+                + '<div class="col-12 small">' + esc(t('health.field.status')) + ': <span class="badge bg-secondary">'
+                + esc(label('health.interviewStatus', i.status)) + '</span></div>'
+                + selectOf('ivRequested', t('health.field.workerWish'),
+                    [['', t('health.wish.unknown')], ['1', t('health.wish.requested')], ['0', t('health.wish.declined')]], i.requestedFlag)
+                + field('ivPhysicianNotified', t('health.field.notifiedPhysicianDate'), 'date', i.notifiedPhysicianDate)
                 + field('ivScheduled', t('health.field.scheduledAt'), 'datetime-local', i.scheduledAt ? String(i.scheduledAt).slice(0, 16) : '')
                 + field('ivImplemented', t('health.field.implementedDate'), 'date', i.implementedDate)
                 + field('ivDoctor', t('health.field.doctorName'), 'text', i.doctorName)
@@ -580,15 +649,17 @@
             });
             $('#interviewForm').on('submit', function (e) {
                 e.preventDefault();
-                var body = Object.assign({}, i, {
-                    status: val('ivStatus'), scheduledAt: val('ivScheduled'),
+                // 状態はサーバーが入力内容から決める。
+                var body = merged(i, {
+                    status: null, scheduledAt: val('ivScheduled'),
+                    requestedFlag: num('ivRequested'), notifiedPhysicianDate: val('ivPhysicianNotified'),
                     implementedDate: val('ivImplemented'), doctorName: val('ivDoctor'),
                     doctorAffiliation: val('ivDoctorAff'), workCategory: val('ivWorkCategory'),
                     opinionDate: val('ivOpinionDate'), measureDate: val('ivMeasureDate'),
                     doctorOpinion: $('#ivOpinion').val() || null, measureText: $('#ivMeasure').val() || null
                 });
                 send('PUT', '/api/doctor-interviews/' + id, body)
-                    .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadInterviews(); }); });
+                    .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadInterviews(); loadInterviewDetail(id); }); });
             });
         }); });
     }
@@ -600,8 +671,8 @@
             var rows = (rounds || []).map(function (v) {
                 var r = v.round;
                 return '<tr><td>' + r.id + '</td><td>' + esc(v.workplaceName) + '</td><td>' + esc(r.fiscalYear) + '</td><td>'
-                    + esc(r.status) + '</td><td>' + esc(v.obligation) + '</td><td>'
-                    + esc((v.missingSteps || []).join(', ')) + '</td>'
+                    + esc(label('health.roundStatus', r.status)) + '</td><td>' + esc(label('health.obligation', v.obligation)) + '</td><td>'
+                    + esc(missingText(v.missingSteps)) + '</td>'
                     + '<td><button class="btn btn-sm btn-outline-primary" data-round="' + r.id + '">' + esc(t('common.btn.edit')) + '</button></td></tr>';
             });
             var html = card(t('health.tab.stress'),
@@ -745,7 +816,7 @@
         get('/api/stress-checks/' + id).done(function (res) { ok(res, function (v) {
             var targetRows = (v.targets || []).map(function (target) {
                 return '<tr><td>' + target.workerId + '</td><td>' + esc(v.workerNames[target.workerId]) + '</td><td>'
-                    + esc(target.invitedDate) + '</td><td>' + esc(target.takenFlag) + '</td><td>' + esc(target.takenDate)
+                    + esc(target.invitedDate) + '</td><td>' + esc(yesNo(target.takenFlag)) + '</td><td>' + esc(target.takenDate)
                     + '</td><td>' + esc(target.reminderCount) + '</td></tr>';
             });
             var groupRows = (v.groupAnalyses || []).map(function (g) {

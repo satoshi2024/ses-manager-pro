@@ -147,8 +147,9 @@ public final class HealthApiControllers {
         public ApiResult<HealthDtos.CheckupListView> list(
                 @RequestParam(required = false) Long workplaceId,
                 @RequestParam(required = false) Integer fiscalYear,
-                @RequestParam(required = false) String status) {
-            return ApiResult.success(health.checkups(workplaceId, fiscalYear, status));
+                @RequestParam(required = false) String status,
+                @RequestParam(required = false) String checkupType) {
+            return ApiResult.success(health.checkups(workplaceId, fiscalYear, status, checkupType));
         }
 
         @GetMapping("/{id}")

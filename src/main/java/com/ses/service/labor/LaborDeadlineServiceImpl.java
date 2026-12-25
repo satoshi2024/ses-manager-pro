@@ -197,6 +197,20 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
     }
 
     @Override
+    public LaborContractDecision latestDecision(Long laborConditionId) {
+        assertAdminOrHr();
+        LaborCondition condition = requireCondition(laborConditionId);
+        if (condition.getEngineerId() == null) {
+            return null;
+        }
+        List<LaborCondition> versions = confirmedByEngineer()
+                .getOrDefault(condition.getEngineerId(), List.of());
+        List<LaborContractDecision> decisions = decisionsByEngineer(Map.of(condition.getEngineerId(), versions))
+                .getOrDefault(condition.getEngineerId(), List.of());
+        return latestDecision(decisions, versions, condition);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public LaborConversionApplication applyConversion(LaborConversionRequest request) {
         assertAdminOrHr();
