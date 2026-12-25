@@ -2315,11 +2315,12 @@ public class HealthServiceImpl {
                 .eq(HealthCheckup::getTenantId, tenantId())
                 .notIn(HealthCheckup::getStatus, "COMPLETED", "EXCLUDED"))) {
             HealthWorker worker = workerMapper.selectById(checkup.getWorkerId());
-            if (checkup.getDueDate() != null && worker != null && worker.getUserId() != null) {
-                long days = java.time.temporal.ChronoUnit.DAYS.between(today, checkup.getDueDate());
-                if (days == 60 || days == 30 || days == 7) {
+            if (checkup.getDueDate() != null && checkup.getTakenDate() == null
+                    && worker != null && worker.getUserId() != null) {
+                Integer stage = dueStage(today, checkup.getDueDate(), 7, 30, 60);
+                if (stage != null) {
                     notifyGeneric(worker.getUserId(),
-                            "health-checkup-due:" + checkup.getId() + ":" + days, NotificationLinks.PROFILE_HEALTH);
+                            "health-checkup-due:" + checkup.getId() + ":" + stage, NotificationLinks.PROFILE_HEALTH);
                     sent++;
                 }
             }
@@ -2338,11 +2339,10 @@ public class HealthServiceImpl {
                 sent++;
             }
             if (checkup.getOpinionDueDate() != null && checkup.getOpinionDate() == null) {
-                long opinionDays = java.time.temporal.ChronoUnit.DAYS.between(
-                        today, checkup.getOpinionDueDate());
-                if (opinionDays == 30 || opinionDays == 7) {
+                Integer stage = dueStage(today, checkup.getOpinionDueDate(), 7, 30);
+                if (stage != null) {
                     notifyOfficers("health-checkup-officer:" + checkup.getId()
-                            + ":OPINION_DUE:" + checkup.getOpinionDueDate() + ":" + opinionDays);
+                            + ":OPINION_DUE:" + checkup.getOpinionDueDate() + ":" + stage);
                     sent++;
                 }
             }
@@ -2376,15 +2376,36 @@ public class HealthServiceImpl {
                 .eq(StressCheckRound::getTenantId, tenantId())
                 .eq(StressCheckRound::getStatus, "FINISHED")
                 .isNotNull(StressCheckRound::getFinishedDate))) {
-            long days = java.time.temporal.ChronoUnit.DAYS.between(today,
-                    round.getFinishedDate().plusYears(1));
-            if (days == 90 || days == 30) {
+            Integer stage = dueStage(today, round.getFinishedDate().plusYears(1), 30, 90);
+            // 同じ事業場の次の年度の回がもうあれば、知らせる必要は無い。
+            if (stage != null && !hasLaterRound(round)) {
                 for (Long userId : groupMemberIds("stress-check-operator")) {
-                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + days, NotificationLinks.HEALTH_STRESS);
+                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + stage, NotificationLinks.HEALTH_STRESS);
                 }
                 sent++;
             }
         }
         return sent;
+    }
+
+    /**
+     * 期限までの日数が入る段（昇順で渡す）。どの段にもまだ入らなければ null。
+     * 判定の日に止まっていても次の日に届くように範囲で見る。過ぎた段はまとめて、今の段の1回だけになる。
+     */
+    private static Integer dueStage(LocalDate today, LocalDate due, int... stages) {
+        long days = java.time.temporal.ChronoUnit.DAYS.between(today, due);
+        for (int stage : stages) {
+            if (days <= stage) {
+                return stage;
+            }
+        }
+        return null;
+    }
+
+    private boolean hasLaterRound(StressCheckRound round) {
+        return round.getFiscalYear() != null && roundMapper.selectCount(new LambdaQueryWrapper<StressCheckRound>()
+                .eq(StressCheckRound::getTenantId, tenantId())
+                .eq(StressCheckRound::getWorkplaceId, round.getWorkplaceId())
+                .gt(StressCheckRound::getFiscalYear, round.getFiscalYear())) > 0;
     }
 }
