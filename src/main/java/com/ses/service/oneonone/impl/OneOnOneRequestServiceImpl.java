@@ -1,5 +1,6 @@
 package com.ses.service.oneonone.impl;
 
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.util.LikeEscape;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -387,7 +388,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (engineerUserId != null) userIds.add(engineerUserId);
         userIds.forEach(userId -> notificationService.publishToUser(userId, type,
                 "notification.title." + type, "1on1の状態が更新されました。",
-                "/one-on-ones", type + ":" + request.getId() + ":" + userId, "oneOnOneManagement"));
+                NotificationLinks.ONE_ON_ONES, type + ":" + request.getId() + ":" + userId, "oneOnOneManagement"));
     }
 
     @Override

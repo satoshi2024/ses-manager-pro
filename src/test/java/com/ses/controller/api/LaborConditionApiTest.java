@@ -525,6 +525,61 @@ class LaborConditionApiTest {
 
     @Test
     @WithMockUser(roles = "HR")
+    void 復帰版を確定すると自動作成の注記が備考から消えて元の備考だけが残る() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        jdbcTemplate.update("UPDATE t_labor_condition SET remarks='元の備考' WHERE id=?", firstId);
+        long changeId = shortChangeDraft(engineerId, firstId);
+
+        String confirmed = confirmShortChange(changeId);
+        long revertId = revertDraftIdOf(confirmed);
+        // 下書きの間は自動作成の注記が備考に出る（画面の復帰版表示のため）。
+        mockMvc.perform(get("/api/labor-conditions/" + revertId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.remarks", containsString("元の備考")))
+                .andExpect(jsonPath("$.data.remarks", containsString("【自動作成】")));
+
+        // 確定すると注記だけが消え、元の備考は残る（通知書に注記を出さないため）。
+        mockMvc.perform(post("/api/labor-conditions/" + revertId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.remarks").value("元の備考"));
+        assertEquals("元の備考", jdbcTemplate.queryForObject(
+                "SELECT remarks FROM t_labor_condition WHERE id=?", String.class, revertId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 契約の種類を変えた版を確定しても復帰版の下書きはできない() throws Exception {
+        long engineerId = insertEngineer("正社員");
+        long firstId = confirmIndefinite(engineerId);
+        // 無期から1年の有期へ変える版（2027-02-01〜2028-01-31）。
+        long changeId = copyDraft(firstId, "CHANGE", "2027-02-01");
+        String update = fullBody("engineerId", engineerId, "CHANGE")
+                .replace("\"effectiveFrom\":\"2026-04-01\"", "\"effectiveFrom\":\"2027-02-01\"")
+                .replace("\"effectiveTo\":\"2027-03-31\"", "\"effectiveTo\":\"2028-01-31\"")
+                .replace("\"contractEndDate\":\"2027-03-31\"", "\"contractEndDate\":\"2028-01-31\"")
+                .replace("\"allowances\"", "\"version\":0,\"allowances\"");
+        mockMvc.perform(put("/api/labor-conditions/" + changeId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isOk());
+
+        // 種類が変わったので、無期へ戻す復帰版は作らない。
+        mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.termType").value("FIXED_TERM"))
+                .andExpect(jsonPath("$.data.revertDraftId").doesNotExist());
+        assertEquals("2027-01-31", effectiveToOf(firstId));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_labor_condition WHERE engineer_id=? AND status='DRAFT'",
+                Integer.class, engineerId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
     void 変更版の終了日が元の版と同じなら復帰版の下書きはできない() throws Exception {
         long engineerId = insertEngineer("契約社員");
         long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));

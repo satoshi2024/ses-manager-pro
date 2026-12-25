@@ -2,6 +2,7 @@ package com.ses.service.health;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.MessageUtils;
 import com.ses.common.util.SecurityUtils;
@@ -234,7 +235,7 @@ public class HealthServiceImpl {
 
     public void notifyOfficers(String dedupeKey) {
         for (Long userId : groupMemberIds("health-officer")) {
-            notifyGeneric(userId, dedupeKey + ":" + userId, "/health");
+            notifyGeneric(userId, dedupeKey + ":" + userId, NotificationLinks.HEALTH);
         }
     }
 
@@ -1327,7 +1328,7 @@ public class HealthServiceImpl {
         // 伝えるのは制限の文だけ（対象者名・理由・結果は入れない）。誰の制限かは担当者が別途伝える。
         notificationService.publishToUser(managerUserId, "HEALTH_RESTRICTION",
                 MessageUtils.getMessage("health.notification.title"),
-                restrictionNote.trim(), "/health", "health-restriction:" + checkupId + ":" + managerUserId,
+                restrictionNote.trim(), NotificationLinks.HEALTH, "health-restriction:" + checkupId + ":" + managerUserId,
                 "health-worker");
         audit("HEALTH_RESTRICTION_SHARED", "HEALTH_CHECKUP", checkupId);
     }
@@ -1468,7 +1469,7 @@ public class HealthServiceImpl {
     private void notifyInterviewWorker(DoctorInterview interview, HealthWorker worker) {
         if (worker.getUserId() != null) {
             notifyGeneric(worker.getUserId(), "health-interview-notice:" + interview.getId(),
-                    "/profile/health");
+                    NotificationLinks.PROFILE_HEALTH);
         }
         interviewMapper.update(null, new UpdateWrapper<DoctorInterview>()
                 .eq("id", interview.getId()).eq("tenant_id", tenantId())
@@ -1805,7 +1806,7 @@ public class HealthServiceImpl {
                 notifyGeneric(worker.getUserId(),
                         "health-stress-invite:" + roundId + ":" + target.getId() + ":"
                                 + (target.getReminderCount() == null ? 0 : target.getReminderCount()),
-                        "/profile/health");
+                        NotificationLinks.PROFILE_HEALTH);
             }
             UpdateWrapper<StressCheckTarget> update = new UpdateWrapper<StressCheckTarget>()
                     .eq("id", target.getId()).eq("tenant_id", tenantId())
@@ -2207,7 +2208,7 @@ public class HealthServiceImpl {
                 long days = java.time.temporal.ChronoUnit.DAYS.between(today, checkup.getDueDate());
                 if (days == 60 || days == 30 || days == 7) {
                     notifyGeneric(worker.getUserId(),
-                            "health-checkup-due:" + checkup.getId() + ":" + days, "/profile/health");
+                            "health-checkup-due:" + checkup.getId() + ":" + days, NotificationLinks.PROFILE_HEALTH);
                     sent++;
                 }
             }
@@ -2268,7 +2269,7 @@ public class HealthServiceImpl {
                     round.getFinishedDate().plusYears(1));
             if (days == 90 || days == 30) {
                 for (Long userId : groupMemberIds("stress-check-operator")) {
-                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + days, "/health");
+                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + days, NotificationLinks.HEALTH);
                 }
                 sent++;
             }

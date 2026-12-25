@@ -5,6 +5,7 @@ import com.ses.common.util.LikeEscape;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.MessageUtils;
 import com.ses.common.util.PageUtils;
@@ -300,7 +301,15 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         }
     }
 
-    /** 健康groupの割当・解除（役割変更で外れる場合を含む）を、対象者とほかの管理者へ知らせる。中身は書かない。 */
+    /**
+     * 健康groupの割当・解除（役割変更で外れる場合を含む）を、対象者とほかの管理者へ知らせる。中身は書かない。
+     *
+     * <p>宛先で遷移先を分ける。対象者本人は利用者管理（{@code /user/list}）も menu {@code user} も
+     * 開けない（HR・営業・要員では通知自体が一覧に出なかった）ため、認証済み全員が開ける本人の健康
+     * （{@link NotificationLinks#PROFILE_HEALTH}）へ送り、種別 {@code HEALTH_GROUP_CHANGED} は
+     * {@code NotificationMapper} の本人宛の個人種別に入れて menu の有無で隠さない。ほかの管理者は
+     * 利用者管理で割当を確かめられるよう {@link NotificationLinks#USER_LIST}・menu {@code user} のまま。</p>
+     */
     private void notifyHealthAssignmentChanged(Long actorId, Long targetUserId, LocalDateTime now) {
         Set<Long> recipients = new LinkedHashSet<>();
         recipients.add(targetUserId);
@@ -312,9 +321,12 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         recipients.remove(actorId);
         String title = MessageUtils.getMessage("health.notification.title");
         for (Long recipient : recipients) {
+            boolean self = recipient.equals(targetUserId);
             notificationService.publishToUser(recipient, "HEALTH_GROUP_CHANGED", title,
-                    "[\"health.notification.body\"]", "/user",
-                    "health-group-changed:" + targetUserId + ":" + now + ":" + recipient, "user");
+                    "[\"health.notification.body\"]",
+                    self ? NotificationLinks.PROFILE_HEALTH : NotificationLinks.USER_LIST,
+                    "health-group-changed:" + targetUserId + ":" + now + ":" + recipient,
+                    self ? "health-worker" : "user");
         }
     }
 

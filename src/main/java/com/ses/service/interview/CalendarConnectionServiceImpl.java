@@ -3,6 +3,7 @@ package com.ses.service.interview;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.entity.CalendarSyncJob;
@@ -485,7 +486,7 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                     notificationService.publishToUser(conn.getUserId(), "CALENDAR_RECONNECT",
                             "notification.title.CALENDAR_RECONNECT",
                             "カレンダー接続の許可が切れました。再接続してください。",
-                            "/profile/calendar",
+                            NotificationLinks.PROFILE_CALENDAR,
                             "CALENDAR_RECONNECT:" + conn.getId() + ":" + errorKind,
                             "interview"));
         }

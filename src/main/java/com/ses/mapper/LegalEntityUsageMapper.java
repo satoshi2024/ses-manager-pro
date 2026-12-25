@@ -93,6 +93,12 @@ public interface LegalEntityUsageMapper {
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'ISSUER_PROFILE', COUNT(*) FROM m_dispatch_office
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'LABOR', COUNT(*) FROM t_labor_condition
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'LABOR', COUNT(*) FROM m_labor_condition_template
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'LABOR', COUNT(*) FROM m_labor_workplace
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

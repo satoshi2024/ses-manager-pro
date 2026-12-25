@@ -1082,6 +1082,21 @@ Resources:
         PasswordLength: 64
         ExcludePunctuation: true
 
+  # カレンダー連携を使わない間も作っておく（使い始めた後に止めても、値を失わないようにする）
+  CalendarTokenKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/CALENDAR_TOKEN_ENCRYPTION_KEY
+      Description: Generated. Encrypts the calendar tokens
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: CALENDAR_TOKEN_ENCRYPTION_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
   # ---- 追加の機能の鍵（使う時だけ作る。作った後は消さない） ----
   ImportRowReferenceKeySecret:
     Type: AWS::SecretsManager::Secret
@@ -1413,6 +1428,10 @@ Outputs:
     Value: !Ref FreeeTokenKeySecret
     Export:
       Name: !Sub ${AWS::StackName}-FreeeTokenKeySecretArn
+  CalendarTokenKeySecretArn:
+    Value: !Ref CalendarTokenKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CalendarTokenKeySecretArn
   AppDatabaseSecretArn:
     Value: !Ref AppDatabaseSecret
     Export:

@@ -1,6 +1,7 @@
 package com.ses.service.labor;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -279,7 +280,7 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                 notificationService.publishToUser(userId, "LABOR_CONDITION_NOTICE",
                         "労働条件通知書が届いています",
                         "書類の画面で開いて、受け取りの確認をお願いします。",
-                        "/my/treatment-statements",
+                        NotificationLinks.MY_TREATMENT_STATEMENTS,
                         "LABOR_NOTICE:" + delivery.getId(), "myTreatmentStatements");
             }
         }
@@ -438,9 +439,9 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
 
     private String linkFor(LaborCondition condition) {
         if (condition.getEngineerId() != null) {
-            return "/engineer/detail?id=" + condition.getEngineerId();
+            return NotificationLinks.engineerDetail(condition.getEngineerId());
         }
-        return "/candidate/detail?id=" + condition.getCandidateId();
+        return NotificationLinks.candidateDetail(condition.getCandidateId());
     }
 
     private boolean isDelivered(Long conditionId) {

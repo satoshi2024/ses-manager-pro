@@ -369,7 +369,7 @@ class CloudFormationTaskDefinitionTest {
                         "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
                 expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY",
-                        "CALENDAR_GOOGLE_CLIENT_SECRET", "CALENDAR_MICROSOFT_CLIENT_SECRET"));
+                        "CALENDAR_GOOGLE_CLIENT_SECRET", "CALENDAR_MICROSOFT_CLIENT_SECRET", "CALENDAR_TOKEN_ENCRYPTION_KEY"));
             }
             if (given.containsKey("OidcAcceptedMfaAmr")) {
                 expected.putAll(Map.of("OIDC_ACCEPTED_MFA_AMR", "mfa,hwk", "OIDC_ACCEPTED_MFA_ACR", "urn:example:acr:2"));

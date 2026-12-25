@@ -38,6 +38,7 @@ class CloudFormationGeneratedSecretsTest {
         // 先頭の 32 byte を鍵に使う（短いと 0 で埋まる）。開発用の値の目印で始まらない
         assertThat(generated.get("BP_BANK_ACCOUNT_ENCRYPTION_KEY")).matches("[A-Za-z0-9]{32,}");
         assertThat(generated.get("FREEE_TOKEN_ENCRYPTION_KEY")).matches("[A-Za-z0-9]{32,}");
+        assertThat(generated.get("CALENDAR_TOKEN_ENCRYPTION_KEY")).matches("[A-Za-z0-9]{32,}");
         assertThat(generated.get("BATCH_TOKEN_SECRET")).matches("[A-Za-z0-9]{32,}");
         assertThat(generated.get("PWA_CONTEXT_SECRET")).matches("[A-Za-z0-9]{32,}");
         // Basic 認証の password。区切りの「:」や空白を含まない
@@ -70,6 +71,7 @@ class CloudFormationGeneratedSecretsTest {
         assertThat(new TreeMap<>(lengths())).isEqualTo(new TreeMap<>(Map.ofEntries(
                 Map.entry("BATCH_TOKEN_SECRET", 64), Map.entry("SESSION_HASH_KEY", 64), Map.entry("MFA_ENCRYPTION_KEY", 64),
                 Map.entry("PWA_CONTEXT_SECRET", 64), Map.entry("BP_BANK_ACCOUNT_ENCRYPTION_KEY", 64), Map.entry("FREEE_TOKEN_ENCRYPTION_KEY", 64),
+                Map.entry("CALENDAR_TOKEN_ENCRYPTION_KEY", 64),
                 Map.entry("METRICS_SCRAPER_PASSWORD", 48), Map.entry("CERTIFICATION_NUMBER_CRYPTO_KEYS_V1", 43),
                 Map.entry("COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1", 43), Map.entry("COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1", 43),
                 Map.entry("IMPORT_ROW_REFERENCE_HMAC_KEY", 64), Map.entry("INTEGRATION_HUB_PUBLIC_ID_KEY", 64),

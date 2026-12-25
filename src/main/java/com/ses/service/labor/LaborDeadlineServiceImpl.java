@@ -1,6 +1,7 @@
 package com.ses.service.labor;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -302,7 +303,7 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
             if (!anyNew) {
                 continue;
             }
-            String link = "/labor-contract-deadlines";
+            String link = NotificationLinks.LABOR_CONTRACT_DEADLINES;
             String dedupe = "CONTRACT_DEADLINE:" + latest.getId() + ":"
                     + dueStages.get(dueStages.size() - 1);
             noticeService.notifyRole(StatusConstants.ROLE_HR, "LABOR_CONTRACT_DEADLINE",

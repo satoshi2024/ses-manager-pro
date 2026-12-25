@@ -105,8 +105,8 @@ class CloudFormationSecurityTest {
         }
         assertThat(empty).containsExactlyInAnyOrder("OidcSecret", "SmtpSecret", "FreeeSecret",
                 "CalendarGoogleSecret", "CalendarMicrosoftSecret", "IntegrationTruststoreSecret");
-        assertThat(generated).hasSize(17);
-        assertThat(data.ofType("AWS::SecretsManager::Secret")).hasSize(24);
+        assertThat(generated).hasSize(18);
+        assertThat(data.ofType("AWS::SecretsManager::Secret")).hasSize(25);
         // 使う時だけ作る物（既定では 1 つも作らない）
         CfnStack plain = CfnFixtures.data(Map.of());
         assertThat(data.ofType("AWS::SecretsManager::Secret").stream().filter(id -> !plain.created(id)).toList()).containsExactlyInAnyOrder(
@@ -177,7 +177,7 @@ class CloudFormationSecurityTest {
             template.resources().keySet().stream().filter(id -> template.type(id).equals("AWS::KMS::Key")
                             || template.properties(id).containsKey("GenerateSecretString"))
                     .forEach(id -> expectedFrozen.add("LogicalResourceId/" + id));
-            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(Map.of("10-data", 19, "15-hold-journal", 3, "20-registry", 0).get(name));
+            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(Map.of("10-data", 20, "15-hold-journal", 3, "20-registry", 0).get(name));
         }
     }
 
@@ -728,15 +728,18 @@ class CloudFormationSecurityTest {
         assertThat(resources(CfnFixtures.app(with(steady(), "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f")), "AppExecutionRole", "ReadSecrets"))
                 .contains(secret + "smtp-Ab12Cd", secret + "freee-Ab12Cd", secret + "app/FREEE_TOKEN_ENCRYPTION_KEY-Ab12Cd").doesNotHaveDuplicates();
-        // 外部カレンダーの client secret は、有効な provider の分だけ読める（既定の無効では読めない）
+        // 外部カレンダーの client secret は、有効な provider の分だけ読める（既定の無効では読めない）。
+        // token の暗号鍵は、どちらか一方でも有効なら読める。
         assertThat(resources(CfnFixtures.app(steady()), "AppExecutionRole", "ReadSecrets"))
-                .noneMatch(arn -> arn.contains("/calendar-"));
+                .noneMatch(arn -> arn.contains("/calendar-") || arn.contains("CALENDAR_TOKEN_ENCRYPTION_KEY"));
         assertThat(resources(CfnFixtures.app(with(steady(), "CalendarGoogleEnabled", "true", "CalendarGoogleClientId", "g",
                 "CalendarGoogleRedirectUri", "https://ses.example.com/g")), "AppExecutionRole", "ReadSecrets"))
-                .contains(secret + "calendar-google-Ab12Cd").noneMatch(arn -> arn.contains("/calendar-microsoft-"));
+                .contains(secret + "calendar-google-Ab12Cd", secret + "app/CALENDAR_TOKEN_ENCRYPTION_KEY-Ab12Cd")
+                .noneMatch(arn -> arn.contains("/calendar-microsoft-"));
         assertThat(resources(CfnFixtures.app(with(steady(), "CalendarMicrosoftEnabled", "true", "CalendarMicrosoftClientId", "m",
                 "CalendarMicrosoftRedirectUri", "https://ses.example.com/m")), "AppExecutionRole", "ReadSecrets"))
-                .contains(secret + "calendar-microsoft-Ab12Cd").noneMatch(arn -> arn.contains("/calendar-google-"));
+                .contains(secret + "calendar-microsoft-Ab12Cd", secret + "app/CALENDAR_TOKEN_ENCRYPTION_KEY-Ab12Cd")
+                .noneMatch(arn -> arn.contains("/calendar-google-"));
         // LOCAL の方式では、app は IdP の client の secret を読まない（task definition が参照しない物は読めない）
         for (Map<String, String> parameters : List.of(local(bootstrap()), local(steady()))) {
             CfnStack stack = CfnFixtures.app(parameters);

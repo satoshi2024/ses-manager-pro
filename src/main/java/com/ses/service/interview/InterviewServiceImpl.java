@@ -3,6 +3,7 @@ package com.ses.service.interview;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
@@ -950,7 +951,7 @@ public class InterviewServiceImpl implements InterviewService {
                     notificationService.publishToUser(userId, "INTERVIEW_REMINDER",
                             "notification.title.INTERVIEW_REMINDER",
                             "面談が近づいています: " + formatDateTime(schedule.getStartAt()),
-                            "/interview/list",
+                            NotificationLinks.INTERVIEW_LIST,
                             "INTERVIEW_REMINDER:" + schedule.getId() + ":" + kind + ":"
                                     + schedule.getStartAt() + ":" + userId,
                             "interview"));
@@ -964,7 +965,7 @@ public class InterviewServiceImpl implements InterviewService {
             notificationService.publishToUser(userId, type,
                     "notification.title." + type,
                     "面談: " + formatDateTime(schedule.getStartAt()),
-                    "/interview/list",
+                    NotificationLinks.INTERVIEW_LIST,
                     type + ":" + schedule.getId() + ":" + schedule.getCalendarSequence() + ":" + userId,
                     "interview");
         }

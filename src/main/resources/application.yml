@@ -263,7 +263,7 @@ app:
   base-url: ${APP_BASE_URL:}
   # 面談カレンダー連携（#1256）。providerごとに既定OFF。ONにする場合だけclient設定一式が要る。
   calendar:
-    token-encryption-key: ${CALENDAR_TOKEN_ENCRYPTION_KEY:}
+    token-encryption-key: ${CALENDAR_TOKEN_ENCRYPTION_KEY:${FREEE_TOKEN_ENCRYPTION_KEY:}}
     google:
       enabled: ${CALENDAR_GOOGLE_ENABLED:false}
       client-id: ${CALENDAR_GOOGLE_CLIENT_ID:}

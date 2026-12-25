@@ -122,6 +122,29 @@ class LaborConditionNoticeContentTest {
     }
 
     @Test
+    void 確定済みの版に残った自動作成の注記は通知書に出ず元の備考だけが出る() {
+        ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new com.ses.config.PdfProperties()));
+
+        LaborCondition withNote = condition(false, false);
+        withNote.setRemarks("本人の備考\n" + RevertDraftNote.TEXT);
+        String text = text(generator.buildLaborConditionNotice(
+                withNote, List.of(), "確認用要員", "確認用株式会社", "東京都",
+                "GENERAL", false, false));
+        assertTrue(text.contains("その他=本人の備考"), text);
+        assertFalse(text.contains("【自動作成】"), text);
+        assertFalse(text.contains("内容を確認して確定してください"), text);
+
+        // 注記だけの備考なら「その他」の行自体を出さない。
+        LaborCondition noteOnly = condition(false, false);
+        noteOnly.setRemarks(RevertDraftNote.TEXT);
+        String noteOnlyText = text(generator.buildLaborConditionNotice(
+                noteOnly, List.of(), "確認用要員", "確認用株式会社", "東京都",
+                "GENERAL", false, false));
+        assertFalse(noteOnlyText.contains("その他="), noteOnlyText);
+        assertFalse(noteOnlyText.contains("【自動作成】"), noteOnlyText);
+    }
+
+    @Test
     void PDFが生成できる() {
         ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new com.ses.config.PdfProperties()));
         byte[] pdf = generator.toPdf(generator.buildLaborConditionNotice(

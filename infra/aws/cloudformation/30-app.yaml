@@ -899,6 +899,7 @@ Conditions:
   UseFreee: !Equals [!Ref FreeeEnabled, 'true']
   UseCalendarGoogle: !Equals [!Ref CalendarGoogleEnabled, 'true']
   UseCalendarMicrosoft: !Equals [!Ref CalendarMicrosoftEnabled, 'true']
+  UseCalendar: !Or [!Condition UseCalendarGoogle, !Condition UseCalendarMicrosoft]
   # 範囲が空の時は、入口を開けない
   OpenToBootstrap: !And
     - !Condition Bootstrap
@@ -1386,6 +1387,10 @@ Resources:
                   - !If
                     - UseCalendarMicrosoft
                     - Fn::ImportValue: !Sub ${DataStackName}-CalendarMicrosoftSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseCalendar
+                    - Fn::ImportValue: !Sub ${DataStackName}-CalendarTokenKeySecretArn
                     - !Ref AWS::NoValue
                   - !If
                     - UseDataImport
@@ -2139,6 +2144,14 @@ Resources:
                   - '${Secret}:client_secret::'
                   - Secret:
                       Fn::ImportValue: !Sub ${DataStackName}-CalendarMicrosoftSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendar
+              - Name: CALENDAR_TOKEN_ENCRYPTION_KEY
+                ValueFrom: !Sub
+                  - '${Secret}:CALENDAR_TOKEN_ENCRYPTION_KEY::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-CalendarTokenKeySecretArn
               - !Ref AWS::NoValue
             - !If
               - UseDataImport

@@ -49,8 +49,6 @@ import java.util.Set;
  *
  * <p>確定した版は変更・削除できず、直すときは新しい版を作る。確定版の適用期間は
  * 重ねず、新しい版を確定すると前の版の適用終了日は開始日の前日になる。要員（候補者だけの場合は候補者）の行を先に lock してから確かめるため、
- * 確定した版は変更・削除できず、直すときは新しい版を作る。確定版の適用期間は
- * 重ねず、新しい版を確定すると前の版の適用終了日は開始日の前日になる。要員（候補者だけの場合は候補者）の行を先に lock してから確かめるため、
  * 同時に2人が確定しても1つだけ通る。</p>
  *
  * <p>期間の短い変更版を確定して前の版を切り詰めた結果、その後の期間に有効な
@@ -238,6 +236,9 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             throw BusinessException.of(409, "laborCondition.error.versionConflict");
         }
         validateTarget(entity.getEngineerId(), entity.getCandidateId());
+        // 自動作成の復帰版であることを示す内部向けの注記は、確定版に残さない
+        // （本人へ渡す労働条件通知書の備考に出てしまうため）。
+        entity.setRemarks(RevertDraftNote.strip(entity.getRemarks()));
         validateForConfirm(entity);
         List<LaborCondition> truncated = truncatePreviousConfirmed(entity);
         entity.setStatus(LaborCondition.STATUS_CONFIRMED);
@@ -497,9 +498,6 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         return snapshots;
     }
 
-    /** 自動作成した復帰版の下書きであることを、備考と画面の表示で分かるようにする印。 */
-    static final String REVERT_DRAFT_MARKER = "【自動作成】";
-
     /**
      * 期間の短い版を確定して前の版を切り詰めたため、その後の期間に有効な
      * 確定版が無くなる場合に、元の条件を継承する復帰版の下書きを作る。
@@ -531,6 +529,11 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             }
         }
         if (source == null) {
+            return;
+        }
+        // 契約の種類が変わった場合（無期→有期など）は、元の種類へ戻す前提が
+        // 成り立たないため復帰版を作らない。種類が変わらない場合だけ作る。
+        if (!Objects.equals(confirmed.getTermType(), source.getTermType())) {
             return;
         }
         List<LaborCondition> others = new ArrayList<>();
@@ -621,11 +624,7 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         revert.setRenewalLimitExplanationDate(null);
         revert.setMigrationPaperDeliveredDate(null);
         revert.setMigrationDeliveryMethod(null);
-        String note = REVERT_DRAFT_MARKER
-                + "期間限定の変更版の確定で後続期間が空くため、元の条件に戻す復帰版の下書きを"
-                + "自動作成しました。内容を確認して確定してください。";
-        revert.setRemarks(source.getRemarks() == null || source.getRemarks().isBlank()
-                ? note : source.getRemarks() + "\n" + note);
+        revert.setRemarks(RevertDraftNote.appendTo(source.getRemarks()));
         validateBasic(revert);
         conditionMapper.insert(revert);
         replaceAllowances(revert, null, allowancesOf(source.getId()));

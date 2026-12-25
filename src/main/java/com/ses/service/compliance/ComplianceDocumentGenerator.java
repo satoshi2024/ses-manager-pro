@@ -2,6 +2,7 @@ package com.ses.service.compliance;
 
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceSnapshot;
+import com.ses.service.labor.RevertDraftNote;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
@@ -1499,8 +1500,11 @@ public class ComplianceDocumentGenerator {
             other.add(noticeRow("説明を求める申出先", c.getExplanationRequestContactDetail()));
         }
         other.add(noticeRow("就業規則を確認できる場所", c.getWorkRulesLocation()));
-        if (c.getRemarks() != null && !c.getRemarks().isBlank()) {
-            other.add(noticeRow("その他", c.getRemarks()));
+        // 自動作成の復帰版であることを示す内部向けの注記は、本人へ渡す通知書に出さない
+        // （確定時に取り除くが、確定済みの版に残っている場合の保険）。
+        String remarks = RevertDraftNote.strip(c.getRemarks());
+        if (remarks != null && !remarks.isBlank()) {
+            other.add(noticeRow("その他", remarks));
         }
         sections.add(new Section("その他", other));
 
