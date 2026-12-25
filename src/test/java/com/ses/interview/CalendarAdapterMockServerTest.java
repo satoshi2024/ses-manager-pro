@@ -28,7 +28,7 @@ class CalendarAdapterMockServerTest {
             super(true, "client", "secret",
                     "https://example.com/integrations/calendar/google/callback",
                     "https://accounts.example.com", "https://oauth.example.com/token",
-                    "https://www.example.com/calendar/v3");
+                    "https://www.example.com/calendar/v3", "https://oauth.example.com/revoke");
             this.handler = handler;
         }
 

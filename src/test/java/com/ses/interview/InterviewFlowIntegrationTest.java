@@ -17,6 +17,17 @@ import com.ses.mapper.SysUserMapper;
 import com.ses.service.interview.CalendarConnectionService;
 import com.ses.service.interview.InterviewService;
 import com.ses.service.oneonone.OneOnOneRequestService;
+import org.apache.ibatis.cache.CacheKey;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +72,9 @@ class InterviewFlowIntegrationTest {
     @Autowired EngineerAccountLinkMapper accountLinkMapper;
     @Autowired NotificationMapper notificationMapper;
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.mybatis.spring.SqlSessionTemplate sqlSessionTemplate;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.ses.service.SystemConfigService systemConfigService;
 
     @BeforeEach
     void setUp() {
@@ -399,6 +413,76 @@ class InterviewFlowIntegrationTest {
         assertEquals("PENDING", jobStatus);
     }
 
+    @Test
+    void 対象の候補は一覧と同じ範囲で一覧のSQLは件数で増えない() {
+        long sales = insertUser("営業", "scope-a@example.com");
+        long other = insertUser("営業", "scope-b@example.com");
+        long mine = createEngineer("架空一郎", "K.I");
+        long theirs = createEngineer("架空二郎", "K.N");
+        jdbc.update("INSERT INTO t_engineer_sales (engineer_id, sales_user_id, primary_flag, assigned_at) "
+                + "VALUES (?, ?, 1, CURRENT_DATE)", mine, sales);
+        jdbc.update("INSERT INTO t_engineer_sales (engineer_id, sales_user_id, primary_flag, assigned_at) "
+                + "VALUES (?, ?, 1, CURRENT_DATE)", theirs, other);
+        org.mockito.Mockito.doReturn("true").when(systemConfigService)
+                .getString("scope.sales-own-data-only", "false");
+        long myProposal = createProposal(mine);
+        long theirProposal = createProposal(theirs);
+        authenticate(other, "営業");
+        interviewService.create(request("PROPOSAL", theirProposal, "CLIENT_MEETING", "UNDECIDED",
+                LocalDateTime.now().plusDays(2), List.of()));
+        authenticate(sales, "営業");
+        interviewService.create(request("PROPOSAL", myProposal, "CLIENT_MEETING", "UNDECIDED",
+                LocalDateTime.now().plusDays(2), List.of(participant("USER", sales))));
+
+        List<InterviewService.SubjectOption> options = interviewService.subjectOptions("PROPOSAL");
+        assertTrue(options.stream().anyMatch(o -> o.id() == myProposal && o.name().startsWith("架空一郎 / ")));
+        assertTrue(options.stream().noneMatch(o -> o.id() == theirProposal), "他の営業の提案は出ない");
+
+        int one = countQueries(() -> interviewService.list(null, null, null, null, null, null, 1, 50));
+        for (int i = 0; i < 4; i++) {
+            interviewService.create(request("PROPOSAL", createProposal(mine), "CLIENT_MEETING", "UNDECIDED",
+                    LocalDateTime.now().plusDays(3 + i), List.of(participant("USER", sales))));
+        }
+        int five = countQueries(() -> interviewService.list(null, null, null, null, null, null, 1, 50));
+        assertEquals(one, five, "一覧のSQLは件数で増えない");
+    }
+
+    private int countQueries(Runnable action) {
+        QueryCounter counter = queryCounter();
+        // 同じ内容の読み直しがキャッシュで省かれないように、数える前に揃える。
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        sqlSessionTemplate.clearCache();
+        counter.count.set(0);
+        action.run();
+        return counter.count.get();
+    }
+
+    private QueryCounter queryCounter() {
+        var configuration = sqlSessionTemplate.getConfiguration();
+        return configuration.getInterceptors().stream().filter(QueryCounter.class::isInstance)
+                .map(QueryCounter.class::cast).findFirst().orElseGet(() -> {
+                    QueryCounter counter = new QueryCounter();
+                    configuration.addInterceptor(counter);
+                    return counter;
+                });
+    }
+
+    @Intercepts({
+            @Signature(type = Executor.class, method = "query",
+                    args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}),
+            @Signature(type = Executor.class, method = "query",
+                    args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class,
+                            CacheKey.class, BoundSql.class})})
+    static class QueryCounter implements Interceptor {
+        final AtomicInteger count = new AtomicInteger();
+
+        @Override
+        public Object intercept(Invocation invocation) throws Throwable {
+            count.incrementAndGet();
+            return invocation.proceed();
+        }
+    }
+
     // ------------------------------------------------------------ helpers
 
     private InterviewService.SaveRequest request(String subjectType, Long subjectId, String kind,
@@ -453,6 +537,8 @@ class InterviewFlowIntegrationTest {
     }
 
     private void authenticate(long userId, String role) {
+        // データ範囲のキャッシュは1リクエスト分なので、利用者を替えるときは文脈を外す。
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(String.valueOf(userId), "n/a",
                         List.of(new SimpleGrantedAuthority("ROLE_" + role))));

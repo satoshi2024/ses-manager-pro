@@ -390,6 +390,45 @@ class LaborConditionApiTest {
                 .andExpect(jsonPath("$.data.indefiniteStartDate").value("2027-04-01"));
     }
 
+    @Test
+    @WithMockUser(roles = "HR")
+    void 判断は最新の内容を読んで送り直せば一項目だけ直しても他が残る() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long id = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"laborConditionId\":" + id + ",\"decision\":\"NOT_RENEW\","
+                                + "\"workerWish\":\"更新を希望\",\"notifiedDate\":\"2027-01-05\","
+                                + "\"notifiedMethod\":\"面談\",\"reason\":\"案件の終了\","
+                                + "\"nonRenewalNoticeDate\":\"2027-02-01\","
+                                + "\"certificateRequestedDate\":\"2027-02-03\"}"))
+                .andExpect(status().isOk());
+
+        var latest = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(mockMvc.perform(
+                        get("/api/labor-conditions/decisions/latest").param("laborConditionId", String.valueOf(id)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).path("data");
+        // 画面と同じく、読み込んだ内容に一項目だけ足して全部送る。
+        var body = json.createObjectNode();
+        for (String field : new String[]{"decision", "workerWish", "notifiedDate", "notifiedMethod", "reason",
+                "nonRenewalNoticeDate", "certificateRequestedDate"}) {
+            body.set(field, latest.get(field));
+        }
+        body.put("laborConditionId", id);
+        body.put("certificateDeliveredDate", "2027-02-10");
+        mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/labor-conditions/decisions/latest").param("laborConditionId", String.valueOf(id)))
+                .andExpect(jsonPath("$.data.certificateDeliveredDate").value("2027-02-10"))
+                .andExpect(jsonPath("$.data.certificateRequestedDate").value("2027-02-03"))
+                .andExpect(jsonPath("$.data.nonRenewalNoticeDate").value("2027-02-01"))
+                .andExpect(jsonPath("$.data.workerWish").value("更新を希望"))
+                .andExpect(jsonPath("$.data.reason").value("案件の終了"));
+    }
+
     private long copyAndConfirm(long sourceId, String reason, String effectiveFrom)
             throws Exception {
         String copied = mockMvc.perform(post("/api/labor-conditions/" + sourceId + "/copy")
