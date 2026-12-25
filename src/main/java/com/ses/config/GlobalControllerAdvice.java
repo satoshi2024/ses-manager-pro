@@ -473,6 +473,21 @@ public class GlobalControllerAdvice {
     }
 
     /**
+     * ヘッダーに出す利用者の名前（#1280）。氏名が無い主体（テストの素のUserDetails等）はログインIDを出す。
+     */
+    @ModelAttribute("currentDisplayName")
+    public String currentDisplayName(Authentication authentication) {
+        if (authentication == null) {
+            return "";
+        }
+        if (authentication.getPrincipal() instanceof LoginUser loginUser && loginUser.getSysUser() != null
+                && org.springframework.util.StringUtils.hasText(loginUser.getSysUser().getRealName())) {
+            return loginUser.getSysUser().getRealName().strip();
+        }
+        return authentication.getName();
+    }
+
+    /**
      * サイドバーに表示するロール名。
      *
      * <p>テンプレートから {@code principal.authorities} を直接出すと "[ROLE_管理者]" のような
