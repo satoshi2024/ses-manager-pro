@@ -412,7 +412,7 @@
                 `<div class="d-flex flex-wrap gap-2 align-items-center mb-1">
                     <span>${esc(fmt(m.sentAt))}</span>
                     <span>${esc(t(MAIL_KIND_KEYS[m.mailKind], m.mailKind))}</span>
-                    <span>${esc(names[m.participantId] || '')} ${esc(m.recipient)}</span>
+                    <span>${esc(m.participantName || names[m.participantId] || '')} ${esc(m.recipient)}</span>
                     <span class="badge ${m.status === 'FAILED' ? 'bg-danger' : 'bg-secondary'}">${esc(t('interview.mailStatus.' + m.status, m.status))}</span>
                     ${m.status === 'FAILED' && names[m.participantId] != null ? `<button type="button" class="btn btn-sm btn-outline-warning" data-resend="${index}">${esc(t('interview.mailResend'))}</button>` : ''}
                 </div>`).join('') || esc(t('common.msg.noData'));
@@ -447,7 +447,12 @@
 
     function loadSlots() {
         if (!current) return;
-        SES.api.get(`/api/interviews/${current.id}/slots`).then(slots => {
+        const id = current.id;
+        // 外部カレンダーの確認に時間がかかっても空白にしない（#1410）。
+        document.getElementById('interview-slots').innerHTML =
+            '<span class="text-muted small">' + esc(t('interview.slotsLoading')) + '</span>';
+        SES.api.get(`/api/interviews/${id}/slots`).then(slots => {
+            if (!current || current.id !== id) return;
             document.getElementById('interview-slots').innerHTML = (slots || []).map(s =>
                 `<div class="d-flex flex-wrap gap-2 align-items-center mb-1">
                     <span>${SES.escapeHtml(fmt(s.startAt))}〜${SES.escapeHtml(fmt(s.endAt).substring(11))}</span>
@@ -465,6 +470,11 @@
                             { version: current.version })
                             .then(r => { fill(r); load(); }).catch(report));
                     })));
+        }).catch(e => {
+            if (!current || current.id !== id) return;
+            document.getElementById('interview-slots').innerHTML =
+                '<span class="text-danger small">' + esc(t('interview.slotsLoadFailed')) + '</span>';
+            report(e);
         });
     }
 

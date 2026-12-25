@@ -47,6 +47,14 @@ public class AuditLogServiceImpl implements AuditLogService {
      */
     static final Duration CAPTURED_FUTURE_TOLERANCE = Duration.ofSeconds(5);
 
+    /** 健康の行を見られるか判定する（#1401）。無い context では健康の行を出さない。 */
+    private com.ses.service.security.AuthorizationService authorizationService;
+
+    @Autowired(required = false)
+    public void setAuthorizationService(com.ses.service.security.AuthorizationService authorizationService) {
+        this.authorizationService = authorizationService;
+    }
+
     private BackupWriteGate backupWriteGate;
     private BackupQuiesceProperties backupQuiesceProperties = new BackupQuiesceProperties();
     private BackupQuiesceMetrics backupQuiesceMetrics;
@@ -78,9 +86,12 @@ public class AuditLogServiceImpl implements AuditLogService {
     public void record(String username, String method, String uri, int status, String applicationCode, boolean successFlag) {
         if (writesBlocked()) {
             // backup の書込み静止の間（permit の無い thread）は DB へ書かず、同じ内容を WARN に残す（U-9。design.md §6.4）
+            // 健康の行は利用者名とURIを log にも残さない（#1401）。
+            boolean health = com.ses.common.audit.HealthAuditRows.isHealthRow(uri, applicationCode);
             log.warn("errorCode=BACKUP_QUIESCE_AUDIT_DEFERRED backup の静止中のため監査ログを DB へ書かず log に残しました: "
                             + "user={} method={} uri={} status={} applicationCode={} success={}",
-                    username == null ? "-" : username, method, uri, status, applicationCode, successFlag);
+                    health || username == null ? "-" : username, method, health ? "-" : uri,
+                    status, applicationCode, successFlag);
             if (backupQuiesceMetrics != null) {
                 backupQuiesceMetrics.skippedWrite("best_effort_audit");
             }
@@ -129,9 +140,11 @@ public class AuditLogServiceImpl implements AuditLogService {
                 .minus(CAPTURED_MARGIN_BASE).minus(backupQuiesceProperties.getMaxHoldCheckpoint());
         LocalDateTime newest = now.plus(CAPTURED_FUTURE_TOLERANCE);
         if (createdAt == null || createdAt.isAfter(newest) || createdAt.isBefore(oldest)) {
+            boolean health = com.ses.common.audit.HealthAuditRows.isHealthRow(uri, applicationCode);
             log.warn("errorCode=BACKUP_QUIESCE_DEFERRED_WRITE_DROPPED 解除後の監査の時刻が許す範囲（{} 〜 {}）の外のため書きません: "
                             + "user={} method={} uri={} status={} applicationCode={} createdAt={}",
-                    oldest, newest, username == null ? "-" : username, method, uri, status, applicationCode, createdAt);
+                    oldest, newest, health || username == null ? "-" : username, method,
+                    health ? "-" : uri, status, applicationCode, createdAt);
             return;
         }
         AuditLog entry = newEntry(username, method, uri, status, applicationCode, successFlag);
@@ -212,9 +225,11 @@ public class AuditLogServiceImpl implements AuditLogService {
 
     @Override
     public Page<AuditLog> pageByUri(long current, long size, String uri) {
-        return auditLogMapper.selectPage(new Page<>(current, size), new LambdaQueryWrapper<AuditLog>()
+        LambdaQueryWrapper<AuditLog> qw = new LambdaQueryWrapper<AuditLog>()
                 .eq(AuditLog::getUri, uri)
-                .orderByDesc(AuditLog::getCreatedAt).orderByDesc(AuditLog::getId));
+                .orderByDesc(AuditLog::getCreatedAt).orderByDesc(AuditLog::getId);
+        restrictHealthRows(qw);
+        return auditLogMapper.selectPage(new Page<>(current, size), qw);
     }
 
     @Override
@@ -235,9 +250,10 @@ public class AuditLogServiceImpl implements AuditLogService {
         return auditLogMapper.selectList(qw);
     }
 
-    /** 一覧とCSV出力で検索条件を揃える（#1174）。 */
-    private static LambdaQueryWrapper<AuditLog> filter(com.ses.dto.audit.AuditLogSearchCriteria criteria) {
+    /** 一覧とCSV出力で検索条件を揃える（#1174）。健康の行の制限（#1401）もここで揃える。 */
+    private LambdaQueryWrapper<AuditLog> filter(com.ses.dto.audit.AuditLogSearchCriteria criteria) {
         LambdaQueryWrapper<AuditLog> qw = new LambdaQueryWrapper<>();
+        restrictHealthRows(qw);
         if (criteria == null) {
             return qw;
         }
@@ -273,5 +289,106 @@ public class AuditLogServiceImpl implements AuditLogService {
                             .and(a -> a.lt(AuditLog::getStatus, 200).or().ge(AuditLog::getStatus, 400))));
         }
         return qw;
+    }
+
+    /**
+     * 健康情報の監査行は、担当の action を持つ人にだけ見せる（#1401）。
+     * 監査ログ画面・CSVは管理者向けだが、管理者という役割だけでは健康情報は見られない。
+     * 記録は残したまま、見られない分類の行を一覧・CSV・URI検索の全部から除く。
+     * 判定できない行（分類の手がかりが無い健康の行）も出さない。
+     */
+    private void restrictHealthRows(LambdaQueryWrapper<AuditLog> qw) {
+        var authentication = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication();
+        java.util.Set<com.ses.common.audit.HealthAuditRows.Category> allowed =
+                java.util.EnumSet.noneOf(com.ses.common.audit.HealthAuditRows.Category.class);
+        if (authorizationService != null && authentication != null) {
+            for (var category : com.ses.common.audit.HealthAuditRows.Category.values()) {
+                if (authorizationService.isAllowed(authentication, category.viewAction())) {
+                    allowed.add(category);
+                }
+            }
+        }
+        for (var category : com.ses.common.audit.HealthAuditRows.Category.values()) {
+            if (!allowed.contains(category)) {
+                SqlFragment marker = categoryMarker(category);
+                qw.apply("NOT (" + marker.sql() + ")", marker.params().toArray());
+            }
+        }
+        if (allowed.size() < com.ses.common.audit.HealthAuditRows.Category.values().length) {
+            SqlFragment generic = genericHealthMarker();
+            qw.apply("NOT (" + generic.sql() + ")", generic.params().toArray());
+        }
+    }
+
+    private record SqlFragment(String sql, java.util.List<Object> params) {
+    }
+
+    /** URIが接頭辞そのものか、その下のpathであること（/health が /health/checkups に当たらない）。 */
+    private static String uriMarker(String prefix, java.util.List<Object> params) {
+        int base = params.size();
+        params.add(prefix.length());
+        params.add(prefix);
+        params.add(prefix.length());
+        params.add(prefix.length());
+        return "(LEFT(COALESCE(uri,''),{" + base + "}) = {" + (base + 1) + "}"
+                + " AND (LENGTH(COALESCE(uri,'')) = {" + (base + 2) + "}"
+                + " OR SUBSTRING(COALESCE(uri,''),{" + (base + 3) + "} + 1,1) = '/'))";
+    }
+
+    private static String prefixMarker(String column, String prefix, java.util.List<Object> params) {
+        int base = params.size();
+        params.add(prefix.length());
+        params.add(prefix);
+        return "LEFT(COALESCE(" + column + ",''),{" + base + "}) = {" + (base + 1) + "}";
+    }
+
+    private static SqlFragment categoryMarker(com.ses.common.audit.HealthAuditRows.Category category) {
+        java.util.List<Object> params = new java.util.ArrayList<>();
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        for (String prefix : category.uriPrefixes()) {
+            parts.add(uriMarker(prefix, params));
+        }
+        for (String prefix : category.codePrefixes()) {
+            parts.add(prefixMarker("application_code", prefix, params));
+        }
+        if (!category.referenceTypes().isEmpty()) {
+            java.util.List<String> placeholders = new java.util.ArrayList<>();
+            for (String type : category.referenceTypes()) {
+                placeholders.add("{" + params.size() + "}");
+                params.add(type);
+            }
+            parts.add("COALESCE(reference_type,'') IN (" + String.join(",", placeholders) + ")");
+        }
+        for (String prefix : category.referencePrefixes()) {
+            parts.add(prefixMarker("reference_type", prefix, params));
+        }
+        return new SqlFragment(String.join(" OR ", parts), params);
+    }
+
+    /** 分類の手がかりが無い健康の行（健康のURI・未知のHEALTH_ codeで、対象種別も無い）。 */
+    private static SqlFragment genericHealthMarker() {
+        java.util.List<Object> params = new java.util.ArrayList<>();
+        java.util.List<String> genericUris = new java.util.ArrayList<>();
+        for (String uri : com.ses.common.audit.HealthAuditRows.GENERIC_URIS) {
+            genericUris.add("{" + params.size() + "}");
+            params.add(uri);
+        }
+        String healthCode = prefixMarker("application_code", "HEALTH_", params);
+        java.util.List<String> knownCodes = new java.util.ArrayList<>();
+        for (String prefix : com.ses.common.audit.HealthAuditRows.knownCodePrefixes()) {
+            knownCodes.add(prefixMarker("application_code", prefix, params));
+        }
+        java.util.List<String> knownUris = new java.util.ArrayList<>();
+        for (var category : com.ses.common.audit.HealthAuditRows.Category.values()) {
+            for (String prefix : category.uriPrefixes()) {
+                knownUris.add(uriMarker(prefix, params));
+            }
+        }
+        String sql = "(COALESCE(uri,'') IN (" + String.join(",", genericUris) + ") OR " + healthCode + ")"
+                + " AND COALESCE(reference_type,'') = ''"
+                + " AND NOT (" + String.join(" OR ", knownCodes) + ")"
+                + " AND NOT (" + String.join(" OR ", knownUris) + ")";
+        return new SqlFragment(sql, params);
     }
 }

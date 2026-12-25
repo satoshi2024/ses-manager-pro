@@ -77,7 +77,12 @@ public class CalendarOAuthController {
         session.removeAttribute(SESSION_ISSUED);
         session.removeAttribute(SESSION_PROVIDER);
         session.removeAttribute(SESSION_VERIFIER);
-        if (error != null || expected == null || !constantTimeEquals(expected.toString(), state)
+        // 失敗の理由を画面で出し分けられるよう種類を分ける（#1408）。
+        // 許可を断った／確認が合わない・期限切れ／外部の失敗、を同じ文にしない。
+        if (error != null) {
+            return new RedirectView(PAGE + "?error=denied");
+        }
+        if (expected == null || !constantTimeEquals(expected.toString(), state)
                 || !normalized.equals(sessionProvider) || issued == null
                 || Instant.now().getEpochSecond() - ((Number) issued).longValue() > STATE_TTL_SECONDS
                 || code == null || code.isBlank() || verifier == null) {
@@ -91,7 +96,7 @@ public class CalendarOAuthController {
         } catch (RuntimeException e) {
             auditLogService.record(com.ses.common.util.SecurityUtils.currentUsername(), "GET",
                     "/integrations/calendar", 400, "CALENDAR_CONNECT", false);
-            return new RedirectView(PAGE + "?error=oauth");
+            return new RedirectView(PAGE + "?error=provider");
         }
     }
 

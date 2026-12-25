@@ -770,4 +770,22 @@ class DashboardServiceImplTest {
         assertNotNull(visible.getKpi().getProfitTrend());
         assertTrue(visible.getCharts().getRevenue().getProfit().contains(600000L));
     }
+
+    @Test
+    void testGetSummary_KpiEngineerPopulationIsTenantScoped() {
+        // #1407同型: KPI要員母集団は現在tenantに閉じる（見本・他tenant要員の人数混入防止）。
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("tenant-kpi");
+        when(engineerMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(Collections.emptyList());
+
+        dashboardService.getSummary(2026);
+
+        org.mockito.ArgumentCaptor<QueryWrapper<Engineer>> captor =
+                org.mockito.ArgumentCaptor.captor();
+        verify(engineerMapper).selectList(captor.capture());
+        assertTrue(captor.getValue().getSqlSegment().contains("tenant_id"),
+                captor.getValue().getSqlSegment());
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue("tenant-kpi"),
+                String.valueOf(captor.getValue().getParamNameValuePairs()));
+    }
 }

@@ -61,9 +61,18 @@ public final class HealthDtos {
     public record ItemAggregate(String itemCode, String itemName, long doneCount, long findingCount) {
     }
 
-    public record CheckupReportView(boolean reportRequired, long enrolledCount, long takenCount,
+    /**
+     * 様式第6号へ書き写す数字（#1381・#1382）。reportRequired は人数未入力なら null
+     * （要らないと言い切らない）。asOfDate は集計した日（在籍数はその時点の数）。
+     */
+    public record CheckupReportView(Boolean reportRequired, int formNumber, int fiscalYear,
+                                    LocalDate asOfDate, long enrolledCount, long takenCount,
                                     long findingPersonCount, long doctorInstructionCount,
                                     List<ItemAggregate> items, LocalDate submittedDate) {
+    }
+
+    /** ストレスチェック案内の結果（#1419）。上限で送らなかった人数も返す。 */
+    public record StressInviteResult(int sent, int skippedAtLimit, int reminderLimit) {
     }
 
     public record InterviewCandidate(Long workerId, String workerName, Long engineerId, String month,
@@ -81,7 +90,8 @@ public final class HealthDtos {
                                   List<StressCheckGroupAnalysis> groupAnalyses) {
     }
 
-    public record StressReportView(boolean reportRequired, long enrolledCount, long takenCount,
+    /** ストレスチェック報告の数字。reportRequired は人数未入力なら null（要らないと言い切らない）。 */
+    public record StressReportView(Boolean reportRequired, long enrolledCount, long takenCount,
                                    long interviewCount, boolean groupAnalysisDone,
                                    String implementerQualification, LocalDate submittedDate) {
     }

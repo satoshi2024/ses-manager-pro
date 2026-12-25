@@ -10,6 +10,10 @@
         if (!value) { return ''; }
         return String(value).replace('T', ' ').slice(0, 16).replace(/-/g, '/');
     }
+    function duration(minutes) {
+        if (minutes == null) { return ''; }
+        return Math.floor(minutes / 60) + t('health.unit.hour') + (minutes % 60) + t('health.unit.minute');
+    }
     function card(title, body) {
         return '<div class="card mb-3"><div class="card-body"><h6 class="fw-bold">' + esc(title) + '</h6>' + body + '</div></div>';
     }
@@ -43,6 +47,7 @@
             var interviewRows = (data.interviews || []).map(function (v) {
                 var i = v.interview;
                 return '<tr><td>' + esc(label('health.trigger.', i.triggerType)) + '</td><td>' + esc(label('health.interviewStatus.', i.status)) + '</td><td>'
+                    + esc(i.targetMonth ? String(i.targetMonth).slice(0, 7) : '') + '</td><td>' + esc(duration(i.excessMinutes)) + '</td><td>'
                     + esc(dateTime(i.scheduledAt)) + '</td><td>' + esc(i.implementedDate) + '</td><td>'
                     + (i.requestedFlag === 1 || i.implementedDate || ['IMPLEMENTED', 'OPINION_HEARD', 'MEASURED'].indexOf(i.status) >= 0 ? '' : '<button class="btn btn-sm btn-outline-primary" data-request="' + i.id + '">' + esc(t('health.profile.requestInterview')) + '</button>')
                     + '</td></tr>';
@@ -58,13 +63,19 @@
             $('#profileHealthMain').html(
                 card(t('health.tab.checkups'), table([t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), ''], checkupRows))
                 + card(t('health.tab.interviews'),
-                    table([t('health.field.type'), t('health.field.status'), t('health.field.scheduledAt'), t('health.field.implementedDate'), ''], interviewRows)
+                    table([t('health.field.type'), t('health.field.status'), t('health.field.month'), t('health.field.excessMinutes'), t('health.field.scheduledAt'), t('health.field.implementedDate'), ''], interviewRows)
+                    + '<button class="btn btn-sm btn-outline-primary me-2" id="requestLongHoursInterview">' + esc(t('health.profile.requestLongHoursInterview')) + '</button>'
                     + '<button class="btn btn-sm btn-outline-primary" id="requestStressInterview">' + esc(t('health.profile.requestStressInterview')) + '</button>')
                 + card(t('health.tab.stress'), table([t('health.field.fiscalYear'), t('health.field.period'), t('health.field.taken')], stressRows))
                 + card(t('health.profile.accessLog'), table([t('health.field.viewedAt'), t('health.field.viewer'), t('health.field.category'), t('health.field.action')], logRows)));
             $('#profileHealthMain').off('click', '[data-request]').on('click', '[data-request]', function () {
                 $.ajax({url: '/api/profile/health/interviews/request', method: 'POST', contentType: 'application/json',
                     data: JSON.stringify({interviewId: Number($(this).attr('data-request'))})})
+                    .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
+            });
+            $('#requestLongHoursInterview').on('click', function () {
+                $.ajax({url: '/api/profile/health/interviews/request', method: 'POST', contentType: 'application/json',
+                    data: JSON.stringify({triggerType: 'LONG_HOURS'})})
                     .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
             });
             $('#requestStressInterview').on('click', function () {

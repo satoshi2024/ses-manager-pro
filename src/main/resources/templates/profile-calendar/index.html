@@ -15,6 +15,8 @@
         <div class="card-body">
             <h5 th:text="#{calendar.subscription}">購読用のURL</h5>
             <p class="text-muted small" th:text="#{calendar.subscriptionNote}">URLは発行した直後だけ表示されます</p>
+            <div id="calendar-oauth-result" class="alert mt-3 d-none" role="alert"></div>
+            <p id="subscription-state" class="small mb-2 text-muted"></p>
             <div class="form-check"><input id="cal-include-customer" type="checkbox" class="form-check-input">
                 <label class="form-check-label" for="cal-include-customer" th:text="#{calendar.includeCustomerName}">顧客名を出す</label></div>
             <div class="form-check"><input id="cal-include-engineer" type="checkbox" class="form-check-input">

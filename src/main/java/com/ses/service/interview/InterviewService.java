@@ -120,6 +120,7 @@ public interface InterviewService {
     }
 
     record MailResultDto(Long id, Long participantId, Long mailDeliveryId, String mailKind,
-                         String recipient, String status, LocalDateTime sentAt) {
+                         String recipient, String status, LocalDateTime sentAt,
+                         String participantName) {
     }
 }

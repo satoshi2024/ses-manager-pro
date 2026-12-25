@@ -28,7 +28,8 @@ import java.util.Map;
 @Component
 public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
 
-    static final String SCOPES = "offline_access Calendars.ReadBasic Calendars.ReadWrite";
+    // 空き時間でGET /me（本人のアドレス解決）を使うためUser.Readも要る（#1423）。
+    static final String SCOPES = "offline_access User.Read Calendars.ReadBasic Calendars.ReadWrite";
 
     private final boolean enabled;
     private final String clientId;
@@ -147,8 +148,9 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
     @Override
     public List<BusyInterval> freeBusy(String accessToken, LocalDateTime from, LocalDateTime to) {
         // getSchedule は本人のメールアドレスが要るため /me で解決する（保存しない）。
+        // 空き時間は画面表示用。長く待たせず「確認できない」へ落とす（#1410）。
         JsonNode me = send(HttpRequest.newBuilder(URI.create(apiBaseUrl + "/me"))
-                .header("Authorization", "Bearer " + accessToken).GET());
+                .header("Authorization", "Bearer " + accessToken).GET(), 5);
         String mail = text(me, "mail");
         if (mail == null) {
             mail = text(me, "userPrincipalName");
@@ -162,7 +164,7 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
                 "startTime", Map.of("dateTime", iso(from), "timeZone", "Asia/Tokyo"),
                 "endTime", Map.of("dateTime", iso(to), "timeZone", "Asia/Tokyo"),
                 "availabilityViewInterval", 30))
-                .header("Prefer", "outlook.timezone=\"Asia/Tokyo\""));
+                .header("Prefer", "outlook.timezone=\"Asia/Tokyo\""), 5);
         List<BusyInterval> busy = new ArrayList<>();
         for (JsonNode schedule : json.path("value")) {
             for (JsonNode item : schedule.path("scheduleItems")) {
@@ -212,8 +214,13 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
     }
 
     private JsonNode send(HttpRequest.Builder builder) {
+        return send(builder, 20);
+    }
+
+    private JsonNode send(HttpRequest.Builder builder, int timeoutSeconds) {
         try {
-            RawResponse response = execute(builder.timeout(Duration.ofSeconds(20)).build());
+            RawResponse response = execute(
+                    builder.timeout(Duration.ofSeconds(timeoutSeconds)).build());
             int status = response.status();
             if (status >= 200 && status < 300) {
                 return response.body() == null || response.body().isBlank()

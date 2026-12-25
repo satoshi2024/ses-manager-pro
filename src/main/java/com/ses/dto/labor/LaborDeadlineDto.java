@@ -24,6 +24,9 @@ public class LaborDeadlineDto {
     private LocalDate nonRenewalNoticeDeadline;
     private Boolean conversionApplicable;
     private LocalDate conversionEligibleFrom;
+    /** 同じ契約で無期転換の申込みを記録済みか（#1392。マネージャーには出さない）。 */
+    private Boolean conversionApplied;
+    private LocalDate conversionAppliedDate;
     private Boolean coolingNeedsConfirmation;
     private String decision;
     private Boolean noticeDelivered;

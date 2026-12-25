@@ -20,14 +20,16 @@
     </ul>
     <div class="tab-content">
     <div class="tab-pane fade show active" id="lt-pane-deadlines">
+    <!-- 判断・申込みを記録できるロールにだけ出す目印（#1394）。JSはこれでボタンと列を出し分ける。 -->
+    <span id="labor-deadline-can-record" class="d-none" sec:authorize="hasAnyRole('管理者','HR')"></span>
     <div class="d-flex flex-wrap gap-2 mb-3" id="labor-deadline-filters">
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="" th:text="#{laborDeadline.filterAll}">すべて</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=90" th:text="#{laborDeadline.filter90}">90日以内</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=60" th:text="#{laborDeadline.filter60}">60日以内</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=30" th:text="#{laborDeadline.filter30}">30日以内</button>
-        <button type="button" class="btn btn-sm btn-outline-info" data-filter="noticeRequiredOnly=true" th:text="#{laborDeadline.filterNotice}">予告が要る人</button>
-        <button type="button" class="btn btn-sm btn-outline-info" data-filter="conversionOnly=true" th:text="#{laborDeadline.filterConversion}">無期転換が近い人</button>
-        <button type="button" class="btn btn-sm btn-outline-info" data-filter="undeliveredOnly=true" th:text="#{laborDeadline.filterUndelivered}">通知書未交付</button>
+        <button type="button" class="btn btn-sm btn-outline-info" sec:authorize="hasAnyRole('管理者','HR')" data-filter="noticeRequiredOnly=true" th:text="#{laborDeadline.filterNotice}">予告が要る人</button>
+        <button type="button" class="btn btn-sm btn-outline-info" sec:authorize="hasAnyRole('管理者','HR')" data-filter="conversionOnly=true" th:text="#{laborDeadline.filterConversion}">無期転換が近い人</button>
+        <button type="button" class="btn btn-sm btn-outline-info" sec:authorize="hasAnyRole('管理者','HR')" data-filter="undeliveredOnly=true" th:text="#{laborDeadline.filterUndelivered}">通知書未交付</button>
     </div>
     <div class="card bg-secondary border-secondary mb-4">
         <div class="card-body p-0">
@@ -38,10 +40,10 @@
                             <th th:text="#{laborDeadline.colName}">氏名</th>
                             <th th:text="#{laborDeadline.colEnd}">契約の終わり</th>
                             <th th:text="#{laborDeadline.colDecision}">判断</th>
-                            <th th:text="#{laborDeadline.colNoticeDeadline}">予告の期限</th>
-                            <th th:text="#{laborDeadline.colConversion}">無期転換</th>
-                            <th th:text="#{laborDeadline.colCooling}">クーリング</th>
-                            <th></th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')" th:text="#{laborDeadline.colNoticeDeadline}">予告の期限</th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')" th:text="#{laborDeadline.colConversion}">無期転換</th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')" th:text="#{laborDeadline.colCooling}">クーリング</th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')"></th>
                         </tr>
                     </thead>
                     <tbody id="labor-deadline-body">
@@ -98,7 +100,7 @@
         </div>
     </div>
     <!-- 判断・無期転換の申込み Modal（英字コードの手入力にしない） -->
-    <div class="modal fade" id="labor-deadline-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="labor-deadline-modal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
@@ -106,6 +108,9 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
+                    <!-- だれの・どの契約の記録か（#1397）。JSが氏名と契約期間を入れる。 -->
+                    <div class="alert alert-secondary py-2 small mb-3" id="ld-target"></div>
+                    <div class="alert alert-warning py-2 small mb-3 d-none" id="ld-conversion-note"></div>
                     <div class="row g-2 mb-3" id="ld-decision-fields">
                         <div class="col-md-6"><label class="form-label small" for="ld-decision" th:text="#{laborDeadline.colDecision}">判断</label>
                         <select id="ld-decision" class="form-select bg-dark border-secondary text-light">

@@ -126,16 +126,46 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
 
     @Override
     public String createEvent(String accessToken, String calendarId, CalendarEvent event) {
-        JsonNode json = send(jsonRequest(accessToken,
-                apiBaseUrl + "/calendars/" + enc(calendarId) + "/events", "POST", eventBody(event)));
-        return text(json, "id");
+        // 予定のidをこちらで決める（#1409）。応答だけ時間切れになって再試行しても
+        // 同じidで送るため、外部に同じ面談が2件できない。
+        String eventId = deterministicEventId(event.uid());
+        try {
+            JsonNode json = send(jsonRequest(accessToken,
+                    apiBaseUrl + "/calendars/" + enc(calendarId) + "/events", "POST",
+                    eventBody(event, eventId)));
+            String createdId = text(json, "id");
+            return createdId == null ? eventId : createdId;
+        } catch (CalendarProviderException e) {
+            // 前回の作成が実は成功していた（409=同じidが既にある）なら、
+            // 最新内容で上書きして成功として扱う。失敗として止めない。
+            if (!"HTTP_409".equals(e.kind())) throw e;
+            updateEvent(accessToken, calendarId, eventId, event);
+            return eventId;
+        }
+    }
+
+    /**
+     * Googleの予定id（base32hex: 小文字a-vと数字、5〜1024文字）へ写す。
+     * UIDのSHA-256を16進で表すと文字集合に収まる。
+     */
+    static String deterministicEventId(String uid) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((uid == null ? "" : uid).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder("ses");
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Override
     public void updateEvent(String accessToken, String calendarId, String externalEventId, CalendarEvent event) {
+        // 変更ではidを本文に入れない（旧い予定の外部idと食い違うため）。
         send(jsonRequest(accessToken,
                 apiBaseUrl + "/calendars/" + enc(calendarId) + "/events/" + enc(externalEventId),
-                "PUT", eventBody(event)));
+                "PUT", eventBody(event, null)));
     }
 
     @Override
@@ -148,9 +178,10 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
 
     @Override
     public List<BusyInterval> freeBusy(String accessToken, LocalDateTime from, LocalDateTime to) {
+        // 空き時間は画面表示用。長く待たせず「確認できない」へ落とす（#1410）。
         JsonNode json = send(jsonRequest(accessToken, apiBaseUrl + "/freeBusy", "POST", Map.of(
                 "timeMin", rfc3339(from), "timeMax", rfc3339(to), "timeZone", "Asia/Tokyo",
-                "items", List.of(Map.of("id", "primary")))));
+                "items", List.of(Map.of("id", "primary")))), 5);
         List<BusyInterval> busy = new ArrayList<>();
         JsonNode calendars = json.path("calendars");
         calendars.fields().forEachRemaining(entry -> {
@@ -173,8 +204,10 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
         }
     }
 
-    private Map<String, Object> eventBody(CalendarEvent event) {
-        return Map.of(
+    private Map<String, Object> eventBody(CalendarEvent event, String eventId) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        if (eventId != null) body.put("id", eventId);
+        body.putAll(Map.of(
                 "summary", event.title(),
                 "description", event.description() == null ? "" : event.description(),
                 "location", event.location() == null ? "" : event.location(),
@@ -182,7 +215,8 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
                 "end", Map.of("dateTime", rfc3339(event.endAt()), "timeZone", "Asia/Tokyo"),
                 "iCalUID", event.uid(),
                 "sequence", event.sequence(),
-                "status", event.cancelled() ? "cancelled" : "confirmed");
+                "status", event.cancelled() ? "cancelled" : "confirmed"));
+        return body;
     }
 
     private HttpRequest.Builder jsonRequest(String accessToken, String url, String method, Object body) {
@@ -206,8 +240,13 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
     }
 
     private JsonNode send(HttpRequest.Builder builder) {
+        return send(builder, 20);
+    }
+
+    private JsonNode send(HttpRequest.Builder builder, int timeoutSeconds) {
         try {
-            RawResponse response = execute(builder.timeout(Duration.ofSeconds(20)).build());
+            RawResponse response = execute(
+                    builder.timeout(Duration.ofSeconds(timeoutSeconds)).build());
             int status = response.status();
             if (status >= 200 && status < 300) {
                 return response.body() == null || response.body().isBlank()
@@ -228,7 +267,9 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
     }
 
     static String rfc3339(LocalDateTime tokyo) {
-        return tokyo.atZone(ZoneId.of("Asia/Tokyo")).toOffsetDateTime().toString();
+        // OffsetDateTime.toString()は秒が0のとき秒を省き、RFC 3339の形にならない（#1411）。
+        return tokyo.atZone(ZoneId.of("Asia/Tokyo")).toOffsetDateTime()
+                .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
     static LocalDateTime parse(String value) {

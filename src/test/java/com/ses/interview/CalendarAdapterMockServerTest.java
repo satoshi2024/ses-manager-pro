@@ -161,6 +161,69 @@ class CalendarAdapterMockServerTest {
         assertTrue(!otherError.reconnectRequired());
     }
 
+    /** HttpRequestの本文を文字列で読む。 */
+    private static String bodyOf(HttpRequest request) {
+        StringBuilder sb = new StringBuilder();
+        request.bodyPublisher().ifPresent(publisher -> publisher.subscribe(
+                new java.util.concurrent.Flow.Subscriber<java.nio.ByteBuffer>() {
+                    public void onSubscribe(java.util.concurrent.Flow.Subscription sub) {
+                        sub.request(Long.MAX_VALUE);
+                    }
+                    public void onNext(java.nio.ByteBuffer item) {
+                        sb.append(java.nio.charset.StandardCharsets.UTF_8.decode(item));
+                    }
+                    public void onError(Throwable t) { }
+                    public void onComplete() { }
+                }));
+        return sb.toString();
+    }
+
+    @Test
+    void googleへ送る日時は秒まであり予定idは決定的で409は上書き成功になる() {
+        java.util.List<HttpRequest> requests = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger posts = new java.util.concurrent.atomic.AtomicInteger();
+        FakeGoogleAdapter adapter = new FakeGoogleAdapter(request -> {
+            requests.add(request);
+            if ("POST".equals(request.method()) && request.uri().getPath().contains("/events")) {
+                // 1回目の作成が実は成功していた想定で409を返す（#1409）。
+                return posts.incrementAndGet() == 1
+                        ? new FakeGoogleAdapter.RawResponse(409, "{}")
+                        : new FakeGoogleAdapter.RawResponse(200, "{\"id\":\"x\"}");
+            }
+            return new FakeGoogleAdapter.RawResponse(200, "{}");
+        });
+        String id = adapter.createEvent("at", "cal-1", event());
+        assertTrue(id.startsWith("ses") && id.length() == 67, id);
+        String createBody = bodyOf(requests.get(0));
+        // #1411: 秒まで入るRFC 3339。#1409: こちらで決めたidを送る。
+        assertTrue(createBody.contains("\"dateTime\":\"2027-01-15T10:00:00+09:00\""), createBody);
+        assertTrue(createBody.contains("\"id\":\"" + id + "\""), createBody);
+        // 409の後は同じidへ変更（PUT）して成功として扱う。2件目を作らない。
+        assertEquals(2, requests.size());
+        assertEquals("PUT", requests.get(1).method());
+        assertTrue(requests.get(1).uri().getPath().endsWith("/events/" + id),
+                requests.get(1).uri().toString());
+        // 空き時間のtimeMin/timeMaxも秒まで入る。
+        FakeGoogleAdapter freeBusyAdapter = new FakeGoogleAdapter(request -> {
+            requests.add(request);
+            return new FakeGoogleAdapter.RawResponse(200, "{\"calendars\":{}}");
+        });
+        freeBusyAdapter.freeBusy("at", LocalDateTime.of(2027, 1, 15, 9, 0),
+                LocalDateTime.of(2027, 1, 15, 12, 0));
+        String freeBusyBody = bodyOf(requests.get(requests.size() - 1));
+        assertTrue(freeBusyBody.contains("\"timeMin\":\"2027-01-15T09:00:00+09:00\""), freeBusyBody);
+    }
+
+    @Test
+    void microsoftの許可にはUserReadが含まれる() {
+        // #1423: 空き時間でGET /meを使うため。
+        FakeMicrosoftAdapter adapter = new FakeMicrosoftAdapter(request ->
+                new FakeMicrosoftAdapter.RawResponse(200, "{}"));
+        String url = adapter.authorizationUrl("state-x", "challenge-y");
+        assertTrue(url.contains("User.Read"), url);
+        assertTrue(url.contains("Calendars.ReadWrite"), url);
+    }
+
     private CalendarProviderAdapter.CalendarEvent event() {
         return new CalendarProviderAdapter.CalendarEvent("uid", 0, "面談", null, null,
                 LocalDateTime.of(2027, 1, 15, 10, 0), LocalDateTime.of(2027, 1, 15, 11, 0), false);

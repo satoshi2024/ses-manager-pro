@@ -27,6 +27,7 @@ class DashboardScopeKeyGeneratorTest {
     void clearContext() {
         org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         SecurityContextHolder.clearContext();
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     @Test
@@ -246,6 +247,32 @@ class DashboardScopeKeyGeneratorTest {
         assertThat(enKey).isNotEqualTo(jaKey);
         assertThat(jaKey.toString()).contains(":Lja:");
         assertThat(enKey.toString()).contains(":Len:");
+    }
+
+    /**
+     * #1407: 両scope非適用の管理者は "ALL" を共有するため、tenantが違えばキーを分けること。
+     * 分けないと先に開いたtenantの稼働率予測が別tenantの管理者へ配られてしまう。
+     */
+    @Test
+    void adminsOfDifferentTenants_neverShareDashboardKey() throws Exception {
+        DataScopeService dataScope = mock(DataScopeService.class);
+        when(dataScope.isScoped()).thenReturn(false);
+        OrganizationScopeService orgScope = mock(OrganizationScopeService.class);
+        when(orgScope.hasFullAccess()).thenReturn(true);
+        KeyGenerator keyGen = buildKeyGenerator(dataScope, orgScope);
+        Method method = DashboardScopeKeyGeneratorTest.class.getDeclaredMethod("dummyMethod");
+        setAuth(1L, "管理者");
+
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("tenant-1407-a");
+        Object tenantAKey = keyGen.generate(this, method, new Object[]{3});
+        // 同じtenant・同じ状態なら同じキー（キャッシュが効く）。
+        assertThat(keyGen.generate(this, method, new Object[]{3})).isEqualTo(tenantAKey);
+
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("tenant-1407-b");
+        Object tenantBKey = keyGen.generate(this, method, new Object[]{3});
+        assertThat(tenantBKey).isNotEqualTo(tenantAKey);
+        assertThat(tenantAKey.toString()).contains(":T13:tenant-1407-a:");
+        assertThat(tenantBKey.toString()).contains(":T13:tenant-1407-b:");
     }
 
     private void setAuth(Long userId, String role) {

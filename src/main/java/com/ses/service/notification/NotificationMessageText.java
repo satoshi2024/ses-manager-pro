@@ -306,6 +306,7 @@ public final class NotificationMessageText {
             }
         }
         try {
+            localizeDateTimeArguments(key, args, locale);
             localizeCodeArguments(key, args, messageSource, locale);
             localizeNestedKeyArguments(key, args, messageSource, locale);
             String translated = messageSource.getMessage(key, args, UNRESOLVED, locale);
@@ -346,6 +347,35 @@ public final class NotificationMessageText {
                     args[index] = label;
                 }
             }
+        }
+    }
+
+    /**
+     * 面談通知の日時はISO形式（{@code 2027-02-08T10:00}）で保存し、
+     * 表示時に閲覧者の言語の日付表記へ直す（#1391）。
+     * 旧形式（日本語で保存済み）は引数でないためそのまま出る。
+     */
+    private static final java.util.Set<String> DATE_TIME_ARGUMENT_KEYS = java.util.Set.of(
+            "notification.msg.INTERVIEW", "notification.msg.INTERVIEW_REMINDER");
+
+    private static void localizeDateTimeArguments(String key, Object[] args, Locale locale) {
+        if (!DATE_TIME_ARGUMENT_KEYS.contains(key) || args.length == 0
+                || !(args[0] instanceof String value)) {
+            return;
+        }
+        try {
+            java.time.LocalDateTime dateTime = java.time.LocalDateTime.parse(value);
+            Locale effective = locale == null ? Locale.JAPANESE : locale;
+            String pattern = switch (effective.getLanguage()) {
+                case "en" -> "EEE, MMM d HH:mm";
+                case "zh" -> "M月d日（EEE）HH:mm";
+                case "ko" -> "M월 d일 (EEE) HH:mm";
+                default -> "M月d日（EEE）HH:mm";
+            };
+            args[0] = dateTime.format(
+                    java.time.format.DateTimeFormatter.ofPattern(pattern, effective));
+        } catch (RuntimeException e) {
+            // 日時として読めない保存値はそのまま出す（表示を落とさない）。
         }
     }
 

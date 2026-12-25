@@ -291,4 +291,26 @@ class NotificationMessageTextTest {
         assertEquals("[重要] 確認してください",
                 NotificationMessageText.resolve("[重要] 確認してください", source, Locale.JAPANESE, "汎用"));
     }
+
+    @Test
+    void 面談通知の本文と日付は4言語で解決される() {
+        // #1391: 本文は文言key＋ISO日時の形で保存し、表示時に言語ごとの日付表記にする。
+        MessageSource source = messageSource();
+        String stored = NotificationMessageText.keyForm(
+                "notification.msg.INTERVIEW_REMINDER", "2027-02-08T10:00");
+        assertEquals("面談が近づいています: 2月8日（月）10:00",
+                NotificationMessageText.resolve(stored, source, Locale.JAPANESE, stored));
+        String english = NotificationMessageText.resolve(stored, source, Locale.ENGLISH, stored);
+        assertTrue(english.startsWith("Upcoming interview: "), english);
+        assertTrue(english.contains("Feb 8"), english);
+        assertFalse(english.contains("面談"), english);
+        for (Locale locale : LOCALES) {
+            String text = NotificationMessageText.resolve(stored, source, locale, stored);
+            assertFalse(text.contains("notification.msg"), locale + ": " + text);
+            assertFalse(text.contains("2027-02-08T"), locale + ": " + text);
+        }
+        String oneOnOne = NotificationMessageText.keyForm("notification.msg.ONE_ON_ONE_UPDATED");
+        assertFalse(NotificationMessageText.resolve(oneOnOne, source, Locale.ENGLISH, oneOnOne)
+                .contains("状態"), "1on1本文も英語で出る");
+    }
 }

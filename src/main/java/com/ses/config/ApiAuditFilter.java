@@ -99,8 +99,12 @@ public class ApiAuditFilter extends OncePerRequestFilter {
                     String username = SecurityUtils.currentUsername();
                     String method = request.getMethod();
                     int status = response.getStatus() >= 400 ? response.getStatus() : observedStatus;
+                    // 健康情報の操作は、誰が何をしたかを application log にも残さない（#1401）。
+                    // 監査行自体は残し、見られる人を AuditLogService 側で絞る。
+                    boolean healthPath = com.ses.common.audit.HealthAuditRows.isHealthUri(path);
                     log.info("API操作監査: user={} method={} uri={} status={} correlationId={} invoiceId={} digitalInvoiceId={} jobId={} providerOperationId={} errorCode={} errorCategory={}",
-                            username != null ? username : "-", method, auditPath, status,
+                            healthPath || username == null ? "-" : username, method,
+                            healthPath ? "-" : auditPath, status,
                             context(CorrelationContext.CORRELATION_ID), context(CorrelationContext.INVOICE_ID),
                             context(CorrelationContext.DIGITAL_INVOICE_ID), context(CorrelationContext.JOB_ID),
                             context(CorrelationContext.PROVIDER_OPERATION_ID), context(CorrelationContext.ERROR_CODE),

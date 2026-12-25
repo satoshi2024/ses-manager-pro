@@ -28,6 +28,7 @@ import java.util.Base64;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -44,6 +45,8 @@ class CalendarSyncJobAttemptTest {
     /** 成功・失敗を切り替えられる模擬adapter。 */
     private static class FakeAdapter implements CalendarProviderAdapter {
         private final RuntimeException failure;
+        private RuntimeException updateFailure;
+        private int createCount;
 
         FakeAdapter(RuntimeException failure) {
             this.failure = failure;
@@ -74,6 +77,7 @@ class CalendarSyncJobAttemptTest {
         }
 
         public String createEvent(String accessToken, String calendarId, CalendarEvent event) {
+            createCount++;
             if (failure != null) {
                 throw failure;
             }
@@ -82,6 +86,9 @@ class CalendarSyncJobAttemptTest {
 
         public void updateEvent(String accessToken, String calendarId, String externalEventId,
                                 CalendarEvent event) {
+            if (updateFailure != null) {
+                throw updateFailure;
+            }
             if (failure != null) {
                 throw failure;
             }
@@ -101,7 +108,14 @@ class CalendarSyncJobAttemptTest {
         }
     }
 
+    private FakeAdapter lastAdapter;
+    private NotificationService lastNotificationService;
+    private UserCalendarConnectionMapper lastConnectionMapper;
+    private String connCalendarId = "cal-1";
+    private LocalDateTime connUpdatedAt;
+
     private CalendarSyncJob runJob(CalendarProviderAdapter adapter, int attemptCount) throws Exception {
+        if (adapter instanceof FakeAdapter fake) lastAdapter = fake;
         CalendarSyncJobMapper syncJobMapper = mock(CalendarSyncJobMapper.class);
         InterviewScheduleMapper scheduleMapper = mock(InterviewScheduleMapper.class);
         UserCalendarConnectionMapper connectionMapper = mock(UserCalendarConnectionMapper.class);
@@ -134,8 +148,10 @@ class CalendarSyncJobAttemptTest {
         conn.setUserId(9L);
         conn.setProvider("GOOGLE");
         conn.setStatus("CONNECTED");
-        conn.setExternalCalendarId("cal-1");
+        conn.setExternalCalendarId(connCalendarId);
+        conn.setUpdatedAt(connUpdatedAt);
         conn.setEncryptedTokens(encryptTokens());
+        lastConnectionMapper = connectionMapper;
 
         when(syncJobMapper.selectList(any())).thenReturn(List.of(job));
         when(scheduleMapper.selectById(2L)).thenReturn(schedule);
@@ -144,7 +160,13 @@ class CalendarSyncJobAttemptTest {
         CalendarConnectionServiceImpl service = new CalendarConnectionServiceImpl(
                 mock(UserCalendarSubscriptionMapper.class), connectionMapper, syncJobMapper,
                 scheduleMapper, mock(InterviewParticipantMapper.class), mock(SysUserMapper.class),
-                mock(NotificationService.class), mock(IcsGenerator.class), List.of(adapter),
+                mock(com.ses.mapper.EngineerAccountLinkMapper.class),
+                mock(com.ses.mapper.CustomerContactMapper.class),
+                mock(com.ses.mapper.CustomerMapper.class),
+                mock(com.ses.mapper.ProposalMapper.class),
+                mock(com.ses.mapper.ProjectMapper.class),
+                lastNotificationService = mock(NotificationService.class),
+                mock(IcsGenerator.class), List.of(adapter),
                 Clock.fixed(Instant.parse("2027-01-15T01:00:00Z"), ZoneId.of("Asia/Tokyo")),
                 KEY, "");
         assertEquals(1, service.processSyncJobs(NOW));
@@ -169,6 +191,61 @@ class CalendarSyncJobAttemptTest {
         CalendarSyncJob eighth = runJob(new FakeAdapter(failure), 7);
         assertEquals("DEAD", eighth.getStatus());
         assertEquals(8, eighth.getAttemptCount());
+    }
+
+    @Test
+    void 外部予定が無い404の変更は作成し直して成功する() throws Exception {
+        // #1420: つなぎ直し後の新しいカレンダーに前の予定番号で変更を送ると404になる。
+        FakeAdapter adapter = new FakeAdapter(null);
+        adapter.updateFailure =
+                new CalendarProviderAdapter.CalendarProviderException("HTTP_404", false);
+        CalendarSyncJob job = runJob(adapter, 3);
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.createCount, "作成し直す");
+        assertEquals(0, job.getAttemptCount());
+        assertEquals(null, job.getLastErrorKind(), "成功した行に前の失敗を残さない（#1422）");
+    }
+
+    @Test
+    void 成功すると接続側の直近の失敗も消す更新が入る() throws Exception {
+        // #1422
+        runJob(new FakeAdapter(null), 0);
+        org.mockito.Mockito.verify(lastConnectionMapper)
+                .update(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void つなぎ直した後に再び許可が切れたら改めて通知する() throws Exception {
+        // #1421: 重複防止の鍵が接続の世代で変わる。
+        var failure = new CalendarProviderAdapter.CalendarProviderException("HTTP_401", true);
+        connCalendarId = "cal-1";
+        connUpdatedAt = LocalDateTime.of(2027, 1, 10, 10, 0);
+        runJob(new FakeAdapter(failure), 0);
+        org.mockito.ArgumentCaptor<String> firstBody =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<String> firstKey =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(lastNotificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(9L),
+                org.mockito.ArgumentMatchers.eq("CALENDAR_RECONNECT"),
+                org.mockito.ArgumentMatchers.any(), firstBody.capture(),
+                org.mockito.ArgumentMatchers.any(), firstKey.capture(),
+                org.mockito.ArgumentMatchers.any());
+        assertTrue(firstBody.getValue().contains("notification.msg.CALENDAR_RECONNECT"),
+                firstBody.getValue());
+
+        connCalendarId = "cal-2";
+        connUpdatedAt = LocalDateTime.of(2027, 1, 12, 10, 0);
+        runJob(new FakeAdapter(failure), 0);
+        org.mockito.ArgumentCaptor<String> secondKey =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(lastNotificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(9L),
+                org.mockito.ArgumentMatchers.eq("CALENDAR_RECONNECT"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), secondKey.capture(),
+                org.mockito.ArgumentMatchers.any());
+        org.junit.jupiter.api.Assertions.assertNotEquals(firstKey.getValue(), secondKey.getValue());
     }
 
     /** serviceの復号と同じ形（AES-GCM、iv前置）でtokenを作る。 */

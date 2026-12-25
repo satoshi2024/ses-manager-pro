@@ -136,4 +136,30 @@ class InterviewJsContractTest {
         assertThat(js).contains("emailTemplate.hint.variablesInterview")
                 .contains("updateVariableHint");
     }
+
+    @Test
+    void カレンダー連携は出す項目を保存し状態とOAuth結果を出す() throws IOException {
+        // #1400 / #1408
+        String js = Files.readString(Path.of(
+                "src/main/resources/static/js/modules/profile-calendar.js"), StandardCharsets.UTF_8);
+        String html = Files.readString(Path.of(
+                "src/main/resources/templates/profile-calendar/index.html"), StandardCharsets.UTF_8);
+        assertThat(js).contains("SES.api.put('/api/profile/calendar-connections/subscription'")
+                .contains("showSubscriptionState(sub.enabled)")
+                .contains("calendar.subscriptionEnabled")
+                .contains("calendar.errorDenied")
+                .contains("calendar.errorConfig")
+                .contains("calendar.errorProvider")
+                .contains("calendar.connected")
+                .contains("history.replaceState");
+        assertThat(html).contains("id=\"subscription-state\"")
+                .contains("id=\"calendar-oauth-result\"");
+    }
+
+    @Test
+    void 候補日は読み込み中と失敗を空白にしない() throws IOException {
+        // #1410
+        assertThat(js()).contains("interview.slotsLoading")
+                .contains("interview.slotsLoadFailed");
+    }
 }

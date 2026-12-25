@@ -411,10 +411,11 @@ public final class HealthApiControllers {
         }
 
         @PostMapping("/{id}/invite")
-        public ApiResult<Map<String, Integer>> invite(@PathVariable Long id,
-                                                      @RequestBody(required = false) Map<String, Object> body) {
+        public ApiResult<HealthDtos.StressInviteResult> invite(
+                @PathVariable Long id,
+                @RequestBody(required = false) Map<String, Object> body) {
             boolean reminderOnly = body != null && Boolean.TRUE.equals(body.get("reminderOnly"));
-            return ApiResult.success(Map.of("sent", health.inviteStressTargets(id, reminderOnly)));
+            return ApiResult.success(health.inviteStressTargets(id, reminderOnly));
         }
 
         @PostMapping(value = "/{id}/import-csv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

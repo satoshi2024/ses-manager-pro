@@ -130,4 +130,23 @@ class LaborHealthInterviewUiContractTest {
         assertThat(health).contains("pdfProblem", "health.document.tooLarge");
         assertThat(profile).contains("health.document.tooLarge");
     }
+
+    /** 結合テストR6の面接指導画面（#1404・#1405・#1413・#1414）の回帰。 */
+    @Test
+    void 面接指導の対象月と超過分と期限と申出入口が出る() throws Exception {
+        String health = read("static/js/modules/health.js");
+        String profile = read("static/js/modules/health-profile.js");
+        // #1404: 本人・担当者の一覧と詳細に対象月と80時間を超える分を出す。
+        assertThat(profile).contains("i.targetMonth", "duration(i.excessMinutes)",
+                "health.field.month", "health.field.excessMinutes");
+        assertThat(health).contains("i.targetMonth", "duration(i.excessMinutes)");
+        // #1405: 候補と登録済み記録の100時間超が分かる。
+        assertThat(health).contains("c.mandatory", "i.mandatoryFlag", "health.interview.mandatory");
+        // #1414: 実施期限と意見を聴く期限を一覧と詳細に出す。
+        assertThat(health).contains("v.implementDueDate", "v.opinionDueDate",
+                "health.field.implementDueDate", "health.field.opinionDueDate");
+        // #1413: 知らされていない人も長時間労働で申し出られる入口がある。
+        assertThat(profile).contains("requestLongHoursInterview",
+                "health.profile.requestLongHoursInterview", "triggerType: 'LONG_HOURS'");
+    }
 }

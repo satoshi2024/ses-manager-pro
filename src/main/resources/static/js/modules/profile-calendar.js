@@ -13,21 +13,78 @@ document.addEventListener('DOMContentLoaded', () => {
     const showFailed = id => {
         document.getElementById(id).innerHTML = '<p class="text-danger small mb-0">' + esc(t('calendar.loadFailed')) + '</p>';
     };
+    // 購読URLが有効かどうかを画面に出す（#1400）。
+    let subscriptionEnabled = false;
+    function showSubscriptionState(enabled) {
+        subscriptionEnabled = !!enabled;
+        const el = document.getElementById('subscription-state');
+        if (el) {
+            el.textContent = t(subscriptionEnabled
+                ? 'calendar.subscriptionEnabled' : 'calendar.subscriptionDisabled');
+            el.className = 'small mb-2 ' + (subscriptionEnabled ? 'text-success' : 'text-muted');
+        }
+    }
+    // OAuthの戻り（成功・失敗の理由）を画面に出す（#1408）。URLの印は消して再表示しない。
+    (function showOAuthResult() {
+        const params = new URLSearchParams(window.location.search);
+        const error = params.get('error');
+        const connected = params.get('connected');
+        if (!error && !connected) return;
+        const box = document.getElementById('calendar-oauth-result');
+        const errorKeys = {
+            config: 'calendar.errorConfig',
+            denied: 'calendar.errorDenied',
+            oauth: 'calendar.errorOauth',
+            provider: 'calendar.errorProvider'
+        };
+        if (box) {
+            box.textContent = error
+                ? t(errorKeys[error] || 'calendar.errorOauth')
+                : t('calendar.connected');
+            box.className = 'alert mt-3 ' + (error ? 'alert-danger' : 'alert-success');
+            box.classList.remove('d-none');
+        }
+        if (error) Toast.error(t(errorKeys[error] || 'calendar.errorOauth'));
+        else Toast.success(t('calendar.connected'));
+        window.history.replaceState(null, '', window.location.pathname);
+    })();
     SES.api.get('/api/profile/calendar-connections/subscription').then(sub => {
         document.getElementById('cal-include-customer').checked = !!sub.includeCustomerName;
         document.getElementById('cal-include-engineer').checked = !!sub.includeEngineerName;
         document.getElementById('cal-include-url').checked = !!sub.includeMeetingUrl;
+        showSubscriptionState(sub.enabled);
     }).catch(e => { Toast.error(t('calendar.loadFailed')); report(e); });
+    // 出す項目だけの変更はURLを作り直さず保存する（#1400）。
+    // 未発行・停止中は発行時の選択として保持するだけ（保存先が無い）。
+    ['cal-include-customer', 'cal-include-engineer', 'cal-include-url'].forEach(id => {
+        document.getElementById(id).addEventListener('change', event => {
+            if (!subscriptionEnabled) return;
+            const checkbox = event.currentTarget;
+            SES.api.put('/api/profile/calendar-connections/subscription', options())
+                .then(sub => {
+                    showSubscriptionState(sub.enabled);
+                    Toast.success(t('common.msg.saved'));
+                })
+                .catch(e => {
+                    // 保存できなかった選択を画面に残さない。
+                    checkbox.checked = !checkbox.checked;
+                    report(e);
+                });
+        });
+    });
     document.getElementById('btn-issue-subscription').addEventListener('click', () => {
         SES.api.post('/api/profile/calendar-connections/subscription', options()).then(r => {
             const box = document.getElementById('subscription-url');
             box.textContent = r.url;
             box.classList.remove('d-none');
+            if (r.subscription) showSubscriptionState(r.subscription.enabled);
+            else showSubscriptionState(true);
         }).catch(report);
     });
     document.getElementById('btn-disable-subscription').addEventListener('click', () => {
         SES.api.delete('/api/profile/calendar-connections/subscription').then(() => {
             document.getElementById('subscription-url').classList.add('d-none');
+            showSubscriptionState(false);
             Toast.success(t('common.msg.saved'));
         }).catch(report);
     });

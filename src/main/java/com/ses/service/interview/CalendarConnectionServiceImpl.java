@@ -7,13 +7,23 @@ import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.entity.CalendarSyncJob;
+import com.ses.entity.Customer;
+import com.ses.entity.CustomerContact;
+import com.ses.entity.EngineerAccountLink;
 import com.ses.entity.InterviewParticipant;
+import com.ses.entity.Project;
+import com.ses.entity.Proposal;
 import com.ses.entity.InterviewSchedule;
 import com.ses.entity.SysUser;
 import com.ses.entity.UserCalendarConnection;
 import com.ses.entity.UserCalendarSubscription;
 import com.ses.mapper.CalendarSyncJobMapper;
+import com.ses.mapper.CustomerContactMapper;
+import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.EngineerAccountLinkMapper;
 import com.ses.mapper.InterviewParticipantMapper;
+import com.ses.mapper.ProjectMapper;
+import com.ses.mapper.ProposalMapper;
 import com.ses.mapper.InterviewScheduleMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserCalendarConnectionMapper;
@@ -63,6 +73,11 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     private final InterviewScheduleMapper scheduleMapper;
     private final InterviewParticipantMapper participantMapper;
     private final SysUserMapper sysUserMapper;
+    private final EngineerAccountLinkMapper accountLinkMapper;
+    private final CustomerContactMapper customerContactMapper;
+    private final CustomerMapper customerMapper;
+    private final ProposalMapper proposalMapper;
+    private final ProjectMapper projectMapper;
     private final NotificationService notificationService;
     private final IcsGenerator icsGenerator;
     private final List<CalendarProviderAdapter> adapters;
@@ -81,6 +96,11 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                                          InterviewScheduleMapper scheduleMapper,
                                          InterviewParticipantMapper participantMapper,
                                          SysUserMapper sysUserMapper,
+                                         EngineerAccountLinkMapper accountLinkMapper,
+                                         CustomerContactMapper customerContactMapper,
+                                         CustomerMapper customerMapper,
+                                         ProposalMapper proposalMapper,
+                                         ProjectMapper projectMapper,
                                          NotificationService notificationService,
                                          IcsGenerator icsGenerator,
                                          List<CalendarProviderAdapter> adapters,
@@ -94,6 +114,11 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         this.scheduleMapper = scheduleMapper;
         this.participantMapper = participantMapper;
         this.sysUserMapper = sysUserMapper;
+        this.accountLinkMapper = accountLinkMapper;
+        this.customerContactMapper = customerContactMapper;
+        this.customerMapper = customerMapper;
+        this.proposalMapper = proposalMapper;
+        this.projectMapper = projectMapper;
         this.notificationService = notificationService;
         this.icsGenerator = icsGenerator;
         this.adapters = adapters;
@@ -186,8 +211,9 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 if (engineerName != null) summary = summary + " " + engineerName;
             }
             if (Integer.valueOf(1).equals(sub.getIncludeCustomerNameFlag())) {
-                String contactName = participantName(s.getId(), "CUSTOMER_CONTACT");
-                if (contactName != null) summary = summary + " " + contactName;
+                // 顧客名は取引先（会社）の名前。顧客担当者の個人名は出さない（#1399）。
+                String customerName = customerCompanyName(s);
+                if (customerName != null) summary = summary + " " + customerName;
             }
             String location = s.getLocationText();
             if (Integer.valueOf(1).equals(sub.getIncludeMeetingUrlFlag()) && s.getMeetingUrl() != null) {
@@ -212,11 +238,68 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                         .eq(InterviewParticipant::getParticipantType, "USER")
                         .eq(InterviewParticipant::getParticipantId, userId))
                 .forEach(p -> ids.add(p.getScheduleId()));
+        // 要員本人はENGINEER参加者として入る。ログインとの紐付けから引く（#1398）。
+        Long engineerId = linkedEngineerId(tenantId, userId);
+        if (engineerId != null) {
+            participantMapper.selectList(new LambdaQueryWrapper<InterviewParticipant>()
+                            .eq(InterviewParticipant::getTenantId, tenantId)
+                            .eq(InterviewParticipant::getParticipantType, "ENGINEER")
+                            .eq(InterviewParticipant::getParticipantId, engineerId))
+                    .forEach(p -> ids.add(p.getScheduleId()));
+        }
         if (ids.isEmpty()) return List.of();
         return scheduleMapper.selectBatchIds(ids).stream()
                 .filter(s -> tenantId.equals(s.getTenantId()))
                 .sorted((a, b) -> a.getStartAt().compareTo(b.getStartAt()))
                 .toList();
+    }
+
+    /** ログイン利用者に紐づく要員番号（無ければnull）。 */
+    private Long linkedEngineerId(String tenantId, Long userId) {
+        if (accountLinkMapper == null || userId == null) return null;
+        EngineerAccountLink link = accountLinkMapper.selectOne(
+                new LambdaQueryWrapper<EngineerAccountLink>()
+                        .eq(EngineerAccountLink::getTenantId, tenantId)
+                        .eq(EngineerAccountLink::getSysUserId, userId)
+                        .last("LIMIT 1"));
+        return link == null ? null : link.getEngineerId();
+    }
+
+    /**
+     * 顧客名（取引先の会社名。#1399）。顧客担当者参加者の所属先を優先し、
+     * 担当者が参加者でなければ提案→案件→取引先から引く。個人名は返さない。
+     */
+    private String customerCompanyName(InterviewSchedule schedule) {
+        Set<String> names = new java.util.LinkedHashSet<>();
+        if (customerContactMapper != null && customerMapper != null) {
+            participantMapper.selectList(new LambdaQueryWrapper<InterviewParticipant>()
+                            .eq(InterviewParticipant::getScheduleId, schedule.getId())
+                            .eq(InterviewParticipant::getParticipantType, "CUSTOMER_CONTACT"))
+                    .forEach(participant -> {
+                        if (participant.getParticipantId() == null) return;
+                        CustomerContact contact =
+                                customerContactMapper.selectById(participant.getParticipantId());
+                        if (contact == null || contact.getCustomerId() == null) return;
+                        Customer customer = customerMapper.selectById(contact.getCustomerId());
+                        if (customer != null && customer.getCompanyName() != null
+                                && !customer.getCompanyName().isBlank()) {
+                            names.add(customer.getCompanyName());
+                        }
+                    });
+        }
+        if (names.isEmpty() && "PROPOSAL".equals(schedule.getSubjectType())
+                && proposalMapper != null && projectMapper != null && customerMapper != null) {
+            Proposal proposal = proposalMapper.selectById(schedule.getSubjectId());
+            Project project = proposal == null || proposal.getProjectId() == null ? null
+                    : projectMapper.selectById(proposal.getProjectId());
+            Customer customer = project == null || project.getCustomerId() == null ? null
+                    : customerMapper.selectById(project.getCustomerId());
+            if (customer != null && customer.getCompanyName() != null
+                    && !customer.getCompanyName().isBlank()) {
+                names.add(customer.getCompanyName());
+            }
+        }
+        return names.isEmpty() ? null : String.join("、", names);
     }
 
     private String participantName(Long scheduleId, String type) {
@@ -235,7 +318,9 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
             UserCalendarConnection conn = ownConnection(provider);
             return new ConnectionDto(provider, providerConfigured(provider),
                     conn == null ? "DISCONNECTED" : conn.getStatus(),
-                    conn == null ? null : conn.getLastErrorKind(),
+                    // 未接続では直近の失敗を出さない（#1422）。
+                    conn == null || "DISCONNECTED".equals(conn.getStatus())
+                            ? null : conn.getLastErrorKind(),
                     conn == null ? null : conn.getExpiresAt(),
                     conn != null && conn.getExternalCalendarId() != null);
         }).toList();
@@ -276,8 +361,22 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         conn.setExpiresAt(tokens.expiresInSeconds() == null ? null
                 : LocalDateTime.now(clock).plusSeconds(tokens.expiresInSeconds()));
         conn.setLastErrorKind(null);
+        boolean reconnecting = conn.getId() != null;
         if (conn.getId() == null) connectionMapper.insert(conn);
         else connectionMapper.updateById(conn);
+        if (reconnecting) {
+            // つなぎ直すと外部カレンダーが新しくなる。前のカレンダーの予定番号を
+            // 残すと「変更」として送られ、新しいカレンダーに入らない（#1420）。
+            // 全jobの外部予定番号を消して「作成」からやり直す。
+            // last_error_kindも全体設定not_nullでは消えないため明示的にnullを書く（#1422）。
+            syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
+                    .eq("connection_id", conn.getId())
+                    .set("external_event_id", null)
+                    .set("updated_at", LocalDateTime.now(clock)));
+            connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
+                    .eq("id", conn.getId()).set("last_error_kind", null)
+                    .set("updated_at", LocalDateTime.now(clock)));
+        }
         // 接続時点で今後の確定予定を積む。
         UserCalendarConnection saved = conn;
         ownSchedules(tenant(), SecurityUtils.currentUserId()).stream()
@@ -303,7 +402,13 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
                 .eq("id", conn.getId()).set("encrypted_tokens", null)
                 .set("status", "DISCONNECTED").set("external_calendar_id", null)
+                .set("last_error_kind", null)
                 .set("expires_at", null).set("updated_at", LocalDateTime.now(clock)));
+        // 次につないだとき前のカレンダーの予定番号で「変更」を送らない（#1420）。
+        syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
+                .eq("connection_id", conn.getId())
+                .set("external_event_id", null)
+                .set("updated_at", LocalDateTime.now(clock)));
     }
 
     @Override
@@ -316,7 +421,7 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                         .eq(UserCalendarConnection::getTenantId, tenant()))
                 .stream()
                 .map(c -> new AdminConnectionDto(c.getUserId(), c.getProvider(), c.getStatus(),
-                        c.getLastErrorKind()))
+                        "DISCONNECTED".equals(c.getStatus()) ? null : c.getLastErrorKind()))
                 .toList();
     }
 
@@ -335,6 +440,21 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 .forEach(p -> {
                     if (p.getParticipantId() != null) userIds.add(p.getParticipantId());
                 });
+        // 要員本人（ENGINEER参加者）の接続にも積む（#1398）。
+        Set<Long> engineerIds = participantMapper.selectList(
+                        new LambdaQueryWrapper<InterviewParticipant>()
+                                .eq(InterviewParticipant::getScheduleId, scheduleId)
+                                .eq(InterviewParticipant::getParticipantType, "ENGINEER"))
+                .stream().map(InterviewParticipant::getParticipantId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (!engineerIds.isEmpty() && accountLinkMapper != null) {
+            accountLinkMapper.selectList(new LambdaQueryWrapper<EngineerAccountLink>()
+                            .eq(EngineerAccountLink::getTenantId, schedule.getTenantId())
+                            .in(EngineerAccountLink::getEngineerId, engineerIds))
+                    .forEach(link -> {
+                        if (link.getSysUserId() != null) userIds.add(link.getSysUserId());
+                    });
+        }
         if (userIds.isEmpty()) return;
         connectionMapper.selectList(new LambdaQueryWrapper<UserCalendarConnection>()
                         .eq(UserCalendarConnection::getTenantId, schedule.getTenantId())
@@ -363,8 +483,15 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         job.setLastErrorKind(null);
         // 新しい内容の仕事として積み直すため、連続失敗回数は0から数える
         job.setAttemptCount(0);
-        if (job.getId() == null) syncJobMapper.insert(job);
-        else syncJobMapper.updateById(job);
+        if (job.getId() == null) {
+            syncJobMapper.insert(job);
+        } else {
+            syncJobMapper.updateById(job);
+            // not_null設定ではnullが書かれず前の失敗が残るため明示的に消す（#1422）。
+            syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
+                    .eq("id", job.getId()).set("last_error_kind", null)
+                    .set("updated_at", LocalDateTime.now(clock)));
+        }
     }
 
     /**
@@ -426,8 +553,13 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                     "CANCEL".equals(job.getAction()));
             if ("CANCEL".equals(job.getAction())) {
                 if (job.getExternalEventId() != null) {
-                    adapter.cancelEvent(tokens.accessToken(), conn.getExternalCalendarId(),
-                            job.getExternalEventId());
+                    try {
+                        adapter.cancelEvent(tokens.accessToken(), conn.getExternalCalendarId(),
+                                job.getExternalEventId());
+                    } catch (CalendarProviderAdapter.CalendarProviderException e) {
+                        // 外部に既に無い予定の取消は済んだものとして扱う。
+                        if (!"HTTP_404".equals(e.kind())) throw e;
+                    }
                 }
                 markJob(job, "SUCCEEDED", null, job.getExternalEventId());
             } else if (job.getExternalEventId() == null) {
@@ -435,9 +567,18 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                         conn.getExternalCalendarId(), event);
                 markJob(job, "SUCCEEDED", null, externalId);
             } else {
-                adapter.updateEvent(tokens.accessToken(), conn.getExternalCalendarId(),
-                        job.getExternalEventId(), event);
-                markJob(job, "SUCCEEDED", null, job.getExternalEventId());
+                try {
+                    adapter.updateEvent(tokens.accessToken(), conn.getExternalCalendarId(),
+                            job.getExternalEventId(), event);
+                    markJob(job, "SUCCEEDED", null, job.getExternalEventId());
+                } catch (CalendarProviderAdapter.CalendarProviderException e) {
+                    // つなぎ直し等で外部予定が無い（404）なら作成し直す（#1420）。
+                    // 8回失敗して止まる形にしない。
+                    if (!"HTTP_404".equals(e.kind())) throw e;
+                    String externalId = adapter.createEvent(tokens.accessToken(),
+                            conn.getExternalCalendarId(), event);
+                    markJob(job, "SUCCEEDED", null, externalId);
+                }
             }
         } catch (CalendarProviderAdapter.CalendarProviderException e) {
             if (e.reconnectRequired()) {
@@ -469,11 +610,28 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     private void markJob(CalendarSyncJob job, String status, String errorKind, String externalEventId) {
         job.setStatus(status);
         job.setLastErrorKind(errorKind);
-        if (externalEventId != null) job.setExternalEventId(externalEventId);
+        job.setExternalEventId(externalEventId);
         if ("SUCCEEDED".equals(status)) {
             job.setAttemptCount(0);
         }
-        syncJobMapper.updateById(job);
+        // 全体設定not_nullではnullが書かれない。成功した行に前の失敗を残さないよう
+        // 列を名指しして書く（#1422）。
+        syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
+                .eq("id", job.getId())
+                .set("status", status)
+                .set("last_error_kind", errorKind)
+                .set("external_event_id", externalEventId)
+                .set("attempt_count", job.getAttemptCount())
+                .set("next_attempt_at", job.getNextAttemptAt())
+                .set("action", job.getAction())
+                .set("calendar_sequence", job.getCalendarSequence())
+                .set("updated_at", LocalDateTime.now(clock)));
+        if ("SUCCEEDED".equals(status) && job.getConnectionId() != null) {
+            // 反映が成功したら接続側の「直近の失敗」も消す（#1422）。
+            connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
+                    .eq("id", job.getConnectionId()).set("last_error_kind", null)
+                    .set("updated_at", LocalDateTime.now(clock)));
+        }
     }
 
     private void markReconnectRequired(UserCalendarConnection conn, String errorKind) {
@@ -482,12 +640,16 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 .eq("id", conn.getId()).set("status", "RECONNECT_REQUIRED")
                 .set("last_error_kind", errorKind).set("updated_at", LocalDateTime.now(clock)));
         if (!already) {
+            // 重複防止の鍵に接続の世代（外部カレンダー・更新時刻）を含める。
+            // つなぎ直した後に再び切れたら、改めて1回知らせる（#1421）。
+            String episode = conn.getExternalCalendarId() + ":" + conn.getUpdatedAt();
             AccountingTenantContextHolder.runWithTenant(conn.getTenantId(), () ->
                     notificationService.publishToUser(conn.getUserId(), "CALENDAR_RECONNECT",
                             "notification.title.CALENDAR_RECONNECT",
-                            "カレンダー接続の許可が切れました。再接続してください。",
+                            com.ses.service.notification.NotificationMessageText.keyForm(
+                                    "notification.msg.CALENDAR_RECONNECT"),
                             NotificationLinks.PROFILE_CALENDAR,
-                            "CALENDAR_RECONNECT:" + conn.getId() + ":" + errorKind,
+                            "CALENDAR_RECONNECT:" + conn.getId() + ":" + errorKind + ":" + episode,
                             "interview"));
         }
     }
@@ -521,17 +683,23 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 .map(UserCalendarConnection::getUserId).collect(Collectors.toSet());
         // 接続していない参加者は「確認できない」（空いているとは出さない）。
         if (!connectedUsers.containsAll(userIds)) unknown = true;
-        for (UserCalendarConnection conn : connections) {
-            CalendarProviderAdapter adapter = adapter(conn.getProvider());
-            if (adapter == null || !adapter.configured()) {
-                unknown = true;
-                continue;
-            }
+        // 接続ごとに並行して聞く。遅い外部カレンダーが人数分積み重ならない（#1410）。
+        List<java.util.concurrent.CompletableFuture<List<BusyInterval>>> futures =
+                connections.stream().map(conn ->
+                        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                            CalendarProviderAdapter adapter = adapter(conn.getProvider());
+                            if (adapter == null || !adapter.configured()) {
+                                throw new IllegalStateException("not configured");
+                            }
+                            CalendarProviderAdapter.TokenSet tokens = validTokens(adapter, conn);
+                            return adapter.freeBusy(tokens.accessToken(), from, to).stream()
+                                    .map(b -> new BusyInterval(b.startAt(), b.endAt())).toList();
+                        })).toList();
+        for (var future : futures) {
             try {
-                CalendarProviderAdapter.TokenSet tokens = validTokens(adapter, conn);
-                adapter.freeBusy(tokens.accessToken(), from, to)
-                        .forEach(b -> busy.add(new BusyInterval(b.startAt(), b.endAt())));
-            } catch (RuntimeException e) {
+                busy.addAll(future.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            } catch (Exception e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 unknown = true;
             }
         }
