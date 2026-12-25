@@ -72,4 +72,32 @@ class LaborHealthInterviewUiContractTest {
                 "data-group-doc", "data-group-viewer", "gaFile",
                 "/document", "/viewers", "improvementNote");
     }
+
+    /** レイアウトの断片の外に置いた要素は描画されないため、入力窓は本文の中に置く。 */
+    @org.junit.jupiter.api.Test
+    void 入力窓はレイアウトの断片の中にある() throws Exception {
+        java.util.regex.Pattern tag = java.util.regex.Pattern.compile(
+                "<!--.*?-->|<(/?)(div|th:block)\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)(/?)>",
+                java.util.regex.Pattern.DOTALL);
+        for (String page : new String[]{"labor-contract-deadlines/list.html", "interview/list.html"}) {
+            String html = java.nio.file.Files.readString(
+                    java.nio.file.Path.of("src/main/resources/templates", page));
+            java.util.Deque<Boolean> stack = new java.util.ArrayDeque<>();
+            java.util.regex.Matcher m = tag.matcher(html);
+            while (m.find()) {
+                if (m.group(2) == null) {
+                    continue;
+                }
+                if (!m.group(1).isEmpty()) {
+                    stack.pop();
+                } else if (m.group(4).isEmpty()) {
+                    String attributes = m.group(3);
+                    if (attributes.contains("class=\"modal ")) {
+                        org.assertj.core.api.Assertions.assertThat(stack).as(page + attributes).contains(true);
+                    }
+                    stack.push(attributes.contains("layout:fragment"));
+                }
+            }
+        }
+    }
 }

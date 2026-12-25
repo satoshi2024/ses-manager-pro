@@ -63,7 +63,6 @@
         </div>
     </div>
     </div>
-</div>
     <div class="modal fade" id="labor-template-modal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-dark text-light border-secondary">
@@ -141,6 +140,7 @@
             </div>
         </div>
     </div>
+</div>
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/labor-contract-deadlines.js}"></script>
     <script sec:authorize="hasAnyRole('管理者','HR')" th:src="@{/js/modules/labor-condition-templates.js}"></script>
