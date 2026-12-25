@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{laborDeadline.title}">雇用契約の期限</title>
@@ -13,6 +14,12 @@
             <p class="text-muted small mb-0" th:text="#{laborDeadline.subtitle}">有期契約の終わり・雇止め予告・無期転換の期限です</p>
         </div>
     </div>
+    <ul class="nav nav-tabs mb-3" role="tablist" sec:authorize="hasAnyRole('管理者','HR')">
+        <li class="nav-item" role="presentation"><button type="button" class="nav-link active" data-bs-toggle="tab" data-bs-target="#lt-pane-deadlines" role="tab" th:text="#{laborDeadline.title}">雇用契約の期限</button></li>
+        <li class="nav-item" role="presentation"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#lt-pane-templates" role="tab" th:text="#{laborTemplate.tab}">法人ひな型</button></li>
+    </ul>
+    <div class="tab-content">
+    <div class="tab-pane fade show active" id="lt-pane-deadlines">
     <div class="d-flex flex-wrap gap-2 mb-3" id="labor-deadline-filters">
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="" th:text="#{laborDeadline.filterAll}">すべて</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=90" th:text="#{laborDeadline.filter90}">90日以内</button>
@@ -44,31 +51,82 @@
             </div>
         </div>
     </div>
-</div>
+    </div>
+    <div class="tab-pane fade" id="lt-pane-templates" sec:authorize="hasAnyRole('管理者','HR')">
+        <p class="text-muted small" th:text="#{laborTemplate.note}">版を作るときに選ぶと、空いている欄だけに入ります。入力した値は上書きしません。</p>
+        <button type="button" class="btn btn-sm btn-primary mb-2" id="lt-add" th:text="#{laborTemplate.add}">ひな型を追加</button>
+        <div class="table-responsive">
+            <table class="table table-dark table-hover align-middle small">
+                <thead><tr><th th:text="#{laborTemplate.name}">ひな型の名前</th><th th:text="#{laborCondition.legalEntityId}">法人</th><th th:text="#{laborTemplate.state}">使用</th><th></th></tr></thead>
+                <tbody id="lt-body"></tbody>
+            </table>
+        </div>
+    </div>
+    </div>
+    <div class="modal fade" id="labor-template-modal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-dark text-light border-secondary">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" th:text="#{laborTemplate.tab}">法人ひな型</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-md-6"><label class="form-label small" for="lt-name" th:text="#{laborTemplate.name}">ひな型の名前</label><input id="lt-name" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-6"><label class="form-label small" for="lt-legalEntityId" th:text="#{laborCondition.legalEntityId}">法人</label><select id="lt-legalEntityId" class="form-select bg-dark border-secondary text-light"></select></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-wageClosingDay" th:text="#{laborCondition.wageClosingDay}"></label><input id="lt-wageClosingDay" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-wagePaymentDay" th:text="#{laborCondition.wagePaymentDay}"></label><input id="lt-wagePaymentDay" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-wagePaymentMethod" th:text="#{laborCondition.wagePaymentMethod}"></label><input id="lt-wagePaymentMethod" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-12"><label class="form-label small" for="lt-holidaysDetail" th:text="#{laborCondition.holidaysDetail}"></label><textarea id="lt-holidaysDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-leaveDetail" th:text="#{laborCondition.leaveDetail}"></label><textarea id="lt-leaveDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-retirementDetail" th:text="#{laborCondition.retirementDetail}"></label><textarea id="lt-retirementDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-continuedEmploymentDetail" th:text="#{laborCondition.continuedEmploymentDetail}"></label><textarea id="lt-continuedEmploymentDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-dismissalGroundsDetail" th:text="#{laborCondition.dismissalGroundsDetail}"></label><textarea id="lt-dismissalGroundsDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-consultationContactDetail" th:text="#{laborCondition.consultationContactDetail}"></label><input id="lt-consultationContactDetail" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-explanationRequestContactDetail" th:text="#{laborCondition.explanationRequestContactDetail}"></label><input id="lt-explanationRequestContactDetail" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-workRulesLocation" th:text="#{laborCondition.workRulesLocation}"></label><input id="lt-workRulesLocation" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-socialInsuranceDetail" th:text="#{laborCondition.socialInsuranceDetail}"></label><input id="lt-socialInsuranceDetail" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-employmentInsuranceDetail" th:text="#{laborCondition.employmentInsuranceDetail}"></label><input id="lt-employmentInsuranceDetail" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-12 form-check ms-2"><input type="checkbox" class="form-check-input" id="lt-active"><label class="form-check-label small" for="lt-active" th:text="#{laborTemplate.active}">使う</label></div>
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="lt-save" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
     <!-- 判断・無期転換の申込み Modal（英字コードの手入力にしない） -->
     <div class="modal fade" id="labor-deadline-modal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
                     <h5 class="modal-title" id="labor-deadline-modal-title" th:text="#{laborDeadline.saveDecision}">判断を記録</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="mb-3" id="ld-decision-row">
-                        <label class="form-label small" for="ld-decision" th:text="#{laborDeadline.colDecision}">判断</label>
+                    <div class="row g-2 mb-3" id="ld-decision-fields">
+                        <div class="col-md-6"><label class="form-label small" for="ld-decision" th:text="#{laborDeadline.colDecision}">判断</label>
                         <select id="ld-decision" class="form-select bg-dark border-secondary text-light">
                             <option value="RENEW" th:text="#{laborDeadline.decision.RENEW}">更新する</option>
                             <option value="NOT_RENEW" th:text="#{laborDeadline.decision.NOT_RENEW}">更新しない</option>
                             <option value="UNDER_REVIEW" th:text="#{laborDeadline.decision.UNDER_REVIEW}">検討中</option>
-                        </select>
-                    </div>
-                    <div class="mb-3" id="ld-reason-row">
-                        <label class="form-label small" for="ld-reason" th:text="#{laborDeadline.decisionReason}">判断の理由</label>
-                        <input id="ld-reason" class="form-control bg-dark border-secondary text-light">
-                    </div>
-                    <div class="mb-3" id="ld-notified-row">
-                        <label class="form-label small" for="ld-notified-date" th:text="#{laborDeadline.notifiedDate}">本人へ伝えた日</label>
-                        <input type="date" id="ld-notified-date" class="form-control bg-dark border-secondary text-light">
+                        </select></div>
+                        <div class="col-12"><label class="form-label small" for="ld-wish" th:text="#{laborDeadline.workerWish}">本人の希望</label><textarea id="ld-wish" rows="2" maxlength="1000" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="ld-reason" th:text="#{laborDeadline.decisionReason}">判断の理由</label><textarea id="ld-reason" rows="2" maxlength="1000" class="form-control bg-dark border-secondary text-light"></textarea></div>
+                        <div class="col-md-6"><label class="form-label small" for="ld-notified-date" th:text="#{laborDeadline.notifiedDate}">本人へ伝えた日</label><input type="date" id="ld-notified-date" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-12"><label class="form-label small" for="ld-notified-method" th:text="#{laborDeadline.notifiedMethod}">伝えた方法</label><input id="ld-notified-method" maxlength="200" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-6"><label class="form-label small" for="ld-nonrenewal-date" th:text="#{laborDeadline.nonRenewalNoticeDate}">雇止めの予告日</label><input type="date" id="ld-nonrenewal-date" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-6"><label class="form-label small" for="ld-cert-requested" th:text="#{laborDeadline.certificateRequestedDate}">理由証明書の請求日</label><input type="date" id="ld-cert-requested" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-6"><label class="form-label small" for="ld-cert-delivered" th:text="#{laborDeadline.certificateDeliveredDate}">理由証明書の交付日</label><input type="date" id="ld-cert-delivered" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-6"><label class="form-label small" for="ld-cooling" th:text="#{laborDeadline.coolingJudgment}">クーリングの判断</label>
+                        <select id="ld-cooling" class="form-select bg-dark border-secondary text-light">
+                            <option value=""></option>
+                            <option value="RESET" th:text="#{laborDeadline.cooling.RESET}">通算をやり直す</option>
+                            <option value="CONTINUOUS" th:text="#{laborDeadline.cooling.CONTINUOUS}">通算を続ける</option>
+                        </select></div>
+                        <div class="col-12"><label class="form-label small" for="ld-cooling-detail" th:text="#{laborDeadline.coolingJudgmentDetail}">クーリングの判断の理由</label><textarea id="ld-cooling-detail" rows="2" maxlength="1000" class="form-control bg-dark border-secondary text-light"></textarea></div>
                     </div>
                     <div class="mb-3 d-none" id="ld-applied-row">
                         <label class="form-label small" for="ld-applied-date" th:text="#{laborDeadline.appliedDate}">無期転換の申込み日</label>
@@ -82,8 +140,10 @@
             </div>
         </div>
     </div>
+</div>
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/labor-contract-deadlines.js}"></script>
+    <script sec:authorize="hasAnyRole('管理者','HR')" th:src="@{/js/modules/labor-condition-templates.js}"></script>
 </th:block>
 </body>
 </html>

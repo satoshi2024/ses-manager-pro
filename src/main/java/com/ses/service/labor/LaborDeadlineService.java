@@ -19,6 +19,9 @@ public interface LaborDeadlineService {
 
     List<LaborContractDecision> listDecisions(Long laborConditionId);
 
+    /** 期限一覧と同じ取り方の「今の契約に付いた最新の判断」。無ければ null。 */
+    LaborContractDecision latestDecision(Long laborConditionId);
+
     LaborConversionApplication applyConversion(LaborConversionRequest request);
 
     List<LaborConversionApplication> listConversions();

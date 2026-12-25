@@ -183,6 +183,11 @@ public class LaborConditionApiController {
         return ApiResult.success(laborDeadlineService.listDecisions(laborConditionId));
     }
 
+    @GetMapping("/decisions/latest")
+    public ApiResult<LaborContractDecision> latestDecision(@RequestParam Long laborConditionId) {
+        return ApiResult.success(laborDeadlineService.latestDecision(laborConditionId));
+    }
+
     @PostMapping("/conversions")
     public ApiResult<LaborConversionApplication> applyConversion(
             @RequestBody LaborConversionRequest request) {

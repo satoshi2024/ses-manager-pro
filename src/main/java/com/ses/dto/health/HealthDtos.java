@@ -87,7 +87,11 @@ public final class HealthDtos {
     }
 
     public record DisposalCandidate(String recordKind, Long recordId, Long workerId, LocalDate baseDate,
-                                    LocalDate retentionUntil) {
+                                    LocalDate retentionUntil, String targetName) {
+    }
+
+    /** 選択肢（番号と表示名だけ）。 */
+    public record Option(Long id, String name) {
     }
 
     public record CsvImportResult(int imported) {

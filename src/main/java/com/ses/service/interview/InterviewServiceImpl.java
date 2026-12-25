@@ -39,6 +39,7 @@ import com.ses.mapper.InterviewSlotMapper;
 import com.ses.mapper.LeaveRequestMapper;
 import com.ses.mapper.MailDeliveryMapper;
 import com.ses.mapper.OneOnOneRequestMapper;
+import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.ProposalMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.EngineerAccountLinkService;
@@ -95,6 +96,7 @@ public class InterviewServiceImpl implements InterviewService {
     private final InterviewMailMapper interviewMailMapper;
     private final InterviewReminderMapper reminderMapper;
     private final ProposalMapper proposalMapper;
+    private final ProjectMapper projectMapper;
     private final CandidateMapper candidateMapper;
     private final OneOnOneRequestMapper oneOnOneMapper;
     private final EngineerMapper engineerMapper;
@@ -172,7 +174,7 @@ public class InterviewServiceImpl implements InterviewService {
         if (to != null) query.lt(InterviewSchedule::getStartAt, to);
         Page<InterviewSchedule> page = scheduleMapper.selectPage(PageUtils.safePage(current, size), query);
         Page<InterviewDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        result.setRecords(page.getRecords().stream().map(s -> toDto(s, List.of())).toList());
+        result.setRecords(toListDtos(page.getRecords()));
         return result;
     }
 
@@ -1295,17 +1297,134 @@ public class InterviewServiceImpl implements InterviewService {
             com.ses.entity.MailDelivery delivery = mailDeliveryMapper.selectById(s.getLastMailDeliveryId());
             if (delivery != null) lastMailStatus = delivery.getStatus();
         }
+        return toDto(s, warnings, participantsOf(s.getId()), lastMailStatus,
+                subjectNames(List.of(s)).get(subjectKey(s.getSubjectType(), s.getSubjectId())));
+    }
+
+    /** 一覧は参加者・送信状態・対象の名前をまとめて読む（件数が増えてもSQLを増やさない）。 */
+    private List<InterviewDto> toListDtos(List<InterviewSchedule> schedules) {
+        if (schedules.isEmpty()) return List.of();
+        Map<Long, List<InterviewParticipant>> participants = participantMapper.selectList(
+                        new LambdaQueryWrapper<InterviewParticipant>()
+                                .in(InterviewParticipant::getScheduleId,
+                                        schedules.stream().map(InterviewSchedule::getId).toList())
+                                .orderByAsc(InterviewParticipant::getId))
+                .stream().collect(Collectors.groupingBy(InterviewParticipant::getScheduleId));
+        List<Long> deliveryIds = schedules.stream().map(InterviewSchedule::getLastMailDeliveryId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> deliveryStatus = new java.util.HashMap<>();
+        if (!deliveryIds.isEmpty() && mailDeliveryMapper != null) {
+            mailDeliveryMapper.selectBatchIds(deliveryIds)
+                    .forEach(d -> deliveryStatus.put(d.getId(), d.getStatus()));
+        }
+        Map<String, String> names = subjectNames(schedules);
+        return schedules.stream().map(s -> toDto(s, List.of(),
+                participants.getOrDefault(s.getId(), List.of()),
+                s.getLastMailDeliveryId() == null ? null : deliveryStatus.get(s.getLastMailDeliveryId()),
+                names.get(subjectKey(s.getSubjectType(), s.getSubjectId())))).toList();
+    }
+
+    private static String subjectKey(String subjectType, Long subjectId) {
+        return subjectType + ":" + subjectId;
+    }
+
+    private Map<String, String> subjectNames(List<InterviewSchedule> schedules) {
+        Map<String, List<Long>> ids = schedules.stream().collect(Collectors.groupingBy(
+                InterviewSchedule::getSubjectType,
+                Collectors.mapping(InterviewSchedule::getSubjectId, Collectors.toList())));
+        Map<String, String> names = new java.util.HashMap<>();
+        if (ids.containsKey("PROPOSAL")) {
+            proposalOptions(proposalMapper.selectBatchIds(ids.get("PROPOSAL")))
+                    .forEach(o -> names.put(subjectKey("PROPOSAL", o.id()), o.name()));
+        }
+        if (ids.containsKey("CANDIDATE")) {
+            candidateMapper.selectBatchIds(ids.get("CANDIDATE"))
+                    .forEach(c -> names.put(subjectKey("CANDIDATE", c.getId()), c.getName()));
+        }
+        if (ids.containsKey("ONE_ON_ONE")) {
+            oneOnOneOptions(oneOnOneMapper.selectBatchIds(ids.get("ONE_ON_ONE")))
+                    .forEach(o -> names.put(subjectKey("ONE_ON_ONE", o.id()), o.name()));
+        }
+        return names;
+    }
+
+    private Map<Long, Engineer> engineersById(List<Long> ids) {
+        List<Long> targets = ids.stream().filter(Objects::nonNull).distinct().toList();
+        return targets.isEmpty() ? Map.of() : engineerMapper.selectBatchIds(targets).stream()
+                .filter(e -> e.getTenantId() == null || tenant().equals(e.getTenantId()))
+                .collect(Collectors.toMap(Engineer::getId, e -> e));
+    }
+
+    private List<SubjectOption> proposalOptions(List<Proposal> proposals) {
+        Map<Long, Engineer> engineers = engineersById(proposals.stream().map(Proposal::getEngineerId).toList());
+        List<Long> projectIds = proposals.stream().map(Proposal::getProjectId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> projects = new java.util.HashMap<>();
+        if (!projectIds.isEmpty()) {
+            projectMapper.selectBatchIds(projectIds)
+                    .forEach(p -> projects.put(p.getId(), p.getProjectName()));
+        }
+        return proposals.stream()
+                .filter(p -> p.getEngineerId() == null || engineers.containsKey(p.getEngineerId()))
+                .map(p -> {
+                    Engineer engineer = engineers.get(p.getEngineerId());
+                    return new SubjectOption(p.getId(),
+                            (engineer == null ? "" : engineer.getFullName()) + " / "
+                                    + Objects.toString(projects.get(p.getProjectId()), ""));
+                }).toList();
+    }
+
+    private List<SubjectOption> oneOnOneOptions(List<OneOnOneRequest> requests) {
+        Map<Long, Engineer> engineers = engineersById(requests.stream().map(OneOnOneRequest::getEngineerId).toList());
+        return requests.stream()
+                .filter(r -> engineers.containsKey(r.getEngineerId()))
+                .map(r -> new SubjectOption(r.getId(), engineers.get(r.getEngineerId()).getFullName()
+                        + (r.getScheduledAt() == null ? "" : "（" + r.getScheduledAt() + "）")))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SubjectOption> subjectOptions(String subjectType) {
+        if (!SUBJECT_TYPES.contains(subjectType)) throw BusinessException.of(400, "error.interview.invalid");
+        Scope scope = scope();
+        switch (subjectType) {
+            case "PROPOSAL" -> {
+                if (!scope.allProposals() && scope.proposalIds().isEmpty()) return List.of();
+                return proposalOptions(proposalMapper.selectList(new LambdaQueryWrapper<Proposal>()
+                        .in(!scope.allProposals(), Proposal::getId, scope.proposalIds())
+                        .orderByDesc(Proposal::getId).last("LIMIT 500")));
+            }
+            case "CANDIDATE" -> {
+                if (!scope.candidates()) return List.of();
+                return candidateMapper.selectList(new LambdaQueryWrapper<Candidate>()
+                                .and(w -> w.eq(Candidate::getTenantId, tenant()).or().isNull(Candidate::getTenantId))
+                                .orderByDesc(Candidate::getId).last("LIMIT 500"))
+                        .stream().map(c -> new SubjectOption(c.getId(), c.getName())).toList();
+            }
+            default -> {
+                if (!scope.allOneOnOnes() && scope.oneOnOneIds().isEmpty()) return List.of();
+                return oneOnOneOptions(oneOnOneMapper.selectList(new LambdaQueryWrapper<OneOnOneRequest>()
+                        .in(!scope.allOneOnOnes(), OneOnOneRequest::getId, scope.oneOnOneIds())
+                        .orderByDesc(OneOnOneRequest::getId).last("LIMIT 500")));
+            }
+        }
+    }
+
+    private InterviewDto toDto(InterviewSchedule s, List<String> warnings,
+                               List<InterviewParticipant> participants, String lastMailStatus,
+                               String subjectName) {
         return new InterviewDto(s.getId(), s.getSubjectType(), s.getSubjectId(), s.getKind(), s.getRoundNo(),
                 s.getExpectedContractForm(), Integer.valueOf(1).equals(s.getWorkerRequestedFlag()),
                 s.getWorkerRequestedDate(), s.getStartAt(), s.getEndAt(), s.getLocationType(),
                 s.getLocationText(), s.getMeetingUrl(), s.getStatus(), s.getOrganizerUserId(),
                 s.getInternalMemo(), s.getResultMemo(), s.getCalendarUid(), s.getCalendarSequence(),
                 s.getVersion(),
-                participantsOf(s.getId()).stream()
+                participants.stream()
                         .map(p -> new ParticipantDto(p.getId(), p.getParticipantType(), p.getParticipantId(),
                                 p.getDisplayName(), p.getEmail(), Integer.valueOf(1).equals(p.getExternalFlag())))
                         .toList(),
-                warnings, s.getLastMailDeliveryId(), lastMailStatus);
+                warnings, s.getLastMailDeliveryId(), lastMailStatus, subjectName);
     }
 
     private String summary(InterviewSchedule s) {

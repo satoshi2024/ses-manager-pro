@@ -41,7 +41,9 @@ class InterviewJsContractTest {
 
     @Test
     void 編集では回数を保つ() throws IOException {
-        assertThat(js()).contains("roundNo: current && current.roundNo ? current.roundNo : 1")
+        // 回数は入力欄の値を送り、開いたときに保存済みの回数を欄へ入れる。
+        assertThat(js()).contains("roundNo: Number(value('iv-round-no')) || 1")
+                .contains("set('iv-round-no', r.roundNo || 1)")
                 .doesNotContain("roundNo: 1,");
     }
 

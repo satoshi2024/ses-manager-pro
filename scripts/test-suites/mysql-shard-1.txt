@@ -12,3 +12,4 @@ FlywayV251DispatchReportReentryMySqlTest
 ComplianceGateScreenFlowMySqlTest
 FlywayV273HealthCheckupMySqlTest
 HiringStatementAndWageMySqlTest
+HealthEditKeepsFieldsMySqlTest

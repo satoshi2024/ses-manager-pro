@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       layout:decorate="~{layout/base}">
 <head>
     <meta charset="UTF-8">
@@ -31,6 +32,18 @@
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body">
             <div id="calendar-connections"></div>
+        </div>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm mt-4" sec:authorize="hasRole('管理者')">
+        <div class="card-body">
+            <h5 th:text="#{calendar.adminOverview}">全員の接続状況</h5>
+            <div class="table-responsive">
+                <table class="table table-dark align-middle small mb-0">
+                    <thead><tr><th th:text="#{calendar.col.user}">利用者</th><th th:text="#{calendar.col.provider}">接続先</th><th th:text="#{calendar.col.status}">状態</th><th th:text="#{calendar.col.error}">直近の失敗</th></tr></thead>
+                    <tbody id="calendar-admin-overview"></tbody>
+                </table>
+            </div>
         </div>
     </div>
 </div>

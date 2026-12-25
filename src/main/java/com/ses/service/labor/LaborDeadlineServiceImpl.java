@@ -178,12 +178,22 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         entity.setCoolingJudgment(request.getCoolingJudgment());
         entity.setCoolingJudgmentDetail(request.getCoolingJudgmentDetail());
         if (request.getCoolingJudgment() != null) {
-            entity.setCoolingJudgedBy(SecurityUtils.currentUserId());
-            entity.setCoolingJudgedDate(LocalDate.now());
+            // 判断と理由が直前と同じなら、判断した人と日はそのまま引き継ぐ。
+            LaborContractDecision previous = latestDecision(condition.getId());
+            boolean unchanged = previous != null
+                    && request.getCoolingJudgment().equals(previous.getCoolingJudgment())
+                    && java.util.Objects.equals(blankToNull(request.getCoolingJudgmentDetail()),
+                            blankToNull(previous.getCoolingJudgmentDetail()));
+            entity.setCoolingJudgedBy(unchanged ? previous.getCoolingJudgedBy() : SecurityUtils.currentUserId());
+            entity.setCoolingJudgedDate(unchanged ? previous.getCoolingJudgedDate() : LocalDate.now());
         }
         entity.setVersion(0);
         decisionMapper.insert(entity);
         return decisionMapper.selectById(entity.getId());
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     @Override
@@ -194,6 +204,20 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                 .eq(laborConditionId != null, LaborContractDecision::getLaborConditionId,
                         laborConditionId)
                 .orderByDesc(LaborContractDecision::getId));
+    }
+
+    @Override
+    public LaborContractDecision latestDecision(Long laborConditionId) {
+        assertAdminOrHr();
+        LaborCondition condition = requireCondition(laborConditionId);
+        if (condition.getEngineerId() == null) {
+            return null;
+        }
+        List<LaborCondition> versions = confirmedByEngineer()
+                .getOrDefault(condition.getEngineerId(), List.of());
+        List<LaborContractDecision> decisions = decisionsByEngineer(Map.of(condition.getEngineerId(), versions))
+                .getOrDefault(condition.getEngineerId(), List.of());
+        return latestDecision(decisions, versions, condition);
     }
 
     @Override

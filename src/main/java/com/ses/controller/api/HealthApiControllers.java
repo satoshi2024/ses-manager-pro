@@ -92,6 +92,11 @@ public final class HealthApiControllers {
             return ApiResult.success(health.savePolicy(policy, file));
         }
 
+        @GetMapping("/policies/{id}/download")
+        public ResponseEntity<InputStreamResource> downloadPolicy(@PathVariable Long id) {
+            return pdf(health.openPolicyDocument(id), "health-policy.pdf");
+        }
+
         @PutMapping("/retention")
         public ApiResult<HealthRetentionSetting> saveRetention(@RequestBody HealthRetentionSetting input) {
             return ApiResult.success(health.saveRetention(input));
@@ -142,8 +147,9 @@ public final class HealthApiControllers {
         public ApiResult<HealthDtos.CheckupListView> list(
                 @RequestParam(required = false) Long workplaceId,
                 @RequestParam(required = false) Integer fiscalYear,
-                @RequestParam(required = false) String status) {
-            return ApiResult.success(health.checkups(workplaceId, fiscalYear, status));
+                @RequestParam(required = false) String status,
+                @RequestParam(required = false) String checkupType) {
+            return ApiResult.success(health.checkups(workplaceId, fiscalYear, status, checkupType));
         }
 
         @GetMapping("/{id}")
@@ -203,6 +209,16 @@ public final class HealthApiControllers {
             }
             return pdf(health.openHealthDocument(checkup.getDocumentId(), checkup.getWorkerId(), "CHECKUP"),
                     "health-checkup.pdf");
+        }
+
+        @GetMapping("/{id}/submitted-document/download")
+        public ResponseEntity<InputStreamResource> downloadSubmitted(@PathVariable Long id) {
+            return pdf(health.openSubmittedCheckupDocument(id), "health-checkup-submitted.pdf");
+        }
+
+        @GetMapping("/managers")
+        public ApiResult<List<HealthDtos.Option>> managers() {
+            return ApiResult.success(health.restrictionManagers());
         }
 
         @PostMapping("/{id}/confirm-submission")
@@ -322,6 +338,21 @@ public final class HealthApiControllers {
         @GetMapping
         public ApiResult<List<HealthDtos.StressRoundView>> list() {
             return ApiResult.success(health.stressRounds());
+        }
+
+        @GetMapping("/workplaces")
+        public ApiResult<List<HealthDtos.Option>> workplaces() {
+            return ApiResult.success(health.stressWorkplaces());
+        }
+
+        @GetMapping("/operators")
+        public ApiResult<List<HealthDtos.Option>> operators() {
+            return ApiResult.success(health.stressOperators());
+        }
+
+        @GetMapping("/{id}/rule-document/download")
+        public ResponseEntity<InputStreamResource> downloadRule(@PathVariable Long id) {
+            return pdf(health.openStressRuleDocument(id), "stress-check-rule.pdf");
         }
 
         @GetMapping("/{id}")

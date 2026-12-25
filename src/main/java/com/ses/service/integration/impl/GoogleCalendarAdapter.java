@@ -38,6 +38,7 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
     private final String authBaseUrl;
     private final String tokenUrl;
     private final String apiBaseUrl;
+    private final String revokeUrl;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
 
@@ -48,7 +49,8 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
             @Value("${app.calendar.google.redirect-uri:}") String redirectUri,
             @Value("${app.calendar.google.auth-base-url:https://accounts.google.com}") String authBaseUrl,
             @Value("${app.calendar.google.token-url:https://oauth2.googleapis.com/token}") String tokenUrl,
-            @Value("${app.calendar.google.api-base-url:https://www.googleapis.com/calendar/v3}") String apiBaseUrl) {
+            @Value("${app.calendar.google.api-base-url:https://www.googleapis.com/calendar/v3}") String apiBaseUrl,
+            @Value("${app.calendar.google.revoke-url:https://oauth2.googleapis.com/revoke}") String revokeUrl) {
         this.enabled = enabled;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
@@ -56,6 +58,7 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
         this.authBaseUrl = trimSlash(authBaseUrl);
         this.tokenUrl = tokenUrl;
         this.apiBaseUrl = trimSlash(apiBaseUrl);
+        this.revokeUrl = revokeUrl;
     }
 
     @Override
@@ -162,7 +165,7 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
     @Override
     public void revoke(String token) {
         try {
-            send(HttpRequest.newBuilder(URI.create("https://oauth2.googleapis.com/revoke"))
+            send(HttpRequest.newBuilder(URI.create(revokeUrl))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString("token=" + enc(token))));
         } catch (CalendarProviderException ignored) {

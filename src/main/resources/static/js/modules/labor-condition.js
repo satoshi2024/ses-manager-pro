@@ -13,6 +13,7 @@
     let editingVersion = null;
     let noticeConditionId = null;
     let copySourceId = null;
+    let receiptDeliveryId = null;
     let legalEntitiesLoaded = false;
 
     const FIELDS = [
@@ -122,7 +123,7 @@
         $('#labor-condition-difference')
             .toggleClass('d-none', diffs.length === 0)
             .text(diffs.length ? t('laborCondition.dispatchDifference',
-                '派遣の雇用条件と食い違う項目があります') + ': ' + diffs.join(', ') : '');
+                '派遣の雇用条件と食い違う項目があります') + ': ' + diffs.map(fieldLabel).join('、') : '');
         const items = data.items || [];
         itemsById = {};
         if (!items.length) {
@@ -149,7 +150,7 @@
                     + esc(t('laborCondition.revertDraft', '復帰版（自動作成）')) + '</span>' : '';
             const changed = (item.changedFields && item.changedFields.length)
                 ? '<div class="text-muted small">' + esc(t('laborCondition.changedFields', '前の版との違い'))
-                    + ': ' + esc(item.changedFields.join(', ')) + '</div>' : '';
+                    + ': ' + esc(item.changedFields.map(fieldLabel).join('、')) + '</div>' : '';
             let buttons = '';
             if (canEdit) {
                 if (item.status === 'DRAFT') {
@@ -253,8 +254,32 @@
             + 'onclick="this.closest(\'.lc-allowance-row\').remove()">' + esc(t('laborCondition.delete', '削除')) + '</button></div></div>';
     }
 
+    // 使用中のひな型を選べるようにする。空欄を埋めるのは保存時のサーバー側。
+    function loadTemplates() {
+        const select = document.getElementById('lc-templateId');
+        if (!select) return;
+        select.innerHTML = '<option value=""></option>';
+        if (!canEdit) return;
+        $.ajax({
+            url: '/api/labor-conditions/templates', method: 'GET',
+            success: function (res) {
+                select.innerHTML = '<option value=""></option>' + ((res && res.data) || [])
+                    .filter(function (x) { return x.activeFlag === 1; })
+                    .map(function (x) { return '<option value="' + x.id + '">' + esc(x.name) + '</option>'; }).join('');
+            },
+            error: failed
+        });
+    }
+
+    function failed(xhr) {
+        Toast.error((xhr.responseJSON && xhr.responseJSON.message) || t('common.msg.networkError'));
+    }
+
+    function fieldLabel(name) { return t('laborCondition.' + name, name); }
+
     function fillForm(item) {
         buildForm();
+        loadTemplates();
         FIELDS.forEach(function (f) {
             const el = document.getElementById('lc-' + f.name);
             if (!el) return;
@@ -300,6 +325,8 @@
                 body[f.name] = Number(v);
             } else body[f.name] = v;
         });
+        const template = document.getElementById('lc-templateId');
+        body.templateId = template && template.value ? Number(template.value) : null;
         body.allowances = Array.from(document.querySelectorAll('.lc-allowance-row'))
             .map(function (row) {
                 const value = function (cls) {
@@ -345,7 +372,7 @@
                     else Toast.error(res.message);
                 },
                 error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                    failed(xhr);
                 }
             });
         },
@@ -371,7 +398,7 @@
                     }
                 },
                 error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                    failed(xhr);
                 }
             });
         },
@@ -382,7 +409,7 @@
                 method: 'DELETE',
                 success: function () { load(); },
                 error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                    failed(xhr);
                 }
             });
         },
@@ -408,7 +435,7 @@
                     else Toast.error(res.message);
                 },
                 error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                    failed(xhr);
                 }
             });
         },
@@ -426,7 +453,8 @@
                     const items = (res && res.data) || [];
                     $('#labor-notice-list').html(items.map(function (n) {
                         return '<li class="list-group-item bg-transparent text-light small d-flex justify-content-between">'
-                            + '<span>' + esc(n.formType) + ' / ' + esc(n.deliveryMethod || '-')
+                            + '<span>' + esc(t('laborNotice.form.' + n.formType, n.formType)) + ' / '
+                            + esc(n.deliveryMethod ? t('laborNotice.method.' + n.deliveryMethod, n.deliveryMethod) : '-')
                             + ' / ' + esc(String(n.deliveredAt || '').replace('T', ' ').substring(0, 16))
                             + (n.confirmedAt ? ' / ' + esc(t('laborNotice.receipt', '受け取りました')) : '')
                             + '</span><span>'
@@ -463,7 +491,7 @@
                     } else Toast.error(res.message);
                 },
                 error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                    failed(xhr);
                 }
             });
         },
@@ -471,15 +499,30 @@
             window.open('/api/labor-conditions/notices/' + deliveryId + '/download', '_blank');
         },
         recordReceipt: function (deliveryId) {
+            receiptDeliveryId = deliveryId;
+            const now = new Date();
+            const pad = function (n) { return String(n).padStart(2, '0'); };
+            document.getElementById('lr-date').value = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+            document.getElementById('lr-note').value = '';
+            hideModal('labor-notice-modal');
+            showModal('labor-receipt-modal');
+        },
+        submitReceipt: function () {
+            const query = new URLSearchParams();
+            const date = document.getElementById('lr-date').value;
+            const note = document.getElementById('lr-note').value.trim();
+            if (date) query.set('receivedDate', date);
+            if (note) query.set('note', note);
             $.ajax({
-                url: '/api/labor-conditions/notices/' + deliveryId + '/receipt',
+                url: '/api/labor-conditions/notices/' + receiptDeliveryId + '/receipt?' + query.toString(),
                 method: 'POST',
-                success: function () {
+                success: function (res) {
+                    if (res.code !== 200) { Toast.error(res.message); return; }
+                    hideModal('labor-receipt-modal');
+                    Toast.success(t('common.msg.saved'));
                     LaborConditionCard.openNotice(noticeConditionId); load();
                 },
-                error: function (xhr) {
-                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
-                }
+                error: failed
             });
         },
         hasConditions: function () {

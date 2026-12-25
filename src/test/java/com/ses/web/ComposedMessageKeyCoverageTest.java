@@ -440,6 +440,96 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("CONNECTED", "DISCONNECTED", "RECONNECT_REQUIRED", "ERROR"),
                 "UserCalendarConnection.status（CalendarConnectionServiceImpl）"));
 
+        // 健康（#1260〜#1263）: 値域は画面の定数、HealthServiceImpl・HealthRules が返す値、アクセス記録の区分
+        registry.put("health.js|health.checkupType.", Entry.domain(
+                Set.of("PERIODIC", "HIRE", "SPECIFIC", "OVERSEAS_BEFORE", "OVERSEAS_AFTER"),
+                "HealthServiceImpl の checkupType（health.js の CHECKUP_TYPES）"));
+        registry.put("health.js|health.checkupStatus.", Entry.domain(
+                Set.of("UNBOOKED", "BOOKED", "TAKEN", "RESULT_RECEIVED", "COMPLETED", "EXCLUDED"),
+                "HealthServiceImpl の健診の状態（health.js の CHECKUP_STATUSES）"));
+        registry.put("health.js|health.interviewStatus.", Entry.domain(
+                Set.of("BEFORE_NOTICE", "NOTIFIED", "REQUESTED", "DECLINED", "SCHEDULED", "IMPLEMENTED", "OPINION_HEARD", "MEASURED"),
+                "HealthServiceImpl.deriveInterviewStatus"));
+        registry.put("health.js|health.trigger.", Entry.domain(
+                Set.of("LONG_HOURS", "STRESS_CHECK"),
+                "DoctorInterview.triggerType"));
+        registry.put("health.js|health.submission.", Entry.domain(
+                Set.of("PENDING", "CONFIRMED", "REJECTED"),
+                "t_health_checkup.submitted_status"));
+        registry.put("health.js|health.yesNo.", Entry.domain(
+                Set.of("0", "1"),
+                "0/1 のフラグ"));
+        registry.put("health-profile.js|health.checkupType.", Entry.domain(
+                Set.of("PERIODIC", "HIRE", "SPECIFIC", "OVERSEAS_BEFORE", "OVERSEAS_AFTER"),
+                "HealthServiceImpl の checkupType（health.js の CHECKUP_TYPES）"));
+        registry.put("health-profile.js|health.checkupStatus.", Entry.domain(
+                Set.of("UNBOOKED", "BOOKED", "TAKEN", "RESULT_RECEIVED", "COMPLETED", "EXCLUDED"),
+                "HealthServiceImpl の健診の状態（health.js の CHECKUP_STATUSES）"));
+        registry.put("health-profile.js|health.interviewStatus.", Entry.domain(
+                Set.of("BEFORE_NOTICE", "NOTIFIED", "REQUESTED", "DECLINED", "SCHEDULED", "IMPLEMENTED", "OPINION_HEARD", "MEASURED"),
+                "HealthServiceImpl.deriveInterviewStatus"));
+        registry.put("health-profile.js|health.trigger.", Entry.domain(
+                Set.of("LONG_HOURS", "STRESS_CHECK"),
+                "DoctorInterview.triggerType"));
+        registry.put("health-profile.js|health.submission.", Entry.domain(
+                Set.of("PENDING", "CONFIRMED", "REJECTED"),
+                "t_health_checkup.submitted_status"));
+        registry.put("health-profile.js|health.yesNo.", Entry.domain(
+                Set.of("0", "1"),
+                "0/1 のフラグ"));
+        registry.put("health.js|health.eligibility.", Entry.domain(
+                Set.of("ELIGIBLE", "INELIGIBLE"),
+                "HealthServiceImpl の対象判定"));
+        registry.put("health.js|health.reason.", Entry.domain(
+                Set.of("NO_WORKER", "RETIRED", "NOT_SPECIFIC_WORK", "EMPLOYMENT_UNDER_1_YEAR", "EMPLOYMENT_UNDER_6_MONTHS", "HOURS_UNKNOWN", "ELIGIBLE", "RECOMMENDED_HALF_OR_MORE", "HOURS_UNDER_HALF", "OVERRIDE_ELIGIBLE", "OVERRIDE_INELIGIBLE"),
+                "HealthRules の Eligibility.reason"));
+        registry.put("health.js|health.itemStatus.", Entry.domain(
+                Set.of("DONE", "OMITTED_BY_DOCTOR", "SUBSTITUTED"),
+                "HealthServiceImpl の項目の実施状況"));
+        registry.put("health.js|health.obligation.", Entry.domain(
+                Set.of("MANDATORY", "EFFORT"),
+                "HealthRules の実施義務"));
+        registry.put("health.js|health.recordKind.", Entry.domain(
+                Set.of("CHECKUP", "DOCTOR_INTERVIEW", "STRESS_CHECK", "ACCESS_LOG"),
+                "HealthServiceImpl の保存期間の種類"));
+        registry.put("health.js|health.roundStatus.", Entry.domain(
+                Set.of("PLANNING", "IN_PROGRESS", "FINISHED"),
+                "HealthServiceImpl の回の状態"));
+        registry.put("health.js|health.stressStep.", Entry.domain(
+                Set.of("POLICY_NOTIFIED", "OPINION_HEARD", "RULE_NOTIFIED", "VENDOR_AND_IMPLEMENTER"),
+                "HealthServiceImpl.missingStressSteps"));
+        registry.put("health.js|health.workerType.", Entry.domain(
+                Set.of("ENGINEER", "USER"),
+                "HealthWorker.workerType"));
+        registry.put("health.js|health.override.", Entry.domain(
+                Set.of("Checkup", "Stress", "Specific"),
+                "health.js の判定の上書きの3種類"));
+        registry.put("health-profile.js|health.accessCategory.", Entry.domain(
+                Set.of("WORKER", "CHECKUP", "DOCTOR_INTERVIEW", "STRESS_CHECK", "GROUP_ANALYSIS", "POLICY", "STRESS_RULE"),
+                "HealthServiceImpl.logAccess の区分"));
+        registry.put("health-profile.js|health.accessAction.", Entry.domain(
+                Set.of("VIEW", "DOWNLOAD"),
+                "HealthServiceImpl.logAccess の操作"));
+
+        registry.put("interview.js|interview.subjectType.", Entry.domain(
+                Set.of("PROPOSAL", "CANDIDATE", "ONE_ON_ONE"),
+                "InterviewServiceImpl.SUBJECT_TYPES"));
+        registry.put("interview.js|interview.slotStatus.", Entry.domain(
+                Set.of("CANDIDATE", "CONFIRMED", "DECLINED"),
+                "InterviewServiceImpl の候補日の状態"));
+        registry.put("interview.js|interview.mailStatus.", Entry.domain(
+                Set.of("QUEUED", "SENT", "FAILED", "DRY_RUN"),
+                "t_mail_delivery.status"));
+        registry.put("labor-condition.js|laborNotice.form.", Entry.domain(
+                Set.of("GENERAL", "DISPATCH"),
+                "LaborNoticeServiceImpl.resolveFormType"));
+        registry.put("labor-condition.js|laborNotice.method.", Entry.domain(
+                Set.of("PAPER", "EMAIL", "PORTAL"),
+                "LaborNoticeServiceImpl.METHODS"));
+        // 項目名の一覧（changedFields は台帳の全項目）は項目名そのものへ fallback する
+        registry.put("labor-condition.js|laborCondition.", Entry.fallback(
+                "労働条件の項目名（changedFields・dispatchDifferences）。表示名の無い項目は項目名そのものへfallbackする"));
+
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));

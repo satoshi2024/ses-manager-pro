@@ -4,6 +4,7 @@
     function t(key) { return SES.i18n.t(key); }
     function esc(v) { return SES.escapeHtml(v == null ? '' : String(v)); }
     function failed(xhr) { Toast.error((xhr && xhr.responseJSON && xhr.responseJSON.message) || t('common.msg.networkError')); }
+    function label(prefix, code) { return code == null || code === '' ? '' : t(prefix + code); }
     function card(title, body) {
         return '<div class="card mb-3"><div class="card-body"><h6 class="fw-bold">' + esc(title) + '</h6>' + body + '</div></div>';
     }
@@ -24,27 +25,30 @@
             }
             var checkupRows = (data.checkups || []).map(function (v) {
                 var c = v.checkup;
-                return '<tr><td>' + esc(c.checkupType) + '</td><td>' + esc(c.status) + '</td><td>' + esc(c.dueDate)
+                return '<tr><td>' + esc(label('health.checkupType.', c.checkupType)) + '</td><td>' + esc(label('health.checkupStatus.', c.status)) + '</td><td>' + esc(c.dueDate)
                     + '</td><td>' + esc(c.takenDate) + '</td><td>'
                     + (c.documentId ? '<a href="/api/profile/health/checkups/' + c.id + '/document/download">' + esc(t('health.document.download')) + '</a>' : '')
+                    + (c.submittedStatus ? ' <span class="badge ' + (c.submittedStatus === 'REJECTED' ? 'bg-danger' : 'bg-secondary') + '">'
+                        + esc(t('health.submission.' + c.submittedStatus)) + '</span>' : '')
+                    + (c.submittedStatus === 'REJECTED' ? ' <span class="small text-warning">' + esc(t('health.submission.resubmit')) + '</span>' : '')
                     + ' <form class="d-inline" data-submit-doc="' + c.id + '"><input type="file" accept="application/pdf" class="form-control form-control-sm d-inline-block w-auto">'
                     + '<button class="btn btn-sm btn-outline-secondary" type="submit">' + esc(t('health.profile.submitDocument')) + '</button></form>'
                     + '</td></tr>';
             });
             var interviewRows = (data.interviews || []).map(function (v) {
                 var i = v.interview;
-                return '<tr><td>' + esc(i.triggerType) + '</td><td>' + esc(i.status) + '</td><td>'
+                return '<tr><td>' + esc(label('health.trigger.', i.triggerType)) + '</td><td>' + esc(label('health.interviewStatus.', i.status)) + '</td><td>'
                     + esc(i.scheduledAt) + '</td><td>' + esc(i.implementedDate) + '</td><td>'
-                    + (i.requestedFlag === 1 ? '' : '<button class="btn btn-sm btn-outline-primary" data-request="' + i.id + '">' + esc(t('health.profile.requestInterview')) + '</button>')
+                    + (i.requestedFlag === 1 || i.implementedDate || ['IMPLEMENTED', 'OPINION_HEARD', 'MEASURED'].indexOf(i.status) >= 0 ? '' : '<button class="btn btn-sm btn-outline-primary" data-request="' + i.id + '">' + esc(t('health.profile.requestInterview')) + '</button>')
                     + '</td></tr>';
             });
             var stressRows = (data.stressTargets || []).map(function (v) {
                 return '<tr><td>' + esc(v.fiscalYear) + '</td><td>' + esc(v.periodFrom) + ' - ' + esc(v.periodTo)
-                    + '</td><td>' + esc(v.target.takenFlag) + '</td></tr>';
+                    + '</td><td>' + esc(label('health.yesNo.', v.target.takenFlag)) + '</td></tr>';
             });
             var logRows = (data.accessLogs || []).map(function (log) {
                 return '<tr><td>' + esc(log.createdAt) + '</td><td>' + esc(log.actorName) + '</td><td>'
-                    + esc(log.category) + '</td><td>' + esc(log.actionKind) + '</td></tr>';
+                    + esc(label('health.accessCategory.', log.category)) + '</td><td>' + esc(label('health.accessAction.', log.actionKind)) + '</td></tr>';
             });
             $('#profileHealthMain').html(
                 card(t('health.tab.checkups'), table([t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), ''], checkupRows))

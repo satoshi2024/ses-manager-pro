@@ -24,6 +24,7 @@ import com.ses.entity.HealthPolicy;
 import com.ses.entity.HealthRetentionSetting;
 import com.ses.entity.HealthWorker;
 import com.ses.entity.LaborWorkplace;
+import com.ses.entity.Notification;
 import com.ses.entity.StressCheckGroupAnalysis;
 import com.ses.entity.StressCheckGroupViewer;
 import com.ses.entity.StressCheckRound;
@@ -44,6 +45,7 @@ import com.ses.mapper.HealthPolicyMapper;
 import com.ses.mapper.HealthRetentionSettingMapper;
 import com.ses.mapper.HealthWorkerMapper;
 import com.ses.mapper.LaborWorkplaceMapper;
+import com.ses.mapper.NotificationMapper;
 import com.ses.mapper.StressCheckGroupAnalysisMapper;
 import com.ses.mapper.StressCheckGroupViewerMapper;
 import com.ses.mapper.StressCheckRoundMapper;
@@ -131,6 +133,7 @@ public class HealthServiceImpl {
     private final AuditLogMapper auditLogMapper;
     private final AuthorizationService authorizationService;
     private final NotificationService notificationService;
+    private final NotificationMapper notificationMapper;
     private final OidcSecurityProperties oidcProperties;
     private final Clock clock;
     private final ObjectProvider<DocumentService> documentServiceProvider;
@@ -684,6 +687,89 @@ public class HealthServiceImpl {
         return documentService.download(documentId, null);
     }
 
+    /**
+     * 本人が提出して、まだ採用していない個人票。担当者が中身を確かめてから採用するための入口。
+     * その健診の提出文書であり、他の対象者の行から指されていないことを確かめ、閲覧記録を残す。
+     */
+    public InputStream openSubmittedCheckupDocument(Long checkupId) {
+        require(CHECKUP_VIEW);
+        HealthCheckup checkup = requireCheckup(checkupId);
+        Long documentId = checkup.getSubmittedDocumentId();
+        DocumentService documentService = documentServiceProvider.getIfAvailable();
+        if (documentService == null || documentId == null) {
+            throw notFound();
+        }
+        Document document = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId())
+                .eq(Document::getDocumentType, "HEALTH_CHECKUP_RECORD"));
+        boolean sharedWithOthers = checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
+                        .eq(HealthCheckup::getTenantId, tenantId())
+                        .and(w -> w.eq(HealthCheckup::getSubmittedDocumentId, documentId)
+                                .or().eq(HealthCheckup::getDocumentId, documentId)))
+                .stream().anyMatch(row -> !checkup.getWorkerId().equals(row.getWorkerId()));
+        if (document == null || sharedWithOthers) {
+            throw notFound();
+        }
+        logAccess(checkup.getWorkerId(), "CHECKUP", "DOWNLOAD");
+        return documentService.download(documentId, null);
+    }
+
+    /** 健康情報の取扱い方針の文書を開く。 */
+    public InputStream openPolicyDocument(Long policyId) {
+        require(WORKER_VIEW);
+        HealthPolicy policy = policyMapper.selectOne(new LambdaQueryWrapper<HealthPolicy>()
+                .eq(HealthPolicy::getId, policyId).eq(HealthPolicy::getTenantId, tenantId()));
+        if (policy == null || policy.getDocumentId() == null) {
+            throw notFound();
+        }
+        return openHealthDocument(policy.getDocumentId(), null, "POLICY");
+    }
+
+    /** ストレスチェックの実施規程を開く。 */
+    public InputStream openStressRuleDocument(Long roundId) {
+        require(STRESS_VIEW);
+        StressCheckRound round = requireRound(roundId);
+        if (round.getRuleDocumentId() == null) {
+            throw notFound();
+        }
+        return openHealthDocument(round.getRuleDocumentId(), null, "STRESS_RULE");
+    }
+
+    /**
+     * 実施の回を作るための事業場の選択肢。stress-check の権限だけの担当者にも出すため、
+     * 名前だけを返し、health-worker の情報（産業医・人数など）は渡さない。
+     */
+    public List<HealthDtos.Option> stressWorkplaces() {
+        require(STRESS_VIEW);
+        return workplaceMapper.selectList(new LambdaQueryWrapper<LaborWorkplace>()
+                        .eq(LaborWorkplace::getTenantId, tenantId()).orderByAsc(LaborWorkplace::getId))
+                .stream().map(w -> new HealthDtos.Option(w.getId(), w.getName())).toList();
+    }
+
+    /** 実施の事務の担当者の選択肢（stress-check-operator に指名した人）。 */
+    public List<HealthDtos.Option> stressOperators() {
+        require(STRESS_VIEW);
+        List<Long> ids = groupMemberIds("stress-check-operator");
+        return userOptions(ids.isEmpty() ? List.of() : sysUserMapper.selectBatchIds(ids));
+    }
+
+    /** 就業の制限を伝えられるマネージャー。 */
+    public List<HealthDtos.Option> restrictionManagers() {
+        require(CHECKUP_EDIT);
+        return userOptions(sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getTenantId, tenantId()).eq(SysUser::getRole, "マネージャー").eq(SysUser::getStatus, 1)
+                .orderByAsc(SysUser::getId)));
+    }
+
+    private List<HealthDtos.Option> userOptions(List<SysUser> users) {
+        return users.stream()
+                .filter(u -> tenantId().equals(u.getTenantId()))
+                .map(u -> new HealthDtos.Option(u.getId(),
+                        StringUtils.hasText(u.getRealName()) ? u.getRealName() : u.getUsername()))
+                .toList();
+    }
+
     /** 文書を指す対象行があり、別の対象者の行からも指されていないか。 */
     private boolean referencedByExpectedObject(Long documentId, Long workerId, String category) {
         switch (category) {
@@ -749,12 +835,18 @@ public class HealthServiceImpl {
     }
 
     public HealthDtos.CheckupListView checkups(Long workplaceId, Integer fiscalYear, String status) {
+        return checkups(workplaceId, fiscalYear, status, null);
+    }
+
+    public HealthDtos.CheckupListView checkups(Long workplaceId, Integer fiscalYear, String status,
+                                               String checkupType) {
         require(CHECKUP_VIEW);
         LambdaQueryWrapper<HealthCheckup> query = new LambdaQueryWrapper<HealthCheckup>()
                 .eq(HealthCheckup::getTenantId, tenantId())
                 .eq(workplaceId != null, HealthCheckup::getWorkplaceId, workplaceId)
                 .eq(fiscalYear != null, HealthCheckup::getFiscalYear, fiscalYear)
                 .eq(StringUtils.hasText(status), HealthCheckup::getStatus, status)
+                .eq(StringUtils.hasText(checkupType), HealthCheckup::getCheckupType, checkupType)
                 .orderByAsc(HealthCheckup::getDueDate).orderByAsc(HealthCheckup::getId);
         List<HealthCheckup> rows = checkupMapper.selectList(query);
         LocalDate today = today();
@@ -1059,7 +1151,8 @@ public class HealthServiceImpl {
                 .eq("id", checkup.getId()).eq("tenant_id", tenantId())
                 .set("submitted_document_id", documentId).set("submitted_status", "PENDING")
                 .set("updated_at", LocalDateTime.now(clock)));
-        notifyOfficers("health-checkup-submitted:" + checkup.getId());
+        // 提出のたびに文書が新しくなるので、差し戻し後の出し直しも担当者へ届く。
+        notifyOfficers("health-checkup-submitted:" + checkup.getId() + ":" + documentId);
         return requireCheckup(checkupId);
     }
 
@@ -1318,7 +1411,7 @@ public class HealthServiceImpl {
         }
         SysUser manager = sysUserMapper.selectById(managerUserId);
         if (manager == null || !tenantId().equals(manager.getTenantId())
-                || !"マネージャー".equals(manager.getRole())) {
+                || !"マネージャー".equals(manager.getRole()) || !Integer.valueOf(1).equals(manager.getStatus())) {
             throw BusinessException.of(400, "error.health.managerInvalid");
         }
         checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
@@ -1326,10 +1419,21 @@ public class HealthServiceImpl {
                 .set("restriction_note", restrictionNote.trim())
                 .set("updated_at", LocalDateTime.now(clock)));
         // 伝えるのは制限の文だけ（対象者名・理由・結果は入れない）。誰の制限かは担当者が別途伝える。
-        notificationService.publishToUser(managerUserId, "HEALTH_RESTRICTION",
-                MessageUtils.getMessage("health.notification.title"),
-                restrictionNote.trim(), NotificationLinks.HEALTH, "health-restriction:" + checkupId + ":" + managerUserId,
-                "health-worker");
+        // マネージャーは健康の画面を開けないので、リンクは付けない（本文に全部ある）。
+        String text = com.ses.service.notification.NotificationMessageText
+                .truncateForColumn(restrictionNote.trim(), 500);
+        String prefix = "health-restriction:" + checkupId + ":" + managerUserId + ":";
+        List<Notification> sent = notificationMapper.selectList(new LambdaQueryWrapper<Notification>()
+                .eq(Notification::getTenantId, tenantId())
+                .eq(Notification::getRecipientUserId, managerUserId)
+                .likeRight(Notification::getDedupeKey, prefix)
+                .orderByDesc(Notification::getId));
+        // 直前に伝えた文と同じなら送らない。文が変わったら（元の文に戻した場合も）知らせる。
+        if (sent.isEmpty() || !text.equals(sent.get(0).getMessage())) {
+            notificationService.publishToUser(managerUserId, "HEALTH_RESTRICTION",
+                    MessageUtils.getMessage("health.notification.title"),
+                    text, null, prefix + sent.size(), "health-worker");
+        }
         audit("HEALTH_RESTRICTION_SHARED", "HEALTH_CHECKUP", checkupId);
     }
 
@@ -1496,6 +1600,11 @@ public class HealthServiceImpl {
         if (input.getTriggerType() == null && input.getId() == null) {
             input.setTriggerType("LONG_HOURS");
         }
+        // 希望ありは申出日が要る（実施期限と「申出から2週間」の通知の起点）。記録済みの日は上書きしない。
+        if (Integer.valueOf(1).equals(input.getRequestedFlag()) && input.getRequestedDate() == null) {
+            LocalDate recorded = input.getId() == null ? null : requireInterview(input.getId()).getRequestedDate();
+            input.setRequestedDate(recorded != null ? recorded : today());
+        }
         if (input.getStatus() == null) {
             input.setStatus(deriveInterviewStatus(input));
         }
@@ -1564,15 +1673,23 @@ public class HealthServiceImpl {
             if (!own.getId().equals(interview.getWorkerId())) {
                 throw notFound();
             }
+            if (interview.getImplementedDate() != null
+                    || Set.of("IMPLEMENTED", "OPINION_HEARD", "MEASURED").contains(interview.getStatus())) {
+                throw BusinessException.of(400, "error.health.interviewAlreadyImplemented");
+            }
+            boolean scheduled = "SCHEDULED".equals(interview.getStatus());
             if (Integer.valueOf(1).equals(interview.getRequestedFlag())
-                    && "REQUESTED".equals(interview.getStatus())) {
+                    && (scheduled || "REQUESTED".equals(interview.getStatus()))) {
                 // 既に申し出済み。押すたびに通知・監査を増やさない
                 return interview;
             }
+            // 日程が決まっている面接は、希望と申出日だけを記録して状態は戻さない。
             interviewMapper.update(null, new UpdateWrapper<DoctorInterview>()
                     .eq("id", interview.getId()).eq("tenant_id", tenantId())
-                    .set("requested_flag", 1).set("requested_date", today())
-                    .set("status", "REQUESTED").set("updated_at", LocalDateTime.now(clock)));
+                    .set("requested_flag", 1)
+                    .set("requested_date", scheduled && interview.getRequestedDate() != null
+                            ? interview.getRequestedDate() : today())
+                    .set(!scheduled, "status", "REQUESTED").set("updated_at", LocalDateTime.now(clock)));
             interview = requireInterview(interviewId);
         } else {
             // 同じきっかけで未対応の申出が既にあれば増やさない（押すたびに申込みが増えるのを防ぐ）
@@ -2102,13 +2219,17 @@ public class HealthServiceImpl {
         require(WORKER_VIEW);
         LocalDate today = today();
         List<HealthDtos.DisposalCandidate> result = new ArrayList<>();
+        Map<Long, String> workerNames = workerMapper.selectList(new LambdaQueryWrapper<HealthWorker>()
+                        .eq(HealthWorker::getTenantId, tenantId()))
+                .stream().collect(Collectors.toMap(HealthWorker::getId, HealthWorker::getDisplayName, (a, b) -> a));
         int checkupYears = retentionYears("CHECKUP");
         for (HealthCheckup checkup : checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
                 .eq(HealthCheckup::getTenantId, tenantId()).isNotNull(HealthCheckup::getTakenDate))) {
             LocalDate until = checkup.getTakenDate().plusYears(checkupYears);
             if (!until.isAfter(today)) {
                 result.add(new HealthDtos.DisposalCandidate("CHECKUP", checkup.getId(),
-                        checkup.getWorkerId(), checkup.getTakenDate(), until));
+                        checkup.getWorkerId(), checkup.getTakenDate(), until,
+                        workerNames.get(checkup.getWorkerId())));
             }
         }
         int interviewYears = retentionYears("DOCTOR_INTERVIEW");
@@ -2118,7 +2239,8 @@ public class HealthServiceImpl {
             LocalDate until = interview.getImplementedDate().plusYears(interviewYears);
             if (!until.isAfter(today)) {
                 result.add(new HealthDtos.DisposalCandidate("DOCTOR_INTERVIEW", interview.getId(),
-                        interview.getWorkerId(), interview.getImplementedDate(), until));
+                        interview.getWorkerId(), interview.getImplementedDate(), until,
+                        workerNames.get(interview.getWorkerId())));
             }
         }
         int stressYears = retentionYears("STRESS_CHECK");
@@ -2127,8 +2249,11 @@ public class HealthServiceImpl {
                 .isNotNull(StressCheckRound::getFinishedDate))) {
             LocalDate until = round.getFinishedDate().plusYears(stressYears);
             if (!until.isAfter(today)) {
+                LaborWorkplace workplace = workplaceMapper.selectById(round.getWorkplaceId());
+                // ストレスチェックは人ではなく回の記録なので、事業場の名前を出す。
                 result.add(new HealthDtos.DisposalCandidate("STRESS_CHECK", round.getId(), null,
-                        round.getFinishedDate(), until));
+                        round.getFinishedDate(), until,
+                        (workplace == null ? "" : workplace.getName()) + " " + round.getFiscalYear()));
             }
         }
         return result;
@@ -2204,11 +2329,12 @@ public class HealthServiceImpl {
                 .eq(HealthCheckup::getTenantId, tenantId())
                 .notIn(HealthCheckup::getStatus, "COMPLETED", "EXCLUDED"))) {
             HealthWorker worker = workerMapper.selectById(checkup.getWorkerId());
-            if (checkup.getDueDate() != null && worker != null && worker.getUserId() != null) {
-                long days = java.time.temporal.ChronoUnit.DAYS.between(today, checkup.getDueDate());
-                if (days == 60 || days == 30 || days == 7) {
+            if (checkup.getDueDate() != null && checkup.getTakenDate() == null
+                    && worker != null && worker.getUserId() != null) {
+                Integer stage = dueStage(today, checkup.getDueDate(), 7, 30, 60);
+                if (stage != null) {
                     notifyGeneric(worker.getUserId(),
-                            "health-checkup-due:" + checkup.getId() + ":" + days, NotificationLinks.PROFILE_HEALTH);
+                            "health-checkup-due:" + checkup.getId() + ":" + stage, NotificationLinks.PROFILE_HEALTH);
                     sent++;
                 }
             }
@@ -2227,11 +2353,10 @@ public class HealthServiceImpl {
                 sent++;
             }
             if (checkup.getOpinionDueDate() != null && checkup.getOpinionDate() == null) {
-                long opinionDays = java.time.temporal.ChronoUnit.DAYS.between(
-                        today, checkup.getOpinionDueDate());
-                if (opinionDays == 30 || opinionDays == 7) {
+                Integer stage = dueStage(today, checkup.getOpinionDueDate(), 7, 30);
+                if (stage != null) {
                     notifyOfficers("health-checkup-officer:" + checkup.getId()
-                            + ":OPINION_DUE:" + checkup.getOpinionDueDate() + ":" + opinionDays);
+                            + ":OPINION_DUE:" + checkup.getOpinionDueDate() + ":" + stage);
                     sent++;
                 }
             }
@@ -2265,15 +2390,36 @@ public class HealthServiceImpl {
                 .eq(StressCheckRound::getTenantId, tenantId())
                 .eq(StressCheckRound::getStatus, "FINISHED")
                 .isNotNull(StressCheckRound::getFinishedDate))) {
-            long days = java.time.temporal.ChronoUnit.DAYS.between(today,
-                    round.getFinishedDate().plusYears(1));
-            if (days == 90 || days == 30) {
+            Integer stage = dueStage(today, round.getFinishedDate().plusYears(1), 30, 90);
+            // 同じ事業場の次の年度の回がもうあれば、知らせる必要は無い。
+            if (stage != null && !hasLaterRound(round)) {
                 for (Long userId : groupMemberIds("stress-check-operator")) {
-                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + days, NotificationLinks.HEALTH);
+                    notifyGeneric(userId, "health-stress-next:" + round.getId() + ":" + stage, NotificationLinks.HEALTH_STRESS);
                 }
                 sent++;
             }
         }
         return sent;
+    }
+
+    /**
+     * 期限までの日数が入る段（昇順で渡す）。どの段にもまだ入らなければ null。
+     * 判定の日に止まっていても次の日に届くように範囲で見る。過ぎた段はまとめて、今の段の1回だけになる。
+     */
+    private static Integer dueStage(LocalDate today, LocalDate due, int... stages) {
+        long days = java.time.temporal.ChronoUnit.DAYS.between(today, due);
+        for (int stage : stages) {
+            if (days <= stage) {
+                return stage;
+            }
+        }
+        return null;
+    }
+
+    private boolean hasLaterRound(StressCheckRound round) {
+        return round.getFiscalYear() != null && roundMapper.selectCount(new LambdaQueryWrapper<StressCheckRound>()
+                .eq(StressCheckRound::getTenantId, tenantId())
+                .eq(StressCheckRound::getWorkplaceId, round.getWorkplaceId())
+                .gt(StressCheckRound::getFiscalYear, round.getFiscalYear())) > 0;
     }
 }

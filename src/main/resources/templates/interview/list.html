@@ -22,6 +22,51 @@
         <button type="button" class="btn btn-outline-primary" data-range="past" th:text="#{interview.past}">過去</button>
     </div>
 
+    <form id="interview-filter" class="row g-2 mb-3 align-items-end small">
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-subject-type" th:text="#{interview.subject}">対象</label>
+            <select id="iv-filter-subject-type" class="form-select form-select-sm bg-dark border-secondary text-light">
+                <option value=""></option>
+                <option value="PROPOSAL" th:text="#{interview.subjectType.PROPOSAL}">提案</option>
+                <option value="CANDIDATE" th:text="#{interview.subjectType.CANDIDATE}">候補者</option>
+                <option value="ONE_ON_ONE" th:text="#{interview.subjectType.ONE_ON_ONE}">1on1</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-kind" th:text="#{interview.kind}">種類</label>
+            <select id="iv-filter-kind" class="form-select form-select-sm bg-dark border-secondary text-light">
+                <option value=""></option>
+                <option value="CLIENT_MEETING" th:text="#{interview.kind.CLIENT_MEETING}">面談</option>
+                <option value="WORKPLACE_VISIT" th:text="#{interview.kind.WORKPLACE_VISIT}">職場見学</option>
+                <option value="RECRUIT_INTERVIEW" th:text="#{interview.kind.RECRUIT_INTERVIEW}">採用面接</option>
+                <option value="ONE_ON_ONE" th:text="#{interview.kind.ONE_ON_ONE}">1on1</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-status" th:text="#{interview.status}">状態</label>
+            <select id="iv-filter-status" class="form-select form-select-sm bg-dark border-secondary text-light">
+                <option value=""></option>
+                <option value="ADJUSTING" th:text="#{interview.status.ADJUSTING}">調整中</option>
+                <option value="CONFIRMED" th:text="#{interview.status.CONFIRMED}">確定</option>
+                <option value="DONE" th:text="#{interview.status.DONE}">実施済</option>
+                <option value="CANCELLED" th:text="#{interview.status.CANCELLED}">取消</option>
+                <option value="NO_SHOW" th:text="#{interview.status.NO_SHOW}">不参加</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-from" th:text="#{interview.periodFrom}">期間（開始）</label>
+            <input id="iv-filter-from" type="date" class="form-control form-control-sm bg-dark border-secondary text-light">
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-to" th:text="#{interview.periodTo}">期間（終了）</label>
+            <input id="iv-filter-to" type="date" class="form-control form-control-sm bg-dark border-secondary text-light">
+        </div>
+        <div class="col-12 col-md-2 d-flex gap-2">
+            <button type="submit" class="btn btn-sm btn-primary" th:text="#{interview.search}">絞り込む</button>
+            <button type="reset" class="btn btn-sm btn-outline-secondary" th:text="#{interview.clearFilter}">条件を消す</button>
+        </div>
+    </form>
+
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body">
             <div class="table-responsive">
@@ -30,6 +75,7 @@
                     <tr>
                         <th th:text="#{interview.startAt}">開始日時</th>
                         <th th:text="#{interview.kind}">種類</th>
+                        <th th:text="#{interview.subject}">対象</th>
                         <th th:text="#{interview.participants}">参加者</th>
                         <th th:text="#{interview.location}">場所</th>
                         <th th:text="#{interview.status}">状態</th>
@@ -62,8 +108,9 @@
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label" for="iv-subject-id">ID</label>
-                            <input id="iv-subject-id" type="number" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label" for="iv-subject-id" th:text="#{interview.subjectName}">対象の名前</label>
+                            <select id="iv-subject-id" class="form-select bg-dark border-secondary text-light"></select>
+                            <div id="iv-subject-capped" class="form-text text-warning d-none" th:text="#{interview.subject.capped}">直近の500件だけを表示しています。</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" for="iv-kind" th:text="#{interview.kind}">種類</label>
@@ -82,6 +129,14 @@
                                 <option value="DISPATCH" th:text="#{interview.contractForm.DISPATCH}">派遣</option>
                                 <option value="TEMP_TO_PERM" th:text="#{interview.contractForm.TEMP_TO_PERM}">紹介予定派遣</option>
                             </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-round-no" th:text="#{interview.roundNo}">回数</label>
+                            <input id="iv-round-no" type="number" min="1" value="1" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-organizer" th:text="#{interview.organizer}">主催者</label>
+                            <select id="iv-organizer" class="form-select bg-dark border-secondary text-light"></select>
                         </div>
                         <div class="col-md-6 form-check mt-4 ms-2">
                             <input id="iv-worker-requested" type="checkbox" class="form-check-input">
@@ -125,6 +180,10 @@
                             <label class="form-label" for="iv-internal-memo" th:text="#{interview.internalMemo}">社内メモ</label>
                             <textarea id="iv-internal-memo" rows="2" class="form-control bg-dark border-secondary text-light"></textarea>
                         </div>
+                        <div class="col-12">
+                            <label class="form-label" for="iv-result-memo" th:text="#{interview.resultMemo}">結果メモ</label>
+                            <textarea id="iv-result-memo" rows="2" class="form-control bg-dark border-secondary text-light"></textarea>
+                        </div>
                     </div>
                     <div id="interview-detail-actions" class="mt-3 d-none">
                         <div class="d-flex flex-wrap gap-2">
@@ -139,8 +198,17 @@
                         <div id="interview-slots" class="mb-2"></div>
                         <div class="d-flex flex-wrap gap-2">
                             <input id="iv-slot-start" type="datetime-local" th:aria-label="#{interview.slots}" aria-label="候補日" class="form-control form-control-sm bg-dark border-secondary text-light" style="max-width:220px">
+                            <select id="iv-slot-minutes" class="form-select form-select-sm bg-dark border-secondary text-light w-auto"
+                                    th:aria-label="#{interview.slotLength}" aria-label="長さ">
+                                <option value="30" th:text="'30' + #{interview.minutes}">30分</option>
+                                <option value="60" selected th:text="'60' + #{interview.minutes}">60分</option>
+                                <option value="90" th:text="'90' + #{interview.minutes}">90分</option>
+                                <option value="120" th:text="'120' + #{interview.minutes}">120分</option>
+                                <option value="180" th:text="'180' + #{interview.minutes}">180分</option>
+                            </select>
                             <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-slot" th:text="#{interview.slotAdd}">候補を追加</button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-copy-slots" th:text="#{interview.slotCopy}">候補日の文をコピー</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-copy-slots-en" th:text="#{interview.slotCopyEn}">英語の文をコピー</button>
                         </div>
                         <hr>
                         <h6 th:text="#{interview.mail}">案内メール</h6>
@@ -159,6 +227,11 @@
                             <button type="button" class="btn btn-sm btn-primary" id="btn-mail-send" th:text="#{interview.mailSend}">送信する</button>
                         </div>
                         <p class="text-muted mt-2" th:text="#{interview.mail.replyNotImported}">相手の承諾返事は読めません</p>
+                        <div class="d-flex justify-content-between align-items-center">
+                            <h6 class="mb-1" th:text="#{interview.mailHistory}">送信の履歴</h6>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-mail-refresh" th:text="#{interview.mailRefresh}">更新</button>
+                        </div>
+                        <div id="interview-mail-history"></div>
                     </div>
                 </div>
                 <div class="modal-footer">
