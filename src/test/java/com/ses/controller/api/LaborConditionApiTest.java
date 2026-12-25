@@ -402,7 +402,7 @@ class LaborConditionApiTest {
         mockMvc.perform(post("/api/labor-conditions/decisions").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"laborConditionId\":" + id + ",\"decision\":\"NOT_RENEW\","
-                                + "\"workerWish\":\"更新を希望\",\"notifiedDate\":\"2027-01-05\","
+                                + "\"workerWish\":\"更新を希望\",\"notifiedDate\":\"2026-12-20\","
                                 + "\"notifiedMethod\":\"面談\",\"reason\":\"案件の終了\","
                                 + "\"nonRenewalNoticeDate\":\"2027-02-01\","
                                 + "\"certificateRequestedDate\":\"2027-02-03\"}"))

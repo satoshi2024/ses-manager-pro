@@ -692,6 +692,250 @@ class InterviewFlowIntegrationTest {
         assertFalse(change.body().contains("{engineer_initial}"), change.body());
     }
 
+
+    @Test
+    void 面談の予定で変えた日時取消実施済が1on1側にも写る() {
+        // #1383
+        long sales = insertUser("営業", "sync1on1@example.com");
+        long engineerUser = insertUser("要員", "sync1on1-eng@example.com");
+        long engineerId = createEngineer("同期一郎", "D.I");
+        EngineerAccountLink link = new EngineerAccountLink();
+        link.setTenantId("default");
+        link.setEngineerId(engineerId);
+        link.setSysUserId(engineerUser);
+        accountLinkMapper.insert(link);
+        jdbc.update("INSERT INTO t_engineer_sales (engineer_id, sales_user_id, primary_flag, assigned_at) "
+                + "VALUES (?, ?, 1, CURRENT_DATE)", engineerId, sales);
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto created = oneOnOneService.create(engineerId, sales,
+                List.of(LocalDate.now().plusDays(3)));
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(3).withHour(15).withMinute(0)
+                .withSecond(0).withNano(0);
+        oneOnOneService.schedule(created.id(), start, 30, "ONLINE", null,
+                "https://meet.example.com/sync");
+        InterviewService.InterviewDto linked = interviewService.nextForSubject("ONE_ON_ONE", created.id());
+        assertNotNull(linked);
+
+        // 面談の予定で日時を変更すると1on1の日付も動く。
+        InterviewService.InterviewDto moved = interviewService.reschedule(linked.id(),
+                start.plusDays(1).withHour(16), null, linked.version());
+        assertEquals(start.plusDays(1).toLocalDate(), jdbc.queryForObject(
+                "SELECT scheduled_at FROM t_one_on_one_request WHERE id = ?",
+                java.sql.Date.class, created.id()).toLocalDate());
+        assertEquals("日程確定", jdbc.queryForObject(
+                "SELECT status FROM t_one_on_one_request WHERE id = ?", String.class, created.id()));
+
+        // 面談の予定で実施済にすると1on1も実施済になる。
+        interviewService.complete(moved.id(), null, moved.version());
+        assertEquals("実施済", jdbc.queryForObject(
+                "SELECT status FROM t_one_on_one_request WHERE id = ?", String.class, created.id()));
+
+        // 別の1on1を面談の予定で取り消すと1on1も取消になる。
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto second = oneOnOneService.create(engineerId, sales,
+                List.of(LocalDate.now().plusDays(5)));
+        authenticate(sales, "営業");
+        oneOnOneService.schedule(second.id(), start.plusDays(2), 30, "ONLINE", null,
+                "https://meet.example.com/sync2");
+        InterviewService.InterviewDto linked2 =
+                interviewService.nextForSubject("ONE_ON_ONE", second.id());
+        interviewService.cancel(linked2.id(), linked2.version());
+        assertEquals("取消", jdbc.queryForObject(
+                "SELECT status FROM t_one_on_one_request WHERE id = ?", String.class, second.id()));
+    }
+
+    @Test
+    void 社内メモだけの保存では日時変更の通知を出さず取消メールは状態と合わないと断る() {
+        // #1387 / #1388
+        long sales = insertUser("営業", "memo-only@example.com");
+        long other = insertUser("営業", "memo-other@example.com");
+        long engineerId = createEngineer("備忘一郎", "B.I");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(4).withHour(10).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start,
+                List.of(participant("USER", sales), participant("USER", other))));
+
+        // 調整中の面談へ取消メールは送れない（下書きの時点でも断る）。
+        assertEquals("error.interview.mailKindStatusMismatch",
+                assertThrows(BusinessException.class, () -> interviewService.sendMail(created.id(),
+                        new InterviewService.MailRequest("CANCEL", null, false, null, null)))
+                        .getMessageKey());
+        assertThrows(BusinessException.class, () -> interviewService.mailPreview(created.id(),
+                new InterviewService.MailRequest("CANCEL", null, false, null, null)));
+
+        InterviewService.InterviewDto confirmed =
+                interviewService.confirm(created.id(), created.version());
+        long changedBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'INTERVIEW_CHANGED'",
+                Long.class);
+        // 社内メモだけを書き換えて保存しても日時変更の通知は増えない。
+        InterviewService.SaveRequest memoOnly = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                confirmed.startAt(), confirmed.endAt(), "ONSITE", "会議室A", null, null,
+                "書き換えた社内メモ", null, confirmed.version(),
+                List.of(participant("USER", sales), participant("USER", other)));
+        InterviewService.InterviewDto saved = interviewService.update(confirmed.id(), memoOnly);
+        assertEquals(changedBefore, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'INTERVIEW_CHANGED'",
+                Long.class).longValue());
+        // 日時を変えた保存では通知が出る。
+        InterviewService.SaveRequest movedReq = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                saved.startAt().plusHours(1), saved.endAt().plusHours(1), "ONSITE", "会議室A",
+                null, null, "書き換えた社内メモ", null, saved.version(),
+                List.of(participant("USER", sales), participant("USER", other)));
+        interviewService.update(saved.id(), movedReq);
+        assertTrue(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'INTERVIEW_CHANGED'",
+                Long.class) > changedBefore);
+
+        // 取り消した後は取消メールを送れる。案内メールは送れない。
+        InterviewService.InterviewDto current = interviewService.detail(created.id());
+        interviewService.cancel(current.id(), current.version());
+        assertFalse(interviewService.sendMail(created.id(),
+                new InterviewService.MailRequest("CANCEL", null, false, null, null)).isEmpty());
+        assertThrows(BusinessException.class, () -> interviewService.sendMail(created.id(),
+                new InterviewService.MailRequest("INVITE", null, false, null, null)));
+    }
+
+    @Test
+    void 保存しても参加者の番号と送信履歴の宛先名が残る() {
+        // #1389
+        long sales = insertUser("営業", "history-name@example.com");
+        long other = insertUser("営業", "history-other@example.com");
+        long engineerId = createEngineer("履歴一郎", "R.I");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(4).withHour(11).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start,
+                List.of(participant("USER", sales), participant("USER", other))));
+        interviewService.sendMail(created.id(),
+                new InterviewService.MailRequest("INVITE", null, false, null, null));
+        List<InterviewService.MailResultDto> history = interviewService.mailHistory(created.id());
+        assertEquals(2, history.size());
+        assertTrue(history.stream().allMatch(m -> m.participantName() != null
+                && !m.participantName().isBlank()), "履歴に宛先名が載る");
+        java.util.Set<Long> participantIdsBefore = created.participants().stream()
+                .map(InterviewService.ParticipantDto::id).collect(java.util.stream.Collectors.toSet());
+
+        // 回数だけ変えて保存しても参加者の番号は変わらない。
+        InterviewService.SaveRequest roundTwo = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 2, "OUTSOURCING", false, null,
+                created.startAt(), created.endAt(), "ONSITE", "会議室A", null, null,
+                "社内メモ", null, created.version(),
+                List.of(participant("USER", sales), participant("USER", other)));
+        InterviewService.InterviewDto saved = interviewService.update(created.id(), roundTwo);
+        assertEquals(participantIdsBefore, saved.participants().stream()
+                .map(InterviewService.ParticipantDto::id).collect(java.util.stream.Collectors.toSet()));
+        List<InterviewService.MailResultDto> after = interviewService.mailHistory(created.id());
+        assertTrue(after.stream().allMatch(m -> participantIdsBefore.contains(m.participantId())
+                && m.participantName() != null && !m.participantName().isBlank()));
+    }
+
+    @Test
+    void 要員参加の面談でも定期実行の文脈なしで直前通知が届き前日分と重ならない() {
+        // #1385 / #1386
+        long sales = insertUser("営業", "reminder@example.com");
+        long engineerUser = insertUser("要員", "reminder-eng@example.com");
+        long engineerId = createEngineer("通知一郎", "T.I");
+        EngineerAccountLink link = new EngineerAccountLink();
+        link.setTenantId("default");
+        link.setEngineerId(engineerId);
+        link.setSysUserId(engineerUser);
+        accountLinkMapper.insert(link);
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        // 当日確定の再現: 開始30分前にdispatchする（日付を跨がないよう固定時刻にする）。
+        LocalDateTime start = LocalDateTime.now().plusDays(3).withHour(10).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start,
+                List.of(participant("ENGINEER", engineerId), participant("USER", sales))));
+        interviewService.confirm(created.id(), created.version());
+
+        // 定期実行と同じくtenant文脈もログイン文脈も無い状態で呼ぶ。
+        SecurityContextHolder.clearContext();
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        int sent = interviewService.dispatchReminders(start.minusMinutes(30));
+        assertTrue(sent >= 2, "主催者と要員本人へ届く: " + sent);
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ? "
+                        + "AND type = 'INTERVIEW_REMINDER'", Long.class, engineerUser).longValue());
+        // 当日確定では前日分を重ねて出さない（直前分だけ）。
+        assertEquals(0L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_interview_reminder WHERE schedule_id = ? "
+                        + "AND reminder_kind = 'DAY_BEFORE'", Long.class, created.id()).longValue());
+        assertTrue(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_interview_reminder WHERE schedule_id = ? "
+                        + "AND reminder_kind = 'BEFORE_START'", Long.class, created.id()) > 0);
+        // 本文は文言key形式で保存される（#1391）。
+        String body = jdbc.queryForObject(
+                "SELECT message FROM t_notification WHERE recipient_user_id = ? "
+                        + "AND type = 'INTERVIEW_REMINDER'", String.class, engineerUser);
+        assertTrue(body.contains("notification.msg.INTERVIEW_REMINDER"), body);
+    }
+
+    @Test
+    void 要員の購読URLに自分の面談が出て顧客名は会社名になる() {
+        // #1398 / #1399
+        long sales = insertUser("営業", "feed-sales@example.com");
+        long engineerUser = insertUser("要員", "feed-eng@example.com");
+        long engineerId = createEngineer("購読一郎", "K.I");
+        EngineerAccountLink link = new EngineerAccountLink();
+        link.setTenantId("default");
+        link.setEngineerId(engineerId);
+        link.setSysUserId(engineerUser);
+        accountLinkMapper.insert(link);
+        long proposalId = createProposal(engineerId);
+        Long customerId = jdbc.queryForObject(
+                "SELECT customer_id FROM t_project WHERE id = "
+                        + "(SELECT project_id FROM t_proposal WHERE id = ?)",
+                Long.class, proposalId);
+        String companyName = jdbc.queryForObject(
+                "SELECT company_name FROM m_customer WHERE id = ?", String.class, customerId);
+        CustomerContact contact = new CustomerContact();
+        contact.setCustomerId(customerId);
+        contact.setName("顧客担当個人名");
+        contact.setEmail("feed-contact@example.com");
+        contact.setValidFrom(LocalDate.now());
+        customerContactMapper.insert(contact);
+        // 要員本人の外部カレンダー接続（同期jobが積まれるかも見る）。
+        jdbc.update("INSERT INTO t_user_calendar_connection "
+                + "(tenant_id, user_id, provider, external_calendar_id, status, version, deleted_flag) "
+                + "VALUES ('default', ?, 'GOOGLE', 'cal-eng', 'CONNECTED', 0, 0)", engineerUser);
+
+        authenticate(sales, "営業");
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING",
+                LocalDateTime.now().plusDays(2),
+                List.of(participant("ENGINEER", engineerId),
+                        participant("CUSTOMER_CONTACT", contact.getId()))));
+        interviewService.confirm(created.id(), created.version());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_calendar_sync_job j "
+                        + "JOIN t_user_calendar_connection c ON c.id = j.connection_id "
+                        + "WHERE j.schedule_id = ? AND c.user_id = ?",
+                Long.class, created.id(), engineerUser).longValue(),
+                "要員本人の接続にも同期jobが積まれる");
+
+        authenticate(engineerUser, "要員");
+        CalendarConnectionService.IssuedSubscription issued =
+                calendarService.issueSubscription(true, false, false);
+        String token = issued.url().substring(issued.url().lastIndexOf('/') + 1).replace(".ics", "");
+        String feed = calendarService.feed(token);
+        assertNotNull(feed);
+        assertTrue(feed.contains(created.calendarUid()), "要員参加の面談が購読に出る: " + feed);
+        assertTrue(feed.contains(companyName), "顧客名は会社名: " + feed);
+        assertFalse(feed.contains("顧客担当個人名"), "顧客担当者の個人名は出さない: " + feed);
+    }
+
     private int countQueries(Runnable action) {
         QueryCounter counter = queryCounter();
         // 同じ内容の読み直しがキャッシュで省かれないように、数える前に揃える。
