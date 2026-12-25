@@ -39,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * Noto Sans CJK サブセット（scripts/subset-noto-cjk.py で再生成）を使う。
  * 本テストは「描画言語ラベル全文字が使用フォントの cmap に収録されている」
  * ことを固定する。ラベル追加やフォント差し替えで欠字が再発したら落ちる。
+ * 定期管理レポートPDFが表示言語で描く managementReport.* も対象（#1338。
+ * 言語別フォントへ切り替えていなかったため zh/ko で欠字になっていた）。
  *
  * <p>実データ（宛名・担当者名）の漢字も対象（PR #961 再review 中1）。
  * サブセット文字集合が JIS X 0208（shift_jis）止まりだったため、
@@ -143,9 +145,9 @@ class PdfFontCoverageGuardTest {
         // 漢字・かな・ハングルが画面上で空白になった。描画画素で固定する。
         PdfFontUtils fonts = new PdfFontUtils(new PdfProperties());
         assertRendered(fonts.resolveCjkFont(Locale.SIMPLIFIED_CHINESE),
-                "发票请求书作业报告书あいうえお");
+                "发票请求书作业报告书月度管理报表销售额あいうえお");
         assertRendered(fonts.resolveCjkFont(Locale.KOREAN),
-                "청구서작업보고서견적서주문확인서");
+                "청구서작업보고서견적서주문확인서월간관리보고서매출");
     }
 
     private static void assertRendered(BaseFont baseFont, String text) throws Exception {
@@ -234,7 +236,7 @@ class PdfFontCoverageGuardTest {
                         + "（scripts/subset-noto-cjk.py で再生成してください）");
     }
 
-    /** messages バンドルの *.pdf.* ラベル値の全文字。 */
+    /** messages バンドルの *.pdf.* と managementReport.* ラベル値の全文字。 */
     private static Set<Integer> labelChars(String resource) throws IOException {
         Properties properties = new Properties();
         try (InputStream in = PdfFontCoverageGuardTest.class.getResourceAsStream(resource)) {
@@ -245,7 +247,7 @@ class PdfFontCoverageGuardTest {
         }
         Set<Integer> chars = new HashSet<>();
         properties.forEach((key, value) -> {
-            if (Pattern.matches("[A-Za-z]+\\.pdf\\..+", String.valueOf(key))) {
+            if (Pattern.matches("([A-Za-z]+\\.pdf\\.|managementReport\\.).+", String.valueOf(key))) {
                 String.valueOf(value).codePoints().forEach(chars::add);
             }
         });
@@ -271,6 +273,9 @@ class PdfFontCoverageGuardTest {
             files.filter(p -> p.getFileName().toString().endsWith(".java"))
                     .forEach(sources::add);
         }
+        // 定期管理レポートPDF（#1338）の日本語既定ラベル等のリテラル
+        sources.add(Path.of("src/main/java/com/ses/service/report/impl/"
+                + "ReportDocumentServiceImpl.java"));
         for (Path file : sources) {
             Matcher matcher = literal.matcher(Files.readString(file, StandardCharsets.UTF_8));
             while (matcher.find()) {

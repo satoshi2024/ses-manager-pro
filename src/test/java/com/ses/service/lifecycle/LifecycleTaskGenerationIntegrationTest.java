@@ -306,7 +306,7 @@ class LifecycleTaskGenerationIntegrationTest {
 
     // ===== fixture =====
 
-    /** 先行依存の無い3タスク（作成時にすべて IN_PROGRESS）の入社案件を作り、ID昇順のタスクを返す。 */
+    /** 先行依存の無い3タスク＋起票時に補う労働条件通知書課題（#1353）の入社案件を作り、ID昇順のタスクを返す。 */
     private List<LifecycleTask> createJoinCaseTasks() {
         LifecycleTemplateDto template = templateService.createTemplate(LifecycleTemplateDto.builder()
                 .templateType("JOIN").name("W3-16b世代検証-" + System.nanoTime())
@@ -318,12 +318,26 @@ class LifecycleTaskGenerationIntegrationTest {
                 .anchorDate(LocalDate.now()).title("W3-16b世代検証").build());
         List<LifecycleTask> tasks = taskMapper.selectByCaseId(created.getId()).stream()
                 .sorted(Comparator.comparing(LifecycleTask::getId)).toList();
-        assertEquals(3, tasks.size());
+        assertEquals(4, tasks.size());
         for (LifecycleTask task : tasks) {
             assertEquals("IN_PROGRESS", task.getStatus());
             assertEquals(0L, generation(task.getId()));
         }
         return tasks;
+    }
+
+    @Test
+    void 入社案件にはテンプレートに無くても労働条件通知書の課題が入る() {
+        List<LifecycleTask> tasks = createJoinCaseTasks();
+        LifecycleTask notice = tasks.stream()
+                .filter(t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))
+                .findFirst().orElseThrow();
+        assertEquals(1, notice.getIsMandatory());
+        assertEquals(1, notice.getIsBlocking());
+        assertEquals("HR", notice.getAssigneeRole());
+        // 交付記録が無い間は完了にできない。
+        assertThrows(BusinessException.class,
+                () -> taskService.completeTask(notice.getId(), admin.getId(), null));
     }
 
     private LifecycleTemplateDto resignationTemplate() {

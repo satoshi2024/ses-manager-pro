@@ -54,6 +54,9 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
     private final LaborConditionService laborConditionService;
     private final LaborNoticeServiceImpl noticeService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CandidateMapper candidateMapper;
+
     @Override
     public List<LaborDeadlineDto> list(Integer withinDays, Boolean noticeRequiredOnly,
                                        Boolean conversionOnly, Boolean undeliveredOnly,
@@ -132,12 +135,21 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                     && !Boolean.TRUE.equals(dto.getConversionApplicable())) {
                 continue;
             }
+            // 未交付の絞り込みは最新版だけでなく全ての版を見る（#1351）。
+            // 今の版が未交付でも先の版を渡してあると漏れるため。移行の版は除く。
             if (Boolean.TRUE.equals(undeliveredOnly)
-                    && (LaborCondition.REASON_MIGRATION.equals(latest.getRevisionReason())
-                    || Boolean.TRUE.equals(dto.getNoticeDelivered()))) {
+                    && entry.getValue().stream()
+                            .filter(v -> !LaborCondition.REASON_MIGRATION
+                                    .equals(v.getRevisionReason()))
+                            .allMatch(v -> deliveredConditionIds.contains(v.getId()))) {
                 continue;
             }
             result.add(dto);
+        }
+        if (Boolean.TRUE.equals(undeliveredOnly) && !manager
+                && withinDays == null && !Boolean.TRUE.equals(noticeRequiredOnly)
+                && !Boolean.TRUE.equals(conversionOnly)) {
+            result.addAll(undeliveredCandidates());
         }
         // 終わりを過ぎた有期で次の版が無い人を一番上へ。次に終了日の近い順。
         result.sort(Comparator
@@ -344,6 +356,64 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
             }
         }
         return sent;
+    }
+
+    /**
+     * 内定候補者（要員登録前）で通知書が未交付の人（#1351）。労働契約を結ぶ日が
+     * 内定の日になるため、要員と同じく渡し漏れの一覧に出す。マネージャーには出さない
+     * （候補者の範囲が定義されておらず、交付状態も見せないため）。
+     */
+    private List<LaborDeadlineDto> undeliveredCandidates() {
+        List<LaborCondition> confirmed = conditionMapper.selectList(
+                new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .eq(LaborCondition::getStatus, LaborCondition.STATUS_CONFIRMED)
+                        .isNull(LaborCondition::getEngineerId)
+                        .isNotNull(LaborCondition::getCandidateId)
+                        .ne(LaborCondition::getRevisionReason,
+                                LaborCondition.REASON_MIGRATION)
+                        .orderByAsc(LaborCondition::getEffectiveFrom)
+                        .orderByAsc(LaborCondition::getId));
+        if (confirmed.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> delivered = deliveryMapper.selectList(
+                        new LambdaQueryWrapper<DocumentDelivery>()
+                                .eq(DocumentDelivery::getTenantId, tenantId())
+                                .in(DocumentDelivery::getLaborConditionId,
+                                        confirmed.stream().map(LaborCondition::getId).toList())
+                                .eq(DocumentDelivery::getDocumentType,
+                                        LaborNoticeServiceImpl.TYPE))
+                .stream().map(DocumentDelivery::getLaborConditionId)
+                .collect(Collectors.toCollection(HashSet::new));
+        Map<Long, List<LaborCondition>> byCandidate = new LinkedHashMap<>();
+        for (LaborCondition condition : confirmed) {
+            byCandidate.computeIfAbsent(condition.getCandidateId(), k -> new ArrayList<>())
+                    .add(condition);
+        }
+        List<LaborDeadlineDto> rows = new ArrayList<>();
+        for (Map.Entry<Long, List<LaborCondition>> entry : byCandidate.entrySet()) {
+            List<LaborCondition> versions = entry.getValue();
+            if (versions.stream().allMatch(v -> delivered.contains(v.getId()))) {
+                continue;
+            }
+            LaborCondition latest = versions.get(versions.size() - 1);
+            LaborDeadlineDto dto = new LaborDeadlineDto();
+            dto.setLaborConditionId(latest.getId());
+            dto.setCandidateId(entry.getKey());
+            if (candidateMapper != null) {
+                com.ses.entity.Candidate candidate =
+                        candidateMapper.selectByIdForTenant(entry.getKey(), tenantId());
+                dto.setCandidateName(candidate == null ? null : candidate.getName());
+            }
+            dto.setTermType(latest.getTermType());
+            dto.setContractStartDate(latest.getContractStartDate());
+            dto.setContractEndDate(latest.getContractEndDate());
+            dto.setNoticeDelivered(false);
+            dto.setOverdue(false);
+            rows.add(dto);
+        }
+        return rows;
     }
 
     private Map<Long, List<LaborCondition>> confirmedByEngineer() {

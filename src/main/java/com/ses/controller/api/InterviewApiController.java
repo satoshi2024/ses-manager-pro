@@ -36,10 +36,11 @@ public class InterviewApiController {
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            @RequestParam(required = false) String subjectName,
             @RequestParam(defaultValue = "1") long current,
             @RequestParam(defaultValue = "20") long size) {
         return ApiResult.success(interviewService.list(subjectType, status, organizerUserId, kind,
-                from, to, current, size));
+                from, to, subjectName, current, size));
     }
 
     @GetMapping("/subjects")

@@ -5,6 +5,11 @@
     function esc(v) { return SES.escapeHtml(v == null ? '' : String(v)); }
     function failed(xhr) { Toast.error((xhr && xhr.responseJSON && xhr.responseJSON.message) || t('common.msg.networkError')); }
     function label(prefix, code) { return code == null || code === '' ? '' : t(prefix + code); }
+    // 内部形式（2026-12-25T20:48:20）を画面の形（2026/12/25 20:48）にする（#1337）。
+    function dateTime(value) {
+        if (!value) { return ''; }
+        return String(value).replace('T', ' ').slice(0, 16).replace(/-/g, '/');
+    }
     function card(title, body) {
         return '<div class="card mb-3"><div class="card-body"><h6 class="fw-bold">' + esc(title) + '</h6>' + body + '</div></div>';
     }
@@ -38,7 +43,7 @@
             var interviewRows = (data.interviews || []).map(function (v) {
                 var i = v.interview;
                 return '<tr><td>' + esc(label('health.trigger.', i.triggerType)) + '</td><td>' + esc(label('health.interviewStatus.', i.status)) + '</td><td>'
-                    + esc(i.scheduledAt) + '</td><td>' + esc(i.implementedDate) + '</td><td>'
+                    + esc(dateTime(i.scheduledAt)) + '</td><td>' + esc(i.implementedDate) + '</td><td>'
                     + (i.requestedFlag === 1 || i.implementedDate || ['IMPLEMENTED', 'OPINION_HEARD', 'MEASURED'].indexOf(i.status) >= 0 ? '' : '<button class="btn btn-sm btn-outline-primary" data-request="' + i.id + '">' + esc(t('health.profile.requestInterview')) + '</button>')
                     + '</td></tr>';
             });
@@ -47,7 +52,7 @@
                     + '</td><td>' + esc(label('health.yesNo.', v.target.takenFlag)) + '</td></tr>';
             });
             var logRows = (data.accessLogs || []).map(function (log) {
-                return '<tr><td>' + esc(log.createdAt) + '</td><td>' + esc(log.actorName) + '</td><td>'
+                return '<tr><td>' + esc(dateTime(log.createdAt)) + '</td><td>' + esc(log.actorName) + '</td><td>'
                     + esc(label('health.accessCategory.', log.category)) + '</td><td>' + esc(label('health.accessAction.', log.actionKind)) + '</td></tr>';
             });
             $('#profileHealthMain').html(
@@ -69,8 +74,13 @@
             });
             $('#profileHealthMain').off('submit', '[data-submit-doc]').on('submit', '[data-submit-doc]', function (e) {
                 e.preventDefault();
+                var file = $(this).find('input[type=file]')[0].files[0];
+                if (!file || !file.size || !/\.pdf$/i.test(file.name || '')) {
+                    Toast.error(t('health.document.pdfOnly')); return;
+                }
+                if (file.size > 10 * 1024 * 1024) { Toast.error(t('health.document.tooLarge')); return; }
                 var fd = new FormData();
-                fd.append('file', $(this).find('input[type=file]')[0].files[0]);
+                fd.append('file', file);
                 $.ajax({url: '/api/profile/health/checkups/' + $(this).attr('data-submit-doc') + '/submit-document',
                     method: 'POST', data: fd, processData: false, contentType: false})
                     .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);

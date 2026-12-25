@@ -632,6 +632,20 @@ public class HealthServiceImpl {
         if (documentService == null) {
             throw BusinessException.of(500, "error.health.documentUnavailable");
         }
+        // 個人票・報告書はPDFだけ（#1379）。拡張子・MIMEではなく中身（%PDF-と%%EOF）で確かめ、
+        // 空ファイルも「保存しました」にせず断る。
+        byte[] content;
+        try {
+            content = file == null ? null : file.getBytes();
+        } catch (IOException e) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
+        String originalName = file == null ? null : file.getOriginalFilename();
+        if (content == null || content.length == 0
+                || originalName == null || !originalName.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed("pdf", content)) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
         String direction = documentType.equals("HEALTH_POLICY") || documentType.equals("HEALTH_STRESS_RULE")
                 ? "INTERNAL" : "INCOMING";
         DocumentRegisterRequest request = DocumentRegisterRequest.builder()
@@ -643,10 +657,10 @@ public class HealthServiceImpl {
                 .transactionDate(today())
                 .businessKey("HEALTH:" + documentType + ":" + java.util.UUID.randomUUID())
                 .versionDiscriminator("v1")
-                .originalName(file.getOriginalFilename() == null ? "health.pdf" : file.getOriginalFilename())
-                .contentType(file.getContentType() == null ? "application/pdf" : file.getContentType())
+                .originalName(originalName)
+                .contentType("application/pdf")
                 .build();
-        try (InputStream in = file.getInputStream()) {
+        try (InputStream in = new java.io.ByteArrayInputStream(content)) {
             return documentService.registerReceived(request, in).getId();
         } catch (IOException e) {
             throw BusinessException.of(400, "error.health.documentInvalid");
@@ -822,6 +836,12 @@ public class HealthServiceImpl {
                 .stream().filter(item -> HealthRules.itemValidOn(item, date)).toList();
     }
 
+    /** 受診日で切り替わる項目定義（#1357）。画面が受診日の変更に追随するために使う。 */
+    public List<HealthCheckupItemDef> itemDefsForDate(LocalDate date) {
+        require(CHECKUP_VIEW);
+        return itemDefs(date == null ? today() : date);
+    }
+
     private HealthDtos.CheckupView checkupView(HealthCheckup checkup, boolean withItems) {
         HealthWorker worker = workerMapper.selectById(checkup.getWorkerId());
         List<HealthCheckupItemResult> items = withItems
@@ -890,18 +910,43 @@ public class HealthServiceImpl {
 
     /** 年度の予定を作る前に、対象者と対象外を見せる。 */
     public HealthDtos.PlanPreview checkupPlanPreview(Long workplaceId, String checkupType) {
+        return checkupPlanPreview(workplaceId, checkupType, null);
+    }
+
+    public HealthDtos.PlanPreview checkupPlanPreview(Long workplaceId, String checkupType,
+                                                     Integer fiscalYear) {
         require(CHECKUP_VIEW);
+        String type = checkupType == null ? "PERIODIC" : checkupType;
+        int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
         List<HealthDtos.WorkerView> targets = new ArrayList<>();
         List<HealthDtos.WorkerView> excluded = new ArrayList<>();
         for (HealthDtos.WorkerView view : workers(workplaceId)) {
-            boolean eligible = switch (checkupType == null ? "PERIODIC" : checkupType) {
+            boolean eligible = switch (type) {
                 case "SPECIFIC" -> "ELIGIBLE".equals(view.specificEligibility());
-                case "HIRE" -> view.worker().getRetirementDate() == null;
+                // 雇入れ時は新しく入った人だけ（#1355）。対象年度（4月〜翌3月）に入社した人と、
+                // 年度開始の直前3か月に入社してまだ手配できていない人を対象にし、
+                // 何年も前に入社した人に期限超過の予定を作らない。入社日不明も対象にしない。
+                case "HIRE" -> hireCheckupEligible(view.worker(), year);
                 default -> "ELIGIBLE".equals(view.checkupEligibility());
             };
             (eligible ? targets : excluded).add(view);
         }
-        return new HealthDtos.PlanPreview(targets, excluded);
+        // 既に計画がある人を画面で分かるようにする（#1344）。
+        List<Long> alreadyPlanned = checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
+                        .eq(HealthCheckup::getTenantId, tenantId())
+                        .eq(HealthCheckup::getCheckupType, type)
+                        .eq(HealthCheckup::getFiscalYear, year))
+                .stream().map(HealthCheckup::getWorkerId).distinct().toList();
+        return new HealthDtos.PlanPreview(targets, excluded, alreadyPlanned);
+    }
+
+    private boolean hireCheckupEligible(HealthWorker worker, int fiscalYear) {
+        if (worker.getRetirementDate() != null || worker.getHireDate() == null) {
+            return false;
+        }
+        LocalDate from = LocalDate.of(fiscalYear, 4, 1).minusMonths(3);
+        LocalDate to = LocalDate.of(fiscalYear + 1, 3, 31);
+        return !worker.getHireDate().isBefore(from) && !worker.getHireDate().isAfter(to);
     }
 
     /**
@@ -916,7 +961,7 @@ public class HealthServiceImpl {
         String type = StringUtils.hasText(checkupType) ? checkupType : "PERIODIC";
         int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
         int created = 0;
-        for (HealthDtos.WorkerView view : checkupPlanPreview(workplaceId, type).targets()) {
+        for (HealthDtos.WorkerView view : checkupPlanPreview(workplaceId, type, year).targets()) {
             HealthWorker worker = view.worker();
             List<HealthCheckup> existingRows = checkupMapper.selectList(
                     new LambdaQueryWrapper<HealthCheckup>()
@@ -998,6 +1043,10 @@ public class HealthServiceImpl {
             throw BusinessException.of(400, "error.health.checkupInvalid");
         }
         HealthWorker worker = requireWorker(input.getWorkerId());
+        // 個人票の登録で空ファイルを選んだら、黙って保存せず断る（#1379）。
+        if (file != null && file.isEmpty()) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
         // 文書番号は画面から受け取らない（高4）。アップロード時だけサーバーが入れ、
         // 更新時は既存行の値を引き継ぐ。本人提出の番号・状態も画面からは変えられない。
         input.setDocumentId(null);
@@ -1031,6 +1080,18 @@ public class HealthServiceImpl {
         if (enteredItems != null) {
             validateCheckupItems(input, worker, enteredItems);
         }
+        // 項目は「送られた一覧が全部」の意味にする（#1362）。未入力に戻した項目は
+        // 一覧から外れるので、保存時に既存行を消す。items が null のときだけ既存を残す。
+        // 完了判定は、画面の上の所見だけでなく項目ごとの所見も見る（#1361b）。
+        List<HealthCheckupItemResult> effectiveItems = enteredItems != null ? enteredItems
+                : input.getId() == null ? List.of()
+                : itemResultMapper.selectList(new LambdaQueryWrapper<HealthCheckupItemResult>()
+                        .eq(HealthCheckupItemResult::getTenantId, tenantId())
+                        .eq(HealthCheckupItemResult::getCheckupId, input.getId()));
+        if (effectiveItems.stream().anyMatch(item -> Integer.valueOf(1).equals(item.getFindingFlag()))) {
+            // 項目に所見ありがあるのに全体が空・なしだと、意見待ちから漏れる。安全側に倒す。
+            input.setFindingFlag(1);
+        }
         input.setTenantId(tenantId());
         if (input.getWorkplaceId() == null) {
             input.setWorkplaceId(worker.getWorkplaceId());
@@ -1038,9 +1099,12 @@ public class HealthServiceImpl {
         if (input.getStatus() == null) {
             input.setStatus(input.getTakenDate() != null ? "TAKEN" : "UNBOOKED");
         }
-        if (Integer.valueOf(1).equals(input.getFindingFlag()) && input.getTakenDate() != null
-                && input.getOpinionDueDate() == null) {
+        // 意見期限は受診日から毎回計算し直す（#1360）。画面が読んだ古い値を送り返しても残らない。
+        if (Integer.valueOf(1).equals(input.getFindingFlag()) && input.getTakenDate() != null) {
             input.setOpinionDueDate(HealthRules.opinionDueDate(input.getTakenDate()));
+        } else {
+            // 所見なし、または受診日が無いときは古い期限を残さない。
+            input.setOpinionDueDate(null);
         }
         validateCheckupCompletion(input);
         if (file != null && !file.isEmpty()) {
@@ -1056,6 +1120,11 @@ public class HealthServiceImpl {
             if (input.getSubmittedDocumentId() == null) {
                 input.setSubmittedDocumentId(existing.getSubmittedDocumentId());
                 input.setSubmittedStatus(existing.getSubmittedStatus());
+            }
+            // 就業制限の文は共有操作でだけ変える。版を持たない保存で古い文に
+            // 戻したり消したりできないよう、既存値を引き継ぐ（#1366）。
+            if (input.getVersion() == null) {
+                input.setRestrictionNote(existing.getRestrictionNote());
             }
             if (input.getVersion() != null && !input.getVersion().equals(existing.getVersion())) {
 
@@ -1089,6 +1158,17 @@ public class HealthServiceImpl {
                     itemResultMapper.updateById(item);
                 }
             }
+            // 未入力に戻された項目の行を消す（#1362）。報告集計にも残らない。
+            Set<String> enteredCodes = enteredItems.stream()
+                    .map(HealthCheckupItemResult::getItemCode).collect(Collectors.toSet());
+            for (HealthCheckupItemResult existing : itemResultMapper.selectList(
+                    new LambdaQueryWrapper<HealthCheckupItemResult>()
+                            .eq(HealthCheckupItemResult::getTenantId, tenantId())
+                            .eq(HealthCheckupItemResult::getCheckupId, input.getId()))) {
+                if (!enteredCodes.contains(existing.getItemCode())) {
+                    itemResultMapper.deleteById(existing.getId());
+                }
+            }
         }
         audit("HEALTH_CHECKUP_SAVED", "HEALTH_CHECKUP", input.getId());
         return input;
@@ -1102,7 +1182,7 @@ public class HealthServiceImpl {
         for (HealthCheckupItemResult item : items) {
             HealthCheckupItemDef def = defs.get(item.getItemCode());
             if (def == null) {
-                throw BusinessException.of(400, "error.health.itemNotValidOnDate");
+                throw BusinessException.of(400, "error.health.itemNotValidOnDate", item.getItemCode());
             }
             if ("OMITTED_BY_DOCTOR".equals(item.getResultStatus())) {
                 // 雇入れ時では医師の判断で省けない。
@@ -1126,11 +1206,21 @@ public class HealthServiceImpl {
         if (!"COMPLETED".equals(input.getStatus())) {
             return;
         }
+        // 中身がそろわない完了を止める（#1361）。受診日・所見の有無・本人通知が前提で、
+        // 所見ありは医師の意見の文・医師名・聞いた日・措置までそろって初めて完了。
+        if (input.getTakenDate() == null) {
+            throw BusinessException.of(400, "error.health.takenDateRequired");
+        }
+        if (input.getFindingFlag() == null) {
+            throw BusinessException.of(400, "error.health.findingRequired");
+        }
         if (input.getNotifiedDate() == null) {
             throw BusinessException.of(400, "error.health.notifiedDateRequired");
         }
         if (Integer.valueOf(1).equals(input.getFindingFlag())
-                && (input.getOpinionDate() == null || !StringUtils.hasText(input.getMeasureText()))) {
+                && (input.getOpinionDate() == null || !StringUtils.hasText(input.getDoctorOpinion())
+                || !StringUtils.hasText(input.getDoctorName())
+                || !StringUtils.hasText(input.getMeasureText()))) {
             throw BusinessException.of(400, "error.health.opinionAndMeasureRequired");
         }
     }
@@ -1147,10 +1237,15 @@ public class HealthServiceImpl {
             throw BusinessException.of(400, "error.health.documentInvalid");
         }
         Long documentId = registerHealthDocument("HEALTH_CHECKUP_RECORD", file, own.getEngineerId());
-        checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
+        // 版を上げて、開いたままの古い窓の保存が提出を上書きしないようにする（#1366と同型）。
+        if (checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
                 .eq("id", checkup.getId()).eq("tenant_id", tenantId())
+                .eq("version", checkup.getVersion())
                 .set("submitted_document_id", documentId).set("submitted_status", "PENDING")
-                .set("updated_at", LocalDateTime.now(clock)));
+                .set("version", checkup.getVersion() == null ? 1 : checkup.getVersion() + 1)
+                .set("updated_at", LocalDateTime.now(clock))) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         // 提出のたびに文書が新しくなるので、差し戻し後の出し直しも担当者へ届く。
         notifyOfficers("health-checkup-submitted:" + checkup.getId() + ":" + documentId);
         return requireCheckup(checkupId);
@@ -1166,12 +1261,16 @@ public class HealthServiceImpl {
         }
         UpdateWrapper<HealthCheckup> update = new UpdateWrapper<HealthCheckup>()
                 .eq("id", checkup.getId()).eq("tenant_id", tenantId())
+                .eq("version", checkup.getVersion())
                 .set("submitted_status", confirm ? "CONFIRMED" : "REJECTED")
+                .set("version", checkup.getVersion() == null ? 1 : checkup.getVersion() + 1)
                 .set("updated_at", LocalDateTime.now(clock));
         if (confirm) {
             update.set("document_id", checkup.getSubmittedDocumentId());
         }
-        checkupMapper.update(null, update);
+        if (checkupMapper.update(null, update) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         audit("HEALTH_CHECKUP_SUBMISSION_" + (confirm ? "CONFIRMED" : "REJECTED"),
                 "HEALTH_CHECKUP", checkupId);
         return requireCheckup(checkupId);
@@ -1180,20 +1279,34 @@ public class HealthServiceImpl {
     /**
      * CSV取込み（対象者番号・受診日・機関・項目ごとの した/所見）。
      * 先に全行を確かめ、1行でも間違いがあれば1件も入れない。数値の列は拒む。
+     * 悪い行・列は行番号と列名で知らせる（#1374）。対象外の人（#1373）と
+     * 完了済みの記録（#1378）は取り込まない。所見だけあって実施が無い列は
+     * 黙って捨てずに断る（#1377）。所見が分からないときは「なし」にしない。
      */
-    @Transactional(rollbackFor = Exception.class)
-    public HealthDtos.CsvImportResult importCheckupCsv(String csvText, Integer fiscalYear) {
+    private record ParsedCheckupCsvRow(int rowNumber, HealthWorker worker, LocalDate taken,
+                                       String institution, List<HealthCheckupItemResult> items,
+                                       Integer findingFlag, HealthCheckup existing) {
+    }
+
+    private List<ParsedCheckupCsvRow> parseCheckupCsv(String csvText, Integer fiscalYear) {
         require(CHECKUP_EDIT);
         requireEffectivePolicy();
+        // Shift_JIS等をUTF-8として読んだ跡（置換文字）があれば、文字化けを保存せず断る（#1375）。
+        if (csvText != null && csvText.indexOf('\uFFFD') >= 0) {
+            throw BusinessException.of(400, "error.health.csvEncoding");
+        }
         List<List<String>> rows = parseCsv(csvText);
         if (rows.size() < 2) {
             throw BusinessException.of(400, "error.health.csvInvalid");
         }
         List<String> header = rows.get(0);
         List<String> base = List.of("worker_id", "taken_date", "institution_name");
-        Set<String> itemCodes = itemDefs(today()).stream()
-                .map(HealthCheckupItemDef::getItemCode).collect(Collectors.toSet());
-        // 許可する列: 基本3列 + <項目>_done / <項目>_finding。それ以外（数値の列等）は全体を拒む。
+        // 項目コードは受診日で切り替わるため、既知コードは全期間分を許可し、
+        // 受診日に有効かどうかは保存時の validateCheckupItems が確かめる。
+        Set<String> itemCodes = itemDefMapper.selectList(new LambdaQueryWrapper<HealthCheckupItemDef>()
+                        .eq(HealthCheckupItemDef::getTenantId, tenantId()))
+                .stream().map(HealthCheckupItemDef::getItemCode)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
         Set<String> seen = new LinkedHashSet<>();
         for (String column : header) {
             String name = column.trim();
@@ -1201,25 +1314,23 @@ public class HealthServiceImpl {
                     || (name.endsWith("_done") && itemCodes.contains(name.substring(0, name.length() - 5)))
                     || (name.endsWith("_finding") && itemCodes.contains(name.substring(0, name.length() - 8)));
             if (!ok || !seen.add(name)) {
-                throw BusinessException.of(400, "error.health.csvUnknownColumn");
+                throw BusinessException.of(400, "error.health.csvUnknownColumnDetail", name);
             }
         }
         if (!seen.containsAll(base)) {
             throw BusinessException.of(400, "error.health.csvInvalid");
         }
         int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
-        record Parsed(HealthWorker worker, LocalDate taken, String institution,
-                      List<HealthCheckupItemResult> items) {
-        }
-        List<Parsed> parsed = new ArrayList<>();
+        List<ParsedCheckupCsvRow> parsed = new ArrayList<>();
         Set<Long> seenWorkers = new LinkedHashSet<>();
         for (int i = 1; i < rows.size(); i++) {
+            int rowNumber = i + 1;
             List<String> row = rows.get(i);
             if (row.stream().allMatch(v -> v == null || v.isBlank())) {
                 continue;
             }
             if (row.size() != header.size()) {
-                throw BusinessException.of(400, "error.health.csvInvalid");
+                throw BusinessException.of(400, "error.health.csvRowInvalid", rowNumber);
             }
             Map<String, String> values = new LinkedHashMap<>();
             for (int c = 0; c < header.size(); c++) {
@@ -1231,36 +1342,115 @@ public class HealthServiceImpl {
                 workerId = Long.valueOf(values.get("worker_id"));
                 taken = LocalDate.parse(values.get("taken_date"));
             } catch (RuntimeException e) {
-                throw BusinessException.of(400, "error.health.csvInvalid");
+                throw BusinessException.of(400, "error.health.csvRowInvalid", rowNumber);
             }
             if (!seenWorkers.add(workerId)) {
-                throw BusinessException.of(400, "error.health.csvDuplicateWorker");
+                throw BusinessException.of(400, "error.health.csvDuplicateWorkerDetail",
+                        rowNumber, workerId);
             }
-            HealthWorker worker = requireWorker(workerId);
+            HealthWorker worker;
+            try {
+                worker = requireWorker(workerId);
+            } catch (BusinessException e) {
+                throw BusinessException.of(400, "error.health.csvWorkerNotFound",
+                        rowNumber, workerId);
+            }
+            // 対象外の人の記録を作らない（#1373）。
+            if (!"ELIGIBLE".equals(workerView(worker).checkupEligibility())) {
+                throw BusinessException.of(400, "error.health.csvWorkerIneligible",
+                        rowNumber, workerId);
+            }
+            HealthCheckup existing = checkupMapper.selectOne(new LambdaQueryWrapper<HealthCheckup>()
+                    .eq(HealthCheckup::getTenantId, tenantId())
+                    .eq(HealthCheckup::getWorkerId, worker.getId())
+                    .eq(HealthCheckup::getCheckupType, "PERIODIC")
+                    .eq(HealthCheckup::getFiscalYear, year));
+            // 完了済み・対象外にした記録を黙って戻さない（#1378）。
+            if (existing != null && Set.of("COMPLETED", "EXCLUDED").contains(existing.getStatus())) {
+                throw BusinessException.of(400, "error.health.csvCompleted",
+                        rowNumber, workerId);
+            }
             List<HealthCheckupItemResult> items = new ArrayList<>();
             for (String code : itemCodes) {
                 String done = values.get(code + "_done");
-                if (done == null || done.isBlank()) {
+                String finding = values.get(code + "_finding");
+                boolean doneEntered = done != null && !done.isBlank();
+                boolean findingEntered = finding != null && !finding.isBlank();
+                if (!doneEntered) {
+                    if (findingEntered) {
+                        // 所見ありを黙って捨てて「なし」にしない（#1377）。
+                        throw BusinessException.of(400, "error.health.csvFindingWithoutDone",
+                                rowNumber, code + "_finding");
+                    }
                     continue;
+                }
+                if (!"1".equals(done) && !"DONE".equalsIgnoreCase(done)) {
+                    throw BusinessException.of(400, "error.health.csvDoneInvalid",
+                            rowNumber, code + "_done");
+                }
+                Integer findingFlag = null;
+                if (findingEntered) {
+                    if ("1".equals(finding)) {
+                        findingFlag = 1;
+                    } else if ("0".equals(finding)) {
+                        findingFlag = 0;
+                    } else {
+                        // 空・列なしは未入力。0/1以外は行と列を示して断る（#1376）。
+                        throw BusinessException.of(400, "error.health.csvFindingInvalid",
+                                rowNumber, code + "_finding");
+                    }
                 }
                 HealthCheckupItemResult item = new HealthCheckupItemResult();
                 item.setItemCode(code);
-                item.setResultStatus("1".equals(done) || "DONE".equalsIgnoreCase(done) ? "DONE" : null);
-                if (item.getResultStatus() == null) {
-                    throw BusinessException.of(400, "error.health.csvInvalid");
-                }
-                String finding = values.get(code + "_finding");
-                item.setFindingFlag("1".equals(finding) ? 1 : "0".equals(finding) ? 0 : null);
+                item.setResultStatus("DONE");
+                item.setFindingFlag(findingFlag);
                 items.add(item);
             }
-            parsed.add(new Parsed(worker, taken, values.get("institution_name"), items));
+            // 受診日に有効でない項目は確認（preview）の時点で断る。取込み時だけ
+            // 断ると、確認を通った内容が取り込めないことになる（#1374・#1357）。
+            Set<String> validCodes = itemDefs(taken).stream()
+                    .map(HealthCheckupItemDef::getItemCode).collect(Collectors.toSet());
+            for (HealthCheckupItemResult item : items) {
+                if (!validCodes.contains(item.getItemCode())) {
+                    throw BusinessException.of(400, "error.health.itemNotValidOnDate",
+                            item.getItemCode());
+                }
+            }
+            Integer findingFlag;
+            if (items.stream().anyMatch(item -> Integer.valueOf(1).equals(item.getFindingFlag()))) {
+                findingFlag = 1;
+            } else if (!items.isEmpty()
+                    && items.stream().allMatch(item -> item.getFindingFlag() != null)) {
+                findingFlag = 0;
+            } else {
+                // 項目が無い・所見が空のときは分からないので「なし」にしない（#1377）。
+                findingFlag = null;
+            }
+            parsed.add(new ParsedCheckupCsvRow(rowNumber, worker, taken,
+                    values.get("institution_name"), items, findingFlag, existing));
         }
-        for (Parsed row : parsed) {
-            HealthCheckup checkup = checkupMapper.selectOne(new LambdaQueryWrapper<HealthCheckup>()
-                    .eq(HealthCheckup::getTenantId, tenantId())
-                    .eq(HealthCheckup::getWorkerId, row.worker().getId())
-                    .eq(HealthCheckup::getCheckupType, "PERIODIC")
-                    .eq(HealthCheckup::getFiscalYear, year));
+        if (parsed.isEmpty()) {
+            throw BusinessException.of(400, "error.health.csvInvalid");
+        }
+        return parsed;
+    }
+
+    /** 取込み前の確認（#1374）。検証だけ行い、1件も入れない。 */
+    public HealthDtos.CsvPreview previewCheckupCsv(String csvText, Integer fiscalYear) {
+        return new HealthDtos.CsvPreview(parseCheckupCsv(csvText, fiscalYear).stream()
+                .map(row -> new HealthDtos.CsvPreviewRow(row.worker().getId(),
+                        row.worker().getDisplayName(), row.taken(), row.institution(),
+                        row.items().size(), row.findingFlag(),
+                        row.existing() == null ? null : row.existing().getStatus()))
+                .toList());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public HealthDtos.CsvImportResult importCheckupCsv(String csvText, Integer fiscalYear) {
+        List<ParsedCheckupCsvRow> parsed = parseCheckupCsv(csvText, fiscalYear);
+        int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
+        for (ParsedCheckupCsvRow row : parsed) {
+            HealthCheckup checkup = row.existing();
             if (checkup == null) {
                 checkup = new HealthCheckup();
                 checkup.setWorkerId(row.worker().getId());
@@ -1271,8 +1461,7 @@ public class HealthServiceImpl {
             checkup.setInstitutionName(row.institution());
             checkup.setStatus("RESULT_RECEIVED");
             checkup.setResultReceivedDate(today());
-            checkup.setFindingFlag(row.items().stream()
-                    .anyMatch(item -> Integer.valueOf(1).equals(item.getFindingFlag())) ? 1 : 0);
+            checkup.setFindingFlag(row.findingFlag());
             saveCheckupInternal(checkup, row.items());
         }
         audit("HEALTH_CHECKUP_CSV_IMPORTED", "HEALTH_CHECKUP", null);
@@ -1414,10 +1603,16 @@ public class HealthServiceImpl {
                 || !"マネージャー".equals(manager.getRole()) || !Integer.valueOf(1).equals(manager.getStatus())) {
             throw BusinessException.of(400, "error.health.managerInvalid");
         }
-        checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
+        // 版を上げる（#1366）。共有前に開いていた窓が保存すると版違いで断られ、
+        // 伝えた制限の文が黙って消えない。
+        if (checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
                 .eq("id", checkup.getId()).eq("tenant_id", tenantId())
+                .eq("version", checkup.getVersion())
                 .set("restriction_note", restrictionNote.trim())
-                .set("updated_at", LocalDateTime.now(clock)));
+                .set("version", checkup.getVersion() == null ? 1 : checkup.getVersion() + 1)
+                .set("updated_at", LocalDateTime.now(clock))) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         // 伝えるのは制限の文だけ（対象者名・理由・結果は入れない）。誰の制限かは担当者が別途伝える。
         // マネージャーは健康の画面を開けないので、リンクは付けない（本文に全部ある）。
         String text = com.ses.service.notification.NotificationMessageText

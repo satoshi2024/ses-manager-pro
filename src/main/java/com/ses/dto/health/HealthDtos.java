@@ -45,7 +45,17 @@ public final class HealthDtos {
     public record CheckupListView(CheckupSummary summary, List<CheckupView> checkups) {
     }
 
-    public record PlanPreview(List<WorkerView> targets, List<WorkerView> excluded) {
+    public record PlanPreview(List<WorkerView> targets, List<WorkerView> excluded,
+                              List<Long> alreadyPlannedWorkerIds) {
+    }
+
+    /** CSV取込み前の確認（#1374）。取り込む前に行と現在の状態を見せる。 */
+    public record CsvPreviewRow(Long workerId, String workerName, LocalDate takenDate,
+                                String institutionName, int itemCount, Integer findingFlag,
+                                String existingStatus) {
+    }
+
+    public record CsvPreview(List<CsvPreviewRow> rows) {
     }
 
     public record ItemAggregate(String itemCode, String itemName, long doneCount, long findingCount) {

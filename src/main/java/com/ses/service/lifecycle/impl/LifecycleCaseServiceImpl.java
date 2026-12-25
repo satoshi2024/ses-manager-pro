@@ -196,6 +196,33 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .filter(t -> isTargetEmploymentMatch(t.getTargetEmploymentTypes(), empType))
                 .collect(Collectors.toList());
 
+        // 入社案件には労働条件通知書の交付課題を必ず入れる（#1353）。既存テンプレートに
+        // 定義が無くても起票時に補い、定義がある場合（雇用形態で対象外の場合を含む）は
+        // テンプレートの定義を尊重して重ねない。BPは通知書の対象外のため入れない。
+        // 完了時は交付記録が無いと完了にできない（LifecycleTaskServiceImpl）。
+        if (lifecycleType == LifecycleType.JOIN && !"BP".equals(empType)
+                && rawTplTasks.stream().noneMatch(
+                        t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))) {
+            tplTasks = new ArrayList<>(tplTasks);
+            tplTasks.add(LifecycleTemplateTask.builder()
+                    .templateId(template.getId())
+                    .taskCode("LABOR_CONDITION_NOTICE_DELIVERY")
+                    .taskName("労働条件通知書を渡す")
+                    .description("確定した労働条件の版から労働条件通知書を作って本人へ渡し、"
+                            + "交付の記録を残す。")
+                    .relativeDueDays(0)
+                    .assigneeRule("ROLE")
+                    .assigneeRuleValue("HR")
+                    .isMandatory(1)
+                    .isBlocking(1)
+                    .evidenceType("NONE")
+                    .isEngineerVisible(0)
+                    .sortOrder(tplTasks.stream()
+                            .map(t -> t.getSortOrder() == null ? 0 : t.getSortOrder())
+                            .max(Integer::compareTo).orElse(0) + 1)
+                    .build());
+        }
+
         List<LifecycleTemplateTaskDep> rawTplDeps = templateTaskDepMapper.selectByTemplateId(template.getId());
         Set<String> activeTaskCodes = tplTasks.stream().map(LifecycleTemplateTask::getTaskCode).collect(Collectors.toSet());
         List<LifecycleTemplateTaskDep> tplDeps = rawTplDeps.stream()
@@ -470,6 +497,9 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .filter(t -> t.getSortOrder() != null)
                 .collect(Collectors.toMap(LifecycleTemplateTask::getTaskCode, LifecycleTemplateTask::getSortOrder,
                         (left, right) -> left));
+
+        // 起票時に補った課題（#1353）はテンプレート定義に無いため、最後に並べる。
+        stepOrderByTaskCode.putIfAbsent("LABOR_CONDITION_NOTICE_DELIVERY", Integer.MAX_VALUE);
 
         int total = 0;
         int completed = 0;

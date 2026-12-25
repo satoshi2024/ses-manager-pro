@@ -12,6 +12,9 @@ public class LaborDeadlineDto {
     private Long laborConditionId;
     private Long engineerId;
     private String engineerName;
+    /** 内定候補者（要員登録前）の行だけに入る（#1351）。 */
+    private Long candidateId;
+    private String candidateName;
     private String termType;
     private LocalDate contractStartDate;
     private LocalDate contractEndDate;

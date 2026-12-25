@@ -12,6 +12,11 @@ public interface InterviewService {
     Page<InterviewDto> list(String subjectType, String status, Long organizerUserId, String kind,
                             LocalDateTime from, LocalDateTime to, long current, long size);
 
+    /** 対象の名前（要員・候補者・案件）でも絞り込める一覧（#1345）。 */
+    Page<InterviewDto> list(String subjectType, String status, Long organizerUserId, String kind,
+                            LocalDateTime from, LocalDateTime to, String subjectName,
+                            long current, long size);
+
     InterviewDto detail(Long id);
 
     /** 面談の対象を名前で選ぶための候補。見える範囲は一覧と同じ。 */
@@ -90,7 +95,7 @@ public interface InterviewService {
                         String meetingUrl, String status, Long organizerUserId, String internalMemo,
                         String resultMemo, String calendarUid, Integer calendarSequence, Integer version,
                         List<ParticipantDto> participants, List<String> warnings,
-                        Long lastMailDeliveryId, String lastMailStatus, String subjectName) {
+                        Long lastMailDeliveryId, String lastMailStatus, String subjectName, String organizerName) {
     }
 
     record SubjectOption(Long id, String name) {

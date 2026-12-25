@@ -285,7 +285,9 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
         try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4, 36, 36, 36, 36);
             PdfWriter.getInstance(document, output);
-            BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+            // #1338: 表示言語のラベルを描くため言語別フォントを使う。日本語フォント
+            // （ipaexg）は簡体字の一部とハングル全てを欠くため、zh/ko PDFで欠字になっていた。
+            BaseFont baseFont = pdfFontUtils.resolveCjkFont(locale);
             Font font = new Font(baseFont, 9, Font.NORMAL);
             Font titleFont = new Font(baseFont, 15, Font.BOLD);
             document.open();

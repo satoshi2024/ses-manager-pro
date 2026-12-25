@@ -212,7 +212,7 @@ SES.lifecycle = {
         const engSelect = document.getElementById('createEngineerId');
         if (engSelect && engSelect.children.length <= 1) {
             try {
-                const page = await SES.api.get('/api/engineers', { size: 500 });
+                const page = await SES.api.get('/api/engineers', { size: 500, includeResigned: true });
                 if (page && page.records) {
                     let opts = '<option value="">' + this.msg('lifecycle.create.engineerPlaceholder', '要員を選択してください') + '</option>';
                     page.records.forEach(e => {

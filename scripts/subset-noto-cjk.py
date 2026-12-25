@@ -12,7 +12,10 @@ src/main/resources/fonts/ に同梱する。ja/en は従来どおり ipaexg.ttf�
         一般句読点・通貨・文字様記号・矢印・囲み英数字 /
         CJK記号・かな・囲みCJK・互換漢字・全角半角 /
         全 messages*.properties の *.pdf.* ラベル全文字 /
-        *PdfServiceImpl.java の文字列リテラル中の非ASCII文字 /
+        全 messages*.properties の managementReport.* ラベル全文字
+        （定期管理レポートPDFが表示言語で描く。#1338） /
+        *PdfServiceImpl.java と ReportDocumentServiceImpl.java の
+        文字列リテラル中の非ASCII文字 /
         ipaexg.ttf の cmap 全文字（漢字・記号等。JIS X 0208 外の
         人名漢字「髙」「濵」「瀨」「桒」「栁」「彅」やローマ数字等は
         shift_jis 集合に無く、ja で出る宛名が zh/ko で欠字になって
@@ -77,14 +80,21 @@ def common_chars():
     chars = set()
     for lo, hi in COMMON_RANGES:
         chars.update(range(lo, hi + 1))
-    # 描画言語ラベル全文字（4バンドルの *.pdf.* 値）
+    # 描画言語ラベル全文字（4バンドルの *.pdf.* 値）。
+    # 定期管理レポートPDF（#1338）は managementReport.* を表示言語で描くため、
+    # こちらも4バンドル分を共通収録する（実データの他言語文字でも欠字にしない）。
     for bundle in ROOT.glob("src/main/resources/messages*.properties"):
         for line in bundle.read_text(encoding="utf-8").splitlines():
-            if re.match(r"[A-Za-z]+\.pdf\.", line) and "=" in line:
+            if re.match(r"([A-Za-z]+\.pdf\.|managementReport\.)", line) \
+                    and "=" in line:
                 chars.update(ord(ch) for ch in line.split("=", 1)[1])
     # 帳票PDF実装のハードコード文字列（zh/ko の件名等）と、
     # 共通帳票部品（再発行印・日付書式等の zh/ko 文字列）
-    for impl in ROOT.glob("src/main/java/com/ses/service/impl/*PdfServiceImpl.java"):
+    pdf_impls = list(ROOT.glob(
+        "src/main/java/com/ses/service/impl/*PdfServiceImpl.java"))
+    pdf_impls.append(ROOT / "src/main/java/com/ses/service/report/impl"
+                     / "ReportDocumentServiceImpl.java")
+    for impl in pdf_impls:
         chars.update(ord(ch) for ch in impl.read_text(encoding="utf-8")
                      if ord(ch) > 0x7F)
     for form in ROOT.glob("src/main/java/com/ses/common/form/*.java"):

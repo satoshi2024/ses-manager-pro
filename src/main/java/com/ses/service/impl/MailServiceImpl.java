@@ -361,30 +361,36 @@ public class MailServiceImpl implements MailService {
             delivery.setAttemptCount(1);
             if (delivery.getAttachment() != null && !delivery.getAttachment().isEmpty()) {
                 if (emailProviderAdapter != null) {
-                    // 添付も本文と同じ境界で送る。以前はここで必ず失敗していた（#1266）。
+                    // 添付を落として本文だけ送らない（#1125/#1255）。provider の添付付き送信へ委譲し、
+                    // 未対応 provider は例外→FAILEDとして残る。
                     emailProviderAdapter.sendWithAttachment(delivery.getRecipient(), delivery.getSubject(),
                             delivery.getBody(), delivery.getAttachment());
-                } else {
-                    jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
-                    org.springframework.mail.javamail.MimeMessageHelper helper =
-                            new org.springframework.mail.javamail.MimeMessageHelper(
-                                    message, true, java.nio.charset.StandardCharsets.UTF_8.name());
-                    // #1231: 差出人に会社名の表示名を付ける（アドレスだけにしない）。
-                    if (from != null && from.contains("<")) {
-                        helper.setFrom(from);
-                    } else {
-                        helper.setFrom(from == null ? "" : from.trim(), displayName());
-                    }
-                    helper.setTo(delivery.getRecipient());
-                    helper.setSubject(delivery.getSubject());
-                    helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
-                    MailAttachment attachment = delivery.getAttachment();
-                    helper.addAttachment(attachment.fileName(),
-                            new org.springframework.core.io.ByteArrayResource(attachment.content()),
-                            attachment.contentType() == null || attachment.contentType().isBlank()
-                                    ? "application/octet-stream" : attachment.contentType());
-                    sender.send(message);
+                    delivery.setStatus("SENT");
+                    delivery.setSentAt(java.time.LocalDateTime.now());
+                    persistResult(delivery);
+                    log.info("メールを送信しました: deliveryId={} recipientDomain={} status=SENT",
+                            delivery.getId(), recipientDomain(delivery.getRecipient()));
+                    return;
                 }
+                jakarta.mail.internet.MimeMessage message = sender.createMimeMessage();
+                org.springframework.mail.javamail.MimeMessageHelper helper =
+                        new org.springframework.mail.javamail.MimeMessageHelper(
+                                message, true, java.nio.charset.StandardCharsets.UTF_8.name());
+                // #1231: 差出人に会社名の表示名を付ける（アドレスだけにしない）。
+                if (from != null && from.contains("<")) {
+                    helper.setFrom(from);
+                } else {
+                    helper.setFrom(from == null ? "" : from.trim(), displayName());
+                }
+                helper.setTo(delivery.getRecipient());
+                helper.setSubject(delivery.getSubject());
+                helper.setText(delivery.getBody() == null ? "" : delivery.getBody());
+                MailAttachment attachment = delivery.getAttachment();
+                helper.addAttachment(attachment.fileName(),
+                        new org.springframework.core.io.ByteArrayResource(attachment.content()),
+                        attachment.contentType() == null || attachment.contentType().isBlank()
+                                ? "application/octet-stream" : attachment.contentType());
+                sender.send(message);
             } else if (emailProviderAdapter != null) {
                 emailProviderAdapter.send(delivery.getRecipient(), delivery.getSubject(), delivery.getBody());
             } else {
@@ -419,12 +425,25 @@ public class MailServiceImpl implements MailService {
                         String dedupeKey = "MAIL_FAILED:" + delivery.getId()
                                 + ":" + System.currentTimeMillis();
                         java.util.List<Long> adminIds = activeAdminIds(tenantId);
-                        if (adminIds.isEmpty()) {
+                        // 労働条件通知書のメール交付が失敗したら、渡した側のHRにも知らせる
+                        // （#1368。管理者だけだと交付済みのまま気付けない）。
+                        java.util.Set<Long> recipientIds = new java.util.LinkedHashSet<>(adminIds);
+                        if ("LABOR_CONDITION_NOTICE".equals(delivery.getPurpose())
+                                && sysUserMapper != null) {
+                            java.util.List<com.ses.entity.SysUser> hrUsers =
+                                    sysUserMapper.selectActiveByRoleAndTenant(
+                                            com.ses.common.constant.StatusConstants.ROLE_HR,
+                                            tenantId);
+                            if (hrUsers != null) {
+                                hrUsers.forEach(user -> recipientIds.add(user.getId()));
+                            }
+                        }
+                        if (recipientIds.isEmpty()) {
                             log.warn("メール送信失敗通知の宛先（管理者）を解決できません: deliveryId={}",
                                     delivery.getId());
                             return;
                         }
-                        adminIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
+                        recipientIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
                                 com.ses.service.notification.NotificationMessageText.keyForm(
                                         "notification.title.MAIL_FAILED"), message,
                                 com.ses.common.constant.NotificationLinks.AUDIT_LOG, dedupeKey));

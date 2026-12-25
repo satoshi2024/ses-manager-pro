@@ -1388,7 +1388,10 @@ public class ComplianceDocumentGenerator {
         period.add(noticeRow("契約期間の定め",
                 choice("有期", com.ses.entity.LaborCondition.TERM_FIXED.equals(c.getTermType()))
                         + "／" + choice("無期", com.ses.entity.LaborCondition.TERM_INDEFINITE.equals(c.getTermType()))));
-        period.add(noticeRow("契約期間", period(c.getContractStartDate(), c.getContractEndDate())));
+        period.add(noticeRow("契約期間", c.getContractEndDate() == null
+                && c.getContractStartDate() != null
+                ? c.getContractStartDate().format(DATE) + " 〜"
+                : period(c.getContractStartDate(), c.getContractEndDate())));
         period.add(noticeRow("通算契約期間の開始日", date(c.getContinuousStartDate())));
         period.add(noticeRow("試用期間", presenceDetail(c.getProbationFlag(), c.getProbationDetail())));
         period.add(noticeRow("契約の更新の有無",
@@ -1398,7 +1401,7 @@ public class ComplianceDocumentGenerator {
                         + choice("その他", "OTHER".equals(c.getRenewalType()))));
         period.add(noticeRow("契約の更新は次の基準により判断する", c.getRenewalCriteria()));
         period.add(noticeRow("更新上限の有無",
-                choice("無", c.getRenewalLimitType() == null || "NONE".equals(c.getRenewalLimitType()))
+                choice("無", "NONE".equals(c.getRenewalLimitType()))
                         + "／" + choice("有", c.getRenewalLimitType() != null
                         && !"NONE".equals(c.getRenewalLimitType()))));
         period.add(noticeRow("更新上限の内容", renewalLimitValue(c)));
@@ -1408,8 +1411,7 @@ public class ComplianceDocumentGenerator {
         period.add(noticeRow("有期労働契約の特例",
                 choice("高度専門職", "HIGHLY_SKILLED".equals(c.getSpecialExceptionType())) + "／"
                         + choice("定年後再雇用", "POST_RETIREMENT".equals(c.getSpecialExceptionType()))
-                        + "／" + choice("該当なし", c.getSpecialExceptionType() == null
-                        || "NONE".equals(c.getSpecialExceptionType()))
+                        + "／" + choice("該当なし", "NONE".equals(c.getSpecialExceptionType()))
                         + (c.getSpecialExceptionDetail() == null ? ""
                         : "（" + c.getSpecialExceptionDetail() + "）")));
         sections.add(new Section("契約期間等", period));

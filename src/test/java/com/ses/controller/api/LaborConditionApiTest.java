@@ -952,6 +952,13 @@ class LaborConditionApiTest {
                 .readTree(notice).path("data").path("deliveryId").asLong();
         jdbcTemplate.update("UPDATE t_document_delivery "
                 + "SET delivered_at='2026-03-20 10:00:00' WHERE id=?", deliveryId);
+        // 画面交付は本人のアカウントが要る（#1380）。
+        jdbcTemplate.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status) "
+                + "VALUES ('default', 'labor-notice-worker', 'x', '要員本人', '要員', 1)");
+        long workerUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM sys_user WHERE username='labor-notice-worker'", Long.class);
+        jdbcTemplate.update("INSERT INTO t_engineer_account_link (tenant_id, engineer_id, sys_user_id) "
+                + "VALUES ('default', ?, ?)", engineerId, workerUserId);
         mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"deliveryMethod\":\"PORTAL\",\"formType\":\"GENERAL\","
@@ -962,5 +969,359 @@ class LaborConditionApiTest {
                 .andExpect(jsonPath("$.data.deliveryMethod").value("PAPER"))
                 .andExpect(jsonPath("$.data.deliveredAt",
                         containsString("2026-03-20")));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 電子交付の希望確認は書面の渡し直しで消えず未来日と不正メールとアカウント無し画面交付は断る() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long id = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        // アカウントが無い要員への画面交付は断る（#1380）。
+        mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PORTAL\",\"formType\":\"GENERAL\","
+                                + "\"recipientWishConfirmed\":true,"
+                                + "\"recipientWishConfirmedDate\":\"2026-03-25\"}"))
+                .andExpect(status().isBadRequest());
+        // 希望を確認した日の未来日は断る（#1369）。
+        mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"EMAIL\",\"formType\":\"GENERAL\","
+                                + "\"recipientEmail\":\"worker@example.com\","
+                                + "\"recipientWishConfirmed\":true,"
+                                + "\"recipientWishConfirmedDate\":\"2999-01-01\"}"))
+                .andExpect(status().isBadRequest());
+        // アドレスの形でない宛先は断る（#1368）。
+        mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"EMAIL\",\"formType\":\"GENERAL\","
+                                + "\"recipientEmail\":\"abc\","
+                                + "\"recipientWishConfirmed\":true,"
+                                + "\"recipientWishConfirmedDate\":\"2026-03-25\"}"))
+                .andExpect(status().isBadRequest());
+        // 未交付の版へのメール交付が1回目で成功する（#1367）。
+        String notice = mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"EMAIL\",\"formType\":\"GENERAL\","
+                                + "\"recipientEmail\":\"worker@example.com\","
+                                + "\"recipientWishConfirmed\":true,"
+                                + "\"recipientWishConfirmedDate\":\"2026-03-25\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.recipientWishConfirmed").value(true))
+                .andReturn().getResponse().getContentAsString();
+        long deliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(notice).path("data").path("deliveryId").asLong();
+        // 書面で渡し直しても希望の確認は消えない（#1343）。
+        mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\","
+                                + "\"recipientWishConfirmed\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deliveryId").value(deliveryId))
+                .andExpect(jsonPath("$.data.recipientWishConfirmed").value(true))
+                .andExpect(jsonPath("$.data.recipientWishConfirmedDate").value("2026-03-25"));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 次の版の確定後と候補者の要員登録後に渡し直しても通知書は1件のまま() throws Exception {
+        // A: 次の版を確定して前の版の適用終了日が入った後に渡し直す（#1342）。
+        long engineerId = insertEngineer("契約社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        String first = mockMvc.perform(post("/api/labor-conditions/" + firstId + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long firstDeliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(first).path("data").path("deliveryId").asLong();
+        String copied = mockMvc.perform(post("/api/labor-conditions/" + firstId + "/copy")
+                        .param("revisionReason", "RENEWAL")
+                        .param("effectiveFrom", "2027-04-01").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long renewalId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(copied).path("data").path("id").asLong();
+        String update = fullBody("engineerId", engineerId, "RENEWAL")
+                .replace("2026-03-15", "2027-03-15")
+                .replace("2026-04-01", "2027-04-01")
+                .replace("2027-03-31", "2028-03-31")
+                .replace("\"allowances\"", "\"version\":0,\"allowances\"");
+        mockMvc.perform(put("/api/labor-conditions/" + renewalId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/labor-conditions/" + renewalId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/labor-conditions/" + firstId + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deliveryId").value(firstDeliveryId));
+
+        // B: 候補者の時に渡した版を、要員登録後に渡し直す（#1342）。
+        long candidateId = insertCandidate("内定");
+        long candidateConditionId = createAndConfirm(fullBody("candidateId", candidateId, "HIRE"));
+        String candidateNotice = mockMvc.perform(
+                        post("/api/labor-conditions/" + candidateConditionId + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long candidateDeliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(candidateNotice).path("data").path("deliveryId").asLong();
+        jdbcTemplate.update("UPDATE t_candidate SET current_stage='入社' WHERE id=?", candidateId);
+        long convertedEngineerId = insertEngineer("正社員");
+        long candidateVersion = jdbcTemplate.queryForObject(
+                "SELECT version FROM t_candidate WHERE id=?", Long.class, candidateId);
+        mockMvc.perform(put("/api/candidates/" + candidateId + "/converted-engineer")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"engineerId\":" + convertedEngineerId
+                                + ",\"expectedVersion\":" + candidateVersion + "}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/labor-conditions/" + candidateConditionId + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deliveryId").value(candidateDeliveryId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 未交付の絞り込みは今の版が未交付なら先の版を渡してあっても出て候補者も出る() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        long currentId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        String copied = mockMvc.perform(post("/api/labor-conditions/" + currentId + "/copy")
+                        .param("revisionReason", "RENEWAL")
+                        .param("effectiveFrom", "2027-04-01").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long futureId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(copied).path("data").path("id").asLong();
+        String update = fullBody("engineerId", engineerId, "RENEWAL")
+                .replace("2026-03-15", "2027-03-15")
+                .replace("2026-04-01", "2027-04-01")
+                .replace("2027-03-31", "2028-03-31")
+                .replace("\"allowances\"", "\"version\":0,\"allowances\"");
+        mockMvc.perform(put("/api/labor-conditions/" + futureId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/labor-conditions/" + futureId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isOk());
+        // 先の版だけ渡す。今の版は未交付のまま（#1351）。
+        mockMvc.perform(post("/api/labor-conditions/" + futureId + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk());
+
+        long candidateId = insertCandidate("内定");
+        createAndConfirm(fullBody("candidateId", candidateId, "HIRE"));
+
+        String undelivered = mockMvc.perform(get("/api/labor-conditions/deadlines")
+                        .param("undeliveredOnly", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        com.fasterxml.jackson.databind.JsonNode data =
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(undelivered).path("data");
+        boolean engineerFound = false;
+        boolean candidateFound = false;
+        for (com.fasterxml.jackson.databind.JsonNode node : data) {
+            if (node.path("engineerId").asLong() == engineerId) engineerFound = true;
+            if (node.path("candidateId").asLong() == candidateId) candidateFound = true;
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(engineerFound,
+                "今の版が未交付の要員が出ていない: " + undelivered);
+        org.junit.jupiter.api.Assertions.assertTrue(candidateFound,
+                "未交付の候補者が出ていない: " + undelivered);
+    }
+
+    // ===== 結合テストR6（#1321・#1323〜#1325・#1335） =====
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 新しい版を編集しても前の版とのつながりが残り上限説明日が必須になる() throws Exception {
+        // #1321: 編集保存で previousId が消えると、違い表示と上限説明日の
+        // 必須判定が効かなくなる。画面が previousId を送らなくても保持する。
+        long engineerId = insertEngineer("契約社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        long draftId = copyDraft(firstId, "RENEWAL", "2027-04-01");
+        String update = fullBody("engineerId", engineerId, "RENEWAL")
+                .replace("2026-03-15", "2027-03-15")
+                .replace("2026-04-01", "2027-04-01")
+                .replace("2027-03-31", "2028-03-31")
+                .replace("\"renewalLimitType\":\"NONE\"",
+                        "\"renewalLimitType\":\"COUNT\",\"renewalLimitValue\":3")
+                .replace("\"wageAmount\":400000", "\"wageAmount\":450000")
+                .replace("\"allowances\"", "\"version\":0,\"allowances\"");
+        // previousId を送らない編集（従来の画面の collect と同じ）。
+        mockMvc.perform(put("/api/labor-conditions/" + draftId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(update))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.previousId").value(firstId))
+                .andExpect(content().string(containsString("\"wageAmount\"")));
+        // 更新上限を新しく付けたのに説明日が空なら確定できない。
+        mockMvc.perform(post("/api/labor-conditions/" + draftId + "/confirm")
+                        .param("version", "1").with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("説明した日")));
+        // 説明日を入れれば確定できる。
+        String withExplanation = update
+                .replace("\"version\":0", "\"version\":1")
+                .replace("\"allowances\"",
+                        "\"renewalLimitExplanationDate\":\"2027-03-10\",\"allowances\"");
+        mockMvc.perform(put("/api/labor-conditions/" + draftId).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(withExplanation))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.previousId").value(firstId));
+        mockMvc.perform(post("/api/labor-conditions/" + draftId + "/confirm")
+                        .param("version", "2").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.previousId").value(firstId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 変更版は労働契約を結ぶ日が空でも確定でき通知書を作れる() throws Exception {
+        // #1323: 確定できた変更版（復帰版を含む）の通知書が、締結日不足で
+        // 作れず直せもしない状態にしない。
+        long engineerId = insertEngineer("正社員");
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        long changeId = copyDraft(firstId, "CHANGE", "2026-10-01");
+        mockMvc.perform(post("/api/labor-conditions/" + changeId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contractConclusionDate").doesNotExist());
+        mockMvc.perform(post("/api/labor-conditions/" + changeId + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.laborConditionId").value(changeId));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 適用終了日が開始日より前なら消さずに断る() throws Exception {
+        // #1324: 明示した終了日を黙って消して無期限にしない。
+        long engineerId = insertEngineer("正社員");
+        String reversed = fullBody("engineerId", engineerId, "HIRE")
+                .replace("\"effectiveFrom\":\"2026-04-01\"",
+                        "\"effectiveFrom\":\"2027-04-01\"");
+        mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(reversed))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("順序")));
+        // 前の版を指定して明示した逆順も断る。
+        long firstId = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        String explicit = reversed.replace("\"revisionReason\":\"HIRE\"",
+                "\"revisionReason\":\"CHANGE\",\"previousId\":" + firstId);
+        mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(explicit))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("順序")));
+        // 複写で前の版の終了日を引き継ぐ場合は、従来どおり終了日未定にする。
+        mockMvc.perform(post("/api/labor-conditions/" + firstId + "/copy")
+                        .param("revisionReason", "CHANGE")
+                        .param("effectiveFrom", "2027-04-01").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.effectiveTo").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void 手当名が空の手当は断る() throws Exception {
+        // #1325 のサーバー側（画面が送るようになった行を断ること）。
+        long engineerId = insertEngineer("正社員");
+        String body = fullBody("engineerId", engineerId, "HIRE")
+                .replace("\"name\":\"通勤手当\"", "\"name\":\"\"")
+                .replace("\"amount\":10000", "\"amount\":30000");
+        mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("手当名は必須")));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void あり得ない時刻と負の数と上限超えは項目名を出して断る() throws Exception {
+        // #1335
+        long engineerId = insertEngineer("正社員");
+        String[][] cases = {
+                {"\"workStartTime\":\"09:00\"", "\"workStartTime\":\"25:99\"", "始業時刻"},
+                {"\"workEndTime\":\"18:00\"", "\"workEndTime\":\"あさ\"", "終業時刻"},
+                {"\"breakMinutes\":60", "\"breakMinutes\":-60", "休憩"},
+                {"\"weeklyScheduledHours\":40", "\"weeklyScheduledHours\":200", "週の所定労働時間"},
+                {"\"overtimePremiumRate\":25", "\"overtimePremiumRate\":-5", "時間外割増率"},
+                {"\"holidayPremiumRate\":35", "\"holidayPremiumRate\":-1", "休日割増率"},
+                {"\"lateNightPremiumRate\":25", "\"lateNightPremiumRate\":-1", "深夜割増率"},
+                {"\"retirementAge\":65", "\"retirementAge\":-1", "定年年齢"},
+                {"\"resignationNoticeDays\":30", "\"resignationNoticeDays\":-1", "届出日数"},
+                {"\"amount\":10000", "\"amount\":-500", "手当の額"},
+                {"\"calculationMethod\":\"実費\"",
+                        "\"calculationMethod\":\"実費\",\"fixedOvertimeHours\":-1", "固定残業時間"},
+                {"\"renewalLimitType\":\"NONE\"",
+                        "\"renewalLimitType\":\"COUNT\",\"renewalLimitValue\":0", "更新上限の値"},
+        };
+        for (String[] c : cases) {
+            String body = fullBody("engineerId", engineerId, "HIRE").replace(c[0], c[1]);
+            mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", containsString(c[2])));
+        }
+        // 始業 24:00 は受け付けない（24:00 は終業だけ）。
+        mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fullBody("engineerId", engineerId, "HIRE")
+                                .replace("\"workStartTime\":\"09:00\"",
+                                        "\"workStartTime\":\"24:00\"")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("始業時刻")));
+        // 終業 24:00 は受け付ける。
+        mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fullBody("engineerId", engineerId, "HIRE")
+                                .replace("\"workEndTime\":\"18:00\"",
+                                        "\"workEndTime\":\"24:00\"")))
+                .andExpect(status().isOk());
+        // 下書き作成後に値が壊れていても、確定では通さない。
+        long engineer2 = insertEngineer("正社員");
+        String created = mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fullBody("engineerId", engineer2, "HIRE")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long draftId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(created).path("data").path("id").asLong();
+        jdbcTemplate.update("UPDATE t_labor_condition SET break_minutes=-60 WHERE id=?",
+                draftId);
+        mockMvc.perform(post("/api/labor-conditions/" + draftId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("休憩")));
+        // 手当の額が負の旧データも、編集なしの確定では通さない。
+        jdbcTemplate.update("UPDATE t_labor_condition SET break_minutes=60 WHERE id=?",
+                draftId);
+        jdbcTemplate.update("UPDATE t_labor_condition_allowance SET amount=-500 "
+                + "WHERE labor_condition_id=?", draftId);
+        mockMvc.perform(post("/api/labor-conditions/" + draftId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("手当の額")));
+
+        // 旧データの不正値を継承する複写は止めず、直さずに確定しようとしたら断る。
+        long engineer3 = insertEngineer("正社員");
+        jdbcTemplate.update("INSERT INTO t_labor_condition (tenant_id, engineer_id, "
+                + "revision_reason, effective_from, status, term_type, contract_start_date, "
+                + "work_start_time, work_end_time, break_minutes) VALUES "
+                + "('default', ?, 'HIRE', '2026-04-01', 'CONFIRMED', 'INDEFINITE', "
+                + "'2026-04-01', '25:99', '18:00', -60)", engineer3);
+        long legacyId = jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM t_labor_condition WHERE engineer_id=?",
+                Long.class, engineer3);
+        long copiedId = copyDraft(legacyId, "CHANGE", "2027-04-01");
+        mockMvc.perform(post("/api/labor-conditions/" + copiedId + "/confirm")
+                        .param("version", "0").with(csrf()))
+                .andExpect(status().isBadRequest());
     }
 }

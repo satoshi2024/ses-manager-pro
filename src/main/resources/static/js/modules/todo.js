@@ -24,8 +24,15 @@ document.addEventListener('DOMContentLoaded', function() {
     loadTodos(1);
 });
 
+// #1173/#1316: 要員は自分宛タスクの閲覧・ステータス更新のみで、
+// autocomplete.view を持たないため割当可能ユーザー一覧は取得しない（403防止）。
+function isTodoMemberRole() {
+    return (document.getElementById('todoRoot')?.dataset.currentRole || '') === '要員';
+}
+
 // 担当者絞り込みの選択肢（モーダルの担当者選択と同じ割当可能ユーザー一覧を使う）
 function loadAssigneeFilterOptions() {
+    if (isTodoMemberRole()) return;
     const $select = $('#taskAssigneeFilter');
     if (!$select.length) return;
     $.ajax({ url: '/api/autocomplete/assignable-users', type: 'GET' }).then(function(res) {
@@ -94,7 +101,7 @@ function renderTaskTable(tasks) {
     };
 
     // #1173: 要員は自分宛タスクの閲覧・ステータス更新のみ。詳細編集（担当変更含む）は出さない。
-    const isMemberRole = (document.getElementById('todoRoot')?.dataset.currentRole || '') === '要員';
+    const isMemberRole = isTodoMemberRole();
     let html = '';
     tasks.forEach(t => {
         const isTerminal = t.status === 'COMPLETED' || t.status === 'CANCELLED';
@@ -198,6 +205,8 @@ async function openEditTaskModal(el) {
 }
 
 function loadUserOptions(selectedUserId) {
+    // #1316: 要員には新規・編集モーダルを出さない。万一呼ばれても403になる候補取得はしない。
+    if (isTodoMemberRole()) return Promise.resolve();
     const $select = $('#task-assignee-user-id');
     if (!$select.length) return Promise.resolve();
     return $.ajax({

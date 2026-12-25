@@ -44,6 +44,18 @@ public final class HealthApiControllers {
     private HealthApiControllers() {
     }
 
+    /** CSVはUTF-8だけ。Shift_JISを文字化けのまま保存しない（#1375）。 */
+    static String decodeCsv(MultipartFile file) throws Exception {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(file.getBytes())).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.health.csvEncoding");
+        }
+    }
+
     static ResponseEntity<InputStreamResource> pdf(InputStream in, String name) {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"")
@@ -160,8 +172,16 @@ public final class HealthApiControllers {
         @GetMapping("/plan-preview")
         public ApiResult<HealthDtos.PlanPreview> planPreview(
                 @RequestParam(required = false) Long workplaceId,
-                @RequestParam(required = false) String checkupType) {
-            return ApiResult.success(health.checkupPlanPreview(workplaceId, checkupType));
+                @RequestParam(required = false) String checkupType,
+                @RequestParam(required = false) Integer fiscalYear) {
+            return ApiResult.success(health.checkupPlanPreview(workplaceId, checkupType, fiscalYear));
+        }
+
+        /** 受診日で切り替わる項目定義（#1357）。 */
+        @GetMapping("/item-defs")
+        public ApiResult<List<com.ses.entity.HealthCheckupItemDef>> itemDefs(
+                @RequestParam(required = false) LocalDate date) {
+            return ApiResult.success(health.itemDefsForDate(date));
         }
 
         @PostMapping("/plan")
@@ -196,6 +216,7 @@ public final class HealthApiControllers {
         @PostMapping(value = "/{id}/document", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
         public ApiResult<HealthCheckup> uploadDocument(@PathVariable Long id,
                                                        @RequestParam MultipartFile file) {
+            health.require(HealthServiceImpl.CHECKUP_EDIT);
             HealthCheckup checkup = health.requireCheckup(id);
             return ApiResult.success(health.saveCheckup(checkup, null, file));
         }
@@ -228,12 +249,19 @@ public final class HealthApiControllers {
             return ApiResult.success(health.confirmSubmittedDocument(id, confirm));
         }
 
+        /** 取込み前の確認（#1374）。検証だけ行い、1件も入れない。 */
+        @PostMapping(value = "/import-csv/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+        public ApiResult<HealthDtos.CsvPreview> previewCsv(
+                @RequestParam MultipartFile file,
+                @RequestParam(required = false) Integer fiscalYear) throws Exception {
+            return ApiResult.success(health.previewCheckupCsv(decodeCsv(file), fiscalYear));
+        }
+
         @PostMapping(value = "/import-csv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
         public ApiResult<HealthDtos.CsvImportResult> importCsv(
                 @RequestParam MultipartFile file,
                 @RequestParam(required = false) Integer fiscalYear) throws Exception {
-            String text = new String(file.getBytes(), StandardCharsets.UTF_8);
-            return ApiResult.success(health.importCheckupCsv(text, fiscalYear));
+            return ApiResult.success(health.importCheckupCsv(decodeCsv(file), fiscalYear));
         }
 
         @GetMapping("/report")
@@ -392,8 +420,7 @@ public final class HealthApiControllers {
         @PostMapping(value = "/{id}/import-csv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
         public ApiResult<HealthDtos.CsvImportResult> importCsv(@PathVariable Long id,
                                                                @RequestParam MultipartFile file) throws Exception {
-            String text = new String(file.getBytes(), StandardCharsets.UTF_8);
-            return ApiResult.success(health.importStressCsv(id, text));
+            return ApiResult.success(health.importStressCsv(id, decodeCsv(file)));
         }
 
         @PostMapping("/{id}/group-analyses")

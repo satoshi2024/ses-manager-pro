@@ -124,6 +124,24 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
             // 候補者にはログインが無いため、書面かメールだけ。
             throw BusinessException.of(400, "laborNotice.error.candidatePortalNotAllowed");
         }
+        if (request != null && request.getRecipientWishConfirmedDate() != null
+                && request.getRecipientWishConfirmedDate().isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "laborNotice.error.wishConfirmedDateFuture");
+        }
+        if ("PORTAL".equals(method) && condition.getEngineerId() != null
+                && portalUserId(condition.getEngineerId()) == null) {
+            // 本人が開けるアカウントが無い画面交付は、渡したことにならない（#1380）。
+            throw BusinessException.of(400, "laborNotice.error.portalAccountRequired");
+        }
+        if ("EMAIL".equals(method)) {
+            String email = resolveRecipientEmail(condition, request);
+            if (email == null || email.isBlank()) {
+                throw BusinessException.of(400, "laborNotice.error.recipientEmailRequired");
+            }
+            if (!isValidEmail(email.trim())) {
+                throw BusinessException.of(400, "laborNotice.error.recipientEmailInvalid");
+            }
+        }
         boolean electronic = !"PAPER".equals(method);
         if (electronic && requireWish()
                 && (!Boolean.TRUE.equals(request.getRecipientWishConfirmed())
@@ -150,9 +168,25 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                 .eq(DocumentDelivery::getTenantId, tenantId())
                 .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
                 .last("LIMIT 1"));
+        if (existing == null || !"READY".equals(existing.getGenerationState())) {
+            // 指紋の計算方法が変わる前に作られた交付記録も、同じ版・同じ用紙なら
+            // 同じ1件として扱う（#1342。確定版の中身は変わらない）。
+            DocumentDelivery legacy = deliveryMapper.selectOne(
+                    new LambdaQueryWrapper<DocumentDelivery>()
+                            .eq(DocumentDelivery::getTenantId, tenantId())
+                            .eq(DocumentDelivery::getLaborConditionId, condition.getId())
+                            .eq(DocumentDelivery::getDocumentType, TYPE)
+                            .eq(DocumentDelivery::getNoticeForm, formType)
+                            .eq(DocumentDelivery::getGenerationState, "READY")
+                            .orderByAsc(DocumentDelivery::getId)
+                            .last("LIMIT 1"));
+            if (legacy != null) {
+                existing = legacy;
+            }
+        }
         if (existing != null && "READY".equals(existing.getGenerationState())) {
             // 同じ版・同じ用紙は1つ。再交付しても最初の交付日・方法は上書きしない。
-            return deliver(existing, condition, method, request, workerName);
+            return deliver(existing, condition, method, request, workerName, null);
         }
 
         String employerName = null;
@@ -228,13 +262,30 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
         delivery.setFullDocumentSha256(version.getSha256());
         delivery.setRenderEngineVersion("1.0.0");
         delivery.setVersion(0);
-        deliveryMapper.insert(delivery);
-        return deliver(delivery, condition, method, request, workerName);
+        if (!"CLEAN".equals(version.getScanStatus())) {
+            throw BusinessException.of(403, "error.file.scanNotReady");
+        }
+        try {
+            deliveryMapper.insert(delivery);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 二重押し・並行交付（#1370）: 先に作られた同じ交付を current read で読み直し、
+            // 500にせず同じ1件を返す。
+            DocumentDelivery concurrent = deliveryMapper.selectByBusinessKeyForUpdate(
+                    tenantId(), businessKey);
+            if (concurrent == null) {
+                throw e;
+            }
+            return deliver(concurrent, condition, method, request, workerName, pdf);
+        }
+        // 作ったばかりの版は外枠transactionのsnapshotから見えないことがあるため、
+        // メール添付には生成したPDFそのものを使う（#1367）。
+        return deliver(delivery, condition, method, request, workerName, pdf);
     }
 
     /** 交付の記録と実際の送付（メール添付・本人への通知）。 */
     private LaborNoticeDto deliver(DocumentDelivery delivery, LaborCondition condition, String method,
-                                   LaborNoticeGenerateRequest request, String workerName) {
+                                   LaborNoticeGenerateRequest request, String workerName,
+                                   byte[] generatedPdf) {
         // 再交付（メール・画面で渡し直す場合）でも、最初の交付日と方法を残す。
         // 送付そのものは下で行うが、記録は初回のままにする。
         if (delivery.getDeliveredAt() == null) {
@@ -242,18 +293,21 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
             delivery.setDeliveredAt(LocalDateTime.now().withNano(0));
         }
         delivery.setDeliveryStatus("DELIVERED");
-        if (request != null && request.getRecipientWishConfirmed() != null) {
-            delivery.setRecipientWishConfirmedFlag(
-                    Boolean.TRUE.equals(request.getRecipientWishConfirmed()) ? 1 : 0);
-            delivery.setRecipientWishConfirmedDate(request.getRecipientWishConfirmedDate());
+        // 電子交付の根拠（本人の希望の確認）は、書面での渡し直しで消さない（#1343）。
+        // 確認済みを未確認へ戻す上書きはせず、確認日も新しい確認がある時だけ更新する。
+        if (request != null && Boolean.TRUE.equals(request.getRecipientWishConfirmed())) {
+            delivery.setRecipientWishConfirmedFlag(1);
+            if (request.getRecipientWishConfirmedDate() != null) {
+                delivery.setRecipientWishConfirmedDate(request.getRecipientWishConfirmedDate());
+            }
+        } else if (delivery.getRecipientWishConfirmedFlag() == null
+                && request != null && request.getRecipientWishConfirmed() != null) {
+            delivery.setRecipientWishConfirmedFlag(0);
         }
-        String email = request == null ? null : request.getRecipientEmail();
-        if (email == null && condition.getCandidateId() != null) {
-            Candidate candidate = candidateMapper.selectByIdForTenant(
-                    condition.getCandidateId(), tenantId());
-            email = candidate == null ? null : candidate.getContactEmail();
+        String email = resolveRecipientEmail(condition, request);
+        if (email != null && !email.isBlank()) {
+            delivery.setRecipientEmailSnapshot(email.trim());
         }
-        delivery.setRecipientEmailSnapshot(email);
         deliveryMapper.updateById(delivery);
 
         if ("EMAIL".equals(method)) {
@@ -263,7 +317,7 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
             if (mailService == null) {
                 throw BusinessException.of(500, "laborNotice.error.mailUnavailable");
             }
-            byte[] pdf = readPdf(delivery);
+            byte[] pdf = generatedPdf != null ? generatedPdf : readPdf(delivery);
             mailService.sendWithAttachment(email, "労働条件通知書",
                     "労働条件通知書を添付します。印刷できる形でお渡ししますので、"
                             + "内容をご確認ください。",
@@ -272,10 +326,8 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                             "application/pdf", pdf), "LABOR_CONDITION_NOTICE");
         }
         if ("PORTAL".equals(method) && notificationService != null
-                && engineerAccountLinkService != null && condition.getEngineerId() != null) {
-            com.ses.entity.EngineerAccountLink link =
-                    engineerAccountLinkService.findByEngineerId(condition.getEngineerId());
-            Long userId = link == null ? null : link.getSysUserId();
+                && condition.getEngineerId() != null) {
+            Long userId = portalUserId(condition.getEngineerId());
             if (userId != null) {
                 notificationService.publishToUser(userId, "LABOR_CONDITION_NOTICE",
                         "労働条件通知書が届いています",
@@ -284,7 +336,8 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                         "LABOR_NOTICE:" + delivery.getId(), "myTreatmentStatements");
             }
         }
-        return toDto(deliveryMapper.selectById(delivery.getId()));
+        DocumentDelivery fresh = deliveryMapper.selectById(delivery.getId());
+        return toDto(fresh == null ? delivery : fresh);
     }
 
     @Override
@@ -471,7 +524,14 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
 
     List<String> missingFields(LaborCondition c, boolean explanationRequired) {
         List<String> missing = new ArrayList<>();
-        if (c.getContractConclusionDate() == null) missing.add("contractConclusionDate");
+        // 変更（自動作成の復帰版を含む）は新たな契約締結ではないため、
+        // 確定時の必須判定（LaborConditionServiceImpl.validateForConfirm）と
+        // 同じく労働契約を結ぶ日を必須にしない（#1323）。確定できた版の
+        // 通知書が作れず直せもしない状態を防ぎ、既に確定済みの変更版も渡せる。
+        if (c.getContractConclusionDate() == null
+                && !LaborCondition.REASON_CHANGE.equals(c.getRevisionReason())) {
+            missing.add("contractConclusionDate");
+        }
         if (c.getTermType() == null) missing.add("termType");
         if (c.getContractStartDate() == null) missing.add("contractStartDate");
         if (LaborCondition.TERM_FIXED.equals(c.getTermType()) && c.getContractEndDate() == null) {
@@ -610,6 +670,48 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
 
     // ===== 補助 =====
 
+    /** 本人が画面で受け取れる有効なアカウントのユーザーID。無ければnull（#1380）。 */
+    private Long portalUserId(Long engineerId) {
+        if (engineerAccountLinkService == null || engineerId == null) {
+            return null;
+        }
+        com.ses.entity.EngineerAccountLink link =
+                engineerAccountLinkService.findByEngineerId(engineerId);
+        if (link == null || link.getSysUserId() == null) {
+            return null;
+        }
+        SysUser user = sysUserMapper.selectByIdAndTenant(link.getSysUserId(), tenantId());
+        return user != null && Integer.valueOf(1).equals(user.getStatus())
+                ? user.getId() : null;
+    }
+
+    private String resolveRecipientEmail(LaborCondition condition,
+                                         LaborNoticeGenerateRequest request) {
+        String email = request == null ? null : request.getRecipientEmail();
+        if ((email == null || email.isBlank()) && condition.getCandidateId() != null) {
+            Candidate candidate = candidateMapper.selectByIdForTenant(
+                    condition.getCandidateId(), tenantId());
+            email = candidate == null ? null : candidate.getContactEmail();
+        }
+        return email == null ? null : email.trim();
+    }
+
+    /** アドレスの形の検査（#1368）。送信失敗を交付済みに見せないための入口の守り。 */
+    static boolean isValidEmail(String email) {
+        if (email == null || email.length() > 254) {
+            return false;
+        }
+        try {
+            jakarta.mail.internet.InternetAddress[] parsed =
+                    jakarta.mail.internet.InternetAddress.parse(email, true);
+            return parsed.length == 1 && email.equals(parsed[0].getAddress())
+                    && email.contains("@")
+                    && email.substring(email.indexOf('@') + 1).contains(".");
+        } catch (jakarta.mail.internet.AddressException e) {
+            return false;
+        }
+    }
+
     private byte[] readPdf(DocumentDelivery delivery) {
         DocumentVersion version = delivery.getFullDocumentVersionId() == null
                 ? documentVersionMapper.findLatestByDocumentId(delivery.getDocumentId())
@@ -657,13 +759,17 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
         return candidate == null ? null : candidate.getName();
     }
 
-    private String conditionHash(LaborCondition c) {
+    static String conditionHash(LaborCondition c) {
         // 版の中身の指紋。確定版は変わらないため、同じ版からは同じhashになる。
         StringBuilder sb = new StringBuilder();
         org.springframework.beans.BeanWrapperImpl wrapper =
                 new org.springframework.beans.BeanWrapperImpl(c);
         for (java.beans.PropertyDescriptor pd : wrapper.getPropertyDescriptors()) {
-            if (Set.of("class", "createdAt", "updatedAt", "deletedFlag", "version")
+            // 確定した後に変わる項目（次の版確定で入る適用終了日、候補者→要員の
+            // 結び付けで入る要員ID）は指紋に入れない（#1342）。同じ版・同じ用紙が
+            // 2件にならないための守りで、通知書に印字される中身は全て含む。
+            if (Set.of("class", "createdAt", "updatedAt", "deletedFlag", "version",
+                    "effectiveTo", "engineerId", "candidateId")
                     .contains(pd.getName())) {
                 continue;
             }

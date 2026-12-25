@@ -77,13 +77,13 @@
                         <div class="mb-3">
                             <label class="form-label text-muted small" for="subject-template"><th:block th:text="#{emailTemplate.table.subject}">件名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control border-theme" id="subject-template" required maxlength="500">
-                            <div class="form-text text-muted small mt-1"><th:block th:text="#{emailTemplate.hint.variables1}">利用可能な変数: {customer_name}, {engineer_name}, {project_name}</th:block></div>
+                            <div class="form-text text-muted small mt-1 email-template-variable-hint"><th:block th:text="#{emailTemplate.hint.variables1}">利用可能な変数: {customer_name}, {engineer_name}, {project_name}</th:block></div>
                         </div>
 
                         <div class="mb-3">
                             <label class="form-label text-muted small" for="body-template"><th:block th:text="#{emailTemplate.label.body}">本文</th:block> <span class="text-danger">*</span></label>
                             <textarea class="form-control border-theme font-monospace" id="body-template" rows="10" required></textarea>
-                            <div class="form-text text-muted small mt-1">
+                            <div class="form-text text-muted small mt-1 email-template-variable-hint">
                                 <th:block th:text="#{emailTemplate.hint.variables1}">利用可能な変数: {customer_name}, {engineer_name}, {project_name}</th:block>
                             </div>
                         </div>

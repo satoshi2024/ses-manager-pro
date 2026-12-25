@@ -33,18 +33,23 @@
             const cooling = item.coolingNeedsConfirmation
                 ? '<span class="badge bg-warning text-dark">'
                     + esc(t('laborDeadline.coolingNeedsConfirmation', '確認が必要')) + '</span>' : '-';
+            const person = item.candidateId
+                ? '<a href="/candidate/detail?id=' + item.candidateId + '">'
+                    + esc(item.candidateName || '-') + '</a>'
+                : '<a href="/engineer/detail?id=' + item.engineerId + '">'
+                    + esc(item.engineerName) + '</a>';
             return '<tr' + (item.overdue ? ' class="table-danger"' : '') + '>'
-                + '<td class="px-3 py-2 small"><a href="/engineer/detail?id=' + item.engineerId + '">'
-                + esc(item.engineerName) + '</a>' + overdue + '</td>'
+                + '<td class="px-3 py-2 small">' + person + overdue + '</td>'
                 + '<td class="py-2 small">' + esc(item.contractEndDate || '-') + '</td>'
                 + '<td class="py-2 small">' + decision + '</td>'
                 + '<td class="py-2 small">' + esc(item.nonRenewalNoticeDeadline || '-') + '</td>'
                 + '<td class="py-2 small">' + conversion + '</td>'
                 + '<td class="py-2 small">' + cooling + '</td>'
                 + '<td class="px-3 py-2 text-end">'
-                + '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2" '
-                + 'onclick="LaborDeadlines.decide(' + item.laborConditionId + ')">'
-                + esc(t('laborDeadline.saveDecision', '判断を記録')) + '</button> '
+                + (item.candidateId ? ''
+                    : '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2" '
+                    + 'onclick="LaborDeadlines.decide(' + item.laborConditionId + ')">'
+                    + esc(t('laborDeadline.saveDecision', '判断を記録')) + '</button> ')
                 + (item.conversionApplicable
                     ? '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2" '
                         + 'onclick="LaborDeadlines.convert(' + item.laborConditionId + ')">'

@@ -176,8 +176,11 @@ public class LaborConditionServiceImpl implements LaborConditionService {
                 entity.setMigrationDeliveryMethod(null);
             }
         }
-        // 前の版の適用終了日が新しい開始日より前なら引き継がない（終了日未定の下書きにする）。
-        if (entity.getEffectiveTo() != null && entity.getEffectiveFrom() != null
+        // 前の版から引き継いだ適用終了日が新しい開始日より前なら引き継がない
+        // （終了日未定の下書きにする）。画面・APIで明示された終了日は消さず、
+        // 逆順なら validateBasic が期間順序エラーで断る（#1324）。
+        if (request.getPreviousId() != null && request.getEffectiveTo() == null
+                && entity.getEffectiveTo() != null && entity.getEffectiveFrom() != null
                 && entity.getEffectiveTo().isBefore(entity.getEffectiveFrom())) {
             entity.setEffectiveTo(null);
         }
@@ -187,7 +190,9 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         entity.setVersion(0);
         applyTemplate(entity, request.getTemplateId());
         copyFromDispatchEmployment(entity);
-        validateBasic(entity);
+        // 前の版から引き継いだだけの値（旧データの不正値を含む）は作成を止めない。
+        // 編集保存・確定の時点で項目名を出して断るので、直してから確定できる。
+        validateBasic(entity, inheritedRangeFields(request));
         conditionMapper.insert(entity);
         replaceAllowances(entity, request.getAllowances(),
                 request.getPreviousId() != null && request.getAllowances() == null
@@ -201,17 +206,20 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         assertAdminOrHr();
         LaborCondition entity = requireCondition(id);
         lockPerson(entity.getEngineerId(), entity.getCandidateId());
-        entity = requireCondition(id);
+        // lock 前の通常 SELECT の読み取り時点に引きずられないよう、現在値で読み直す（#1320）。
+        entity = requireConditionForUpdate(id);
         assertDraft(entity);
         if (request == null || request.getVersion() == null
                 || !request.getVersion().equals(entity.getVersion())) {
             throw BusinessException.of(409, "laborCondition.error.versionConflict");
         }
         validateTarget(entity.getEngineerId(), entity.getCandidateId());
+        Long engineerId = entity.getEngineerId();
+        Long candidateId = entity.getCandidateId();
         overlayRequest(entity, request);
         // 対象の付け替えはさせない（候補者→要員は結び付け処理だけが行う）。
-        entity.setEngineerId(requireCondition(id).getEngineerId());
-        entity.setCandidateId(requireCondition(id).getCandidateId());
+        entity.setEngineerId(engineerId);
+        entity.setCandidateId(candidateId);
         applyTemplate(entity, request.getTemplateId());
         validateBasic(entity);
         if (conditionMapper.updateById(entity) == 0) {
@@ -229,8 +237,11 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         assertAdminOrHr();
         LaborCondition entity = requireCondition(id);
         // 同時確定を1件ずつにするため、対象の行を先に lock してから読み直す。
+        // 最初の通常 SELECT で REPEATABLE-READ の読み取り時点が決まるため、
+        // lock 後は FOR UPDATE の現在読み取りで読み直さないと、先に確定した
+        // 版が見えず期間の重なる版が2つとも確定してしまう（#1320）。
         lockPerson(entity.getEngineerId(), entity.getCandidateId());
-        entity = requireCondition(id);
+        entity = requireConditionForUpdate(id);
         assertDraft(entity);
         if (version == null || !version.equals(entity.getVersion())) {
             throw BusinessException.of(409, "laborCondition.error.versionConflict");
@@ -361,7 +372,33 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         }
     }
 
+    /** 値域・時刻形式を見る項目（#1335）。継承だけの場合は作成時に免除する。 */
+    private static final Set<String> RANGE_FIELDS = Set.of(
+            "wageAmount", "workStartTime", "workEndTime", "breakMinutes",
+            "weeklyScheduledHours", "overtimePremiumRate", "holidayPremiumRate",
+            "lateNightPremiumRate", "retirementAge", "resignationNoticeDays",
+            "renewalLimitType", "renewalLimitValue", "specialExceptionType");
+
+    /** 前の版を指定し、かつ明示されなかった値域項目（継承値として免除する）。 */
+    private static Set<String> inheritedRangeFields(LaborConditionSaveRequest request) {
+        if (request.getPreviousId() == null) {
+            return Set.of();
+        }
+        BeanWrapperImpl source = new BeanWrapperImpl(request);
+        java.util.Set<String> exempt = new java.util.HashSet<>();
+        for (String field : RANGE_FIELDS) {
+            if (source.getPropertyValue(field) == null) {
+                exempt.add(field);
+            }
+        }
+        return exempt;
+    }
+
     private void validateBasic(LaborCondition e) {
+        validateBasic(e, Set.of());
+    }
+
+    private void validateBasic(LaborCondition e, Set<String> exemptRangeFields) {
         if (e.getRevisionReason() == null || !REASONS.contains(e.getRevisionReason())) {
             throw BusinessException.of(400, "laborCondition.error.reasonRequired");
         }
@@ -399,13 +436,109 @@ public class LaborConditionServiceImpl implements LaborConditionService {
                 .contains(e.getWageType())) {
             throw BusinessException.of(400, "laborCondition.error.invalidWageType");
         }
-        if (e.getWageAmount() != null && e.getWageAmount().signum() < 0) {
+        if (!exemptRangeFields.contains("wageAmount")
+                && e.getWageAmount() != null && e.getWageAmount().signum() < 0) {
             throw BusinessException.of(400, "laborCondition.error.invalidAmount");
+        }
+        // あり得ない時刻・負の数・上限超えのまま確定できてしまうのを防ぐ（#1335）。
+        // 確定した版は直せないため、保存（下書き）の時点で項目名を出して断る。
+        if (!exemptRangeFields.contains("workStartTime")) {
+            requireTimeFormat(e.getWorkStartTime(), "workStartTime", false);
+        }
+        if (!exemptRangeFields.contains("workEndTime")) {
+            requireTimeFormat(e.getWorkEndTime(), "workEndTime", true);
+        }
+        if (!exemptRangeFields.contains("breakMinutes")) {
+            requireRange(e.getBreakMinutes(), 0, 1440, "breakMinutes");
+        }
+        if (!exemptRangeFields.contains("weeklyScheduledHours")) {
+            requireRange(e.getWeeklyScheduledHours(), BigDecimal.ZERO,
+                    BigDecimal.valueOf(168), "weeklyScheduledHours");
+        }
+        if (!exemptRangeFields.contains("overtimePremiumRate")) {
+            requireNonNegative(e.getOvertimePremiumRate(), "overtimePremiumRate");
+        }
+        if (!exemptRangeFields.contains("holidayPremiumRate")) {
+            requireNonNegative(e.getHolidayPremiumRate(), "holidayPremiumRate");
+        }
+        if (!exemptRangeFields.contains("lateNightPremiumRate")) {
+            requireNonNegative(e.getLateNightPremiumRate(), "lateNightPremiumRate");
+        }
+        if (!exemptRangeFields.contains("retirementAge")) {
+            requireRange(e.getRetirementAge(), 0, 150, "retirementAge");
+        }
+        if (!exemptRangeFields.contains("resignationNoticeDays")) {
+            requireRange(e.getResignationNoticeDays(), 0, null, "resignationNoticeDays");
+        }
+        if (!exemptRangeFields.contains("renewalLimitType")
+                && e.getRenewalLimitType() != null
+                && !Set.of("NONE", "COUNT", "TOTAL_YEARS").contains(e.getRenewalLimitType())) {
+            throw invalidValue("renewalLimitType");
+        }
+        if (!exemptRangeFields.contains("renewalLimitValue")
+                && e.getRenewalLimitValue() != null
+                && e.getRenewalLimitValue().signum() <= 0) {
+            throw invalidValue("renewalLimitValue");
+        }
+        if (!exemptRangeFields.contains("specialExceptionType")
+                && e.getSpecialExceptionType() != null
+                && !Set.of("NONE", "HIGHLY_SKILLED", "POST_RETIREMENT")
+                        .contains(e.getSpecialExceptionType())) {
+            throw invalidValue("specialExceptionType");
+        }
+    }
+
+    private static BusinessException invalidValue(String field) {
+        return BusinessException.of(400, "laborCondition.error.invalidValue", field);
+    }
+
+    /** 時刻は HH:mm（00:00〜23:59、終業の 24:00 のみ可）。「25:99」「あさ」は断る。 */
+    private static void requireTimeFormat(String value, String field, boolean allow24) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d{1,2}):(\\d{2})").matcher(value.trim());
+        if (!m.matches()) {
+            throw invalidValue(field);
+        }
+        int hour = Integer.parseInt(m.group(1));
+        int minute = Integer.parseInt(m.group(2));
+        if (minute > 59 || hour > 24 || (hour == 24 && (!allow24 || minute != 0))) {
+            throw invalidValue(field);
+        }
+    }
+
+    private static void requireRange(Integer value, int min, Integer max, String field) {
+        if (value != null && (value < min || (max != null && value > max))) {
+            throw invalidValue(field);
+        }
+    }
+
+    private static void requireRange(BigDecimal value, BigDecimal min, BigDecimal max,
+                                     String field) {
+        if (value != null && (value.compareTo(min) < 0 || value.compareTo(max) > 0)) {
+            throw invalidValue(field);
+        }
+    }
+
+    private static void requireNonNegative(BigDecimal value, String field) {
+        if (value != null && value.signum() < 0) {
+            throw invalidValue(field);
         }
     }
 
     private void validateForConfirm(LaborCondition e) {
         validateBasic(e);
+        // 手当も確定時に再判定する。複写・復帰版で継承した旧データの負の額や
+        // 上限超えの固定残業時間が、編集なしの確定で通らないようにする（#1335）。
+        if (e.getId() != null) {
+            for (LaborConditionAllowanceDto allowance : allowancesOf(e.getId())) {
+                requireNonNegative(allowance.getAmount(), "allowanceAmount");
+                requireRange(allowance.getFixedOvertimeHours(), BigDecimal.ZERO,
+                        BigDecimal.valueOf(744), "allowanceFixedOvertimeHours");
+            }
+        }
         boolean migration = LaborCondition.REASON_MIGRATION.equals(e.getRevisionReason());
         List<String> missing = new ArrayList<>();
         if (e.getTermType() == null) missing.add("termType");
@@ -426,6 +559,9 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         if (!migration && e.getContractConclusionDate() == null
                 && !LaborCondition.REASON_CHANGE.equals(e.getRevisionReason())) {
             // 雇入れ・更新・無期転換は契約を結ぶ日が通知・期限の基準になる。
+            // 変更（復帰版を含む）は新たな契約締結ではないため必須にせず、
+            // 通知書側の必須判定も同じ扱いに揃える（#1323。確定できた版の
+            // 通知書が作れない状態を作らない）。
             missing.add("contractConclusionDate");
         }
         if (!missing.isEmpty()) {
@@ -468,7 +604,10 @@ public class LaborConditionServiceImpl implements LaborConditionService {
      */
     private List<LaborCondition> truncatePreviousConfirmed(LaborCondition e) {
         List<LaborCondition> truncate = new ArrayList<>();
-        for (LaborCondition other : selectForPerson(e.getEngineerId(), e.getCandidateId())) {
+        // 重なり判定は現在読み取りで行う（#1320。通常 SELECT は lock 前の
+        // 読み取り時点を見るため、先行確定した版と重なっても気付けない）。
+        for (LaborCondition other : selectForPersonForUpdate(e.getEngineerId(),
+                e.getCandidateId())) {
             if (other.getId().equals(e.getId())
                     || !LaborCondition.STATUS_CONFIRMED.equals(other.getStatus())) {
                 continue;
@@ -537,7 +676,7 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             return;
         }
         List<LaborCondition> others = new ArrayList<>();
-        for (LaborCondition other : selectForPerson(confirmed.getEngineerId(),
+        for (LaborCondition other : selectForPersonForUpdate(confirmed.getEngineerId(),
                 confirmed.getCandidateId())) {
             if (!other.getId().equals(confirmed.getId())) {
                 others.add(other);
@@ -625,7 +764,9 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         revert.setMigrationPaperDeliveredDate(null);
         revert.setMigrationDeliveryMethod(null);
         revert.setRemarks(RevertDraftNote.appendTo(source.getRemarks()));
-        validateBasic(revert);
+        // 継承元の旧データに不正値があっても復帰版の下書き作成（＝今回の確定）を
+        // 止めない。復帰版の編集・確定で直させる。
+        validateBasic(revert, RANGE_FIELDS);
         conditionMapper.insert(revert);
         replaceAllowances(revert, null, allowancesOf(source.getId()));
         dto.setRevertDraftId(revert.getId());
@@ -797,8 +938,8 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         for (PropertyDescriptor pd : source.getPropertyDescriptors()) {
             String name = pd.getName();
             if (Set.of("class", "id", "status", "confirmedAt", "confirmedBy", "version",
-                    "allowances", "templateId", "noticeDelivered", "dispatchDifferences",
-                    "changedFields").contains(name)) {
+                    "previousId", "allowances", "templateId", "noticeDelivered",
+                    "dispatchDifferences", "changedFields").contains(name)) {
                 continue;
             }
             Object value = source.getPropertyValue(name);
@@ -807,11 +948,14 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             }
         }
         // 下書き編集で空にした文字列は空として受ける（必須判定は確定時に行う）。
+        // previousId は版のつながりなので編集で消したり付け替えたりしない。
+        // 画面が送らなくても（nullでも）前の版との違いと更新上限の説明日
+        // 必須判定が効くよう、登録時の値を保持する（#1321）。
         if (entity.getId() != null) {
             BeanUtils.copyProperties(request, entity,
-                    "id", "engineerId", "candidateId", "status", "confirmedAt", "confirmedBy",
-                    "version", "allowances", "templateId", "noticeDelivered",
-                    "dispatchDifferences", "changedFields");
+                    "id", "engineerId", "candidateId", "previousId", "status",
+                    "confirmedAt", "confirmedBy", "version", "allowances", "templateId",
+                    "noticeDelivered", "dispatchDifferences", "changedFields");
         }
     }
 
@@ -828,6 +972,14 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         for (LaborConditionAllowanceDto dto : source) {
             if (dto == null || dto.getName() == null || dto.getName().isBlank()) {
                 throw BusinessException.of(400, "laborCondition.error.allowanceNameRequired");
+            }
+            // 入力された手当の額・固定残業時間が負なら断る（#1335）。
+            // 前の版から写しただけの行（copied）は、旧データで複写・復帰版作成を
+            // 止めないようここでは再判定しない。
+            if (requested != null) {
+                requireNonNegative(dto.getAmount(), "allowanceAmount");
+                requireRange(dto.getFixedOvertimeHours(), BigDecimal.ZERO,
+                        BigDecimal.valueOf(744), "allowanceFixedOvertimeHours");
             }
             LaborConditionAllowance allowance = new LaborConditionAllowance();
             allowance.setTenantId(tenantId());
@@ -870,6 +1022,20 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             wrapper.eq(LaborCondition::getCandidateId, candidateId);
         }
         return conditionMapper.selectList(wrapper);
+    }
+
+    /** lock 取得後の現在読み取り版（#1320）。確定・下書き編集の判定に使う。 */
+    List<LaborCondition> selectForPersonForUpdate(Long engineerId, Long candidateId) {
+        return conditionMapper.selectForPersonForUpdate(engineerId, candidateId, tenantId());
+    }
+
+    LaborCondition requireConditionForUpdate(Long id) {
+        LaborCondition condition = id == null ? null
+                : conditionMapper.selectByIdForUpdate(id, tenantId());
+        if (condition == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return condition;
     }
 
     LaborCondition requireCondition(Long id) {

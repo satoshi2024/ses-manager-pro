@@ -122,7 +122,11 @@ public final class SafeErrorPolicy {
             "error.import.mappingHeaderMismatch");
     private static final Set<String> IMPORT_CSV_HEADER_ARG_KEYS = Set.of(
             "error.import.csv.unknownHeader", "error.import.csv.missingRequiredHeader",
-            "error.import.csv.duplicateHeader");
+            "error.import.csv.duplicateHeader",
+            // 健康診断CSV（#1374）と健診項目コード（#1357）。列名・項目コードだけを通す。
+            "error.health.csvUnknownColumnDetail", "error.health.csvFindingInvalid",
+            "error.health.csvFindingWithoutDone", "error.health.csvDoneInvalid",
+            "error.health.itemNotValidOnDate");
 
     /**
      * BP発注コンプライアンスの拒否（#723）。差し込み値は不足項目の finding code 列
@@ -181,9 +185,14 @@ public final class SafeErrorPolicy {
     private static final Set<String> LABOR_CONDITION_FIELD_ARG_KEYS = Set.of(
             "laborNotice.error.missingFields", "laborNotice.error.dispatchDifference",
             // 労働条件台帳の確定時の必須不足（LaborConditionServiceImpl）。code は同じ台帳の項目code
-            "laborCondition.error.missingFields");
+            "laborCondition.error.missingFields",
+            // 労働条件台帳の値域エラー（#1335）。差し込み値は項目code1つだけ
+            "laborCondition.error.invalidValue");
     private static final Set<String> KNOWN_LABOR_CONDITION_FIELD_CODES = Set.of(
-            "bonusFlag", "breakMinutes", "consultationContactDetail", "continuousStartDate", "contractConclusionDate", "contractEndDate", "contractStartDate", "conversionConditionChangeFlag", "conversionOpportunityDetail", "deductionFlag", "dismissalGroundsDetail", "employmentInsuranceDetail", "explanationRequestContactDetail", "holidaysDetail", "jobInitial", "jobScope", "leaveDetail", "overtimeFlag", "overtimePremiumRate", "renewalCriteria", "renewalLimitType", "renewalLimitValue", "renewalType", "resignationNoticeDays", "retirementAllowanceFlag", "retirementDetail", "salaryRaiseFlag", "socialInsuranceDetail", "termType", "wageAmount", "wageClosingDay", "wagePaymentDay", "wagePaymentMethod", "wageType", "weeklyScheduledHours", "workEndTime", "workRulesLocation", "workStartTime", "workStyle", "workplaceInitial", "workplaceScope");
+            "bonusFlag", "breakMinutes", "consultationContactDetail", "continuousStartDate", "contractConclusionDate", "contractEndDate", "contractStartDate", "conversionConditionChangeFlag", "conversionOpportunityDetail", "deductionFlag", "dismissalGroundsDetail", "employmentInsuranceDetail", "explanationRequestContactDetail", "holidaysDetail", "jobInitial", "jobScope", "leaveDetail", "overtimeFlag", "overtimePremiumRate", "renewalCriteria", "renewalLimitType", "renewalLimitValue", "renewalType", "resignationNoticeDays", "retirementAllowanceFlag", "retirementDetail", "salaryRaiseFlag", "socialInsuranceDetail", "termType", "wageAmount", "wageClosingDay", "wagePaymentDay", "wagePaymentMethod", "wageType", "weeklyScheduledHours", "workEndTime", "workRulesLocation", "workStartTime", "workStyle", "workplaceInitial", "workplaceScope",
+            // #1335 の値域エラーで出す項目（ラベルは laborCondition.<code>）
+            "allowanceAmount", "allowanceFixedOvertimeHours", "holidayPremiumRate",
+            "lateNightPremiumRate", "retirementAge", "specialExceptionType");
 
     private static final Pattern IMPORT_CSV_NUMBER = Pattern.compile("[0-9]{1,10}");
     private static final Pattern IMPORT_CSV_HEADER =
@@ -447,7 +456,11 @@ public final class SafeErrorPolicy {
         int code = safeHttpCode(exception == null ? 500 : exception.getCode());
         if (exception != null && isConfiguredMessageKey(exception.getMessageKey(), source, locale)) {
             try {
-                Object[] safeArgs = bpComplianceArgs(exception, source, locale);
+                Object[] safeArgs = interviewStatusArgs(exception.getMessageKey(), exception.getArgs(),
+                        source, locale);
+                if (safeArgs == null) {
+                    safeArgs = bpComplianceArgs(exception, source, locale);
+                }
                 if (safeArgs == null) {
                     safeArgs = contractTemplateFieldArgs(exception, source, locale);
                 }
@@ -580,7 +593,10 @@ public final class SafeErrorPolicy {
             if (parts.length > 1) {
                 Object[] raw = new Object[parts.length - 1];
                 System.arraycopy(parts, 1, raw, 0, raw.length);
-                args = safeArgs(key, raw);
+                args = interviewStatusArgs(key, raw, source, locale);
+                if (args == null) {
+                    args = safeArgs(key, raw);
+                }
             }
         } else if (LEGACY_PERSISTED_MESSAGE_KEYS.containsKey(stored)) {
             key = LEGACY_PERSISTED_MESSAGE_KEYS.get(stored);
@@ -633,6 +649,37 @@ public final class SafeErrorPolicy {
         } catch (RuntimeException ignored) {
             return forbidden;
         }
+    }
+
+    /**
+     * 面談の状態遷移拒否（#1317）。差し込み値はサーバ固定の状態 code だけなので、
+     * 画面と同じ業務の言葉（interview.status.*）へ利用者の言語で解決する。
+     * RESCHEDULE は状態でなく操作名なので interview.reschedule を使う。
+     * 未知の code は生の文字列を出さず「入力値」に倒す。対象 key でない場合は null。
+     */
+    private static Object[] interviewStatusArgs(String messageKey, Object[] args,
+                                                org.springframework.context.MessageSource source,
+                                                java.util.Locale locale) {
+        if (!"error.interview.invalidTransition".equals(messageKey)) {
+            return null;
+        }
+        if (args == null || args.length == 0) {
+            return new Object[]{"入力値", "入力値"};
+        }
+        java.util.Locale target = locale == null ? java.util.Locale.getDefault() : locale;
+        Object[] labels = new Object[args.length];
+        for (int i = 0; i < args.length; i++) {
+            String code = args[i] instanceof String value ? value : null;
+            String key = switch (code == null ? "" : code) {
+                case "ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW" ->
+                        "interview.status." + code;
+                case "RESCHEDULE" -> "interview.reschedule";
+                default -> null;
+            };
+            String label = key == null ? null : source.getMessage(key, null, null, target);
+            labels[i] = label == null || label.isBlank() ? "入力値" : label;
+        }
+        return labels;
     }
 
     /**

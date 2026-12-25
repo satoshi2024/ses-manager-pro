@@ -15,6 +15,10 @@
     let copySourceId = null;
     let receiptDeliveryId = null;
     let legalEntitiesLoaded = false;
+    let editingPreviousId = null;
+    // 一覧の読み込み完了前は「労働条件が無い」と判定しない（#1333）。
+    let loaded = false;
+    let loadCallbacks = [];
 
     const FIELDS = [
         {name: 'revisionReason', label: 'laborCondition.reason', type: 'select', options: [{value: 'HIRE', label: 'laborCondition.reason.HIRE'}, {value: 'RENEWAL', label: 'laborCondition.reason.RENEWAL'}, {value: 'CHANGE', label: 'laborCondition.reason.CHANGE'}, {value: 'INDEFINITE_CONVERSION', label: 'laborCondition.reason.INDEFINITE_CONVERSION'}, {value: 'MIGRATION', label: 'laborCondition.reason.MIGRATION'}]},
@@ -104,9 +108,18 @@
                 else renderError(res.message);
             },
             error: function (xhr) {
+                // 読み込めなかった時は「無い」前提の案内を出さない（#1333）。
+                if (!loaded) loadCallbacks = [];
                 renderError(xhr.responseJSON && xhr.responseJSON.message);
             }
         });
+    }
+
+    function markLoaded() {
+        loaded = true;
+        const callbacks = loadCallbacks;
+        loadCallbacks = [];
+        callbacks.forEach(function (cb) { cb(); });
     }
 
     function renderError(message) {
@@ -126,6 +139,8 @@
                 '派遣の雇用条件と食い違う項目があります') + ': ' + diffs.map(fieldLabel).join('、') : '');
         const items = data.items || [];
         itemsById = {};
+        items.forEach(function (item) { itemsById[item.id] = item; });
+        markLoaded();
         if (!items.length) {
             $('#labor-condition-list').html(
                 '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
@@ -133,7 +148,6 @@
             return;
         }
         $('#labor-condition-list').html(items.map(function (item) {
-            itemsById[item.id] = item;
             const current = data.currentId === item.id
                 ? ' <span class="badge bg-success">' + esc(t('laborCondition.current', '現在の版')) + '</span>' : '';
             const status = item.status === 'CONFIRMED'
@@ -166,20 +180,22 @@
                 }
             }
             return '<li class="list-group-item bg-transparent text-light py-3">'
-                + '<div class="d-flex justify-content-between align-items-start gap-2"><div>'
+                // 左の文が長くてもボタンが縦1列にならないよう、左は縮んで折り返し、
+                // ボタン側は縮まない（#1341）。
+                + '<div class="d-flex justify-content-between align-items-start gap-2"><div style="min-width:0">'
                 + status + current + notice + revert
                 + ' <span class="fw-bold">' + esc(t('laborCondition.reason.' + item.revisionReason, item.revisionReason)) + '</span>'
                 + ' <span class="text-muted small">' + esc(item.effectiveFrom || '-') + ' 〜 ' + esc(item.effectiveTo || '-') + '</span>'
                 + '<div class="small">' + esc(t('laborCondition.term.' + item.termType, item.termType || ''))
                 + ' ' + esc(item.contractStartDate || '-') + ' 〜 ' + esc(item.contractEndDate || '-') + '</div>'
-                + '<div class="small text-muted">' + esc(item.workplaceInitial || '') + ' / ' + esc(item.jobInitial || '')
+                + '<div class="small text-muted text-break">' + esc(item.workplaceInitial || '') + ' / ' + esc(item.jobInitial || '')
                 + ' / ' + esc(item.workStartTime || '') + '〜' + esc(item.workEndTime || '') + '</div>'
-                + changed + '</div><div class="d-flex flex-wrap gap-1 justify-content-end">' + buttons + '</div></div></li>';
+                + changed + '</div><div class="d-flex flex-wrap gap-1 justify-content-end flex-shrink-0">' + buttons + '</div></div></li>';
         }).join(''));
     }
 
     function btn(onclick, label) {
-        return '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2" onclick="'
+        return '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2 text-nowrap" onclick="'
             + onclick + '">' + esc(label) + '</button>';
     }
 
@@ -206,16 +222,22 @@
                 input = '<textarea id="lc-' + f.name + '" rows="2" class="' + cls + '"></textarea>';
             } else {
                 const type = f.type === 'date' ? 'date' : (f.type === 'number' ? 'number' : 'text');
-                const step = f.type === 'number' ? ' step="any"' : '';
-                const ph = f.type === 'time' ? ' placeholder="09:00"' : '';
+                const step = f.type === 'number' ? ' step="any" min="0"' : '';
+                // 時刻は 24:00（終業）も入るため type="time" にせず、形の目安だけ出す。
+                // 形の判定はサーバーが行い、項目名を出して断る（#1335）。
+                const ph = f.type === 'time'
+                    ? ' placeholder="09:00" inputmode="numeric" pattern="[0-9]{1,2}:[0-9]{2}"' : '';
                 input = '<input type="' + type + '"' + step + ph + ' id="lc-' + f.name + '" class="' + cls + '">';
             }
             const wide = f.type === 'area' ? 'col-12' : 'col-md-4';
             return '<div class="' + wide + '"><label class="form-label text-muted small" for="lc-'
                 + f.name + '">' + esc(t(f.label, f.name)) + '</label>' + input + '</div>';
         }).join('');
-        const premium = document.getElementById('lc-overtimePremiumRate');
-        if (premium) premium.addEventListener('input', checkPremium);
+        ['lc-overtimePremiumRate', 'lc-holidayPremiumRate', 'lc-lateNightPremiumRate']
+            .forEach(function (id) {
+                const premium = document.getElementById(id);
+                if (premium) premium.addEventListener('input', checkPremium);
+            });
         loadLegalEntities();
     }
 
@@ -294,7 +316,10 @@
         });
         if (!item) {
             document.getElementById('lc-revisionReason').value = 'HIRE';
+            // 法定の初期値を3つとも出す（#1326）。
             document.getElementById('lc-overtimePremiumRate').value = '25';
+            document.getElementById('lc-holidayPremiumRate').value = '35';
+            document.getElementById('lc-lateNightPremiumRate').value = '25';
         }
         const allowances = item && item.allowances ? item.allowances : [];
         document.getElementById('lc-allowances').innerHTML =
@@ -303,8 +328,14 @@
     }
 
     function checkPremium() {
-        const v = parseFloat(document.getElementById('lc-overtimePremiumRate').value);
-        $('#lc-premium-warning').toggleClass('d-none', !(v < 25));
+        // 時間外25%・休日35%・深夜25%のどれを下げても注意を出す（#1326）。
+        const below = [['lc-overtimePremiumRate', 25], ['lc-holidayPremiumRate', 35],
+            ['lc-lateNightPremiumRate', 25]].some(function (pair) {
+            const el = document.getElementById(pair[0]);
+            const v = el ? parseFloat(el.value) : NaN;
+            return v < pair[1];
+        });
+        $('#lc-premium-warning').toggleClass('d-none', !below);
     }
 
     function showModal(id) {
@@ -341,21 +372,46 @@
                     fixedOvertimeHours: value('.lc-allowance-hours') === '' ? null
                         : Number(value('.lc-allowance-hours'))
                 };
-            }).filter(function (a) { return a.name !== ''; });
+            }).filter(function (a) {
+                // 完全に空の行だけ除く。手当名が空でも額などが入っていれば
+                // サーバーへ送り、「手当名は必須です」と断らせる（#1325）。
+                return a.name !== '' || a.amount !== null
+                    || a.calculationMethod !== null || a.fixedOvertimeHours !== null;
+            });
         if (targetType === 'candidate') body.candidateId = Number(targetId);
         else body.engineerId = Number(targetId);
+        // 前の版とのつながりを編集保存で落とさない（#1321。サーバー側でも保持する）。
+        if (editingId) body.previousId = editingPreviousId;
         return body;
+    }
+
+    function confirmAction(title, text, confirmText, color, action) {
+        if (window.Swal) {
+            const options = {
+                title: title, text: text, icon: 'warning', showCancelButton: true,
+                confirmButtonText: confirmText,
+                cancelButtonText: t('common.cancel', 'キャンセル')
+            };
+            if (color) options.confirmButtonColor = color;
+            Swal.fire(options).then(function (result) {
+                if (result.isConfirmed) action();
+            });
+        } else if (window.confirm(title + '\n' + text)) {
+            action();
+        }
     }
 
     window.LaborConditionCard = {
         checkPremium: checkPremium,
         openNew: function () {
-            editingId = null; editingVersion = null; fillForm(null);
+            editingId = null; editingVersion = null; editingPreviousId = null; fillForm(null);
             showModal('labor-condition-modal');
         },
         openEdit: function (id) {
             const item = itemsById[id];
-            editingId = id; editingVersion = item.version; fillForm(item);
+            editingId = id; editingVersion = item.version;
+            editingPreviousId = item.previousId != null ? item.previousId : null;
+            fillForm(item);
             showModal('labor-condition-modal');
         },
         save: function () {
@@ -377,6 +433,15 @@
             });
         },
         confirm: function (id) {
+            // 確定した版は変えられないため、確認してから確定する（#1336）。
+            confirmAction(
+                t('laborCondition.confirm.confirmTitle', 'この版を確定しますか'),
+                t('laborCondition.confirm.confirmText',
+                    '確定した版は変えられません。直すときは新しい版を作ります。よろしいですか。'),
+                t('laborCondition.confirm', '確定する'), null,
+                function () { LaborConditionCard.doConfirm(id); });
+        },
+        doConfirm: function (id) {
             const item = itemsById[id];
             $.ajax({
                 url: '/api/labor-conditions/' + id + '/confirm?version=' + item.version,
@@ -386,13 +451,15 @@
                     load();
                     if (res.data && res.data.revertDraftId) {
                         const created = res.data.revertDraftCreated === true;
-                        const message = t(created
+                        // {0} がある文では第2引数は予備の文ではなく差し込み値になるため、
+                        // 日付を配列で渡し、予備の文は第3引数にする（#1322。文の2重化防止）。
+                        const message = SES.i18n.t(created
                             ? 'laborCondition.revertDraftCreated'
                             : 'laborCondition.revertDraftExists',
+                            [res.data.revertDraftEffectiveFrom || ''],
                             created
                                 ? 'この版の終了後（{0}〜）に有効な労働条件が無くなるため、元の条件に戻す復帰版の下書きを自動作成しました。内容を確認して確定してください。'
-                                : 'この版の終了後（{0}〜）に有効な労働条件が無くなります。既にある下書きを確認して確定してください。')
-                            .replace('{0}', res.data.revertDraftEffectiveFrom || '');
+                                : 'この版の終了後（{0}〜）に有効な労働条件が無くなります。既にある下書きを確認して確定してください。');
                         if (window.Swal) Swal.fire({icon: 'warning', text: message});
                         else Toast.error(message);
                     }
@@ -403,6 +470,15 @@
             });
         },
         remove: function (id) {
+            // 入力した下書きが1回押しで消えないよう、確認してから消す（#1336）。
+            confirmAction(
+                t('laborCondition.confirm.deleteTitle', '下書きを削除しますか'),
+                t('laborCondition.confirm.deleteText',
+                    'この下書きの入力内容が無くなります。よろしいですか。'),
+                t('laborCondition.delete', '削除'), '#dc3545',
+                function () { LaborConditionCard.doRemove(id); });
+        },
+        doRemove: function (id) {
             const item = itemsById[id];
             $.ajax({
                 url: '/api/labor-conditions/' + id + '?version=' + item.version,
@@ -469,6 +545,10 @@
             showModal('labor-notice-modal');
         },
         deliverNotice: function () {
+            // 二重押しで2回送らない（#1370）。処理中はボタンを無効にする。
+            const deliverBtn = document.getElementById('ln-deliver-btn');
+            if (deliverBtn && deliverBtn.disabled) return;
+            if (deliverBtn) deliverBtn.disabled = true;
             const body = {
                 formType: document.getElementById('ln-formType').value || null,
                 deliveryMethod: document.getElementById('ln-method').value,
@@ -492,6 +572,9 @@
                 },
                 error: function (xhr) {
                     failed(xhr);
+                },
+                complete: function () {
+                    if (deliverBtn) deliverBtn.disabled = false;
                 }
             });
         },
@@ -527,6 +610,12 @@
         },
         hasConditions: function () {
             return Object.keys(itemsById).length > 0;
+        },
+        isLoaded: function () { return loaded; },
+        // 一覧を読み終わってから判定するための待ち合わせ（#1333）。
+        whenLoaded: function (callback) {
+            if (loaded) callback();
+            else loadCallbacks.push(callback);
         },
         reload: load
     };

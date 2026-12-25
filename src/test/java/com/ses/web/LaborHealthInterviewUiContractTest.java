@@ -100,4 +100,34 @@ class LaborHealthInterviewUiContractTest {
             }
         }
     }
+
+    /** 結合テストR6の健康画面20件（#1327ほか）の画面側の回帰。 */
+    @Test
+    void 健康画面の判定と日時と件数と項目切替() throws Exception {
+        String health = read("static/js/modules/health.js");
+        String profile = read("static/js/modules/health-profile.js");
+        String groups = read("static/js/modules/user-permission-groups.js");
+        // #1327: SweetAlert2の前にBootstrapの窓を閉じ、focus trapに理由入力を奪わせない。
+        assertThat(groups).contains("modal().hide();", "stressOperatorReason");
+        // #1334: ストレス・特定業務も理由と実施が望ましいを出す。
+        assertThat(health).contains("v.stressReason", "v.stressRecommended", "v.specificReason");
+        // #1337: 閲覧日時・面接予定日時を画面の形にする。
+        assertThat(profile).contains("dateTime(log.createdAt)", "dateTime(i.scheduledAt)");
+        // #1344・#1374: 作成件数・取込件数と、CSVの見本・確認画面。
+        assertThat(health).contains("health.plan.created", "health.csv.imported",
+                "health.csv.headerSample", "/api/health-checks/import-csv/preview",
+                "preview.alreadyPlannedWorkerIds");
+        // #1355: 雇入れ時は入社日と理由を出す。
+        assertThat(health).contains("HIRE_RECENT", "HIRE_NOT_RECENT", "v.worker.hireDate");
+        // #1356・#1357・#1358・#1359: 項目名の翻訳、受診日での切替、雇入れ時の省略不可、意見期限。
+        assertThat(health).contains("health.item.", "/api/health-checks/item-defs",
+                "$('#ckTaken').on('change'", "c.checkupType === 'HIRE'",
+                "health.field.opinionDueDate", "c.opinionDueDate");
+        // #1362: 未入力に戻した項目も含めて全部送る（filterで落とさない）。
+        assertThat(health).contains("var items = enteredItems();")
+                .doesNotContain("filter(function (item) { return item.resultStatus; })");
+        // #1379: PDFでない・大きすぎるファイルを理由つきで止める。
+        assertThat(health).contains("pdfProblem", "health.document.tooLarge");
+        assertThat(profile).contains("health.document.tooLarge");
+    }
 }

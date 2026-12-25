@@ -54,6 +54,17 @@
             </select>
         </div>
         <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-subject-name" th:text="#{interview.subjectName}">対象の名前</label>
+            <input id="iv-filter-subject-name" type="search" class="form-control form-control-sm bg-dark border-secondary text-light"
+                   th:placeholder="#{interview.subjectNameFilter}" placeholder="対象の名前で探す">
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label" for="iv-filter-organizer" th:text="#{interview.organizer}">主催者</label>
+            <select id="iv-filter-organizer" class="form-select form-select-sm bg-dark border-secondary text-light">
+                <option value=""></option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
             <label class="form-label" for="iv-filter-from" th:text="#{interview.periodFrom}">期間（開始）</label>
             <input id="iv-filter-from" type="date" class="form-control form-control-sm bg-dark border-secondary text-light">
         </div>
@@ -77,6 +88,7 @@
                         <th th:text="#{interview.kind}">種類</th>
                         <th th:text="#{interview.subject}">対象</th>
                         <th th:text="#{interview.participants}">参加者</th>
+                        <th th:text="#{interview.organizer}">主催者</th>
                         <th th:text="#{interview.location}">場所</th>
                         <th th:text="#{interview.status}">状態</th>
                         <th class="text-end text-nowrap" th:text="#{common.actions}">操作</th>
@@ -93,7 +105,8 @@
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header">
-                    <h5 class="modal-title" th:text="#{interview.register}">面談を登録</h5>
+                    <h5 class="modal-title" id="iv-modal-title" th:text="#{interview.register}">面談を登録</h5>
+                    <span id="iv-status-badge" class="badge bg-secondary d-none"></span>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body small">
@@ -108,7 +121,7 @@
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label" for="iv-subject-id" th:text="#{interview.subjectName}">対象の名前</label>
+                            <label class="form-label" for="iv-subject-id"><span th:text="#{interview.subjectName}">対象の名前</span> <span class="text-danger">*</span></label>
                             <select id="iv-subject-id" class="form-select bg-dark border-secondary text-light"></select>
                             <div id="iv-subject-capped" class="form-text text-warning d-none" th:text="#{interview.subject.capped}">直近の500件だけを表示しています。</div>
                         </div>
@@ -147,7 +160,7 @@
                             <input id="iv-worker-requested-date" type="date" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label" for="iv-start" th:text="#{interview.startAt}">開始日時</label>
+                            <label class="form-label" for="iv-start"><span th:text="#{interview.startAt}">開始日時</span> <span class="text-danger">*</span></label>
                             <input id="iv-start" type="datetime-local" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-md-6">
@@ -164,11 +177,11 @@
                         </div>
                         <div class="col-md-8">
                             <label class="form-label" for="iv-location" th:text="#{interview.location}">場所</label>
-                            <input id="iv-location" type="text" class="form-control bg-dark border-secondary text-light">
+                            <input id="iv-location" type="text" maxlength="500" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-12">
                             <label class="form-label" for="iv-meeting-url" th:text="#{interview.meetingUrl}">会議URL</label>
-                            <input id="iv-meeting-url" type="url" placeholder="https://" class="form-control bg-dark border-secondary text-light">
+                            <input id="iv-meeting-url" type="url" maxlength="1000" placeholder="https://" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-12">
                             <label class="form-label" th:text="#{interview.participants}">参加者</label>
@@ -196,7 +209,7 @@
                         <hr>
                         <h6 th:text="#{interview.slots}">候補日</h6>
                         <div id="interview-slots" class="mb-2"></div>
-                        <div class="d-flex flex-wrap gap-2">
+                        <div class="d-flex flex-wrap gap-2" id="iv-slot-controls">
                             <input id="iv-slot-start" type="datetime-local" th:aria-label="#{interview.slots}" aria-label="候補日" class="form-control form-control-sm bg-dark border-secondary text-light" style="max-width:220px">
                             <select id="iv-slot-minutes" class="form-select form-select-sm bg-dark border-secondary text-light w-auto"
                                     th:aria-label="#{interview.slotLength}" aria-label="長さ">

@@ -75,6 +75,8 @@ class InterviewFlowIntegrationTest {
     @Autowired org.mybatis.spring.SqlSessionTemplate sqlSessionTemplate;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     com.ses.service.SystemConfigService systemConfigService;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.ses.service.MailService mailService;
 
     @BeforeEach
     void setUp() {
@@ -445,6 +447,249 @@ class InterviewFlowIntegrationTest {
         }
         int five = countQueries(() -> interviewService.list(null, null, null, null, null, null, 1, 50));
         assertEquals(one, five, "一覧のSQLは件数で増えない");
+    }
+
+
+    @Test
+    void 終結した面談は保存で日時を変えられずメモだけ保存できる() {
+        long sales = insertUser("営業", "term@example.com");
+        long engineerId = createEngineer("終結一郎", "S.I");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(2).withHour(14).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start,
+                List.of(participant("ENGINEER", engineerId), participant("USER", sales))));
+        InterviewService.InterviewDto confirmed =
+                interviewService.confirm(created.id(), created.version());
+        InterviewService.InterviewDto done =
+                interviewService.complete(confirmed.id(), null, confirmed.version());
+
+        // #1318: 実施済の日時を「保存」で動かせない。
+        InterviewService.SaveRequest moved = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start.plusDays(1), start.plusDays(1).plusHours(1), "ONSITE", "会議室A", null,
+                null, "社内メモ", null, done.version(),
+                List.of(participant("ENGINEER", engineerId), participant("USER", sales)));
+        BusinessException blocked = assertThrows(BusinessException.class,
+                () -> interviewService.update(done.id(), moved));
+        assertEquals("error.interview.terminalNotEditable", blocked.getMessageKey());
+        assertEquals(start, interviewService.detail(done.id()).startAt());
+
+        // 結果メモだけなら保存できる。
+        InterviewService.SaveRequest memoOnly = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                done.startAt(), done.endAt(), "ONSITE", "会議室A", null,
+                null, "社内メモ", "結果メモ後記", done.version(),
+                List.of(participant("ENGINEER", engineerId), participant("USER", sales)));
+        assertEquals("結果メモ後記", interviewService.update(done.id(), memoOnly).resultMemo());
+
+        // #1348: 対象の変更は黙って無視せず断る。
+        long otherProposal = createProposal(engineerId);
+        InterviewService.InterviewDto current = interviewService.detail(done.id());
+        InterviewService.SaveRequest subjectChanged = new InterviewService.SaveRequest(
+                "PROPOSAL", otherProposal, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                current.startAt(), current.endAt(), "ONSITE", "会議室A", null,
+                null, "社内メモ", "結果メモ後記", current.version(), null);
+        BusinessException subject = assertThrows(BusinessException.class,
+                () -> interviewService.update(done.id(), subjectChanged));
+        assertEquals("error.interview.subjectImmutable", subject.getMessageKey());
+    }
+
+    @Test
+    void 入力不足と長さ超過は項目別の文で断る() {
+        long sales = insertUser("営業", "valid@example.com");
+        long engineerId = createEngineer("検証二郎", "K.J");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(2);
+
+        // #1328: 対象未選択
+        BusinessException noSubject = assertThrows(BusinessException.class, () ->
+                interviewService.create(request("PROPOSAL", null, "CLIENT_MEETING",
+                        "OUTSOURCING", start, List.of())));
+        assertEquals("error.interview.subjectRequired", noSubject.getMessageKey());
+
+        // #1331: 場所501文字・会議URL1001文字・参加者氏名201文字
+        InterviewService.SaveRequest longLocation = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start, null, "ONSITE", "あ".repeat(501), null, null, null, null, null, List.of());
+        assertEquals("error.interview.locationTooLong", assertThrows(BusinessException.class,
+                () -> interviewService.create(longLocation)).getMessageKey());
+        InterviewService.SaveRequest longUrl = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start, null, "ONLINE", null, "https://example.com/" + "a".repeat(1000),
+                null, null, null, null, List.of());
+        assertEquals("error.interview.meetingUrlTooLong", assertThrows(BusinessException.class,
+                () -> interviewService.create(longUrl)).getMessageKey());
+
+        // #1329: 氏名の無いその他・人を選んでいない行
+        InterviewService.SaveRequest noName = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start, null, "ONSITE", "会議室A", null, null, null, null, null,
+                List.of(new InterviewService.ParticipantInput(
+                        "OTHER", null, " ", "only@example.com")));
+        assertEquals("error.interview.participantNameRequired",
+                assertThrows(BusinessException.class,
+                        () -> interviewService.create(noName)).getMessageKey());
+        InterviewService.SaveRequest noPerson = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start, null, "ONSITE", "会議室A", null, null, null, null, null,
+                List.of(new InterviewService.ParticipantInput("USER", null, null, null)));
+        assertEquals("error.interview.participantPersonRequired",
+                assertThrows(BusinessException.class,
+                        () -> interviewService.create(noPerson)).getMessageKey());
+        InterviewService.SaveRequest longName = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start, null, "ONSITE", "会議室A", null, null, null, null, null,
+                List.of(new InterviewService.ParticipantInput(
+                        "OTHER", null, "あ".repeat(201), "long@example.com")));
+        assertEquals("error.interview.participantNameTooLong",
+                assertThrows(BusinessException.class,
+                        () -> interviewService.create(longName)).getMessageKey());
+    }
+
+    @Test
+    void 確定済み取消済みに候補日を追加も確定もできない() {
+        long sales = insertUser("営業", "slots@example.com");
+        long engineerId = createEngineer("候補三郎", "K.S");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(3).withHour(10).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start, List.of()));
+        List<InterviewService.SlotDto> slots = interviewService.addSlots(created.id(),
+                List.of(new InterviewService.SlotInput(start.plusHours(2), null)));
+        InterviewService.InterviewDto confirmed =
+                interviewService.confirm(created.id(), created.version());
+
+        // #1354
+        assertEquals("error.interview.slotsAdjustingOnly",
+                assertThrows(BusinessException.class, () -> interviewService.addSlots(
+                        confirmed.id(),
+                        List.of(new InterviewService.SlotInput(start.plusDays(1), null))))
+                        .getMessageKey());
+        assertEquals("error.interview.slotsAdjustingOnly",
+                assertThrows(BusinessException.class, () -> interviewService.confirmSlot(
+                        confirmed.id(), slots.get(0).id(), confirmed.version()))
+                        .getMessageKey());
+        assertEquals(start, interviewService.detail(created.id()).startAt());
+
+        InterviewService.InterviewDto cancelled =
+                interviewService.cancel(confirmed.id(), confirmed.version());
+        assertEquals("error.interview.slotsAdjustingOnly",
+                assertThrows(BusinessException.class, () -> interviewService.addSlots(
+                        cancelled.id(),
+                        List.of(new InterviewService.SlotInput(start.plusDays(2), null))))
+                        .getMessageKey());
+    }
+
+    @Test
+    void 一覧は対象名と主催者で絞り込める() {
+        long sales = insertUser("営業", "filter@example.com");
+        long other = insertUser("営業", "filter2@example.com");
+        long engineerId = createEngineer("絞込四郎", "S.S");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        InterviewService.InterviewDto mine = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "UNDECIDED",
+                LocalDateTime.now().plusDays(2), List.of(participant("USER", sales))));
+
+        // #1345: 要員名・主催者で絞り込み、主催者名が返る。
+        var byName = interviewService.list(null, null, null, null, null, null,
+                "絞込四郎", 1, 50);
+        assertTrue(byName.getRecords().stream().anyMatch(r -> r.id().equals(mine.id())));
+        assertEquals("面談テスト", byName.getRecords().stream()
+                .filter(r -> r.id().equals(mine.id())).findFirst().orElseThrow().organizerName());
+        var byOrganizer = interviewService.list(null, null, sales, null, null, null,
+                null, 1, 50);
+        assertTrue(byOrganizer.getRecords().stream().anyMatch(r -> r.id().equals(mine.id())));
+        var byOther = interviewService.list(null, null, other, null, null, null,
+                null, 1, 50);
+        assertTrue(byOther.getRecords().stream().noneMatch(r -> r.id().equals(mine.id())));
+        var noMatch = interviewService.list(null, null, null, null, null, null,
+                "存在しない名前XYZ", 1, 50);
+        assertTrue(noMatch.getRecords().stream().noneMatch(r -> r.id().equals(mine.id())));
+    }
+
+    @Test
+    void 案内メールは変数を解決し未解決は止め候補者変更に空の対象行を出さない() {
+        long sales = insertUser("営業", "mailvars@example.com");
+        long engineerId = createEngineer("架空 太郎", null);
+        long proposalId = createProposal(engineerId);
+        CustomerContact contact = new CustomerContact();
+        contact.setCustomerId(jdbc.queryForObject(
+                "SELECT customer_id FROM t_project WHERE id = (SELECT project_id FROM t_proposal WHERE id = ?)",
+                Long.class, proposalId));
+        contact.setName("顧客担当者");
+        contact.setEmail("contact-vars@example.com");
+        contact.setValidFrom(java.time.LocalDate.now());
+        customerContactMapper.insert(contact);
+        authenticate(sales, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(2).withHour(10).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.SaveRequest req = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                start, null, "ONSITE", "架空太郎様 面談室", null, null, null, null, null,
+                List.of(participant("ENGINEER", engineerId),
+                        participant("CUSTOMER_CONTACT", contact.getId())));
+        InterviewService.InterviewDto created = interviewService.create(req);
+
+        // #1371: 画面が案内する変数が置き換わる。#1364: 空白なしの氏名も場所で伏せる。
+        InterviewService.MailPreview preview = interviewService.mailPreview(created.id(),
+                new InterviewService.MailRequest("INVITE", null, false,
+                        "{customer_name} {project_name}",
+                        "{contact_person}様 {sender_name} 日時:{interview_datetime} 場所:{interview_location}"));
+        assertFalse(preview.subject().contains("{"), preview.subject());
+        assertFalse(preview.body().contains("{"), preview.body());
+        assertTrue(preview.body().contains("顧客担当者様"), preview.body());
+        assertFalse(preview.body().contains("架空"), preview.body());
+        assertTrue(preview.body().contains("要員様 面談室"), preview.body());
+
+        // #1371: 置き換えられない変数は下書きでも止めて名前を伝える。
+        BusinessException unresolved = assertThrows(BusinessException.class, () ->
+                interviewService.mailPreview(created.id(),
+                        new InterviewService.MailRequest("INVITE", null, false,
+                                "件名", "{gender}")));
+        assertEquals("error.mail.unresolvedVariables", unresolved.getMessageKey());
+
+        // #1364: .ics の LOCATION にも氏名を出さない。
+        interviewService.sendMail(created.id(),
+                new InterviewService.MailRequest("INVITE", null, false, null, null));
+        org.mockito.ArgumentCaptor<com.ses.dto.mail.MailAttachment> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.dto.mail.MailAttachment.class);
+        org.mockito.Mockito.verify(mailService, org.mockito.Mockito.atLeastOnce())
+                .sendWithAttachment(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.isNull(), captor.capture(),
+                        org.mockito.ArgumentMatchers.anyString());
+        String ics = new String(captor.getValue().content(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse(ics.contains("架空"), ics);
+        assertTrue(ics.contains("LOCATION:要員様 面談室"), ics);
+
+        // #1372: 採用面接の変更メールに「対象: 様」を出さない。
+        long hr = insertUser("HR", "mailvars-hr@example.com");
+        Candidate candidate = new Candidate();
+        candidate.setTenantId("default");
+        candidate.setName("応募次郎");
+        candidate.setContactEmail("candidate-vars@example.com");
+        candidate.setCurrentStage("書類選考");
+        candidateMapper.insert(candidate);
+        authenticate(hr, "HR");
+        InterviewService.InterviewDto recruit = interviewService.create(
+                new InterviewService.SaveRequest("CANDIDATE", candidate.getId(),
+                        "RECRUIT_INTERVIEW", 1, null, false, null, start.plusDays(1), null,
+                        "ONSITE", "会議室B", null, null, null, null, null,
+                        List.of(participant("CANDIDATE", candidate.getId()),
+                                participant("USER", hr))));
+        InterviewService.MailPreview change = interviewService.mailPreview(recruit.id(),
+                new InterviewService.MailRequest("CHANGE", null, false, null, null));
+        assertFalse(change.body().contains("対象: 様"), change.body());
+        assertFalse(change.body().contains("{engineer_initial}"), change.body());
     }
 
     private int countQueries(Runnable action) {

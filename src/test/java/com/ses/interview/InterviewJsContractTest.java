@@ -55,4 +55,85 @@ class InterviewJsContractTest {
                 .contains("/api/proposals/${r.subjectId}/detail")
                 .doesNotContain(".catch(() => {})");
     }
+
+    @Test
+    void 空一覧と候補日なしは文で知らせる() throws IOException {
+        String js = js();
+        // #1315: 「—」だけにしない。
+        assertThat(js).contains("t('interview.empty')").contains("t('interview.slotsEmpty')");
+    }
+
+    @Test
+    void 候補者の段階変更は版を送る() throws IOException {
+        // #1319: expectedVersion が無いと 400 で段階が進まない。
+        assertThat(js()).contains("expectedVersion: c.version");
+    }
+
+    @Test
+    void 参加者の不完全な行を黙って捨てない() throws IOException {
+        String js = js();
+        // #1329: filter で落とさず保存前に知らせる。
+        assertThat(js).doesNotContain(".filter(p => p.participantType === 'OTHER'")
+                .contains("validateParticipants()")
+                .contains("error.interview.participantNameRequired")
+                .contains("error.interview.participantPersonRequired");
+    }
+
+    @Test
+    void 対象未選択と二重押しと未保存変更を止める() throws IOException {
+        String js = js();
+        // #1328 / #1332 / #1347
+        assertThat(js).contains("error.interview.subjectRequired")
+                .contains("withBusy(event.currentTarget")
+                .contains("confirmDiscardIfDirty(exclude)")
+                .contains("interview.unsavedChanges");
+    }
+
+    @Test
+    void 詳細の題と状態と対象固定と候補日制限() throws IOException {
+        String js = js();
+        // #1349 / #1348 / #1354 / #1318
+        assertThat(js).contains("t('interview.detail')")
+                .contains("iv-status-badge")
+                .contains("byId('iv-subject-id').disabled = true")
+                .contains("r.status !== 'ADJUSTING'")
+                .contains("['DONE', 'CANCELLED', 'NO_SHOW'].includes(r.status)");
+    }
+
+    @Test
+    void 一覧は名前と主催者で絞り込めて主催者列がある() throws IOException {
+        String js = js();
+        String html = Files.readString(Path.of(
+                "src/main/resources/templates/interview/list.html"), StandardCharsets.UTF_8);
+        // #1345
+        assertThat(js).contains("add('subjectName', 'iv-filter-subject-name')")
+                .contains("add('organizerUserId', 'iv-filter-organizer')")
+                .contains("r.organizerName");
+        assertThat(html).contains("id=\"iv-filter-subject-name\"")
+                .contains("id=\"iv-filter-organizer\"")
+                .contains("#{interview.organizer}");
+    }
+
+    @Test
+    void 入力欄の上限と必須印と選択中ボタンの色() throws IOException {
+        String html = Files.readString(Path.of(
+                "src/main/resources/templates/interview/list.html"), StandardCharsets.UTF_8);
+        String css = Files.readString(Path.of(
+                "src/main/resources/static/css/common.css"), StandardCharsets.UTF_8);
+        // #1331 / #1328 / #1346
+        assertThat(html).contains("id=\"iv-location\" type=\"text\" maxlength=\"500\"")
+                .contains("maxlength=\"1000\"")
+                .contains("text-danger\">*</span>");
+        assertThat(css).contains("[data-bs-theme=\"light\"] .content-area .btn-outline-primary.active")
+                .contains("[data-bs-theme=\"dark\"] .content-area .btn-outline-primary.active");
+    }
+
+    @Test
+    void 面談テンプレートでは面談用変数を案内する() throws IOException {
+        String js = Files.readString(Path.of(
+                "src/main/resources/static/js/modules/email-template.js"), StandardCharsets.UTF_8);
+        // #1371
+        assertThat(js).contains("emailTemplate.hint.variablesInterview")
+                .contains("updateVariableHint");
+    }
 }
