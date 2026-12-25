@@ -1,11 +1,14 @@
 package com.ses.common.exception;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.PropertiesLoaderUtils;
 
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
@@ -14,6 +17,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * #1267: 業務エラーの差し込み値は、形を登録しない限り「入力値」に置き換わり、
@@ -50,7 +56,12 @@ class SafeErrorPolicyArgumentLedgerTest {
             // 対象月（yyyy-MM）はkeyを問わず通る。
             "error.closing.futureMonth", "error.closing.previousOpen",
             // 種別のenumか、固定の「-」だけ。
-            "error.accounting.mappingVerifyFailed");
+            "error.accounting.mappingVerifyFailed",
+            // 健康診断CSV取込（#1362系）。引数は行番号（int）だけ、または行番号と対象者ID（Long）だけ。
+            // 氏名等の個人情報は含まない。文言は {n,number,#} で桁区切りなし（PR #1424 review 高5・低1）。
+            "error.health.csvRowInvalid", "error.health.csvDuplicateWorkerDetail",
+            "error.health.csvWorkerNotFound", "error.health.csvWorkerIneligible",
+            "error.health.csvCompleted");
 
     /** 利用者の入力や外部の値を差し込むため、わざと「入力値」のままにするkey。 */
     private static final Set<String> DELIBERATELY_MASKED = Set.of(
@@ -72,7 +83,9 @@ class SafeErrorPolicyArgumentLedgerTest {
                 Matcher matcher = THROW.matcher(Files.readString(file));
                 while (matcher.find()) {
                     String key = matcher.group(1);
-                    if (messages.getProperty(key, "").contains("{0}") && !policy.contains('"' + key + '"')
+                    // {0,number,#} 形式（桁区切りなしの数値）も差し込みとして数える。
+                    // "{0}" だけを見ると、形式を変えたkeyが台帳をすり抜ける。
+                    if (messages.getProperty(key, "").contains("{0") && !policy.contains('"' + key + '"')
                             && !key.startsWith("error.config.invalidValue.") && !NUMERIC_ONLY.contains(key) && !DELIBERATELY_MASKED.contains(key)) {
                         undecided.add(key);
                     }
@@ -99,5 +112,80 @@ class SafeErrorPolicyArgumentLedgerTest {
         source.setFallbackToSystemLocale(false);
         return SafeErrorPolicy.resolveBusinessMessage(BusinessException.of(400, key, arg), source,
                 java.util.Locale.JAPANESE);
+    }
+
+    /** 健康診断CSV取込の数値だけのkey（理由は上の NUMERIC_ONLY のコメント）。 */
+    private static final java.util.Map<String, String> CSV_NUMERIC_ONLY = java.util.Map.ofEntries(
+            java.util.Map.entry("error.health.csvRowInvalid", "引数は行番号（int）だけ"),
+            java.util.Map.entry("error.health.csvDuplicateWorkerDetail", "引数は行番号（int）と対象者ID（Long）だけ"),
+            java.util.Map.entry("error.health.csvWorkerNotFound", "引数は行番号（int）と対象者ID（Long）だけ"),
+            java.util.Map.entry("error.health.csvWorkerIneligible", "引数は行番号（int）と対象者ID（Long）だけ"),
+            java.util.Map.entry("error.health.csvCompleted", "引数は行番号（int）と対象者ID（Long）だけ"));
+
+    private static org.springframework.context.support.ResourceBundleMessageSource csvSource() {
+        org.springframework.context.support.ResourceBundleMessageSource source =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        source.setBasename("messages");
+        source.setDefaultEncoding("UTF-8");
+        source.setFallbackToSystemLocale(false);
+        source.setUseCodeAsDefaultMessage(true);
+        return source;
+    }
+
+    private static String resolveCsv(BusinessException e, java.util.Locale locale) {
+        return SafeErrorPolicy.resolveBusinessMessage(e, csvSource(), locale);
+    }
+
+    @Test
+    void 台帳のkeyは4言語とも桁区切りなしの数値placeholderを持つ() throws Exception {
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_zh_CN.properties", "messages_ko.properties"}) {
+            Properties properties = PropertiesLoaderUtils.loadProperties(new ClassPathResource(bundle));
+            for (String key : CSV_NUMERIC_ONLY.keySet()) {
+                String value = properties.getProperty(key);
+                assertTrue(value != null && value.contains("{0,number,#}"),
+                        bundle + " " + key + ": " + value);
+                if (!"error.health.csvRowInvalid".equals(key)) {
+                    assertTrue(value.contains("{1,number,#}"), bundle + " " + key + ": " + value);
+                }
+            }
+        }
+    }
+
+    @Test
+    void 行番号と対象者IDに桁区切りが付かない() {
+        for (String key : CSV_NUMERIC_ONLY.keySet()) {
+            BusinessException e = "error.health.csvRowInvalid".equals(key)
+                    ? BusinessException.of(400, key, 1234)
+                    : BusinessException.of(400, key, 1234, 12345L);
+            for (Locale locale : new Locale[]{Locale.JAPANESE, Locale.ENGLISH,
+                    Locale.KOREAN, Locale.SIMPLIFIED_CHINESE}) {
+                String message = resolveCsv(e, locale);
+                assertTrue(message.contains("1234"), key + " " + locale + ": " + message);
+                assertFalse(message.contains("1,234"), key + " " + locale + ": " + message);
+                assertFalse(message.contains("12,345"), key + " " + locale + ": " + message);
+                if (!"error.health.csvRowInvalid".equals(key)) {
+                    assertTrue(message.contains("12345"), key + " " + locale + ": " + message);
+                }
+            }
+        }
+    }
+
+    @Test
+    void 数値以外の引数は通さない() {
+        String message = resolveCsv(BusinessException.of(400, "error.health.csvWorkerNotFound",
+                2, "user@example.com"), Locale.JAPANESE);
+        assertFalse(message.contains("user@example.com"), message);
+        assertTrue(message.contains("対象者0"), message);
+    }
+
+    @Test
+    void 保存形式から読み直しても数値として表示される() {
+        String stored = SafeErrorPolicy.persistedBusinessMessageKey(
+                BusinessException.of(400, "error.health.csvCompleted", 1234, 12345L));
+        String message = SafeErrorPolicy.resolvePersistedMessage(stored, csvSource(), Locale.JAPANESE);
+        assertTrue(message.contains("1234") && message.contains("12345"), message);
+        assertFalse(message.contains("12,345"), message);
+        assertEquals("error.health.csvCompleted", stored.split("\u001f")[0]);
     }
 }

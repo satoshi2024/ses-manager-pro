@@ -41,6 +41,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -338,6 +339,89 @@ class LifecycleTaskGenerationIntegrationTest {
         // 交付記録が無い間は完了にできない。
         assertThrows(BusinessException.class,
                 () -> taskService.completeTask(notice.getId(), admin.getId(), null));
+    }
+
+    @Test
+    void HRが居ないtenantでは労働条件通知書の課題は管理者へ割り当てて起票できる() {
+        long suffix = System.nanoTime();
+        String tenant = "lc-no-hr-" + suffix;
+        SysUser tenantAdmin = insertUserInTenant("lc_no_hr_admin_" + suffix, "管理者", tenant);
+        Engineer tenantEngineer = insertEngineerInTenant(tenant, suffix);
+        LifecycleTemplateDto template = applicantTemplate(suffix);
+
+        com.ses.test.TenantTestSecurity.bindAs(
+                tenantAdmin.getId(), tenantAdmin.getUsername(), tenant, "管理者");
+        LifecycleCaseDto created = caseService.createCase(tenantAdmin.getId(),
+                CreateLifecycleCaseCommand.builder()
+                        .engineerId(tenantEngineer.getId()).lifecycleType("JOIN")
+                        .templateId(template.getId()).anchorDate(LocalDate.now()).build());
+
+        assertEquals("ACTIVE", created.getStatus());
+        LifecycleTask notice = noticeTaskOf(created.getId());
+        assertEquals(1, notice.getIsMandatory());
+        assertEquals(1, notice.getIsBlocking());
+        assertEquals("管理者", notice.getAssigneeRole());
+        assertEquals(tenantAdmin.getId(), notice.getAssigneeUserId());
+    }
+
+    @Test
+    void HRも管理者も居ないtenantでは労働条件通知書の課題は未割当のHR担当で起票できる() {
+        long suffix = System.nanoTime();
+        String tenant = "lc-no-hr-admin-" + suffix;
+        SysUser sales = insertUserInTenant("lc_no_hr_sales_" + suffix, "営業", tenant);
+        Engineer tenantEngineer = insertEngineerInTenant(tenant, suffix);
+        engineerSalesMapper.insert(EngineerSales.builder().engineerId(tenantEngineer.getId())
+                .salesUserId(sales.getId()).primaryFlag(1).assignedAt(LocalDate.now()).build());
+        LifecycleTemplateDto template = applicantTemplate(suffix);
+
+        com.ses.test.TenantTestSecurity.bindAs(sales.getId(), sales.getUsername(), tenant, "営業");
+        LifecycleCaseDto created = caseService.createCase(sales.getId(),
+                CreateLifecycleCaseCommand.builder()
+                        .engineerId(tenantEngineer.getId()).lifecycleType("JOIN")
+                        .templateId(template.getId()).anchorDate(LocalDate.now()).build());
+
+        // 起票者（営業）へは倒さない。交付は管理者・HRだけが行えるため未割当で残す。
+        assertEquals("ACTIVE", created.getStatus());
+        LifecycleTask notice = noticeTaskOf(created.getId());
+        assertEquals(1, notice.getIsMandatory());
+        assertEquals(1, notice.getIsBlocking());
+        assertEquals("HR", notice.getAssigneeRole());
+        assertEquals("HR担当", notice.getAssigneeNameSnapshot());
+        assertNull(notice.getAssigneeUserId());
+    }
+
+    private LifecycleTask noticeTaskOf(Long caseId) {
+        List<LifecycleTask> tasks = taskMapper.selectByCaseId(caseId);
+        assertEquals(2, tasks.size(), "テンプレートの1課題＋起票時に補う労働条件通知書の課題（#1353）");
+        return tasks.stream()
+                .filter(t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))
+                .findFirst().orElseThrow();
+    }
+
+    private LifecycleTemplateDto applicantTemplate(long suffix) {
+        return templateService.createTemplate(LifecycleTemplateDto.builder()
+                .templateType("JOIN").name("通知書担当検証-" + suffix)
+                .validFrom(LocalDate.now().minusDays(1))
+                .tasks(List.of(LifecycleTemplateTaskDto.builder()
+                        .taskCode("NOTICE_ASSIGNEE_CHECK").taskName("起票者課題")
+                        .assigneeRule("APPLICANT").sortOrder(1)
+                        .isMandatory(1).isBlocking(1).build()))
+                .build(), admin.getId());
+    }
+
+    private SysUser insertUserInTenant(String username, String role, String tenant) {
+        SysUser user = SysUser.builder().tenantId(tenant).username(username).password("pass")
+                .realName("通知書担当検証 " + role).role(role).status(1).build();
+        sysUserMapper.insert(user);
+        return user;
+    }
+
+    private Engineer insertEngineerInTenant(String tenant, long suffix) {
+        Engineer tenantEngineer = Engineer.builder().tenantId(tenant)
+                .fullName("通知書担当検証要員-" + suffix)
+                .status("稼動中").employmentType("正社員").build();
+        engineerMapper.insert(tenantEngineer);
+        return tenantEngineer;
     }
 
     private LifecycleTemplateDto resignationTemplate() {

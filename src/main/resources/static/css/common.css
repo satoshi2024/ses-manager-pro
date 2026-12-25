@@ -3332,3 +3332,12 @@ input[data-ses-picker-type="datetime-local"] {
     0%, 60% { box-shadow: inset 0 0 0 9999px rgba(255, 193, 7, 0.3); }
     100% { box-shadow: inset 0 0 0 9999px rgba(255, 193, 7, 0); }
 }
+
+/* #1233: 既定の青字は暗い地・薄い地の上で 4.5:1 に届かないため、テーマの文字色にする */
+.content-area .nav-pills .nav-link:not(.active) {
+    color: var(--text-secondary);
+}
+:root:not([data-bs-theme="light"]) .content-area h6.text-primary,
+[data-bs-theme="dark"] .content-area h6.text-primary {
+    color: #6ea8fe !important;
+}

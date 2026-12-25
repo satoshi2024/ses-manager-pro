@@ -59,7 +59,10 @@ public final class SafeErrorPolicy {
             "error.leave.invalidTransition", "error.staffing.invalidTransition",
             "error.expense.invalidTransition", "error.changeRequest.invalidTransition",
             "error.oneOnOne.invalidTransition", "error.survey.invalidTransition",
-            "error.crm.leadStatusTransitionInvalid", "error.interview.invalidTransition");
+            "error.crm.leadStatusTransitionInvalid", "error.interview.invalidTransition",
+            // 面談メール種類と状態の食い違い（#1388）。引数は面談の状態codeと、
+            // 検証済みのメール種類（INVITE/CHANGE/CANCEL）だけ。
+            "error.interview.mailKindStatusMismatch");
 
     /**
      * 差し込みを許可する既知の状態語彙。文字種・長さだけで判定すると、利用者が送った
@@ -88,7 +91,9 @@ public final class SafeErrorPolicy {
             "DRAFT", "ACTIVE", "CLOSED",
             // 面談（英語コード。表示文言は interview.status.<code>、RESCHEDULE は状態でなく
             // 日程変更の到達先ラベルとして InterviewServiceImpl が差し込む）
-            "ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW", "RESCHEDULE");
+            "ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW", "RESCHEDULE",
+            // 面談メールの種類（#1388。mailKind() で検証済みの3値だけ）
+            "INVITE", "CHANGE", "CANCEL");
 
     /**
      * 差し込み値が許可拡張子の一覧であることが文言定義から決まっているkey（#548）。
@@ -273,6 +278,35 @@ public final class SafeErrorPolicy {
             Map.entry("error.survey.invalidAnswerForQuestion", java.util.List.of(ARG_LABEL)),
             Map.entry("error.mail.unresolvedVariables", java.util.List.of(ARG_VARIABLE_LIST)),
             Map.entry("error.emailTemplate.unknownVariable", java.util.List.of(ARG_VARIABLE_LIST)));
+
+    /**
+     * 差し込み値が行番号・対象者IDなどの数値だけであるkey（PR #1424 review 高5）。
+     * {@code SafeErrorPolicyArgumentLedgerTest} の {@code NUMERIC_ONLY} に対応する台帳で、
+     * 理由は各keyの値に書く。数値以外（文字列・真偽値・enum）は通さず数値の0に倒す
+     * （数字だけの文字列は保存形式からの読み直しとして数値へ戻す）。
+     * 文言側は {@code {0,number,#}} 形式で桁区切りを付けない（対象者IDが「12,345」に
+     * 化けないようにするため。review 低1）。
+     */
+    private static final java.util.Map<String, String> NUMERIC_ONLY_ARG_KEYS = java.util.Map.of(
+            // 健康診断CSV取込（HealthServiceImpl）。引数は行番号（int）だけ。
+            "error.health.csvRowInvalid", "行番号のみ",
+            // 以下4件の引数は行番号（int）と対象者ID（Long）だけ。氏名等の個人情報は含まない。
+            "error.health.csvDuplicateWorkerDetail", "行番号と対象者IDのみ",
+            "error.health.csvWorkerNotFound", "行番号と対象者IDのみ",
+            "error.health.csvWorkerIneligible", "行番号と対象者IDのみ",
+            "error.health.csvCompleted", "行番号と対象者IDのみ");
+
+    /** 数値だけのkeyの引数を数値へ寄せる。数字だけの文字列は読み直し、他は0（元の値は出さない）。 */
+    private static Number parseNumericArg(Object arg) {
+        if (arg instanceof String value && value.matches("-?[0-9]{1,18}")) {
+            try {
+                return Long.valueOf(value);
+            } catch (NumberFormatException ignored) {
+                return 0L;
+            }
+        }
+        return 0L;
+    }
 
     private static boolean matchesShape(String messageKey, int index, Object arg) {
         java.util.List<Pattern> shapes = messageKey == null ? null : SHAPED_ARGS_BY_KEY.get(messageKey);
@@ -652,15 +686,18 @@ public final class SafeErrorPolicy {
     }
 
     /**
-     * 面談の状態遷移拒否（#1317）。差し込み値はサーバ固定の状態 code だけなので、
-     * 画面と同じ業務の言葉（interview.status.*）へ利用者の言語で解決する。
-     * RESCHEDULE は状態でなく操作名なので interview.reschedule を使う。
+     * 面談の状態遷移拒否（#1317）とメール種類・状態の食い違い（#1388）。
+     * 差し込み値はサーバ固定の状態 code だけなので、画面と同じ業務の言葉
+     * （interview.status.*）へ利用者の言語で解決する。RESCHEDULE は状態でなく
+     * 操作名なので interview.reschedule を、メール種類（INVITE/CHANGE/CANCEL）は
+     * 画面の履歴表示と同じ emailTemplate.type.* を使う。
      * 未知の code は生の文字列を出さず「入力値」に倒す。対象 key でない場合は null。
      */
     private static Object[] interviewStatusArgs(String messageKey, Object[] args,
                                                 org.springframework.context.MessageSource source,
                                                 java.util.Locale locale) {
-        if (!"error.interview.invalidTransition".equals(messageKey)) {
+        if (!"error.interview.invalidTransition".equals(messageKey)
+                && !"error.interview.mailKindStatusMismatch".equals(messageKey)) {
             return null;
         }
         if (args == null || args.length == 0) {
@@ -674,6 +711,9 @@ public final class SafeErrorPolicy {
                 case "ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW" ->
                         "interview.status." + code;
                 case "RESCHEDULE" -> "interview.reschedule";
+                case "INVITE" -> "emailTemplate.type.interviewInvite";
+                case "CHANGE" -> "emailTemplate.type.interviewChange";
+                case "CANCEL" -> "emailTemplate.type.interviewCancel";
                 default -> null;
             };
             String label = key == null ? null : source.getMessage(key, null, null, target);
@@ -870,7 +910,13 @@ public final class SafeErrorPolicy {
         Object[] result = new Object[Math.min(args.length, 8)];
         for (int i = 0; i < result.length; i++) {
             Object arg = args[i];
-            if (arg instanceof Number || arg instanceof Boolean || arg instanceof Enum<?>) {
+            if (messageKey != null && NUMERIC_ONLY_ARG_KEYS.containsKey(messageKey)
+                    && !(arg instanceof Number)) {
+                // 数値だけのkey（台帳 NUMERIC_ONLY）。数字だけの文字列は数値へ戻す
+                // （保存形式から読み直した引数は文字列のため）。それ以外は通さず、
+                // 文言の {n,number,#} が文字列で整形失敗しないよう数値の0に倒す。
+                result[i] = parseNumericArg(arg);
+            } else if (arg instanceof Number || arg instanceof Boolean || arg instanceof Enum<?>) {
                 result[i] = arg;
             } else if (statusArgs && arg instanceof String value && KNOWN_STATUS_VALUES.contains(value)) {
                 result[i] = value;

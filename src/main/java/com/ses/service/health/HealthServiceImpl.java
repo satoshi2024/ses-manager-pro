@@ -1148,7 +1148,23 @@ public class HealthServiceImpl {
                                 .eq(HealthCheckupItemResult::getCheckupId, input.getId())
                                 .eq(HealthCheckupItemResult::getItemCode, item.getItemCode()));
                 if (existing == null) {
-                    itemResultMapper.insert(item);
+                    // 未入力に戻して論理削除した行が残っていると、一意キー
+                    // （deleted_flag を含まない）と衝突して入れ直しが500になる。
+                    // その場合は新規挿入せず、削除済み行を復活させて更新する（#1362）。
+                    HealthCheckupItemResult deleted = itemResultMapper
+                            .selectDeletedByCheckupAndItem(tenantId(), input.getId(),
+                                    item.getItemCode());
+                    if (deleted == null) {
+                        itemResultMapper.insert(item);
+                    } else {
+                        item.setId(deleted.getId());
+                        if (itemResultMapper.reviveDeleted(item) != 1) {
+                            throw BusinessException.of(409, "error.common.optimisticLock");
+                        }
+                        item.setVersion(deleted.getVersion() == null ? 1
+                                : deleted.getVersion() + 1);
+                        item.setDeletedFlag(0);
+                    }
                 } else {
                     item.setId(existing.getId());
                     if (item.getVersion() != null && !item.getVersion().equals(existing.getVersion())) {
@@ -1260,6 +1276,39 @@ public class HealthServiceImpl {
                 || !StringUtils.hasText(input.getMeasureText()))) {
             throw BusinessException.of(400, "error.health.opinionAndMeasureRequired");
         }
+    }
+
+    /**
+     * 健診の個人票PDFだけを登録する（#1361）。
+     * 完了の判定は完了に変える時と内容を編集する時（{@link #saveCheckup}）だけに行い、
+     * ファイルの登録だけの時は行わない。必須項目が増える前に完了した古い記録
+     * （所見ありで医師名などが空）にも、PDFを後から付けられるようにするため。
+     * 内容の列は一切書き換えず、文書番号と版だけを更新する。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public HealthCheckup uploadCheckupDocument(Long checkupId, MultipartFile file) {
+        require(CHECKUP_EDIT);
+        HealthCheckup checkup = requireCheckup(checkupId);
+        if (file == null || file.isEmpty()) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
+        // 結果の登録なので、保存時と同じく有効な取扱規程が無いと止める。
+        requireEffectivePolicy();
+        HealthWorker worker = requireWorker(checkup.getWorkerId());
+        Long documentId = registerHealthDocument("HEALTH_CHECKUP_RECORD", file,
+                worker.getEngineerId());
+        // 版を上げて、開いたままの古い窓の保存が登録を上書きしないようにする（#1366と同型）。
+        if (checkupMapper.update(null, new UpdateWrapper<HealthCheckup>()
+                .eq("id", checkup.getId()).eq("tenant_id", tenantId())
+                .eq(checkup.getVersion() != null, "version", checkup.getVersion())
+                .isNull(checkup.getVersion() == null, "version")
+                .set("document_id", documentId)
+                .set("version", checkup.getVersion() == null ? 1 : checkup.getVersion() + 1)
+                .set("updated_at", LocalDateTime.now(clock))) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        audit("HEALTH_CHECKUP_SAVED", "HEALTH_CHECKUP", checkupId);
+        return requireCheckup(checkupId);
     }
 
     /** 本人が個人票を提出する。担当者が確かめるまで正式にしない。 */

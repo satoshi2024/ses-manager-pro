@@ -216,9 +216,8 @@ public final class HealthApiControllers {
         @PostMapping(value = "/{id}/document", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
         public ApiResult<HealthCheckup> uploadDocument(@PathVariable Long id,
                                                        @RequestParam MultipartFile file) {
-            health.require(HealthServiceImpl.CHECKUP_EDIT);
-            HealthCheckup checkup = health.requireCheckup(id);
-            return ApiResult.success(health.saveCheckup(checkup, null, file));
+            // PDF登録だけの時は完了判定をしない（#1361）。内容編集の保存とは分ける。
+            return ApiResult.success(health.uploadCheckupDocument(id, file));
         }
 
         @GetMapping("/{id}/document/download")

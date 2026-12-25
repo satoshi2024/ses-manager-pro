@@ -234,8 +234,8 @@
       "note": "zh/ko 帳票PDF用のサブセット（Modified Version）。IPAexGothic はハングルを含まず簡体字も一部欠けるため、Noto Sans CJK SC/KR Regular から必要文字だけを fontTools subset で切り出した。入力は Debian fonts-noto-cjk package の NotoSansCJK-Regular.ttc（SHA-256 b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a、上流は https://github.com/notofonts/noto-cjk、2026-12-22 作成）。作り方は python3 scripts/subset-noto-cjk.py（字形の番号は --retain-gids で元のまま保つ。#996。文字集合は同 script の docstring。SC は GB2312+JIS X 0208、KR はハングル音節全て+JIS X 0208、共通でかな・ASCII・全帳票ラベル文字に加え、宛名・氏名の漢字欠けを防ぐため ipaexg.ttf の cmap 全文字（漢字10,145字を含む）を含む）。実体は gzip+base64 テキスト（.otf.gz.b64）で同梱し起動時に復号する。OFL 1.1 は配布時に著作権表示と license 全文の同梱を求めるため、全文を添える",
       "licenseText": "licenses/NotoSansCJK-OFL-1.1.txt",
       "files": {
-        "fonts/noto-sans-cjk-sc-subset.otf.gz.b64": "957f28cc5aff16493cbb85dcee9efe017bbd6742a7c6255e6072e660db9ae66d",
-        "fonts/noto-sans-cjk-kr-subset.otf.gz.b64": "08524301468d50db19db4283ec7bb9cec97e503b1cb2098ff5341cfe44ce903d"
+        "fonts/noto-sans-cjk-sc-subset.otf.gz.b64": "bf532b1a51655ecfa7f57422ab913d857fd2c331ca1a18382d337fae7f7bbc29",
+        "fonts/noto-sans-cjk-kr-subset.otf.gz.b64": "f2676f6bc5b9cf258a903002466dd391d69c166352838dcd706d1b9e500a04a3"
       }
     },
     {

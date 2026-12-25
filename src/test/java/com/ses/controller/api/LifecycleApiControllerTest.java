@@ -85,6 +85,12 @@ class LifecycleApiControllerTest {
     @Autowired
     private com.ses.mapper.ApprovalRouteStepMapper approvalRouteStepMapper;
 
+    @Autowired
+    private com.ses.mapper.DocumentMapper documentMapper;
+
+    @Autowired
+    private com.ses.mapper.DocumentDeliveryMapper documentDeliveryMapper;
+
     private SysUser adminUser;
     private Engineer engineer;
     private OrganizationUnit org;
@@ -255,12 +261,16 @@ class LifecycleApiControllerTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.caseNo").isNotEmpty())
                 .andExpect(jsonPath("$.data.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.data.tasks", hasSize(2)))
+                // テンプレートの2課題＋起票時に補う労働条件通知書の課題（#1353）
+                .andExpect(jsonPath("$.data.tasks", hasSize(3)))
+                .andExpect(jsonPath("$.data.tasks[*].taskCode",
+                        hasItem("LABOR_CONDITION_NOTICE_DELIVERY")))
                 .andReturn().getResponse().getContentAsString();
 
         Long caseId = objectMapper.readTree(createRes).get("data").get("id").asLong();
-        Long task1Id = objectMapper.readTree(createRes).get("data").get("tasks").get(0).get("id").asLong();
-        Long task2Id = objectMapper.readTree(createRes).get("data").get("tasks").get(1).get("id").asLong();
+        Long task1Id = taskIdByCode(createRes, "API_TASK_1");
+        Long task2Id = taskIdByCode(createRes, "API_TASK_2");
+        Long noticeTaskId = taskIdByCode(createRes, "LABOR_CONDITION_NOTICE_DELIVERY");
 
         // 2. 一覧取得
         mockMvc.perform(get("/api/lifecycle/cases")
@@ -318,6 +328,29 @@ class LifecycleApiControllerTest {
                                 "approvalRequestId", waiverReq.getId(),
                                 "reason", "既存アカウント流用のため免除"
                         ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        // 労働条件通知書の課題（阻害）が残っている間は案件を完了できない
+        mockMvc.perform(post("/api/lifecycle/cases/" + caseId + "/complete")
+                        .with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        // 交付記録が無い間は通知書課題自体も完了にできない
+        mockMvc.perform(post("/api/lifecycle/tasks/" + noticeTaskId + "/complete")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(compCmd)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        // 交付記録を残して通知書課題を完了する
+        insertNoticeDelivery(engineer.getId());
+        mockMvc.perform(post("/api/lifecycle/tasks/" + noticeTaskId + "/complete")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(compCmd)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
@@ -505,5 +538,39 @@ class LifecycleApiControllerTest {
         com.ses.entity.ApprovalRequest created = approvalRequestMapper.selectById(requestId);
         assertTrue(created.getPayloadJson().contains("管理部"));
         assertNotNull(created.getApplicantId());
+    }
+
+    private Long taskIdByCode(String createRes, String taskCode) throws Exception {
+        for (var task : objectMapper.readTree(createRes).get("data").get("tasks")) {
+            if (taskCode.equals(task.get("taskCode").asText())) {
+                return task.get("id").asLong();
+            }
+        }
+        throw new AssertionError("課題が見つかりません: " + taskCode);
+    }
+
+    /** 労働条件通知書の交付記録（文書＋交付履歴）を最小構成で残す。 */
+    private void insertNoticeDelivery(Long engineerId) {
+        com.ses.entity.Document document = new com.ses.entity.Document();
+        document.setTenantId("default");
+        document.setDocumentType("LABOR_CONDITION_NOTICE");
+        document.setTitle("労働条件通知書");
+        document.setCurrency("JPY");
+        document.setDirection("INTERNAL");
+        document.setStatus("CONFIRMED");
+        document.setLegalHoldFlag(0);
+        document.setCreatedBy(adminUser.getId());
+        documentMapper.insert(document);
+
+        com.ses.entity.DocumentDelivery delivery = new com.ses.entity.DocumentDelivery();
+        delivery.setTenantId("default");
+        delivery.setEngineerId(engineerId);
+        delivery.setDocumentId(document.getId());
+        delivery.setDocumentType("LABOR_CONDITION_NOTICE");
+        delivery.setDeliveryMethod("PAPER");
+        delivery.setDeliveryStatus("DELIVERED");
+        delivery.setDeliveredAt(java.time.LocalDateTime.now());
+        delivery.setVersion(0);
+        documentDeliveryMapper.insert(delivery);
     }
 }

@@ -80,6 +80,12 @@ class LifecycleNotificationAndSlaTest {
     @Autowired
     private LifecycleExceptionApprovalAdapter approvalAdapter;
 
+    @Autowired
+    private com.ses.mapper.DocumentMapper documentMapper;
+
+    @Autowired
+    private com.ses.mapper.DocumentDeliveryMapper documentDeliveryMapper;
+
     private SysUser adminUser;
     private SysUser hrUser;
     private Engineer engineer;
@@ -184,9 +190,20 @@ class LifecycleNotificationAndSlaTest {
                 .build();
         LifecycleCaseDto caseDto = caseService.createCase(adminUser.getId(), cmd);
 
+        // テンプレートの2課題に、起票時に補う労働条件通知書の課題（#1353、当日期日・HR担当）が加わる
+        assertEquals(3, caseDto.getTasks().size());
+        var noticeTask = caseDto.getTasks().stream()
+                .filter(t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))
+                .findFirst().orElseThrow();
+        assertEquals(1, noticeTask.getIsMandatory());
+        assertEquals(1, noticeTask.getIsBlocking());
+        assertEquals("HR", noticeTask.getAssigneeRole());
+        assertNotNull(noticeTask.getAssigneeUserId());
+        assertEquals(LocalDate.now(), noticeTask.getDueDate());
+
         // SLAチェック実行
         int processed = slaScheduler.processSlaCheck(LocalDate.now());
-        assertEquals(2, processed, "期日超過1件、期日接近1件の計2件が処理されるはず");
+        assertEquals(3, processed, "期日超過1件、期日接近2件（通知書課題の当日を含む）の計3件が処理されるはず");
 
         // 通知テーブルに発行されたか確認
         List<Notification> notifications = notificationMapper.selectList(
@@ -210,8 +227,15 @@ class LifecycleNotificationAndSlaTest {
                 .build();
         LifecycleCaseDto caseDto = caseService.createCase(adminUser.getId(), cmd);
 
-        LifecycleTask task1 = taskMapper.selectByCaseId(caseDto.getId()).get(0);
-        LifecycleTask task2 = taskMapper.selectByCaseId(caseDto.getId()).get(1);
+        List<LifecycleTask> tasks = taskMapper.selectByCaseId(caseDto.getId());
+        assertEquals(3, tasks.size(), "テンプレートの2課題＋起票時に補う労働条件通知書の課題（#1353）");
+        LifecycleTask task1 = tasks.stream()
+                .filter(t -> "SLA_TASK_OVERDUE".equals(t.getTaskCode())).findFirst().orElseThrow();
+        LifecycleTask task2 = tasks.stream()
+                .filter(t -> "SLA_TASK_DUE_SOON".equals(t.getTaskCode())).findFirst().orElseThrow();
+        LifecycleTask noticeTask = tasks.stream()
+                .filter(t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))
+                .findFirst().orElseThrow();
 
         // タスク1を完了
         taskService.completeTask(task1.getId(), hrUser.getId(), null);
@@ -258,9 +282,44 @@ class LifecycleNotificationAndSlaTest {
         assertEquals("WAIVED", updatedTask2.getStatus());
         assertEquals(approvalReq.getId(), updatedTask2.getApprovalRequestId());
 
+        // 労働条件通知書の課題（阻害）が残っている間は、まだ案件を完了できない
+        assertThrows(Exception.class, () -> caseService.completeCase(caseDto.getId(), adminUser.getId()));
+        // 交付記録が無い間は通知書課題自体も完了にできない
+        assertThrows(Exception.class, () -> taskService.completeTask(noticeTask.getId(), hrUser.getId(), null));
+
+        // 交付記録を残して通知書課題を完了する
+        insertNoticeDelivery(engineer.getId());
+        taskService.completeTask(noticeTask.getId(), hrUser.getId(), null);
+        assertEquals("COMPLETED", taskMapper.selectById(noticeTask.getId()).getStatus());
+
         // 全阻害タスクがCOMPLETED/WAIVEDとなったため案件完了が成功すること
         assertDoesNotThrow(() -> caseService.completeCase(caseDto.getId(), adminUser.getId()));
         LifecycleCase finalCase = caseMapper.selectById(caseDto.getId());
         assertEquals("COMPLETED", finalCase.getStatus());
+    }
+
+    /** 労働条件通知書の交付記録（文書＋交付履歴）を最小構成で残す。 */
+    private void insertNoticeDelivery(Long engineerId) {
+        com.ses.entity.Document document = new com.ses.entity.Document();
+        document.setTenantId("default");
+        document.setDocumentType("LABOR_CONDITION_NOTICE");
+        document.setTitle("労働条件通知書");
+        document.setCurrency("JPY");
+        document.setDirection("INTERNAL");
+        document.setStatus("CONFIRMED");
+        document.setLegalHoldFlag(0);
+        document.setCreatedBy(adminUser.getId());
+        documentMapper.insert(document);
+
+        com.ses.entity.DocumentDelivery delivery = new com.ses.entity.DocumentDelivery();
+        delivery.setTenantId("default");
+        delivery.setEngineerId(engineerId);
+        delivery.setDocumentId(document.getId());
+        delivery.setDocumentType("LABOR_CONDITION_NOTICE");
+        delivery.setDeliveryMethod("PAPER");
+        delivery.setDeliveryStatus("DELIVERED");
+        delivery.setDeliveredAt(java.time.LocalDateTime.now());
+        delivery.setVersion(0);
+        documentDeliveryMapper.insert(delivery);
     }
 }

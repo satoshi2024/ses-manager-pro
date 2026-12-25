@@ -227,6 +227,74 @@ class HealthBugFix20261225H2Test {
         saved.setFindingFlag(null);
         healthService.saveCheckup(saved, List.of(item("LIPID", null, null)), null);
         assertEquals(0, healthService.checkupDetail(saved.getId()).items().size());
+
+        // 消す→保存→入れ直す→保存（#1362回帰）。論理削除した行が残るため、
+        // 新規挿入だと一意キー衝突で500になる。復活更新で入れ直せること。
+        HealthCheckup reentered = healthService.checkupDetail(saved.getId()).checkup();
+        reentered.setFindingFlag(0);
+        healthService.saveCheckup(reentered, List.of(item("LIPID", "DONE", 0)), null);
+        var items = healthService.checkupDetail(saved.getId()).items();
+        assertEquals(1, items.size());
+        assertEquals("LIPID", items.get(0).getItemCode());
+        assertEquals("DONE", items.get(0).getResultStatus());
+        assertEquals(0, items.get(0).getFindingFlag());
+        // 行は復活した1件だけで、削除済みの残骸と二重にならない。
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_health_checkup_item WHERE checkup_id = ?",
+                Integer.class, saved.getId()));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_health_checkup_item "
+                        + "WHERE checkup_id = ? AND deleted_flag = 0",
+                Integer.class, saved.getId()));
+
+        // もう一度消して入れ直しても同じく通る。
+        HealthCheckup cleared = healthService.checkupDetail(saved.getId()).checkup();
+        cleared.setFindingFlag(null);
+        healthService.saveCheckup(cleared, List.of(item("LIPID", null, null)), null);
+        assertEquals(0, healthService.checkupDetail(saved.getId()).items().size());
+        HealthCheckup again = healthService.checkupDetail(saved.getId()).checkup();
+        again.setFindingFlag(1);
+        healthService.saveCheckup(again, List.of(item("LIPID", "DONE", 1)), null);
+        assertEquals(1, healthService.checkupDetail(saved.getId()).items().size());
+        assertEquals(1, healthService.checkupDetail(saved.getId()).items().get(0)
+                .getFindingFlag());
+    }
+
+    @Test
+    void 以前に完了した健診にはPDFだけ後から登録できる() {
+        HealthWorker worker = worker(LocalDate.of(2024, 4, 1), 2400);
+        HealthCheckup checkup = checkup(worker, "RESULT_RECEIVED");
+        checkup.setTakenDate(LocalDate.of(2026, 6, 1));
+        checkup.setFindingFlag(1);
+        HealthCheckup saved = healthService.saveCheckup(checkup, null, null);
+        // 必須項目が増える前に完了した古い記録（医師名・意見・本人通知が空）を再現する。
+        jdbc.update("UPDATE t_health_checkup SET status = 'COMPLETED' WHERE id = ?",
+                saved.getId());
+
+        // 内容編集の保存では今の完了判定で止まる（判定自体は緩めない）。
+        HealthCheckup editing = healthService.checkupDetail(saved.getId()).checkup();
+        BusinessException blocked = assertThrows(BusinessException.class,
+                () -> healthService.saveCheckup(editing, null, null));
+        assertEquals("error.health.notifiedDateRequired", blocked.getMessageKey());
+
+        // PDF登録だけなら完了判定をせず登録できる（#1361）。
+        MockMultipartFile pdf = new MockMultipartFile("file", "checkup.pdf",
+                "application/pdf", "%PDF-1.4\n%%EOF\n".getBytes(StandardCharsets.UTF_8));
+        HealthCheckup uploaded = healthService.uploadCheckupDocument(saved.getId(), pdf);
+        assertEquals("COMPLETED", uploaded.getStatus());
+        org.junit.jupiter.api.Assertions.assertNotNull(uploaded.getDocumentId());
+        assertEquals(uploaded.getDocumentId(),
+                healthService.checkupDetail(saved.getId()).checkup().getDocumentId());
+        // 内容の列は書き換わらない。
+        assertNull(uploaded.getDoctorName());
+        assertNull(uploaded.getNotifiedDate());
+
+        // 空ファイルは従来どおり断る。
+        BusinessException empty = assertThrows(BusinessException.class,
+                () -> healthService.uploadCheckupDocument(saved.getId(),
+                        new MockMultipartFile("file", "empty.pdf", "application/pdf",
+                                new byte[0])));
+        assertEquals("error.health.documentInvalid", empty.getMessageKey());
     }
 
     @Test

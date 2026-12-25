@@ -427,7 +427,13 @@ public class MailServiceImpl implements MailService {
                         java.util.List<Long> adminIds = activeAdminIds(tenantId);
                         // 労働条件通知書のメール交付が失敗したら、渡した側のHRにも知らせる
                         // （#1368。管理者だけだと交付済みのまま気付けない）。
-                        java.util.Set<Long> recipientIds = new java.util.LinkedHashSet<>(adminIds);
+                        // HR宛は専用種別にする（PR #1424 review 中2）。MAIL_FAILED は
+                        // user メニューに結び付いており、HR はそのメニューを持たないため
+                        // 一覧・未読に出ず、リンク先の監査ログも管理者専用だった。
+                        // 専用種別は HR が持つ labor-contract-deadlines メニューに結び付け
+                        // （NotificationServiceImpl.menuKeyForType）、リンク先も労働条件の
+                        // 画面にする。管理者宛は従来どおり MAIL_FAILED・監査ログのまま。
+                        java.util.Set<Long> hrIds = new java.util.LinkedHashSet<>();
                         if ("LABOR_CONDITION_NOTICE".equals(delivery.getPurpose())
                                 && sysUserMapper != null) {
                             java.util.List<com.ses.entity.SysUser> hrUsers =
@@ -435,18 +441,32 @@ public class MailServiceImpl implements MailService {
                                             com.ses.common.constant.StatusConstants.ROLE_HR,
                                             tenantId);
                             if (hrUsers != null) {
-                                hrUsers.forEach(user -> recipientIds.add(user.getId()));
+                                hrUsers.forEach(user -> {
+                                    if (user != null && user.getId() != null) {
+                                        hrIds.add(user.getId());
+                                    }
+                                });
                             }
+                            // 管理者と重なる宛先へ二重に通知しない（role は単一のため通常は重ならない）。
+                            hrIds.removeAll(adminIds);
                         }
-                        if (recipientIds.isEmpty()) {
+                        if (adminIds.isEmpty() && hrIds.isEmpty()) {
                             log.warn("メール送信失敗通知の宛先（管理者）を解決できません: deliveryId={}",
                                     delivery.getId());
                             return;
                         }
-                        recipientIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
+                        adminIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
                                 com.ses.service.notification.NotificationMessageText.keyForm(
                                         "notification.title.MAIL_FAILED"), message,
                                 com.ses.common.constant.NotificationLinks.AUDIT_LOG, dedupeKey));
+                        String laborMessage = com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.msg.LABOR_CONDITION_MAIL_FAILED",
+                                maskEmail(delivery.getRecipient()));
+                        hrIds.forEach(hrId -> ns.publishToUser(hrId, "LABOR_CONDITION_MAIL_FAILED",
+                                com.ses.service.notification.NotificationMessageText.keyForm(
+                                        "notification.title.LABOR_CONDITION_MAIL_FAILED"), laborMessage,
+                                com.ses.common.constant.NotificationLinks.LABOR_CONTRACT_DEADLINES,
+                                dedupeKey));
                     }));
         }
     }

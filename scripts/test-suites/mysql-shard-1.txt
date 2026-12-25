@@ -13,3 +13,4 @@ ComplianceGateScreenFlowMySqlTest
 FlywayV273HealthCheckupMySqlTest
 HiringStatementAndWageMySqlTest
 HealthEditKeepsFieldsMySqlTest
+LaborConcurrentConfirmDeliverMySqlTest

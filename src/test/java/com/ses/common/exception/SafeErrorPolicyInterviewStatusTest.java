@@ -40,6 +40,25 @@ class SafeErrorPolicyInterviewStatusTest {
     }
 
     @Test
+    void メール種類と状態の食い違いも業務の言葉になる() {
+        // #1388。台帳（SafeErrorPolicyArgumentLedgerTest）にも登録済み。
+        String ja = SafeErrorPolicy.resolveBusinessMessage(
+                BusinessException.of(400, "error.interview.mailKindStatusMismatch",
+                        "CONFIRMED", "CANCEL"),
+                bundledMessageSource(), Locale.JAPANESE);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                ja.contains("確定") && ja.contains("面談取消"), ja);
+        org.junit.jupiter.api.Assertions.assertFalse(
+                ja.contains("CONFIRMED") || ja.contains("CANCEL"), ja);
+
+        String unknown = SafeErrorPolicy.resolveBusinessMessage(
+                BusinessException.of(400, "error.interview.mailKindStatusMismatch",
+                        "user@example.com", "INVITE"),
+                bundledMessageSource(), Locale.JAPANESE);
+        assertFalse(unknown.contains("user@example.com"), unknown);
+    }
+
+    @Test
     void 未知のcodeは生の文字列を出さない() {
         String message = SafeErrorPolicy.resolveBusinessMessage(
                 BusinessException.of(400, "error.interview.invalidTransition",
