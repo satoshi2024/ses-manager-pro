@@ -108,8 +108,10 @@ public final class NotificationLinks {
     public static final String PROFILE_HEALTH = "/profile/health";
     /** カレンダー接続の設定（/profile/calendar）— 再接続の本人通知の遷移先。 */
     public static final String PROFILE_CALENDAR = "/profile/calendar";
-    /** 面談の予定一覧（/interview/list）— 面談の通知の遷移先。 */
+    /** 面談の予定一覧（/interview/list）— 社内参加者あての面談の通知の遷移先。要員は開けない。 */
     public static final String INTERVIEW_LIST = "/interview/list";
+    /** 本人の面談（/my/interviews）— 要員本人あての面談の通知の遷移先。 */
+    public static final String MY_INTERVIEWS = "/my/interviews";
     /** 本人の待遇明示・労働条件通知書（/my/treatment-statements）— 交付の本人通知の遷移先。 */
     public static final String MY_TREATMENT_STATEMENTS = "/my/treatment-statements";
     /** 1on1（/one-on-ones）— 1on1の状態変更の通知の遷移先。 */

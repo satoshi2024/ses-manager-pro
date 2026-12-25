@@ -934,6 +934,7 @@ public class InterviewServiceImpl implements InterviewService {
 
     private int remindOnce(InterviewSchedule schedule, String kind) {
         int sent = 0;
+        java.util.Set<Long> engineerUserIds = engineerLinkedUserIds(schedule);
         for (Long userId : notificationUserIds(schedule)) {
             InterviewReminder reminder = new InterviewReminder();
             reminder.setTenantId(schedule.getTenantId());
@@ -947,11 +948,14 @@ public class InterviewServiceImpl implements InterviewService {
             } catch (DuplicateKeyException e) {
                 continue; // 2台同時でも1回だけ
             }
+            // 要員本人は社内一覧（/interview/list）を開けないため本人画面へ寄せる。
+            String linkUrl = engineerUserIds.contains(userId)
+                    ? NotificationLinks.MY_INTERVIEWS : NotificationLinks.INTERVIEW_LIST;
             AccountingTenantContextHolder.runWithTenant(schedule.getTenantId(), () ->
                     notificationService.publishToUser(userId, "INTERVIEW_REMINDER",
                             "notification.title.INTERVIEW_REMINDER",
                             "面談が近づいています: " + formatDateTime(schedule.getStartAt()),
-                            NotificationLinks.INTERVIEW_LIST,
+                            linkUrl,
                             "INTERVIEW_REMINDER:" + schedule.getId() + ":" + kind + ":"
                                     + schedule.getStartAt() + ":" + userId,
                             "interview"));
@@ -961,11 +965,14 @@ public class InterviewServiceImpl implements InterviewService {
     }
 
     private void notifyParticipants(InterviewSchedule schedule, String type) {
+        java.util.Set<Long> engineerUserIds = engineerLinkedUserIds(schedule);
         for (Long userId : notificationUserIds(schedule)) {
+            // 要員本人は社内一覧（/interview/list）を開けないため本人画面へ寄せる。
             notificationService.publishToUser(userId, type,
                     "notification.title." + type,
                     "面談: " + formatDateTime(schedule.getStartAt()),
-                    NotificationLinks.INTERVIEW_LIST,
+                    engineerUserIds.contains(userId)
+                            ? NotificationLinks.MY_INTERVIEWS : NotificationLinks.INTERVIEW_LIST,
                     type + ":" + schedule.getId() + ":" + schedule.getCalendarSequence() + ":" + userId,
                     "interview");
         }
@@ -978,8 +985,22 @@ public class InterviewServiceImpl implements InterviewService {
         for (InterviewParticipant p : participantsOf(schedule.getId())) {
             if ("USER".equals(p.getParticipantType()) && p.getParticipantId() != null) {
                 userIds.add(p.getParticipantId());
-            } else if ("ENGINEER".equals(p.getParticipantType()) && p.getParticipantId() != null
-                    && accountLinkService != null) {
+            }
+        }
+        userIds.addAll(engineerLinkedUserIds(schedule));
+        return userIds;
+    }
+
+    /**
+     * ENGINEER 参加者に紐づくログイン利用者（要員本人）。通知リンクを受信者ごとに
+     * 本人画面（{@link NotificationLinks#MY_INTERVIEWS}）へ寄せる判定に使う。
+     * 同じ利用者が社内参加者でもある場合は本人画面を優先する（要員ロールでも開けるため）。
+     */
+    private Set<Long> engineerLinkedUserIds(InterviewSchedule schedule) {
+        Set<Long> userIds = new HashSet<>();
+        if (accountLinkService == null) return userIds;
+        for (InterviewParticipant p : participantsOf(schedule.getId())) {
+            if ("ENGINEER".equals(p.getParticipantType()) && p.getParticipantId() != null) {
                 var link = accountLinkService.findByEngineerId(p.getParticipantId());
                 if (link != null && link.getSysUserId() != null) userIds.add(link.getSysUserId());
             }

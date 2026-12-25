@@ -129,14 +129,34 @@ class NotificationSelfLinkRewriteTest {
     }
 
     @Test
+    void 要員宛の健康面談1on1の既存行は本人画面へ読み替える() {
+        loginAs("要員");
+        assertThat(linksOf(
+                row("HEALTH_NOTICE", "m", "/health"),
+                row("HEALTH_NOTICE", "m", "/profile/health"),
+                row("INTERVIEW_CONFIRMED", "m", "/interview/list"),
+                row("INTERVIEW_REMINDER", "m", "/interview/list"),
+                row("INTERVIEW_CANCELLED", "m", "/my/interviews"),
+                row("ONE_ON_ONE_REQUESTED", "m", "/one-on-ones"),
+                row("ONE_ON_ONE_SCHEDULED", "m", "/my/one-on-ones")))
+                .containsExactly("/profile/health", "/profile/health",
+                        "/my/interviews", "/my/interviews", "/my/interviews",
+                        "/my/one-on-ones", "/my/one-on-ones");
+    }
+
+    @Test
     void 要員以外は管理画面リンクのまま() {
         loginAs("HR");
         assertThat(linksOf(
                 row("OVERTIME_COMPLIANCE", "m", "/work-record/attendance?month=2026-11&engineerId=9"),
                 row("CERTIFICATION_EXPIRY", "m", "/certification-learning-skill-gap?engineerId=9"),
-                row("CASE_COMPLETED", "m", "/lifecycle/30")))
+                row("CASE_COMPLETED", "m", "/lifecycle/30"),
+                row("HEALTH_NOTICE", "m", "/health"),
+                row("INTERVIEW_REMINDER", "m", "/interview/list"),
+                row("ONE_ON_ONE_SCHEDULED", "m", "/one-on-ones")))
                 .containsExactly("/work-record/attendance?month=2026-11&engineerId=9",
-                        "/certification-learning-skill-gap?engineerId=9", "/lifecycle/30");
+                        "/certification-learning-skill-gap?engineerId=9", "/lifecycle/30",
+                        "/health", "/interview/list", "/one-on-ones");
     }
 
     @Test

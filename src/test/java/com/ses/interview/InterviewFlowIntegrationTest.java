@@ -302,6 +302,29 @@ class InterviewFlowIntegrationTest {
         Long notifications = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ?", Long.class, engineerUser);
         assertTrue(notifications > 0, "本人に通知が届く");
+        // #1283 review 中1: 要員本人あては本人が開ける画面、相手（管理側）は従来の管理画面。
+        assertEquals("/my/one-on-ones", jdbc.queryForObject(
+                "SELECT link_url FROM t_notification WHERE recipient_user_id = ? AND type = 'ONE_ON_ONE_SCHEDULED'",
+                String.class, engineerUser));
+        assertEquals("/one-on-ones", jdbc.queryForObject(
+                "SELECT link_url FROM t_notification WHERE recipient_user_id = ? AND type = 'ONE_ON_ONE_SCHEDULED'",
+                String.class, sales));
+        assertEquals("/my/interviews", jdbc.queryForObject(
+                "SELECT link_url FROM t_notification WHERE recipient_user_id = ? AND type = 'INTERVIEW_CONFIRMED'",
+                String.class, engineerUser));
+        assertEquals("/interview/list", jdbc.queryForObject(
+                "SELECT link_url FROM t_notification WHERE recipient_user_id = ? AND type = 'INTERVIEW_CONFIRMED'",
+                String.class, sales));
+        // 前日リマインダーも受信者ごとに同じ判定で寄せる。
+        int reminded = interviewService.dispatchReminders(
+                start.toLocalDate().minusDays(1).atTime(17, 0));
+        assertTrue(reminded > 0);
+        assertEquals("/my/interviews", jdbc.queryForObject(
+                "SELECT link_url FROM t_notification WHERE recipient_user_id = ? AND type = 'INTERVIEW_REMINDER'",
+                String.class, engineerUser));
+        assertEquals("/interview/list", jdbc.queryForObject(
+                "SELECT link_url FROM t_notification WHERE recipient_user_id = ? AND type = 'INTERVIEW_REMINDER'",
+                String.class, sales));
     }
 
     @Test
