@@ -40,6 +40,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.annotation.PreDestroy;
+
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -55,6 +57,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -66,6 +77,45 @@ import java.util.stream.Collectors;
 public class CalendarConnectionServiceImpl implements CalendarConnectionService {
 
     private static final int MAX_ATTEMPTS = 8;
+
+    /** 空き時間の並行確認の上限（#1410）。共通のForkJoinPoolは使わない。 */
+    private static final int FREE_BUSY_MAX_THREADS = 16;
+    private static final int FREE_BUSY_QUEUE_CAPACITY = 64;
+
+    /**
+     * 空き時間確認の全体期限（接続ごとの待ちを積み重ねない。#1410）。
+     * 試験で短くできるようpackage-privateの可変fieldにする。
+     */
+    long freeBusyDeadlineMillis = 10_000L;
+
+    /**
+     * 空き時間確認専用のbounded executor（#1410）。
+     * request起点でのみ動き周期実行は持たない。停止時は{@link #shutdownFreeBusyExecutor()}で割込む。
+     * 台帳登録は SchedulingDisabledDrainTest の THREAD_API_INVENTORY（ThreadPoolExecutor・Thread生成）。
+     */
+    private final ExecutorService freeBusyExecutor = newFreeBusyExecutor();
+
+    private static ExecutorService newFreeBusyExecutor() {
+        AtomicInteger sequence = new AtomicInteger();
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                FREE_BUSY_MAX_THREADS, FREE_BUSY_MAX_THREADS, 60, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(FREE_BUSY_QUEUE_CAPACITY),
+                runnable -> {
+                    Thread thread = new Thread(runnable,
+                            "calendar-free-busy-" + sequence.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+        // 使われていない間はthreadを残さない。
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    @PreDestroy
+    void shutdownFreeBusyExecutor() {
+        freeBusyExecutor.shutdownNow();
+    }
 
     private final UserCalendarSubscriptionMapper subscriptionMapper;
     private final UserCalendarConnectionMapper connectionMapper;
@@ -595,7 +645,8 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                                 job.getExternalEventId());
                     } catch (CalendarProviderAdapter.CalendarProviderException e) {
                         // 外部に既に無い予定の取消は済んだものとして扱う。
-                        if (!"HTTP_404".equals(e.kind())) throw e;
+                        // Googleは削除済みの予定に410を返すことがある（#1420）。
+                        if (!isAlreadyGone(e)) throw e;
                     }
                 }
                 markJob(job, "SUCCEEDED", null, job.getExternalEventId());
@@ -609,9 +660,9 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                             job.getExternalEventId(), event);
                     markJob(job, "SUCCEEDED", null, job.getExternalEventId());
                 } catch (CalendarProviderAdapter.CalendarProviderException e) {
-                    // つなぎ直し等で外部予定が無い（404）なら作成し直す（#1420）。
+                    // つなぎ直し等で外部予定が無い（404／削除済みの410）なら作成し直す（#1420）。
                     // 8回失敗して止まる形にしない。
-                    if (!"HTTP_404".equals(e.kind())) throw e;
+                    if (!isAlreadyGone(e)) throw e;
                     String externalId = adapter.createEvent(tokens.accessToken(),
                             conn.getExternalCalendarId(), event);
                     markJob(job, "SUCCEEDED", null, externalId);
@@ -691,16 +742,44 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         }
     }
 
+    /** 外部に予定がもう無い（404、またはGoogleが削除済みに返す410。#1420）。 */
+    private static boolean isAlreadyGone(CalendarProviderAdapter.CalendarProviderException e) {
+        return "HTTP_404".equals(e.kind()) || "HTTP_410".equals(e.kind());
+    }
+
     private CalendarProviderAdapter.TokenSet validTokens(CalendarProviderAdapter adapter,
                                                          UserCalendarConnection conn) {
         CalendarProviderAdapter.TokenSet tokens = decryptTokens(conn);
         if (conn.getExpiresAt() != null && conn.getExpiresAt().isBefore(LocalDateTime.now(clock).plusMinutes(1))
                 && tokens.refreshToken() != null) {
+            // 読んだ時の状態を控える。更新の間に解除・つなぎ直しが入ったら、
+            // 古い行の内容で上書きしない（#1410）。
+            String readEncryptedTokens = conn.getEncryptedTokens();
+            String readStatus = conn.getStatus();
+            LocalDateTime readExpiresAt = conn.getExpiresAt();
             CalendarProviderAdapter.TokenSet refreshed = adapter.refresh(tokens.refreshToken());
-            conn.setEncryptedTokens(encryptTokens(refreshed));
-            conn.setExpiresAt(refreshed.expiresInSeconds() == null ? null
-                    : LocalDateTime.now(clock).plusSeconds(refreshed.expiresInSeconds()));
-            connectionMapper.updateById(conn);
+            String newEncryptedTokens = encryptTokens(refreshed);
+            LocalDateTime newExpiresAt = refreshed.expiresInSeconds() == null ? null
+                    : LocalDateTime.now(clock).plusSeconds(refreshed.expiresInSeconds());
+            // tokenと期限の列だけを、読んだ時の状態を条件にして書く。
+            // 条件に合わなければ（解除・つなぎ直し済み）書かずに済ませる。
+            // 手元の新しいtoken自体は今回の外部呼出しに使ってよい。
+            UpdateWrapper<UserCalendarConnection> update =
+                    new UpdateWrapper<UserCalendarConnection>()
+                            .eq("id", conn.getId())
+                            .eq("status", readStatus)
+                            .eq("encrypted_tokens", readEncryptedTokens)
+                            .set("encrypted_tokens", newEncryptedTokens)
+                            .set("expires_at", newExpiresAt)
+                            .set("updated_at", LocalDateTime.now(clock));
+            if (readExpiresAt == null) {
+                update.isNull("expires_at");
+            } else {
+                update.eq("expires_at", readExpiresAt);
+            }
+            connectionMapper.update(null, update);
+            conn.setEncryptedTokens(newEncryptedTokens);
+            conn.setExpiresAt(newExpiresAt);
             return refreshed;
         }
         return tokens;
@@ -720,23 +799,49 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 .map(UserCalendarConnection::getUserId).collect(Collectors.toSet());
         // 接続していない参加者は「確認できない」（空いているとは出さない）。
         if (!connectedUsers.containsAll(userIds)) unknown = true;
-        // 接続ごとに並行して聞く。遅い外部カレンダーが人数分積み重ならない（#1410）。
-        List<java.util.concurrent.CompletableFuture<List<BusyInterval>>> futures =
-                connections.stream().map(conn ->
-                        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                            CalendarProviderAdapter adapter = adapter(conn.getProvider());
-                            if (adapter == null || !adapter.configured()) {
-                                throw new IllegalStateException("not configured");
-                            }
-                            CalendarProviderAdapter.TokenSet tokens = validTokens(adapter, conn);
-                            return adapter.freeBusy(tokens.accessToken(), from, to).stream()
-                                    .map(b -> new BusyInterval(b.startAt(), b.endAt())).toList();
-                        })).toList();
-        for (var future : futures) {
+        // 接続ごとに専用executorで並行して聞く。遅い外部カレンダーが人数分積み重ならない（#1410）。
+        // 全体で1つの期限にし、過ぎた処理は取り消す（裏で動き続けて古い状態を書かない）。
+        long deadlineNanos = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(freeBusyDeadlineMillis);
+        List<Future<List<BusyInterval>>> futures = new ArrayList<>();
+        for (UserCalendarConnection conn : connections) {
             try {
-                busy.addAll(future.get(10, java.util.concurrent.TimeUnit.SECONDS));
-            } catch (Exception e) {
-                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                futures.add(freeBusyExecutor.submit(() -> {
+                    CalendarProviderAdapter adapter = adapter(conn.getProvider());
+                    if (adapter == null || !adapter.configured()) {
+                        throw new IllegalStateException("not configured");
+                    }
+                    CalendarProviderAdapter.TokenSet tokens = validTokens(adapter, conn);
+                    return adapter.freeBusy(tokens.accessToken(), from, to).stream()
+                            .map(b -> new BusyInterval(b.startAt(), b.endAt())).toList();
+                }));
+            } catch (RejectedExecutionException e) {
+                // 上限を超えた分は「確認できない」へ倒す（空いているとは出さない）。
+                unknown = true;
+            }
+        }
+        for (int i = 0; i < futures.size(); i++) {
+            Future<List<BusyInterval>> future = futures.get(i);
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0) {
+                future.cancel(true);
+                unknown = true;
+                continue;
+            }
+            try {
+                busy.addAll(future.get(remainingNanos, TimeUnit.NANOSECONDS));
+            } catch (TimeoutException e) {
+                future.cancel(true);
+                unknown = true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                // 残りも取り消して裏に残さない。
+                for (int j = i; j < futures.size(); j++) {
+                    futures.get(j).cancel(true);
+                }
+                unknown = true;
+                break;
+            } catch (ExecutionException e) {
                 unknown = true;
             }
         }

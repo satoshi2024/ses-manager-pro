@@ -359,6 +359,124 @@ class HealthInterviewBugFixH2Test {
         return interview;
     }
 
+    /**
+     * 中2: アカウントの無い人の面接指導は、画面の「対象として本人へ知らせる」
+     * （notifyWorker: true）でも記録が BEFORE_NOTICE で残り、届いていないことが
+     * 応答で分かる。アカウントを紐付けた後は同じ記録へ知らせられる。
+     */
+    @Test
+    void アカウントが無くても面接指導の記録は残る() {
+        YearMonth month = YearMonth.now().minusMonths(1);
+        HealthWorker noAccount = engineerWorker("架空無口座");
+        assertNull(noAccount.getUserId());
+        int worked = (month.lengthOfMonth() * 2400 / 7) + 6000 + 600;
+        jdbc.update("INSERT INTO t_attendance_month (engineer_id, work_month, worked_minutes, "
+                        + "late_night_minutes, status) VALUES (?, ?, ?, 0, 'CLOSED')",
+                noAccount.getEngineerId(), month.atDay(1), worked);
+
+        DoctorInterview created = healthService.createInterview(noAccount.getId(), month, true);
+        assertNotNull(created.getId());
+        assertEquals("BEFORE_NOTICE", created.getStatus(), "お知らせ済みにならない");
+        assertNull(created.getNotifiedWorkerDate(), "届いていないことが応答で分かる");
+        // 記録が実際に残っている（取り消されていない）。
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_doctor_interview WHERE worker_id = ?",
+                Long.class, noAccount.getId()));
+        assertTrue(healthService.interviews(null).stream()
+                .anyMatch(v -> created.getId().equals(v.interview().getId())
+                        && "BEFORE_NOTICE".equals(v.interview().getStatus())));
+
+        // もう一度押しても二重に作らず、同じ記録が BEFORE_NOTICE のまま返る。
+        DoctorInterview again = healthService.createInterview(noAccount.getId(), month, true);
+        assertEquals(created.getId(), again.getId());
+        assertEquals("BEFORE_NOTICE", again.getStatus());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_doctor_interview WHERE worker_id = ?",
+                Long.class, noAccount.getId()));
+
+        // アカウントを作って紐付けた後は、同じ記録へ知らせられる。
+        SysUser lateUser = insertUser("iv-noaccount", "要員");
+        jdbc.update("INSERT INTO t_engineer_account_link (tenant_id, engineer_id, sys_user_id) "
+                + "VALUES ('default', ?, ?)", noAccount.getEngineerId(), lateUser.getId());
+        DoctorInterview notified = healthService.createInterview(noAccount.getId(), month, true);
+        assertEquals(created.getId(), notified.getId());
+        assertEquals("NOTIFIED", notified.getStatus());
+        assertNotNull(notified.getNotifiedWorkerDate());
+        assertEquals(1, notifications(lateUser.getId(),
+                "health-interview-notice:" + created.getId()));
+    }
+
+    /**
+     * 低3: health-check.view だけを持つ人は健診画面の監査行を見られ、
+     * 対象者・面接指導・ストレスチェックの行は見られない。
+     * health-worker.view だけの人は逆に /health は見られても
+     * /health/checkups は見られない（見え過ぎない）。
+     */
+    @Test
+    void 健診担当だけの人は健診画面の監査行だけ見られる() {
+        insertAudit("iv-officer", "GET", "/health/checkups", "ses-manager", null);
+        insertAudit("iv-officer", "GET", "/api/health-checks/123", "ses-manager", null);
+        insertAudit("iv-officer", "GET", "/health", "ses-manager", null);
+        insertAudit("iv-officer", "GET", "/api/health-workers/123", "ses-manager", null);
+        insertAudit("iv-officer", "GET", "/health/doctor-interviews", "ses-manager", null);
+        insertAudit("iv-officer", "GET", "/health/stress-checks", "ses-manager", null);
+        insertAudit("iv-officer", "GET", "/health/unknown-screen", "ses-manager", null);
+        // 未知の対象種別を持つ健康の行も、分類が分からないものとして出さない。
+        insertAudit("iv-officer", "SECURITY", "/health/unknown-ref-screen",
+                "HEALTH_FUTURE_KIND", "UNKNOWN_KIND");
+        // 対象種別で分類できる行（健診の廃棄）は、その分類の担当だけが見られる。
+        insertAudit("iv-officer", "SECURITY", "/api/health/disposal-checkup",
+                "HEALTH_RECORD_DISPOSED", "CHECKUP");
+        insertAudit("someone", "POST", "/api/engineers", "ses-manager", null);
+
+        SysUser checkOnly = insertUser("iv-check-only", "HR");
+        assignOnlyAction(checkOnly.getId(), 101L, "health-check.view");
+        authenticate(checkOnly);
+        List<String> checkUris = auditLogService.page(1, 50, AuditLogSearchCriteria.of(null, null))
+                .getRecords().stream().map(r -> r.getUri()).toList();
+        assertTrue(checkUris.contains("/health/checkups"), "担当画面の行が見える");
+        assertTrue(checkUris.contains("/api/health-checks/123"));
+        assertTrue(checkUris.contains("/api/engineers"), "通常の行は見える");
+        assertFalse(checkUris.contains("/health"), "対象者画面の行は見えない");
+        assertFalse(checkUris.contains("/api/health-workers/123"));
+        assertFalse(checkUris.contains("/health/doctor-interviews"));
+        assertFalse(checkUris.contains("/health/stress-checks"));
+        assertFalse(checkUris.contains("/health/unknown-screen"),
+                "分類の分からない健康配下の行は出さない");
+        assertFalse(checkUris.contains("/health/unknown-ref-screen"),
+                "未知の対象種別を持つ健康の行も出さない");
+        assertTrue(checkUris.contains("/api/health/disposal-checkup"),
+                "対象種別で健診と分かる廃棄の行は健診担当に見える");
+
+        SysUser workerOnly = insertUser("iv-worker-only", "HR");
+        assignOnlyAction(workerOnly.getId(), 102L, "health-worker.view");
+        authenticate(workerOnly);
+        List<String> workerUris = auditLogService.page(1, 50, AuditLogSearchCriteria.of(null, null))
+                .getRecords().stream().map(r -> r.getUri()).toList();
+        assertTrue(workerUris.contains("/health"), "対象者画面の行が見える");
+        assertTrue(workerUris.contains("/api/health-workers/123"));
+        assertFalse(workerUris.contains("/health/checkups"),
+                "/health の前方一致で健診画面まで見え過ぎない");
+        assertFalse(workerUris.contains("/api/health-checks/123"));
+        assertFalse(workerUris.contains("/health/doctor-interviews"));
+        assertFalse(workerUris.contains("/health/stress-checks"));
+        assertFalse(workerUris.contains("/health/unknown-screen"));
+        assertFalse(workerUris.contains("/health/unknown-ref-screen"));
+        assertFalse(workerUris.contains("/api/health/disposal-checkup"),
+                "健診の廃棄の行は対象者担当には見えない");
+    }
+
+    /** 指定した action だけを持つ group を作って割り当てる。 */
+    private void assignOnlyAction(Long userId, Long groupId, String actionKey) {
+        jdbc.update("INSERT INTO m_permission_group (id, tenant_id, group_key, group_name, "
+                        + "enabled, deleted_flag) VALUES (?, 'default', ?, ?, 1, 0)",
+                groupId, "test-only-" + groupId, "test-only-" + groupId);
+        jdbc.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, "
+                        + "deny_flag, deleted_flag) VALUES ('default', ?, ?, 0, 0)",
+                groupId, actionKey);
+        assign(userId, groupId);
+    }
+
     private void insertAudit(String username, String method, String uri, String code, String referenceType) {
         jdbc.update("INSERT INTO t_audit_log (username, method, uri, status, application_code, "
                         + "success_flag, reference_type) VALUES (?, ?, ?, 200, ?, TRUE, ?)",

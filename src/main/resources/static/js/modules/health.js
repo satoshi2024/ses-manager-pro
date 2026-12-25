@@ -709,7 +709,16 @@
                 send('POST', '/api/doctor-interviews/create', {
                     workerId: Number($(this).attr('data-create-interview')),
                     month: $(this).attr('data-month'), notifyWorker: true
-                }).done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadInterviews(); }); });
+                }).done(function (r) { ok(r, function (interview) {
+                    // 記録は残るが、アカウントが無く本人へ届いていない場合は
+                    // 「保存しました」で済ませず担当者に分かるようにする。
+                    if (interview && interview.notifiedWorkerDate) {
+                        Toast.success(t('common.msg.saved'));
+                    } else {
+                        Toast.warning(t('health.interview.createdNotNotified'));
+                    }
+                    loadInterviews();
+                }); });
             });
             get('/api/doctor-interviews').done(function (r2) { ok(r2, function (list) {
                 var body = (list || []).map(function (v) {

@@ -213,9 +213,11 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
                 "location", event.location() == null ? "" : event.location(),
                 "start", Map.of("dateTime", rfc3339(event.startAt()), "timeZone", "Asia/Tokyo"),
                 "end", Map.of("dateTime", rfc3339(event.endAt()), "timeZone", "Asia/Tokyo"),
-                "iCalUID", event.uid(),
                 "sequence", event.sequence(),
                 "status", event.cancelled() ? "cancelled" : "confirmed"));
+        // 作成時はidとiCalUIDを両方送らない（events.insertの指定。#1409）。
+        // こちらで決めたidだけを送り、iCalUIDは変更（idを本文に入れない側）でのみ送る。
+        if (eventId == null) body.put("iCalUID", event.uid());
         return body;
     }
 

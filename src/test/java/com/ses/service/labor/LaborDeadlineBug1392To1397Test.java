@@ -109,13 +109,44 @@ class LaborDeadlineBug1392To1397Test {
     /** 申込み記録の有無と無期転換版の有無だけを差し替えて applyConversion の前提を作る。 */
     private void stubConversionPreconditions(List<LaborConversionApplication> applications,
                                              List<LaborCondition> conversionVersions) {
+        stubConversionPreconditions(applications, conversionVersions, List.of());
+    }
+
+    /**
+     * liveDrafts は申込みが参照する下書き・確定版のうち削除されずに残っているもの。
+     * 下書きを削除した申込みは liveDrafts に入らない。
+     */
+    private void stubConversionPreconditions(List<LaborConversionApplication> applications,
+                                             List<LaborCondition> conversionVersions,
+                                             List<LaborCondition> liveDrafts) {
         LaborCondition condition = fixedTermCondition();
         when(conditionMapper.selectOne(any())).thenReturn(condition);
         when(engineerMapper.selectByIdForUpdate(20L)).thenReturn(engineer());
-        // 1回目: 同じ契約の確定版、2回目: 既存の無期転換の下書き・確定版
+        // 1回目: 同じ契約の確定版、2回目: 既存の無期転換の下書き・確定版、
+        // 3回目: 申込みが参照する残っている版
         when(conditionMapper.selectList(any()))
-                .thenReturn(List.of(condition), conversionVersions);
+                .thenReturn(List.of(condition), conversionVersions, liveDrafts);
         when(conversionMapper.selectList(any())).thenReturn(applications);
+    }
+
+    private void stubDraftCreation() {
+        LaborConditionDto draft = new LaborConditionDto();
+        draft.setId(11L);
+        draft.setVersion(0);
+        when(laborConditionService.copyAsNewDraft(eq(10L),
+                eq(LaborCondition.REASON_CONVERSION), any())).thenReturn(draft);
+        when(laborConditionService.updateDraft(eq(11L), any())).thenReturn(draft);
+        when(conversionMapper.insert(any(LaborConversionApplication.class)))
+                .thenAnswer(invocation -> {
+                    invocation.getArgument(0, LaborConversionApplication.class).setId(99L);
+                    return 1;
+                });
+        when(conversionMapper.selectById(99L)).thenAnswer(invocation -> {
+            LaborConversionApplication saved = new LaborConversionApplication();
+            saved.setId(99L);
+            saved.setDraftLaborConditionId(11L);
+            return saved;
+        });
     }
 
     /** #1392: 同じ契約の申込みを2回記録できず、下書きも作らない。 */
@@ -146,6 +177,49 @@ class LaborDeadlineBug1392To1397Test {
         draft.setStatus(LaborCondition.STATUS_DRAFT);
         draft.setRevisionReason(LaborCondition.REASON_CONVERSION);
         stubConversionPreconditions(List.of(), List.of(draft));
+
+        assertThatThrownBy(() -> service.applyConversion(conversionRequest()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(409));
+        verify(laborConditionService, never()).copyAsNewDraft(any(), any(), any());
+        verify(conversionMapper, never()).insert(any(LaborConversionApplication.class));
+    }
+
+    /**
+     * 低1: 申込みの下書きを削除した場合は、申込み行が残っていても記録し直せる。
+     * （削除済みの下書きは liveDrafts に出てこない。）
+     */
+    @Test
+    void 下書きを削除した申込みは記録し直せる() {
+        LaborConversionApplication existing = new LaborConversionApplication();
+        existing.setId(1L);
+        existing.setLaborConditionId(10L);
+        existing.setDraftLaborConditionId(11L);
+        stubConversionPreconditions(List.of(existing), List.of(), List.of());
+        stubDraftCreation();
+
+        LaborConversionApplication saved = service.applyConversion(conversionRequest());
+
+        assertThat(saved.getId()).isEqualTo(99L);
+        verify(laborConditionService).copyAsNewDraft(eq(10L),
+                eq(LaborCondition.REASON_CONVERSION), any());
+        verify(conversionMapper).insert(any(LaborConversionApplication.class));
+    }
+
+    /** 低1の裏側: 下書きが残っている申込みは従来どおり二回目を409で断る。 */
+    @Test
+    void 下書きが残っている申込みは二回目を409で断る() {
+        LaborConversionApplication existing = new LaborConversionApplication();
+        existing.setId(1L);
+        existing.setLaborConditionId(10L);
+        existing.setDraftLaborConditionId(11L);
+        LaborCondition liveDraft = new LaborCondition();
+        liveDraft.setId(11L);
+        liveDraft.setPreviousId(10L);
+        liveDraft.setStatus(LaborCondition.STATUS_DRAFT);
+        liveDraft.setRevisionReason(LaborCondition.REASON_CONVERSION);
+        // 無期転換版の確認では出てこない形にして、申込み側の判定だけで断ることを見る。
+        stubConversionPreconditions(List.of(existing), List.of(), List.of(liveDraft));
 
         assertThatThrownBy(() -> service.applyConversion(conversionRequest()))
                 .isInstanceOf(BusinessException.class)
@@ -219,6 +293,51 @@ class LaborDeadlineBug1392To1397Test {
                 .isEqualTo(LocalDate.of(2026, 12, 20));
         // 1年契約は対象でないと計算される（#1393の前提）。
         assertThat(rows.get(0).getConversionApplicable()).isFalse();
+    }
+
+    /** 低1: 下書きを削除した申込みは一覧で「申込み済み」にならず、ボタンが戻る。 */
+    @Test
+    void 下書きを削除した申込みは一覧で申込み済みにならない() {
+        stubListPreconditions();
+        // 1回目: 確定版、2回目: 申込みが参照する残っている版（削除済みなので空）
+        when(conditionMapper.selectList(any()))
+                .thenReturn(List.of(fixedTermCondition()), List.of());
+        LaborConversionApplication application = new LaborConversionApplication();
+        application.setLaborConditionId(10L);
+        application.setDraftLaborConditionId(11L);
+        application.setAppliedDate(LocalDate.of(2026, 12, 20));
+        when(conversionMapper.selectList(any())).thenReturn(List.of(application));
+
+        List<LaborDeadlineDto> rows = service.list(null, null, null, null,
+                LocalDate.of(2026, 12, 25));
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getConversionApplied()).isFalse();
+        assertThat(rows.get(0).getConversionAppliedDate()).isNull();
+    }
+
+    /** 低1の裏側: 下書きが残っている申込みは一覧でも「申込み済み」のまま。 */
+    @Test
+    void 下書きが残っている申込みは一覧で申込み済みのまま() {
+        stubListPreconditions();
+        LaborCondition liveDraft = new LaborCondition();
+        liveDraft.setId(11L);
+        liveDraft.setStatus(LaborCondition.STATUS_DRAFT);
+        when(conditionMapper.selectList(any()))
+                .thenReturn(List.of(fixedTermCondition()), List.of(liveDraft));
+        LaborConversionApplication application = new LaborConversionApplication();
+        application.setLaborConditionId(10L);
+        application.setDraftLaborConditionId(11L);
+        application.setAppliedDate(LocalDate.of(2026, 12, 20));
+        when(conversionMapper.selectList(any())).thenReturn(List.of(application));
+
+        List<LaborDeadlineDto> rows = service.list(null, null, null, null,
+                LocalDate.of(2026, 12, 25));
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getConversionApplied()).isTrue();
+        assertThat(rows.get(0).getConversionAppliedDate())
+                .isEqualTo(LocalDate.of(2026, 12, 20));
     }
 
     /**

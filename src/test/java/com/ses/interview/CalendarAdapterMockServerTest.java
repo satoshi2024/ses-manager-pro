@@ -198,11 +198,17 @@ class CalendarAdapterMockServerTest {
         // #1411: 秒まで入るRFC 3339。#1409: こちらで決めたidを送る。
         assertTrue(createBody.contains("\"dateTime\":\"2027-01-15T10:00:00+09:00\""), createBody);
         assertTrue(createBody.contains("\"id\":\"" + id + "\""), createBody);
+        // 中3（#1409）: 作成時はidだけを送り、iCalUIDを両方送らない。
+        assertTrue(!createBody.contains("iCalUID"), createBody);
         // 409の後は同じidへ変更（PUT）して成功として扱う。2件目を作らない。
         assertEquals(2, requests.size());
         assertEquals("PUT", requests.get(1).method());
         assertTrue(requests.get(1).uri().getPath().endsWith("/events/" + id),
                 requests.get(1).uri().toString());
+        // 変更ではidを本文に入れず、iCalUIDを送る。
+        String updateBody = bodyOf(requests.get(1));
+        assertTrue(!updateBody.contains("\"id\""), updateBody);
+        assertTrue(updateBody.contains("\"iCalUID\":\"uid\""), updateBody);
         // 空き時間のtimeMin/timeMaxも秒まで入る。
         FakeGoogleAdapter freeBusyAdapter = new FakeGoogleAdapter(request -> {
             requests.add(request);

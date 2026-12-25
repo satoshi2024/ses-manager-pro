@@ -1886,6 +1886,8 @@ public class HealthServiceImpl {
                 .eq(DoctorInterview::getTargetMonth, target.atDay(1)));
         if (existing != null) {
             // 既にある記録でも、まだ本人へ知らせていなければ知らせる（黙って「済み」にしない。#1412）。
+            // アカウントが無く届けられなくても記録は BEFORE_NOTICE のまま残し、
+            // 届いていないことは応答（notifiedWorkerDate が空）で担当者に伝える。
             if (notifyWorker && existing.getNotifiedWorkerDate() == null) {
                 notifyInterviewWorker(existing, worker);
                 return requireInterview(existing.getId());
@@ -1909,10 +1911,14 @@ public class HealthServiceImpl {
         interview.setStatus("BEFORE_NOTICE");
         interviewMapper.insert(interview);
         if (notifyWorker) {
+            // アカウントが無く本人へ届けられなくても、作った記録を取り消さない。
+            // BEFORE_NOTICE・notifiedWorkerDate 空のまま残し、画面が担当者に
+            // 「届けられませんでした」と伝える（#1412 再レビュー中2）。
             notifyInterviewWorker(interview, worker);
         }
         audit("HEALTH_INTERVIEW_CREATED", "DOCTOR_INTERVIEW", interview.getId());
-        return interview;
+        // 知らせた場合の状態・日付が応答に反映されるよう読み直す。
+        return requireInterview(interview.getId());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -1920,16 +1926,22 @@ public class HealthServiceImpl {
         require(INTERVIEW_EDIT);
         DoctorInterview interview = requireInterview(id);
         HealthWorker worker = requireWorker(interview.getWorkerId());
-        notifyInterviewWorker(interview, worker);
+        // 明示的な「お知らせ」では、届け先が無ければ理由を返して断る
+        // （記録を作る createInterview と違い、取り消すものが無い）。
+        if (!notifyInterviewWorker(interview, worker)) {
+            throw BusinessException.of(400, "error.health.workerNoAccount");
+        }
         return requireInterview(id);
     }
 
     /**
      * 本人へ知らせる。対象者に利用者が紐付いていなくても、要員とアカウントの
      * 紐付けから探す（後からアカウントを作った人。#1412）。届け先が無ければ
-     * 状態を進めずに断り、担当者に分かるようにする。
+     * 状態を進めず {@code false} を返す（「お知らせ済み」にしない）。
+     * 断るかどうかは呼出側が決める: 記録作成時は記録を残し、明示的な
+     * お知らせでは理由を返して断る。
      */
-    private void notifyInterviewWorker(DoctorInterview interview, HealthWorker worker) {
+    private boolean notifyInterviewWorker(DoctorInterview interview, HealthWorker worker) {
         Long userId = worker.getUserId();
         if (userId == null && worker.getEngineerId() != null) {
             EngineerAccountLink link = accountLinkMapper.selectOne(
@@ -1939,7 +1951,7 @@ public class HealthServiceImpl {
             userId = link == null ? null : link.getSysUserId();
         }
         if (userId == null) {
-            throw BusinessException.of(400, "error.health.workerNoAccount");
+            return false;
         }
         notifyGeneric(userId, "health-interview-notice:" + interview.getId(),
                 NotificationLinks.PROFILE_HEALTH);
@@ -1952,6 +1964,7 @@ public class HealthServiceImpl {
                 .set("updated_at", LocalDateTime.now(clock))) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        return true;
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -16,39 +16,54 @@ public final class HealthAuditRows {
     private HealthAuditRows() {
     }
 
-    /** 健康の分類と、その行を見られる action。 */
+    /**
+     * 健康の分類と、その行を見られる action。
+     *
+     * <p>画面の URI は {@code /health}（対象者）の下に健診・面接指導・
+     * ストレスチェックの画面がぶら下がるため、{@code /health} を接頭辞で
+     * 当てると担当外の画面の行まで対象者担当の行になってしまう。
+     * そのため対象者画面は完全一致（{@code exactUris}）で判定し、
+     * 配下の画面はそれぞれの分類の接頭辞で判定する。</p>
+     */
     public enum Category {
         WORKER("health-worker.view",
-                List.of("/api/health-workers", "/health"),
+                List.of("/api/health-workers"),
+                List.of("/health"),
                 List.of("HEALTH_WORKER", "HEALTH_WORKPLACE", "HEALTH_POLICY", "HEALTH_RETENTION"),
                 List.of("HEALTH_WORKER", "HEALTH_POLICY", "HEALTH_RETENTION", "LABOR_WORKPLACE", "ACCESS_LOG"),
                 List.of()),
         CHECKUP("health-check.view",
                 List.of("/api/health-checks", "/api/profile/health/checkups", "/health/checkups"),
+                List.of(),
                 List.of("HEALTH_CHECKUP", "HEALTH_RESTRICTION"),
                 List.of("HEALTH_CHECKUP", "CHECKUP"),
                 List.of()),
         INTERVIEW("doctor-interview.view",
                 List.of("/api/doctor-interviews", "/api/profile/health/interviews", "/health/doctor-interviews"),
+                List.of(),
                 List.of("HEALTH_INTERVIEW"),
                 List.of("DOCTOR_INTERVIEW"),
                 List.of()),
         STRESS("stress-check.view",
                 List.of("/api/stress-checks", "/health/stress-checks"),
+                List.of(),
                 List.of("HEALTH_STRESS"),
                 List.of(),
                 List.of("STRESS_CHECK"));
 
         private final String viewAction;
         private final List<String> uriPrefixes;
+        private final List<String> exactUris;
         private final List<String> codePrefixes;
         private final List<String> referenceTypes;
         private final List<String> referencePrefixes;
 
-        Category(String viewAction, List<String> uriPrefixes, List<String> codePrefixes,
+        Category(String viewAction, List<String> uriPrefixes, List<String> exactUris,
+                 List<String> codePrefixes,
                  List<String> referenceTypes, List<String> referencePrefixes) {
             this.viewAction = viewAction;
             this.uriPrefixes = uriPrefixes;
+            this.exactUris = exactUris;
             this.codePrefixes = codePrefixes;
             this.referenceTypes = referenceTypes;
             this.referencePrefixes = referencePrefixes;
@@ -60,6 +75,11 @@ public final class HealthAuditRows {
 
         public List<String> uriPrefixes() {
             return uriPrefixes;
+        }
+
+        /** 接頭辞ではなく完全一致で当てる URI（配下に別分類の画面があるもの）。 */
+        public List<String> exactUris() {
+            return exactUris;
         }
 
         public List<String> codePrefixes() {
@@ -79,6 +99,14 @@ public final class HealthAuditRows {
     public static final List<String> GENERIC_URIS =
             List.of("/api/health", "/api/profile/health", "/profile/health");
 
+    /**
+     * 分類を特定できない健康の URI の接頭辞。既知の分類に当たらない
+     * 健康配下の行（未知の画面・入口）は、分類が分からないものとして
+     * fail-closed で隠すために使う。
+     */
+    public static final List<String> GENERIC_URI_PREFIXES =
+            List.of("/health/", "/api/health/", "/api/profile/health/", "/profile/health/");
+
     /** 既知の健康 application code の接頭辞（全部）。 */
     public static List<String> knownCodePrefixes() {
         return java.util.Arrays.stream(Category.values())
@@ -94,7 +122,15 @@ public final class HealthAuditRows {
         if (GENERIC_URIS.contains(uri)) {
             return true;
         }
+        for (String prefix : GENERIC_URI_PREFIXES) {
+            if (uri.startsWith(prefix)) {
+                return true;
+            }
+        }
         for (Category category : Category.values()) {
+            if (category.exactUris().contains(uri)) {
+                return true;
+            }
             for (String prefix : category.uriPrefixes()) {
                 if (uri.equals(prefix) || uri.startsWith(prefix + "/")) {
                     return true;

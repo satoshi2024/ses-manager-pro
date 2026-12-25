@@ -339,11 +339,11 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                 .map(LaborCondition::getId)
                 .collect(Collectors.toCollection(HashSet::new));
         sameContractIds.add(condition.getId());
-        boolean applicationRecorded = !conversionMapper.selectList(
+        List<LaborConversionApplication> applications = conversionMapper.selectList(
                 new LambdaQueryWrapper<LaborConversionApplication>()
                         .eq(LaborConversionApplication::getTenantId, tenantId())
                         .in(LaborConversionApplication::getLaborConditionId, sameContractIds)
-                        .last("FOR UPDATE")).isEmpty();
+                        .last("FOR UPDATE"));
         // 申込み記録が無くても、無期転換の下書き・確定版が既にあれば二重に作らない。
         // 下書きを削除した場合は（論理削除で見えなくなるため）記録し直せる。
         boolean conversionVersionExists = !conditionMapper.selectList(
@@ -355,10 +355,44 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                         .in(LaborCondition::getStatus,
                                 LaborCondition.STATUS_DRAFT, LaborCondition.STATUS_CONFIRMED)
                         .last("FOR UPDATE")).isEmpty();
+        // 申込みが阻むのは、その下書き（確定後は確定版）が残っている場合だけ。
+        // 下書きを削除した申込みは行が残っていても記録し直せる
+        // （削除済みの下書きは論理削除で見えなくなる）。
+        Set<Long> liveConditionIds = liveConditionIds(applications);
+        boolean applicationRecorded = applications.stream()
+                .anyMatch(application -> isConversionStillRecorded(application,
+                        liveConditionIds));
         if (applicationRecorded || conversionVersionExists) {
             throw BusinessException.of(409,
                     "laborDeadline.error.conversionAlreadyRecorded");
         }
+    }
+
+    /**
+     * 申込みが今も有効か。下書きへの参照が無い記録は従来どおり有効として扱い、
+     * 参照先の下書き・確定版が削除されて見えなくなった記録だけを
+     * 「記録し直せる」ものとして扱う。
+     */
+    private static boolean isConversionStillRecorded(
+            LaborConversionApplication application, Set<Long> liveConditionIds) {
+        return application.getDraftLaborConditionId() == null
+                || liveConditionIds.contains(application.getDraftLaborConditionId());
+    }
+
+    /** 申込み群が参照する労働条件版のうち、削除されずに残っているものの ID。 */
+    private Set<Long> liveConditionIds(List<LaborConversionApplication> applications) {
+        Set<Long> draftIds = applications.stream()
+                .map(LaborConversionApplication::getDraftLaborConditionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toCollection(HashSet::new));
+        if (draftIds.isEmpty()) {
+            return Set.of();
+        }
+        return conditionMapper.selectList(new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .in(LaborCondition::getId, draftIds))
+                .stream().map(LaborCondition::getId)
+                .collect(Collectors.toCollection(HashSet::new));
     }
 
     @Override
@@ -608,10 +642,17 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
             return Map.of();
         }
         Map<Long, LocalDate> byCondition = new HashMap<>();
-        for (LaborConversionApplication application : conversionMapper.selectList(
+        List<LaborConversionApplication> applications = conversionMapper.selectList(
                 new LambdaQueryWrapper<LaborConversionApplication>()
                         .eq(LaborConversionApplication::getTenantId, tenantId())
-                        .in(LaborConversionApplication::getLaborConditionId, conditionIds))) {
+                        .in(LaborConversionApplication::getLaborConditionId, conditionIds));
+        // 下書きを削除した申込みは「申込み済み」と出さない。記録し直せるよう
+        // 画面のボタンも戻す（applyConversion の判定と揃える）。
+        Set<Long> liveConditionIds = liveConditionIds(applications);
+        for (LaborConversionApplication application : applications) {
+            if (!isConversionStillRecorded(application, liveConditionIds)) {
+                continue;
+            }
             // 申込日が空の記録でも「記録済み」と分かるよう、キーは必ず入れる。
             byCondition.merge(application.getLaborConditionId(),
                     application.getAppliedDate() == null

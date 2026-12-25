@@ -118,6 +118,7 @@ class CalendarSyncJobAttemptTest {
     private String connCalendarId = "cal-1";
     private LocalDateTime connUpdatedAt;
     private boolean removedRecipient;
+    private String jobAction = "UPSERT";
 
     private CalendarSyncJob runJob(CalendarProviderAdapter adapter, int attemptCount) throws Exception {
         if (adapter instanceof FakeAdapter fake) lastAdapter = fake;
@@ -130,7 +131,7 @@ class CalendarSyncJobAttemptTest {
         job.setTenantId("default");
         job.setScheduleId(2L);
         job.setConnectionId(3L);
-        job.setAction("UPSERT");
+        job.setAction(jobAction);
         job.setCalendarSequence(5);
         job.setExternalEventId("evt-1");
         job.setStatus("PENDING");
@@ -211,6 +212,31 @@ class CalendarSyncJobAttemptTest {
         assertEquals(1, adapter.createCount, "作成し直す");
         assertEquals(0, job.getAttemptCount());
         assertEquals(null, job.getLastErrorKind(), "成功した行に前の失敗を残さない（#1422）");
+    }
+
+    @Test
+    void 外部予定が削除済みの410の変更も作成し直して成功する() throws Exception {
+        // 低2（#1420）: Googleは削除済みの予定に410を返すことがある。404と同じ扱いにする。
+        FakeAdapter adapter = new FakeAdapter(null);
+        adapter.updateFailure =
+                new CalendarProviderAdapter.CalendarProviderException("HTTP_410", false);
+        CalendarSyncJob job = runJob(adapter, 3);
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.createCount, "作成し直す");
+        assertEquals(0, job.getAttemptCount());
+    }
+
+    @Test
+    void 外部予定が削除済みの410の取消は済んだものとして成功する() throws Exception {
+        // 低2（#1420）: 取消先が410でも失敗として数え続けない。
+        jobAction = "CANCEL";
+        FakeAdapter adapter = new FakeAdapter(
+                new CalendarProviderAdapter.CalendarProviderException("HTTP_410", false));
+        CalendarSyncJob job = runJob(adapter, 3);
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.cancelCount);
+        assertEquals(0, adapter.createCount, "作成し直さない");
+        assertEquals(0, job.getAttemptCount());
     }
 
     @Test

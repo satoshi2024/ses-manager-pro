@@ -324,7 +324,11 @@ public class AuditLogServiceImpl implements AuditLogService {
     private record SqlFragment(String sql, java.util.List<Object> params) {
     }
 
-    /** URIが接頭辞そのものか、その下のpathであること（/health が /health/checkups に当たらない）。 */
+    /**
+     * URIが接頭辞そのものか、その下のpathであること。
+     * 配下に別分類の画面がある URI（対象者画面 /health）は接頭辞では当てず、
+     * {@link #exactUriMarker} の完全一致で当てる（/health が /health/checkups に当たらない）。
+     */
     private static String uriMarker(String prefix, java.util.List<Object> params) {
         int base = params.size();
         params.add(prefix.length());
@@ -334,6 +338,12 @@ public class AuditLogServiceImpl implements AuditLogService {
         return "(LEFT(COALESCE(uri,''),{" + base + "}) = {" + (base + 1) + "}"
                 + " AND (LENGTH(COALESCE(uri,'')) = {" + (base + 2) + "}"
                 + " OR SUBSTRING(COALESCE(uri,''),{" + (base + 3) + "} + 1,1) = '/'))";
+    }
+
+    private static String exactUriMarker(String uri, java.util.List<Object> params) {
+        int base = params.size();
+        params.add(uri);
+        return "COALESCE(uri,'') = {" + base + "}";
     }
 
     private static String prefixMarker(String column, String prefix, java.util.List<Object> params) {
@@ -348,6 +358,9 @@ public class AuditLogServiceImpl implements AuditLogService {
         java.util.List<String> parts = new java.util.ArrayList<>();
         for (String prefix : category.uriPrefixes()) {
             parts.add(uriMarker(prefix, params));
+        }
+        for (String uri : category.exactUris()) {
+            parts.add(exactUriMarker(uri, params));
         }
         for (String prefix : category.codePrefixes()) {
             parts.add(prefixMarker("application_code", prefix, params));
@@ -366,7 +379,12 @@ public class AuditLogServiceImpl implements AuditLogService {
         return new SqlFragment(String.join(" OR ", parts), params);
     }
 
-    /** 分類の手がかりが無い健康の行（健康のURI・未知のHEALTH_ codeで、対象種別も無い）。 */
+    /**
+     * 分類の手がかりが無い健康の行（健康のURI・未知のHEALTH_ codeで、
+     * 対象種別でも分類できないもの）。対象種別が既知の分類に当たる行は
+     * その分類の判定に任せ、未知の対象種別を持つ健康の行は
+     * 分類が分からないものとして fail-closed で隠す。
+     */
     private static SqlFragment genericHealthMarker() {
         java.util.List<Object> params = new java.util.ArrayList<>();
         java.util.List<String> genericUris = new java.util.ArrayList<>();
@@ -374,19 +392,41 @@ public class AuditLogServiceImpl implements AuditLogService {
             genericUris.add("{" + params.size() + "}");
             params.add(uri);
         }
+        java.util.List<String> genericPrefixes = new java.util.ArrayList<>();
+        for (String prefix : com.ses.common.audit.HealthAuditRows.GENERIC_URI_PREFIXES) {
+            genericPrefixes.add(prefixMarker("uri", prefix, params));
+        }
         String healthCode = prefixMarker("application_code", "HEALTH_", params);
         java.util.List<String> knownCodes = new java.util.ArrayList<>();
         for (String prefix : com.ses.common.audit.HealthAuditRows.knownCodePrefixes()) {
             knownCodes.add(prefixMarker("application_code", prefix, params));
         }
         java.util.List<String> knownUris = new java.util.ArrayList<>();
+        java.util.List<String> knownReferences = new java.util.ArrayList<>();
         for (var category : com.ses.common.audit.HealthAuditRows.Category.values()) {
             for (String prefix : category.uriPrefixes()) {
                 knownUris.add(uriMarker(prefix, params));
             }
+            for (String uri : category.exactUris()) {
+                knownUris.add(exactUriMarker(uri, params));
+            }
+            if (!category.referenceTypes().isEmpty()) {
+                java.util.List<String> placeholders = new java.util.ArrayList<>();
+                for (String type : category.referenceTypes()) {
+                    placeholders.add("{" + params.size() + "}");
+                    params.add(type);
+                }
+                knownReferences.add("COALESCE(reference_type,'') IN ("
+                        + String.join(",", placeholders) + ")");
+            }
+            for (String prefix : category.referencePrefixes()) {
+                knownReferences.add(prefixMarker("reference_type", prefix, params));
+            }
         }
-        String sql = "(COALESCE(uri,'') IN (" + String.join(",", genericUris) + ") OR " + healthCode + ")"
-                + " AND COALESCE(reference_type,'') = ''"
+        String sql = "(COALESCE(uri,'') IN (" + String.join(",", genericUris) + ")"
+                + " OR " + String.join(" OR ", genericPrefixes)
+                + " OR " + healthCode + ")"
+                + " AND NOT (" + String.join(" OR ", knownReferences) + ")"
                 + " AND NOT (" + String.join(" OR ", knownCodes) + ")"
                 + " AND NOT (" + String.join(" OR ", knownUris) + ")";
         return new SqlFragment(sql, params);

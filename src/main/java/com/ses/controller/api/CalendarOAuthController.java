@@ -80,7 +80,9 @@ public class CalendarOAuthController {
         // 失敗の理由を画面で出し分けられるよう種類を分ける（#1408）。
         // 許可を断った／確認が合わない・期限切れ／外部の失敗、を同じ文にしない。
         if (error != null) {
-            return new RedirectView(PAGE + "?error=denied");
+            // 「許可しなかった」はaccess_deniedの時だけ。server_error等は外部の失敗として出す（#1408）。
+            return new RedirectView(PAGE + ("access_denied".equals(error)
+                    ? "?error=denied" : "?error=provider"));
         }
         if (expected == null || !constantTimeEquals(expected.toString(), state)
                 || !normalized.equals(sessionProvider) || issued == null
