@@ -1,0 +1,779 @@
+package com.ses.service.labor;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.NotificationLinks;
+import com.ses.common.constant.StatusConstants;
+import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
+import com.ses.dto.labor.LaborNoticeDto;
+import com.ses.dto.labor.LaborNoticeGenerateRequest;
+import com.ses.dto.mail.MailAttachment;
+import com.ses.entity.Candidate;
+import com.ses.entity.Document;
+import com.ses.entity.DocumentDelivery;
+import com.ses.entity.DocumentVersion;
+import com.ses.entity.Engineer;
+import com.ses.entity.EngineerDispatchEmployment;
+import com.ses.entity.LaborCondition;
+import com.ses.entity.LaborConditionAllowance;
+import com.ses.entity.LaborReminderLog;
+import com.ses.entity.SysUser;
+import com.ses.mapper.CandidateMapper;
+import com.ses.mapper.DocumentDeliveryMapper;
+import com.ses.mapper.DocumentVersionMapper;
+import com.ses.mapper.EngineerDispatchEmploymentMapper;
+import com.ses.mapper.EngineerMapper;
+import com.ses.mapper.LaborConditionAllowanceMapper;
+import com.ses.mapper.LaborConditionMapper;
+import com.ses.mapper.LaborReminderLogMapper;
+import com.ses.mapper.SysUserMapper;
+import com.ses.mapper.SystemConfigMapper;
+import com.ses.service.DocumentService;
+import com.ses.service.IssuerProfileService;
+import com.ses.service.MailService;
+import com.ses.service.NotificationService;
+import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.compliance.ComplianceDocumentGenerator;
+import com.ses.service.security.DataScopeService;
+import com.ses.service.storage.DocumentStorage;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.MessageSource;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 労働条件通知書の生成・交付・受領（#1258 MR-05）。
+ *
+ * <p>値は確定した台帳の版だけから作る。移行の版からは作らず、必須項目が空なら
+ * 足りない項目の一覧を出して止める。派遣の雇用条件と食い違う間も作れない。
+ * 同じ版・同じ用紙は1つにし（版IDとhashを残す）、変えたときは新しい版の通知書を渡す。</p>
+ *
+ * <p>電子交付（メール・画面）は本人の希望を確認した日が必須
+ * （{@code labor-notice.electronic.require-wish}、初期値true。決まりの見直しに備える）。
+ * 社労士の確認日（{@code labor-notice.form.reviewed-date}）が無い間はPDFに「見本」と出す。</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class LaborNoticeServiceImpl implements LaborNoticeService {
+
+    public static final String TYPE = ComplianceDocumentGenerator.TYPE_LABOR_CONDITION_NOTICE;
+    private static final Set<String> METHODS = Set.of("PAPER", "EMAIL", "PORTAL");
+
+    private final LaborConditionMapper conditionMapper;
+    private final LaborConditionAllowanceMapper allowanceMapper;
+    private final DocumentDeliveryMapper deliveryMapper;
+    private final DocumentVersionMapper documentVersionMapper;
+    private final EngineerMapper engineerMapper;
+    private final CandidateMapper candidateMapper;
+    private final EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
+    private final LaborReminderLogMapper reminderLogMapper;
+    private final SysUserMapper sysUserMapper;
+    private final DocumentService documentService;
+    private final ComplianceDocumentGenerator generator;
+    private final DataScopeService dataScopeService;
+    private final DocumentStorage documentStorage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IssuerProfileService issuerProfileService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MailService mailService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationService notificationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MessageSource messageSource;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SystemConfigMapper systemConfigMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborNoticeDto generateAndDeliver(Long laborConditionId,
+                                             LaborNoticeGenerateRequest request) {
+        assertAdminOrHr();
+        LaborCondition condition = requireCondition(laborConditionId);
+        if (!LaborCondition.STATUS_CONFIRMED.equals(condition.getStatus())) {
+            throw BusinessException.of(400, "laborNotice.error.notConfirmed");
+        }
+        if (LaborCondition.REASON_MIGRATION.equals(condition.getRevisionReason())) {
+            throw BusinessException.of(400, "laborNotice.error.migrationNotAllowed");
+        }
+        if (condition.getEngineerId() != null) {
+            dataScopeService.assertAllowedEngineer(condition.getEngineerId());
+            Engineer engineer = engineerMapper.selectById(condition.getEngineerId());
+            if (engineer != null && "BP".equals(engineer.getEmploymentType())) {
+                throw BusinessException.of(400, "laborCondition.error.bpNotAllowed");
+            }
+        }
+        String method = request == null || request.getDeliveryMethod() == null
+                ? "PAPER" : request.getDeliveryMethod();
+        if (!METHODS.contains(method)) {
+            throw BusinessException.of(400, "laborNotice.error.invalidMethod");
+        }
+        if (condition.getEngineerId() == null && "PORTAL".equals(method)) {
+            // 候補者にはログインが無いため、書面かメールだけ。
+            throw BusinessException.of(400, "laborNotice.error.candidatePortalNotAllowed");
+        }
+        boolean electronic = !"PAPER".equals(method);
+        if (electronic && requireWish()
+                && (!Boolean.TRUE.equals(request.getRecipientWishConfirmed())
+                || request.getRecipientWishConfirmedDate() == null)) {
+            throw BusinessException.of(400, "laborNotice.error.wishConfirmationRequired");
+        }
+        List<String> differences = dispatchDifferences(condition);
+        if (!differences.isEmpty()) {
+            throw BusinessException.of(400, "laborNotice.error.dispatchDifference",
+                    String.join(", ", differences));
+        }
+        String formType = resolveFormType(condition, request);
+        boolean explanationRequired = explanationRightRequired(condition, formType);
+        List<String> missing = missingFields(condition, explanationRequired);
+        if (!missing.isEmpty()) {
+            throw BusinessException.of(400, "laborNotice.error.missingFields",
+                    String.join(", ", missing));
+        }
+
+        String workerName = workerName(condition);
+        String hash = conditionHash(condition);
+        String businessKey = sha256("LABOR_NOTICE:" + condition.getId() + ":" + formType + ":" + hash);
+        DocumentDelivery existing = deliveryMapper.selectOne(new LambdaQueryWrapper<DocumentDelivery>()
+                .eq(DocumentDelivery::getTenantId, tenantId())
+                .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
+                .last("LIMIT 1"));
+        if (existing != null && "READY".equals(existing.getGenerationState())) {
+            // 同じ版・同じ用紙は1つ。再交付しても最初の交付日・方法は上書きしない。
+            return deliver(existing, condition, method, request, workerName);
+        }
+
+        String employerName = null;
+        String employerAddress = null;
+        Long legalEntityId = condition.getLegalEntityId();
+        if (legalEntityId == null && condition.getEngineerId() != null) {
+            Engineer engineer = engineerMapper.selectById(condition.getEngineerId());
+            legalEntityId = engineer == null ? null : engineer.getLegalEntityId();
+        }
+        if (issuerProfileService != null) {
+            com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService.resolve(legalEntityId, null);
+            if (issuer != null) {
+                employerName = issuer.legalName();
+                employerAddress = joinNonBlank(issuer.postalCode(), issuer.addressLine1(),
+                        issuer.addressLine2());
+            }
+        }
+        List<LaborConditionAllowance> allowances = allowanceMapper.selectList(
+                new LambdaQueryWrapper<LaborConditionAllowance>()
+                        .eq(LaborConditionAllowance::getTenantId, tenantId())
+                        .eq(LaborConditionAllowance::getLaborConditionId, condition.getId())
+                        .orderByAsc(LaborConditionAllowance::getSortOrder));
+        boolean sample = configValue("labor-notice.form.reviewed-date") == null;
+        ComplianceDocumentGenerator.Content content = generator.buildLaborConditionNotice(
+                condition, allowances, workerName, employerName, employerAddress,
+                formType, explanationRequired, sample);
+        byte[] pdf = generator.toPdf(content, messageSource, sample ? "見本" : null);
+
+        int templateVersion = templateVersion();
+        Document doc = documentService.registerGenerated(
+                com.ses.dto.document.DocumentRegisterRequest.builder()
+                        .documentType(TYPE)
+                        .direction("OUTGOING")
+                        .title("労働条件通知書")
+                        .counterpartyType("INTERNAL")
+                        .counterpartyNameSnapshot(workerName)
+                        .transactionDate(LocalDate.now())
+                        .sourceType("LABOR_CONDITION_NOTICE")
+                        .businessKey("LABOR_NOTICE:" + condition.getId() + ":" + formType)
+                        .versionDiscriminator("v" + templateVersion + ":" + hash)
+                        .originalName("labor-condition-notice-" + condition.getId() + ".pdf")
+                        .contentType("application/pdf")
+                        .legalEntityId(legalEntityId)
+                        .targetType(condition.getEngineerId() != null ? "ENGINEER" : "CANDIDATE")
+                        .targetId(condition.getEngineerId() != null
+                                ? condition.getEngineerId() : condition.getCandidateId())
+                        .build(),
+                new ByteArrayInputStream(pdf));
+        documentService.confirmIfDraft(doc.getId());
+        DocumentVersion version = documentVersionMapper
+                .findLatestByTenantAndDocumentIdForUpdate(tenantId(), doc.getId());
+        if (version == null) {
+            throw BusinessException.of(409, "laborNotice.error.versionConflict");
+        }
+
+        DocumentDelivery delivery = new DocumentDelivery();
+        delivery.setTenantId(tenantId());
+        delivery.setEngineerId(condition.getEngineerId());
+        delivery.setCandidateId(condition.getCandidateId());
+        delivery.setLaborConditionId(condition.getId());
+        delivery.setNoticeForm(formType);
+        delivery.setDocumentId(doc.getId());
+        delivery.setDocumentType(TYPE);
+        delivery.setTemplateVersion(String.valueOf(templateVersion));
+        delivery.setSnapshotHash(hash);
+        delivery.setRecipientNameSnapshot(workerName);
+        delivery.setDeliveryMethod(method);
+        delivery.setDeliveryStatus("PENDING");
+        delivery.setIdempotencyKey(businessKey);
+        delivery.setDeliveryBusinessKey(businessKey);
+        delivery.setGenerationState("READY");
+        delivery.setFullDocumentVersionId(version.getId());
+        delivery.setFullDocumentSha256(version.getSha256());
+        delivery.setRenderEngineVersion("1.0.0");
+        delivery.setVersion(0);
+        deliveryMapper.insert(delivery);
+        return deliver(delivery, condition, method, request, workerName);
+    }
+
+    /** 交付の記録と実際の送付（メール添付・本人への通知）。 */
+    private LaborNoticeDto deliver(DocumentDelivery delivery, LaborCondition condition, String method,
+                                   LaborNoticeGenerateRequest request, String workerName) {
+        // 再交付（メール・画面で渡し直す場合）でも、最初の交付日と方法を残す。
+        // 送付そのものは下で行うが、記録は初回のままにする。
+        if (delivery.getDeliveredAt() == null) {
+            delivery.setDeliveryMethod(method);
+            delivery.setDeliveredAt(LocalDateTime.now().withNano(0));
+        }
+        delivery.setDeliveryStatus("DELIVERED");
+        if (request != null && request.getRecipientWishConfirmed() != null) {
+            delivery.setRecipientWishConfirmedFlag(
+                    Boolean.TRUE.equals(request.getRecipientWishConfirmed()) ? 1 : 0);
+            delivery.setRecipientWishConfirmedDate(request.getRecipientWishConfirmedDate());
+        }
+        String email = request == null ? null : request.getRecipientEmail();
+        if (email == null && condition.getCandidateId() != null) {
+            Candidate candidate = candidateMapper.selectByIdForTenant(
+                    condition.getCandidateId(), tenantId());
+            email = candidate == null ? null : candidate.getContactEmail();
+        }
+        delivery.setRecipientEmailSnapshot(email);
+        deliveryMapper.updateById(delivery);
+
+        if ("EMAIL".equals(method)) {
+            if (email == null || email.isBlank()) {
+                throw BusinessException.of(400, "laborNotice.error.recipientEmailRequired");
+            }
+            if (mailService == null) {
+                throw BusinessException.of(500, "laborNotice.error.mailUnavailable");
+            }
+            byte[] pdf = readPdf(delivery);
+            mailService.sendWithAttachment(email, "労働条件通知書",
+                    "労働条件通知書を添付します。印刷できる形でお渡ししますので、"
+                            + "内容をご確認ください。",
+                    null, new MailAttachment(
+                            "labor-condition-notice-" + condition.getId() + ".pdf",
+                            "application/pdf", pdf), "LABOR_CONDITION_NOTICE");
+        }
+        if ("PORTAL".equals(method) && notificationService != null
+                && engineerAccountLinkService != null && condition.getEngineerId() != null) {
+            com.ses.entity.EngineerAccountLink link =
+                    engineerAccountLinkService.findByEngineerId(condition.getEngineerId());
+            Long userId = link == null ? null : link.getSysUserId();
+            if (userId != null) {
+                notificationService.publishToUser(userId, "LABOR_CONDITION_NOTICE",
+                        "労働条件通知書が届いています",
+                        "書類の画面で開いて、受け取りの確認をお願いします。",
+                        NotificationLinks.MY_TREATMENT_STATEMENTS,
+                        "LABOR_NOTICE:" + delivery.getId(), "myTreatmentStatements");
+            }
+        }
+        return toDto(deliveryMapper.selectById(delivery.getId()));
+    }
+
+    @Override
+    public List<LaborNoticeDto> listForCondition(Long laborConditionId) {
+        assertAdminOrHr();
+        requireCondition(laborConditionId);
+        return deliveryMapper.selectList(new LambdaQueryWrapper<DocumentDelivery>()
+                        .eq(DocumentDelivery::getTenantId, tenantId())
+                        .eq(DocumentDelivery::getLaborConditionId, laborConditionId)
+                        .eq(DocumentDelivery::getDocumentType, TYPE)
+                        .orderByDesc(DocumentDelivery::getId))
+                .stream().map(this::toDto).toList();
+    }
+
+    @Override
+    public List<LaborNoticeDto> listForPerson(Long engineerId, Long candidateId) {
+        assertAdminOrHr();
+        LambdaQueryWrapper<DocumentDelivery> wrapper = new LambdaQueryWrapper<DocumentDelivery>()
+                .eq(DocumentDelivery::getTenantId, tenantId())
+                .eq(DocumentDelivery::getDocumentType, TYPE)
+                .orderByDesc(DocumentDelivery::getId);
+        if (engineerId != null) {
+            wrapper.eq(DocumentDelivery::getEngineerId, engineerId);
+        } else if (candidateId != null) {
+            wrapper.eq(DocumentDelivery::getCandidateId, candidateId);
+        } else {
+            throw BusinessException.of(400, "laborCondition.error.targetRequired");
+        }
+        return deliveryMapper.selectList(wrapper).stream().map(this::toDto).toList();
+    }
+
+    @Override
+    public byte[] download(Long deliveryId) {
+        DocumentDelivery delivery = requireDelivery(deliveryId);
+        assertCanView(delivery);
+        return readPdf(delivery);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborNoticeDto recordReceipt(Long deliveryId, LocalDate receivedDate, String note) {
+        assertAdminOrHr();
+        DocumentDelivery delivery = requireDelivery(deliveryId);
+        return confirmReceipt(delivery, receivedDate, note);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborNoticeDto confirmOwnReceipt(Long engineerId, Long deliveryId) {
+        DocumentDelivery delivery = requireDelivery(deliveryId);
+        if (engineerId == null || !engineerId.equals(delivery.getEngineerId())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return confirmReceipt(delivery, null, null);
+    }
+
+    private LaborNoticeDto confirmReceipt(DocumentDelivery delivery, LocalDate receivedDate,
+                                          String note) {
+        if (delivery.getConfirmedAt() != null) {
+            // もう一度押しても変わらない。
+            return toDto(delivery);
+        }
+        LocalDate today = LocalDate.now();
+        if (receivedDate != null && receivedDate.isAfter(today)) {
+            throw BusinessException.of(400, "laborNotice.error.receivedDateFuture");
+        }
+        delivery.setConfirmedAt(receivedDate == null || receivedDate.equals(today)
+                ? LocalDateTime.now().withNano(0) : receivedDate.atStartOfDay());
+        if (note != null && !note.isBlank()) {
+            delivery.setConfirmationNote(note.trim());
+        }
+        if (deliveryMapper.updateById(delivery) == 0) {
+            throw BusinessException.of(409, "laborNotice.error.versionConflict");
+        }
+        return toDto(deliveryMapper.selectById(delivery.getId()));
+    }
+
+    // ===== 渡し漏れ通知 =====
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int runUndeliveredReminders(LocalDate today) {
+        LocalDate date = today == null ? LocalDate.now() : today;
+        List<LaborCondition> confirmed = conditionMapper.selectList(
+                new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .eq(LaborCondition::getStatus, LaborCondition.STATUS_CONFIRMED)
+                        .ne(LaborCondition::getRevisionReason, LaborCondition.REASON_MIGRATION));
+        int sent = 0;
+        for (LaborCondition condition : confirmed) {
+            if (isDelivered(condition.getId()) || isResigned(condition)) {
+                continue;
+            }
+            List<String> dueStages = new ArrayList<>();
+            if (condition.getContractConclusionDate() != null) {
+                LocalDate conclusion = condition.getContractConclusionDate();
+                if (!date.isBefore(conclusion.minusDays(7))) dueStages.add("MINUS_7");
+                if (!date.isBefore(conclusion)) dueStages.add("DAY_0");
+                if (!date.isBefore(conclusion.plusDays(1))) dueStages.add("PLUS_1");
+            } else if (condition.getContractStartDate() != null
+                    && !condition.getContractStartDate().isAfter(date.plusDays(14))) {
+                dueStages.add("NO_CONCLUSION_APPROACHING");
+            }
+            for (String stage : dueStages) {
+                if (markReminder(condition.getId(), "NOTICE_UNDELIVERED", stage)) {
+                    notifyRole(StatusConstants.ROLE_HR, "LABOR_NOTICE_UNDELIVERED",
+                            "労働条件通知書が未交付です",
+                            "労働条件通知書の交付が確認できていません。台帳を確認してください。",
+                            linkFor(condition),
+                            "LABOR_NOTICE_UNDELIVERED:" + condition.getId() + ":" + stage);
+                    sent++;
+                }
+            }
+        }
+        return sent;
+    }
+
+    boolean markReminder(Long conditionId, String kind, String stage) {
+        Long existing = reminderLogMapper.selectCount(new LambdaQueryWrapper<LaborReminderLog>()
+                .eq(LaborReminderLog::getTenantId, tenantId())
+                .eq(LaborReminderLog::getReminderKind, kind)
+                .eq(LaborReminderLog::getLaborConditionId, conditionId)
+                .eq(LaborReminderLog::getStage, stage));
+        if (existing != null && existing > 0) {
+            return false;
+        }
+        LaborReminderLog log = new LaborReminderLog();
+        log.setTenantId(tenantId());
+        log.setReminderKind(kind);
+        log.setLaborConditionId(conditionId);
+        log.setStage(stage);
+        log.setNotifiedAt(LocalDateTime.now().withNano(0));
+        log.setVersion(0);
+        try {
+            reminderLogMapper.insert(log);
+            return true;
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            return false;
+        }
+    }
+
+    void notifyRole(String role, String type, String title, String message, String link,
+                    String dedupeKey) {
+        if (notificationService == null) {
+            return;
+        }
+        for (SysUser user : sysUserMapper.selectActiveByRoleAndTenant(role, tenantId())) {
+            notificationService.publishToUser(user.getId(), type, title, message, link,
+                    dedupeKey, "labor-contract-deadlines");
+        }
+    }
+
+    private String linkFor(LaborCondition condition) {
+        if (condition.getEngineerId() != null) {
+            return NotificationLinks.engineerDetail(condition.getEngineerId());
+        }
+        return NotificationLinks.candidateDetail(condition.getCandidateId());
+    }
+
+    private boolean isDelivered(Long conditionId) {
+        return deliveryMapper.selectCount(new LambdaQueryWrapper<DocumentDelivery>()
+                .eq(DocumentDelivery::getTenantId, tenantId())
+                .eq(DocumentDelivery::getLaborConditionId, conditionId)
+                .eq(DocumentDelivery::getDocumentType, TYPE)) > 0;
+    }
+
+    private boolean isResigned(LaborCondition condition) {
+        if (condition.getEngineerId() == null) {
+            return false;
+        }
+        Engineer engineer = engineerMapper.selectById(condition.getEngineerId());
+        return engineer != null && engineer.getResignedAt() != null;
+    }
+
+    // ===== 必須項目・用紙 =====
+
+    static boolean explanationRightRequired(LaborCondition c, String formType) {
+        if ("DISPATCH".equals(formType)) {
+            return true;
+        }
+        return LaborCondition.TERM_FIXED.equals(c.getTermType())
+                || Integer.valueOf(1).equals(c.getShortTimeFlag());
+    }
+
+    List<String> missingFields(LaborCondition c, boolean explanationRequired) {
+        List<String> missing = new ArrayList<>();
+        if (c.getContractConclusionDate() == null) missing.add("contractConclusionDate");
+        if (c.getTermType() == null) missing.add("termType");
+        if (c.getContractStartDate() == null) missing.add("contractStartDate");
+        if (LaborCondition.TERM_FIXED.equals(c.getTermType()) && c.getContractEndDate() == null) {
+            missing.add("contractEndDate");
+        }
+        if (LaborCondition.TERM_FIXED.equals(c.getTermType())) {
+            if (c.getRenewalType() == null) missing.add("renewalType");
+            if (c.getRenewalCriteria() == null) missing.add("renewalCriteria");
+            if (c.getRenewalLimitType() == null) missing.add("renewalLimitType");
+            if (c.getRenewalLimitType() != null && !"NONE".equals(c.getRenewalLimitType())
+                    && c.getRenewalLimitValue() == null) {
+                missing.add("renewalLimitValue");
+            }
+            // 通算5年を超える契約では無期転換の欄が必須（#1259）。
+            if (conversionApplicable(c)) {
+                if (c.getConversionOpportunityDetail() == null) {
+                    missing.add("conversionOpportunityDetail");
+                }
+                if (c.getConversionConditionChangeFlag() == null) {
+                    missing.add("conversionConditionChangeFlag");
+                }
+            }
+        }
+        if (blank(c.getWorkplaceInitial())) missing.add("workplaceInitial");
+        if (blank(c.getWorkplaceScope())) missing.add("workplaceScope");
+        if (blank(c.getJobInitial())) missing.add("jobInitial");
+        if (blank(c.getJobScope())) missing.add("jobScope");
+        if (blank(c.getWorkStartTime())) missing.add("workStartTime");
+        if (blank(c.getWorkEndTime())) missing.add("workEndTime");
+        if (c.getBreakMinutes() == null && blank(c.getBreakDetail())) missing.add("breakMinutes");
+        if (c.getWorkStyle() == null) missing.add("workStyle");
+        if (c.getWeeklyScheduledHours() == null) missing.add("weeklyScheduledHours");
+        if (c.getOvertimeFlag() == null) missing.add("overtimeFlag");
+        if (blank(c.getHolidaysDetail())) missing.add("holidaysDetail");
+        if (blank(c.getLeaveDetail())) missing.add("leaveDetail");
+        if (c.getWageType() == null) missing.add("wageType");
+        if (c.getWageAmount() == null) missing.add("wageAmount");
+        if (c.getOvertimePremiumRate() == null) missing.add("overtimePremiumRate");
+        if (blank(c.getWageClosingDay())) missing.add("wageClosingDay");
+        if (blank(c.getWagePaymentDay())) missing.add("wagePaymentDay");
+        if (blank(c.getWagePaymentMethod())) missing.add("wagePaymentMethod");
+        if (c.getDeductionFlag() == null) missing.add("deductionFlag");
+        if (c.getSalaryRaiseFlag() == null) missing.add("salaryRaiseFlag");
+        if (c.getBonusFlag() == null) missing.add("bonusFlag");
+        if (c.getRetirementAllowanceFlag() == null) missing.add("retirementAllowanceFlag");
+        if (c.getRetirementAge() == null && blank(c.getRetirementDetail())) {
+            missing.add("retirementDetail");
+        }
+        if (c.getResignationNoticeDays() == null) missing.add("resignationNoticeDays");
+        if (blank(c.getDismissalGroundsDetail())) missing.add("dismissalGroundsDetail");
+        if (blank(c.getSocialInsuranceDetail())) missing.add("socialInsuranceDetail");
+        if (blank(c.getEmploymentInsuranceDetail())) missing.add("employmentInsuranceDetail");
+        if (blank(c.getConsultationContactDetail())) missing.add("consultationContactDetail");
+        if (explanationRequired && blank(c.getExplanationRequestContactDetail())) {
+            missing.add("explanationRequestContactDetail");
+        }
+        if (blank(c.getWorkRulesLocation())) missing.add("workRulesLocation");
+        return missing;
+    }
+
+    private boolean conversionApplicable(LaborCondition c) {
+        List<LaborCondition> versions = conditionMapper.selectList(
+                new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .eq(LaborCondition::getStatus, LaborCondition.STATUS_CONFIRMED)
+                        .and(w -> {
+                            if (c.getEngineerId() != null) {
+                                w.eq(LaborCondition::getEngineerId, c.getEngineerId());
+                            } else {
+                                w.eq(LaborCondition::getCandidateId, c.getCandidateId());
+                            }
+                        }));
+        if (versions.stream().noneMatch(v -> v.getId().equals(c.getId()))) {
+            versions = new ArrayList<>(versions);
+            versions.add(c);
+        }
+        return LaborDeadlineCalculator.calculate(versions, null).conversionApplicable();
+    }
+
+    private String resolveFormType(LaborCondition condition, LaborNoticeGenerateRequest request) {
+        if (request != null && request.getFormType() != null) {
+            if (!Set.of("GENERAL", "DISPATCH").contains(request.getFormType())) {
+                throw BusinessException.of(400, "laborNotice.error.invalidFormType");
+            }
+            return request.getFormType();
+        }
+        boolean dispatch = Integer.valueOf(1).equals(condition.getDispatchWorkerFlag())
+                || (condition.getEngineerId() != null
+                && dispatchEmploymentMapper.selectCount(
+                        new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                                .eq(EngineerDispatchEmployment::getTenantId, tenantId())
+                                .eq(EngineerDispatchEmployment::getEngineerId,
+                                        condition.getEngineerId())) > 0);
+        return dispatch ? "DISPATCH" : "GENERAL";
+    }
+
+    private List<String> dispatchDifferences(LaborCondition c) {
+        if (c.getEngineerId() == null) {
+            return List.of();
+        }
+        List<EngineerDispatchEmployment> rows = dispatchEmploymentMapper.selectList(
+                new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .eq(EngineerDispatchEmployment::getTenantId, tenantId())
+                        .eq(EngineerDispatchEmployment::getEngineerId, c.getEngineerId()));
+        List<String> differences = new ArrayList<>();
+        for (EngineerDispatchEmployment d : rows) {
+            boolean overlaps = (d.getValidTo() == null || !c.getEffectiveFrom().isAfter(d.getValidTo()))
+                    && (c.getEffectiveTo() == null || !c.getEffectiveTo().isBefore(d.getValidFrom()));
+            if (!overlaps) {
+                continue;
+            }
+            if (differ(c.getTermType(), d.getEmploymentTermType())) differences.add("termType");
+            if (differ(c.getContractStartDate(), d.getEmploymentStartDate())) {
+                differences.add("contractStartDate");
+            }
+            if (differ(c.getContractEndDate(), d.getEmploymentEndDate())) {
+                differences.add("contractEndDate");
+            }
+            if (differ(c.getContinuousStartDate(), d.getContinuousEmploymentStartDate())) {
+                differences.add("continuousStartDate");
+            }
+            if (differ(c.getSalaryRaiseFlag(), d.getSalaryRaiseFlag())) {
+                differences.add("salaryRaiseFlag");
+            }
+            if (differ(c.getBonusFlag(), d.getBonusFlag())) differences.add("bonusFlag");
+            if (differ(c.getRetirementAllowanceFlag(), d.getRetirementAllowanceFlag())) {
+                differences.add("retirementAllowanceFlag");
+            }
+        }
+        return differences.stream().distinct().toList();
+    }
+
+    private static boolean differ(Object a, Object b) {
+        return a != null && b != null && !a.equals(b);
+    }
+
+    // ===== 補助 =====
+
+    private byte[] readPdf(DocumentDelivery delivery) {
+        DocumentVersion version = delivery.getFullDocumentVersionId() == null
+                ? documentVersionMapper.findLatestByDocumentId(delivery.getDocumentId())
+                : documentVersionMapper.selectById(delivery.getFullDocumentVersionId());
+        if (version == null || !"CLEAN".equals(version.getScanStatus())) {
+            throw BusinessException.of(403, "error.file.scanNotReady");
+        }
+        try {
+            byte[] pdf = documentStorage.readAll(version.getStorageKey());
+            if (pdf == null || pdf.length == 0) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+            return pdf;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw BusinessException.of(500, "error.file.readFailed");
+        }
+    }
+
+    private void assertCanView(DocumentDelivery delivery) {
+        String role = SecurityUtils.currentRole();
+        if (StatusConstants.ROLE_ADMIN.equals(role) || StatusConstants.ROLE_HR.equals(role)) {
+            if (delivery.getEngineerId() != null) {
+                dataScopeService.assertAllowedEngineer(delivery.getEngineerId());
+            }
+            return;
+        }
+        if ("要員".equals(role) && engineerAccountLinkService != null) {
+            Long own = engineerAccountLinkService.findEngineerIdByUserId(SecurityUtils.currentUserId());
+            if (own != null && own.equals(delivery.getEngineerId())) {
+                return;
+            }
+        }
+        throw BusinessException.of(403, "error.forbidden");
+    }
+
+    private String workerName(LaborCondition condition) {
+        if (condition.getEngineerId() != null) {
+            Engineer engineer = engineerMapper.selectById(condition.getEngineerId());
+            return engineer == null ? null : engineer.getFullName();
+        }
+        Candidate candidate = candidateMapper.selectByIdForTenant(
+                condition.getCandidateId(), tenantId());
+        return candidate == null ? null : candidate.getName();
+    }
+
+    private String conditionHash(LaborCondition c) {
+        // 版の中身の指紋。確定版は変わらないため、同じ版からは同じhashになる。
+        StringBuilder sb = new StringBuilder();
+        org.springframework.beans.BeanWrapperImpl wrapper =
+                new org.springframework.beans.BeanWrapperImpl(c);
+        for (java.beans.PropertyDescriptor pd : wrapper.getPropertyDescriptors()) {
+            if (Set.of("class", "createdAt", "updatedAt", "deletedFlag", "version")
+                    .contains(pd.getName())) {
+                continue;
+            }
+            sb.append(pd.getName()).append('=')
+                    .append(wrapper.getPropertyValue(pd.getName())).append(';');
+        }
+        return sha256(sb.toString());
+    }
+
+    static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private boolean requireWish() {
+        String value = configValue("labor-notice.electronic.require-wish");
+        return value == null || !"false".equalsIgnoreCase(value.trim());
+    }
+
+    private int templateVersion() {
+        String value = configValue("compliance.template.LABOR_CONDITION_NOTICE.version");
+        try {
+            return value == null ? 1 : Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    private String configValue(String key) {
+        if (systemConfigMapper == null) {
+            return null;
+        }
+        com.ses.entity.SystemConfig config = systemConfigMapper.selectOne(
+                new LambdaQueryWrapper<com.ses.entity.SystemConfig>()
+                        .eq(com.ses.entity.SystemConfig::getConfigKey, key)
+                        .last("LIMIT 1"));
+        return config == null || config.getConfigValue() == null
+                || config.getConfigValue().isBlank() ? null : config.getConfigValue();
+    }
+
+    private LaborCondition requireCondition(Long id) {
+        LaborCondition condition = id == null ? null : conditionMapper.selectOne(
+                new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .eq(LaborCondition::getId, id));
+        if (condition == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return condition;
+    }
+
+    private DocumentDelivery requireDelivery(Long id) {
+        DocumentDelivery delivery = id == null ? null : deliveryMapper.selectOne(
+                new LambdaQueryWrapper<DocumentDelivery>()
+                        .eq(DocumentDelivery::getTenantId, tenantId())
+                        .eq(DocumentDelivery::getId, id)
+                        .eq(DocumentDelivery::getDocumentType, TYPE));
+        if (delivery == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return delivery;
+    }
+
+    private LaborNoticeDto toDto(DocumentDelivery delivery) {
+        LaborNoticeDto dto = new LaborNoticeDto();
+        dto.setDeliveryId(delivery.getId());
+        dto.setDocumentId(delivery.getDocumentId());
+        dto.setLaborConditionId(delivery.getLaborConditionId());
+        dto.setEngineerId(delivery.getEngineerId());
+        dto.setCandidateId(delivery.getCandidateId());
+        dto.setFormType(delivery.getNoticeForm());
+        dto.setTemplateVersion(delivery.getTemplateVersion());
+        dto.setSnapshotHash(delivery.getSnapshotHash());
+        dto.setDeliveryMethod(delivery.getDeliveryMethod());
+        dto.setDeliveryStatus(delivery.getDeliveryStatus());
+        dto.setDeliveredAt(delivery.getDeliveredAt());
+        dto.setConfirmedAt(delivery.getConfirmedAt());
+        dto.setRecipientWishConfirmed(delivery.getRecipientWishConfirmedFlag() == null
+                ? null : delivery.getRecipientWishConfirmedFlag() == 1);
+        dto.setRecipientWishConfirmedDate(delivery.getRecipientWishConfirmedDate());
+        dto.setRecipientNameSnapshot(delivery.getRecipientNameSnapshot());
+        return dto;
+    }
+
+    private void assertAdminOrHr() {
+        String role = SecurityUtils.currentRole();
+        if (!StatusConstants.ROLE_ADMIN.equals(role) && !StatusConstants.ROLE_HR.equals(role)) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static String joinNonBlank(String... parts) {
+        List<String> present = new ArrayList<>();
+        for (String part : parts) {
+            if (part != null && !part.isBlank()) {
+                present.add(part.trim());
+            }
+        }
+        return present.isEmpty() ? null : String.join(" ", present);
+    }
+
+    private String tenantId() {
+        return AccountingTenantContextHolder.requireTenantContext();
+    }
+}

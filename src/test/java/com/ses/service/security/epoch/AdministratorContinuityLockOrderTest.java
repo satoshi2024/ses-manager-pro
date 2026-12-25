@@ -47,7 +47,9 @@ class AdministratorContinuityLockOrderTest {
                 "lockAdministratorContinuity(\"USER_DELETE\", id)", "baseMapper.selectByIdForUpdate(id)",
                 "removeById(id)", "verifyAdministratorContinuity(continuity)",
                 "closeOrganizationAssignments(id)", "revokeUserSessions(id"));
-        violations.addAll(guardFirst(PERMISSION_GROUP_SERVICE_IMPL, groups, "public void replaceAssignments(",
+        // 本体は確認引数付きの5引数版（4引数版は委譲だけ）
+        violations.addAll(guardFirst(PERMISSION_GROUP_SERVICE_IMPL, groups,
+                "HealthAssignmentConfirmation confirmation) {",
                 "administratorContinuityGuard.lockAndCapture(\"PERMISSION_GROUP_REPLACE\"",
                 "sysUserMapper.selectByIdForUpdate(userId)", "userPermissionGroupMapper.deleteAllForUser(",
                 "userPermissionGroupMapper.insert(", "administratorContinuityGuard.verify(continuity)",

@@ -59,12 +59,12 @@ public final class SafeErrorPolicy {
             "error.leave.invalidTransition", "error.staffing.invalidTransition",
             "error.expense.invalidTransition", "error.changeRequest.invalidTransition",
             "error.oneOnOne.invalidTransition", "error.survey.invalidTransition",
-            "error.crm.leadStatusTransitionInvalid");
+            "error.crm.leadStatusTransitionInvalid", "error.interview.invalidTransition");
 
     /**
      * 差し込みを許可する既知の状態語彙。文字種・長さだけで判定すると、利用者が送った
      * 新状態（newStatus等）に氏名や任意の漢字・かな文字列を入れても通ってしまうため、
-     * 実在する状態値との照合で通す。値は StatusConstants と、上記19keyを投げる各サービスの
+     * 実在する状態値との照合で通す。値は StatusConstants と、上記22keyを投げる各サービスの
      * 状態定数・リテラルから収集した。新しい状態値を追加したらここにも追加すること
      * （漏れても「入力値」に置き換わるだけで、情報は漏れない）。
      */
@@ -85,7 +85,10 @@ public final class SafeErrorPolicy {
             "承認済", "取消済", "締め済", "申請中", "会計連携済", "反映済", "取下げ",
             "申請", "日程確定", "実施済", "破棄", "未対応", "対応中", "転換済",
             // サーベイ（英語コード）
-            "DRAFT", "ACTIVE", "CLOSED");
+            "DRAFT", "ACTIVE", "CLOSED",
+            // 面談（英語コード。表示文言は interview.status.<code>、RESCHEDULE は状態でなく
+            // 日程変更の到達先ラベルとして InterviewServiceImpl が差し込む）
+            "ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW", "RESCHEDULE");
 
     /**
      * 差し込み値が許可拡張子の一覧であることが文言定義から決まっているkey（#548）。
@@ -169,6 +172,19 @@ public final class SafeErrorPolicy {
             "error.contractTemplate.missingFields",
             "error.contractTemplate.fieldNotAllowedForAudience",
             "error.contractTemplate.unknownField");
+    /**
+     * 労働条件通知書の必須不足・派遣雇用条件との食い違い（#1257・#1258）。
+     * 差し込み値は台帳の項目code列（サーバ固定の語彙）だけで、利用者入力や
+     * 台帳の値は含まない。既知codeだけの列に限り通し、未知の語が混ざれば
+     * 従来どおり「入力値」に倒す。codeの正本は LaborNoticeServiceImpl。
+     */
+    private static final Set<String> LABOR_CONDITION_FIELD_ARG_KEYS = Set.of(
+            "laborNotice.error.missingFields", "laborNotice.error.dispatchDifference",
+            // 労働条件台帳の確定時の必須不足（LaborConditionServiceImpl）。code は同じ台帳の項目code
+            "laborCondition.error.missingFields");
+    private static final Set<String> KNOWN_LABOR_CONDITION_FIELD_CODES = Set.of(
+            "bonusFlag", "breakMinutes", "consultationContactDetail", "continuousStartDate", "contractConclusionDate", "contractEndDate", "contractStartDate", "conversionConditionChangeFlag", "conversionOpportunityDetail", "deductionFlag", "dismissalGroundsDetail", "employmentInsuranceDetail", "explanationRequestContactDetail", "holidaysDetail", "jobInitial", "jobScope", "leaveDetail", "overtimeFlag", "overtimePremiumRate", "renewalCriteria", "renewalLimitType", "renewalLimitValue", "renewalType", "resignationNoticeDays", "retirementAllowanceFlag", "retirementDetail", "salaryRaiseFlag", "socialInsuranceDetail", "termType", "wageAmount", "wageClosingDay", "wagePaymentDay", "wagePaymentMethod", "wageType", "weeklyScheduledHours", "workEndTime", "workRulesLocation", "workStartTime", "workStyle", "workplaceInitial", "workplaceScope");
+
     private static final Pattern IMPORT_CSV_NUMBER = Pattern.compile("[0-9]{1,10}");
     private static final Pattern IMPORT_CSV_HEADER =
             Pattern.compile("[\\p{L}\\p{N}\\p{M}_.:\\-/()（）・ ]{1,64}");
@@ -799,6 +815,9 @@ public final class SafeErrorPolicy {
             } else if (messageKey != null && TERMS_VERSION_ARG_KEYS.contains(messageKey)
                     && arg instanceof String value && TERMS_VERSION.matcher(value).matches()) {
                 result[i] = value;
+            } else if (messageKey != null && LABOR_CONDITION_FIELD_ARG_KEYS.contains(messageKey)
+                    && arg instanceof String value && isLaborConditionFieldCodeList(value)) {
+                result[i] = value;
             } else if (messageKey != null && ENGINEER_NAME_ARG_KEYS.contains(messageKey)
                     && arg instanceof String value && ENGINEER_NAME.matcher(value).matches()
                     && !LONG_DIGIT_RUN.matcher(value).matches()) {
@@ -810,6 +829,18 @@ public final class SafeErrorPolicy {
             }
         }
         return result;
+    }
+
+    private static boolean isLaborConditionFieldCodeList(String value) {
+        if (value.isEmpty() || value.length() > 2000) {
+            return false;
+        }
+        for (String code : value.split(", ", -1)) {
+            if (!KNOWN_LABOR_CONDITION_FIELD_CODES.contains(code)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isSystemCode(String code) {

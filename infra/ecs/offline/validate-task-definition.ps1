@@ -638,13 +638,15 @@ $secretOnly = [ordered]@{
   'COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1' = 'compliance.gate.credential-crypto.keys.v1';
   'COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1' = 'compliance.gate.fingerprint-keys.default.keys.v1';
   'FREEE_CLIENT_SECRET' = 'freee.client-secret'; 'FREEE_TOKEN_ENCRYPTION_KEY' = 'freee.token-encryption-key';
+  'CALENDAR_GOOGLE_CLIENT_SECRET' = 'app.calendar.google.client-secret';
+  'CALENDAR_MICROSOFT_CLIENT_SECRET' = 'app.calendar.microsoft.client-secret';
   'METRICS_SCRAPER_PASSWORD' = 'app.metrics.scraper.password'
 }
 $secretKeys = @(foreach ($name in $secretOnly.Keys) { NameKey $name; NameKey $secretOnly[$name] })
 $exposed = @($envNames | Where-Object { $secretKeys -contains (NameKey $_) })
 if ($exposed.Count -gt 0) { Fail ('secrets in environment (use the secret store): ' + ($exposed -join ',')) }
 # Names that look like secrets must not be in environment either, also when the table above does not list them
-# (IMPORT_ROW_REFERENCE_HMAC_KEY, CERTIFICATION_NUMBER_CRYPTO_KEYS_V2, SMTP_PASSWORD, ...). Allowed: key versions.
+# (IMPORT_ROW_REFERENCE_HMAC_KEY, CERTIFICATION_NUMBER_CRYPTO_KEYS_V2, SMTP_PASSWORD, ...). Allowed: key versions only.
 $secretLikeAllowed = @('^[A-Z0-9_]*_CURRENT_KEY_VERSION$')
 $secretLike = @($envNames | Where-Object {
     $u = ($_.ToUpperInvariant() -replace '[.-]', '_')

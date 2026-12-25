@@ -90,7 +90,9 @@ class PrivacyDataElementCatalogSeedTest {
             "SKILL_SHEET", "RECEIPT", "PRIVATE_NOTE", "CHANGE_REQUEST_ATTACHMENT", "MANAGEMENT_REPORT",
             "CERTIFICATION_EVIDENCE", "SERVICE_REQUEST_ATTACHMENT", "BP_SUBMISSION", "RESUME_INGESTION", "IMPORT",
             "BP_ORDER", "BP_ORDER_ACK", "ISSUER_IMAGE", "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
-            "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL");
+            "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+            "LABOR_CONDITION_NOTICE", "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
+            "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
 
     /** 未登録として必ず報告される data element（Demo の例: 監査ログ・backup・外部 provider 側の写し）。 */
     private static final List<String> UNREGISTERED_EXAMPLES = List.of("AUDIT_LOG", "DATABASE_BACKUP",
@@ -136,7 +138,7 @@ class PrivacyDataElementCatalogSeedTest {
         // （V203 の機能の開放の署名の2件は V211 が消す。ENT-FE-C4）
         long fixed = jdbc.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = ? "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'", Long.class, TENANT);
-        assertThat(fixed).isEqualTo(45L); // V196 の27件＋V198 の9件＋V225 の CERTIFICATION_PII 1件（#698）＋V262 の派遣の8表（#1210）
+        assertThat(fixed).isEqualTo(67L); // 上記45件＋V266〜V275 の労働条件・面談・カレンダー・健康の22件
         // 配備の手順（RB §3.4 の DBA 立会いの照合 SQL）の件数も seed と同じ（review rb-fe-a1 P2-4。migration を足した時の書き漏れを防ぐ）
         java.util.regex.Matcher runbook = java.util.regex.Pattern.compile(
                 "data_element_id NOT LIKE 'DOCUMENT:%';\\s*--\\s*(\\d+)").matcher(java.nio.file.Files.readString(
@@ -282,7 +284,8 @@ class PrivacyDataElementCatalogSeedTest {
                         && entry.subjectAttribution().equals("NOT_ATTRIBUTABLE"))
                 .extracting(PrivacyCoverageReport.ElementEntry::dataElementId)
                 .containsExactlyInAnyOrder("DOCUMENT:IMPORT", "DOCUMENT:MANAGEMENT_REPORT",
-                        "DOCUMENT:SERVICE_REQUEST_ATTACHMENT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:LABOR_AGREEMENT");
+                        "DOCUMENT:SERVICE_REQUEST_ATTACHMENT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:LABOR_AGREEMENT",
+                        "DOCUMENT:HEALTH_POLICY", "DOCUMENT:HEALTH_STRESS_GROUP", "DOCUMENT:HEALTH_STRESS_RULE");
     }
 
     /**
@@ -358,11 +361,39 @@ class PrivacyDataElementCatalogSeedTest {
         return mapper.selectList(new LambdaQueryWrapper<PiiDataElement>().eq(PiiDataElement::getTenantId, tenant));
     }
 
-    /** catalog の seed（V196・V198・V225・V262）を再実行する。 */
-    private static void runSeed(Connection connection) throws java.io.IOException {
+    /**
+     * catalog の seed（V196・V198・V225・V262）を再実行する。V266〜V275 は表の作成等を含むため
+     * 全文は再実行できず、{@code m_pii_data_element} への INSERT 文だけを取り出して実行する
+     * （新しい tenant にも労働条件・面談・カレンダー・健康の要素が1回だけ入ることの確認）。
+     */
+    private static void runSeed(Connection connection) throws java.io.IOException, java.sql.SQLException {
         for (String script : List.of(SEED, B0_SEED, CERTIFICATION_SEED, DISPATCH_SEED)) {
             ScriptUtils.executeSqlScript(connection, new EncodedResource(new ClassPathResource(script),
                     StandardCharsets.UTF_8));
+        }
+        for (String script : List.of(
+                "db/migration/V266__labor_condition_ledger.sql",
+                "db/migration/V267__labor_condition_notice.sql",
+                "db/migration/V268__labor_contract_deadlines.sql",
+                "db/migration/V269__interview_schedule.sql",
+                "db/migration/V270__interview_slots_mail_reminders.sql",
+                "db/migration/V271__user_calendar_connections.sql",
+                "db/migration/V272__health_foundation.sql",
+                "db/migration/V273__health_checkup.sql",
+                "db/migration/V274__doctor_interview.sql",
+                "db/migration/V275__stress_check.sql")) {
+            String sql = new String(new ClassPathResource(script).getInputStream().readAllBytes(),
+                    StandardCharsets.UTF_8);
+            for (String statement : sql.split(";")) {
+                String trimmed = statement.strip();
+                // 行コメントを除いた本体が catalog への INSERT の文だけを実行する
+                String body = trimmed.replaceAll("(?m)^--.*$", "").strip();
+                if (body.toUpperCase(java.util.Locale.ROOT).startsWith("INSERT INTO M_PII_DATA_ELEMENT")) {
+                    try (java.sql.Statement st = connection.createStatement()) {
+                        st.execute(body);
+                    }
+                }
+            }
         }
     }
 }

@@ -78,6 +78,13 @@ Metadata:
           - FreeeEnabled
           - FreeeClientId
           - FreeeRedirectUri
+          - CalendarGoogleEnabled
+          - CalendarGoogleClientId
+          - CalendarGoogleRedirectUri
+          - CalendarMicrosoftEnabled
+          - CalendarMicrosoftClientId
+          - CalendarMicrosoftRedirectUri
+          - AppBaseUrl
       - Label:
           default: ClamAV の署名の取得（社内の mirror・proxy を使う時だけ）
         Parameters:
@@ -392,6 +399,50 @@ Parameters:
     AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
     ConstraintDescription: https:// で始まる URL を書くか、空のままにしてください。
     Description: freee に登録した redirect URI（https）。
+  CalendarGoogleEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Google カレンダーと連携するか。true にする前に、calendar-google の secret に client secret を入れ、下の client id・redirect URI の 2 つも書きます。
+  CalendarGoogleClientId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._-]+$
+    ConstraintDescription: 英数字で書くか、空のままにしてください。
+    Description: Google カレンダーの OAuth の client id。CalendarGoogleEnabled が true の時だけ app に渡します。
+  CalendarGoogleRedirectUri:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書くか、空のままにしてください。
+    Description: Google に登録した redirect URI（https）。CalendarGoogleEnabled が true の時だけ app に渡します。
+  CalendarMicrosoftEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Microsoft カレンダーと連携するか。true にする前に、calendar-microsoft の secret に client secret を入れ、下の client id・redirect URI の 2 つも書きます。
+  CalendarMicrosoftClientId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._-]+$
+    ConstraintDescription: 英数字で書くか、空のままにしてください。
+    Description: Microsoft カレンダーの OAuth の client id。CalendarMicrosoftEnabled が true の時だけ app に渡します。
+  CalendarMicrosoftRedirectUri:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書くか、空のままにしてください。
+    Description: Microsoft に登録した redirect URI（https）。CalendarMicrosoftEnabled が true の時だけ app に渡します。
+  AppBaseUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$
+    ConstraintDescription: https:// で始まる公開 origin（path なし）を書くか、空のままにしてください。
+    Description: 購読URLの組み立てに使う公開 origin。購読URLを発行する前に必ず設定します（空では相対pathになり外部から開けません）。
 
   # ---- ClamAV ----
   ClamavPrivateMirror:
@@ -650,6 +701,20 @@ Rules:
         AssertDescription: FreeeEnabled が true の時は、FreeeClientId を書いてください。
       - Assert: !Not [!Equals [!Ref FreeeRedirectUri, '']]
         AssertDescription: FreeeEnabled が true の時は、FreeeRedirectUri を書いてください。
+  CalendarGoogleSettings:
+    RuleCondition: !Equals [!Ref CalendarGoogleEnabled, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CalendarGoogleClientId, '']]
+        AssertDescription: CalendarGoogleEnabled が true の時は、CalendarGoogleClientId を書いてください。
+      - Assert: !Not [!Equals [!Ref CalendarGoogleRedirectUri, '']]
+        AssertDescription: CalendarGoogleEnabled が true の時は、CalendarGoogleRedirectUri を書いてください。
+  CalendarMicrosoftSettings:
+    RuleCondition: !Equals [!Ref CalendarMicrosoftEnabled, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CalendarMicrosoftClientId, '']]
+        AssertDescription: CalendarMicrosoftEnabled が true の時は、CalendarMicrosoftClientId を書いてください。
+      - Assert: !Not [!Equals [!Ref CalendarMicrosoftRedirectUri, '']]
+        AssertDescription: CalendarMicrosoftEnabled が true の時は、CalendarMicrosoftRedirectUri を書いてください。
   ClientRangesAreDifferent:
     Assertions:
       - Assert: !Not
@@ -832,6 +897,9 @@ Conditions:
     - !Not [!Equals [!Ref EmergencyAccessTicket, '']]
   UseMail: !Equals [!Ref MailEnabled, 'true']
   UseFreee: !Equals [!Ref FreeeEnabled, 'true']
+  UseCalendarGoogle: !Equals [!Ref CalendarGoogleEnabled, 'true']
+  UseCalendarMicrosoft: !Equals [!Ref CalendarMicrosoftEnabled, 'true']
+  UseCalendar: !Or [!Condition UseCalendarGoogle, !Condition UseCalendarMicrosoft]
   # 範囲が空の時は、入口を開けない
   OpenToBootstrap: !And
     - !Condition Bootstrap
@@ -1313,6 +1381,18 @@ Resources:
                     - Fn::ImportValue: !Sub ${DataStackName}-FreeeTokenKeySecretArn
                     - !Ref AWS::NoValue
                   - !If
+                    - UseCalendarGoogle
+                    - Fn::ImportValue: !Sub ${DataStackName}-CalendarGoogleSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseCalendarMicrosoft
+                    - Fn::ImportValue: !Sub ${DataStackName}-CalendarMicrosoftSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseCalendar
+                    - Fn::ImportValue: !Sub ${DataStackName}-CalendarTokenKeySecretArn
+                    - !Ref AWS::NoValue
+                  - !If
                     - UseDataImport
                     - Fn::ImportValue: !Sub ${DataStackName}-ImportRowReferenceKeySecretArn
                     - !Ref AWS::NoValue
@@ -1780,6 +1860,12 @@ Resources:
               Value: !FindInMap [Deployment, Fixed, TenantId]
             - Name: FREEE_ENABLED
               Value: !Ref FreeeEnabled
+            - Name: CALENDAR_GOOGLE_ENABLED
+              Value: !Ref CalendarGoogleEnabled
+            - Name: CALENDAR_MICROSOFT_ENABLED
+              Value: !Ref CalendarMicrosoftEnabled
+            - Name: APP_BASE_URL
+              Value: !Ref AppBaseUrl
             - !If
               - UseFreee
               - Name: FREEE_CLIENT_ID
@@ -1789,6 +1875,26 @@ Resources:
               - UseFreee
               - Name: FREEE_REDIRECT_URI
                 Value: !Ref FreeeRedirectUri
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendarGoogle
+              - Name: CALENDAR_GOOGLE_CLIENT_ID
+                Value: !Ref CalendarGoogleClientId
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendarGoogle
+              - Name: CALENDAR_GOOGLE_REDIRECT_URI
+                Value: !Ref CalendarGoogleRedirectUri
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendarMicrosoft
+              - Name: CALENDAR_MICROSOFT_CLIENT_ID
+                Value: !Ref CalendarMicrosoftClientId
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendarMicrosoft
+              - Name: CALENDAR_MICROSOFT_REDIRECT_URI
+                Value: !Ref CalendarMicrosoftRedirectUri
               - !Ref AWS::NoValue
             - !If
               - UseMail
@@ -2022,6 +2128,30 @@ Resources:
                   - '${Secret}:FREEE_TOKEN_ENCRYPTION_KEY::'
                   - Secret:
                       Fn::ImportValue: !Sub ${DataStackName}-FreeeTokenKeySecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendarGoogle
+              - Name: CALENDAR_GOOGLE_CLIENT_SECRET
+                ValueFrom: !Sub
+                  - '${Secret}:client_secret::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-CalendarGoogleSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendarMicrosoft
+              - Name: CALENDAR_MICROSOFT_CLIENT_SECRET
+                ValueFrom: !Sub
+                  - '${Secret}:client_secret::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-CalendarMicrosoftSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseCalendar
+              - Name: CALENDAR_TOKEN_ENCRYPTION_KEY
+                ValueFrom: !Sub
+                  - '${Secret}:CALENDAR_TOKEN_ENCRYPTION_KEY::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-CalendarTokenKeySecretArn
               - !Ref AWS::NoValue
             - !If
               - UseDataImport

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <meta charset="UTF-8">
+    <title th:text="#{menu.interview}">面談の予定</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <h2 class="h3 mb-0 text-light"><i class="bi bi-calendar-event me-2 text-primary"></i><th:block th:text="#{menu.interview}">面談の予定</th:block></h2>
+        <button type="button" class="btn btn-primary" id="btn-new-interview">
+            <i class="bi bi-plus-lg me-1"></i><span th:text="#{interview.register}">面談を登録</span>
+        </button>
+    </div>
+
+    <div class="btn-group flex-wrap mb-3" role="group" id="interview-range">
+        <button type="button" class="btn btn-outline-primary" data-range="today" th:text="#{interview.today}">今日</button>
+        <button type="button" class="btn btn-outline-primary" data-range="week" th:text="#{interview.thisWeek}">今週</button>
+        <button type="button" class="btn btn-outline-primary active" data-range="upcoming" th:text="#{interview.upcoming}">今後</button>
+        <button type="button" class="btn btn-outline-primary" data-range="past" th:text="#{interview.past}">過去</button>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-dark table-striped align-middle small">
+                    <thead>
+                    <tr>
+                        <th th:text="#{interview.startAt}">開始日時</th>
+                        <th th:text="#{interview.kind}">種類</th>
+                        <th th:text="#{interview.participants}">参加者</th>
+                        <th th:text="#{interview.location}">場所</th>
+                        <th th:text="#{interview.status}">状態</th>
+                        <th class="text-end text-nowrap" th:text="#{common.actions}">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="interview-body"></tbody>
+                </table>
+            </div>
+            <div id="interview-pagination" class="d-flex justify-content-between align-items-center small text-muted mt-2"></div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="interviewModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-dark text-light border-secondary">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{interview.register}">面談を登録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body small">
+                    <div id="interview-warnings" class="alert alert-warning d-none"></div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-subject-type" th:text="#{interview.subject}">対象</label>
+                            <select id="iv-subject-type" class="form-select bg-dark border-secondary text-light">
+                                <option value="PROPOSAL" th:text="#{interview.subjectType.PROPOSAL}">PROPOSAL</option>
+                                <option value="CANDIDATE" th:text="#{interview.subjectType.CANDIDATE}">CANDIDATE</option>
+                                <option value="ONE_ON_ONE" th:text="#{interview.subjectType.ONE_ON_ONE}">ONE_ON_ONE</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-subject-id">ID</label>
+                            <input id="iv-subject-id" type="number" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-kind" th:text="#{interview.kind}">種類</label>
+                            <select id="iv-kind" class="form-select bg-dark border-secondary text-light">
+                                <option value="CLIENT_MEETING" th:text="#{interview.kind.CLIENT_MEETING}">面談</option>
+                                <option value="WORKPLACE_VISIT" th:text="#{interview.kind.WORKPLACE_VISIT}">職場見学</option>
+                                <option value="RECRUIT_INTERVIEW" th:text="#{interview.kind.RECRUIT_INTERVIEW}">採用面接</option>
+                                <option value="ONE_ON_ONE" th:text="#{interview.kind.ONE_ON_ONE}">1on1</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-contract-form" th:text="#{interview.contractForm}">契約の形の見込み</label>
+                            <select id="iv-contract-form" class="form-select bg-dark border-secondary text-light">
+                                <option value="UNDECIDED" th:text="#{interview.contractForm.UNDECIDED}">未定</option>
+                                <option value="OUTSOURCING" th:text="#{interview.contractForm.OUTSOURCING}">準委任・請負</option>
+                                <option value="DISPATCH" th:text="#{interview.contractForm.DISPATCH}">派遣</option>
+                                <option value="TEMP_TO_PERM" th:text="#{interview.contractForm.TEMP_TO_PERM}">紹介予定派遣</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6 form-check mt-4 ms-2">
+                            <input id="iv-worker-requested" type="checkbox" class="form-check-input">
+                            <label class="form-check-label" for="iv-worker-requested" th:text="#{interview.workerRequested}">本人が希望した職場見学である</label>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-worker-requested-date" th:text="#{interview.workerRequestedDate}">本人の希望日</label>
+                            <input id="iv-worker-requested-date" type="date" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-start" th:text="#{interview.startAt}">開始日時</label>
+                            <input id="iv-start" type="datetime-local" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="iv-end" th:text="#{interview.endAt}">終了日時</label>
+                            <input id="iv-end" type="datetime-local" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="iv-location-type" th:text="#{interview.location}">場所</label>
+                            <select id="iv-location-type" class="form-select bg-dark border-secondary text-light">
+                                <option value="ONSITE" th:text="#{interview.locationType.ONSITE}">対面</option>
+                                <option value="ONLINE" th:text="#{interview.locationType.ONLINE}">オンライン</option>
+                                <option value="PHONE" th:text="#{interview.locationType.PHONE}">電話</option>
+                            </select>
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label" for="iv-location" th:text="#{interview.location}">場所</label>
+                            <input id="iv-location" type="text" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" for="iv-meeting-url" th:text="#{interview.meetingUrl}">会議URL</label>
+                            <input id="iv-meeting-url" type="url" placeholder="https://" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" th:text="#{interview.participants}">参加者</label>
+                            <div id="iv-participants"></div>
+                            <button type="button" class="btn btn-sm btn-outline-info" id="btn-add-participant"
+                                    th:text="#{interview.addParticipant}">参加者を追加</button>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" for="iv-internal-memo" th:text="#{interview.internalMemo}">社内メモ</label>
+                            <textarea id="iv-internal-memo" rows="2" class="form-control bg-dark border-secondary text-light"></textarea>
+                        </div>
+                    </div>
+                    <div id="interview-detail-actions" class="mt-3 d-none">
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-success" data-action="confirm" th:text="#{interview.confirm}">確定する</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" data-action="reschedule" th:text="#{interview.reschedule}">日時を変更</button>
+                            <button type="button" class="btn btn-sm btn-outline-info" data-action="complete" th:text="#{interview.complete}">実施済にする</button>
+                            <button type="button" class="btn btn-sm btn-outline-warning" data-action="no-show" th:text="#{interview.noShow}">不参加</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" data-action="cancel" th:text="#{interview.cancel}">取り消す</button>
+                        </div>
+                        <hr>
+                        <h6 th:text="#{interview.slots}">候補日</h6>
+                        <div id="interview-slots" class="mb-2"></div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <input id="iv-slot-start" type="datetime-local" th:aria-label="#{interview.slots}" aria-label="候補日" class="form-control form-control-sm bg-dark border-secondary text-light" style="max-width:220px">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-slot" th:text="#{interview.slotAdd}">候補を追加</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-copy-slots" th:text="#{interview.slotCopy}">候補日の文をコピー</button>
+                        </div>
+                        <hr>
+                        <h6 th:text="#{interview.mail}">案内メール</h6>
+                        <select id="iv-mail-kind" th:aria-label="#{interview.mail}" aria-label="案内メール" class="form-select form-select-sm bg-dark border-secondary text-light mb-2" style="max-width:220px">
+                            <option value="INVITE" th:text="#{emailTemplate.type.interviewInvite}">面談案内</option>
+                            <option value="CHANGE" th:text="#{emailTemplate.type.interviewChange}">面談変更</option>
+                            <option value="CANCEL" th:text="#{emailTemplate.type.interviewCancel}">面談取消</option>
+                        </select>
+                        <div class="form-check mb-2">
+                            <input id="iv-mail-show-name" type="checkbox" class="form-check-input">
+                            <label class="form-check-label" for="iv-mail-show-name" th:text="#{interview.mailShowEngineerName}">要員の氏名を出す</label>
+                        </div>
+                        <div id="interview-mail-preview" class="border border-secondary rounded p-2 mb-2 d-none"></div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-mail-preview" th:text="#{interview.mailPreview}">送信内容を確認</button>
+                            <button type="button" class="btn btn-sm btn-primary" id="btn-mail-send" th:text="#{interview.mailSend}">送信する</button>
+                        </div>
+                        <p class="text-muted mt-2" th:text="#{interview.mail.replyNotImported}">相手の承諾返事は読めません</p>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                    <button type="button" class="btn btn-primary" id="btn-save-interview" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block layout:fragment="page-js">
+    <script src="/js/modules/interview.js" th:src="@{/js/modules/interview.js}"></script>
+</th:block>
+</body>
+</html>

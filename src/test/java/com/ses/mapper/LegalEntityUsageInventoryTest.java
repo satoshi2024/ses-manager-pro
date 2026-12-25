@@ -77,6 +77,54 @@ class LegalEntityUsageInventoryTest {
         EXCLUDED.forEach((table, reason) -> assertThat(reason).as(table).isNotBlank());
     }
 
+    /**
+     * 数える区分には割当ての画面の表示名がある。表示名の無い区分は「その他」と表示され、どの記録が付け替えを
+     * 止めているのか分からなくなる（LABOR・BP_ORDER が実際に漏れていた）。区分を足した時は
+     * {@code organization.js} の {@code recordCategoryLabel} と4言語の messages に表示名を足す。
+     */
+    @Test
+    void 数える区分は全て表示名を持つ() throws IOException {
+        Set<String> categories = new TreeSet<>();
+        categories.addAll(categoriesOf("countOtherLegalEntity"));
+        categories.addAll(categoriesOf("countWithoutLegalEntity"));
+        assertThat(categories).as("走査が空振りしていない").contains("CUSTOMER", "BP_ORDER", "LABOR");
+
+        String js = Files.readString(Path.of(
+                "src/main/resources/static/js/modules/organization.js"), StandardCharsets.UTF_8);
+        Map<String, String> labelKeys = new TreeMap<>();
+        Matcher label = Pattern.compile("(?m)^\\s*([A-Z_]+):\\s*'(organization\\.legalEntity\\.record\\.[^']+)'")
+                .matcher(js);
+        while (label.find()) {
+            labelKeys.put(label.group(1), label.group(2));
+        }
+        assertThat(labelKeys.keySet()).as("表示名の無い区分・数えない区分の表示名").isEqualTo(categories);
+
+        for (String bundle : List.of("messages.properties", "messages_en.properties",
+                "messages_zh_CN.properties", "messages_ko.properties")) {
+            java.util.Properties messages = new java.util.Properties();
+            try (var reader = Files.newBufferedReader(
+                    Path.of("src/main/resources", bundle), StandardCharsets.UTF_8)) {
+                messages.load(reader);
+            }
+            labelKeys.forEach((category, key) -> assertThat(messages.getProperty(key))
+                    .as(bundle + " の " + category + "（" + key + "）").isNotBlank());
+        }
+    }
+
+    /** mapper の SQL が返す区分（{@code SELECT '区分' [AS category],} の形だけを拾う）。 */
+    private static Set<String> categoriesOf(String mapperMethod) {
+        String sql = Stream.of(LegalEntityUsageMapper.class.getMethods())
+                .filter(method -> method.getName().equals(mapperMethod))
+                .map(method -> String.join(" ", method.getAnnotation(Select.class).value()))
+                .findFirst().orElseThrow();
+        Set<String> categories = new TreeSet<>();
+        Matcher select = Pattern.compile("SELECT '([A-Z_]+)'(?: AS category)?,").matcher(sql);
+        while (select.find()) {
+            categories.add(select.group(1));
+        }
+        return categories;
+    }
+
     /** P3-2: 番号の無い記録の案内は、外部連携の開放の条件（LegalEntityReadinessService）が見る表を全て数える。 */
     @Test
     void 番号の無い記録の案内は開放の条件が見る表を全て数える() throws IOException {

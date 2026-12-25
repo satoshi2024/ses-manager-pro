@@ -1,0 +1,77 @@
+// 自分の健康（#1260〜#1263）。自分の分だけ。申出の窓口と、誰が見たか。
+(function (window, $) {
+    'use strict';
+    function t(key) { return SES.i18n.t(key); }
+    function esc(v) { return SES.escapeHtml(v == null ? '' : String(v)); }
+    function failed(xhr) { Toast.error((xhr && xhr.responseJSON && xhr.responseJSON.message) || t('common.msg.networkError')); }
+    function card(title, body) {
+        return '<div class="card mb-3"><div class="card-body"><h6 class="fw-bold">' + esc(title) + '</h6>' + body + '</div></div>';
+    }
+    function table(headers, rows) {
+        return '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr>'
+            + headers.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('')
+            + '</tr></thead><tbody>' + (rows.length ? rows.join('') : '<tr><td colspan="' + headers.length + '" class="text-muted text-center py-3">' + esc(t('common.msg.noData')) + '</td></tr>')
+            + '</tbody></table></div>';
+    }
+    function load() {
+        $.get('/api/profile/health').done(function (res) {
+            if (res.code !== 200) { Toast.error(res.message); return; }
+            var data = res.data;
+            if (!data.worker) {
+                $('#profileHealthMain').html(card(t('health.profile.title'),
+                    '<p class="text-muted mb-0">' + esc(t('health.profile.notRegistered')) + '</p>'));
+                return;
+            }
+            var checkupRows = (data.checkups || []).map(function (v) {
+                var c = v.checkup;
+                return '<tr><td>' + esc(c.checkupType) + '</td><td>' + esc(c.status) + '</td><td>' + esc(c.dueDate)
+                    + '</td><td>' + esc(c.takenDate) + '</td><td>'
+                    + (c.documentId ? '<a href="/api/profile/health/checkups/' + c.id + '/document/download">' + esc(t('health.document.download')) + '</a>' : '')
+                    + ' <form class="d-inline" data-submit-doc="' + c.id + '"><input type="file" accept="application/pdf" class="form-control form-control-sm d-inline-block w-auto">'
+                    + '<button class="btn btn-sm btn-outline-secondary" type="submit">' + esc(t('health.profile.submitDocument')) + '</button></form>'
+                    + '</td></tr>';
+            });
+            var interviewRows = (data.interviews || []).map(function (v) {
+                var i = v.interview;
+                return '<tr><td>' + esc(i.triggerType) + '</td><td>' + esc(i.status) + '</td><td>'
+                    + esc(i.scheduledAt) + '</td><td>' + esc(i.implementedDate) + '</td><td>'
+                    + (i.requestedFlag === 1 ? '' : '<button class="btn btn-sm btn-outline-primary" data-request="' + i.id + '">' + esc(t('health.profile.requestInterview')) + '</button>')
+                    + '</td></tr>';
+            });
+            var stressRows = (data.stressTargets || []).map(function (v) {
+                return '<tr><td>' + esc(v.fiscalYear) + '</td><td>' + esc(v.periodFrom) + ' - ' + esc(v.periodTo)
+                    + '</td><td>' + esc(v.target.takenFlag) + '</td></tr>';
+            });
+            var logRows = (data.accessLogs || []).map(function (log) {
+                return '<tr><td>' + esc(log.createdAt) + '</td><td>' + esc(log.actorName) + '</td><td>'
+                    + esc(log.category) + '</td><td>' + esc(log.actionKind) + '</td></tr>';
+            });
+            $('#profileHealthMain').html(
+                card(t('health.tab.checkups'), table([t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), ''], checkupRows))
+                + card(t('health.tab.interviews'),
+                    table([t('health.field.type'), t('health.field.status'), t('health.field.scheduledAt'), t('health.field.implementedDate'), ''], interviewRows)
+                    + '<button class="btn btn-sm btn-outline-primary" id="requestStressInterview">' + esc(t('health.profile.requestStressInterview')) + '</button>')
+                + card(t('health.tab.stress'), table([t('health.field.fiscalYear'), t('health.field.period'), t('health.field.taken')], stressRows))
+                + card(t('health.profile.accessLog'), table([t('health.field.viewedAt'), t('health.field.viewer'), t('health.field.category'), t('health.field.action')], logRows)));
+            $('#profileHealthMain').off('click', '[data-request]').on('click', '[data-request]', function () {
+                $.ajax({url: '/api/profile/health/interviews/request', method: 'POST', contentType: 'application/json',
+                    data: JSON.stringify({interviewId: Number($(this).attr('data-request'))})})
+                    .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
+            });
+            $('#requestStressInterview').on('click', function () {
+                $.ajax({url: '/api/profile/health/interviews/request', method: 'POST', contentType: 'application/json',
+                    data: JSON.stringify({triggerType: 'STRESS_CHECK'})})
+                    .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
+            });
+            $('#profileHealthMain').off('submit', '[data-submit-doc]').on('submit', '[data-submit-doc]', function (e) {
+                e.preventDefault();
+                var fd = new FormData();
+                fd.append('file', $(this).find('input[type=file]')[0].files[0]);
+                $.ajax({url: '/api/profile/health/checkups/' + $(this).attr('data-submit-doc') + '/submit-document',
+                    method: 'POST', data: fd, processData: false, contentType: false})
+                    .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
+            });
+        }).fail(failed);
+    }
+    $(load);
+}(window, jQuery));

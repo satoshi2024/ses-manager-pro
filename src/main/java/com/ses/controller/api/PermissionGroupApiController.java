@@ -58,18 +58,21 @@ public class PermissionGroupApiController {
         Set<Long> expectedGroupIds = request.expectedGroupIds();
         com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
         if (operations == null) {
-            permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+            permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication,
+                    confirmation(request));
             return ApiResult.success(true);
         }
         if (!operations.isAdministrator(userId)) {
             return ApiResult.success(operations.runOrdinary(userId, () -> {
-                permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+                permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication,
+                    confirmation(request));
                 return true;
             }));
         }
         operations.run(com.ses.service.security.AccountSecurityEventType.PERMISSION_GROUP_CHANGED, userId, true,
                 request.operationReason(), authentication, httpRequest, () -> {
-                    permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+                    permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication,
+                    confirmation(request));
                     return true;
                 });
         return ApiResult.success(true);
@@ -95,6 +98,20 @@ public class PermissionGroupApiController {
      * {@code expectedGroupIds} は編集の元の割当（必須。割当ての無い利用者は空の配列）。{@code operationReason} は対象が管理者の時の理由
      * （ENT-AUTH-E）。
      */
-    public record AssignmentRequest(Set<Long> groupIds, Set<Long> expectedGroupIds, String operationReason) {
+    public record AssignmentRequest(Set<Long> groupIds, Set<Long> expectedGroupIds, String operationReason,
+                                    Boolean stressOperatorConfirmed, String stressOperatorReason) {
+        public AssignmentRequest(Set<Long> groupIds, Set<Long> expectedGroupIds, String operationReason) {
+            this(groupIds, expectedGroupIds, operationReason, null, null);
+        }
+    }
+
+    private static com.ses.service.security.PermissionGroupManagementService.HealthAssignmentConfirmation
+            confirmation(AssignmentRequest request) {
+        if (request == null || request.stressOperatorConfirmed() == null
+                && request.stressOperatorReason() == null) {
+            return null;
+        }
+        return new com.ses.service.security.PermissionGroupManagementService.HealthAssignmentConfirmation(
+                Boolean.TRUE.equals(request.stressOperatorConfirmed()), request.stressOperatorReason());
     }
 }

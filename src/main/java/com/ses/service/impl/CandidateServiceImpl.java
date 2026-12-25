@@ -62,6 +62,18 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
     private final CandidateActivityMapper candidateActivityMapper;
     private final EngineerMapper engineerMapper;
 
+    /** 労働条件台帳（#1257）。結び付けと同じtransactionで engineer_id を入れる。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborConditionMapper laborConditionMapper;
+
+    /** 労働条件通知書の交付記録（#1258）。結び付け後は本人の画面からも見えるようにする。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DocumentDeliveryMapper documentDeliveryMapper;
+
+    /** 文書linkの書込み窓口（文書行lock・epoch増分）。直接mapperへ書かない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.document.DocumentLinkCommandService documentLinkCommandService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean save(Candidate candidate) {
@@ -174,7 +186,11 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
         if (!expectedVersion.equals(current.getVersion())) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return baseMapper.deleteByIdForTenant(candidateId, tenantId, expectedVersion) == 1;
+        boolean deleted = baseMapper.deleteByIdForTenant(candidateId, tenantId, expectedVersion) == 1;
+        if (deleted) {
+            deleteLaborConditionsOfCandidate(candidateId, tenantId);
+        }
+        return deleted;
     }
 
     @Override
@@ -280,6 +296,13 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
         activity.setChangedBy(SecurityUtils.currentUserId());
         candidateActivityMapper.insert(activity);
 
+        // 内定辞退・不採用になった候補者の労働条件の版は、候補者の情報と同じ扱いで消す（#1257）。
+        // ただし交付済みの通知書がある版は保存義務のため残す。
+        if (StatusConstants.CANDIDATE_STAGE_OFFER_DECLINED.equals(newStage)
+                || StatusConstants.CANDIDATE_STAGE_REJECTED.equals(newStage)) {
+            deleteLaborConditionsOfCandidate(candidateId, tenantId);
+        }
+
         // currentStage(非正規化キャッシュ)の同期更新
         if (baseMapper.updateStageForTenant(candidateId, tenantId, currentStage, newStage,
                 expectedVersion) != 1) {
@@ -377,6 +400,71 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
                 || baseMapper.linkConvertedEngineerForTenant(candidateId, engineerId, tenantId,
                 candidate.getVersion()) != 1) {
             throw BusinessException.of(409, "error.candidate.alreadyLinked");
+        }
+        linkLaborConditionsToEngineer(candidateId, engineerId, tenantId);
+    }
+
+    /**
+     * 候補者の労働条件の版と通知書の交付記録へ、同じtransactionで engineer_id を入れる
+     * （#1257/#1258）。版の中身は変えず、2件にしない。要員に登録した後も同じ通知書が
+     * 本人の画面から見えるよう、文書へ ENGINEER リンクも足す。
+     */
+    private void linkLaborConditionsToEngineer(Long candidateId, Long engineerId, String tenantId) {
+        if (laborConditionMapper != null) {
+            laborConditionMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                            com.ses.entity.LaborCondition>()
+                            .eq(com.ses.entity.LaborCondition::getTenantId, tenantId)
+                            .eq(com.ses.entity.LaborCondition::getCandidateId, candidateId)
+                            .isNull(com.ses.entity.LaborCondition::getEngineerId)
+                            .set(com.ses.entity.LaborCondition::getEngineerId, engineerId));
+        }
+        if (documentDeliveryMapper != null) {
+            java.util.List<com.ses.entity.DocumentDelivery> deliveries =
+                    documentDeliveryMapper.selectList(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                    com.ses.entity.DocumentDelivery>()
+                                    .eq(com.ses.entity.DocumentDelivery::getTenantId, tenantId)
+                                    .eq(com.ses.entity.DocumentDelivery::getCandidateId, candidateId)
+                                    .eq(com.ses.entity.DocumentDelivery::getDocumentType,
+                                            "LABOR_CONDITION_NOTICE"));
+            for (com.ses.entity.DocumentDelivery delivery : deliveries) {
+                if (delivery.getEngineerId() == null) {
+                    delivery.setEngineerId(engineerId);
+                    documentDeliveryMapper.updateById(delivery);
+                }
+                if (documentLinkCommandService != null && delivery.getDocumentId() != null) {
+                    // 冪等。文書tenantと一致しない場合は窓口が409で止める（別tenantのlinkを作らない）。
+                    documentLinkCommandService.link(tenantId, delivery.getDocumentId(),
+                            "ENGINEER", engineerId);
+                }
+            }
+        }
+    }
+
+    /** 候補者の労働条件の版を消す。交付済み通知書のある版は保存義務のため残す。 */
+    private void deleteLaborConditionsOfCandidate(Long candidateId, String tenantId) {
+        if (laborConditionMapper == null) {
+            return;
+        }
+        java.util.List<com.ses.entity.LaborCondition> conditions =
+                laborConditionMapper.selectList(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                com.ses.entity.LaborCondition>()
+                                .eq(com.ses.entity.LaborCondition::getTenantId, tenantId)
+                                .eq(com.ses.entity.LaborCondition::getCandidateId, candidateId)
+                                .isNull(com.ses.entity.LaborCondition::getEngineerId));
+        for (com.ses.entity.LaborCondition condition : conditions) {
+            boolean delivered = documentDeliveryMapper != null
+                    && documentDeliveryMapper.selectCount(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                    com.ses.entity.DocumentDelivery>()
+                                    .eq(com.ses.entity.DocumentDelivery::getTenantId, tenantId)
+                                    .eq(com.ses.entity.DocumentDelivery::getLaborConditionId,
+                                            condition.getId())) > 0;
+            if (!delivered) {
+                laborConditionMapper.deleteById(condition.getId());
+            }
         }
     }
 }

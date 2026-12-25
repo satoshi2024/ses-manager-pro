@@ -1,0 +1,492 @@
+/**
+ * 労働条件カード（#1257〜#1258）。要員詳細と候補者詳細で共用する。
+ * 編集は管理者・HR、マネージャーは参照のみ（賃金等はAPI応答に含まれない）、
+ * 営業にはカード自体を出さない。確定した版は変えられず、新しい版を作る。
+ */
+(function () {
+    'use strict';
+    let targetType = null;
+    let targetId = null;
+    let canEdit = false;
+    let itemsById = {};
+    let editingId = null;
+    let editingVersion = null;
+    let noticeConditionId = null;
+    let copySourceId = null;
+    let legalEntitiesLoaded = false;
+
+    const FIELDS = [
+        {name: 'revisionReason', label: 'laborCondition.reason', type: 'select', options: [{value: 'HIRE', label: 'laborCondition.reason.HIRE'}, {value: 'RENEWAL', label: 'laborCondition.reason.RENEWAL'}, {value: 'CHANGE', label: 'laborCondition.reason.CHANGE'}, {value: 'INDEFINITE_CONVERSION', label: 'laborCondition.reason.INDEFINITE_CONVERSION'}, {value: 'MIGRATION', label: 'laborCondition.reason.MIGRATION'}]},
+        {name: 'contractConclusionDate', label: 'laborCondition.contractConclusionDate', type: 'date'},
+        {name: 'termType', label: 'laborCondition.termType', type: 'select', options: [{value: 'INDEFINITE', label: 'laborCondition.term.INDEFINITE'}, {value: 'FIXED_TERM', label: 'laborCondition.term.FIXED_TERM'}]},
+        {name: 'effectiveFrom', label: 'laborCondition.effectiveFrom', type: 'date'},
+        {name: 'effectiveTo', label: 'laborCondition.effectiveTo', type: 'date'},
+        {name: 'contractStartDate', label: 'laborCondition.contractStartDate', type: 'date'},
+        {name: 'contractEndDate', label: 'laborCondition.contractEndDate', type: 'date'},
+        {name: 'continuousStartDate', label: 'laborCondition.continuousStartDate', type: 'date'},
+        {name: 'legalEntityId', label: 'laborCondition.legalEntityId', type: 'legalEntity'},
+        {name: 'probationFlag', label: 'laborCondition.probationFlag', type: 'flag'},
+        {name: 'probationDetail', label: 'laborCondition.probationDetail', type: 'text'},
+        {name: 'renewalType', label: 'laborCondition.renewalType', type: 'select', options: [{value: 'AUTOMATIC', label: 'laborCondition.renewalType.AUTOMATIC'}, {value: 'POSSIBLE', label: 'laborCondition.renewalType.POSSIBLE'}, {value: 'NONE', label: 'laborCondition.renewalType.NONE'}, {value: 'OTHER', label: 'laborCondition.renewalType.OTHER'}]},
+        {name: 'renewalCriteria', label: 'laborCondition.renewalCriteria', type: 'text'},
+        {name: 'renewalLimitType', label: 'laborCondition.renewalLimitType', type: 'select', options: [{value: 'NONE', label: 'laborCondition.renewalLimitType.NONE'}, {value: 'COUNT', label: 'laborCondition.renewalLimitType.COUNT'}, {value: 'TOTAL_YEARS', label: 'laborCondition.renewalLimitType.TOTAL_YEARS'}]},
+        {name: 'renewalLimitValue', label: 'laborCondition.renewalLimitValue', type: 'number'},
+        {name: 'renewalLimitExplanationDate', label: 'laborCondition.renewalLimitExplanationDate', type: 'date'},
+        {name: 'conversionOpportunityDetail', label: 'laborCondition.conversionOpportunityDetail', type: 'text'},
+        {name: 'conversionConditionChangeFlag', label: 'laborCondition.conversionConditionChangeFlag', type: 'flag'},
+        {name: 'conversionConditionDetail', label: 'laborCondition.conversionConditionDetail', type: 'text'},
+        {name: 'specialExceptionType', label: 'laborCondition.specialExceptionType', type: 'select', options: [{value: 'NONE', label: 'laborCondition.specialExceptionType.NONE'}, {value: 'HIGHLY_SKILLED', label: 'laborCondition.specialExceptionType.HIGHLY_SKILLED'}, {value: 'POST_RETIREMENT', label: 'laborCondition.specialExceptionType.POST_RETIREMENT'}]},
+        {name: 'specialExceptionDetail', label: 'laborCondition.specialExceptionDetail', type: 'text'},
+        {name: 'specialExceptionEndDate', label: 'laborCondition.specialExceptionEndDate', type: 'date'},
+        {name: 'workplaceInitial', label: 'laborCondition.workplaceInitial', type: 'text'},
+        {name: 'workplaceScope', label: 'laborCondition.workplaceScope', type: 'text'},
+        {name: 'jobInitial', label: 'laborCondition.jobInitial', type: 'text'},
+        {name: 'jobScope', label: 'laborCondition.jobScope', type: 'text'},
+        {name: 'workStartTime', label: 'laborCondition.workStartTime', type: 'time'},
+        {name: 'workEndTime', label: 'laborCondition.workEndTime', type: 'time'},
+        {name: 'breakMinutes', label: 'laborCondition.breakMinutes', type: 'number'},
+        {name: 'breakDetail', label: 'laborCondition.breakDetail', type: 'text'},
+        {name: 'workStyle', label: 'laborCondition.workStyle', type: 'select', options: [{value: 'FIXED', label: 'laborCondition.workStyle.FIXED'}, {value: 'VARIABLE', label: 'laborCondition.workStyle.VARIABLE'}, {value: 'FLEX', label: 'laborCondition.workStyle.FLEX'}, {value: 'DEEMED', label: 'laborCondition.workStyle.DEEMED'}, {value: 'DISCRETIONARY', label: 'laborCondition.workStyle.DISCRETIONARY'}, {value: 'SHIFT', label: 'laborCondition.workStyle.SHIFT'}]},
+        {name: 'weeklyScheduledHours', label: 'laborCondition.weeklyScheduledHours', type: 'number'},
+        {name: 'shortTimeFlag', label: 'laborCondition.shortTimeFlag', type: 'flag'},
+        {name: 'dispatchWorkerFlag', label: 'laborCondition.dispatchWorkerFlag', type: 'flag'},
+        {name: 'overtimeFlag', label: 'laborCondition.overtimeFlag', type: 'flag'},
+        {name: 'overtimeDetail', label: 'laborCondition.overtimeDetail', type: 'text'},
+        {name: 'holidaysDetail', label: 'laborCondition.holidaysDetail', type: 'text'},
+        {name: 'leaveDetail', label: 'laborCondition.leaveDetail', type: 'text'},
+        {name: 'wageType', label: 'laborCondition.wageType', type: 'select', options: [{value: 'MONTHLY', label: 'laborCondition.wageType.MONTHLY'}, {value: 'DAILY', label: 'laborCondition.wageType.DAILY'}, {value: 'HOURLY', label: 'laborCondition.wageType.HOURLY'}, {value: 'ANNUAL', label: 'laborCondition.wageType.ANNUAL'}, {value: 'PIECE', label: 'laborCondition.wageType.PIECE'}]},
+        {name: 'wageAmount', label: 'laborCondition.wageAmount', type: 'number'},
+        {name: 'overtimePremiumRate', label: 'laborCondition.overtimePremiumRate', type: 'number'},
+        {name: 'holidayPremiumRate', label: 'laborCondition.holidayPremiumRate', type: 'number'},
+        {name: 'lateNightPremiumRate', label: 'laborCondition.lateNightPremiumRate', type: 'number'},
+        {name: 'wageClosingDay', label: 'laborCondition.wageClosingDay', type: 'text'},
+        {name: 'wagePaymentDay', label: 'laborCondition.wagePaymentDay', type: 'text'},
+        {name: 'wagePaymentMethod', label: 'laborCondition.wagePaymentMethod', type: 'text'},
+        {name: 'deductionFlag', label: 'laborCondition.deductionFlag', type: 'flag'},
+        {name: 'deductionDetail', label: 'laborCondition.deductionDetail', type: 'text'},
+        {name: 'salaryRaiseFlag', label: 'laborCondition.salaryRaiseFlag', type: 'flag'},
+        {name: 'salaryRaiseDetail', label: 'laborCondition.salaryRaiseDetail', type: 'text'},
+        {name: 'bonusFlag', label: 'laborCondition.bonusFlag', type: 'flag'},
+        {name: 'bonusDetail', label: 'laborCondition.bonusDetail', type: 'text'},
+        {name: 'retirementAllowanceFlag', label: 'laborCondition.retirementAllowanceFlag', type: 'flag'},
+        {name: 'retirementAllowanceDetail', label: 'laborCondition.retirementAllowanceDetail', type: 'text'},
+        {name: 'retirementAge', label: 'laborCondition.retirementAge', type: 'number'},
+        {name: 'retirementDetail', label: 'laborCondition.retirementDetail', type: 'area'},
+        {name: 'continuedEmploymentDetail', label: 'laborCondition.continuedEmploymentDetail', type: 'area'},
+        {name: 'resignationNoticeDays', label: 'laborCondition.resignationNoticeDays', type: 'number'},
+        {name: 'dismissalGroundsDetail', label: 'laborCondition.dismissalGroundsDetail', type: 'area'},
+        {name: 'socialInsuranceDetail', label: 'laborCondition.socialInsuranceDetail', type: 'text'},
+        {name: 'employmentInsuranceDetail', label: 'laborCondition.employmentInsuranceDetail', type: 'text'},
+        {name: 'consultationContactDetail', label: 'laborCondition.consultationContactDetail', type: 'text'},
+        {name: 'explanationRequestContactDetail', label: 'laborCondition.explanationRequestContactDetail', type: 'text'},
+        {name: 'workRulesLocation', label: 'laborCondition.workRulesLocation', type: 'text'},
+        {name: 'migrationPaperDeliveredDate', label: 'laborCondition.migrationPaperDeliveredDate', type: 'date'},
+        {name: 'migrationDeliveryMethod', label: 'laborCondition.migrationDeliveryMethod', type: 'text'},
+        {name: 'remarks', label: 'laborCondition.remarks', type: 'area'}
+    ];
+
+    function t(key, fallback) { return SES.i18n.t(key, fallback); }
+    function esc(v) { return SES.escapeHtml(v == null ? '' : String(v)); }
+
+    function load() {
+        const card = document.getElementById('labor-condition-card');
+        if (!card) return;
+        targetType = card.getAttribute('data-target-type');
+        targetId = new URLSearchParams(window.location.search).get('id');
+        if (!targetId) return;
+        const param = targetType === 'candidate' ? 'candidateId' : 'engineerId';
+        $.ajax({
+            url: '/api/labor-conditions?' + param + '=' + encodeURIComponent(targetId),
+            method: 'GET',
+            success: function (res) {
+                if (res.code === 200 && res.data) render(res.data);
+                else renderError(res.message);
+            },
+            error: function (xhr) {
+                renderError(xhr.responseJSON && xhr.responseJSON.message);
+            }
+        });
+    }
+
+    function renderError(message) {
+        $('#labor-condition-list').html(
+            '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
+            + esc(message || t('laborCondition.empty', '労働条件はまだ登録されていません')) + '</li>');
+    }
+
+    function render(data) {
+        canEdit = data.canEdit === true;
+        $('#labor-condition-add').prop('disabled', !canEdit);
+        $('#labor-condition-readonly').toggleClass('d-none', canEdit);
+        const diffs = data.dispatchDifferences || [];
+        $('#labor-condition-difference')
+            .toggleClass('d-none', diffs.length === 0)
+            .text(diffs.length ? t('laborCondition.dispatchDifference',
+                '派遣の雇用条件と食い違う項目があります') + ': ' + diffs.join(', ') : '');
+        const items = data.items || [];
+        itemsById = {};
+        if (!items.length) {
+            $('#labor-condition-list').html(
+                '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
+                + esc(t('laborCondition.empty', '労働条件はまだ登録されていません')) + '</li>');
+            return;
+        }
+        $('#labor-condition-list').html(items.map(function (item) {
+            itemsById[item.id] = item;
+            const current = data.currentId === item.id
+                ? ' <span class="badge bg-success">' + esc(t('laborCondition.current', '現在の版')) + '</span>' : '';
+            const status = item.status === 'CONFIRMED'
+                ? '<span class="badge bg-primary">' + esc(t('laborCondition.confirmed', '確定')) + '</span>'
+                : '<span class="badge bg-secondary">' + esc(t('laborCondition.draft', '下書き')) + '</span>';
+            const notice = item.status === 'CONFIRMED' && item.revisionReason !== 'MIGRATION'
+                ? (item.noticeDelivered
+                    ? ' <span class="badge bg-success">' + esc(t('laborCondition.noticeDelivered', '通知書交付済み')) + '</span>'
+                    : ' <span class="badge bg-warning text-dark">' + esc(t('laborCondition.noticeUndelivered', '通知書未交付')) + '</span>')
+                : '';
+            const revert = item.status === 'DRAFT' && item.remarks
+                && item.remarks.indexOf('【自動作成】') >= 0
+                ? ' <span class="badge bg-warning text-dark">'
+                    + esc(t('laborCondition.revertDraft', '復帰版（自動作成）')) + '</span>' : '';
+            const changed = (item.changedFields && item.changedFields.length)
+                ? '<div class="text-muted small">' + esc(t('laborCondition.changedFields', '前の版との違い'))
+                    + ': ' + esc(item.changedFields.join(', ')) + '</div>' : '';
+            let buttons = '';
+            if (canEdit) {
+                if (item.status === 'DRAFT') {
+                    buttons += btn('LaborConditionCard.openEdit(' + item.id + ')', t('laborCondition.edit', '編集'))
+                        + btn('LaborConditionCard.confirm(' + item.id + ')', t('laborCondition.confirm', '確定する'))
+                        + btn('LaborConditionCard.remove(' + item.id + ')', t('laborCondition.delete', '削除'));
+                } else {
+                    buttons += btn('LaborConditionCard.copy(' + item.id + ')', t('laborCondition.copy', '新しい版を作る'));
+                    if (item.revisionReason !== 'MIGRATION') {
+                        buttons += btn('LaborConditionCard.openNotice(' + item.id + ')',
+                            t('laborNotice.generate', '通知書を作って渡す'));
+                    }
+                }
+            }
+            return '<li class="list-group-item bg-transparent text-light py-3">'
+                + '<div class="d-flex justify-content-between align-items-start gap-2"><div>'
+                + status + current + notice + revert
+                + ' <span class="fw-bold">' + esc(t('laborCondition.reason.' + item.revisionReason, item.revisionReason)) + '</span>'
+                + ' <span class="text-muted small">' + esc(item.effectiveFrom || '-') + ' 〜 ' + esc(item.effectiveTo || '-') + '</span>'
+                + '<div class="small">' + esc(t('laborCondition.term.' + item.termType, item.termType || ''))
+                + ' ' + esc(item.contractStartDate || '-') + ' 〜 ' + esc(item.contractEndDate || '-') + '</div>'
+                + '<div class="small text-muted">' + esc(item.workplaceInitial || '') + ' / ' + esc(item.jobInitial || '')
+                + ' / ' + esc(item.workStartTime || '') + '〜' + esc(item.workEndTime || '') + '</div>'
+                + changed + '</div><div class="d-flex flex-wrap gap-1 justify-content-end">' + buttons + '</div></div></li>';
+        }).join(''));
+    }
+
+    function btn(onclick, label) {
+        return '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2" onclick="'
+            + onclick + '">' + esc(label) + '</button>';
+    }
+
+    function buildForm() {
+        const container = document.getElementById('lc-fields');
+        if (!container || container.dataset.built) return;
+        container.dataset.built = '1';
+        container.innerHTML = FIELDS.map(function (f) {
+            const cls = 'form-control form-control-dark bg-secondary text-white border-dark';
+            const selCls = 'form-select form-select-dark bg-secondary text-white border-dark';
+            let input;
+            if (f.type === 'select' || f.type === 'flag' || f.type === 'legalEntity') {
+                let options = '<option value=""></option>';
+                if (f.type === 'flag') {
+                    options += '<option value="1">' + esc(t('common.yes', 'はい')) + '</option>'
+                        + '<option value="0">' + esc(t('common.no', 'いいえ')) + '</option>';
+                } else if (f.options) {
+                    options += f.options.map(function (o) {
+                        return '<option value="' + esc(o.value) + '">' + esc(t(o.label, o.value)) + '</option>';
+                    }).join('');
+                }
+                input = '<select id="lc-' + f.name + '" class="' + selCls + '">' + options + '</select>';
+            } else if (f.type === 'area') {
+                input = '<textarea id="lc-' + f.name + '" rows="2" class="' + cls + '"></textarea>';
+            } else {
+                const type = f.type === 'date' ? 'date' : (f.type === 'number' ? 'number' : 'text');
+                const step = f.type === 'number' ? ' step="any"' : '';
+                const ph = f.type === 'time' ? ' placeholder="09:00"' : '';
+                input = '<input type="' + type + '"' + step + ph + ' id="lc-' + f.name + '" class="' + cls + '">';
+            }
+            const wide = f.type === 'area' ? 'col-12' : 'col-md-4';
+            return '<div class="' + wide + '"><label class="form-label text-muted small" for="lc-'
+                + f.name + '">' + esc(t(f.label, f.name)) + '</label>' + input + '</div>';
+        }).join('');
+        const premium = document.getElementById('lc-overtimePremiumRate');
+        if (premium) premium.addEventListener('input', checkPremium);
+        loadLegalEntities();
+    }
+
+    function loadLegalEntities() {
+        if (legalEntitiesLoaded) return;
+        legalEntitiesLoaded = true;
+        $.ajax({
+            url: '/api/autocomplete/legal-entities', method: 'GET',
+            success: function (res) {
+                const select = document.getElementById('lc-legalEntityId');
+                if (!select || !res.data) return;
+                const current = select.value;
+                res.data.forEach(function (o) {
+                    const option = document.createElement('option');
+                    option.value = o.id; option.textContent = o.name;
+                    select.appendChild(option);
+                });
+                if (current) select.value = current;
+            }
+        });
+    }
+
+    function allowanceRow(a) {
+        a = a || {};
+        const cls = 'form-control form-control-dark bg-secondary text-white border-dark';
+        return '<div class="row g-2 mb-2 lc-allowance-row">'
+            + '<div class="col-md-3"><label class="form-label text-muted small">' + esc(t('laborCondition.allowanceName', '手当名')) + '</label>'
+            + '<input class="' + cls + ' lc-allowance-name" value="' + esc(a.name || '') + '"></div>'
+            + '<div class="col-md-3"><label class="form-label text-muted small">' + esc(t('laborCondition.allowanceAmount', '手当の額')) + '</label>'
+            + '<input type="number" step="any" class="' + cls + ' lc-allowance-amount" value="' + esc(a.amount == null ? '' : a.amount) + '"></div>'
+            + '<div class="col-md-3"><label class="form-label text-muted small">' + esc(t('laborCondition.allowanceCalculationMethod', '計算方法')) + '</label>'
+            + '<input class="' + cls + ' lc-allowance-method" value="' + esc(a.calculationMethod || '') + '"></div>'
+            + '<div class="col-md-2"><label class="form-label text-muted small">' + esc(t('laborCondition.allowanceFixedOvertimeHours', '固定残業時間')) + '</label>'
+            + '<input type="number" step="any" class="' + cls + ' lc-allowance-hours" value="' + esc(a.fixedOvertimeHours == null ? '' : a.fixedOvertimeHours) + '"></div>'
+            + '<div class="col-md-1 d-flex align-items-end"><button type="button" class="btn btn-sm btn-outline-danger" '
+            + 'onclick="this.closest(\'.lc-allowance-row\').remove()">' + esc(t('laborCondition.delete', '削除')) + '</button></div></div>';
+    }
+
+    function fillForm(item) {
+        buildForm();
+        FIELDS.forEach(function (f) {
+            const el = document.getElementById('lc-' + f.name);
+            if (!el) return;
+            const value = item && item[f.name] != null ? String(item[f.name]) : '';
+            if (el.tagName === 'SELECT' && value
+                    && !Array.from(el.options).some(function (o) { return o.value === value; })) {
+                const option = document.createElement('option');
+                option.value = value; option.textContent = value;
+                el.appendChild(option);
+            }
+            el.value = value;
+        });
+        if (!item) {
+            document.getElementById('lc-revisionReason').value = 'HIRE';
+            document.getElementById('lc-overtimePremiumRate').value = '25';
+        }
+        const allowances = item && item.allowances ? item.allowances : [];
+        document.getElementById('lc-allowances').innerHTML =
+            allowances.map(allowanceRow).join('');
+        checkPremium();
+    }
+
+    function checkPremium() {
+        const v = parseFloat(document.getElementById('lc-overtimePremiumRate').value);
+        $('#lc-premium-warning').toggleClass('d-none', !(v < 25));
+    }
+
+    function showModal(id) {
+        bootstrap.Modal.getOrCreateInstance(document.getElementById(id)).show();
+    }
+    function hideModal(id) {
+        const m = bootstrap.Modal.getInstance(document.getElementById(id));
+        if (m) m.hide();
+    }
+
+    function collect() {
+        const body = {};
+        FIELDS.forEach(function (f) {
+            const el = document.getElementById('lc-' + f.name);
+            const v = el ? el.value.trim() : '';
+            if (v === '') body[f.name] = null;
+            else if (f.type === 'number' || f.type === 'flag' || f.type === 'legalEntity') {
+                body[f.name] = Number(v);
+            } else body[f.name] = v;
+        });
+        body.allowances = Array.from(document.querySelectorAll('.lc-allowance-row'))
+            .map(function (row) {
+                const value = function (cls) {
+                    const el = row.querySelector(cls);
+                    return el ? el.value.trim() : '';
+                };
+                return {
+                    name: value('.lc-allowance-name'),
+                    amount: value('.lc-allowance-amount') === '' ? null
+                        : Number(value('.lc-allowance-amount')),
+                    calculationMethod: value('.lc-allowance-method') || null,
+                    fixedOvertimeHours: value('.lc-allowance-hours') === '' ? null
+                        : Number(value('.lc-allowance-hours'))
+                };
+            }).filter(function (a) { return a.name !== ''; });
+        if (targetType === 'candidate') body.candidateId = Number(targetId);
+        else body.engineerId = Number(targetId);
+        return body;
+    }
+
+    window.LaborConditionCard = {
+        checkPremium: checkPremium,
+        openNew: function () {
+            editingId = null; editingVersion = null; fillForm(null);
+            showModal('labor-condition-modal');
+        },
+        openEdit: function (id) {
+            const item = itemsById[id];
+            editingId = id; editingVersion = item.version; fillForm(item);
+            showModal('labor-condition-modal');
+        },
+        save: function () {
+            let body;
+            try { body = collect(); } catch (e) { Toast.error(String(e)); return; }
+            if (editingId) body.version = editingVersion;
+            $.ajax({
+                url: '/api/labor-conditions' + (editingId ? '/' + editingId : ''),
+                method: editingId ? 'PUT' : 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(body),
+                success: function (res) {
+                    if (res.code === 200) { hideModal('labor-condition-modal'); load(); }
+                    else Toast.error(res.message);
+                },
+                error: function (xhr) {
+                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                }
+            });
+        },
+        confirm: function (id) {
+            const item = itemsById[id];
+            $.ajax({
+                url: '/api/labor-conditions/' + id + '/confirm?version=' + item.version,
+                method: 'POST',
+                success: function (res) {
+                    if (res.code !== 200) { Toast.error(res.message); return; }
+                    load();
+                    if (res.data && res.data.revertDraftId) {
+                        const created = res.data.revertDraftCreated === true;
+                        const message = t(created
+                            ? 'laborCondition.revertDraftCreated'
+                            : 'laborCondition.revertDraftExists',
+                            created
+                                ? 'この版の終了後（{0}〜）に有効な労働条件が無くなるため、元の条件に戻す復帰版の下書きを自動作成しました。内容を確認して確定してください。'
+                                : 'この版の終了後（{0}〜）に有効な労働条件が無くなります。既にある下書きを確認して確定してください。')
+                            .replace('{0}', res.data.revertDraftEffectiveFrom || '');
+                        if (window.Swal) Swal.fire({icon: 'warning', text: message});
+                        else Toast.error(message);
+                    }
+                },
+                error: function (xhr) {
+                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                }
+            });
+        },
+        remove: function (id) {
+            const item = itemsById[id];
+            $.ajax({
+                url: '/api/labor-conditions/' + id + '?version=' + item.version,
+                method: 'DELETE',
+                success: function () { load(); },
+                error: function (xhr) {
+                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                }
+            });
+        },
+        copy: function (id) {
+            copySourceId = id;
+            document.getElementById('lc-copy-reason').value = 'CHANGE';
+            const date = document.getElementById('lc-copy-effectiveFrom');
+            const now = new Date();
+            const pad = function (n) { return String(n).padStart(2, '0'); };
+            date.value = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+            showModal('labor-condition-copy-modal');
+        },
+        submitCopy: function () {
+            const reason = document.getElementById('lc-copy-reason').value;
+            const effectiveFrom = document.getElementById('lc-copy-effectiveFrom').value;
+            $.ajax({
+                url: '/api/labor-conditions/' + copySourceId + '/copy?revisionReason='
+                    + encodeURIComponent(reason)
+                    + (effectiveFrom ? '&effectiveFrom=' + encodeURIComponent(effectiveFrom) : ''),
+                method: 'POST',
+                success: function (res) {
+                    if (res.code === 200) { hideModal('labor-condition-copy-modal'); load(); }
+                    else Toast.error(res.message);
+                },
+                error: function (xhr) {
+                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                }
+            });
+        },
+        addAllowance: function () {
+            buildForm();
+            document.getElementById('lc-allowances')
+                .insertAdjacentHTML('beforeend', allowanceRow(null));
+        },
+        openNotice: function (id) {
+            noticeConditionId = id;
+            $.ajax({
+                url: '/api/labor-conditions/' + id + '/notices',
+                method: 'GET',
+                success: function (res) {
+                    const items = (res && res.data) || [];
+                    $('#labor-notice-list').html(items.map(function (n) {
+                        return '<li class="list-group-item bg-transparent text-light small d-flex justify-content-between">'
+                            + '<span>' + esc(n.formType) + ' / ' + esc(n.deliveryMethod || '-')
+                            + ' / ' + esc(String(n.deliveredAt || '').replace('T', ' ').substring(0, 16))
+                            + (n.confirmedAt ? ' / ' + esc(t('laborNotice.receipt', '受け取りました')) : '')
+                            + '</span><span>'
+                            + btn('LaborConditionCard.downloadNotice(' + n.deliveryId + ')',
+                                t('laborNotice.download', '通知書を開く（PDF）'))
+                            + (n.confirmedAt ? '' : btn('LaborConditionCard.recordReceipt(' + n.deliveryId + ')',
+                                t('laborNotice.recordReceipt', '受け取りを記録')))
+                            + '</span></li>';
+                    }).join(''));
+                }
+            });
+            showModal('labor-notice-modal');
+        },
+        deliverNotice: function () {
+            const body = {
+                formType: document.getElementById('ln-formType').value || null,
+                deliveryMethod: document.getElementById('ln-method').value,
+                recipientWishConfirmed: document.getElementById('ln-wish').checked,
+                recipientWishConfirmedDate: document.getElementById('ln-wishDate').value || null,
+                recipientEmail: document.getElementById('ln-email').value || null
+            };
+            $.ajax({
+                url: '/api/labor-conditions/' + noticeConditionId + '/notice',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(body),
+                success: function (res) {
+                    if (res.code === 200) {
+                        hideModal('labor-notice-modal'); load();
+                        if (body.deliveryMethod === 'PAPER' && res.data) {
+                            window.open('/api/labor-conditions/notices/'
+                                + res.data.deliveryId + '/download', '_blank');
+                        }
+                    } else Toast.error(res.message);
+                },
+                error: function (xhr) {
+                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                }
+            });
+        },
+        downloadNotice: function (deliveryId) {
+            window.open('/api/labor-conditions/notices/' + deliveryId + '/download', '_blank');
+        },
+        recordReceipt: function (deliveryId) {
+            $.ajax({
+                url: '/api/labor-conditions/notices/' + deliveryId + '/receipt',
+                method: 'POST',
+                success: function () {
+                    LaborConditionCard.openNotice(noticeConditionId); load();
+                },
+                error: function (xhr) {
+                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || 'error');
+                }
+            });
+        },
+        hasConditions: function () {
+            return Object.keys(itemsById).length > 0;
+        },
+        reload: load
+    };
+
+    $(document).ready(load);
+})();

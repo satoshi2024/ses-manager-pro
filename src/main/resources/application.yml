@@ -260,6 +260,21 @@ logging:
 
 # ===== アプリ固有設定 =====
 app:
+  base-url: ${APP_BASE_URL:}
+  # 面談カレンダー連携（#1256）。providerごとに既定OFF。ONにする場合だけclient設定一式が要る。
+  calendar:
+    token-encryption-key: ${CALENDAR_TOKEN_ENCRYPTION_KEY:${FREEE_TOKEN_ENCRYPTION_KEY:}}
+    google:
+      enabled: ${CALENDAR_GOOGLE_ENABLED:false}
+      client-id: ${CALENDAR_GOOGLE_CLIENT_ID:}
+      client-secret: ${CALENDAR_GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${CALENDAR_GOOGLE_REDIRECT_URI:}
+    microsoft:
+      enabled: ${CALENDAR_MICROSOFT_ENABLED:false}
+      client-id: ${CALENDAR_MICROSOFT_CLIENT_ID:}
+      client-secret: ${CALENDAR_MICROSOFT_CLIENT_SECRET:}
+      redirect-uri: ${CALENDAR_MICROSOFT_REDIRECT_URI:}
+      tenant: ${CALENDAR_MICROSOFT_TENANT:common}
   accounting:
     tenants:
       # 本番系profileでは空欄を許可しない。ACCOUNTING_TENANT_IDSをカンマ区切りで指定すること。

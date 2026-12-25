@@ -46,6 +46,7 @@ class CloudFormationSecurityTest {
         Pattern secretName = Pattern.compile("(?i)(secret|password|pepper|token|privatekey|credential)");
         for (CfnTemplate template : CloudFormationTemplateTest.templates()) {
             template.section("Parameters").forEach((name, value) -> {
+                // 秘密は parameter に渡さない（外部カレンダーの client secret も Secrets Manager の枠に入れる）。
                 assertThat(asMap(value)).as("%s: NoEcho を使わない（秘密は parameter に渡さない）", name).doesNotContainKey("NoEcho");
                 if (!name.equals("IncludeInitialAdminPassword") && !name.equals("OidcTokenUri")) {
                     assertThat(secretName.matcher(name).find()).as("parameter %s", name).isFalse();
@@ -60,12 +61,19 @@ class CloudFormationSecurityTest {
             });
         }
         for (Map<String, String> parameters : List.of(bootstrap(), with(steady(), "MailEnabled", "true", "SmtpHost", "smtp.example.com",
-                "MailFrom", "a@example.com", "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f"))) {
+                "MailFrom", "a@example.com", "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f",
+                "CalendarGoogleEnabled", "true", "CalendarGoogleClientId", "g",
+                "CalendarGoogleRedirectUri", "https://ses.example.com/integrations/calendar/google/callback",
+                "CalendarMicrosoftEnabled", "true", "CalendarMicrosoftClientId", "m",
+                "CalendarMicrosoftRedirectUri", "https://ses.example.com/integrations/calendar/microsoft/callback"))) {
             for (String resource : List.of("AppTaskDefinition", "MigratorTaskDefinition")) {
                 JsonNode definition = EcsTaskDefinitionJson.render(CfnFixtures.app(parameters).properties(resource));
                 for (JsonNode container : definition.path("containerDefinitions")) {
-                    container.path("environment").forEach(entry -> assertThat(entry.path("name").asText())
-                            .as("環境変数").doesNotMatch("(?i).*(SECRET|PASSWORD|PEPPER|HASH_KEY|ENCRYPTION_KEY|_KEYS_V[0-9]+)$"));
+                    container.path("environment").forEach(entry -> {
+                        String envName = entry.path("name").asText();
+                        assertThat(envName).as("環境変数")
+                                .doesNotMatch("(?i).*(SECRET|PASSWORD|PEPPER|HASH_KEY|ENCRYPTION_KEY|_KEYS_V[0-9]+)$");
+                    });
                     assertThat(container.path("logConfiguration").has("secretOptions")).isFalse();
                     container.path("secrets").forEach(secret -> assertThat(secret.path("valueFrom").asText()).startsWith("arn:aws:secretsmanager:"));
                 }
@@ -95,9 +103,10 @@ class CloudFormationSecurityTest {
                 empty.add(id);
             }
         }
-        assertThat(empty).containsExactlyInAnyOrder("OidcSecret", "SmtpSecret", "FreeeSecret", "IntegrationTruststoreSecret");
-        assertThat(generated).hasSize(17);
-        assertThat(data.ofType("AWS::SecretsManager::Secret")).hasSize(22);
+        assertThat(empty).containsExactlyInAnyOrder("OidcSecret", "SmtpSecret", "FreeeSecret",
+                "CalendarGoogleSecret", "CalendarMicrosoftSecret", "IntegrationTruststoreSecret");
+        assertThat(generated).hasSize(18);
+        assertThat(data.ofType("AWS::SecretsManager::Secret")).hasSize(25);
         // 使う時だけ作る物（既定では 1 つも作らない）
         CfnStack plain = CfnFixtures.data(Map.of());
         assertThat(data.ofType("AWS::SecretsManager::Secret").stream().filter(id -> !plain.created(id)).toList()).containsExactlyInAnyOrder(
@@ -168,7 +177,7 @@ class CloudFormationSecurityTest {
             template.resources().keySet().stream().filter(id -> template.type(id).equals("AWS::KMS::Key")
                             || template.properties(id).containsKey("GenerateSecretString"))
                     .forEach(id -> expectedFrozen.add("LogicalResourceId/" + id));
-            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(Map.of("10-data", 19, "15-hold-journal", 3, "20-registry", 0).get(name));
+            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(Map.of("10-data", 20, "15-hold-journal", 3, "20-registry", 0).get(name));
         }
     }
 
@@ -719,6 +728,18 @@ class CloudFormationSecurityTest {
         assertThat(resources(CfnFixtures.app(with(steady(), "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f")), "AppExecutionRole", "ReadSecrets"))
                 .contains(secret + "smtp-Ab12Cd", secret + "freee-Ab12Cd", secret + "app/FREEE_TOKEN_ENCRYPTION_KEY-Ab12Cd").doesNotHaveDuplicates();
+        // 外部カレンダーの client secret は、有効な provider の分だけ読める（既定の無効では読めない）。
+        // token の暗号鍵は、どちらか一方でも有効なら読める。
+        assertThat(resources(CfnFixtures.app(steady()), "AppExecutionRole", "ReadSecrets"))
+                .noneMatch(arn -> arn.contains("/calendar-") || arn.contains("CALENDAR_TOKEN_ENCRYPTION_KEY"));
+        assertThat(resources(CfnFixtures.app(with(steady(), "CalendarGoogleEnabled", "true", "CalendarGoogleClientId", "g",
+                "CalendarGoogleRedirectUri", "https://ses.example.com/g")), "AppExecutionRole", "ReadSecrets"))
+                .contains(secret + "calendar-google-Ab12Cd", secret + "app/CALENDAR_TOKEN_ENCRYPTION_KEY-Ab12Cd")
+                .noneMatch(arn -> arn.contains("/calendar-microsoft-"));
+        assertThat(resources(CfnFixtures.app(with(steady(), "CalendarMicrosoftEnabled", "true", "CalendarMicrosoftClientId", "m",
+                "CalendarMicrosoftRedirectUri", "https://ses.example.com/m")), "AppExecutionRole", "ReadSecrets"))
+                .contains(secret + "calendar-microsoft-Ab12Cd", secret + "app/CALENDAR_TOKEN_ENCRYPTION_KEY-Ab12Cd")
+                .noneMatch(arn -> arn.contains("/calendar-google-"));
         // LOCAL の方式では、app は IdP の client の secret を読まない（task definition が参照しない物は読めない）
         for (Map<String, String> parameters : List.of(local(bootstrap()), local(steady()))) {
             CfnStack stack = CfnFixtures.app(parameters);

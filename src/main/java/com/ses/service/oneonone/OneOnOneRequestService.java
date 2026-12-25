@@ -38,6 +38,15 @@ public interface OneOnOneRequestService {
     /** 日程確定（申請→日程確定。scheduled_atを固定）。 */
     OneOnOneDto schedule(Long id, LocalDate scheduledAt);
 
+    /**
+     * 時刻付き日程確定（#1255）。開始時刻・長さ・場所/URLを入れ、ONE_ON_ONE予定を結び付ける。
+     * scheduledAt（日付）は予定の日付とそろえる。時刻なしの旧記録は日付表示のまま。
+     */
+    default OneOnOneDto schedule(Long id, java.time.LocalDateTime startAt, Integer durationMinutes,
+                                 String locationType, String locationText, String meetingUrl) {
+        return schedule(id, startAt == null ? null : startAt.toLocalDate());
+    }
+
     /** 実施済（日程確定→実施済。本人公開noteを記録）。 */
     OneOnOneDto complete(Long id, String employeeVisibleNote);
 

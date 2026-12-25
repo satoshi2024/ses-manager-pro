@@ -73,8 +73,34 @@ class PermissionGroupManagementServiceImplTest {
         return com.ses.common.util.MessageUtils.getMessage("notification.msg.PRIVACY_ADMIN_" + change + "_TITLE");
     }
 
+
+    /** 自分自身（id=1）を対象に、現在role-admin・変更先role-sales（どちらもid=10として照合を通す）で判定まで進める配線。 */
+    private void wireSelfChange() {
+        SysUser self = new SysUser();
+        self.setId(1L);
+        self.setTenantId("tenant-a");
+        self.setRole("管理者");
+        PermissionGroup requested = new PermissionGroup();
+        requested.setId(10L);
+        requested.setTenantId("tenant-a");
+        requested.setGroupKey("role-sales");
+        requested.setEnabled(1);
+        PermissionGroup current = new PermissionGroup();
+        current.setId(10L);
+        current.setTenantId("tenant-a");
+        current.setGroupKey("role-admin");
+        current.setEnabled(1);
+        UserPermissionGroup assignment = new UserPermissionGroup();
+        assignment.setUserId(1L);
+        assignment.setGroupId(10L);
+        when(sysUserMapper.selectByIdForUpdate(1L)).thenReturn(self);
+        when(permissionGroupMapper.selectList(any())).thenReturn(List.of(requested), List.of(current));
+        when(userPermissionGroupMapper.selectList(any())).thenReturn(List.of(assignment));
+    }
+
     @Test
     void 自分自身のgroup変更は書込み前に拒否する() {
+        wireSelfChange();
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.replaceAssignments(1L, Set.of(10L), authentication));
 
@@ -146,6 +172,7 @@ class PermissionGroupManagementServiceImplTest {
     /** ENT-UI-A 3: 自分の割当は、編集の元の割当を送っても変えられない。 */
     @Test
     void 自分自身のgroup変更は編集の元の割当を送っても拒否する() {
+        wireSelfChange();
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.replaceAssignments(1L, Set.of(10L), Set.of(10L), authentication));
         assertEquals("error.permission.selfChange", error.getMessageKey());

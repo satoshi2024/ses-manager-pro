@@ -407,6 +407,12 @@ function renderCandidateDetail(c) {
     $('#info-desiredRate').text(c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-');
     $('#info-source').text(c.source || '-');
     $('#info-nextActionDate').text(c.nextActionDate || '-');
+    $('#link-register-interview').attr('href', '/interview/list?subjectType=CANDIDATE&subjectId=' + candidateId);
+    $.get('/api/interviews/next', { subjectType: 'CANDIDATE', subjectId: candidateId }, function (res) {
+        if (res.code === 200 && res.data) {
+            $('#info-nextInterview').text(String(res.data.startAt).replace('T', ' ').substring(0, 16));
+        }
+    });
     // 変換済みの場合は変換先要員のIDと要員詳細への導線を表示する（#839）。
     // IDは数値として検証してからリンクに使い、未変換時は行自体を隠す。
     const convertedEngineerId = Number(c.convertedEngineerId);
@@ -429,6 +435,13 @@ function renderCandidateDetail(c) {
     $('#btn-convert-engineer').toggleClass('d-none', !(c.currentStage === '入社' && !c.convertedEngineerId));
     $('#btn-ingest-resume').toggleClass('d-none',
         !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId));
+    // 内定になったら「労働条件を作る」への導線を出す（#1257。カードがある管理者・HRだけ）。
+    const laborCard = document.getElementById('labor-condition-card');
+    if (laborCard && c.currentStage === '内定' && window.LaborConditionCard
+            && !LaborConditionCard.hasConditions()) {
+        laborCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        Toast.info(SES.i18n.t('laborCondition.createForOffer', '労働条件を作る'));
+    }
 }
 
 function loadCandidateActivities() {
@@ -527,6 +540,15 @@ function saveStageChange() {
         return;
     }
 
+    // 労働条件が無いまま「入社」にするときは注意を出す（止めない。#1257）。
+    if (newStage === '入社' && window.LaborConditionCard
+            && !LaborConditionCard.hasConditions()) {
+        if (!window.confirm(SES.i18n.t('laborCondition.hiredWithoutConditionWarning',
+                '労働条件が無いまま入社にします。労働条件通知書の交付漏れに注意してください。'))) {
+            return;
+        }
+    }
+
     const data = {
         stage: newStage,
         reason: reason || null,
@@ -544,6 +566,15 @@ function saveStageChange() {
                 Toast.success(SES.i18n.t('success.candidate.stageChanged'));
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('stageModal')).hide();
                 loadCandidateDetail();
+                if (newStage === '不採用' || newStage === '内定辞退') {
+                    $.get('/api/interviews/future-count', { subjectType: 'CANDIDATE', subjectId: candidateId }, function (r) {
+                        if (r.code === 200 && r.data.count > 0
+                                && confirm(SES.i18n.t('interview.cancelFuturePrompt', '先の面談予定が残っています。一緒に取り消しますか？'))) {
+                            SES.api.post('/api/interviews/cancel-future',
+                                { subjectType: 'CANDIDATE', subjectId: Number(candidateId) });
+                        }
+                    });
+                }
             } else {
                 Toast.error(res.message || SES.i18n.t('error.saveFailed'));
             }

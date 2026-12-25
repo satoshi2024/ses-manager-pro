@@ -538,9 +538,9 @@ class FlywayProdFreshInstallMySqlTest {
 
     /**
      * NF07 F1 + PERM（V190 / V191、deploy-runbook §3.4）と F2 catalog seed（V196・V197・V198）の新規導入直後の件数。
-     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定45件と、文書種別ごとに1件。
+     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定67件と、文書種別ごとに1件。
      * 件数は文書種別の数に依存させない。owner・分類・inventory は UNKNOWN）。privacy-admin は1件・未割当、privacy.* の
-     * deny は管理者の2group以外の既定4 groupに1件ずつ、role-admin は V241 で許可、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
+     * deny は管理者の2group以外の既定6 group（V272 の health-officer・stress-check-operator を含む）に1件ずつ、role-admin は V241 で許可、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
      * 不変条件に違反する group も0件であること。V197 の2種別は受領（INCOMING）として登録できること。V201 の状態の CHECK が4件あること。
      */
     private void assertNf07PrivacyFreshInstall(Statement st) throws Exception {
@@ -550,10 +550,12 @@ class FlywayProdFreshInstallMySqlTest {
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table),
                     "NF07 F1表はfresh installで0件であること（法的な値をseedしない）: " + table);
         }
-        assertEquals(45L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+        assertEquals(67L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'"),
-                "catalog は文書以外が固定45件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件と"
-                        + "V262 の派遣の8表（#1210）。V203 が入れる2件は V211 が消す）");
+                "catalog は文書以外が固定67件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件と"
+                        + "V262 の派遣の8表（#1210）と、V266〜V275 の22件（労働条件2・契約判断2・面談6・"
+                        + "カレンダー3・健康基盤3・健診2・面接指導1・ストレスチェック3。V267 は DOCUMENT のみ）。"
+                        + "V203 が入れる2件は V211 が消す）");
         // V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表は provider 未登録・分類 UNKNOWN の構造行
         assertEquals(8L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND storage_ref IN ('t_engineer_dispatch_employment', 't_dispatch_wage_monthly', "
@@ -586,9 +588,10 @@ class FlywayProdFreshInstallMySqlTest {
                 + "OR owner_state <> 'UNKNOWN' OR data_class <> 'UNKNOWN' OR inventory_status <> 'UNKNOWN' "
                 + "OR owner_ref IS NOT NULL"), "catalog は構造行だけ（法的な値をseedしない）");
         assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin'"));
-        assertEquals(4L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
+        assertEquals(6L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                 + "ON g.id = a.group_id WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1 "
-                + "AND g.group_key NOT IN ('privacy-admin', 'role-admin')"), "管理者の2group以外の既定4 groupに privacy.* の deny");
+                + "AND g.group_key NOT IN ('privacy-admin', 'role-admin')"),
+                "管理者の2group以外の既定6 group（V272 の health-officer・stress-check-operator を含む）に privacy.* の deny");
         assertEquals(2L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                 + "ON g.id = a.group_id WHERE g.group_key = 'privacy-admin' AND a.deny_flag = 0 "
                 + "AND a.action_key IN ('*', 'privacy.*')"));

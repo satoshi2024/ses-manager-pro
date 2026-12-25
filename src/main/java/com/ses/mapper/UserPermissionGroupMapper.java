@@ -28,6 +28,7 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
           AND pg.enabled = 1
           AND pg.deleted_flag = 0
           AND upg.deleted_flag = 0
+          AND u.tenant_id = #{tenantId}
           AND u.status = 1
           AND u.deleted_flag = 0
         ORDER BY upg.user_id

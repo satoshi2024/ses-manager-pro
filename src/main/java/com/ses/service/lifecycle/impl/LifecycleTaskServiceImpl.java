@@ -61,6 +61,10 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
     /** 証跡版一覧の文書ACL（文書のdownloadと同じ判定。NF01 W3-02 P2-2）。循環参照を避けるため遅延取得する。 */
     private final ObjectProvider<DocumentService> documentServiceProvider;
 
+    /** 労働条件通知書の交付記録（#1258。JOINひな型のタスク完了判定）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DocumentDeliveryMapper documentDeliveryMapper;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void startTask(Long taskId, Long userId) {
@@ -137,6 +141,21 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
 
         // 先行タスクがすべて完了しているかチェック
         assertPredecessorsCompleted(task, lcCase.getId(), tenantId);
+
+        // 入社手続き（JOIN）の「労働条件通知書を渡す」タスク（#1258）は、
+        // 交付の記録があれば完了にできる。記録が無いまま完了にはしない。
+        if ("LABOR_CONDITION_NOTICE_DELIVERY".equals(task.getTaskCode())
+                && documentDeliveryMapper != null) {
+            Long delivered = documentDeliveryMapper.selectCount(
+                    new LambdaQueryWrapper<com.ses.entity.DocumentDelivery>()
+                            .eq(com.ses.entity.DocumentDelivery::getTenantId, tenantId)
+                            .eq(com.ses.entity.DocumentDelivery::getEngineerId, engineer.getId())
+                            .eq(com.ses.entity.DocumentDelivery::getDocumentType,
+                                    "LABOR_CONDITION_NOTICE"));
+            if (delivered == null || delivered == 0) {
+                throw BusinessException.of(400, "laborNotice.error.deliveryRequiredForTask");
+            }
+        }
 
         // COMMENT の証跡強制（#346。証跡としてコメントを求める設定なのに空で完了できてはいけない）。
         // legacy行の小文字・前後空白（例: " comment "）でもすり抜けないよう正規化して判定する。

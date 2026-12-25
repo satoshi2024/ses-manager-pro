@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{health.profile.title}">自分の健康</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="mb-3">
+        <h4 class="fw-bold mb-1"><i class="bi bi-heart-pulse me-2"></i><th:block th:text="#{health.profile.title}">自分の健康</th:block></h4>
+        <p class="text-muted small mb-0" th:text="#{health.profile.subtitle}">自分の予定・受診日・個人票と、誰がいつ見たかを確認できます。</p>
+    </div>
+    <div class="alert alert-info small" th:text="#{health.profile.noDisadvantage}">面接指導の申出や健康診断の結果を理由にした不利益な扱いは禁止されています。</div>
+    <div id="profileHealthMain"></div>
+</div>
+<th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/health-profile.js}"></script>
+</th:block>
+</body>
+</html>

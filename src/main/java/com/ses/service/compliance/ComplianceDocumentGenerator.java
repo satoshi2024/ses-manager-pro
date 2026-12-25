@@ -2,6 +2,7 @@ package com.ses.service.compliance;
 
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceSnapshot;
+import com.ses.service.labor.RevertDraftNote;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
@@ -38,10 +39,12 @@ public class ComplianceDocumentGenerator {
     public static final String TYPE_HIRING_TREATMENT = "HIRING_TREATMENT_STATEMENT";
     /** 派遣時の待遇明示書（#1026、派遣法31条の2第3項。方式で項目が変わる）。 */
     public static final String TYPE_DISPATCH_TREATMENT = "DISPATCH_TREATMENT_STATEMENT";
+    /** 労働条件通知書（#1258 MR-05。労働基準法15条。一般用・派遣用の2用紙）。 */
+    public static final String TYPE_LABOR_CONDITION_NOTICE = "LABOR_CONDITION_NOTICE";
 
     public static final java.util.Set<String> DOCUMENT_TYPES = java.util.Set.of(
             TYPE_EMPLOYMENT_CONDITIONS, TYPE_DISPATCH_NOTICE, TYPE_DISPATCH_LEDGER, TYPE_INDIVIDUAL_CONTRACT,
-            TYPE_HIRING_TREATMENT, TYPE_DISPATCH_TREATMENT);
+            TYPE_HIRING_TREATMENT, TYPE_DISPATCH_TREATMENT, TYPE_LABOR_CONDITION_NOTICE);
 
     /** 明示書の種類か（生成・権限の細分に使う）。 */
     public static boolean isTreatmentStatement(String documentType) {
@@ -167,6 +170,7 @@ public class ComplianceDocumentGenerator {
             case TYPE_INDIVIDUAL_CONTRACT -> individualContract(snapshot, maskLevel, workerSnapshot);
             case TYPE_HIRING_TREATMENT -> hiringTreatmentStatement(treatment, maskLevel);
             case TYPE_DISPATCH_TREATMENT -> dispatchTreatmentStatement(snapshot, treatment, maskLevel);
+            case TYPE_LABOR_CONDITION_NOTICE -> List.of();
             default -> List.of();
         };
         if (preview && (TYPE_EMPLOYMENT_CONDITIONS.equals(documentType)
@@ -1351,6 +1355,202 @@ public class ComplianceDocumentGenerator {
         rows.add(explanationRightRow());
         rows.add(row("doc.treatment.explanationContact", t == null ? null : t.explanationContactDetail(), true));
         return mask(List.of(section("doc.section.treatment", rows)), maskLevel);
+    }
+
+
+    // ===== 労働条件通知書（#1258 MR-05） =====
+
+    /**
+     * 労働条件通知書の内容（一般用・派遣用）。値は確定した台帳の版だけから作り、
+     * 使わない選択肢も消さずに、選んだものへ○を付けて出す（国の様式と同じ形）。
+     * 2024年4月の項目（就業場所・業務の変更の範囲、更新の上限、無期転換）と、
+     * 2026年10月の項目（説明を求められる旨。派遣用は必ず、一般用は短時間・有期のとき）を出す。
+     * PDFは日本語に固定する。
+     */
+    public Content buildLaborConditionNotice(com.ses.entity.LaborCondition c,
+                                             java.util.List<com.ses.entity.LaborConditionAllowance> allowances,
+                                             String workerName, String employerName,
+                                             String employerAddress, String formType,
+                                             boolean explanationRightRequired, boolean sample) {
+        boolean dispatch = "DISPATCH".equals(formType);
+        List<Section> sections = new ArrayList<>();
+
+        List<Row> head = new ArrayList<>();
+        if (sample) {
+            head.add(noticeRow("見本", "社労士の確認前の見本です"));
+        }
+        head.add(noticeRow("労働者氏名", workerName));
+        head.add(noticeRow("用紙", dispatch ? "派遣労働者用" : "一般労働者用"));
+        head.add(noticeRow("労働契約を結ぶ日", date(c.getContractConclusionDate())));
+        sections.add(new Section("労働条件通知書", head));
+
+        List<Row> period = new ArrayList<>();
+        period.add(noticeRow("契約期間の定め",
+                choice("有期", com.ses.entity.LaborCondition.TERM_FIXED.equals(c.getTermType()))
+                        + "／" + choice("無期", com.ses.entity.LaborCondition.TERM_INDEFINITE.equals(c.getTermType()))));
+        period.add(noticeRow("契約期間", period(c.getContractStartDate(), c.getContractEndDate())));
+        period.add(noticeRow("通算契約期間の開始日", date(c.getContinuousStartDate())));
+        period.add(noticeRow("試用期間", presenceDetail(c.getProbationFlag(), c.getProbationDetail())));
+        period.add(noticeRow("契約の更新の有無",
+                choice("自動的に更新する", "AUTOMATIC".equals(c.getRenewalType())) + "／"
+                        + choice("更新する場合があり得る", "POSSIBLE".equals(c.getRenewalType())) + "／"
+                        + choice("契約の更新はしない", "NONE".equals(c.getRenewalType())) + "／"
+                        + choice("その他", "OTHER".equals(c.getRenewalType()))));
+        period.add(noticeRow("契約の更新は次の基準により判断する", c.getRenewalCriteria()));
+        period.add(noticeRow("更新上限の有無",
+                choice("無", c.getRenewalLimitType() == null || "NONE".equals(c.getRenewalLimitType()))
+                        + "／" + choice("有", c.getRenewalLimitType() != null
+                        && !"NONE".equals(c.getRenewalLimitType()))));
+        period.add(noticeRow("更新上限の内容", renewalLimitValue(c)));
+        period.add(noticeRow("無期転換申込みの機会", c.getConversionOpportunityDetail()));
+        period.add(noticeRow("無期転換後の労働条件の変更の有無",
+                presenceDetail(c.getConversionConditionChangeFlag(), c.getConversionConditionDetail())));
+        period.add(noticeRow("有期労働契約の特例",
+                choice("高度専門職", "HIGHLY_SKILLED".equals(c.getSpecialExceptionType())) + "／"
+                        + choice("定年後再雇用", "POST_RETIREMENT".equals(c.getSpecialExceptionType()))
+                        + "／" + choice("該当なし", c.getSpecialExceptionType() == null
+                        || "NONE".equals(c.getSpecialExceptionType()))
+                        + (c.getSpecialExceptionDetail() == null ? ""
+                        : "（" + c.getSpecialExceptionDetail() + "）")));
+        sections.add(new Section("契約期間等", period));
+
+        List<Row> place = new ArrayList<>();
+        place.add(noticeRow("就業の場所（雇入れ直後）", c.getWorkplaceInitial()));
+        place.add(noticeRow("就業の場所（変更の範囲）", c.getWorkplaceScope()));
+        place.add(noticeRow("従事すべき業務の内容（雇入れ直後）", c.getJobInitial()));
+        place.add(noticeRow("従事すべき業務の内容（変更の範囲）", c.getJobScope()));
+        sections.add(new Section("就業の場所・業務", place));
+
+        List<Row> hours = new ArrayList<>();
+        hours.add(noticeRow("始業・終業の時刻",
+                join(c.getWorkStartTime(), "〜", c.getWorkEndTime())));
+        hours.add(noticeRow("休憩時間", c.getBreakMinutes() == null ? c.getBreakDetail()
+                : c.getBreakMinutes() + "分"
+                + (c.getBreakDetail() == null ? "" : "（" + c.getBreakDetail() + "）")));
+        hours.add(noticeRow("労働時間制",
+                choice("固定時間制", "FIXED".equals(c.getWorkStyle())) + "／"
+                        + choice("変形労働時間制", "VARIABLE".equals(c.getWorkStyle())) + "／"
+                        + choice("フレックスタイム制", "FLEX".equals(c.getWorkStyle())) + "／"
+                        + choice("みなし労働時間制", "DEEMED".equals(c.getWorkStyle())) + "／"
+                        + choice("裁量労働制", "DISCRETIONARY".equals(c.getWorkStyle())) + "／"
+                        + choice("交替制", "SHIFT".equals(c.getWorkStyle()))));
+        hours.add(noticeRow("1週間の所定労働時間",
+                c.getWeeklyScheduledHours() == null ? null
+                        : c.getWeeklyScheduledHours().stripTrailingZeros().toPlainString() + "時間"));
+        hours.add(noticeRow("所定労働時間を超える労働の有無",
+                presenceDetail(c.getOvertimeFlag(), c.getOvertimeDetail())));
+        hours.add(noticeRow("休日", c.getHolidaysDetail()));
+        hours.add(noticeRow("休暇", c.getLeaveDetail()));
+        sections.add(new Section("労働時間等", hours));
+
+        List<Row> wage = new ArrayList<>();
+        wage.add(noticeRow("基本賃金",
+                choice("月給", "MONTHLY".equals(c.getWageType())) + "／"
+                        + choice("日給", "DAILY".equals(c.getWageType())) + "／"
+                        + choice("時間給", "HOURLY".equals(c.getWageType())) + "／"
+                        + choice("年俸", "ANNUAL".equals(c.getWageType())) + "／"
+                        + choice("出来高払制", "PIECE".equals(c.getWageType()))
+                        + (c.getWageAmount() == null ? ""
+                        : " " + String.format("%,.0f", c.getWageAmount()) + "円")));
+        if (allowances != null) {
+            for (com.ses.entity.LaborConditionAllowance a : allowances) {
+                wage.add(noticeRow("手当（" + a.getName() + "）",
+                        (a.getAmount() == null ? "" : String.format("%,.0f", a.getAmount()) + "円")
+                                + (a.getCalculationMethod() == null ? ""
+                                : " 計算方法：" + a.getCalculationMethod())
+                                + (a.getFixedOvertimeHours() == null ? ""
+                                : " 固定残業代の対象時間："
+                                + a.getFixedOvertimeHours().stripTrailingZeros().toPlainString() + "時間")));
+            }
+        }
+        wage.add(noticeRow("割増賃金率",
+                "時間外 " + rate(c.getOvertimePremiumRate()) + "／休日 "
+                        + rate(c.getHolidayPremiumRate()) + "／深夜 " + rate(c.getLateNightPremiumRate())));
+        wage.add(noticeRow("賃金締切日", c.getWageClosingDay()));
+        wage.add(noticeRow("賃金支払日", c.getWagePaymentDay()));
+        wage.add(noticeRow("賃金の支払方法", c.getWagePaymentMethod()));
+        wage.add(noticeRow("労使協定に基づく賃金支払時の控除",
+                presenceDetail(c.getDeductionFlag(), c.getDeductionDetail())));
+        wage.add(noticeRow("昇給", presenceDetail(c.getSalaryRaiseFlag(), c.getSalaryRaiseDetail())));
+        wage.add(noticeRow("賞与", presenceDetail(c.getBonusFlag(), c.getBonusDetail())));
+        wage.add(noticeRow("退職手当",
+                presenceDetail(c.getRetirementAllowanceFlag(), c.getRetirementAllowanceDetail())));
+        sections.add(new Section("賃金", wage));
+
+        List<Row> retirement = new ArrayList<>();
+        retirement.add(noticeRow("定年制",
+                c.getRetirementAge() == null ? c.getRetirementDetail()
+                        : c.getRetirementAge() + "歳"
+                        + (c.getRetirementDetail() == null ? "" : "（" + c.getRetirementDetail() + "）")));
+        retirement.add(noticeRow("継続雇用制度", c.getContinuedEmploymentDetail()));
+        retirement.add(noticeRow("自己都合退職の手続",
+                c.getResignationNoticeDays() == null ? null
+                        : "退職する" + c.getResignationNoticeDays() + "日以上前に届け出ること"));
+        retirement.add(noticeRow("解雇の事由", c.getDismissalGroundsDetail()));
+        sections.add(new Section("退職に関する事項", retirement));
+
+        List<Row> other = new ArrayList<>();
+        other.add(noticeRow("社会保険の加入", c.getSocialInsuranceDetail()));
+        other.add(noticeRow("雇用保険の適用", c.getEmploymentInsuranceDetail()));
+        other.add(noticeRow("相談窓口", c.getConsultationContactDetail()));
+        if (explanationRightRequired) {
+            // 2026-10-01改正: 派遣用は必ず、一般用は短時間・有期のときに出す。
+            other.add(noticeRow("待遇の違いの内容と理由などの説明を求めること",
+                    EXPLANATION_RIGHT_TEXT));
+            other.add(noticeRow("説明を求める申出先", c.getExplanationRequestContactDetail()));
+        }
+        other.add(noticeRow("就業規則を確認できる場所", c.getWorkRulesLocation()));
+        // 自動作成の復帰版であることを示す内部向けの注記は、本人へ渡す通知書に出さない
+        // （確定時に取り除くが、確定済みの版に残っている場合の保険）。
+        String remarks = RevertDraftNote.strip(c.getRemarks());
+        if (remarks != null && !remarks.isBlank()) {
+            other.add(noticeRow("その他", remarks));
+        }
+        sections.add(new Section("その他", other));
+
+        List<Row> employer = new ArrayList<>();
+        employer.add(noticeRow("事業主の名称", employerName));
+        employer.add(noticeRow("事業主の所在地", employerAddress));
+        sections.add(new Section("事業主", employer));
+        return new Content("doc.title." + TYPE_LABOR_CONDITION_NOTICE, sections);
+    }
+
+    private Row noticeRow(String label, String value) {
+        return new Row("laborConditionNotice." + label, value, true, false, label);
+    }
+
+    private static String choice(String label, boolean selected) {
+        return (selected ? "○" : "・") + label;
+    }
+
+    private String presenceDetail(Integer flag, String detail) {
+        String presence = presence(flag);
+        if (presence == null) {
+            return detail;
+        }
+        return detail == null || detail.isBlank() ? presence : presence + "（" + detail + "）";
+    }
+
+    private String renewalLimitValue(com.ses.entity.LaborCondition c) {
+        if (c.getRenewalLimitType() == null || "NONE".equals(c.getRenewalLimitType())
+                || c.getRenewalLimitValue() == null) {
+            return null;
+        }
+        String value = c.getRenewalLimitValue().stripTrailingZeros().toPlainString();
+        return "COUNT".equals(c.getRenewalLimitType())
+                ? "更新回数の上限 " + value + "回"
+                : "通算契約期間の上限 " + value + "年";
+    }
+
+    private static String rate(BigDecimal value) {
+        return value == null ? "—" : value.stripTrailingZeros().toPlainString() + "%";
+    }
+
+    private static String join(String a, String separator, String b) {
+        if (a == null && b == null) {
+            return null;
+        }
+        return (a == null ? "" : a) + separator + (b == null ? "" : b);
     }
 
     /** 「説明を求めることができる」旨はどちらの方式でも必ず出す（maskしない）。 */

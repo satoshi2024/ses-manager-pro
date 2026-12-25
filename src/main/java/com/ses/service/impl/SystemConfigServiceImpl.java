@@ -173,8 +173,18 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // 待遇明示書2種（#1026。2026-10-01改正の説明を求められる旨を含む）
         SCHEMAS.put("compliance.template.HIRING_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, 999));
         SCHEMAS.put("compliance.template.DISPATCH_TREATMENT_STATEMENT.version", ConfigSchema.integer(1, 999));
+        // 労働条件通知書（#1258）。電子交付の本人希望の必須と社労士確認日は後で変えられる作りにする。
+        SCHEMAS.put("compliance.template.LABOR_CONDITION_NOTICE.version", ConfigSchema.integer(1, 999));
+        SCHEMAS.put("labor-notice.electronic.require-wish", ConfigSchema.bool());
+        SCHEMAS.put("labor-notice.form.reviewed-date", ConfigSchema.string());
+        SCHEMAS.put("labor-notice.form.version", ConfigSchema.string());
         // T066 M（外部専門家Review P2-2）: 派遣先通知書の猶予日数（派遣開始日から）。法定値gate確認待ちのconfig既定値
         SCHEMAS.put("compliance.delivery.notice-grace-days", ConfigSchema.integer(0, 365));
+        // 健康管理（#1262/#1263）: 面接指導の期限と、50人未満のストレスチェック義務化日・再案内上限
+        SCHEMAS.put("health.doctor-interview.implement-months", ConfigSchema.integer(0, 12));
+        SCHEMAS.put("health.doctor-interview.opinion-months", ConfigSchema.integer(0, 12));
+        SCHEMAS.put("health.stress-check.small-workplace-mandatory-from", ConfigSchema.string());
+        SCHEMAS.put("health.stress-check.reminder-limit", ConfigSchema.integer(0, 10));
         // S13 T082/T086: ポータル利用規約versionと公開host（管理者が更新。V104でseed）
         SCHEMAS.put("portal.terms.current-version", ConfigSchema.integer(1, 9999));
         SCHEMAS.put("portal.base-domain", ConfigSchema.string());

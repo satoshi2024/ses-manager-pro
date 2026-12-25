@@ -112,6 +112,10 @@ public class EnumMappings {
         emailTemplateType.put("お礼", "thanks");
         emailTemplateType.put("フォローアップ", "followup");
         emailTemplateType.put("請求督促", "reminder");
+        emailTemplateType.put("面談案内", "interviewInvite");
+        emailTemplateType.put("面談変更", "interviewChange");
+        emailTemplateType.put("面談取消", "interviewCancel");
+        emailTemplateType.put("採用面接案内", "recruitInterviewInvite");
         emailTemplateType.put("その他", "other");
         GROUPS.put("emailTemplateType", emailTemplateType);
 

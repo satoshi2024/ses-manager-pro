@@ -5,6 +5,7 @@ import com.ses.common.util.LikeEscape;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.MessageUtils;
 import com.ses.common.util.PageUtils;
@@ -64,6 +65,9 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
     private static final String PRIVACY_WILDCARD = "privacy.*";
     static final String PRIVACY_ADMIN_AUDIT_CODE = "PRIVACY_ADMIN_GROUP_CHANGED";
     static final String PRIVACY_ADMIN_NOTIFICATION_TYPE = "PRIVACY_ADMIN_CHANGED";
+    /** 健康管理の指名group（#1260）。標準groupに足して割り当てる。 */
+    static final Set<String> HEALTH_GROUP_KEYS = Set.of("health-officer", "stress-check-operator");
+    static final String STRESS_OPERATOR_GROUP_KEY = "stress-check-operator";
     /** t_audit_log.before_state / after_state の列長（V136）。 */
     private static final int AUDIT_STATE_MAX_LENGTH = 255;
     /** 割当の一覧の1頁の上限。 */
@@ -118,12 +122,17 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void replaceAssignments(Long userId, Set<Long> groupIds, Set<Long> expectedGroupIds,
                                    Authentication authentication) {
+        replaceAssignments(userId, groupIds, expectedGroupIds, authentication, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void replaceAssignments(Long userId, Set<Long> groupIds, Set<Long> expectedGroupIds,
+                                   Authentication authentication,
+                                   HealthAssignmentConfirmation confirmation) {
         Long actorId = SecurityUtils.currentUserId();
         if (actorId == null || authentication == null || !authentication.isAuthenticated()) {
             throw BusinessException.of(403, "error.accessDenied");
-        }
-        if (actorId.equals(userId)) {
-            throw BusinessException.of(403, "error.permission.selfChange");
         }
         if (containsNull(groupIds) || containsNull(expectedGroupIds)) {
             throw BusinessException.of(400, "error.permission.invalidGroup");
@@ -162,6 +171,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         }
         guardAdministratorGrants(target, requested, beforeGroupIds);
         Set<String> beforeKeys = groupKeysOf(beforeGroupIds);
+        guardHealthAssignment(target, actorId, userId, beforeKeys, requestedKeys, confirmation);
         boolean privacyAdminChanged = beforeKeys.contains(PRIVACY_ADMIN_GROUP_KEY)
                 != requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
         List<Long> existingPrivacyAdmins = privacyAdminChanged
@@ -194,6 +204,129 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
             boolean granted = requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
             insertPrivacyAdminAudit(authentication.getName(), userId, beforeKeys, requestedKeys, now);
             notifyPrivacyAdmins(existingPrivacyAdmins, userId, granted, now);
+        }
+        boolean healthChanged = HEALTH_GROUP_KEYS.stream()
+                .anyMatch(key -> beforeKeys.contains(key) != requestedKeys.contains(key));
+        if (healthChanged) {
+            insertHealthAssignmentAudit(authentication.getName(), userId, beforeKeys, requestedKeys,
+                    confirmation, now);
+            notifyHealthAssignmentChanged(actorId, userId, now);
+        }
+    }
+
+    /**
+     * 健康管理の指名（#1260）の guard。
+     * <ul>
+     *   <li>標準groupを外して健康groupだけにしない（ほかの操作が全部403になる）。</li>
+     *   <li>stress-check-operator の新規割当は、人事権限が無いことの確認と理由が必須。</li>
+     *   <li>管理者が自分を割り当てることはできるが、健康groupの増減だけに限る（監査と通知に残す）。</li>
+     *   <li>緊急の口座には割り当てない。</li>
+     * </ul>
+     */
+    private void guardHealthAssignment(SysUser target, Long actorId, Long userId,
+                                       Set<String> beforeKeys, Set<String> requestedKeys,
+                                       HealthAssignmentConfirmation confirmation) {
+        boolean healthRequested = requestedKeys.stream().anyMatch(HEALTH_GROUP_KEYS::contains);
+        if (actorId.equals(userId)) {
+            Set<String> beforeNonHealth = new LinkedHashSet<>(beforeKeys);
+            beforeNonHealth.removeAll(HEALTH_GROUP_KEYS);
+            Set<String> requestedNonHealth = new LinkedHashSet<>(requestedKeys);
+            requestedNonHealth.removeAll(HEALTH_GROUP_KEYS);
+            if (!beforeNonHealth.equals(requestedNonHealth)) {
+                throw BusinessException.of(403, "error.permission.selfChange");
+            }
+        }
+        if (!healthRequested) {
+            return;
+        }
+        // 要員（本人）は健康情報の担当にしない。担当は社内の指名者だけ（#1260）。
+        if ("要員".equals(target.getRole())) {
+            throw BusinessException.of(400, "error.permission.healthStandardGroupRequired");
+        }
+        if (isBreakGlassUsername(target.getUsername())) {
+            throw BusinessException.of(400, "error.permission.breakGlassHealth");
+        }
+        String standardKey = switch (target.getRole() == null ? "" : target.getRole()) {
+            case "管理者" -> "role-admin";
+            case "営業" -> "role-sales";
+            case "HR" -> "role-hr";
+            case "マネージャー" -> "role-manager";
+            case "要員" -> "role-member";
+            default -> null;
+        };
+        boolean standardKept = standardKey != null && requestedKeys.contains(standardKey)
+                || ADMIN_ROLE.equals(target.getRole()) && requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
+        if (!standardKept) {
+            throw BusinessException.of(400, "error.permission.healthStandardGroupRequired");
+        }
+        boolean addingStressOperator = requestedKeys.contains(STRESS_OPERATOR_GROUP_KEY)
+                && !beforeKeys.contains(STRESS_OPERATOR_GROUP_KEY);
+        if (addingStressOperator && (confirmation == null
+                || !confirmation.noPersonnelAuthorityConfirmed()
+                || !StringUtils.hasText(confirmation.reason()))) {
+            throw BusinessException.of(400, "error.permission.stressOperatorConfirmationRequired");
+        }
+    }
+
+    private void insertHealthAssignmentAudit(String username, Long userId, Set<String> beforeKeys,
+                                             Set<String> afterKeys,
+                                             HealthAssignmentConfirmation confirmation,
+                                             LocalDateTime now) {
+        AuditLog entry = new AuditLog();
+        entry.setUsername(username);
+        entry.setMethod("SECURITY");
+        entry.setUri("/api/permission-groups/users/" + userId);
+        entry.setStatus(200);
+        entry.setApplicationCode("HEALTH_GROUP_CHANGED");
+        entry.setSuccessFlag(true);
+        entry.setReferenceType("SYS_USER");
+        entry.setReferenceId(userId);
+        entry.setBeforeState(auditState(beforeKeys));
+        String after = auditState(afterKeys);
+        if (confirmation != null && StringUtils.hasText(confirmation.reason())) {
+            after = after + ";stressOperatorConfirmed=true;reason=" + confirmation.reason().trim();
+            if (after.length() > AUDIT_STATE_MAX_LENGTH) {
+                after = after.substring(0, AUDIT_STATE_MAX_LENGTH);
+            }
+        }
+        entry.setAfterState(after);
+        com.ses.common.audit.ActorAttribution actor =
+                com.ses.common.audit.ExecutionActorContext.resolve();
+        entry.setActorType(actor.actorType().name());
+        entry.setConfirmationSource(actor.confirmationSource().name());
+        entry.setHumanUserId(actor.humanUserId());
+        entry.setCreatedAt(now);
+        if (auditLogMapper.insert(entry) != 1) {
+            throw BusinessException.of("error.permission.auditFailed");
+        }
+    }
+
+    /**
+     * 健康groupの割当・解除（役割変更で外れる場合を含む）を、対象者とほかの管理者へ知らせる。中身は書かない。
+     *
+     * <p>宛先で遷移先を分ける。対象者本人は利用者管理（{@code /user/list}）も menu {@code user} も
+     * 開けない（HR・営業・要員では通知自体が一覧に出なかった）ため、認証済み全員が開ける本人の健康
+     * （{@link NotificationLinks#PROFILE_HEALTH}）へ送り、種別 {@code HEALTH_GROUP_CHANGED} は
+     * {@code NotificationMapper} の本人宛の個人種別に入れて menu の有無で隠さない。ほかの管理者は
+     * 利用者管理で割当を確かめられるよう {@link NotificationLinks#USER_LIST}・menu {@code user} のまま。</p>
+     */
+    private void notifyHealthAssignmentChanged(Long actorId, Long targetUserId, LocalDateTime now) {
+        Set<Long> recipients = new LinkedHashSet<>();
+        recipients.add(targetUserId);
+        List<SysUser> administrators = sysUserMapper.selectActiveByRoleAndTenant(ADMIN_ROLE, tenantId());
+        if (administrators != null) {
+            administrators.stream().filter(java.util.Objects::nonNull).map(SysUser::getId)
+                    .filter(java.util.Objects::nonNull).forEach(recipients::add);
+        }
+        recipients.remove(actorId);
+        String title = MessageUtils.getMessage("health.notification.title");
+        for (Long recipient : recipients) {
+            boolean self = recipient.equals(targetUserId);
+            notificationService.publishToUser(recipient, "HEALTH_GROUP_CHANGED", title,
+                    "[\"health.notification.body\"]",
+                    self ? NotificationLinks.PROFILE_HEALTH : NotificationLinks.USER_LIST,
+                    "health-group-changed:" + targetUserId + ":" + now + ":" + recipient,
+                    self ? "health-worker" : "user");
         }
     }
 

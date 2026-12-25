@@ -86,7 +86,10 @@ function openDetail(id) {
         </dl>`;
         if (canSchedule) {
             html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.scheduleDate','確定日程'))}</label>
-                <input type="date" class="form-control form-control-sm bg-dark border-secondary text-light" id="schedule-date"></div>
+                <input type="datetime-local" class="form-control form-control-sm bg-dark border-secondary text-light" id="schedule-date">
+                <input type="number" min="15" step="15" value="60" class="form-control form-control-sm bg-dark border-secondary text-light mt-1" id="schedule-duration" aria-label="${SES.escapeHtml(SES.i18n.t('oneOnOne.durationMinutes','長さ（分）'))}">
+                <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light mt-1" id="schedule-location" placeholder="${SES.escapeHtml(SES.i18n.t('interview.location','場所'))}">
+                <input type="url" class="form-control form-control-sm bg-dark border-secondary text-light mt-1" id="schedule-url" placeholder="https://"></div>
                 <button class="btn btn-sm btn-outline-primary mb-2" id="btn-schedule">${SES.escapeHtml(SES.i18n.t('oneOnOne.schedule','日程確定'))}</button>`;
         }
         if (canComplete) {
@@ -115,7 +118,13 @@ function openDetail(id) {
         const btn = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         btn('btn-schedule', () => {
             const date = document.getElementById('schedule-date').value;
-            runOneOnOneAction(r.id, 'schedule', { scheduledAt: date }, 'oneOnOne.toast.scheduled', '日程を確定しました');
+            const payload = date && date.includes('T')
+                ? { startAt: date, durationMinutes: Number(document.getElementById('schedule-duration').value) || 60,
+                    locationType: document.getElementById('schedule-url').value ? 'ONLINE' : 'ONSITE',
+                    locationText: document.getElementById('schedule-location').value || null,
+                    meetingUrl: document.getElementById('schedule-url').value || null }
+                : { scheduledAt: date };
+            runOneOnOneAction(r.id, 'schedule', payload, 'oneOnOne.toast.scheduled', '日程を確定しました');
         });
         btn('btn-complete', () => {
             const note = document.getElementById('done-note').value;

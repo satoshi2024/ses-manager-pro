@@ -168,6 +168,26 @@ public class NotificationServiceImpl implements NotificationService {
                     dto.setLinkUrl(com.ses.common.constant.NotificationLinks.MY_PROFILE);
                 }
             }
+            // 健康・面談・1on1の既存行（#1283 review 中1）: 要員が開けない管理画面リンクを本人画面へ。
+            // 新規発行分は発行側で受信者ごとに寄せ済みで、本人画面リンクはそのまま通る。
+            case "HEALTH_NOTICE" -> {
+                if (link.equals(com.ses.common.constant.NotificationLinks.HEALTH)
+                        || link.startsWith(com.ses.common.constant.NotificationLinks.HEALTH + "/")
+                        || link.startsWith(com.ses.common.constant.NotificationLinks.HEALTH + "?")) {
+                    dto.setLinkUrl(com.ses.common.constant.NotificationLinks.PROFILE_HEALTH);
+                }
+            }
+            case "INTERVIEW_CONFIRMED", "INTERVIEW_CHANGED", "INTERVIEW_CANCELLED",
+                    "INTERVIEW_REMINDER" -> {
+                if (link.startsWith("/interview")) {
+                    dto.setLinkUrl(com.ses.common.constant.NotificationLinks.MY_INTERVIEWS);
+                }
+            }
+            case "ONE_ON_ONE_REQUESTED", "ONE_ON_ONE_SCHEDULED", "ONE_ON_ONE_CANCELLED" -> {
+                if (link.startsWith(com.ses.common.constant.NotificationLinks.ONE_ON_ONES)) {
+                    dto.setLinkUrl(com.ses.common.constant.NotificationLinks.MY_ONE_ON_ONES);
+                }
+            }
             default -> {
                 // その他は発行側のリンクをそのまま使う。
             }

@@ -84,6 +84,10 @@ class CloudFormationTaskDefinitionTest {
                 "AlbScheme", "internal", "MetricsScraperCidr", "198.51.100.8/32"};
         String[] optional = {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "SmtpPort", "465", "MailFrom", "ses@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "client-1", "FreeeRedirectUri", "https://ses.example.com/freee/callback",
+                "CalendarGoogleEnabled", "true", "CalendarGoogleClientId", "google-client-1",
+                "CalendarGoogleRedirectUri", "https://ses.example.com/integrations/calendar/google/callback",
+                "CalendarMicrosoftEnabled", "true", "CalendarMicrosoftClientId", "microsoft-client-1",
+                "CalendarMicrosoftRedirectUri", "https://ses.example.com/integrations/calendar/microsoft/callback",
                 "PrivacyTrustAnchorFile", "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
                 "ResumeLedgerCopyAlignmentEnabled", "true"};
         // IdP の二段階認証の値は OIDC の時だけ書ける
@@ -357,10 +361,15 @@ class CloudFormationTaskDefinitionTest {
             if (given.containsKey("MailEnabled")) {
                 expected.putAll(Map.of("SMTP_HOST", "smtp.example.com", "SMTP_PORT", "465", "MAIL_FROM", "ses@example.com", "FREEE_ENABLED", "true",
                         "FREEE_CLIENT_ID", "client-1", "FREEE_REDIRECT_URI", "https://ses.example.com/freee/callback"));
+                expected.putAll(Map.of("CALENDAR_GOOGLE_ENABLED", "true", "CALENDAR_GOOGLE_CLIENT_ID", "google-client-1",
+                        "CALENDAR_GOOGLE_REDIRECT_URI", "https://ses.example.com/integrations/calendar/google/callback",
+                        "CALENDAR_MICROSOFT_ENABLED", "true", "CALENDAR_MICROSOFT_CLIENT_ID", "microsoft-client-1",
+                        "CALENDAR_MICROSOFT_REDIRECT_URI", "https://ses.example.com/integrations/calendar/microsoft/callback"));
                 expected.putAll(Map.of("PRIVACY_TRUST_KMS_ANCHOR_FILE", "/app/privacy-trust/trust.json", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE", "7d",
                         "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
-                expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY"));
+                expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY",
+                        "CALENDAR_GOOGLE_CLIENT_SECRET", "CALENDAR_MICROSOFT_CLIENT_SECRET", "CALENDAR_TOKEN_ENCRYPTION_KEY"));
             }
             if (given.containsKey("OidcAcceptedMfaAmr")) {
                 expected.putAll(Map.of("OIDC_ACCEPTED_MFA_AMR", "mfa,hwk", "OIDC_ACCEPTED_MFA_ACR", "urn:example:acr:2"));

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<body>
+<!-- 労働条件カード（#1257）。要員詳細では管理者・HR・マネージャー、候補者詳細では管理者・HRだけ。 -->
+<th:block th:fragment="card(targetType)">
+<div class="card bg-card border-dark shadow-sm mt-4" id="labor-condition-card"
+     th:attr="data-target-type=${targetType}">
+    <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
+        <h6 class="mb-0 text-white fw-bold"><i class="bi bi-file-earmark-text me-2 text-info"></i><th:block th:text="#{laborCondition.cardTitle}">労働条件</th:block></h6>
+        <button sec:authorize="hasAnyRole('管理者','HR')" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32"
+                id="labor-condition-add" onclick="LaborConditionCard.openNew()" th:title="#{laborCondition.add}" disabled><i class="bi bi-plus-lg"></i></button>
+    </div>
+    <div class="card-body p-0">
+        <div class="alert alert-warning small m-3 d-none" id="labor-condition-difference"></div>
+        <div class="text-muted small px-3 pt-2 d-none" id="labor-condition-readonly" th:text="#{laborCondition.readOnlyNote}">参照のみです。</div>
+        <ul class="list-group list-group-flush" id="labor-condition-list">
+            <li class="list-group-item bg-transparent text-muted small py-3 text-center" th:text="#{common.loading}">読み込み中...</li>
+        </ul>
+    </div>
+</div>
+
+<!-- 労働条件の編集 Modal -->
+<div class="modal fade" id="labor-condition-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content bg-card border-dark shadow-lg">
+            <div class="modal-header border-dark bg-dark">
+                <h5 class="modal-title text-white fw-bold" th:text="#{laborCondition.cardTitle}">労働条件</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" th:aria-label="#{common.close}"></button>
+            </div>
+            <div class="modal-body p-4">
+                <form id="labor-condition-form">
+                    <div class="row g-3" id="lc-fields"></div>
+                    <div class="alert alert-warning small mt-3 d-none" id="lc-premium-warning" th:text="#{laborCondition.premiumRateWarning}">法定の初期値より下げています。</div>
+                    <h6 class="text-white fw-bold mt-4" th:text="#{laborCondition.allowances}">手当</h6>
+                    <div id="lc-allowances"></div>
+                    <button type="button" class="btn btn-sm btn-outline-info" onclick="LaborConditionCard.addAllowance()" th:text="#{laborCondition.addAllowance}">手当を追加</button>
+                </form>
+            </div>
+            <div class="modal-footer border-dark bg-dark">
+                <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
+                <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.save()" th:text="#{laborCondition.save}">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 新しい版を作る Modal（理由と適用開始日を選ぶ） -->
+<div class="modal fade" id="labor-condition-copy-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content bg-card border-dark shadow-lg">
+            <div class="modal-header border-dark bg-dark">
+                <h5 class="modal-title text-white fw-bold" th:text="#{laborCondition.copy}">新しい版を作る</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="mb-3"><label class="form-label text-muted small" for="lc-copy-reason" th:text="#{laborCondition.reason}">理由</label>
+                    <select id="lc-copy-reason" class="form-select form-select-dark bg-secondary text-white border-dark">
+                        <option value="RENEWAL" th:text="#{laborCondition.reason.RENEWAL}">更新</option>
+                        <option value="CHANGE" th:text="#{laborCondition.reason.CHANGE}">変更</option>
+                        <option value="INDEFINITE_CONVERSION" th:text="#{laborCondition.reason.INDEFINITE_CONVERSION}">無期転換</option>
+                    </select></div>
+                <div class="mb-3"><label class="form-label text-muted small" for="lc-copy-effectiveFrom" th:text="#{laborCondition.effectiveFrom}">適用開始日</label>
+                    <input type="date" id="lc-copy-effectiveFrom" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
+            </div>
+            <div class="modal-footer border-dark bg-dark">
+                <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
+                <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.submitCopy()" th:text="#{laborCondition.copy}">新しい版を作る</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 通知書の交付 Modal -->
+<div class="modal fade" id="labor-notice-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content bg-card border-dark shadow-lg">
+            <div class="modal-header border-dark bg-dark">
+                <h5 class="modal-title text-white fw-bold" th:text="#{laborNotice.title}">労働条件通知書</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" th:aria-label="#{common.close}"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-formType" th:text="#{laborNotice.formType}">用紙</label>
+                    <select id="ln-formType" class="form-select form-select-dark bg-secondary text-white border-dark">
+                        <option value="" th:text="#{laborDeadline.filterAll}">自動</option>
+                        <option value="GENERAL" th:text="#{laborNotice.form.GENERAL}">一般用</option>
+                        <option value="DISPATCH" th:text="#{laborNotice.form.DISPATCH}">派遣用</option>
+                    </select></div>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-method" th:text="#{laborNotice.method}">交付方法</label>
+                    <select id="ln-method" class="form-select form-select-dark bg-secondary text-white border-dark">
+                        <option value="PAPER" th:text="#{laborNotice.method.PAPER}">書面</option>
+                        <option value="EMAIL" th:text="#{laborNotice.method.EMAIL}">メール</option>
+                        <option value="PORTAL" th:text="#{laborNotice.method.PORTAL}">システムの画面</option>
+                    </select></div>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="ln-wish">
+                    <label class="form-check-label text-muted small" for="ln-wish" th:text="#{laborNotice.wishConfirmed}">本人の希望を確認した</label>
+                </div>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-wishDate" th:text="#{laborNotice.wishConfirmedDate}">希望を確認した日</label>
+                    <input type="date" id="ln-wishDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-email">Email</label>
+                    <input type="email" id="ln-email" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
+                <ul class="list-group list-group-flush" id="labor-notice-list"></ul>
+            </div>
+            <div class="modal-footer border-dark bg-dark">
+                <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
+                <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.deliverNotice()" th:text="#{laborNotice.generate}">通知書を作って渡す</button>
+            </div>
+        </div>
+    </div>
+</div>
+</th:block>
+</body>
+</html>

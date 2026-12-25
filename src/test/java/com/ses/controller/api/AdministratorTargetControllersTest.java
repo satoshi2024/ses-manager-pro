@@ -94,7 +94,7 @@ class AdministratorTargetControllersTest {
         identityController.provision(10L, identity(2L, null), authentication, request);
         verify(identities).provision(eq(10L), any());
         groupController.replace(2L, new PermissionGroupApiController.AssignmentRequest(new java.util.HashSet<>(Set.of(3L)), new java.util.HashSet<>(), null), authentication, request);
-        verify(groups).replaceAssignments(2L, Set.of(3L), Set.of(), authentication);
+        verify(groups).replaceAssignments(eq(2L), eq(Set.of(3L)), eq(Set.of()), eq(authentication), any());
         assertThat(userController.updateStatus(2L, 1, null, authentication, request).getData()).isTrue();
         SysUserWriteRequest rename = new SysUserWriteRequest();
         rename.setRealName("改姓");

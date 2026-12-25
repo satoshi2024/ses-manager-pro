@@ -66,7 +66,7 @@ class CloudFormationReadmeTest {
             }
         }
         assertThat(documented).isEqualTo(expected);
-        assertThat(text()).contains("Secrets Manager（既定で 17 個と、DB の管理者の 1 個）").contains("自動の 13 個に値があり");
+        assertThat(text()).contains("Secrets Manager（既定で 20 個と、DB の管理者の 1 個）").contains("自動の 14 個に値があり");
     }
 
     @Test
@@ -399,7 +399,7 @@ class CloudFormationReadmeTest {
         String creation = chapter("### 3.3 10-data", "### 3.4 20-registry");
         Matcher loop = Pattern.compile("(?s)for s in (.+?); do").matcher(creation);
         assertThat(loop.find()).isTrue();
-        assertThat(new TreeSet<>(List.of(loop.group(1).replace("\\", " ").trim().split("\\s+")))).isEqualTo(generated).hasSize(13);
+        assertThat(new TreeSet<>(List.of(loop.group(1).replace("\\", " ").trim().split("\\s+")))).isEqualTo(generated).hasSize(14);
         assertThat(creation).contains("--version-stage SES_ORIGINAL --move-to-version-id");
         String recovery = chapter("### 自動で作られた値が変わってしまった時", "## 6.");
         assertThat(recovery).contains("--version-stage SES_ORIGINAL", "--version-stage SES_WRONG_1", "`SES_WRONG_2`", "label の付いた版は消されません",

@@ -34,6 +34,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/my/expenses", "/my/expenses"),
             new NavRoute("/my/certification-learning-skill-gap", "/my/certification-learning-skill-gap"),
             new NavRoute("/my/one-on-ones", "/my/one-on-ones"),
+            new NavRoute("/my/interviews", "/my/interviews"),
             new NavRoute("/my/surveys", "/my/surveys"),
             new NavRoute("/my/lifecycle", "/my/lifecycle"),
             new NavRoute("/engineer-change-requests", "/engineer-change-requests"),
@@ -94,7 +95,12 @@ public class GlobalControllerAdvice {
             new NavRoute("/system-config", "/system-config"),
             new NavRoute("/audit-log", "/audit-log"),
             new NavRoute("/privacy/holds", "/privacy/holds"),
-            new NavRoute("/privacy/policies", "/privacy/policies")
+            new NavRoute("/privacy/policies", "/privacy/policies"),
+            new NavRoute("/health/checkups", "/health/checkups"),
+            new NavRoute("/health/doctor-interviews", "/health/doctor-interviews"),
+            new NavRoute("/health/stress-checks", "/health/stress-checks"),
+            new NavRoute("/health", "/health"),
+            new NavRoute("/profile/health", "/profile/health")
     );
 
     /** NF07 保全 hold の画面の action（privacy-admin・role-admin の管理者だけが許可される）。 */
@@ -369,7 +375,7 @@ public class GlobalControllerAdvice {
         }
         try {
             if ("管理者".equals(role)) {
-                return filterProfileExcludedMenus(menuCacheService.getAllMenuKeys());
+                return filterHealthMenus(authentication, filterProfileExcludedMenus(menuCacheService.getAllMenuKeys()));
             }
             // コンプライアンスゲートの画面は SecurityConfig で管理者のみに閉じている。
             // 承認API（HR・マネージャー可）のためにメニュー付与自体は残すが、
@@ -398,6 +404,57 @@ public class GlobalControllerAdvice {
         } catch (Exception e) {
             log.warn("メニュー権限の取得に失敗しました（role={}）", role, e);
             return Collections.emptyList();
+        }
+    }
+
+    /**
+     * 健康管理のメニュー（#1260）は割当てのある人にだけ出す。管理者は全メニューが返るため、
+     * ここで action を確かめないと割当ての無い管理者にも見えてしまう。判定できない時は出さない。
+     */
+    private List<String> filterHealthMenus(Authentication authentication, List<String> menuKeys) {
+        java.util.Map<String, String> healthMenus = java.util.Map.of(
+                "health-worker", "health-worker.view",
+                "health-checkup", "health-check.view",
+                "health-doctor-interview", "doctor-interview.view",
+                "health-stress-check", "stress-check.view");
+        if (menuKeys.stream().noneMatch(healthMenus::containsKey)) {
+            return menuKeys;
+        }
+        com.ses.service.security.AuthorizationService authorizationService =
+                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
+        return menuKeys.stream()
+                .filter(key -> {
+                    String action = healthMenus.get(key);
+                    if (action == null) {
+                        return true;
+                    }
+                    if (authorizationService == null) {
+                        return false;
+                    }
+                    try {
+                        return authorizationService.isAllowed(authentication, action);
+                    } catch (RuntimeException e) {
+                        return false;
+                    }
+                })
+                .toList();
+    }
+
+    /** 健康管理の導線を出すか（サイドバー用。割当てのある人だけ）。 */
+    @ModelAttribute("healthMenuAllowed")
+    public boolean healthMenuAllowed(Authentication authentication) {
+        com.ses.service.security.AuthorizationService authorizationService =
+                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
+        if (authorizationService == null || authentication == null) {
+            return false;
+        }
+        try {
+            return authorizationService.isAllowed(authentication, "health-worker.view")
+                    || authorizationService.isAllowed(authentication, "health-check.view")
+                    || authorizationService.isAllowed(authentication, "doctor-interview.view")
+                    || authorizationService.isAllowed(authentication, "stress-check.view");
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

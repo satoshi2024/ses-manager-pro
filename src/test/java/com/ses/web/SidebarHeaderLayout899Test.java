@@ -33,7 +33,9 @@ class SidebarHeaderLayout899Test {
             "/copilot/chat", "/dashboard", "/dispatch-management",
             "/my/timesheet", "/my/attendance", "/my/leave", "/my/dashboard", "/my/profile", "/my/treatment-statements",
             "/my/payroll", "/my/expenses", "/my/certification-learning-skill-gap",
-            "/my/one-on-ones", "/my/surveys", "/my/lifecycle", "/my/assets",
+            "/my/interviews", "/my/one-on-ones", "/my/surveys", "/my/lifecycle", "/my/assets", "/profile/health",
+            "/interview/list", "/labor-contract-deadlines", "/health", "/health/checkups",
+            "/health/doctor-interviews", "/health/stress-checks",
             "/engineer/list", "/lifecycle", "/asset/list", "/certification-learning-skill-gap",
             "/customer/list", "/crm/leads", "/crm/opportunities", "/project/list",
             "/project-ingestion", "/candidate/list", "/resume-ingestion",
@@ -66,7 +68,7 @@ class SidebarHeaderLayout899Test {
     }
 
     @Test
-    @DisplayName("左ナビ項目は73件（#1091 本人明示書・#1131 36協定を追加）、「よく使う」は重ね出し12件だけ")
+    @DisplayName("左ナビ項目は82件（#1091・#1131・面談・雇用契約期限・健康管理・本人の面談予定を追加。自分の健康は要員と社内向けの2件）、「よく使う」は重ね出し12件だけ")
     void navItemsAreUnchanged71() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         List<NavItem> all = navItems(sidebar);
@@ -75,7 +77,7 @@ class SidebarHeaderLayout899Test {
         List<NavItem> favorites = all.stream()
                 .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
 
-        assertThat(base).hasSize(73);
+        assertThat(base).hasSize(82);
         assertThat(new TreeSet<>(base.stream().map(NavItem::href).toList()))
                 .isEqualTo(new TreeSet<>(EXPECTED_HREFS));
         // 営業・マネージャー・HR の各4件。管理者・要員には出さない条件が付く
@@ -93,9 +95,9 @@ class SidebarHeaderLayout899Test {
                 "/dashboard", "/my/dashboard", "/todo", "/approval/inbox", "/approval/routes",
                 "menu.section.favorites",
                 "menu.section.myDaily", "/my/timesheet", "/my/attendance", "/my/leave", "/my/expenses",
-                "menu.section.myInfo", "/my/payroll", "/my/profile", "/my/certification-learning-skill-gap", "/my/treatment-statements", "/my/assets",
-                "menu.section.myProcedures", "/my/one-on-ones", "/my/surveys", "/my/lifecycle",
-                "menu.section.sales", "/project/list", "/proposal/kanban", "/ai/matching",
+                "menu.section.myInfo", "/my/payroll", "/my/profile", "/my/certification-learning-skill-gap", "/my/treatment-statements", "/profile/health", "/my/assets",
+                "menu.section.myProcedures", "/my/interviews", "/my/one-on-ones", "/my/surveys", "/my/lifecycle",
+                "menu.section.sales", "/project/list", "/proposal/kanban", "/interview/list", "/ai/matching",
                 "/project-ingestion", "/customer/list", "/crm/opportunities", "/crm/leads",
                 "menu.section.talent", "/engineer/list", "/bp-availability/list",
                 "/bp-availability-ingestion", "/bp-company/list", "/candidate/list", "/resume-ingestion",
@@ -105,7 +107,8 @@ class SidebarHeaderLayout899Test {
                 "/engineer-change-requests",
                 "menu.section.billing", "/invoice", "/reconciliation", "/expenses",
                 "/monthly-closing", "/payroll", "/accounting/integration",
-                "menu.section.hrDevelopment", "/lifecycle", "/certification-learning-skill-gap", "/one-on-ones", "/surveys",
+                "menu.section.hrDevelopment", "/lifecycle", "/labor-contract-deadlines", "/certification-learning-skill-gap", "/one-on-ones", "/surveys",
+                "/health", "/health/checkups", "/health/doctor-interviews", "/health/stress-checks", "/profile/health",
                 "/asset/list",
                 "menu.section.analytics", "/analytics", "/sales-performance",
                 "/management-accounting", "/management-reports", "/compliance",
@@ -167,7 +170,7 @@ class SidebarHeaderLayout899Test {
     }
 
 
-    /** 71項目の可視条件（sec:authorize|th:if）。#899 前後で不変であることの固定。 */
+    /** 各項目の可視条件（sec:authorize|th:if）。#899 前後で不変であることの固定（本人の面談予定は要員のみ）。 */
     private static final Map<String, String> EXPECTED_CONDITIONS = Map.ofEntries(
             Map.entry("/dashboard", "|${allowedMenus != null and allowedMenus.contains('dashboard')}"),
             Map.entry("/my/dashboard", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myDashboard')}"),
@@ -183,6 +186,7 @@ class SidebarHeaderLayout899Test {
             Map.entry("/my/treatment-statements", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myTreatmentStatements')}"),
             Map.entry("/my/certification-learning-skill-gap", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myCertificationLearningGap')}"),
             Map.entry("/my/assets", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('my-assets')}"),
+            Map.entry("/my/interviews", "hasRole('要員')|"),
             Map.entry("/my/one-on-ones", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myOneOnOnes')}"),
             Map.entry("/my/surveys", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('mySurveys')}"),
             Map.entry("/my/lifecycle", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myLifecycle')}"),
@@ -241,10 +245,16 @@ class SidebarHeaderLayout899Test {
             Map.entry("/system-config/issuer-profile", "|${allowedMenus != null and allowedMenus.contains('system-config')}"),
             Map.entry("/file-quarantine", "|${allowedMenus != null and allowedMenus.contains('file-quarantine')}"),
             Map.entry("/audit-log", "|${allowedMenus != null and allowedMenus.contains('audit-log')}"),
-            Map.entry("/privacy/holds", "|${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true}"));
+            Map.entry("/privacy/holds", "|${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true}"),
+            Map.entry("/interview/list", "|${allowedMenus != null and allowedMenus.contains('interview')}"),
+            Map.entry("/labor-contract-deadlines", "|${allowedMenus != null and allowedMenus.contains('labor-contract-deadlines')}"),
+            Map.entry("/health", "|${allowedMenus != null and allowedMenus.contains('health-worker')}"),
+            Map.entry("/health/checkups", "|${allowedMenus != null and allowedMenus.contains('health-checkup')}"),
+            Map.entry("/health/doctor-interviews", "|${allowedMenus != null and allowedMenus.contains('health-doctor-interview')}"),
+            Map.entry("/health/stress-checks", "|${allowedMenus != null and allowedMenus.contains('health-stress-check')}"));
 
     @Test
-    @DisplayName("73項目の可視条件（ロール・menu key）が変わっていない")
+    @DisplayName("82項目の可視条件（ロール・menu key）が変わっていない")
     void navItemConditionsAreUnchanged() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         Map<String, String> actual = navItems(sidebar).stream()
@@ -253,7 +263,10 @@ class SidebarHeaderLayout899Test {
                     Matcher sec = Pattern.compile("sec:authorize=\"([^\"]*)\"").matcher(i.attrs());
                     Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
                     return (sec.find() ? sec.group(1) : "") + "|" + (th.find() ? th.group(1) : "");
-                }));
+                }, (a, b) -> a + "\n" + b));
+        // 自分の健康は要員向け（hasRole('要員')）と社内向け（条件なし）の2件が同じhrefで並ぶ
+        assertThat(actual.remove("/profile/health"))
+                .isEqualTo("hasRole('要員')|\n|");
         assertThat(actual).isEqualTo(EXPECTED_CONDITIONS);
     }
 

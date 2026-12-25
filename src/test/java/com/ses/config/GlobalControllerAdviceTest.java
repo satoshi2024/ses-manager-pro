@@ -1,7 +1,14 @@
 package com.ses.config;
 
+import com.ses.entity.SysUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.ModelAttribute;
+
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GlobalControllerAdviceTest {
@@ -52,5 +59,33 @@ class GlobalControllerAdviceTest {
         assertEquals("/compliance-gate", advice.currentNavKey(request));
         request.setRequestURI("/compliance");
         assertEquals("/compliance", advice.currentNavKey(request));
+    }
+
+    // #1280: ヘッダー表示名。CustomErrorController も同じメソッドを呼ぶため、
+    // 消えるとコンパイルが落ち、@ModelAttribute が外れると名前の代わりにログインIDが出る。
+    @Test
+    void ヘッダー表示名は氏名を優先し前後の空白を除く() throws Exception {
+        assertEquals("currentDisplayName", GlobalControllerAdvice.class
+                .getMethod("currentDisplayName", Authentication.class)
+                .getAnnotation(ModelAttribute.class).value());
+        assertEquals("山田 太郎", advice.currentDisplayName(authentication("yamada", " 山田 太郎 ")));
+    }
+
+    @Test
+    void ヘッダー表示名は氏名が空ならログインIDを出す() {
+        assertEquals("yamada", advice.currentDisplayName(authentication("yamada", "  ")));
+        assertEquals("yamada", advice.currentDisplayName(authentication("yamada", null)));
+    }
+
+    @Test
+    void ヘッダー表示名は認証が無ければ空文字を出す() {
+        assertEquals("", advice.currentDisplayName(null));
+    }
+
+    private Authentication authentication(String username, String realName) {
+        SysUser sysUser = new SysUser();
+        sysUser.setUsername(username);
+        sysUser.setRealName(realName);
+        return new UsernamePasswordAuthenticationToken(new LoginUser(sysUser, List.of()), null, List.of());
     }
 }

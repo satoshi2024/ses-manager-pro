@@ -1598,3 +1598,8 @@ INSERT INTO m_dispatch_report_field_layout
   ('default', 2027, 'FORM11', 8, 'FACE_8', '第8面 6月1日現在の状況（続）', 800),
   ('default', 2027, 'FORM11', 9, 'FACE_9', '第9面 6月1日現在の状況（日雇・登録者・保険）', 900),
   ('default', 2027, 'FORM12_2', 1, 'FACE_1', '様式第12号-2 関係派遣先派遣割合', 100);
+
+-- V267（#1258）: 労働条件通知書の交付列。表を作り直すfixtureでもentityと列を合わせる。
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS candidate_id BIGINT;
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS labor_condition_id BIGINT;
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS notice_form VARCHAR(20);

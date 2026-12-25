@@ -453,6 +453,7 @@ class EngineerSelfServicePortalMRegressionTest {
                 "/my/profile",
                 "/my/timesheet",
                 "/my/expenses",
+                "/my/interviews",
                 "/my/one-on-ones",
                 "/my/surveys",
                 "/my/payroll"

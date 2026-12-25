@@ -208,7 +208,9 @@
             IMPORT: 'organization.legalEntity.record.importJob',
             AI: 'organization.legalEntity.record.ai',
             RETENTION: 'organization.legalEntity.record.retention',
-            ISSUER_PROFILE: 'organization.legalEntity.record.issuerProfile'
+            ISSUER_PROFILE: 'organization.legalEntity.record.issuerProfile',
+            BP_ORDER: 'organization.legalEntity.record.bpOrder',
+            LABOR: 'organization.legalEntity.record.labor'
         };
         return message(keys[category] || 'organization.legalEntity.record.other', category);
     }

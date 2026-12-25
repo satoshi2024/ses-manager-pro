@@ -390,6 +390,10 @@ function createKanbanCard(item) {
             <div class="kanban-card-subtitle mb-2 small">
                 <i class="bi bi-building me-1"></i><span class="text-truncate">${SES.escapeHtml(item.customerName || SES.i18n.t('js.kanban.customer_tbd'))}</span>
             </div>
+            ${item.nextInterviewAt ? `<div class="kanban-card-subtitle mb-2 small text-info">
+                <i class="bi bi-calendar-event me-1"></i>${SES.escapeHtml(SES.i18n.t('interview.next', '次の面談'))}: ${SES.escapeHtml(String(item.nextInterviewAt).replace('T', ' ').substring(0, 16))}
+            </div>` : ''}
+            <div class="mb-2"><a class="small" href="/interview/list?subjectType=PROPOSAL&subjectId=${item.id}" onclick="event.stopPropagation()">${SES.escapeHtml(SES.i18n.t('interview.register', '面談を登録'))}</a></div>
             
             <div class="kanban-card-meta">
                 <span class="kanban-card-price">¥${item.proposedUnitPrice != null ? item.proposedUnitPrice.toLocaleString() : '---'}</span>
@@ -519,6 +523,15 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
                     });
                 } else {
                     Toast.success(SES.i18n.t('js.kanban.status.update').replace('{0}', SES.i18n.e('proposalStatus', newStatus)));
+                }
+                if (newStatus === '見送り' || newStatus === '成約') {
+                    $.get('/api/interviews/future-count', { subjectType: 'PROPOSAL', subjectId: proposalId }, function (r) {
+                        if (r.code === 200 && r.data.count > 0
+                                && confirm(SES.i18n.t('interview.cancelFuturePrompt', '先の面談予定が残っています。一緒に取り消しますか？'))) {
+                            SES.api.post('/api/interviews/cancel-future',
+                                { subjectType: 'PROPOSAL', subjectId: Number(proposalId) });
+                        }
+                    });
                 }
             } else {
                 Toast.error(res.message);

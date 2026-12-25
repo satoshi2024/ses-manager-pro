@@ -236,6 +236,8 @@ public class SecurityConfig {
                     "/oauth2/**",
                     "/login/oauth2/**",
                     "/api/webhooks/**",
+                    // 購読用カレンダー（#1256）: 認証なしはこのpath1本だけ。token不一致/停止は同じ404。
+                    "/calendar/feed/*.ics",
                     // ===== Actuator: 監視/K8sプローブの3パスのみ匿名許可（ACC-OPS-P0-001） =====
                     // health と liveness/readiness プローブに限定する。/actuator/env 等は
                     // exposure で未公開かつここでも許可しないため、匿名では到達できない。
@@ -355,7 +357,10 @@ public class SecurityConfig {
                 //   /api/profile/**      ← パスワード変更（ヘッダーに表示・要員も利用）
                 //   /password/change     ← 初回ログイン時のパスワード変更画面（PasswordChangeEnforcementFilter）
                 //   /api/notifications   ← 通知ベル
-                .requestMatchers("/", "/password/change", "/api/profile/**").authenticated()
+                .requestMatchers("/", "/password/change", "/api/profile/**",
+                        "/profile/calendar", "/integrations/calendar/**").authenticated()
+                // 本人の健康（#1260）。要員を含む認証済み全員にこの1本だけ開ける。他の /profile/** は開けない。
+                .requestMatchers(HttpMethod.GET, "/profile/health").authenticated()
                 .requestMatchers("/api/notifications", "/api/notifications/**").authenticated()
                 // #1173: タスクの担当者に要員を選べるのに、要員は /todo・/api/tasks が403で
                 // 頼まれた仕事を見られなかった。要員には自分の分（service側で担当/依頼者=本人に限定）の

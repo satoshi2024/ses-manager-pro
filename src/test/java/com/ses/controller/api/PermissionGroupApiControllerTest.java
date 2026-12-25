@@ -67,7 +67,7 @@ class PermissionGroupApiControllerTest {
                     .andExpect(status().isBadRequest());
         }
         verify(permissionGroupManagementService, org.mockito.Mockito.never()).replaceAssignments(any(), any(), any());
-        verify(permissionGroupManagementService, org.mockito.Mockito.never()).replaceAssignments(any(), any(), any(), any());
+        verify(permissionGroupManagementService, org.mockito.Mockito.never()).replaceAssignments(any(), any(), any(), any(), any());
     }
 
     /** ENT-UI-A 3: 割当の画面は編集の元の割当を送り、照合する方の置換を呼ぶ。 */
@@ -81,6 +81,6 @@ class PermissionGroupApiControllerTest {
 
         verify(permissionGroupManagementService).replaceAssignments(
                 org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.eq(Set.of(10L)),
-                org.mockito.ArgumentMatchers.eq(Set.of(20L)), any());
+                org.mockito.ArgumentMatchers.eq(Set.of(20L)), any(), any());
     }
 }

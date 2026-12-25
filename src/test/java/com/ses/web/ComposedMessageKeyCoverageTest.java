@@ -411,6 +411,35 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("language", "framework", "database", "cloud", "os", "tool", "other"),
                 "engineer-detail.js の SKILL_CATEGORIES 対応表（#830）"));
 
+        // 面談・労働条件・カレンダー（#1254〜#1259）: 値域は各serviceの検証値とbundleのkey
+        registry.put("interview.js|interview.kind.", Entry.domain(
+                Set.of("CLIENT_MEETING", "WORKPLACE_VISIT", "RECRUIT_INTERVIEW", "ONE_ON_ONE"),
+                "InterviewServiceImpl.KINDS"));
+        registry.put("interview.js|interview.status.", Entry.domain(
+                Set.of("ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW"),
+                "InterviewServiceImpl.STATUSES"));
+        // 本人の面談予定（/my/interviews）: 同じ値域を本人画面でも使う
+        registry.put("my-interviews.js|interview.kind.", Entry.domain(
+                Set.of("CLIENT_MEETING", "WORKPLACE_VISIT", "RECRUIT_INTERVIEW", "ONE_ON_ONE"),
+                "InterviewServiceImpl.KINDS"));
+        registry.put("my-interviews.js|interview.status.", Entry.domain(
+                Set.of("ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW"),
+                "InterviewServiceImpl.STATUSES"));
+        registry.put("my-interviews.js|interview.locationType.", Entry.domain(
+                Set.of("ONSITE", "ONLINE", "PHONE"),
+                "InterviewServiceImpl.LOCATION_TYPES"));
+        registry.put("labor-condition.js|laborCondition.reason.", Entry.domain(
+                Set.of("HIRE", "RENEWAL", "CHANGE", "INDEFINITE_CONVERSION", "MIGRATION"),
+                "LaborCondition の revisionReason（labor-condition/card.html の選択肢）"));
+        registry.put("labor-condition.js|laborCondition.term.", Entry.domainWith(
+                Set.of("INDEFINITE", "FIXED_TERM"), "LaborCondition.TERM_*", "item.termType || ''"));
+        registry.put("labor-contract-deadlines.js|laborDeadline.decision.", Entry.domain(
+                Set.of("RENEW", "NOT_RENEW", "UNDER_REVIEW"),
+                "LaborDeadlineServiceImpl.saveDecision の decision 検証値"));
+        registry.put("profile-calendar.js|calendar.status.", Entry.domain(
+                Set.of("CONNECTED", "DISCONNECTED", "RECONNECT_REQUIRED", "ERROR"),
+                "UserCalendarConnection.status（CalendarConnectionServiceImpl）"));
+
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));

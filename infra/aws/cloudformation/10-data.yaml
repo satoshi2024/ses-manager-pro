@@ -1082,6 +1082,21 @@ Resources:
         PasswordLength: 64
         ExcludePunctuation: true
 
+  # カレンダー連携を使わない間も作っておく（使い始めた後に止めても、値を失わないようにする）
+  CalendarTokenKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/CALENDAR_TOKEN_ENCRYPTION_KEY
+      Description: Generated. Encrypts the calendar tokens
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: CALENDAR_TOKEN_ENCRYPTION_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
   # ---- 追加の機能の鍵（使う時だけ作る。作った後は消さない） ----
   ImportRowReferenceKeySecret:
     Type: AWS::SecretsManager::Secret
@@ -1229,6 +1244,24 @@ Resources:
     Properties:
       Name: !Sub ${AWS::StackName}/freee
       Description: Enter by hand when freee is used - JSON key client_secret
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
+  CalendarGoogleSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/calendar-google
+      Description: Enter by hand when the Google calendar is used - JSON key client_secret
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
+  CalendarMicrosoftSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/calendar-microsoft
+      Description: Enter by hand when the Microsoft calendar is used - JSON key client_secret
       KmsKeyId: !GetAtt SecretsKey.Arn
 
   IntegrationTruststoreSecret:
@@ -1395,6 +1428,10 @@ Outputs:
     Value: !Ref FreeeTokenKeySecret
     Export:
       Name: !Sub ${AWS::StackName}-FreeeTokenKeySecretArn
+  CalendarTokenKeySecretArn:
+    Value: !Ref CalendarTokenKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CalendarTokenKeySecretArn
   AppDatabaseSecretArn:
     Value: !Ref AppDatabaseSecret
     Export:
@@ -1426,6 +1463,16 @@ Outputs:
     Value: !Ref FreeeSecret
     Export:
       Name: !Sub ${AWS::StackName}-FreeeSecretArn
+  CalendarGoogleSecretArn:
+    Description: Google カレンダーの client secret を入れる secret
+    Value: !Ref CalendarGoogleSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CalendarGoogleSecretArn
+  CalendarMicrosoftSecretArn:
+    Description: Microsoft カレンダーの client secret を入れる secret
+    Value: !Ref CalendarMicrosoftSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CalendarMicrosoftSecretArn
   ImportRowReferenceKeySecretArn:
     Condition: UseDataImport
     Value: !Ref ImportRowReferenceKeySecret

@@ -125,7 +125,7 @@ AWS の管理する WAF の規則、AWS Config 等。
 1. VPC と subnet を選び、DB の大きさを決めて作ります（20〜30 分ほど掛かります）。
 2. 出力の `DbHost`・`DbMasterSecretArn` を控えます。
 3. 5 章のとおりに、人が入れる秘密の値を入れます。
-4. 自動で作られた 13 個の値に、**元の値だと分かる label を付けます**（label の付いた版は消されません。5 章の「前の値に戻す」で使います）。
+4. 自動で作られた 14 個の値に、**元の値だと分かる label を付けます**（label の付いた版は消されません。5 章の「前の値に戻す」で使います）。
    更新を 1 回もしないうちに、CloudShell で行います。
 
    ```bash
@@ -133,6 +133,7 @@ AWS の管理する WAF の規則、AWS Config 等。
    for s in app/BATCH_TOKEN_SECRET app/SESSION_HASH_KEY app/MFA_ENCRYPTION_KEY app/PWA_CONTEXT_SECRET \
      app/BP_BANK_ACCOUNT_ENCRYPTION_KEY app/CERTIFICATION_NUMBER_CRYPTO_KEYS_V1 app/COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1 \
      app/COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1 app/METRICS_SCRAPER_PASSWORD app/FREEE_TOKEN_ENCRYPTION_KEY \
+     app/CALENDAR_TOKEN_ENCRYPTION_KEY \
      db-app db-migrator initial-admin; do
      v=$(aws secretsmanager list-secret-version-ids --secret-id "$DATA/$s" \
        --query "Versions[?contains(VersionStages,'AWSCURRENT')].VersionId" --output text)
@@ -141,7 +142,7 @@ AWS の管理する WAF の規則、AWS Config 等。
    done
    ```
 
-   13 個の名前が出れば終わりです。この label は外しません（既に別の版に付いている時は、命令が失敗して付け替わりません）。
+   14 個の名前が出れば終わりです。この label は外しません（既に別の版に付いている時は、命令が失敗して付け替わりません）。
    使う時だけ作る値（7.6）は、作った時に同じ label を付けます（7.6 の命令）。
 
 ### 3.4 20-registry
@@ -394,6 +395,13 @@ parameter はありません。
 | `FreeeEnabled` | `false` | freee と連携するか |
 | `FreeeClientId` | 空 | freee の client id |
 | `FreeeRedirectUri` | 空 | freee に登録した redirect URI |
+| `CalendarGoogleEnabled` | `false` | Google カレンダーと連携するか（`true` の時は下の 2 つも必須。client secret は `calendar-google` の secret に入れる） |
+| `CalendarGoogleClientId` | 空 | Google カレンダーの client id |
+| `CalendarGoogleRedirectUri` | 空 | Google に登録した redirect URI |
+| `CalendarMicrosoftEnabled` | `false` | Microsoft カレンダーと連携するか（`true` の時は下の 2 つも必須。client secret は `calendar-microsoft` の secret に入れる） |
+| `CalendarMicrosoftClientId` | 空 | Microsoft カレンダーの client id |
+| `CalendarMicrosoftRedirectUri` | 空 | Microsoft に登録した redirect URI |
+| `AppBaseUrl` | 空 | 購読URLの組み立てに使う公開 origin。購読URLを発行する前に必ず設定する（空では相対pathになり外部から開けない） |
 | `ClamavPrivateMirror` | 空 | 社内の署名の mirror（443 番） |
 | `ClamavProxyServer` | 空 | 署名の取得に使う、認証の無い proxy |
 | `ClamavProxyPort` | 空 | 上の proxy の port |
@@ -458,6 +466,7 @@ file は隔離されます。file を保存しない画面と操作は、その�
 | `app/COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1` | 自動 | `COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1` |
 | `app/METRICS_SCRAPER_PASSWORD` | 自動 | `METRICS_SCRAPER_PASSWORD` |
 | `app/FREEE_TOKEN_ENCRYPTION_KEY` | 自動 | `FREEE_TOKEN_ENCRYPTION_KEY` |
+| `app/CALENDAR_TOKEN_ENCRYPTION_KEY` | 自動。**失うと、カレンダー連携の token が読めなくなる** | `CALENDAR_TOKEN_ENCRYPTION_KEY` |
 | `app/IMPORT_ROW_REFERENCE_HMAC_KEY` | 自動（データの一括取込を使う時だけ作る） | `IMPORT_ROW_REFERENCE_HMAC_KEY` |
 | `app/INTEGRATION_HUB_PUBLIC_ID_KEY` | 自動（外部システムを使う時だけ作る） | `INTEGRATION_HUB_PUBLIC_ID_KEY` |
 | `app/INTEGRATION_HUB_CRYPTO_KEYS_V1` | 自動（外部システムを使う時だけ作る）。**失うと、外部システムの接続の情報が読めなくなる** | `INTEGRATION_HUB_CRYPTO_KEYS_V1` |
@@ -469,6 +478,8 @@ file は隔離されます。file を保存しない画面と操作は、その�
 | `oidc` | **人が入れる（`LoginMode` が `OIDC` の時。`LOCAL` なら空のまま）** | `client_id`・`client_secret` |
 | `smtp` | **人が入れる（mail を使う時）** | `username`・`password` |
 | `freee` | **人が入れる（freee を使う時）** | `client_secret` |
+| `calendar-google` | **人が入れる（Google カレンダーを使う時）** | `client_secret` |
+| `calendar-microsoft` | **人が入れる（Microsoft カレンダーを使う時）** | `client_secret` |
 | `integration-truststore` | **人が入れる（外部システムへ送信する時だけ作る）** | `password`（`PartnerTruststoreFile` の file の password） |
 
 15-hold-journal（使う時だけ）の秘密の値は、名前が `<15-hold-journal の名前>/…` で、その stack の鍵で暗号化します。
@@ -995,7 +1006,7 @@ login の失敗・lock・二段階認証の失敗などの数（計測値の名�
 ## 11. 費用の注意
 
 使っていなくても掛かる主な費用: RDS（2 つの AZ で 2 台分）と storage、NAT gateway（`PerAz` は 2 つ）、Fargate の task、ALB、WAF、EFS と backup、
-Secrets Manager（既定で 17 個と、DB の管理者の 1 個）、KMS の鍵（3 つ）、CloudWatch の警報（24 個。うち 1 個は保全の記録の DB を使う時だけ）と
+Secrets Manager（既定で 20 個と、DB の管理者の 1 個）、KMS の鍵（3 つ）、CloudWatch の警報（24 個。うち 1 個は保全の記録の DB を使う時だけ）と
 log の保存。金額は AWS の見積りの道具で確かめてください。
 
 - 追加の機能で増える費用は 7.6 の表のとおりです（保全の記録の DB は、DB 1 台・鍵 1 つ・秘密の値 3 個・backup が増えます）。使わない時は増えません。
@@ -1044,7 +1055,7 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 3 章の順に作り、次を確かめます（番号の順が、先に確かめたい順です）。
 
 1. 10-data: 作成が通る。RDS の画面で、parameter group が「同期中」、版が 8.4.13、公開なし、暗号化あり、自動 backup 35 日、削除の保護あり。
-   AWS Backup の割当てができている。Secrets Manager の画面で、自動の 13 個に値があり、`oidc`・`smtp`・`freee` に値が無い。
+   AWS Backup の割当てができている。Secrets Manager の画面で、自動の 14 個に値があり、`oidc`・`smtp`・`freee`・`calendar-google`・`calendar-microsoft` に値が無い。
 2. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
    「変更」が出ることも見る）。`DbSubnetA` と `DbSubnetB` を入れ替えた変更セットで、DB が「置換」にならないことを見る（実行はしない）。
    `get-stack-policy` で、貼った policy が見える（7.5）。貼る前の `get-stack-policy` の出力（`None` か）も記録する。

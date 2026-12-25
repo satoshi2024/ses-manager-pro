@@ -44,6 +44,11 @@ public class OneOnOneApiController {
     @PostMapping("/{id}/schedule")
     public ApiResult<OneOnOneRequestService.OneOnOneDto> schedule(@PathVariable Long id,
                                                                   @RequestBody ScheduleRequest request) {
+        if (request != null && request.getStartAt() != null) {
+            return ApiResult.success(oneOnOneService.schedule(id, request.getStartAt(),
+                    request.getDurationMinutes(), request.getLocationType(),
+                    request.getLocationText(), request.getMeetingUrl()));
+        }
         return ApiResult.success(oneOnOneService.schedule(id,
                 request == null ? null : request.getScheduledAt()));
     }
@@ -72,6 +77,22 @@ public class OneOnOneApiController {
 
     public static class ScheduleRequest {
         private LocalDate scheduledAt;
+        private java.time.LocalDateTime startAt;
+        private Integer durationMinutes;
+        private String locationType;
+        private String locationText;
+        private String meetingUrl;
+
+        public java.time.LocalDateTime getStartAt() { return startAt; }
+        public void setStartAt(java.time.LocalDateTime startAt) { this.startAt = startAt; }
+        public Integer getDurationMinutes() { return durationMinutes; }
+        public void setDurationMinutes(Integer durationMinutes) { this.durationMinutes = durationMinutes; }
+        public String getLocationType() { return locationType; }
+        public void setLocationType(String locationType) { this.locationType = locationType; }
+        public String getLocationText() { return locationText; }
+        public void setLocationText(String locationText) { this.locationText = locationText; }
+        public String getMeetingUrl() { return meetingUrl; }
+        public void setMeetingUrl(String meetingUrl) { this.meetingUrl = meetingUrl; }
 
         public LocalDate getScheduledAt() {
             return scheduledAt;
