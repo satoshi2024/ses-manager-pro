@@ -388,14 +388,23 @@ public class PortalBpServiceImpl implements PortalBpService {
         String tenantId = tenantId();
         return documentLinkMapper.findDocumentIdsByTargetForTenant(tenantId, LINK_TARGET_BP_PAYMENT, paymentId).stream()
                 .map(documentId -> {
-                    DocumentVersion latest = documentVersionMapper.findLatestByTenantAndDocumentId(tenantId, documentId);
                     com.ses.entity.Document doc = documentMapper.selectOne(new LambdaQueryWrapper<com.ses.entity.Document>()
                             .eq(com.ses.entity.Document::getId, documentId)
                             .eq(com.ses.entity.Document::getTenantId, tenantId));
+                    // 健康の文書は提出物の一覧にも出さない（#1439同型）。
+                    // 誤ってlinkされた行が残っていても、題名・ファイル名を
+                    // BPポータルの利用者へ見せない。
+                    if (doc == null || doc.getDocumentType() == null
+                            || doc.getDocumentType().startsWith("HEALTH")) {
+                        return null;
+                    }
+                    DocumentVersion latest = documentVersionMapper.findLatestByTenantAndDocumentId(tenantId, documentId);
                     boolean clean = latest != null && "CLEAN".equals(latest.getScanStatus());
-                    return toSubmissionDto(documentId, doc == null ? null : doc.getTitle(),
+                    return toSubmissionDto(documentId, doc.getTitle(),
                             latest == null ? null : latest.getOriginalName(), clean);
-                }).toList();
+                })
+                .filter(java.util.Objects::nonNull)
+                .toList();
     }
 
     @Override

@@ -973,6 +973,67 @@ class LaborConditionApiTest {
 
     @Test
     @WithMockUser(roles = "HR")
+    void 社労士の確認日を入れた後に作り直すと見本でない新しい通知書が渡される() throws Exception {
+        // #1436
+        long engineerId = insertEngineer("契約社員");
+        long id = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));
+        jdbcTemplate.update("DELETE FROM m_system_config "
+                + "WHERE config_key='labor-notice.form.reviewed-date'");
+        String sampleNotice = mockMvc.perform(post("/api/labor-conditions/" + id + "/notice")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long sampleDeliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(sampleNotice).path("data").path("deliveryId").asLong();
+        long sampleDocumentId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(sampleNotice).path("data").path("documentId").asLong();
+
+        jdbcTemplate.update("INSERT INTO m_system_config (config_key, config_value, description) "
+                + "VALUES ('labor-notice.form.reviewed-date', '2026-12-20', 'test')");
+        String reviewedNotice = mockMvc.perform(post("/api/labor-conditions/" + id + "/notice")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long reviewedDeliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(reviewedNotice).path("data").path("deliveryId").asLong();
+        long reviewedDocumentId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(reviewedNotice).path("data").path("documentId").asLong();
+        org.junit.jupiter.api.Assertions.assertNotEquals(sampleDeliveryId, reviewedDeliveryId,
+                "確認日を入れた後は前の見本の交付記録を返さない");
+        org.junit.jupiter.api.Assertions.assertNotEquals(sampleDocumentId, reviewedDocumentId,
+                "文書台帳も見本でない新しい文書を返す");
+        assertEquals(2L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_document_delivery WHERE labor_condition_id=?",
+                Long.class, id).longValue(), "前の見本のPDFはそのまま残る");
+
+        // 同じ状態で作り直しても増えない。
+        mockMvc.perform(post("/api/labor-conditions/" + id + "/notice").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deliveryId").value(reviewedDeliveryId));
+
+        // 様式の版を変えたときも作り直す。
+        jdbcTemplate.update("DELETE FROM m_system_config "
+                + "WHERE config_key='compliance.template.LABOR_CONDITION_NOTICE.version'");
+        jdbcTemplate.update("INSERT INTO m_system_config (config_key, config_value, description) "
+                + "VALUES ('compliance.template.LABOR_CONDITION_NOTICE.version', '2', 'test')");
+        String v2Notice = mockMvc.perform(post("/api/labor-conditions/" + id + "/notice")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryMethod\":\"PAPER\",\"formType\":\"GENERAL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.templateVersion").value("2"))
+                .andReturn().getResponse().getContentAsString();
+        long v2DeliveryId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(v2Notice).path("data").path("deliveryId").asLong();
+        org.junit.jupiter.api.Assertions.assertNotEquals(reviewedDeliveryId, v2DeliveryId,
+                "様式の版を変えたら前の様式のPDFを返さない");
+    }
+
+    @Test
+    @WithMockUser(roles = "HR")
     void 電子交付の希望確認は書面の渡し直しで消えず未来日と不正メールとアカウント無し画面交付は断る() throws Exception {
         long engineerId = insertEngineer("契約社員");
         long id = createAndConfirm(fullBody("engineerId", engineerId, "HIRE"));

@@ -277,7 +277,10 @@ public final class SafeErrorPolicy {
             Map.entry("error.survey.answerRequiredForQuestion", java.util.List.of(ARG_LABEL)),
             Map.entry("error.survey.invalidAnswerForQuestion", java.util.List.of(ARG_LABEL)),
             Map.entry("error.mail.unresolvedVariables", java.util.List.of(ARG_VARIABLE_LIST)),
-            Map.entry("error.emailTemplate.unknownVariable", java.util.List.of(ARG_VARIABLE_LIST)));
+            Map.entry("error.emailTemplate.unknownVariable", java.util.List.of(ARG_VARIABLE_LIST)),
+            // 入力検証（#1437）。差し込み値はサーバ固定の項目codeと上限文字数（数値）だけ。
+            Map.entry("error.validation.fieldInvalid", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.validation.fieldTooLong", java.util.List.of(ARG_CODE_LIST)));
 
     /**
      * 差し込み値が行番号・対象者IDなどの数値だけであるkey（PR #1424 review 高5）。

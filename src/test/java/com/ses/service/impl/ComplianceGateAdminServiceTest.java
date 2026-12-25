@@ -509,6 +509,10 @@ class ComplianceGateAdminServiceTest {
             return new Long[]{910001L, existing};
         }
         String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        // 根拠文書は親文書と版の組で存在する（#1439で親文書の種別も確かめる）。
+        jdbcTemplate.update("INSERT INTO t_document "
+                + "(id, tenant_id, document_type, title, direction, status) "
+                + "VALUES (910001, 'default', 'OTHER', 'evidence', 'INTERNAL', 'DRAFT')");
         jdbcTemplate.update("INSERT INTO t_document_version "
                 + "(tenant_id, document_id, version_no, storage_key, original_name, content_type, "
                 + "size_bytes, sha256, source_type, business_key, version_discriminator, scan_status, created_by) "

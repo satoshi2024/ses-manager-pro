@@ -56,6 +56,137 @@ public final class HealthApiControllers {
         }
     }
 
+    // ------------------------------------------------------------ 入力の解析（#1437）
+    // Mapで受ける入口は、無い値・文字の番号・大きすぎる数・形の違う日付を
+    // NumberFormatException等の500にせず、項目名つき400で断る。
+
+    private static com.ses.common.exception.BusinessException fieldInvalid(String field) {
+        return com.ses.common.exception.BusinessException.of(400, "error.validation.fieldInvalid", field);
+    }
+
+    private static Object value(Map<String, Object> body, String field) {
+        return body == null ? null : body.get(field);
+    }
+
+    /** 整数として読める値だけを通す。数値型は小数・範囲外を、文字列は数字以外を断る。 */
+    private static Long parseLong(Object raw, String field) {
+        if (raw instanceof Number number) {
+            try {
+                return new java.math.BigDecimal(number.toString()).longValueExact();
+            } catch (RuntimeException e) {
+                throw fieldInvalid(field);
+            }
+        }
+        if (raw instanceof String text && !text.isBlank()) {
+            try {
+                return Long.valueOf(text.trim());
+            } catch (NumberFormatException e) {
+                throw fieldInvalid(field);
+            }
+        }
+        throw fieldInvalid(field);
+    }
+
+    private static Long requiredLong(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        if (raw == null) {
+            throw fieldInvalid(field);
+        }
+        return parseLong(raw, field);
+    }
+
+    private static Long optionalLong(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        return raw == null ? null : parseLong(raw, field);
+    }
+
+    private static Integer optionalInt(Map<String, Object> body, String field) {
+        Long parsed = optionalLong(body, field);
+        if (parsed == null) {
+            return null;
+        }
+        if (parsed < Integer.MIN_VALUE || parsed > Integer.MAX_VALUE) {
+            throw fieldInvalid(field);
+        }
+        return parsed.intValue();
+    }
+
+    /** 年度はDBのDATE・年度計算で溢れない範囲だけを通す。 */
+    private static Integer optionalFiscalYear(Map<String, Object> body, String field) {
+        Integer year = optionalInt(body, field);
+        if (year != null && (year < 1900 || year > 2200)) {
+            throw fieldInvalid(field);
+        }
+        return year;
+    }
+
+    private static LocalDate requiredDate(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        if (raw instanceof String text && !text.isBlank()) {
+            try {
+                LocalDate date = LocalDate.parse(text.trim());
+                if (date.getYear() < 1900 || date.getYear() > 2200) {
+                    throw fieldInvalid(field);
+                }
+                return date;
+            } catch (java.time.format.DateTimeParseException e) {
+                throw fieldInvalid(field);
+            }
+        }
+        throw fieldInvalid(field);
+    }
+
+    private static YearMonth optionalYearMonth(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof String text && !text.isBlank()) {
+            try {
+                YearMonth month = YearMonth.parse(text.trim());
+                if (month.getYear() < 1900 || month.getYear() > 2200) {
+                    throw fieldInvalid(field);
+                }
+                return month;
+            } catch (java.time.format.DateTimeParseException e) {
+                throw fieldInvalid(field);
+            }
+        }
+        throw fieldInvalid(field);
+    }
+
+    /** 文字列でない値は「null」等の文字に化けさせず断る。無い値はnullのまま渡す。 */
+    private static String optionalString(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof String text) {
+            return text;
+        }
+        throw fieldInvalid(field);
+    }
+
+    /** 欠落をfalseに化けさせると意味が変わる入口（提出の確認など）用。 */
+    private static boolean requiredBoolean(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        if (raw instanceof Boolean flag) {
+            return flag;
+        }
+        throw fieldInvalid(field);
+    }
+
+    private static boolean optionalBoolean(Map<String, Object> body, String field) {
+        Object raw = value(body, field);
+        if (raw == null) {
+            return false;
+        }
+        if (raw instanceof Boolean flag) {
+            return flag;
+        }
+        throw fieldInvalid(field);
+    }
+
     static ResponseEntity<InputStreamResource> pdf(InputStream in, String name) {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"")
@@ -83,7 +214,10 @@ public final class HealthApiControllers {
         @PutMapping("/workplaces/{id}")
         public ApiResult<LaborWorkplace> updateWorkplace(@PathVariable Long id,
                                                          @RequestBody LaborWorkplace input) {
-            input.setId(id);
+            // 本文がnullでも500にせず、serviceの必須検証（400）へ寄せる（#1437同型）。
+            if (input != null) {
+                input.setId(id);
+            }
             return ApiResult.success(health.saveWorkplace(input));
         }
 
@@ -132,7 +266,9 @@ public final class HealthApiControllers {
 
         @PutMapping("/{id}")
         public ApiResult<HealthWorker> updateWorker(@PathVariable Long id, @RequestBody HealthWorker input) {
-            input.setId(id);
+            if (input != null) {
+                input.setId(id);
+            }
             return ApiResult.success(health.saveWorker(input));
         }
 
@@ -186,11 +322,9 @@ public final class HealthApiControllers {
 
         @PostMapping("/plan")
         public ApiResult<Map<String, Integer>> createPlan(@RequestBody Map<String, Object> body) {
-            Long workplaceId = body.get("workplaceId") == null ? null
-                    : Long.valueOf(String.valueOf(body.get("workplaceId")));
-            Integer fiscalYear = body.get("fiscalYear") == null ? null
-                    : Integer.valueOf(String.valueOf(body.get("fiscalYear")));
-            String type = body.get("checkupType") == null ? null : String.valueOf(body.get("checkupType"));
+            Long workplaceId = optionalLong(body, "workplaceId");
+            Integer fiscalYear = optionalFiscalYear(body, "fiscalYear");
+            String type = optionalString(body, "checkupType");
             return ApiResult.success(Map.of("created", health.createCheckupPlan(workplaceId, fiscalYear, type)));
         }
 
@@ -204,11 +338,18 @@ public final class HealthApiControllers {
 
         @PostMapping
         public ApiResult<HealthCheckup> save(@RequestBody SaveRequest request) {
+            // checkupが無い本文はNullPointerExceptionでなく400で断る（#1437）。
+            if (request == null || request.checkup() == null) {
+                throw com.ses.common.exception.BusinessException.of(400, "error.health.checkupInvalid");
+            }
             return ApiResult.success(health.saveCheckup(request.checkup(), request.items(), null));
         }
 
         @PutMapping("/{id}")
         public ApiResult<HealthCheckup> update(@PathVariable Long id, @RequestBody SaveRequest request) {
+            if (request == null || request.checkup() == null) {
+                throw com.ses.common.exception.BusinessException.of(400, "error.health.checkupInvalid");
+            }
             request.checkup().setId(id);
             return ApiResult.success(health.saveCheckup(request.checkup(), request.items(), null));
         }
@@ -244,7 +385,8 @@ public final class HealthApiControllers {
         @PostMapping("/{id}/confirm-submission")
         public ApiResult<HealthCheckup> confirmSubmission(@PathVariable Long id,
                                                           @RequestBody Map<String, Object> body) {
-            boolean confirm = Boolean.TRUE.equals(body.get("confirm"));
+            // 真偽値でない値は「確認しない」に化けさせず400で断る（#1437同型）。
+            boolean confirm = requiredBoolean(body, "confirm");
             return ApiResult.success(health.confirmSubmittedDocument(id, confirm));
         }
 
@@ -273,17 +415,17 @@ public final class HealthApiControllers {
         @PostMapping("/report-submitted")
         public ApiResult<Boolean> reportSubmitted(@RequestBody Map<String, Object> body) {
             health.recordCheckupReportSubmitted(
-                    Long.valueOf(String.valueOf(body.get("workplaceId"))),
-                    body.get("fiscalYear") == null ? null : Integer.valueOf(String.valueOf(body.get("fiscalYear"))),
-                    LocalDate.parse(String.valueOf(body.get("submittedDate"))));
+                    requiredLong(body, "workplaceId"),
+                    optionalFiscalYear(body, "fiscalYear"),
+                    requiredDate(body, "submittedDate"));
             return ApiResult.success(true);
         }
 
         @PostMapping("/{id}/share-restriction")
         public ApiResult<Boolean> shareRestriction(@PathVariable Long id,
                                                    @RequestBody Map<String, Object> body) {
-            health.shareRestriction(id, Long.valueOf(String.valueOf(body.get("managerUserId"))),
-                    String.valueOf(body.get("restrictionNote")));
+            health.shareRestriction(id, requiredLong(body, "managerUserId"),
+                    optionalString(body, "restrictionNote"));
             return ApiResult.success(true);
         }
     }
@@ -315,9 +457,9 @@ public final class HealthApiControllers {
 
         @PostMapping("/create")
         public ApiResult<DoctorInterview> create(@RequestBody Map<String, Object> body) {
-            Long workerId = Long.valueOf(String.valueOf(body.get("workerId")));
-            YearMonth month = body.get("month") == null ? null : YearMonth.parse(String.valueOf(body.get("month")));
-            boolean notify = Boolean.TRUE.equals(body.get("notifyWorker"));
+            Long workerId = requiredLong(body, "workerId");
+            YearMonth month = optionalYearMonth(body, "month");
+            boolean notify = optionalBoolean(body, "notifyWorker");
             return ApiResult.success(health.createInterview(workerId, month, notify));
         }
 
@@ -333,7 +475,9 @@ public final class HealthApiControllers {
 
         @PutMapping("/{id}")
         public ApiResult<DoctorInterview> update(@PathVariable Long id, @RequestBody DoctorInterview input) {
-            input.setId(id);
+            if (input != null) {
+                input.setId(id);
+            }
             return ApiResult.success(health.saveInterview(input, null));
         }
 
@@ -394,7 +538,9 @@ public final class HealthApiControllers {
 
         @PutMapping("/{id}")
         public ApiResult<StressCheckRound> update(@PathVariable Long id, @RequestBody StressCheckRound input) {
-            input.setId(id);
+            if (input != null) {
+                input.setId(id);
+            }
             return ApiResult.success(health.saveStressRound(input, null));
         }
 
@@ -413,7 +559,7 @@ public final class HealthApiControllers {
         public ApiResult<HealthDtos.StressInviteResult> invite(
                 @PathVariable Long id,
                 @RequestBody(required = false) Map<String, Object> body) {
-            boolean reminderOnly = body != null && Boolean.TRUE.equals(body.get("reminderOnly"));
+            boolean reminderOnly = optionalBoolean(body, "reminderOnly");
             return ApiResult.success(health.inviteStressTargets(id, reminderOnly));
         }
 
@@ -426,6 +572,9 @@ public final class HealthApiControllers {
         @PostMapping("/{id}/group-analyses")
         public ApiResult<StressCheckGroupAnalysis> saveGroupAnalysis(
                 @PathVariable Long id, @RequestBody StressCheckGroupAnalysis input) {
+            if (input == null) {
+                throw com.ses.common.exception.BusinessException.of(400, "error.health.groupAnalysisInvalid");
+            }
             input.setRoundId(id);
             return ApiResult.success(health.saveGroupAnalysis(input, null));
         }
@@ -451,8 +600,14 @@ public final class HealthApiControllers {
         @PostMapping("/group-analyses/{analysisId}/viewers")
         public ApiResult<Boolean> grantViewer(@PathVariable Long analysisId,
                                               @RequestBody Map<String, Object> body) {
-            health.grantGroupViewer(analysisId, Long.valueOf(String.valueOf(body.get("userId"))),
-                    LocalDate.parse(String.valueOf(body.get("expiresOn"))));
+            health.grantGroupViewer(analysisId, requiredLong(body, "userId"),
+                    requiredDate(body, "expiresOn"));
+            return ApiResult.success(true);
+        }
+
+        @DeleteMapping("/group-analyses/{analysisId}/viewers/{userId}")
+        public ApiResult<Boolean> revokeViewer(@PathVariable Long analysisId, @PathVariable Long userId) {
+            health.revokeGroupViewer(analysisId, userId);
             return ApiResult.success(true);
         }
 
@@ -464,7 +619,7 @@ public final class HealthApiControllers {
         @PostMapping("/{id}/report-submitted")
         public ApiResult<Boolean> reportSubmitted(@PathVariable Long id,
                                                   @RequestBody Map<String, Object> body) {
-            health.recordStressReportSubmitted(id, LocalDate.parse(String.valueOf(body.get("submittedDate"))));
+            health.recordStressReportSubmitted(id, requiredDate(body, "submittedDate"));
             return ApiResult.success(true);
         }
     }
@@ -496,12 +651,9 @@ public final class HealthApiControllers {
         @PostMapping("/interviews/request")
         public ApiResult<DoctorInterview> requestInterview(
                 @RequestBody(required = false) Map<String, Object> body) {
-            Long interviewId = body == null || body.get("interviewId") == null ? null
-                    : Long.valueOf(String.valueOf(body.get("interviewId")));
-            String trigger = body == null || body.get("triggerType") == null ? null
-                    : String.valueOf(body.get("triggerType"));
-            Long roundId = body == null || body.get("stressRoundId") == null ? null
-                    : Long.valueOf(String.valueOf(body.get("stressRoundId")));
+            Long interviewId = optionalLong(body, "interviewId");
+            String trigger = optionalString(body, "triggerType");
+            Long roundId = optionalLong(body, "stressRoundId");
             return ApiResult.success(health.requestOwnInterview(interviewId, trigger, roundId));
         }
     }

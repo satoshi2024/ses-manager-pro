@@ -84,10 +84,24 @@ public final class HealthDtos {
                                 LocalDate implementDueDate, LocalDate opinionDueDate) {
     }
 
+    /** 集団分析の閲覧者（#1428）。だれに・いつまで見せているかを担当者が確かめ、取り消せるようにする。 */
+    public record GroupViewerView(Long analysisId, Long userId, String userName, LocalDate expiresOn) {
+    }
+
     public record StressRoundView(StressCheckRound round, String workplaceName, String obligation,
                                   boolean reportRequired, List<String> missingSteps,
                                   List<StressCheckTarget> targets, Map<Long, String> workerNames,
-                                  List<StressCheckGroupAnalysis> groupAnalyses) {
+                                  List<StressCheckGroupAnalysis> groupAnalyses,
+                                  List<GroupViewerView> groupViewers,
+                                  List<Long> openableGroupAnalysisIds) {
+    }
+
+    /**
+     * 自分が開ける集団分析（#1429）。健康情報の担当者か、期限付きで指名された人だけに出る。
+     * expiresOn は指名された人の期限（担当者は null）。
+     */
+    public record GroupAnalysisAccessView(Long analysisId, String groupName, Integer fiscalYear,
+                                          String workplaceName, LocalDate expiresOn) {
     }
 
     /** ストレスチェック報告の数字。reportRequired は人数未入力なら null（要らないと言い切らない）。 */
@@ -99,7 +113,8 @@ public final class HealthDtos {
     /** 本人の画面。自分の分だけ。 */
     public record ProfileHealthView(HealthWorker worker, List<CheckupView> checkups,
                                     List<InterviewView> interviews, List<StressTargetView> stressTargets,
-                                    List<HealthAccessLog> accessLogs) {
+                                    List<HealthAccessLog> accessLogs,
+                                    List<GroupAnalysisAccessView> groupAnalyses) {
     }
 
     public record StressTargetView(StressCheckTarget target, Integer fiscalYear,

@@ -465,6 +465,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             throw BusinessException.of(400, "error.document.invalidRequest");
         }
         Document doc = getDocumentOrThrow(documentId);
+        // 健康の文書へ台帳経由で版を足させない（#1439同型）。足せると、
+        // 健康APIで開く最新版が差し替わる。健康の文書は登録のたびに
+        // 新しい文書を作る経路だけを使う。
+        if (doc.getDocumentType() != null && doc.getDocumentType().startsWith("HEALTH")) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
         String tenantId = currentTenant(request);
         if (!tenantId.equals(doc.getTenantId())) {
             throw BusinessException.of(404, "error.document.notFound");
@@ -635,6 +641,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @Transactional(rollbackFor = Exception.class)
     public void link(Long documentId, String targetType, Long targetId) {
         Document doc = getDocumentOrThrow(documentId);
+        // 健康の文書は台帳経由で他の対象へ付けられない（#1439同型）。
+        // 詳細・downloadと同じく403で断る。
+        if (doc.getDocumentType() != null && doc.getDocumentType().startsWith("HEALTH")) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
         // 文書行のX lock → link挿入 → 証跡利用可否epochの増分（NF01 F3）。tenantは文書行の値を使う。
         documentLinkCommandService.link(doc.getTenantId(), doc.getId(), targetType, targetId);
     }

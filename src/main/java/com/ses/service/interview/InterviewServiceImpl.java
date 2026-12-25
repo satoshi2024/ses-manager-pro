@@ -388,6 +388,8 @@ public class InterviewServiceImpl implements InterviewService {
         boolean participantsChanged = request.participants() != null
                 && !participantKeys(participantsOf(schedule.getId()))
                         .equals(participantInputKeys(request.participants()));
+        boolean organizerChanged = request.organizerUserId() != null
+                && !Objects.equals(schedule.getOrganizerUserId(), request.organizerUserId());
         applyRequest(schedule, request, false);
         validate(schedule);
         if (timeOrPlaceChanged) {
@@ -405,6 +407,11 @@ public class InterviewServiceImpl implements InterviewService {
         if ("CONFIRMED".equals(schedule.getStatus())
                 && (timeOrPlaceChanged || participantsChanged)) {
             notifyParticipants(schedule, "INTERVIEW_CHANGED");
+        }
+        // 担当者だけを替えた保存でも外部カレンダーをそろえる（#1425）。
+        // 前の担当者の予定を取り消し、新しい担当者へ積むのは enqueueSync 側。
+        if ("CONFIRMED".equals(schedule.getStatus())
+                && (timeOrPlaceChanged || participantsChanged || organizerChanged)) {
             enqueueSync(schedule, false);
         }
         return toDto(requireVisible(id), warnings(schedule));
@@ -597,10 +604,12 @@ public class InterviewServiceImpl implements InterviewService {
 
     private void validate(InterviewSchedule s) {
         // どの欄が足りないか分かる文で断る（#1328）。
-        if (!SUBJECT_TYPES.contains(s.getSubjectType()) || s.getSubjectId() == null) {
+        // Set.of は contains(null) で落ちるため、空の本文は先にnullで断る（#1437）。
+        if (s.getSubjectType() == null || !SUBJECT_TYPES.contains(s.getSubjectType())
+                || s.getSubjectId() == null) {
             throw BusinessException.of(400, "error.interview.subjectRequired");
         }
-        if (!KINDS.contains(s.getKind())) {
+        if (s.getKind() == null || !KINDS.contains(s.getKind())) {
             throw BusinessException.of(400, "error.interview.kindRequired");
         }
         // DB の列幅を超える入力は 500 でなく項目別の文で断る（#1331）。
@@ -614,7 +623,7 @@ public class InterviewServiceImpl implements InterviewService {
         if (s.getEndAt() == null || !s.getEndAt().isAfter(s.getStartAt())) {
             throw BusinessException.of(400, "error.interview.invalidTimeRange");
         }
-        if (!LOCATION_TYPES.contains(s.getLocationType())) {
+        if (s.getLocationType() == null || !LOCATION_TYPES.contains(s.getLocationType())) {
             throw BusinessException.of(400, "error.interview.invalidLocationType");
         }
         if (s.getMeetingUrl() != null && !s.getMeetingUrl().startsWith("https://")) {
@@ -1567,7 +1576,8 @@ public class InterviewServiceImpl implements InterviewService {
     }
 
     private void assertSubjectVisible(String subjectType, Long subjectId) {
-        if (!SUBJECT_TYPES.contains(subjectType) || subjectId == null) {
+        // 空・全部nullの本文はNullPointerExceptionでなく400で断る（#1437）。
+        if (subjectType == null || !SUBJECT_TYPES.contains(subjectType) || subjectId == null) {
             throw BusinessException.of(400, "error.interview.subjectRequired");
         }
         Scope scope = scope();
@@ -1700,9 +1710,29 @@ public class InterviewServiceImpl implements InterviewService {
                 p.setInitialName(engineer.getInitialName());
             }
             case "CANDIDATE" -> {
+                // 候補者を見られない人（マネージャー等）が番号の直指定で候補者の
+                // 氏名・メールを参加者へ写せないようにする（#1435の同型）。
+                // 対象候補・一覧と同じ範囲（scope.candidates）で断る。
+                if (!scope().candidates()) {
+                    // 既にこの面談の参加者に入っている候補者をそのまま残す保存は
+                    // 止めない（新規の追加だけを断る。残すだけでは新たな露出はない）。
+                    boolean alreadyParticipant = input.participantId() != null
+                            && participantMapper.selectCount(
+                                    new LambdaQueryWrapper<InterviewParticipant>()
+                                            .eq(InterviewParticipant::getScheduleId, schedule.getId())
+                                            .eq(InterviewParticipant::getParticipantType, "CANDIDATE")
+                                            .eq(InterviewParticipant::getParticipantId,
+                                                    input.participantId())) > 0;
+                    if (!alreadyParticipant) {
+                        throw BusinessException.of(403, "error.accessDenied");
+                    }
+                }
                 Candidate candidate = input.participantId() == null ? null
                         : candidateMapper.selectById(input.participantId());
-                if (candidate == null) throw BusinessException.of(400, "error.interview.invalidParticipant");
+                if (candidate == null || (candidate.getTenantId() != null
+                        && !tenant().equals(candidate.getTenantId()))) {
+                    throw BusinessException.of(400, "error.interview.invalidParticipant");
+                }
                 if (p.getDisplayName() == null) p.setDisplayName(candidate.getName());
                 if (p.getEmail() == null) p.setEmail(candidate.getContactEmail());
                 p.setExternalFlag(1);

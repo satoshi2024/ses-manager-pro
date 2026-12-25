@@ -800,12 +800,12 @@
             var rows = (rounds || []).map(function (v) {
                 var r = v.round;
                 return '<tr><td>' + r.id + '</td><td>' + esc(v.workplaceName) + '</td><td>' + esc(r.fiscalYear) + '</td><td>'
-                    + esc(label('health.roundStatus.', r.status)) + '</td><td>' + esc(label('health.obligation.', v.obligation)) + '</td><td>'
+                    + esc(label('health.roundStatus.', r.status)) + '</td><td>' + esc(r.finishedDate) + '</td><td>' + esc(label('health.obligation.', v.obligation)) + '</td><td>'
                     + esc(missingText(v.missingSteps)) + '</td>'
                     + '<td><button class="btn btn-sm btn-outline-primary" data-round="' + r.id + '">' + esc(t('common.btn.edit')) + '</button></td></tr>';
             });
             var html = card(t('health.tab.stress'),
-                table(['ID', t('health.field.workplace'), t('health.field.fiscalYear'), t('health.field.status'), t('health.field.obligation'), t('health.field.missingSteps'), ''], rows)
+                table(['ID', t('health.field.workplace'), t('health.field.fiscalYear'), t('health.field.status'), t('health.field.finishedDate'), t('health.field.obligation'), t('health.field.missingSteps'), ''], rows)
                 + '<form id="roundForm" class="row g-2">'
                 + selectField('rdWorkplaceId', t('health.field.workplaceId'))
                 + field('rdYear', t('health.field.fiscalYear'), 'number', fiscalYear())
@@ -870,6 +870,7 @@
             + field('edPeriodFrom', t('health.field.periodFrom'), 'date', r.periodFrom)
             + field('edPeriodTo', t('health.field.periodTo'), 'date', r.periodTo)
             + field('edCustodian', t('health.field.resultCustodian'), 'text', r.resultCustodian)
+            + field('edFinishedDate', t('health.field.finishedDate'), 'date', r.finishedDate)
             + selectOf('edGroupFlag', t('health.field.groupAnalysisFlag'), [['1', t('common.yes')], ['0', t('common.no')]], r.groupAnalysisFlag == null ? '0' : r.groupAnalysisFlag)
             + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button> '
             + (r.status === 'PLANNING' ? button('btn-outline-success', 'data-round-status="IN_PROGRESS"', t('health.stress.start')) : '')
@@ -892,6 +893,7 @@
                 vendorName: val('edVendor'), implementerName: val('edImplementer'),
                 implementerQualification: val('edQualification'), operatorUserId: num('edOperator'),
                 periodFrom: val('edPeriodFrom'), periodTo: val('edPeriodTo'), resultCustodian: val('edCustodian'),
+                finishedDate: val('edFinishedDate'),
                 groupAnalysisFlag: num('edGroupFlag')
             });
         }
@@ -914,7 +916,7 @@
                 Swal.fire({icon: 'warning', text: t('health.field.missingSteps') + ': ' + missingText(lacking)});
                 return;
             }
-            confirmThen(t(next === 'IN_PROGRESS' ? 'health.stress.startConfirm' : 'health.stress.finishConfirm'), function () {
+            confirmThen(t(next === 'FINISHED' ? 'health.stress.finishConfirm' : 'health.stress.startConfirm'), function () {
                 send('PUT', '/api/stress-checks/' + r.id, body).done(saved(reload));
             });
         });
@@ -955,9 +957,22 @@
                     + '</td><td>' + esc(target.reminderCount) + '</td></tr>';
             });
             var groupRows = (v.groupAnalyses || []).map(function (g) {
+                // 開く権限が無い人にはリンクを出さず「登録済み」だけ出す（#1430）。
+                var canOpen = (v.openableGroupAnalysisIds || []).indexOf(g.id) >= 0;
+                var viewerRows = (v.groupViewers || []).filter(function (viewer) {
+                    return viewer.analysisId === g.id;
+                }).map(function (viewer) {
+                    return '<div class="small">' + esc(t('health.stress.viewers')) + ': ' + esc(viewer.userName)
+                        + ' (' + esc(t('health.field.expiresOn')) + ': ' + esc(viewer.expiresOn) + ') '
+                        + '<button type="button" class="btn btn-sm btn-outline-danger" data-revoke-viewer="'
+                        + g.id + ':' + viewer.userId + '">' + esc(t('health.stress.revokeViewer')) + '</button></div>';
+                }).join('');
                 return '<tr><td>' + esc(g.groupName) + '</td><td>' + esc(g.takenCount) + '</td><td>'
                     + esc(g.improvementNote) + '</td><td>'
-                    + (g.documentId ? '<a href="/api/stress-checks/group-analyses/' + g.id + '/document/download">' + esc(t('health.document.download')) + '</a>' : '')
+                    + (g.documentId && canOpen
+                        ? '<a href="/api/stress-checks/group-analyses/' + g.id + '/document/download" target="_blank" rel="noopener">' + esc(t('health.stress.groupDocumentOpen')) + '</a>'
+                        : g.documentId ? '<span class="small text-muted">' + esc(t('health.stress.groupDocumentRegistered')) + '</span>' : '')
+                    + viewerRows
                     + '<form class="row g-1 mt-1" data-group-doc="' + g.id + '">'
                     + '<div class="col-auto"><input class="form-control form-control-sm" type="file" accept="application/pdf" data-group-file="' + g.id + '"></div>'
                     + '<div class="col-auto"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.document.upload')) + '</button></div></form>'
@@ -1050,7 +1065,16 @@
                     if (!userId || !expiresOn) { return; }
                     send('POST', '/api/stress-checks/group-analyses/' + analysisId + '/viewers',
                         {userId: Number(userId), expiresOn: expiresOn})
-                        .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); }); });
+                        .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); });
+                });
+            });
+            document.querySelectorAll('[data-revoke-viewer]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var parts = btn.getAttribute('data-revoke-viewer').split(':');
+                    confirmThen(t('health.stress.revokeViewerConfirm'), function () {
+                        send('DELETE', '/api/stress-checks/group-analyses/' + parts[0] + '/viewers/' + parts[1], {})
+                            .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); });
+                    });
                 });
             });
             $('#groupForm').on('submit', function (e) {

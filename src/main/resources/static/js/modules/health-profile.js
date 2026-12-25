@@ -27,7 +27,9 @@
         $.get('/api/profile/health').done(function (res) {
             if (res.code !== 200) { Toast.error(res.message); return; }
             var data = res.data;
-            if (!data.worker) {
+            // 集団分析の閲覧者に指名された人・健康情報の担当者は、対象者として
+            // 登録されていなくても開ける結果への入口が要る（#1429）。
+            if (!data.worker && !(data.groupAnalyses || []).length) {
                 $('#profileHealthMain').html(card(t('health.profile.title'),
                     '<p class="text-muted mb-0">' + esc(t('health.profile.notRegistered')) + '</p>'));
                 return;
@@ -60,8 +62,22 @@
                 return '<tr><td>' + esc(dateTime(log.createdAt)) + '</td><td>' + esc(log.actorName) + '</td><td>'
                     + esc(label('health.accessCategory.', log.category)) + '</td><td>' + esc(label('health.accessAction.', log.actionKind)) + '</td></tr>';
             });
-            $('#profileHealthMain').html(
-                card(t('health.tab.checkups'), table([t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), ''], checkupRows))
+            var groupRows = (data.groupAnalyses || []).map(function (g) {
+                return '<tr><td>' + esc(g.workplaceName) + '</td><td>' + esc(g.fiscalYear) + '</td><td>'
+                    + esc(g.groupName) + '</td><td>' + esc(g.expiresOn) + '</td><td>'
+                    + '<a href="/api/stress-checks/group-analyses/' + g.analysisId + '/document/download" target="_blank" rel="noopener">'
+                    + esc(t('health.stress.groupDocumentOpen')) + '</a></td></tr>';
+            });
+            var groupCard = groupRows.length
+                ? card(t('health.profile.groupAnalysis'),
+                    table([t('health.field.workplace'), t('health.field.fiscalYear'), t('health.field.groupName'), t('health.field.expiresOn'), ''], groupRows))
+                : '';
+            if (!data.worker) {
+                $('#profileHealthMain').html(groupCard);
+                return;
+            }
+            $('#profileHealthMain').html(groupCard
+                + card(t('health.tab.checkups'), table([t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), ''], checkupRows))
                 + card(t('health.tab.interviews'),
                     table([t('health.field.type'), t('health.field.status'), t('health.field.month'), t('health.field.excessMinutes'), t('health.field.scheduledAt'), t('health.field.implementedDate'), ''], interviewRows)
                     + '<button class="btn btn-sm btn-outline-primary me-2" id="requestLongHoursInterview">' + esc(t('health.profile.requestLongHoursInterview')) + '</button>'
@@ -79,8 +95,11 @@
                     .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
             });
             $('#requestStressInterview').on('click', function () {
+                // 最新の回の番号を送り、報告の人数に数えられるようにする（#1431）。
+                var latest = (data.stressTargets || [])[0];
                 $.ajax({url: '/api/profile/health/interviews/request', method: 'POST', contentType: 'application/json',
-                    data: JSON.stringify({triggerType: 'STRESS_CHECK'})})
+                    data: JSON.stringify({triggerType: 'STRESS_CHECK',
+                        stressRoundId: latest && latest.target ? latest.target.roundId : null})})
                     .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
             });
             $('#profileHealthMain').off('submit', '[data-submit-doc]').on('submit', '[data-submit-doc]', function (e) {

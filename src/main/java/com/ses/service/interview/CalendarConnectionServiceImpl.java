@@ -432,10 +432,44 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     public void enqueueSync(Long scheduleId, boolean cancelled) {
         InterviewSchedule schedule = scheduleMapper.selectById(scheduleId);
         if (schedule == null) return;
+        Set<Long> userIds = recipientUserIds(schedule);
+        List<UserCalendarConnection> currentConnections = userIds.isEmpty() ? List.of()
+                : connectionMapper.selectList(new LambdaQueryWrapper<UserCalendarConnection>()
+                        .eq(UserCalendarConnection::getTenantId, schedule.getTenantId())
+                        .in(UserCalendarConnection::getUserId, userIds)
+                        .eq(UserCalendarConnection::getStatus, "CONNECTED"));
+        currentConnections.forEach(conn -> upsertJob(schedule, conn, cancelled));
+        // 参加者・担当者から外れた相手にも取消を積む（#1425）。保存後の参加者だけを
+        // 見ると、前に送った相手（t_calendar_sync_job に行がある接続）が抜け、
+        // 外部のカレンダーに予定が残り続ける。その後の変更・取消も伝わらないため、
+        // 既存jobの接続のうち現在の宛先でないものは全て取消として積み直す。
+        Set<Long> currentConnectionIds = currentConnections.stream()
+                .map(UserCalendarConnection::getId).collect(Collectors.toSet());
+        syncJobMapper.selectList(new LambdaQueryWrapper<CalendarSyncJob>()
+                        .eq(CalendarSyncJob::getTenantId, schedule.getTenantId())
+                        .eq(CalendarSyncJob::getScheduleId, scheduleId))
+                .stream()
+                .filter(job -> !currentConnectionIds.contains(job.getConnectionId()))
+                // 取消が済んだ行は積み直さない（外部の予定は既に無い）。
+                .filter(job -> !("CANCEL".equals(job.getAction())
+                        && "SUCCEEDED".equals(job.getStatus())))
+                .forEach(job -> {
+                    UserCalendarConnection conn =
+                            connectionMapper.selectById(job.getConnectionId());
+                    if (conn != null && "CONNECTED".equals(conn.getStatus())
+                            && schedule.getTenantId() != null
+                            && schedule.getTenantId().equals(conn.getTenantId())) {
+                        upsertJob(schedule, conn, true);
+                    }
+                });
+    }
+
+    /** 外部カレンダーへ送る相手（担当者・USER参加者・要員本人）。 */
+    private Set<Long> recipientUserIds(InterviewSchedule schedule) {
         Set<Long> userIds = new HashSet<>();
         if (schedule.getOrganizerUserId() != null) userIds.add(schedule.getOrganizerUserId());
         participantMapper.selectList(new LambdaQueryWrapper<InterviewParticipant>()
-                        .eq(InterviewParticipant::getScheduleId, scheduleId)
+                        .eq(InterviewParticipant::getScheduleId, schedule.getId())
                         .eq(InterviewParticipant::getParticipantType, "USER"))
                 .forEach(p -> {
                     if (p.getParticipantId() != null) userIds.add(p.getParticipantId());
@@ -443,7 +477,7 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         // 要員本人（ENGINEER参加者）の接続にも積む（#1398）。
         Set<Long> engineerIds = participantMapper.selectList(
                         new LambdaQueryWrapper<InterviewParticipant>()
-                                .eq(InterviewParticipant::getScheduleId, scheduleId)
+                                .eq(InterviewParticipant::getScheduleId, schedule.getId())
                                 .eq(InterviewParticipant::getParticipantType, "ENGINEER"))
                 .stream().map(InterviewParticipant::getParticipantId)
                 .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
@@ -455,12 +489,7 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                         if (link.getSysUserId() != null) userIds.add(link.getSysUserId());
                     });
         }
-        if (userIds.isEmpty()) return;
-        connectionMapper.selectList(new LambdaQueryWrapper<UserCalendarConnection>()
-                        .eq(UserCalendarConnection::getTenantId, schedule.getTenantId())
-                        .in(UserCalendarConnection::getUserId, userIds)
-                        .eq(UserCalendarConnection::getStatus, "CONNECTED"))
-                .forEach(conn -> upsertJob(schedule, conn, cancelled));
+        return userIds;
     }
 
     private void upsertJob(InterviewSchedule schedule, UserCalendarConnection conn, boolean cancelled) {
@@ -532,11 +561,19 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
             markJob(job, "DEAD", "NOT_CONNECTED", null);
             return;
         }
+        // 参加者・担当者から外れた相手の仕事は、取消としてだけ処理する（#1425）。
+        // 古いsequenceの積み直しで取消が作成・変更へ戻ると、外した人の外部の
+        // カレンダーに予定が復活してしまう。
+        boolean recipient = conn.getUserId() != null
+                && recipientUserIds(schedule).contains(conn.getUserId());
         if (job.getCalendarSequence() != null
                 && schedule.getCalendarSequence() > job.getCalendarSequence()) {
             // 古い仕事は捨て、最新sequenceで積み直す。
             job.setCalendarSequence(schedule.getCalendarSequence());
-            job.setAction("CANCELLED".equals(schedule.getStatus()) ? "CANCEL" : "UPSERT");
+            job.setAction("CANCELLED".equals(schedule.getStatus()) || !recipient
+                    ? "CANCEL" : "UPSERT");
+        } else if (!recipient && !"CANCEL".equals(job.getAction())) {
+            job.setAction("CANCEL");
         }
         CalendarProviderAdapter adapter = adapter(conn.getProvider());
         if (adapter == null || !adapter.configured()) {

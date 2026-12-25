@@ -56,7 +56,8 @@ import java.util.Set;
  *
  * <p>値は確定した台帳の版だけから作る。移行の版からは作らず、必須項目が空なら
  * 足りない項目の一覧を出して止める。派遣の雇用条件と食い違う間も作れない。
- * 同じ版・同じ用紙は1つにし（版IDとhashを残す）、変えたときは新しい版の通知書を渡す。</p>
+ * 同じ版・同じ用紙・同じ様式の版・同じ見本状態は1つにし（版IDとhashを残す）。
+ * 社労士の確認日を入れた後や様式の版を変えた後は、新しい通知書を作って渡す（#1436）。</p>
  *
  * <p>電子交付（メール・画面）は本人の希望を確認した日が必須
  * （{@code labor-notice.electronic.require-wish}、初期値true。決まりの見直しに備える）。
@@ -163,29 +164,48 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
 
         String workerName = workerName(condition);
         String hash = conditionHash(condition);
-        String businessKey = sha256("LABOR_NOTICE:" + condition.getId() + ":" + formType + ":" + hash);
+        // 見本かどうか（社労士の確認日の有無）と様式の版も交付の鍵に入れる（#1436）。
+        // 入れないと、確認日を入れた後に作り直しても前の「見本」入りのPDFが
+        // そのまま渡され、様式の版を変えても前の様式のままになる。
+        boolean sample = configValue("labor-notice.form.reviewed-date") == null;
+        int templateVersion = templateVersion();
+        String businessKey = deliveryBusinessKey(condition.getId(), formType, hash,
+                templateVersion, sample);
         DocumentDelivery existing = deliveryMapper.selectOne(new LambdaQueryWrapper<DocumentDelivery>()
                 .eq(DocumentDelivery::getTenantId, tenantId())
                 .eq(DocumentDelivery::getDeliveryBusinessKey, businessKey)
                 .last("LIMIT 1"));
         if (existing == null || !"READY".equals(existing.getGenerationState())) {
-            // 指紋の計算方法が変わる前に作られた交付記録も、同じ版・同じ用紙なら
-            // 同じ1件として扱う（#1342。確定版の中身は変わらない）。
-            DocumentDelivery legacy = deliveryMapper.selectOne(
-                    new LambdaQueryWrapper<DocumentDelivery>()
-                            .eq(DocumentDelivery::getTenantId, tenantId())
-                            .eq(DocumentDelivery::getLaborConditionId, condition.getId())
-                            .eq(DocumentDelivery::getDocumentType, TYPE)
-                            .eq(DocumentDelivery::getNoticeForm, formType)
-                            .eq(DocumentDelivery::getGenerationState, "READY")
-                            .orderByAsc(DocumentDelivery::getId)
-                            .last("LIMIT 1"));
+            // 指紋の計算方法が変わる前に作られた交付記録も、同じ版・同じ用紙・
+            // 同じ様式の版・同じ見本状態なら同じ1件として扱う（#1342）。
+            // 見本状態は記録に残らないため、保存された指紋から現在の見本状態の
+            // 鍵を再計算して一致する行だけを再利用する。一致しない行（見本の
+            // 状態が違う行、鍵に見本状態が入る前に作られた行）は再利用せず
+            // 作り直す（前のPDFはそのまま残る）。
+            DocumentDelivery legacy = deliveryMapper.selectList(
+                            new LambdaQueryWrapper<DocumentDelivery>()
+                                    .eq(DocumentDelivery::getTenantId, tenantId())
+                                    .eq(DocumentDelivery::getLaborConditionId, condition.getId())
+                                    .eq(DocumentDelivery::getDocumentType, TYPE)
+                                    .eq(DocumentDelivery::getNoticeForm, formType)
+                                    .eq(DocumentDelivery::getGenerationState, "READY")
+                                    .orderByAsc(DocumentDelivery::getId))
+                    .stream()
+                    .filter(candidate -> String.valueOf(templateVersion)
+                            .equals(candidate.getTemplateVersion()))
+                    .filter(candidate -> candidate.getSnapshotHash() != null
+                            && deliveryBusinessKey(condition.getId(), formType,
+                                    candidate.getSnapshotHash(), templateVersion, sample)
+                                    .equals(candidate.getDeliveryBusinessKey()))
+                    .findFirst()
+                    .orElse(null);
             if (legacy != null) {
                 existing = legacy;
             }
         }
         if (existing != null && "READY".equals(existing.getGenerationState())) {
-            // 同じ版・同じ用紙は1つ。再交付しても最初の交付日・方法は上書きしない。
+            // 同じ版・同じ用紙・同じ様式の版・同じ見本状態は1つ。
+            // 再交付しても最初の交付日・方法は上書きしない。
             return deliver(existing, condition, method, request, workerName, null);
         }
 
@@ -209,13 +229,11 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                         .eq(LaborConditionAllowance::getTenantId, tenantId())
                         .eq(LaborConditionAllowance::getLaborConditionId, condition.getId())
                         .orderByAsc(LaborConditionAllowance::getSortOrder));
-        boolean sample = configValue("labor-notice.form.reviewed-date") == null;
         ComplianceDocumentGenerator.Content content = generator.buildLaborConditionNotice(
                 condition, allowances, workerName, employerName, employerAddress,
                 formType, explanationRequired, sample);
         byte[] pdf = generator.toPdf(content, messageSource, sample ? "見本" : null);
 
-        int templateVersion = templateVersion();
         Document doc = documentService.registerGenerated(
                 com.ses.dto.document.DocumentRegisterRequest.builder()
                         .documentType(TYPE)
@@ -226,7 +244,11 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                         .transactionDate(LocalDate.now())
                         .sourceType("LABOR_CONDITION_NOTICE")
                         .businessKey("LABOR_NOTICE:" + condition.getId() + ":" + formType)
-                        .versionDiscriminator("v" + templateVersion + ":" + hash)
+                        // 文書台帳の冪等鍵にも見本状態を入れる。入れないと交付の
+                        // 記録は新しくなっても、台帳が前の「見本」入りの文書を
+                        // 返し、ダウンロードされるPDFが前のままになる（#1436）。
+                        .versionDiscriminator("v" + templateVersion + ":" + hash
+                                + ":" + (sample ? "sample" : "reviewed"))
                         .originalName("labor-condition-notice-" + condition.getId() + ".pdf")
                         .contentType("application/pdf")
                         .legalEntityId(legalEntityId)
@@ -777,6 +799,13 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                     .append(wrapper.getPropertyValue(pd.getName())).append(';');
         }
         return sha256(sb.toString());
+    }
+
+    /** 交付の鍵。版の中身・用紙・様式の版・見本状態が同じものだけを同じ1件にする。 */
+    static String deliveryBusinessKey(Long conditionId, String formType, String hash,
+                                      int templateVersion, boolean sample) {
+        return sha256("LABOR_NOTICE:" + conditionId + ":" + formType + ":" + hash
+                + ":v" + templateVersion + ":" + (sample ? "sample" : "reviewed"));
     }
 
     static String sha256(String value) {

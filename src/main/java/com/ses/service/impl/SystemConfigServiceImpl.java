@@ -121,8 +121,6 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // どこからも読まれていない旧キー（V2 seedのみ）。一覧から隠し、書込みも未知キーとして拒否する。
         // DBの既存行は消さない（参照が無いため残っても動作に影響しない）。
         // 計算側は小数(0.10=10%)で乗算するため上限は1。commission.rate(百分数0–100)とは別の基準。
-        SCHEMAS.put("ai.price.input-yen-per-million-tokens", ConfigSchema.decimal("0", "1000000"));
-        SCHEMAS.put("ai.price.output-yen-per-million-tokens", ConfigSchema.decimal("0", "1000000"));
         SCHEMAS.put("billing.tax-rate", ConfigSchema.decimal("0", "1"));
         SCHEMAS.put("billing.payment-due-rule", ConfigSchema.enumOf("next-month-end", "next-next-month-end"));
         // #824: 消費税の端数処理（税率ごとに1回。V230 seed。既定DOWN=従来どおり切捨て）
@@ -238,6 +236,14 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("order.ack-notify-days", ConfigSchema.integer(0, 365));
         SCHEMAS.put("order.receipt-notify-days", ConfigSchema.integer(0, 365));
         SCHEMAS.put("accounting.timezone", ConfigSchema.string());
+        // #1434: V270 seedの面談リマインダー設定。未登録だと一覧に出るのに全行一括保存が
+        // 未知キー400になり、他の設定まで保存できなかった（#430と同型）。
+        // 前日通知の時刻は LocalTime として使うため0〜23時、直前通知は1週間（10080分）まで。
+        SCHEMAS.put("interview.reminder-day-before-hour", ConfigSchema.integer(0, 23));
+        SCHEMAS.put("interview.reminder-minutes-before", ConfigSchema.integer(0, 10080));
+        // #1434の横扫: V265 seedのAI単価も未登録で同じく一括保存を止めていた。単価は0以上（0=未設定）。
+        SCHEMAS.put("ai.price.input-yen-per-million-tokens", ConfigSchema.decimal("0", null));
+        SCHEMAS.put("ai.price.output-yen-per-million-tokens", ConfigSchema.decimal("0", null));
     }
 
     private void ensureLoaded() {

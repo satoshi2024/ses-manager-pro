@@ -47,6 +47,8 @@ class CalendarSyncJobAttemptTest {
         private final RuntimeException failure;
         private RuntimeException updateFailure;
         private int createCount;
+        private int updateCount;
+        private int cancelCount;
 
         FakeAdapter(RuntimeException failure) {
             this.failure = failure;
@@ -86,6 +88,7 @@ class CalendarSyncJobAttemptTest {
 
         public void updateEvent(String accessToken, String calendarId, String externalEventId,
                                 CalendarEvent event) {
+            updateCount++;
             if (updateFailure != null) {
                 throw updateFailure;
             }
@@ -95,6 +98,7 @@ class CalendarSyncJobAttemptTest {
         }
 
         public void cancelEvent(String accessToken, String calendarId, String externalEventId) {
+            cancelCount++;
             if (failure != null) {
                 throw failure;
             }
@@ -113,6 +117,7 @@ class CalendarSyncJobAttemptTest {
     private UserCalendarConnectionMapper lastConnectionMapper;
     private String connCalendarId = "cal-1";
     private LocalDateTime connUpdatedAt;
+    private boolean removedRecipient;
 
     private CalendarSyncJob runJob(CalendarProviderAdapter adapter, int attemptCount) throws Exception {
         if (adapter instanceof FakeAdapter fake) lastAdapter = fake;
@@ -139,6 +144,8 @@ class CalendarSyncJobAttemptTest {
         schedule.setStatus("CONFIRMED");
         schedule.setCalendarUid("uid-1");
         schedule.setCalendarSequence(5);
+        // 接続の持ち主（user 9）が担当者。外れた相手の検証では担当者を別にする。
+        schedule.setOrganizerUserId(removedRecipient ? 1L : 9L);
         schedule.setStartAt(NOW.plusDays(1));
         schedule.setEndAt(NOW.plusDays(1).plusHours(1));
 
@@ -246,6 +253,19 @@ class CalendarSyncJobAttemptTest {
                 org.mockito.ArgumentMatchers.any(), secondKey.capture(),
                 org.mockito.ArgumentMatchers.any());
         org.junit.jupiter.api.Assertions.assertNotEquals(firstKey.getValue(), secondKey.getValue());
+    }
+
+    @Test
+    void 参加者から外れた相手の仕事は作成変更でなく取消として処理する() throws Exception {
+        // #1425: 積まれた後に外れた相手へ、外部の予定を作り直したり変更したりしない。
+        removedRecipient = true;
+        FakeAdapter adapter = new FakeAdapter(null);
+        CalendarSyncJob job = runJob(adapter, 0);
+        assertEquals("CANCEL", job.getAction());
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.cancelCount, "外部の予定を取り消す");
+        assertEquals(0, adapter.updateCount, "変更は送らない");
+        assertEquals(0, adapter.createCount, "作成し直さない");
     }
 
     /** serviceの復号と同じ形（AES-GCM、iv前置）でtokenを作る。 */

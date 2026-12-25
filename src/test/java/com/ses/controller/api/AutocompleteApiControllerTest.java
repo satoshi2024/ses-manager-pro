@@ -187,6 +187,22 @@ class AutocompleteApiControllerTest {
                 .andExpect(jsonPath("$.data[0].name").value("株式会社テスト／担当次郎"));
     }
 
+    /** #1435: 候補者を見られないマネージャーに候補者の氏名を返さない。 */
+    @Test
+    void candidateOptions_マネージャーは403で氏名を返さない() throws Exception {
+        com.ses.entity.Candidate candidate = new com.ses.entity.Candidate();
+        candidate.setId(40L);
+        candidate.setName("候補者花子");
+        when(candidateMapper.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(candidate));
+
+        mockMvc.perform(get("/api/autocomplete/candidate-options")
+                        .with(authentication("マネージャー")))
+                .andExpect(status().isForbidden());
+        org.mockito.Mockito.verify(candidateMapper, org.mockito.Mockito.never())
+                .selectList(org.mockito.ArgumentMatchers.any());
+    }
+
     private RequestPostProcessor authentication(String role) {
         return SecurityMockMvcRequestPostProcessors.authentication(
                 TenantTestSecurity.authentication(1L, "autocomplete-test-user", "default", role));

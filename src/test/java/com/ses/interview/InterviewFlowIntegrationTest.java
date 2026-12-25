@@ -972,6 +972,123 @@ class InterviewFlowIntegrationTest {
         }
     }
 
+    @Test
+    void 参加者から外すと外部カレンダーの取消が積まれ担当者交代でも前の担当者が取り消される() {
+        // #1425
+        long sales1 = insertUser("営業", "cal-remove1@example.com");
+        long sales2 = insertUser("営業", "cal-remove2@example.com");
+        long engineerId = createEngineer("取消一郎", "C.I");
+        long proposalId = createProposal(engineerId);
+        for (long user : List.of(sales1, sales2)) {
+            jdbc.update("INSERT INTO t_user_calendar_connection "
+                    + "(tenant_id, user_id, provider, external_calendar_id, status, version, deleted_flag) "
+                    + "VALUES ('default', ?, 'GOOGLE', ?, 'CONNECTED', 0, 0)",
+                    user, "cal-" + user);
+        }
+        jdbc.update("INSERT INTO t_user_calendar_connection "
+                + "(tenant_id, user_id, provider, external_calendar_id, status, version, deleted_flag) "
+                + "VALUES ('default', ?, 'MICROSOFT', ?, 'CONNECTED', 0, 0)",
+                sales2, "cal-ms-" + sales2);
+        authenticate(sales1, "営業");
+        LocalDateTime start = LocalDateTime.now().plusDays(5).withHour(10).withMinute(0)
+                .withSecond(0).withNano(0);
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start,
+                List.of(participant("USER", sales1), participant("USER", sales2))));
+        InterviewService.InterviewDto confirmed =
+                interviewService.confirm(created.id(), created.version());
+        assertEquals(2L, syncJobCount(created.id(), sales2, "UPSERT"));
+        // 外部に予定ができた状態にする。
+        jdbc.update("UPDATE t_calendar_sync_job SET status = 'SUCCEEDED', "
+                + "external_event_id = 'ev-1' WHERE schedule_id = ?", created.id());
+
+        // 参加者から sales2 を外して保存する。
+        InterviewService.SaveRequest removed = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                confirmed.startAt(), confirmed.endAt(), "ONSITE", "会議室A", null, null,
+                "社内メモ", null, confirmed.version(),
+                List.of(participant("USER", sales1)));
+        InterviewService.InterviewDto saved = interviewService.update(created.id(), removed);
+        assertEquals(2L, syncJobCount(created.id(), sales2, "CANCEL"),
+                "外した人の接続（Google・Microsoft）へ取消が積まれる");
+        assertEquals(2L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_calendar_sync_job j "
+                        + "JOIN t_user_calendar_connection c ON c.id = j.connection_id "
+                        + "WHERE j.schedule_id = ? AND c.user_id = ? AND j.status = 'PENDING'",
+                Long.class, created.id(), sales2).longValue());
+        assertEquals(1L, syncJobCount(created.id(), sales1, "UPSERT"));
+
+        // その後の日時変更でも、外した人へは取消のまま伝わる。
+        InterviewService.InterviewDto moved = interviewService.reschedule(created.id(),
+                saved.startAt().plusHours(1), null, saved.version());
+        assertEquals(2L, syncJobCount(created.id(), sales2, "CANCEL"));
+
+        // 担当者を sales2 へ替えると、sales1（参加者には残る）ではなく
+        // 参加者でも担当者でもなくなった側が取り消される。ここでは参加者を
+        // sales2 だけにして担当者も sales2 にし、sales1 の取消を確認する。
+        InterviewService.SaveRequest organizerChanged = new InterviewService.SaveRequest(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", 1, "OUTSOURCING", false, null,
+                moved.startAt(), moved.endAt(), "ONSITE", "会議室A", null, sales2,
+                "社内メモ", null, moved.version(),
+                List.of(participant("USER", sales2)));
+        interviewService.update(created.id(), organizerChanged);
+        assertEquals(1L, syncJobCount(created.id(), sales1, "CANCEL"),
+                "前の担当者の外部の予定が取り消される");
+        assertEquals(2L, syncJobCount(created.id(), sales2, "UPSERT"),
+                "新しい担当者へは作成・変更が積まれる");
+    }
+
+    private long syncJobCount(long scheduleId, long userId, String action) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_calendar_sync_job j "
+                        + "JOIN t_user_calendar_connection c ON c.id = j.connection_id "
+                        + "WHERE j.schedule_id = ? AND c.user_id = ? AND j.action = ?",
+                Long.class, scheduleId, userId, action);
+    }
+
+    @Test
+    void マネージャーは候補者を参加者へ直指定で追加できない() {
+        // #1435の同型: 選択肢を隠すだけでなく、番号の直指定でも氏名・メールを写さない。
+        long manager = insertUser("マネージャー", "mgr-candidate@example.com");
+        long sales = insertUser("営業", "sales-candidate@example.com");
+        long engineerId = createEngineer("候補参加一郎", "K.I");
+        long proposalId = createProposal(engineerId);
+        Candidate candidate = new Candidate();
+        candidate.setTenantId("default");
+        candidate.setName("候補者花子");
+        candidate.setContactEmail("candidate@example.com");
+        candidateMapper.insert(candidate);
+        // マネージャーがこの提案の面談自体は登録できる状態にする
+        // （組織scopeで提案が見えないと、候補者の判定前に404になる）。
+        jdbc.update("INSERT INTO m_organization_unit "
+                + "(tenant_id, code, name, type, valid_from, status) "
+                + "VALUES (1, ?, '面談テスト組織', '事業部', '2026-01-01', '有効')",
+                "IV-MGR-" + System.nanoTime());
+        Long organizationId = jdbc.queryForObject(
+                "SELECT MAX(id) FROM m_organization_unit", Long.class);
+        jdbc.update("INSERT INTO t_user_organization "
+                + "(user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", manager, organizationId);
+        jdbc.update("UPDATE t_engineer SET organization_id = ? WHERE id = ?",
+                organizationId, engineerId);
+
+        authenticate(manager, "マネージャー");
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> interviewService.create(request(
+                        "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING",
+                        LocalDateTime.now().plusDays(2),
+                        List.of(participant("CANDIDATE", candidate.getId())))));
+        assertEquals(403, denied.getCode());
+
+        // 候補者を見られる営業は従来どおり追加できる。
+        authenticate(sales, "営業");
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING",
+                LocalDateTime.now().plusDays(2),
+                List.of(participant("CANDIDATE", candidate.getId()))));
+        assertEquals("候補者花子", created.participants().get(0).displayName());
+    }
+
     // ------------------------------------------------------------ helpers
 
     private InterviewService.SaveRequest request(String subjectType, Long subjectId, String kind,

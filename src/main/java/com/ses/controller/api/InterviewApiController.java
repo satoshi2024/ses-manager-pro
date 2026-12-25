@@ -110,8 +110,10 @@ public class InterviewApiController {
 
     @PostMapping("/cancel-future")
     public ApiResult<Map<String, Integer>> cancelFuture(@RequestBody SubjectRequest request) {
+        // 本文がnullでもNullPointerExceptionにせず、対象必須の400へ寄せる（#1437）。
         return ApiResult.success(Map.of("cancelled",
-                interviewService.cancelFuture(request.subjectType(), request.subjectId())));
+                interviewService.cancelFuture(request == null ? null : request.subjectType(),
+                        request == null ? null : request.subjectId())));
     }
 
     @GetMapping("/{id}/slots")

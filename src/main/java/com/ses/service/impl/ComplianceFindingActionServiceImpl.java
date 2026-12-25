@@ -77,8 +77,17 @@ public class ComplianceFindingActionServiceImpl implements ComplianceFindingActi
         if (!StringUtils.hasText(note)) {
             throw BusinessException.of(400, "contract.compliance.findingNoteRequired");
         }
-        if (evidenceDocumentId != null && documentMapper.selectById(evidenceDocumentId) == null) {
-            throw BusinessException.of(400, "contract.compliance.invalidEvidence");
+        if (evidenceDocumentId != null) {
+            com.ses.entity.Document evidence = documentMapper.selectById(evidenceDocumentId);
+            // 健康の文書は根拠に付けられない（#1439同型）。不存在と同じ応答で断り、
+            // 健康の文書があること自体を示さない。契約と別tenantの文書も付けない。
+            com.ses.entity.Contract contract = contractService.getById(contractId);
+            if (evidence == null || evidence.getDocumentType() == null
+                    || evidence.getDocumentType().startsWith("HEALTH")
+                    || (contract != null && contract.getTenantId() != null
+                            && !contract.getTenantId().equals(evidence.getTenantId()))) {
+                throw BusinessException.of(400, "contract.compliance.invalidEvidence");
+            }
         }
         finding.setStatus(ComplianceFindingStore.STATUS_RESOLVED);
         finding.setResolutionNote(note);

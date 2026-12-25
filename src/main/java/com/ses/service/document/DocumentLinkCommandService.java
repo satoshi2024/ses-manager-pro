@@ -103,7 +103,12 @@ public class DocumentLinkCommandService {
     @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public boolean linkExistingDocument(long documentId, String targetType, Long targetId) {
         Document document = documentMapper.selectById(documentId);
-        if (document == null || document.getTenantId() == null || document.getTenantId().isBlank()) {
+        // 健康の文書は、文書IDだけを受け取る経路（資産の証跡など）では
+        // 付けられない（#1439同型）。不存在と同じ404で断り、健康の文書が
+        // あること自体を示さない。健康の文書を開くのは健康APIだけである。
+        if (document == null || document.getTenantId() == null || document.getTenantId().isBlank()
+                || document.getDocumentType() == null
+                || document.getDocumentType().startsWith("HEALTH")) {
             throw BusinessException.of(404, "error.document.notFound");
         }
         return link(document.getTenantId(), documentId, targetType, targetId);

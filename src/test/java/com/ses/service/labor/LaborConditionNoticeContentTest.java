@@ -194,6 +194,20 @@ class LaborConditionNoticeContentTest {
     }
 
     @Test
+    void 交付の鍵は見本状態と様式の版で変わる() {
+        // #1436
+        String sample = LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 1, true);
+        assertEquals(sample,
+                LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 1, true));
+        assertFalse(sample.equals(
+                LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 1, false)),
+                "確認日を入れた後は別の鍵になる");
+        assertFalse(sample.equals(
+                LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 2, true)),
+                "様式の版を変えたら別の鍵になる");
+    }
+
+    @Test
     void 宛先メールの形式検査() {
         assertTrue(LaborNoticeServiceImpl.isValidEmail("worker@example.com"));
         assertFalse(LaborNoticeServiceImpl.isValidEmail("abc"));
