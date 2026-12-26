@@ -31,6 +31,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 成功し、hash がアプリ側（改行コード統一＋String.strip()）と一致すること。
  * 空のDBに流すだけの migration テストでは見つからないため、V275 の時点で
  * 本文を入れてから V276 を流す。
+ * <p>
+ * 後読みだけでは空白の並びの数が多い長文（空白80個を含む行が1000行）を
+ * 防げず、同じく ERROR 3699 になっていた（第6回レビュー低1）。20000文字を
+ * 超える貼付行は回填されず content_hash が NULL のまま残り、その行だけ
+ * 重複の検知から外れる形で、適用自体は成功すること。ちょうど20000文字の
+ * 行は回填され、20001文字の行は回填されないこともあわせて確かめる。
  */
 @Tag("mysql")
 @Testcontainers(disabledWithoutDocker = true)
@@ -52,15 +58,32 @@ class FlywayV276BpAvailabilityContentHashMySqlTest {
         String longRunNormalized = "A.Z Java\n" + " ".repeat(800) + "70万円";
         // U+00A0 は strip() の対象外なので前後とも残る。
         String nbspBody = "\u00A0\u00A0A.Z\u00A0\u00A0";
+        // 空白80個を含む行が1000行（第6回レビュー低1で ERROR 3699 になった形）。
+        // 20000文字を超えるため回填されず、content_hash は NULL のまま残る。
+        String longBody = ("要員 Java" + " ".repeat(80) + "60万円\n").repeat(1000);
+        assertTrue(longBody.length() > 20000, "長文ケースは20000文字超であること");
+        // ちょうど20000文字は回填対象、20001文字は対象外（境界の確認）。
+        // 前後に空白が無いので正規化後も本文そのまま。
+        String boundaryPrefix = "A.Z Java" + " ".repeat(80) + "70万円";
+        String boundaryBody = boundaryPrefix + "あ".repeat(20000 - boundaryPrefix.length());
+        assertEquals(20000, boundaryBody.length());
+        String overBoundaryBody = boundaryBody + "あ";
+        assertEquals(20001, overBoundaryBody.length());
         long longRunId;
         long nbspId;
         long blankId;
         long fileId;
+        long longId;
+        long boundaryId;
+        long overBoundaryId;
         try (Connection connection = MYSQL.createConnection("")) {
             longRunId = insert(connection, "PASTE", longRunBody);
             nbspId = insert(connection, "PASTE", nbspBody);
             blankId = insert(connection, "PASTE", " \t\n　");
             fileId = insert(connection, "eml", "A.Z Java" + " ".repeat(800) + "70万円");
+            longId = insert(connection, "PASTE", longBody);
+            boundaryId = insert(connection, "PASTE", boundaryBody);
+            overBoundaryId = insert(connection, "PASTE", overBoundaryBody);
             // 空白80個を含む行が100行（レビューで ERROR 3699 になった形）。
             for (int i = 0; i < 100; i++) {
                 insert(connection, "PASTE", "要員" + i + " Java" + " ".repeat(80) + "60万円");
@@ -76,6 +99,12 @@ class FlywayV276BpAvailabilityContentHashMySqlTest {
             // 空白だけの貼付行とファイル取込行は回填しない。
             assertNull(contentHash(statement, blankId));
             assertNull(contentHash(statement, fileId));
+            // 20000文字を超える貼付行は、ERROR 3699 にならず適用が成功した上で
+            // 回填されず NULL のまま残る（その行だけ重複の検知から外れる）。
+            assertNull(contentHash(statement, longId));
+            assertNull(contentHash(statement, overBoundaryId));
+            // ちょうど20000文字の行は通常どおり回填される。
+            assertEquals(pasteContentHash(boundaryBody), contentHash(statement, boundaryId));
             // 空白80個×100行の全てに、Java側と同じhashが入っている。
             for (int i = 0; i < 100; i++) {
                 String expected = pasteContentHash("要員" + i + " Java" + " ".repeat(80) + "60万円");

@@ -22,14 +22,20 @@ CREATE INDEX idx_bpai_content_hash
 -- 並びの長さの2乗になり、MySQL の regexp_time_limit を超えて ERROR 3699 で
 -- migration 全体が失敗し起動できなくなる（空白80個×100行、空白800個1か所で確認）。
 -- 後読みで開始位置を並びの先頭だけに絞る。SET と WHERE の両方に必要。
+-- それでも空白の並びの数が多い長文（空白80個を含む行が1000行、約8.3万文字等）
+-- では regexp_time_limit を超えて ERROR 3699 になるため、20000文字を超える
+-- 貼付行は空文字として扱い、正規化の対象から外す。長い行は回填されず
+-- content_hash が NULL のまま残るので、その行だけ重複の検知から外れる
+-- （migration を失敗させて起動できなくなるより、検知漏れを許容する）。
+-- この長さの判定も SET と WHERE の両方に必要。
 UPDATE t_bp_availability_ingestion
    SET content_hash = SHA2(CONCAT('PASTE\n',
        REGEXP_REPLACE(
-           REPLACE(REPLACE(extracted_text, '\r\n', '\n'), '\r', '\n'),
+           REPLACE(REPLACE(IF(CHAR_LENGTH(extracted_text) <= 20000, extracted_text, ''), '\r\n', '\n'), '\r', '\n'),
            '^[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+|(?<![ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}])[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+$',
            '')), 256)
  WHERE file_ext = 'PASTE' AND extracted_text IS NOT NULL
    AND REGEXP_REPLACE(
-           REPLACE(REPLACE(extracted_text, '\r\n', '\n'), '\r', '\n'),
+           REPLACE(REPLACE(IF(CHAR_LENGTH(extracted_text) <= 20000, extracted_text, ''), '\r\n', '\n'), '\r', '\n'),
            '^[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+|(?<![ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}])[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+$',
            '') <> '';

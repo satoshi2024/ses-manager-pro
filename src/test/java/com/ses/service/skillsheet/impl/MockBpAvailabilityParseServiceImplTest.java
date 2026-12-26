@@ -258,6 +258,83 @@ class MockBpAvailabilityParseServiceImplTest {
                 "1. T.K Java 5年、単価60万円、即日\n2. T.K COBOL 9年"));
     }
 
+    /**
+     * 項目に番号を付けた1人分のメールは人の見出しとして分けない。
+     * 「2. 年齢：30」「④単価：60万円」は項目行であり、別の人ではない。
+     */
+    @Test
+    void splitPersons_番号付き項目の1人分は分けない() {
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. 単価：60万円\n4. 開始時期：即日").isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. スキル：Java\n4. 単価：60万円\n5. 開始時期：即日")
+                .isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "①氏名：T.K\n②年齢：30歳\n③スキル：Java\n④単価：60万円\n⑤開始時期：4月")
+                .isEmpty());
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. スキル：Java\n4. 単価：60万円\n5. 開始時期：即日"));
+        // 「N人目の単価：」も項目行であり、人の見出しではない。
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1人目の単価：60万円\n2人目の単価：70万円").isEmpty());
+    }
+
+    /**
+     * 区切り線の後の署名で「単価」という語だけがあっても複数名にしない。
+     * 金額そのものがある場合だけ複数名と推定する（真の複数名の例は
+     * {@link #splitPersons_区切り線後の氏名は分割せず複数名と推定する}）。
+     */
+    @Test
+    void looksLikeMultiplePersons_署名の単価の語だけでは複数名にしない() {
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "氏名：田中太郎\nJava 5年、単価60万円、即日\n"
+                        + "------------------------------\n"
+                        + "氏名：山田太郎\n単価のご相談はお気軽にご連絡ください"));
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "氏名：田中太郎\nJava 5年、単価60万円、即日\n"
+                        + "------------------------------\n"
+                        + "氏名：山田太郎\n単価：70"));
+    }
+
+    /** 【要員①】【1人目】【要員A】の番号でも、同じイニシャルの別人を分ける。 */
+    @Test
+    void splitPersons_括弧内の番号で同じイニシャルの別人を分ける() {
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "【要員①】イニシャル：T.K\nJava 5年、単価60万円、即日\n"
+                        + "【要員②】イニシャル：T.K\nCOBOL 9年、単価70万円、即日").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "【1人目】氏名：田中太郎、単価60万円、即日\n"
+                        + "【2人目】氏名：田中太郎、単価70万円、即日").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "【要員A】T.K：Java 5年、単価60万円、即日\n"
+                        + "【要員B】T.K：COBOL 9年、単価70万円、即日").size());
+    }
+
+    /** 単価も即日も無くても、開始月がそれぞれにあれば列挙された別人を分ける。 */
+    @Test
+    void splitPersons_開始月だけでも同じイニシャルの別人を分ける() {
+        String text = "①T.K：Java、4月から\n②T.K：COBOL、5月から";
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(text).size());
+        assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(text));
+    }
+
+    /**
+     * 裏付けの走査上限（見出しから200行）の境界。同じイニシャルの別人は、
+     * 単価が見出しの近くにあれば分け、200行より後にある場合は分けない
+     * （病的な長文で解析が二乗にならないための上限）。
+     */
+    @Test
+    void splitPersons_裏付け走査の上限境界() {
+        String filler100 = "スキル詳細の説明行です\n".repeat(100);
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java 5年、単価60万円、即日\n②T.K：COBOL 9年\n"
+                        + filler100 + "単価70万円、即日").size());
+        String filler205 = "スキル詳細の説明行です\n".repeat(205);
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java 5年、単価60万円、即日\n②T.K：COBOL 9年\n"
+                        + filler205 + "単価70万円、即日").isEmpty());
+    }
+
     /** #1447: 区切れない複数名の推定。1人分（相手のイニシャル言及のみ）は複数名にしない。 */
     @Test
     void looksLikeMultiplePersons_推定の境界() {
