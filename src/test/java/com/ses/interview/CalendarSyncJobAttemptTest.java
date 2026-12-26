@@ -28,6 +28,7 @@ import java.util.Base64;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -44,6 +45,10 @@ class CalendarSyncJobAttemptTest {
     /** 成功・失敗を切り替えられる模擬adapter。 */
     private static class FakeAdapter implements CalendarProviderAdapter {
         private final RuntimeException failure;
+        private RuntimeException updateFailure;
+        private int createCount;
+        private int updateCount;
+        private int cancelCount;
 
         FakeAdapter(RuntimeException failure) {
             this.failure = failure;
@@ -74,6 +79,7 @@ class CalendarSyncJobAttemptTest {
         }
 
         public String createEvent(String accessToken, String calendarId, CalendarEvent event) {
+            createCount++;
             if (failure != null) {
                 throw failure;
             }
@@ -82,12 +88,17 @@ class CalendarSyncJobAttemptTest {
 
         public void updateEvent(String accessToken, String calendarId, String externalEventId,
                                 CalendarEvent event) {
+            updateCount++;
+            if (updateFailure != null) {
+                throw updateFailure;
+            }
             if (failure != null) {
                 throw failure;
             }
         }
 
         public void cancelEvent(String accessToken, String calendarId, String externalEventId) {
+            cancelCount++;
             if (failure != null) {
                 throw failure;
             }
@@ -101,7 +112,16 @@ class CalendarSyncJobAttemptTest {
         }
     }
 
+    private FakeAdapter lastAdapter;
+    private NotificationService lastNotificationService;
+    private UserCalendarConnectionMapper lastConnectionMapper;
+    private String connCalendarId = "cal-1";
+    private LocalDateTime connUpdatedAt;
+    private boolean removedRecipient;
+    private String jobAction = "UPSERT";
+
     private CalendarSyncJob runJob(CalendarProviderAdapter adapter, int attemptCount) throws Exception {
+        if (adapter instanceof FakeAdapter fake) lastAdapter = fake;
         CalendarSyncJobMapper syncJobMapper = mock(CalendarSyncJobMapper.class);
         InterviewScheduleMapper scheduleMapper = mock(InterviewScheduleMapper.class);
         UserCalendarConnectionMapper connectionMapper = mock(UserCalendarConnectionMapper.class);
@@ -111,7 +131,7 @@ class CalendarSyncJobAttemptTest {
         job.setTenantId("default");
         job.setScheduleId(2L);
         job.setConnectionId(3L);
-        job.setAction("UPSERT");
+        job.setAction(jobAction);
         job.setCalendarSequence(5);
         job.setExternalEventId("evt-1");
         job.setStatus("PENDING");
@@ -125,6 +145,8 @@ class CalendarSyncJobAttemptTest {
         schedule.setStatus("CONFIRMED");
         schedule.setCalendarUid("uid-1");
         schedule.setCalendarSequence(5);
+        // 接続の持ち主（user 9）が担当者。外れた相手の検証では担当者を別にする。
+        schedule.setOrganizerUserId(removedRecipient ? 1L : 9L);
         schedule.setStartAt(NOW.plusDays(1));
         schedule.setEndAt(NOW.plusDays(1).plusHours(1));
 
@@ -134,8 +156,10 @@ class CalendarSyncJobAttemptTest {
         conn.setUserId(9L);
         conn.setProvider("GOOGLE");
         conn.setStatus("CONNECTED");
-        conn.setExternalCalendarId("cal-1");
+        conn.setExternalCalendarId(connCalendarId);
+        conn.setUpdatedAt(connUpdatedAt);
         conn.setEncryptedTokens(encryptTokens());
+        lastConnectionMapper = connectionMapper;
 
         when(syncJobMapper.selectList(any())).thenReturn(List.of(job));
         when(scheduleMapper.selectById(2L)).thenReturn(schedule);
@@ -144,7 +168,13 @@ class CalendarSyncJobAttemptTest {
         CalendarConnectionServiceImpl service = new CalendarConnectionServiceImpl(
                 mock(UserCalendarSubscriptionMapper.class), connectionMapper, syncJobMapper,
                 scheduleMapper, mock(InterviewParticipantMapper.class), mock(SysUserMapper.class),
-                mock(NotificationService.class), mock(IcsGenerator.class), List.of(adapter),
+                mock(com.ses.mapper.EngineerAccountLinkMapper.class),
+                mock(com.ses.mapper.CustomerContactMapper.class),
+                mock(com.ses.mapper.CustomerMapper.class),
+                mock(com.ses.mapper.ProposalMapper.class),
+                mock(com.ses.mapper.ProjectMapper.class),
+                lastNotificationService = mock(NotificationService.class),
+                mock(IcsGenerator.class), List.of(adapter),
                 Clock.fixed(Instant.parse("2027-01-15T01:00:00Z"), ZoneId.of("Asia/Tokyo")),
                 KEY, "");
         assertEquals(1, service.processSyncJobs(NOW));
@@ -169,6 +199,99 @@ class CalendarSyncJobAttemptTest {
         CalendarSyncJob eighth = runJob(new FakeAdapter(failure), 7);
         assertEquals("DEAD", eighth.getStatus());
         assertEquals(8, eighth.getAttemptCount());
+    }
+
+    @Test
+    void 外部予定が無い404の変更は作成し直して成功する() throws Exception {
+        // #1420: つなぎ直し後の新しいカレンダーに前の予定番号で変更を送ると404になる。
+        FakeAdapter adapter = new FakeAdapter(null);
+        adapter.updateFailure =
+                new CalendarProviderAdapter.CalendarProviderException("HTTP_404", false);
+        CalendarSyncJob job = runJob(adapter, 3);
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.createCount, "作成し直す");
+        assertEquals(0, job.getAttemptCount());
+        assertEquals(null, job.getLastErrorKind(), "成功した行に前の失敗を残さない（#1422）");
+    }
+
+    @Test
+    void 外部予定が削除済みの410の変更も作成し直して成功する() throws Exception {
+        // 低2（#1420）: Googleは削除済みの予定に410を返すことがある。404と同じ扱いにする。
+        FakeAdapter adapter = new FakeAdapter(null);
+        adapter.updateFailure =
+                new CalendarProviderAdapter.CalendarProviderException("HTTP_410", false);
+        CalendarSyncJob job = runJob(adapter, 3);
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.createCount, "作成し直す");
+        assertEquals(0, job.getAttemptCount());
+    }
+
+    @Test
+    void 外部予定が削除済みの410の取消は済んだものとして成功する() throws Exception {
+        // 低2（#1420）: 取消先が410でも失敗として数え続けない。
+        jobAction = "CANCEL";
+        FakeAdapter adapter = new FakeAdapter(
+                new CalendarProviderAdapter.CalendarProviderException("HTTP_410", false));
+        CalendarSyncJob job = runJob(adapter, 3);
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.cancelCount);
+        assertEquals(0, adapter.createCount, "作成し直さない");
+        assertEquals(0, job.getAttemptCount());
+    }
+
+    @Test
+    void 成功すると接続側の直近の失敗も消す更新が入る() throws Exception {
+        // #1422
+        runJob(new FakeAdapter(null), 0);
+        org.mockito.Mockito.verify(lastConnectionMapper)
+                .update(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void つなぎ直した後に再び許可が切れたら改めて通知する() throws Exception {
+        // #1421: 重複防止の鍵が接続の世代で変わる。
+        var failure = new CalendarProviderAdapter.CalendarProviderException("HTTP_401", true);
+        connCalendarId = "cal-1";
+        connUpdatedAt = LocalDateTime.of(2027, 1, 10, 10, 0);
+        runJob(new FakeAdapter(failure), 0);
+        org.mockito.ArgumentCaptor<String> firstBody =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<String> firstKey =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(lastNotificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(9L),
+                org.mockito.ArgumentMatchers.eq("CALENDAR_RECONNECT"),
+                org.mockito.ArgumentMatchers.any(), firstBody.capture(),
+                org.mockito.ArgumentMatchers.any(), firstKey.capture(),
+                org.mockito.ArgumentMatchers.any());
+        assertTrue(firstBody.getValue().contains("notification.msg.CALENDAR_RECONNECT"),
+                firstBody.getValue());
+
+        connCalendarId = "cal-2";
+        connUpdatedAt = LocalDateTime.of(2027, 1, 12, 10, 0);
+        runJob(new FakeAdapter(failure), 0);
+        org.mockito.ArgumentCaptor<String> secondKey =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(lastNotificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(9L),
+                org.mockito.ArgumentMatchers.eq("CALENDAR_RECONNECT"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), secondKey.capture(),
+                org.mockito.ArgumentMatchers.any());
+        org.junit.jupiter.api.Assertions.assertNotEquals(firstKey.getValue(), secondKey.getValue());
+    }
+
+    @Test
+    void 参加者から外れた相手の仕事は作成変更でなく取消として処理する() throws Exception {
+        // #1425: 積まれた後に外れた相手へ、外部の予定を作り直したり変更したりしない。
+        removedRecipient = true;
+        FakeAdapter adapter = new FakeAdapter(null);
+        CalendarSyncJob job = runJob(adapter, 0);
+        assertEquals("CANCEL", job.getAction());
+        assertEquals("SUCCEEDED", job.getStatus());
+        assertEquals(1, adapter.cancelCount, "外部の予定を取り消す");
+        assertEquals(0, adapter.updateCount, "変更は送らない");
+        assertEquals(0, adapter.createCount, "作成し直さない");
     }
 
     /** serviceの復号と同じ形（AES-GCM、iv前置）でtokenを作る。 */

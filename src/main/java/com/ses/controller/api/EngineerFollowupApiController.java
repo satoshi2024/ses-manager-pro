@@ -85,6 +85,9 @@ public class EngineerFollowupApiController {
         if (followup.getFollowupType() == null || followup.getFollowupType().isBlank()) {
             throw BusinessException.of("error.engineerFollowup.typeRequired");
         }
+        if (followup.getFollowupType().length() > 20) {
+            throw BusinessException.of(400, "error.engineerFollowup.validation.typeTooLong");
+        }
         if (followup.getFollowupDate() == null) {
             throw BusinessException.of("error.engineerFollowup.dateRequired");
         }

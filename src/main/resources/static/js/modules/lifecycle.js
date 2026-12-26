@@ -212,11 +212,16 @@ SES.lifecycle = {
         const engSelect = document.getElementById('createEngineerId');
         if (engSelect && engSelect.children.length <= 1) {
             try {
-                const page = await SES.api.get('/api/engineers', { size: 500 });
+                // 退社済みの要員も候補に出す（退社・復職等の手続を後から起票できるようにするため）。
+                // 名前だけでは在籍中と区別できないので、退社済みには退社日付きの表示を付ける。
+                const page = await SES.api.get('/api/engineers', { size: 500, includeResigned: true });
                 if (page && page.records) {
                     let opts = '<option value="">' + this.msg('lifecycle.create.engineerPlaceholder', '要員を選択してください') + '</option>';
                     page.records.forEach(e => {
-                        opts += `<option value="${e.id}">${SES.escapeHtml(e.fullName)} (${SES.escapeHtml(e.employmentType || '-')})</option>`;
+                        const resigned = e.resignedAt
+                            ? ' [' + SES.escapeHtml(SES.i18n.t('engineer.resigned.badge', [e.resignedAt])) + ']'
+                            : '';
+                        opts += `<option value="${e.id}">${SES.escapeHtml(e.fullName)} (${SES.escapeHtml(e.employmentType || '-')})${resigned}</option>`;
                     });
                     engSelect.innerHTML = opts;
                 }

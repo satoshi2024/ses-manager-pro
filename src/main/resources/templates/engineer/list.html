@@ -316,6 +316,10 @@
                             <label class="form-label text-muted small" th:text="#{skillSheet.selfPr}" for="eng-selfPr">自己PR（スキルシート）</label>
                             <textarea id="eng-selfPr" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" maxlength="4000" th:placeholder="#{skillSheet.selfPr.placeholder}"></textarea>
                         </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{engineer.remarks}" for="eng-remarks">備考</label>
+                            <textarea id="eng-remarks" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" maxlength="2000"></textarea>
+                        </div>
                     </form>
                 </div>
                 <div class="modal-footer border-dark bg-dark">
@@ -388,6 +392,7 @@
             document.getElementById('eng-resumeSummary').value = '';
             document.getElementById('eng-careerSummary').value = '';
             document.getElementById('eng-selfPr').value = '';
+            document.getElementById('eng-remarks').value = '';
             // 最寄り駅まわりの派生表示・hidden値もリセットする
             document.getElementById('eng-prefecture').value = '';
             document.getElementById('eng-railwayCompany').value = '';

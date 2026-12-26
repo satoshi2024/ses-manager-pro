@@ -25,6 +25,9 @@ function localDateTimeString(d) {
 }
 
 function loadCapabilities() {
+    // 再試行時も含め、取得中は読み込み中バッジに戻す（#1444）
+    $('#gateCapabilityNote').html('<span class="badge bg-secondary">'
+        + SES.escapeHtml(SES.i18n.t('compliance.gate.capabilityLoading')) + '</span>');
     $.ajax({
         url: '/api/compliance-gate/capabilities',
         method: 'GET',
@@ -35,10 +38,26 @@ function loadCapabilities() {
                 initGate();
             } else {
                 Toast.error(res.message || SES.i18n.t('js.common.error_fetch'));
+                showCapabilityLoadError();
             }
         },
-        error: gateAjaxError
+        error: function (xhr) {
+            gateAjaxError(xhr);
+            showCapabilityLoadError();
+        }
     });
+}
+
+// 権限取得の失敗をバッジ位置に残す（#1444）。トーストだけでは消えた後に
+// 「権限情報読み込み中...」が残り続け、失敗したことが分からなくなる。
+// 再試行は画面再読み込みではなく権限取得だけをやり直す。
+function showCapabilityLoadError() {
+    const $note = $('#gateCapabilityNote');
+    $note.html('<span class="badge bg-danger" role="alert">'
+        + SES.escapeHtml(SES.i18n.t('compliance.gate.capabilityLoadFailed')) + '</span>'
+        + SES.listLoadError.buttonHtml());
+    const button = $note.find('[data-ses-list-retry]')[0];
+    if (button) button._sesRetry = loadCapabilities;
 }
 
 function applyCapabilities() {

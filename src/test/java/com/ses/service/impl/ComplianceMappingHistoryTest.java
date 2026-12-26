@@ -67,7 +67,7 @@ class ComplianceMappingHistoryTest {
         service = new ComplianceGateAdminServiceImpl(
                 null, assignmentMapper, null, null, versionMapper, workplaceMapper, sysUserMapper,
                 null, null, externalReviewMapper, subjectMapper, verificationMapper, null, null,
-                null, null, null, approvalMapper, adoptionMapper, null, null, null, null,
+                null, null, null, null, approvalMapper, adoptionMapper, null, null, null, null,
                 tenantResolver);
         ReflectionTestUtils.setField(service, "statusEventMapper", statusMapper);
         when(versionMapper.selectCount(any())).thenReturn(1L);

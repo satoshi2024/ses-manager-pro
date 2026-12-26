@@ -307,6 +307,9 @@ public class NotificationServiceImpl implements NotificationService {
             case "PROPOSAL_STALE" -> "proposal";
             case "FOLLOW_UP" -> "customer";
             case "MAIL_FAILED" -> "user";
+            // 労働条件通知書のメール交付失敗（#1368 / PR #1424 review 中2）。HR宛の専用種別で、
+            // HR が持つ雇用契約の期限メニューに結び付ける（user メニューだと HR の一覧に出ない）。
+            case "LABOR_CONDITION_MAIL_FAILED" -> "labor-contract-deadlines";
             case "CASHFLOW_ALERT" -> "dashboard";
             case "APPROVAL_REQUESTED", "APPROVAL_RETURNED", "APPROVAL_APPROVED",
                     "APPROVAL_REJECTED", "APPROVAL_SLA_ESCALATED", "APPROVAL_CONFIG_GAP" -> "approval";

@@ -61,10 +61,15 @@
             method: 'GET',
             success: function (res) {
                 const diffs = (res && res.data && res.data.dispatchDifferences) || [];
+                // 項目コード（termType等）をそのまま出さず、労働条件カードと同じ
+                // 項目名に直す。こちらのカードでは相手が労働条件だと分かる文にする（#1330）。
                 $('#dispatch-employment-labor-difference')
                     .toggleClass('d-none', diffs.length === 0)
-                    .text(diffs.length ? t('laborCondition.dispatchDifference',
-                        '派遣の雇用条件と食い違う項目があります') + ': ' + diffs.join(', ') : '');
+                    .text(diffs.length ? t('laborCondition.laborDifference',
+                        '労働条件と食い違う項目があります') + ': '
+                        + diffs.map(function (name) {
+                            return t('laborCondition.' + name, name);
+                        }).join('、') : '');
             }
         });
 
@@ -380,8 +385,8 @@
         $('#treatment-explanation-list').html(items.map(function (item) {
             const correction = item.correctionOfId != null
                 ? '<span class="badge bg-warning text-dark me-2">'
-                    + SES.escapeHtml(SES.i18n.t('treatmentExplanation.correctionOf',
-                        [item.correctionOfId], '訂正（元の記録 #{0}）')) + '</span>'
+                    + SES.escapeHtml(t('treatmentExplanation.correctionOf', '訂正（元の記録 #{0}）')
+                        .replace('{0}', item.correctionOfId)) + '</span>'
                 : '';
             const material = item.materialDocumentId
                 ? ' <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 tap-target-32" onclick="downloadTreatmentExplanationMaterial('

@@ -377,6 +377,9 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         if (engineer.getSelfPr() == null && !present.contains("selfPr")) {
             engineer.setSelfPr(old.getSelfPr());
         }
+        if (engineer.getRemarks() == null && !present.contains("remarks")) {
+            engineer.setRemarks(old.getRemarks());
+        }
     }
 
     /**

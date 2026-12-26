@@ -42,6 +42,10 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
         if (plan.getSeatLimit() == null || plan.getSeatLimit() <= 0) {
             throw new BusinessException("ライセンス席数上限は1以上の数値を指定してください。");
         }
+        // 現在割当数はCASで管理する値。負数を保存・DB制約違反の500にしない（#1445）。
+        if (plan.getAllocatedCount() != null && plan.getAllocatedCount() < 0) {
+            throw BusinessException.of(400, "error.license.validation.allocatedCountNegative");
+        }
 
         if (plan.getId() == null) {
             LicensePlan existing = getOne(new LambdaQueryWrapper<LicensePlan>()

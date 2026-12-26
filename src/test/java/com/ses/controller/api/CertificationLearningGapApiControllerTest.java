@@ -84,4 +84,30 @@ class CertificationLearningGapApiControllerTest {
         verify(queryService).detail(eq(1L), any(CertificationLearningGapFilter.class), eq(authentication));
         verify(queryService).export(any(CertificationLearningGapFilter.class), eq(authentication));
     }
+
+    /** #1440: = + - @ で始まる要員名がCSVで数式として実行されないよう ' を前置する。 */
+    @Test
+    void exportは数式に見える要員名を無害化する() {
+        List<CertificationLearningGapRow> rows = List.of(
+                new CertificationLearningGapRow(74L, "=1+1", "Bench", "ACTIVE",
+                        List.of(), List.of(), "OK", null, null, List.of()),
+                new CertificationLearningGapRow(75L, "+SUM(A1:A2)", "Bench", "ACTIVE",
+                        List.of(), List.of(), "OK", null, null, List.of()),
+                new CertificationLearningGapRow(76L, " @cmd", "Bench", "ACTIVE",
+                        List.of(), List.of(), "OK", null, null, List.of()),
+                new CertificationLearningGapRow(77L, "通常 太郎", "Bench", "ACTIVE",
+                        List.of(), List.of(), "OK", null, null, List.of()));
+        when(queryService.export(any(CertificationLearningGapFilter.class), eq(authentication)))
+                .thenReturn(rows);
+
+        ResponseEntity<byte[]> exported = controller.export(null, null, null, null, null, null, null, null,
+                authentication);
+        String csv = new String(exported.getBody(), StandardCharsets.UTF_8);
+
+        assertTrue(csv.contains("\"'=1+1\""), csv);
+        assertTrue(csv.contains("\"'+SUM(A1:A2)\""), csv);
+        assertTrue(csv.contains("\"' @cmd\""), csv);
+        assertFalse(csv.contains("\"=1+1\""), csv);
+        assertTrue(csv.contains("\"通常 太郎\""), csv);
+    }
 }

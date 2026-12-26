@@ -54,6 +54,9 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
     private final LaborConditionService laborConditionService;
     private final LaborNoticeServiceImpl noticeService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CandidateMapper candidateMapper;
+
     @Override
     public List<LaborDeadlineDto> list(Integer withinDays, Boolean noticeRequiredOnly,
                                        Boolean conversionOnly, Boolean undeliveredOnly,
@@ -61,6 +64,12 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         assertCanView();
         LocalDate date = today == null ? LocalDate.now() : today;
         boolean manager = StatusConstants.ROLE_MANAGER.equals(SecurityUtils.currentRole());
+        // マネージャーには予告・無期転換・交付の値を出さないため、その値での
+        // 絞り込みも効かせない（#1394）。効かせると、該当者がいても「いません」に
+        // なったり、交付済みの人まで未交付として出たりして誤解を招く。
+        boolean noticeOnly = !manager && Boolean.TRUE.equals(noticeRequiredOnly);
+        boolean conversionOnlyFilter = !manager && Boolean.TRUE.equals(conversionOnly);
+        boolean undeliveredOnlyFilter = !manager && Boolean.TRUE.equals(undeliveredOnly);
         Map<Long, List<LaborCondition>> byEngineer = confirmedByEngineer();
         // 一覧で1件ごとにDBを読まない: 要員・判断・交付記録をまとめて読む
         Map<Long, Engineer> engineers = byEngineer.isEmpty() ? Map.of()
@@ -68,6 +77,9 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                         .collect(Collectors.toMap(Engineer::getId, e -> e, (a, b) -> a));
         Map<Long, List<LaborContractDecision>> decisions = decisionsByEngineer(byEngineer);
         Set<Long> deliveredConditionIds = deliveredConditionIds(byEngineer);
+        // 申込み済みかどうかは管理者・HRだけに出す（#1392）。
+        Map<Long, LocalDate> conversionAppliedDates = manager
+                ? Map.of() : conversionAppliedDates(byEngineer);
         List<LaborDeadlineDto> result = new ArrayList<>();
         for (Map.Entry<Long, List<LaborCondition>> entry : byEngineer.entrySet()) {
             Long engineerId = entry.getKey();
@@ -109,6 +121,17 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                 dto.setNonRenewalNoticeDeadline(calc.nonRenewalNoticeDeadline());
                 dto.setConversionApplicable(calc.conversionApplicable());
                 dto.setConversionEligibleFrom(calc.conversionEligibleFrom());
+                // 同じ契約のどの版に付いた申込みでも「記録済み」と分かるようにする。
+                LocalDate appliedDate = entry.getValue().stream()
+                        .filter(v -> sameContract(v, latest))
+                        .map(v -> conversionAppliedDates.get(v.getId()))
+                        .filter(java.util.Objects::nonNull)
+                        .max(Comparator.naturalOrder()).orElse(null);
+                dto.setConversionApplied(appliedDate != null
+                        || entry.getValue().stream()
+                                .filter(v -> sameContract(v, latest))
+                                .anyMatch(v -> conversionAppliedDates.containsKey(v.getId())));
+                dto.setConversionAppliedDate(appliedDate);
                 dto.setCoolingNeedsConfirmation(calc.coolingNeedsConfirmation());
                 dto.setNoticeDelivered(deliveredConditionIds.contains(latest.getId()));
             }
@@ -124,20 +147,29 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                     || dto.getDaysUntilEnd() > withinDays)) {
                 continue;
             }
-            if (Boolean.TRUE.equals(noticeRequiredOnly)
+            if (noticeOnly
                     && !Boolean.TRUE.equals(dto.getNonRenewalNoticeRequired())) {
                 continue;
             }
-            if (Boolean.TRUE.equals(conversionOnly)
+            if (conversionOnlyFilter
                     && !Boolean.TRUE.equals(dto.getConversionApplicable())) {
                 continue;
             }
-            if (Boolean.TRUE.equals(undeliveredOnly)
-                    && (LaborCondition.REASON_MIGRATION.equals(latest.getRevisionReason())
-                    || Boolean.TRUE.equals(dto.getNoticeDelivered()))) {
+            // 未交付の絞り込みは最新版だけでなく全ての版を見る（#1351）。
+            // 今の版が未交付でも先の版を渡してあると漏れるため。移行の版は除く。
+            if (undeliveredOnlyFilter
+                    && entry.getValue().stream()
+                            .filter(v -> !LaborCondition.REASON_MIGRATION
+                                    .equals(v.getRevisionReason()))
+                            .allMatch(v -> deliveredConditionIds.contains(v.getId()))) {
                 continue;
             }
             result.add(dto);
+        }
+        if (undeliveredOnlyFilter
+                && withinDays == null && !noticeOnly
+                && !conversionOnlyFilter) {
+            result.addAll(undeliveredCandidates());
         }
         // 終わりを過ぎた有期で次の版が無い人を一番上へ。次に終了日の近い順。
         result.sort(Comparator
@@ -160,6 +192,18 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         if (request.getCoolingJudgment() != null
                 && !Set.of("RESET", "CONTINUOUS").contains(request.getCoolingJudgment())) {
             throw BusinessException.of(400, "laborDeadline.error.invalidCoolingJudgment");
+        }
+        // 雇止め予告の証拠になる日付なので、あり得ない前後・未来の日は断る（#1395）。
+        if (request.getNotifiedDate() != null
+                && request.getNotifiedDate().isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "laborDeadline.error.notifiedDateFuture");
+        }
+        if (request.getCertificateRequestedDate() != null
+                && request.getCertificateDeliveredDate() != null
+                && request.getCertificateDeliveredDate()
+                        .isBefore(request.getCertificateRequestedDate())) {
+            throw BusinessException.of(400,
+                    "laborDeadline.error.certificateDeliveredBeforeRequested");
         }
         LaborContractDecision entity = new LaborContractDecision();
         entity.setTenantId(tenantId());
@@ -232,6 +276,11 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         if (condition.getEngineerId() == null) {
             throw BusinessException.of(400, "laborDeadline.error.conversionEngineerRequired");
         }
+        if (LaborCondition.TERM_INDEFINITE.equals(condition.getTermType())) {
+            throw BusinessException.of(409,
+                    "laborDeadline.error.conversionAlreadyIndefinite");
+        }
+        assertConversionNotRecorded(condition);
         // 申し込めるかどうかで申込み自体を断らない。受け付けたら無期転換の下書きを作る。
         LocalDate indefiniteStart = request.getIndefiniteStartDate() == null
                 ? (condition.getContractEndDate() == null ? LocalDate.now()
@@ -266,6 +315,84 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         entity.setVersion(0);
         conversionMapper.insert(entity);
         return conversionMapper.selectById(entity.getId());
+    }
+
+    /**
+     * 同じ契約の無期転換の申込みを2回記録させない（#1392）。
+     * 要員の行を lock してから現在読み取り（FOR UPDATE）で確かめることで、
+     * 保存ボタンの二度押しや同時送信でも申込みと無期の下書きは1件だけになる。
+     * 対象でないと計算された人でも申込み自体は断らない（#1393）ため、
+     * ここで見るのは「既に記録済みか」だけである。
+     */
+    private void assertConversionNotRecorded(LaborCondition condition) {
+        // lock は LaborConditionServiceImpl.lockPerson と同じ要員行で行う。
+        if (engineerMapper.selectByIdForUpdate(condition.getEngineerId()) == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        Set<Long> sameContractIds = conditionMapper.selectList(
+                        new LambdaQueryWrapper<LaborCondition>()
+                                .eq(LaborCondition::getTenantId, tenantId())
+                                .eq(LaborCondition::getEngineerId, condition.getEngineerId())
+                                .eq(LaborCondition::getStatus, LaborCondition.STATUS_CONFIRMED))
+                .stream()
+                .filter(v -> sameContract(v, condition))
+                .map(LaborCondition::getId)
+                .collect(Collectors.toCollection(HashSet::new));
+        sameContractIds.add(condition.getId());
+        List<LaborConversionApplication> applications = conversionMapper.selectList(
+                new LambdaQueryWrapper<LaborConversionApplication>()
+                        .eq(LaborConversionApplication::getTenantId, tenantId())
+                        .in(LaborConversionApplication::getLaborConditionId, sameContractIds)
+                        .last("FOR UPDATE"));
+        // 申込み記録が無くても、無期転換の下書き・確定版が既にあれば二重に作らない。
+        // 下書きを削除した場合は（論理削除で見えなくなるため）記録し直せる。
+        boolean conversionVersionExists = !conditionMapper.selectList(
+                new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .eq(LaborCondition::getEngineerId, condition.getEngineerId())
+                        .in(LaborCondition::getPreviousId, sameContractIds)
+                        .eq(LaborCondition::getRevisionReason, LaborCondition.REASON_CONVERSION)
+                        .in(LaborCondition::getStatus,
+                                LaborCondition.STATUS_DRAFT, LaborCondition.STATUS_CONFIRMED)
+                        .last("FOR UPDATE")).isEmpty();
+        // 申込みが阻むのは、その下書き（確定後は確定版）が残っている場合だけ。
+        // 下書きを削除した申込みは行が残っていても記録し直せる
+        // （削除済みの下書きは論理削除で見えなくなる）。
+        Set<Long> liveConditionIds = liveConditionIds(applications);
+        boolean applicationRecorded = applications.stream()
+                .anyMatch(application -> isConversionStillRecorded(application,
+                        liveConditionIds));
+        if (applicationRecorded || conversionVersionExists) {
+            throw BusinessException.of(409,
+                    "laborDeadline.error.conversionAlreadyRecorded");
+        }
+    }
+
+    /**
+     * 申込みが今も有効か。下書きへの参照が無い記録は従来どおり有効として扱い、
+     * 参照先の下書き・確定版が削除されて見えなくなった記録だけを
+     * 「記録し直せる」ものとして扱う。
+     */
+    private static boolean isConversionStillRecorded(
+            LaborConversionApplication application, Set<Long> liveConditionIds) {
+        return application.getDraftLaborConditionId() == null
+                || liveConditionIds.contains(application.getDraftLaborConditionId());
+    }
+
+    /** 申込み群が参照する労働条件版のうち、削除されずに残っているものの ID。 */
+    private Set<Long> liveConditionIds(List<LaborConversionApplication> applications) {
+        Set<Long> draftIds = applications.stream()
+                .map(LaborConversionApplication::getDraftLaborConditionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toCollection(HashSet::new));
+        if (draftIds.isEmpty()) {
+            return Set.of();
+        }
+        return conditionMapper.selectList(new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .in(LaborCondition::getId, draftIds))
+                .stream().map(LaborCondition::getId)
+                .collect(Collectors.toCollection(HashSet::new));
     }
 
     @Override
@@ -344,6 +471,64 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
             }
         }
         return sent;
+    }
+
+    /**
+     * 内定候補者（要員登録前）で通知書が未交付の人（#1351）。労働契約を結ぶ日が
+     * 内定の日になるため、要員と同じく渡し漏れの一覧に出す。マネージャーには出さない
+     * （候補者の範囲が定義されておらず、交付状態も見せないため）。
+     */
+    private List<LaborDeadlineDto> undeliveredCandidates() {
+        List<LaborCondition> confirmed = conditionMapper.selectList(
+                new LambdaQueryWrapper<LaborCondition>()
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .eq(LaborCondition::getStatus, LaborCondition.STATUS_CONFIRMED)
+                        .isNull(LaborCondition::getEngineerId)
+                        .isNotNull(LaborCondition::getCandidateId)
+                        .ne(LaborCondition::getRevisionReason,
+                                LaborCondition.REASON_MIGRATION)
+                        .orderByAsc(LaborCondition::getEffectiveFrom)
+                        .orderByAsc(LaborCondition::getId));
+        if (confirmed.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> delivered = deliveryMapper.selectList(
+                        new LambdaQueryWrapper<DocumentDelivery>()
+                                .eq(DocumentDelivery::getTenantId, tenantId())
+                                .in(DocumentDelivery::getLaborConditionId,
+                                        confirmed.stream().map(LaborCondition::getId).toList())
+                                .eq(DocumentDelivery::getDocumentType,
+                                        LaborNoticeServiceImpl.TYPE))
+                .stream().map(DocumentDelivery::getLaborConditionId)
+                .collect(Collectors.toCollection(HashSet::new));
+        Map<Long, List<LaborCondition>> byCandidate = new LinkedHashMap<>();
+        for (LaborCondition condition : confirmed) {
+            byCandidate.computeIfAbsent(condition.getCandidateId(), k -> new ArrayList<>())
+                    .add(condition);
+        }
+        List<LaborDeadlineDto> rows = new ArrayList<>();
+        for (Map.Entry<Long, List<LaborCondition>> entry : byCandidate.entrySet()) {
+            List<LaborCondition> versions = entry.getValue();
+            if (versions.stream().allMatch(v -> delivered.contains(v.getId()))) {
+                continue;
+            }
+            LaborCondition latest = versions.get(versions.size() - 1);
+            LaborDeadlineDto dto = new LaborDeadlineDto();
+            dto.setLaborConditionId(latest.getId());
+            dto.setCandidateId(entry.getKey());
+            if (candidateMapper != null) {
+                com.ses.entity.Candidate candidate =
+                        candidateMapper.selectByIdForTenant(entry.getKey(), tenantId());
+                dto.setCandidateName(candidate == null ? null : candidate.getName());
+            }
+            dto.setTermType(latest.getTermType());
+            dto.setContractStartDate(latest.getContractStartDate());
+            dto.setContractEndDate(latest.getContractEndDate());
+            dto.setNoticeDelivered(false);
+            dto.setOverdue(false);
+            rows.add(dto);
+        }
+        return rows;
     }
 
     private Map<Long, List<LaborCondition>> confirmedByEngineer() {
@@ -446,6 +631,36 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                         .eq(DocumentDelivery::getDocumentType, LaborNoticeServiceImpl.TYPE))
                 .stream().map(DocumentDelivery::getLaborConditionId)
                 .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    /** 無期転換の申込みが付いた版ID→申込日を1回の読取で得る（#1392）。 */
+    private Map<Long, LocalDate> conversionAppliedDates(
+            Map<Long, List<LaborCondition>> byEngineer) {
+        List<Long> conditionIds = byEngineer.values().stream().flatMap(List::stream)
+                .map(LaborCondition::getId).toList();
+        if (conditionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, LocalDate> byCondition = new HashMap<>();
+        List<LaborConversionApplication> applications = conversionMapper.selectList(
+                new LambdaQueryWrapper<LaborConversionApplication>()
+                        .eq(LaborConversionApplication::getTenantId, tenantId())
+                        .in(LaborConversionApplication::getLaborConditionId, conditionIds));
+        // 下書きを削除した申込みは「申込み済み」と出さない。記録し直せるよう
+        // 画面のボタンも戻す（applyConversion の判定と揃える）。
+        Set<Long> liveConditionIds = liveConditionIds(applications);
+        for (LaborConversionApplication application : applications) {
+            if (!isConversionStillRecorded(application, liveConditionIds)) {
+                continue;
+            }
+            // 申込日が空の記録でも「記録済み」と分かるよう、キーは必ず入れる。
+            byCondition.merge(application.getLaborConditionId(),
+                    application.getAppliedDate() == null
+                            ? LocalDate.MIN : application.getAppliedDate(),
+                    (a, b) -> a.isAfter(b) ? a : b);
+        }
+        byCondition.replaceAll((id, date) -> LocalDate.MIN.equals(date) ? null : date);
+        return byCondition;
     }
 
     private LaborCondition requireCondition(Long id) {

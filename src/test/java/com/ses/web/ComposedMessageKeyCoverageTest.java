@@ -481,8 +481,12 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("ELIGIBLE", "INELIGIBLE"),
                 "HealthServiceImpl の対象判定"));
         registry.put("health.js|health.reason.", Entry.domain(
-                Set.of("NO_WORKER", "RETIRED", "NOT_SPECIFIC_WORK", "EMPLOYMENT_UNDER_1_YEAR", "EMPLOYMENT_UNDER_6_MONTHS", "HOURS_UNKNOWN", "ELIGIBLE", "RECOMMENDED_HALF_OR_MORE", "HOURS_UNDER_HALF", "OVERRIDE_ELIGIBLE", "OVERRIDE_INELIGIBLE"),
+                Set.of("NO_WORKER", "RETIRED", "NOT_SPECIFIC_WORK", "EMPLOYMENT_UNDER_1_YEAR", "EMPLOYMENT_UNDER_6_MONTHS", "HOURS_UNKNOWN", "ELIGIBLE", "RECOMMENDED_HALF_OR_MORE", "HOURS_UNDER_HALF", "OVERRIDE_ELIGIBLE", "OVERRIDE_INELIGIBLE", "HIRE_RECENT", "HIRE_NOT_RECENT", "HIRE_DATE_UNKNOWN"),
                 "HealthRules の Eligibility.reason"));
+        registry.put("health.js|health.item.", Entry.domain(
+                Set.of("HISTORY", "SYMPTOMS", "BODY", "CHEST_XRAY", "SPUTUM", "BLOOD_PRESSURE",
+                        "ANEMIA", "LIVER", "LIPID", "GLUCOSE", "CREATININE", "URINE", "ECG"),
+                "m_health_checkup_item.item_code（V273）"));
         registry.put("health.js|health.itemStatus.", Entry.domain(
                 Set.of("DONE", "OMITTED_BY_DOCTOR", "SUBSTITUTED"),
                 "HealthServiceImpl の項目の実施状況"));
@@ -529,6 +533,12 @@ class ComposedMessageKeyCoverageTest {
         // 項目名の一覧（changedFields は台帳の全項目）は項目名そのものへ fallback する
         registry.put("labor-condition.js|laborCondition.", Entry.fallback(
                 "労働条件の項目名（changedFields・dispatchDifferences）。表示名の無い項目は項目名そのものへfallbackする"));
+        // 派遣の雇用条件カードでも食い違う項目を項目名で出す（#1330）
+        registry.put("engineer-dispatch-employment.js|laborCondition.", Entry.domain(
+                Set.of("termType", "contractStartDate", "contractEndDate",
+                        "continuousStartDate", "salaryRaiseFlag", "bonusFlag",
+                        "retirementAllowanceFlag"),
+                "LaborConditionServiceImpl.dispatchDifferences の項目code"));
 
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";

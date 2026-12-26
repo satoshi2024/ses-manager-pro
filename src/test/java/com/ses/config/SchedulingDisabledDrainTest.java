@@ -107,6 +107,12 @@ class SchedulingDisabledDrainTest {
             "上のpool（core0・最大32・60秒idle・SynchronousQueue・拒否時は規則の理由へ倒す）。周期実行は持たない",
             "com.ses.service.skillgap.AiLearningCandidateServiceImpl:CompletableFuture.supplyAsync",
             "request内のAI呼出をcommonPoolでtimeout付き実行する。timeout後もtaskは継続しうるがshutdown待ちは無い",
+            "com.ses.service.interview.CalendarConnectionServiceImpl:Thread.<init>",
+            "空き時間の並行確認用daemon thread（calendar-free-busy-*）。request起点で周期実行は持たない。"
+                    + "drainでは新規requestを止めれば増えず、全体期限（10秒）で取り消す。"
+                    + "停止時は@PreDestroyでshutdownNow（割込み）する",
+            "com.ses.service.interview.CalendarConnectionServiceImpl:ThreadPoolExecutor.<init>",
+            "上のpool（最大16・queue64・60秒idleでcoreも終了・拒否時は「確認できない」へ倒す）。周期実行は持たない",
             "com.ses.privacy.production.retention.trust.KmsPrivacyTrustSource:Thread.<init>",
             "NF07 trust文書の起動時検査（prod・flag ON・KMS設定時に起動ごと一度）をinspectTimeout（20秒）で打ち切るdaemon一thread。"
                     + "fileのstat・読込みだけでDB書込み・周期実行は無い",

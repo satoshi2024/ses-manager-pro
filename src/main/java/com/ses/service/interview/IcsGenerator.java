@@ -68,7 +68,7 @@ public class IcsGenerator {
             }
             if (e.attendeeEmail() != null && !e.attendeeEmail().isBlank()) {
                 String cn = e.attendeeName() == null || e.attendeeName().isBlank()
-                        ? "" : ";CN=" + escape(e.attendeeName());
+                        ? "" : ";CN=" + paramValue(e.attendeeName());
                 line(sb, "ATTENDEE" + cn + ":mailto:" + e.attendeeEmail().trim());
             }
             line(sb, "END:VEVENT");
@@ -79,6 +79,20 @@ public class IcsGenerator {
 
     static String utc(LocalDateTime tokyoWallClock) {
         return tokyoWallClock.atZone(TOKYO).withZoneSameInstant(ZoneOffset.UTC).format(UTC_FORMAT);
+    }
+
+    /**
+     * パラメーター値（CN）の書き方（RFC 5545 3.2、#1365）。
+     * TEXT 用の escape（\\, \\;）は使わず、: ; , を含むときは値を二重引用符で囲む。
+     * 値の中の二重引用符は使えないため単一引用符に置き換え、改行は取り除く。
+     */
+    static String paramValue(String text) {
+        String cleaned = text.replace("\r", " ").replace("\n", " ")
+                .replace("\"", "'").trim();
+        if (cleaned.contains(":") || cleaned.contains(";") || cleaned.contains(",")) {
+            return "\"" + cleaned + "\"";
+        }
+        return cleaned;
     }
 
     static String escape(String text) {

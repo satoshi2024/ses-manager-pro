@@ -389,7 +389,10 @@ public class CertificationLearningGapApiController {
 
     private String csv(String value) {
         if (!StringUtils.hasText(value)) return "";
-        return "\"" + value.replace("\"", "\"\"") + "\"";
+        // #1440: 要員名などが = + - @ で始まるとExcelで数式として実行されるため、
+        // 他のCSVと同じく共通の無害化（先頭に ' を前置）を通してから引用する。
+        String safe = com.ses.common.util.CsvUtils.sanitizeForSpreadsheet(value);
+        return "\"" + safe.replace("\"", "\"\"") + "\"";
     }
 
     private String safeFileName(String value) {

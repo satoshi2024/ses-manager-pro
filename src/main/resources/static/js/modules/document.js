@@ -229,7 +229,8 @@ function linkTypeLabel(targetType) {
 // 版の取得経路の表示名（#312）。未知の経路はコードをそのまま表示する。
 function sourceTypeLabel(sourceType) {
     switch (sourceType) {
-        case 'GENERATED': return SES.i18n.t('document.sourceType.generated', 'システム発行');
+        case 'GENERATED':
+        case 'LABOR_CONDITION_NOTICE': return SES.i18n.t('document.sourceType.generated', 'システム発行');
         case 'RECEIVED': return SES.i18n.t('document.sourceType.received', '受領');
         case 'MANUAL': return SES.i18n.t('document.sourceType.manual', '手動登録');
         case 'CLOUDSIGN_SIGNED': return SES.i18n.t('document.sourceType.cloudsignSigned', '電子署名済');

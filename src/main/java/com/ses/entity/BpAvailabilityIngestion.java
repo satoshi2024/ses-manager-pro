@@ -29,6 +29,10 @@ public class BpAvailabilityIngestion extends BaseEntity {
     private Long convertedAvailabilityId;
     private String reviewNote;
 
+    /** 同一メール二重取込の検知用ハッシュ（#1447）。原文から逆算できないよう画面・APIには出さない。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String contentHash;
+
     @TableField(fill = FieldFill.INSERT)
     private Long createdBy;
 }

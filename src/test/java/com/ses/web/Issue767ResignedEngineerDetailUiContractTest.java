@@ -30,6 +30,17 @@ class Issue767ResignedEngineerDetailUiContractTest {
     }
 
     @Test
+    void ライフサイクル起票の要員候補は退社済みに退社日付きの表示を付ける() throws Exception {
+        String js = read("static/js/modules/lifecycle.js");
+
+        // 候補には退社済みも含める（includeResigned）ため、名前だけでは区別できない。
+        // 退社済みの選択肢には既存の退社済み表示（退社日付き）を付ける。
+        assertThat(js).contains("includeResigned: true");
+        assertThat(js).contains("e.resignedAt");
+        assertThat(js).contains("SES.i18n.t('engineer.resigned.badge', [e.resignedAt])");
+    }
+
+    @Test
     void 紐付け候補が空なら選択肢とボタンを隠して理由を出す() throws Exception {
         String js = read("static/js/modules/engineer-account-link.js");
 

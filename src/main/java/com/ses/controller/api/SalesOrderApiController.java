@@ -106,8 +106,7 @@ public class SalesOrderApiController {
     public ResponseEntity<byte[]> acknowledgementPdf(@PathVariable Long id,
                                                      @RequestParam(required = false) String lang,
                                                      java.util.Locale locale) {
-        java.util.Locale target = (lang != null && !lang.isBlank())
-                ? java.util.Locale.forLanguageTag(lang) : locale;
+        java.util.Locale target = com.ses.common.i18n.LocaleParam.parse(lang, locale);
         byte[] pdf = salesOrderService.generateAcknowledgementPdf(id, target == null ? java.util.Locale.JAPANESE : target);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"order_ack_" + id + ".pdf\"")
@@ -120,9 +119,8 @@ public class SalesOrderApiController {
     public ResponseEntity<InputStreamResource> downloadAcknowledgementPdf(
             @PathVariable Long id, @RequestParam(required = false) String lang,
             java.util.Locale locale) {
-        java.util.Locale target = (lang != null && !lang.isBlank())
-                ? java.util.Locale.forLanguageTag(lang)
-                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        java.util.Locale target = com.ses.common.i18n.LocaleParam.parse(lang,
+                locale != null ? locale : java.util.Locale.JAPANESE);
         java.io.InputStream stream = salesOrderService.downloadAcknowledgementPdf(id, target);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"order_ack_" + id + ".pdf\"")

@@ -67,6 +67,25 @@ class IcsGeneratorTest {
         assertEquals(ics, ics.replace("\n", "\r\n").replace("\r\r\n", "\r\n"));
     }
 
+    @Test
+    void 宛先名の記号はCNパラメーターとして引用符で囲む() {
+        // #1365: TEXT 用 escape（\\,）ではなく RFC 5545 のパラメーター引用にする。
+        IcsGenerator.IcsEvent e = new IcsGenerator.IcsEvent("uid-3", 0, "REQUEST", "CONFIRMED",
+                "面談", null, null, LocalDateTime.of(2027, 1, 15, 10, 0),
+                LocalDateTime.of(2027, 1, 15, 11, 0), "o@example.com",
+                "cn@example.com", "Smith, John");
+        String ics = generator.generate("REQUEST", List.of(e));
+        assertTrue(ics.contains("ATTENDEE;CN=\"Smith, John\":mailto:cn@example.com\r\n"), ics);
+
+        IcsGenerator.IcsEvent e2 = new IcsGenerator.IcsEvent("uid-4", 0, "REQUEST", "CONFIRMED",
+                "面談", null, null, LocalDateTime.of(2027, 1, 15, 10, 0),
+                LocalDateTime.of(2027, 1, 15, 11, 0), "o@example.com",
+                "cn@example.com", "架空商事, 部長: 四郎; \"甲\"");
+        String ics2 = generator.generate("REQUEST", List.of(e2));
+        assertTrue(ics2.contains(
+                "ATTENDEE;CN=\"架空商事, 部長: 四郎; '甲'\":mailto:cn@example.com\r\n"), ics2);
+    }
+
     private IcsGenerator.IcsEvent event(LocalDateTime start, LocalDateTime end, int sequence) {
         return new IcsGenerator.IcsEvent("interview-test@ses-manager-pro", sequence, "REQUEST",
                 "CONFIRMED", "面談", "説明", "会議室A", start, end,

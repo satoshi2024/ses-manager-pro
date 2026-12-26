@@ -20,14 +20,16 @@
     </ul>
     <div class="tab-content">
     <div class="tab-pane fade show active" id="lt-pane-deadlines">
+    <!-- 判断・申込みを記録できるロールにだけ出す目印（#1394）。JSはこれでボタンと列を出し分ける。 -->
+    <span id="labor-deadline-can-record" class="d-none" sec:authorize="hasAnyRole('管理者','HR')"></span>
     <div class="d-flex flex-wrap gap-2 mb-3" id="labor-deadline-filters">
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="" th:text="#{laborDeadline.filterAll}">すべて</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=90" th:text="#{laborDeadline.filter90}">90日以内</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=60" th:text="#{laborDeadline.filter60}">60日以内</button>
         <button type="button" class="btn btn-sm btn-outline-info" data-filter="withinDays=30" th:text="#{laborDeadline.filter30}">30日以内</button>
-        <button type="button" class="btn btn-sm btn-outline-info" data-filter="noticeRequiredOnly=true" th:text="#{laborDeadline.filterNotice}">予告が要る人</button>
-        <button type="button" class="btn btn-sm btn-outline-info" data-filter="conversionOnly=true" th:text="#{laborDeadline.filterConversion}">無期転換が近い人</button>
-        <button type="button" class="btn btn-sm btn-outline-info" data-filter="undeliveredOnly=true" th:text="#{laborDeadline.filterUndelivered}">通知書未交付</button>
+        <button type="button" class="btn btn-sm btn-outline-info" sec:authorize="hasAnyRole('管理者','HR')" data-filter="noticeRequiredOnly=true" th:text="#{laborDeadline.filterNotice}">予告が要る人</button>
+        <button type="button" class="btn btn-sm btn-outline-info" sec:authorize="hasAnyRole('管理者','HR')" data-filter="conversionOnly=true" th:text="#{laborDeadline.filterConversion}">無期転換が近い人</button>
+        <button type="button" class="btn btn-sm btn-outline-info" sec:authorize="hasAnyRole('管理者','HR')" data-filter="undeliveredOnly=true" th:text="#{laborDeadline.filterUndelivered}">通知書未交付</button>
     </div>
     <div class="card bg-secondary border-secondary mb-4">
         <div class="card-body p-0">
@@ -38,10 +40,10 @@
                             <th th:text="#{laborDeadline.colName}">氏名</th>
                             <th th:text="#{laborDeadline.colEnd}">契約の終わり</th>
                             <th th:text="#{laborDeadline.colDecision}">判断</th>
-                            <th th:text="#{laborDeadline.colNoticeDeadline}">予告の期限</th>
-                            <th th:text="#{laborDeadline.colConversion}">無期転換</th>
-                            <th th:text="#{laborDeadline.colCooling}">クーリング</th>
-                            <th></th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')" th:text="#{laborDeadline.colNoticeDeadline}">予告の期限</th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')" th:text="#{laborDeadline.colConversion}">無期転換</th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')" th:text="#{laborDeadline.colCooling}">クーリング</th>
+                            <th sec:authorize="hasAnyRole('管理者','HR')"></th>
                         </tr>
                     </thead>
                     <tbody id="labor-deadline-body">
@@ -72,21 +74,21 @@
                 </div>
                 <div class="modal-body">
                     <div class="row g-3">
-                        <div class="col-md-6"><label class="form-label small" for="lt-name" th:text="#{laborTemplate.name}">ひな型の名前</label><input id="lt-name" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-6"><label class="form-label small" for="lt-name" th:text="#{laborTemplate.name}">ひな型の名前</label><input id="lt-name" class="form-control bg-dark border-secondary text-light" maxlength="200"></div>
                         <div class="col-md-6"><label class="form-label small" for="lt-legalEntityId" th:text="#{laborCondition.legalEntityId}">法人</label><select id="lt-legalEntityId" class="form-select bg-dark border-secondary text-light"></select></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-wageClosingDay" th:text="#{laborCondition.wageClosingDay}"></label><input id="lt-wageClosingDay" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-wagePaymentDay" th:text="#{laborCondition.wagePaymentDay}"></label><input id="lt-wagePaymentDay" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-wagePaymentMethod" th:text="#{laborCondition.wagePaymentMethod}"></label><input id="lt-wagePaymentMethod" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-12"><label class="form-label small" for="lt-holidaysDetail" th:text="#{laborCondition.holidaysDetail}"></label><textarea id="lt-holidaysDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
-                        <div class="col-12"><label class="form-label small" for="lt-leaveDetail" th:text="#{laborCondition.leaveDetail}"></label><textarea id="lt-leaveDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
-                        <div class="col-12"><label class="form-label small" for="lt-retirementDetail" th:text="#{laborCondition.retirementDetail}"></label><textarea id="lt-retirementDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
-                        <div class="col-12"><label class="form-label small" for="lt-continuedEmploymentDetail" th:text="#{laborCondition.continuedEmploymentDetail}"></label><textarea id="lt-continuedEmploymentDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
-                        <div class="col-12"><label class="form-label small" for="lt-dismissalGroundsDetail" th:text="#{laborCondition.dismissalGroundsDetail}"></label><textarea id="lt-dismissalGroundsDetail" rows="2" class="form-control bg-dark border-secondary text-light"></textarea></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-consultationContactDetail" th:text="#{laborCondition.consultationContactDetail}"></label><input id="lt-consultationContactDetail" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-explanationRequestContactDetail" th:text="#{laborCondition.explanationRequestContactDetail}"></label><input id="lt-explanationRequestContactDetail" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-workRulesLocation" th:text="#{laborCondition.workRulesLocation}"></label><input id="lt-workRulesLocation" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-socialInsuranceDetail" th:text="#{laborCondition.socialInsuranceDetail}"></label><input id="lt-socialInsuranceDetail" class="form-control bg-dark border-secondary text-light"></div>
-                        <div class="col-md-4"><label class="form-label small" for="lt-employmentInsuranceDetail" th:text="#{laborCondition.employmentInsuranceDetail}"></label><input id="lt-employmentInsuranceDetail" class="form-control bg-dark border-secondary text-light"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-wageClosingDay" th:text="#{laborCondition.wageClosingDay}"></label><input id="lt-wageClosingDay" class="form-control bg-dark border-secondary text-light" maxlength="50"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-wagePaymentDay" th:text="#{laborCondition.wagePaymentDay}"></label><input id="lt-wagePaymentDay" class="form-control bg-dark border-secondary text-light" maxlength="50"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-wagePaymentMethod" th:text="#{laborCondition.wagePaymentMethod}"></label><input id="lt-wagePaymentMethod" class="form-control bg-dark border-secondary text-light" maxlength="500"></div>
+                        <div class="col-12"><label class="form-label small" for="lt-holidaysDetail" th:text="#{laborCondition.holidaysDetail}"></label><textarea id="lt-holidaysDetail" rows="2" class="form-control bg-dark border-secondary text-light" maxlength="10000"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-leaveDetail" th:text="#{laborCondition.leaveDetail}"></label><textarea id="lt-leaveDetail" rows="2" class="form-control bg-dark border-secondary text-light" maxlength="10000"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-retirementDetail" th:text="#{laborCondition.retirementDetail}"></label><textarea id="lt-retirementDetail" rows="2" class="form-control bg-dark border-secondary text-light" maxlength="10000"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-continuedEmploymentDetail" th:text="#{laborCondition.continuedEmploymentDetail}"></label><textarea id="lt-continuedEmploymentDetail" rows="2" class="form-control bg-dark border-secondary text-light" maxlength="10000"></textarea></div>
+                        <div class="col-12"><label class="form-label small" for="lt-dismissalGroundsDetail" th:text="#{laborCondition.dismissalGroundsDetail}"></label><textarea id="lt-dismissalGroundsDetail" rows="2" class="form-control bg-dark border-secondary text-light" maxlength="10000"></textarea></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-consultationContactDetail" th:text="#{laborCondition.consultationContactDetail}"></label><input id="lt-consultationContactDetail" class="form-control bg-dark border-secondary text-light" maxlength="10000"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-explanationRequestContactDetail" th:text="#{laborCondition.explanationRequestContactDetail}"></label><input id="lt-explanationRequestContactDetail" class="form-control bg-dark border-secondary text-light" maxlength="10000"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-workRulesLocation" th:text="#{laborCondition.workRulesLocation}"></label><input id="lt-workRulesLocation" class="form-control bg-dark border-secondary text-light" maxlength="10000"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-socialInsuranceDetail" th:text="#{laborCondition.socialInsuranceDetail}"></label><input id="lt-socialInsuranceDetail" class="form-control bg-dark border-secondary text-light" maxlength="10000"></div>
+                        <div class="col-md-4"><label class="form-label small" for="lt-employmentInsuranceDetail" th:text="#{laborCondition.employmentInsuranceDetail}"></label><input id="lt-employmentInsuranceDetail" class="form-control bg-dark border-secondary text-light" maxlength="10000"></div>
                         <div class="col-12 form-check ms-2"><input type="checkbox" class="form-check-input" id="lt-active"><label class="form-check-label small" for="lt-active" th:text="#{laborTemplate.active}">使う</label></div>
                     </div>
                 </div>
@@ -98,7 +100,7 @@
         </div>
     </div>
     <!-- 判断・無期転換の申込み Modal（英字コードの手入力にしない） -->
-    <div class="modal fade" id="labor-deadline-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="labor-deadline-modal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
@@ -106,6 +108,9 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
+                    <!-- だれの・どの契約の記録か（#1397）。JSが氏名と契約期間を入れる。 -->
+                    <div class="alert alert-secondary py-2 small mb-3" id="ld-target"></div>
+                    <div class="alert alert-warning py-2 small mb-3 d-none" id="ld-conversion-note"></div>
                     <div class="row g-2 mb-3" id="ld-decision-fields">
                         <div class="col-md-6"><label class="form-label small" for="ld-decision" th:text="#{laborDeadline.colDecision}">判断</label>
                         <select id="ld-decision" class="form-select bg-dark border-secondary text-light">

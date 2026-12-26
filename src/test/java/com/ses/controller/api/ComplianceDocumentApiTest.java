@@ -818,6 +818,21 @@ class ComplianceDocumentApiTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void documentType未指定のpreviewとgenerateは500ではなく400になる() throws Exception {
+        // #1442: 不変Setへのcontains(null)はNPEになり500だった。未指定は不正な帳票種別として400。
+        long contractId = insertContractWithProfile();
+        for (String action : new String[]{"preview", "generate"}) {
+            String response = mockMvc.perform(post("/api/contracts/" + contractId
+                            + "/compliance-documents/" + action)
+                            .with(csrf()).contentType("application/json")
+                            .content("{}"))
+                    .andExpect(status().isBadRequest())
+                    .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(response).contains("帳票種別が不正です");
+        }
+    }
+
     // ===== #1021 HK-02: worker snapshot と雇用条件未登録 =====
 
     @Test

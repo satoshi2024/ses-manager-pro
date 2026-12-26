@@ -36,6 +36,11 @@ public class AutocompleteApiController {
     private final com.ses.mapper.CandidateMapper candidateMapper;
     private final com.ses.mapper.CustomerContactMapper customerContactMapper;
 
+    /** 候補者メニューの保持確認用（テストsliceでは未配線でもよい）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.MenuCacheService>
+            menuCacheServiceProvider;
+
     @GetMapping("/engineers")
     public ApiResult<List<String>> getEngineers() {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -256,9 +261,18 @@ public class AutocompleteApiController {
                 .collect(Collectors.toList()));
     }
 
-    /** 候補者の選択肢（id + 氏名）。同じtenantの候補者だけ。 */
+    /**
+     * 候補者の選択肢（id + 氏名）。同じtenantの候補者だけ。
+     *
+     * <p>候補者を見る権限（candidateメニュー、V16で管理者・営業・HR）を持つ人だけに返す
+     * （#1435）。この経路は /api/autocomplete 配下のため MenuPermissionFilter の
+     * candidateメニュー判定を受けず、面談の対象候補（InterviewServiceImpl.scope）で
+     * 候補者を出さないマネージャーにも全員の氏名が出ていた。判定材料が欠ければ
+     * fail-closed で403にする（/api/candidates と同じ扱い）。
+     */
     @GetMapping("/candidate-options")
     public ApiResult<List<com.ses.dto.common.OptionDto>> getCandidateOptions() {
+        assertCanViewCandidates();
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         return ApiResult.success(candidateMapper.selectList(
                         new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
@@ -291,6 +305,23 @@ public class AutocompleteApiController {
         }
         options.sort(java.util.Comparator.comparing(com.ses.dto.common.OptionDto::getId));
         return ApiResult.success(options);
+    }
+
+    private void assertCanViewCandidates() {
+        String role = com.ses.common.util.SecurityUtils.currentRole();
+        if ("管理者".equals(role)) {
+            return;
+        }
+        com.ses.service.MenuCacheService menuCacheService = menuCacheServiceProvider == null
+                ? null : menuCacheServiceProvider.getIfAvailable();
+        boolean allowed = menuCacheService != null
+                ? role != null && menuCacheService.getMenuKeysByRole(role).contains("candidate")
+                // メニュー判定材料が無い環境（テストslice等）は、候補者メニューの
+                // 既定配布（管理者・営業・HR、V16）と面談scopeと同じ範囲に限る。
+                : "営業".equals(role) || "HR".equals(role);
+        if (!allowed) {
+            throw com.ses.common.exception.BusinessException.of(403, "error.accessDenied");
+        }
     }
 
     /** ログインユーザー一覧オートコンプリート。管理者のみ利用可。 */

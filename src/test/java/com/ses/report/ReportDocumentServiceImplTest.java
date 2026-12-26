@@ -303,6 +303,34 @@ class ReportDocumentServiceImplTest {
         assertThat(english).doesNotContain("scoped");
     }
 
+    /** #1338: zh/ko PDFは言語別フォントで描き、簡体字・ハングルが欠字にならない。 */
+    @Test
+    void zhKoのPDFは言語別フォントを埋め込み見出しが欠落しない() throws Exception {
+        assertZhKoPdf(java.util.Locale.SIMPLIFIED_CHINESE, "月度管理报表", "CJKsc");
+        assertZhKoPdf(java.util.Locale.KOREAN, "월간 관리 보고서", "CJKkr");
+    }
+
+    private void assertZhKoPdf(java.util.Locale locale, String expectedTitle,
+                               String expectedFontName) throws Exception {
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(locale);
+        byte[] pdf = service.render(10L, "PDF");
+        try (PdfReader reader = new PdfReader(pdf)) {
+            String text = new PdfTextExtractor(reader).getTextFromPage(1);
+            assertThat(text).contains(expectedTitle);
+        }
+        // 抽出はToUnicode経由で読めても描画が空白になり得る（#996）ため、
+        // 言語別フォントが実際に埋め込まれていることも固定する。
+        try (org.apache.pdfbox.pdmodel.PDDocument document =
+                     org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            java.util.List<String> fontNames = new java.util.ArrayList<>();
+            for (org.apache.pdfbox.cos.COSName name :
+                    document.getPage(0).getResources().getFontNames()) {
+                fontNames.add(document.getPage(0).getResources().getFont(name).getName());
+            }
+            assertThat(fontNames).anyMatch(name -> name.contains(expectedFontName));
+        }
+    }
+
     @Test
     void 共有される登録文書は非日本語の文脈でも日本語で直接出力だけ閲覧者言語に従う() throws Exception {
         Document document = new Document();

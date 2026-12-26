@@ -388,7 +388,9 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (engineerUserId != null) userIds.add(engineerUserId);
         // 要員本人は管理画面（/one-on-ones）を開けないため、受信者ごとに本人画面へ寄せる。
         userIds.forEach(userId -> notificationService.publishToUser(userId, type,
-                "notification.title." + type, "1on1の状態が更新されました。",
+                "notification.title." + type,
+                com.ses.service.notification.NotificationMessageText.keyForm(
+                        "notification.msg.ONE_ON_ONE_UPDATED"),
                 userId.equals(engineerUserId)
                         ? NotificationLinks.MY_ONE_ON_ONES : NotificationLinks.ONE_ON_ONES,
                 type + ":" + request.getId() + ":" + userId, "oneOnOneManagement"));

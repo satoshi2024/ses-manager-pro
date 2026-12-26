@@ -3,8 +3,17 @@ let currentTemplates = [];
 
 $(document).ready(function() {
     templateModal = new bootstrap.Modal(document.getElementById('templateModal'));
+    $('#template-type').on('change', updateVariableHint);
     loadTemplates();
 });
+
+// 面談のひな形では面談で使える変数だけを案内する（#1371）。
+function updateVariableHint() {
+    const interviewTypes = ['面談案内', '面談変更', '面談取消', '採用面接案内'];
+    const key = interviewTypes.includes($('#template-type').val())
+        ? 'emailTemplate.hint.variablesInterview' : 'emailTemplate.hint.variables1';
+    $('.email-template-variable-hint').text(SES.i18n.t(key));
+}
 
 function loadTemplates() {
     $('#template-table-body').html('<tr><td colspan="4" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
@@ -65,6 +74,7 @@ function showTemplateModal() {
     $('#template-form')[0].reset();
     $('#template-id').val('');
     $('#modal-title').text(SES.i18n.t('emailTemplate.modal.title.new', '新規テンプレート作成'));
+    updateVariableHint();
     templateModal.show();
 }
 
@@ -79,6 +89,7 @@ function editTemplate(id) {
     $('#subject-template').val(data.subjectTemplate);
     $('#body-template').val(data.bodyTemplate);
     $('#modal-title').text(SES.i18n.t('emailTemplate.modal.title.edit', 'テンプレート編集'));
+    updateVariableHint();
     templateModal.show();
 }
 

@@ -196,6 +196,37 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .filter(t -> isTargetEmploymentMatch(t.getTargetEmploymentTypes(), empType))
                 .collect(Collectors.toList());
 
+        // 入社案件には労働条件通知書の交付課題を必ず入れる（#1353）。既存テンプレートに
+        // 定義が無くても起票時に補い、定義がある場合（雇用形態で対象外の場合を含む）は
+        // テンプレートの定義を尊重して重ねない。BPは通知書の対象外のため入れない。
+        // 完了時は交付記録が無いと完了にできない（LifecycleTaskServiceImpl）。
+        // 補った課題はテンプレートの定義ではないため、有効なHRが居ないtenantでも
+        // 起票を止めない（担当の倒し方は resolveTaskAssignee を参照）。
+        LifecycleTemplateTask supplementedNoticeTask = null;
+        if (lifecycleType == LifecycleType.JOIN && !"BP".equals(empType)
+                && rawTplTasks.stream().noneMatch(
+                        t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))) {
+            tplTasks = new ArrayList<>(tplTasks);
+            supplementedNoticeTask = LifecycleTemplateTask.builder()
+                    .templateId(template.getId())
+                    .taskCode("LABOR_CONDITION_NOTICE_DELIVERY")
+                    .taskName("労働条件通知書を渡す")
+                    .description("確定した労働条件の版から労働条件通知書を作って本人へ渡し、"
+                            + "交付の記録を残す。")
+                    .relativeDueDays(0)
+                    .assigneeRule("ROLE")
+                    .assigneeRuleValue("HR")
+                    .isMandatory(1)
+                    .isBlocking(1)
+                    .evidenceType("NONE")
+                    .isEngineerVisible(0)
+                    .sortOrder(tplTasks.stream()
+                            .map(t -> t.getSortOrder() == null ? 0 : t.getSortOrder())
+                            .max(Integer::compareTo).orElse(0) + 1)
+                    .build();
+            tplTasks.add(supplementedNoticeTask);
+        }
+
         List<LifecycleTemplateTaskDep> rawTplDeps = templateTaskDepMapper.selectByTemplateId(template.getId());
         Set<String> activeTaskCodes = tplTasks.stream().map(LifecycleTemplateTask::getTaskCode).collect(Collectors.toSet());
         List<LifecycleTemplateTaskDep> tplDeps = rawTplDeps.stream()
@@ -288,8 +319,9 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         // タスクインスタンス生成 & 担当者解決
         Map<String, LifecycleTask> createdTasksByCode = new HashMap<>();
         for (LifecycleTemplateTask tplTask : tplTasks) {
-            LifecycleAssigneeResolver.ResolvedAssignee assignee = assigneeResolver.resolve(
-                    tplTask, engineer, applicantUserId, cmd.getCustomAssignees());
+            LifecycleAssigneeResolver.ResolvedAssignee assignee = resolveTaskAssignee(
+                    tplTask, tplTask == supplementedNoticeTask, engineer, applicantUserId,
+                    cmd.getCustomAssignees(), tenantId);
 
             LocalDate dueDate = anchorDate.plusDays(tplTask.getRelativeDueDays() != null ? tplTask.getRelativeDueDays() : 0);
 
@@ -371,6 +403,51 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         }
 
         return getCaseDetail(lcCase.getId(), applicant);
+    }
+
+    /**
+     * 課題の担当者を解決する。起票時に補った労働条件通知書の課題（#1353）だけは例外で、
+     * 有効なHRが居ないtenantでも起票を400で止めない。通知書の交付は管理者・HRだけが
+     * 行える（LaborNoticeServiceImpl）ため、起票者（営業等）へは倒さず、有効な管理者が
+     * 居れば管理者へ割り当て、どちらも居なければ未割当のまま担当ロール「HR」で残す
+     * （後から追加されたHR・管理者が見て引き受けられる。課題自体は必須・阻害のままなので、
+     * 交付記録なしに案件は完了しない）。テンプレートに定義された課題の担当解決失敗は
+     * 従来どおり400にする（定義した側が直せるため）。
+     */
+    private LifecycleAssigneeResolver.ResolvedAssignee resolveTaskAssignee(
+            LifecycleTemplateTask tplTask, boolean supplementedNoticeTask, Engineer engineer,
+            Long applicantUserId, Map<String, Long> customAssignees, String tenantId) {
+        try {
+            return assigneeResolver.resolve(tplTask, engineer, applicantUserId, customAssignees);
+        } catch (BusinessException ex) {
+            String key = ex.getMessageKey();
+            if (!supplementedNoticeTask || key == null
+                    || !key.startsWith("error.lifecycle.assigneeResolutionFailed")) {
+                throw ex;
+            }
+        }
+        List<SysUser> admins = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getTenantId, tenantId)
+                .eq(SysUser::getRole, "管理者")
+                .eq(SysUser::getStatus, 1)
+                .orderByAsc(SysUser::getId));
+        if (admins != null && !admins.isEmpty()) {
+            SysUser admin = admins.get(0);
+            log.warn("有効なHRが居ないため労働条件通知書の課題を管理者へ割り当てました: tenantId={}, assigneeUserId={}",
+                    tenantId, admin.getId());
+            return LifecycleAssigneeResolver.ResolvedAssignee.builder()
+                    .userId(admin.getId())
+                    .role("管理者")
+                    .nameSnapshot(admin.getRealName() != null ? admin.getRealName() : admin.getUsername())
+                    .build();
+        }
+        log.warn("有効なHR・管理者が居ないため労働条件通知書の課題を未割当（HR担当）で起票しました: tenantId={}",
+                tenantId);
+        return LifecycleAssigneeResolver.ResolvedAssignee.builder()
+                .userId(null)
+                .role("HR")
+                .nameSnapshot("HR担当")
+                .build();
     }
 
     /**
@@ -470,6 +547,9 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .filter(t -> t.getSortOrder() != null)
                 .collect(Collectors.toMap(LifecycleTemplateTask::getTaskCode, LifecycleTemplateTask::getSortOrder,
                         (left, right) -> left));
+
+        // 起票時に補った課題（#1353）はテンプレート定義に無いため、最後に並べる。
+        stepOrderByTaskCode.putIfAbsent("LABOR_CONDITION_NOTICE_DELIVERY", Integer.MAX_VALUE);
 
         int total = 0;
         int completed = 0;

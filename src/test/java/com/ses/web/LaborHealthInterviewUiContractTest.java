@@ -100,4 +100,86 @@ class LaborHealthInterviewUiContractTest {
             }
         }
     }
+
+    /** 結合テストR6の健康画面20件（#1327ほか）の画面側の回帰。 */
+    @Test
+    void 健康画面の判定と日時と件数と項目切替() throws Exception {
+        String health = read("static/js/modules/health.js");
+        String profile = read("static/js/modules/health-profile.js");
+        String groups = read("static/js/modules/user-permission-groups.js");
+        // #1327: SweetAlert2の前にBootstrapの窓を閉じ、focus trapに理由入力を奪わせない。
+        assertThat(groups).contains("modal().hide();", "stressOperatorReason");
+        // #1334: ストレス・特定業務も理由と実施が望ましいを出す。
+        assertThat(health).contains("v.stressReason", "v.stressRecommended", "v.specificReason");
+        // #1337: 閲覧日時・面接予定日時を画面の形にする。
+        assertThat(profile).contains("dateTime(log.createdAt)", "dateTime(i.scheduledAt)");
+        // #1344・#1374: 作成件数・取込件数と、CSVの見本・確認画面。
+        assertThat(health).contains("health.plan.created", "health.csv.imported",
+                "health.csv.headerSample", "/api/health-checks/import-csv/preview",
+                "preview.alreadyPlannedWorkerIds");
+        // #1355: 雇入れ時は入社日と理由を出す。
+        assertThat(health).contains("HIRE_RECENT", "HIRE_NOT_RECENT", "v.worker.hireDate");
+        // #1356・#1357・#1358・#1359: 項目名の翻訳、受診日での切替、雇入れ時の省略不可、意見期限。
+        assertThat(health).contains("health.item.", "/api/health-checks/item-defs",
+                "$('#ckTaken').on('change'", "c.checkupType === 'HIRE'",
+                "health.field.opinionDueDate", "c.opinionDueDate");
+        // #1362: 未入力に戻した項目も含めて全部送る（filterで落とさない）。
+        assertThat(health).contains("var items = enteredItems();")
+                .doesNotContain("filter(function (item) { return item.resultStatus; })");
+        // #1379: PDFでない・大きすぎるファイルを理由つきで止める。
+        assertThat(health).contains("pdfProblem", "health.document.tooLarge");
+        assertThat(profile).contains("health.document.tooLarge");
+    }
+
+    /**
+     * PR #1424 第3回レビュー低1・低2: 終わった日の欄は終了した回だけに出し
+     * （終了前に入れた日付が黙って捨てられない）、長さ上限のある欄には
+     * サーバーと同じ maxlength を付ける。
+     */
+    @Test
+    void 終わった日は終了後だけ直せて長さ上限のある欄にはmaxlengthがある() throws Exception {
+        String health = read("static/js/modules/health.js");
+        // 低1: 終了した回だけに欄を出し、欄が無いときは finishedDate を送らない値にする。
+        assertThat(health).contains("r.status === 'FINISHED'",
+                "field('edFinishedDate'",
+                "document.getElementById('edFinishedDate') ? val('edFinishedDate') : null");
+        // 低2: 委託先などサーバー上限のある欄（新規・編集とも）。
+        assertThat(health).contains(
+                "field('rdVendor', t('health.field.vendor'), 'text', '', 300)",
+                "field('edVendor', t('health.field.vendor'), 'text', r.vendorName, 300)",
+                "field('rdQualification', t('health.field.qualification'), 'text', '', 100)",
+                "field('edQualification', t('health.field.qualification'), 'text', r.implementerQualification, 100)",
+                "field('wpName', t('health.field.name'), 'text', '', 200)",
+                "field('gaName', t('health.field.groupName'), 'text', '', 300)",
+                "id=\"ckOpinion\" maxlength=\"10000\"",
+                "id=\"ivMeasure\" maxlength=\"10000\"");
+        // 低2: 労働条件ひな型の全欄。
+        String templates = read("templates/labor-contract-deadlines/list.html");
+        assertThat(templates).contains(
+                "id=\"lt-name\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"200\"",
+                "id=\"lt-wageClosingDay\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                "id=\"lt-wagePaymentDay\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                "id=\"lt-wagePaymentMethod\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"500\"",
+                "id=\"lt-holidaysDetail\" rows=\"2\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"10000\"",
+                "id=\"lt-employmentInsuranceDetail\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"10000\"");
+    }
+
+    /** 結合テストR6の面接指導画面（#1404・#1405・#1413・#1414）の回帰。 */
+    @Test
+    void 面接指導の対象月と超過分と期限と申出入口が出る() throws Exception {
+        String health = read("static/js/modules/health.js");
+        String profile = read("static/js/modules/health-profile.js");
+        // #1404: 本人・担当者の一覧と詳細に対象月と80時間を超える分を出す。
+        assertThat(profile).contains("i.targetMonth", "duration(i.excessMinutes)",
+                "health.field.month", "health.field.excessMinutes");
+        assertThat(health).contains("i.targetMonth", "duration(i.excessMinutes)");
+        // #1405: 候補と登録済み記録の100時間超が分かる。
+        assertThat(health).contains("c.mandatory", "i.mandatoryFlag", "health.interview.mandatory");
+        // #1414: 実施期限と意見を聴く期限を一覧と詳細に出す。
+        assertThat(health).contains("v.implementDueDate", "v.opinionDueDate",
+                "health.field.implementDueDate", "health.field.opinionDueDate");
+        // #1413: 知らされていない人も長時間労働で申し出られる入口がある。
+        assertThat(profile).contains("requestLongHoursInterview",
+                "health.profile.requestLongHoursInterview", "triggerType: 'LONG_HOURS'");
+    }
 }

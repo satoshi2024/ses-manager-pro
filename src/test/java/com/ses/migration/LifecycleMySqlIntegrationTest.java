@@ -86,6 +86,12 @@ class LifecycleMySqlIntegrationTest {
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private com.ses.mapper.DocumentMapper documentMapper;
+
+    @Autowired
+    private com.ses.mapper.DocumentDeliveryMapper documentDeliveryMapper;
+
     @Test
     void 実MySQLで該当案件がない一覧検索は空配列を返す() {
         SysUser admin = SysUser.builder()
@@ -172,15 +178,33 @@ class LifecycleMySqlIntegrationTest {
         assertNotNull(caseDto.getId());
         assertEquals("ACTIVE", caseDto.getStatus());
         // RB-POSTLAUNCH B-3: 一覧の進捗は case_id IN (...) の1回の検索（判定に使う列だけの select）で数える。
-        // 実MySQLでもその検索が通り、完了前は 0/1 と数えること（review P3-10: 空の一覧だけではこの検索を通らない）。
+        // 実MySQLでもその検索が通り、完了前は 0/2 と数えること（review P3-10: 空の一覧だけではこの検索を通らない）。
+        // 2件はテンプレートの1課題＋起票時に補う労働条件通知書の課題（#1353）。
         LifecycleCaseDto listedBefore = caseService.listCases(null, null, eng.getId(), null, null, admin).stream()
                 .filter(c -> c.getId().equals(caseDto.getId())).findFirst().orElseThrow();
-        assertEquals(1, listedBefore.getTotalTasks());
+        assertEquals(2, listedBefore.getTotalTasks());
         assertEquals(0, listedBefore.getCompletedTasks());
 
-        LifecycleTask task = taskMapper.selectByCaseId(caseDto.getId()).get(0);
+        List<LifecycleTask> tasks = taskMapper.selectByCaseId(caseDto.getId());
+        assertEquals(2, tasks.size());
+        LifecycleTask task = tasks.stream()
+                .filter(t -> "MYSQL_TASK_01".equals(t.getTaskCode())).findFirst().orElseThrow();
+        LifecycleTask noticeTask = tasks.stream()
+                .filter(t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))
+                .findFirst().orElseThrow();
+        assertNotNull(noticeTask.getAssigneeUserId());
+        assertEquals("HR", noticeTask.getAssigneeRole());
         taskService.completeTask(task.getId(), admin.getId(), CompleteLifecycleTaskCommand.builder()
                 .completionComment("MySQLコンテナ上で正常完了")
+                .build());
+
+        // 労働条件通知書の課題（阻害）が残っている間は案件を完了できない
+        assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> caseService.completeCase(caseDto.getId(), admin.getId()));
+        // 交付記録を残して通知書課題を完了する
+        insertNoticeDelivery(eng.getId(), admin.getId());
+        taskService.completeTask(noticeTask.getId(), hr.getId(), CompleteLifecycleTaskCommand.builder()
+                .completionComment("労働条件通知書を交付済み")
                 .build());
 
         caseService.completeCase(caseDto.getId(), admin.getId());
@@ -189,7 +213,8 @@ class LifecycleMySqlIntegrationTest {
         assertEquals("COMPLETED", finalCase.getStatus());
         LifecycleCaseDto listedAfter = caseService.listCases(null, null, eng.getId(), null, null, admin).stream()
                 .filter(c -> c.getId().equals(caseDto.getId())).findFirst().orElseThrow();
-        assertEquals(1, listedAfter.getCompletedTasks());
+        assertEquals(2, listedAfter.getTotalTasks());
+        assertEquals(2, listedAfter.getCompletedTasks());
         assertEquals(100, listedAfter.getProgressPercent());
 
         // 完了通知はcommit後の独立transactionで永続化される（NF01 batch 0: afterCommit + REQUIRES_NEW）。
@@ -239,6 +264,18 @@ class LifecycleMySqlIntegrationTest {
             assertEquals(4, cases.stream().map(LifecycleCaseDto::getCaseNo).distinct().count());
             assertNotEquals(cases.get(0).getCaseNo(), cases.get(1).getCaseNo());
             assertNotEquals(cases.get(2).getCaseNo(), cases.get(3).getCaseNo());
+            // どちらのtenantにもHRは居ないが、起票時に補う労働条件通知書の課題（#1353）で
+            // 起票は止まらず、担当は管理者へ倒れること
+            for (LifecycleCaseDto created : cases) {
+                assertEquals(2, created.getTasks().size());
+                var noticeTask = created.getTasks().stream()
+                        .filter(t -> "LABOR_CONDITION_NOTICE_DELIVERY".equals(t.getTaskCode()))
+                        .findFirst().orElseThrow();
+                assertEquals("管理者", noticeTask.getAssigneeRole());
+                assertNotNull(noticeTask.getAssigneeUserId());
+                assertEquals(1, noticeTask.getIsMandatory());
+                assertEquals(1, noticeTask.getIsBlocking());
+            }
             assertTrue(cases.get(0).getCaseNo().startsWith(monthlyTenantPrefix(anchorDate, tenantA)));
             assertTrue(cases.get(1).getCaseNo().startsWith(monthlyTenantPrefix(anchorDate, tenantA)));
             assertTrue(cases.get(2).getCaseNo().startsWith(monthlyTenantPrefix(anchorDate, tenantB)));
@@ -286,6 +323,31 @@ class LifecycleMySqlIntegrationTest {
                 .status("稼動中").employmentType("正社員").build();
         engineerMapper.insert(engineer);
         return engineer;
+    }
+
+    /** 労働条件通知書の交付記録（文書＋交付履歴）を最小構成で残す。 */
+    private void insertNoticeDelivery(Long engineerId, Long createdBy) {
+        com.ses.entity.Document document = new com.ses.entity.Document();
+        document.setTenantId("default");
+        document.setDocumentType("LABOR_CONDITION_NOTICE");
+        document.setTitle("労働条件通知書");
+        document.setCurrency("JPY");
+        document.setDirection("INTERNAL");
+        document.setStatus("CONFIRMED");
+        document.setLegalHoldFlag(0);
+        document.setCreatedBy(createdBy);
+        documentMapper.insert(document);
+
+        com.ses.entity.DocumentDelivery delivery = new com.ses.entity.DocumentDelivery();
+        delivery.setTenantId("default");
+        delivery.setEngineerId(engineerId);
+        delivery.setDocumentId(document.getId());
+        delivery.setDocumentType("LABOR_CONDITION_NOTICE");
+        delivery.setDeliveryMethod("PAPER");
+        delivery.setDeliveryStatus("DELIVERED");
+        delivery.setDeliveredAt(java.time.LocalDateTime.now());
+        delivery.setVersion(0);
+        documentDeliveryMapper.insert(delivery);
     }
 
     private String monthlyTenantPrefix(LocalDate anchorDate, String tenant) throws Exception {

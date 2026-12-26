@@ -159,4 +159,9 @@ public class EngineerSaveDto {
         this.selfPr = selfPr;
         presentAlwaysFields.add("selfPr");
     }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        presentAlwaysFields.add("remarks");
+    }
 }

@@ -44,6 +44,7 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     private final com.ses.mapper.ComplianceVerificationMethodMapper verificationMethodMapper;
     private final com.ses.mapper.ComplianceReviewerQualificationMapper qualificationMapper;
     private final com.ses.mapper.DocumentVersionMapper documentVersionMapper;
+    private final com.ses.mapper.DocumentMapper documentMapper;
     private final com.ses.mapper.ComplianceMappingSourceMapper complianceSourceMapper;
     private final com.ses.mapper.ComplianceMappingApprovalEventMapper complianceApprovalEventMapper;
     private final com.ses.mapper.ComplianceExternalReviewAdoptionEventMapper complianceAdoptionEventMapper;
@@ -446,6 +447,20 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
                 .eq(com.ses.entity.ComplianceMappingReviewRequirementType::getReviewerTypeId, reviewerTypeId));
         if (reqTypeCount == null || reqTypeCount == 0) {
             throw BusinessException.of(409, "compliance.gate.invalidRequirementType");
+        }
+
+        // 根拠文書の番号は無検証で受け取らない（#1439）。健康の文書を
+        // 根拠に付けると、担当者でない管理者へ文書の存在が伝わる。
+        // 他tenant・削除済み・種別不明も含め、見つからない場合と同じ応答で断る。
+        if (evidenceDocumentId != null) {
+            com.ses.entity.Document evidence = documentMapper.selectOne(
+                    new LambdaQueryWrapper<com.ses.entity.Document>()
+                            .eq(com.ses.entity.Document::getId, evidenceDocumentId)
+                            .eq(com.ses.entity.Document::getTenantId, tenantId()));
+            if (evidence == null || evidence.getDocumentType() == null
+                    || evidence.getDocumentType().startsWith("HEALTH")) {
+                throw BusinessException.of(400, "compliance.gate.evidenceVersionNotFound");
+            }
         }
 
         // §4-4: credential必須判定はcurrent reviewer type masterではなくfreeze済みsnapshotを使用する
@@ -999,24 +1014,36 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     public List<com.ses.dto.compliance.ComplianceEvidencePickerDto> searchEvidence(String query) {
         // P0-5: evidence pickerはallow-list（document/version/title/originalName/SHA-256/scan/createdAt）。
         // CLEANのみを返す（PENDING/INFECTEDはfail-closed・§4-6）。
-        java.util.List<com.ses.entity.DocumentVersion> versions;
+        // 健康の文書（HEALTH_*）は、健康情報の担当者でない管理者にも
+        // ファイル名・登録日・SHA-256を見せない（#1439）。文書台帳の一覧と
+        // 同じくSQLの母集団で除く（LIMITの後で除くと、健康の文書が多い時に
+        // 正規の候補が押し出されるうえ、件数から存在が推測できる）。
+        // 親文書が無い・他tenant・削除済み・種別が空の版も出さない。
+        // 版のbusiness_keyが健康の形（HEALTH:...）のものも、親文書の種別が
+        // 書き換わっていても出さない。
+        LambdaQueryWrapper<com.ses.entity.DocumentVersion> wrapper =
+                new LambdaQueryWrapper<com.ses.entity.DocumentVersion>()
+                        .eq(com.ses.entity.DocumentVersion::getTenantId, tenantId())
+                        .eq(com.ses.entity.DocumentVersion::getScanStatus, "CLEAN")
+                        .eq(com.ses.entity.DocumentVersion::getDeletedFlag, 0)
+                        .apply("EXISTS (SELECT 1 FROM t_document d"
+                                        + " WHERE d.id = t_document_version.document_id"
+                                        + " AND d.tenant_id = {0} AND d.deleted_flag = 0"
+                                        + " AND d.document_type IS NOT NULL"
+                                        + " AND d.document_type NOT LIKE 'HEALTH%')",
+                                tenantId())
+                        .and(w -> w.isNull(com.ses.entity.DocumentVersion::getBusinessKey)
+                                .or().apply("business_key NOT LIKE 'HEALTH:%'"));
         if (StringUtils.hasText(query)) {
-            versions = documentVersionMapper.selectList(new LambdaQueryWrapper<com.ses.entity.DocumentVersion>()
-                    .eq(com.ses.entity.DocumentVersion::getTenantId, tenantId())
-                    .eq(com.ses.entity.DocumentVersion::getScanStatus, "CLEAN")
-                    .eq(com.ses.entity.DocumentVersion::getDeletedFlag, 0)
-                    .and(w -> w.like(com.ses.entity.DocumentVersion::getOriginalName, LikeEscape.escape(query))
-                            .or().like(com.ses.entity.DocumentVersion::getBusinessKey, LikeEscape.escape(query)))
-                    .orderByDesc(com.ses.entity.DocumentVersion::getCreatedAt)
-                    .last("LIMIT 50"));
-        } else {
-            versions = documentVersionMapper.selectList(new LambdaQueryWrapper<com.ses.entity.DocumentVersion>()
-                    .eq(com.ses.entity.DocumentVersion::getTenantId, tenantId())
-                    .eq(com.ses.entity.DocumentVersion::getScanStatus, "CLEAN")
-                    .eq(com.ses.entity.DocumentVersion::getDeletedFlag, 0)
-                    .orderByDesc(com.ses.entity.DocumentVersion::getCreatedAt)
-                    .last("LIMIT 50"));
+            wrapper.and(w -> w.like(com.ses.entity.DocumentVersion::getOriginalName,
+                            LikeEscape.escape(query))
+                    .or().like(com.ses.entity.DocumentVersion::getBusinessKey,
+                            LikeEscape.escape(query)));
         }
+        wrapper.orderByDesc(com.ses.entity.DocumentVersion::getCreatedAt)
+                .last("LIMIT 50");
+        java.util.List<com.ses.entity.DocumentVersion> versions =
+                documentVersionMapper.selectList(wrapper);
         return versions.stream().map(v -> {
             com.ses.dto.compliance.ComplianceEvidencePickerDto dto =
                     new com.ses.dto.compliance.ComplianceEvidencePickerDto();

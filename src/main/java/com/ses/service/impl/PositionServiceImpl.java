@@ -58,6 +58,7 @@ public class PositionServiceImpl implements PositionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ProjectPosition create(ProjectPosition position) {
+        requirePositionFieldLengths(position);
         requireProject(position.getProjectId());
         position.setId(null);
         position.setStatus(STATUS_RECRUITING);
@@ -74,6 +75,7 @@ public class PositionServiceImpl implements PositionService {
         if (position.getId() == null) {
             throw BusinessException.of(404, "error.staffing.positionNotFound");
         }
+        requirePositionFieldLengths(position);
         ProjectPosition existing = require(position.getId());
         restoreAbsentAlwaysFields(position, existing);
         position.setProjectId(existing.getProjectId());
@@ -198,6 +200,16 @@ public class PositionServiceImpl implements PositionService {
         event.setOccurredAt(occurredAt);
         event.setCreatedAt(occurredAt);
         projectPositionEventMapper.insertEvent(event);
+    }
+
+    /** 長文のskillsJson/statusはDB・event保存の500にせず項目別400にする（#1445）。 */
+    private void requirePositionFieldLengths(ProjectPosition position) {
+        if (position.getSkillsJson() != null && position.getSkillsJson().length() > 2000) {
+            throw BusinessException.of(400, "error.staffing.validation.skillsJsonTooLong");
+        }
+        if (position.getStatus() != null && position.getStatus().length() > 20) {
+            throw BusinessException.of(400, "error.staffing.validation.statusTooLong");
+        }
     }
 
     private void requireProject(Long projectId) {

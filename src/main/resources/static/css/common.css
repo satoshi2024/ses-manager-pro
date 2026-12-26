@@ -232,6 +232,15 @@
     border-color: #2563eb !important;
     color: #ffffff !important;
 }
+/* 選択中のボタン（.active）が通常時と見分けられるようにする（#1346） */
+:root:not([data-bs-theme="light"]) .content-area .btn-outline-primary.active,
+[data-bs-theme="dark"] .content-area .btn-outline-primary.active,
+:root:not([data-bs-theme="light"]) .modal .btn-outline-primary.active,
+[data-bs-theme="dark"] .modal .btn-outline-primary.active {
+    background-color: #2563eb !important;
+    border-color: #2563eb !important;
+    color: #ffffff !important;
+}
 :root:not([data-bs-theme="light"]) .content-area .btn-outline-info,
 [data-bs-theme="dark"] .content-area .btn-outline-info,
 :root:not([data-bs-theme="light"]) .modal .btn-outline-info,
@@ -427,6 +436,13 @@
 [data-bs-theme="light"] .content-area .btn-outline-primary:focus-visible,
 [data-bs-theme="light"] .modal .btn-outline-primary:hover,
 [data-bs-theme="light"] .modal .btn-outline-primary:focus-visible {
+    background-color: #2563eb !important;
+    border-color: #2563eb !important;
+    color: #ffffff !important;
+}
+/* 選択中のボタン（.active）が通常時と見分けられるようにする（#1346） */
+[data-bs-theme="light"] .content-area .btn-outline-primary.active,
+[data-bs-theme="light"] .modal .btn-outline-primary.active {
     background-color: #2563eb !important;
     border-color: #2563eb !important;
     color: #ffffff !important;
@@ -2269,6 +2285,7 @@ input[data-ses-picker-type="datetime-local"] {
     background-color: var(--bg-secondary) !important;
     border-color: var(--border-color) !important;
     color: var(--text-muted) !important;
+    opacity: 0.6 !important;
 }
 
 /* Bootstrap lg 未満（d-lg-none と一致）。ちょうど 992px ではドロワー化しない */

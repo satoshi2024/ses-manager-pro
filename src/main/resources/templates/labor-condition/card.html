@@ -109,7 +109,7 @@
             <div class="modal-body p-4">
                 <div class="mb-3"><label class="form-label text-muted small" for="ln-formType" th:text="#{laborNotice.formType}">用紙</label>
                     <select id="ln-formType" class="form-select form-select-dark bg-secondary text-white border-dark">
-                        <option value="" th:text="#{laborDeadline.filterAll}">自動</option>
+                        <option value="" th:text="#{laborNotice.formTypeAuto}">自動</option>
                         <option value="GENERAL" th:text="#{laborNotice.form.GENERAL}">一般用</option>
                         <option value="DISPATCH" th:text="#{laborNotice.form.DISPATCH}">派遣用</option>
                     </select></div>
@@ -125,13 +125,13 @@
                 </div>
                 <div class="mb-3"><label class="form-label text-muted small" for="ln-wishDate" th:text="#{laborNotice.wishConfirmedDate}">希望を確認した日</label>
                     <input type="date" id="ln-wishDate" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
-                <div class="mb-3"><label class="form-label text-muted small" for="ln-email">Email</label>
+                <div class="mb-3"><label class="form-label text-muted small" for="ln-email" th:text="#{laborNotice.recipientEmail}">宛先メールアドレス</label>
                     <input type="email" id="ln-email" class="form-control form-control-dark bg-secondary text-white border-dark"></div>
                 <ul class="list-group list-group-flush" id="labor-notice-list"></ul>
             </div>
             <div class="modal-footer border-dark bg-dark">
                 <button type="button" class="btn btn-outline-secondary border-dark" data-bs-dismiss="modal" th:text="#{laborCondition.cancel}">キャンセル</button>
-                <button type="button" class="btn btn-primary px-4" onclick="LaborConditionCard.deliverNotice()" th:text="#{laborNotice.generate}">通知書を作って渡す</button>
+                <button type="button" id="ln-deliver-btn" class="btn btn-primary px-4" onclick="LaborConditionCard.deliverNotice()" th:text="#{laborNotice.generate}">通知書を作って渡す</button>
             </div>
         </div>
     </div>

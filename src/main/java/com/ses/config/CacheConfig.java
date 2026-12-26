@@ -111,7 +111,20 @@ public class CacheConfig {
             // 先に開いた利用者の言語のラベルがTTLの間、別言語の利用者へ配られる。
             java.util.Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
             String localeKey = locale == null ? "ja" : locale.toLanguageTag();
-            return method.getName() + ":" + scopeKey + ":v" + generation
+            // 集計の母集団はtenantで閉じる（#1407）。両scope非適用の管理者は "ALL" を
+            // 共有するため、tenantをキーへ入れないと先に開いたtenantの稼働率予測
+            // （ロールオフ要員名を含む）がTTLの間、別tenantの管理者へ配られてしまう。
+            // 解決順は AccountingTenantContextHolder.requireTenantContext と同じ
+            // （明示tenant → security-bound tenant）。どちらも無い呼出は集計側が
+            // TENANT_CONTEXT_REQUIRED で失敗し結果はキャッシュされないため "-" でよい。
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+            if (tenantId == null) {
+                tenantId = SecurityUtils.currentTenantId();
+            }
+            String tenantKey = tenantId == null || tenantId.isBlank()
+                    ? "-"
+                    : tenantId.trim().length() + ":" + tenantId.trim();
+            return method.getName() + ":" + scopeKey + ":T" + tenantKey + ":v" + generation
                     + ":L" + localeKey + ":" + Arrays.deepToString(params);
         };
     }

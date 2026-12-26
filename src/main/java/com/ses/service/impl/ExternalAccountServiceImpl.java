@@ -402,6 +402,12 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
         if (system == null) {
             throw BusinessException.of(400, "error.externalAccount.systemRequired");
         }
+        // 有効フラグは0/1だけ。負数・過大数を保存したり黙って0へ丸めたりしない（#1445）。
+        if (system.getIsActive() != null
+                && !Integer.valueOf(0).equals(system.getIsActive())
+                && !Integer.valueOf(1).equals(system.getIsActive())) {
+            throw BusinessException.of(400, "error.externalAccount.validation.isActiveInvalid");
+        }
         if (system.getId() == null) {
             // 画面登録（#1157）。コード・名称必須、コード重複は分かりやすく断る。
             if (!StringUtils.hasText(system.getSystemCode())) {
@@ -447,7 +453,7 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
             current.setAuthType(system.getAuthType().trim());
         }
         if (system.getIsActive() != null) {
-            current.setIsActive(Integer.valueOf(1).equals(system.getIsActive()) ? 1 : 0);
+            current.setIsActive(system.getIsActive());
         }
         externalAccountSystemMapper.updateById(current);
         return current;

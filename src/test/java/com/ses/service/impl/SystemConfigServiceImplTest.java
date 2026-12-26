@@ -449,4 +449,92 @@ class SystemConfigServiceImplTest {
         verify(mapper).updateById(any(SystemConfig.class));
         verify(mapper).insert(any(SystemConfig.class));
     }
+
+    /**
+     * #1434: V270 seedの面談リマインダー2キーとV265 seedのAI単価2キーがSCHEMAS未登録で、
+     * システム設定画面の全行一括保存が未知キー400になり1つも保存できなかった。
+     */
+    @Test
+    void updateAll_面談リマインダーとAI単価を一括保存できる() {
+        seed();
+        when(mapper.selectById(anyString())).thenReturn(null);
+
+        service.updateAll(List.of(
+                new SystemConfig("interview.reminder-day-before-hour", "17", "前日通知時刻"),
+                new SystemConfig("interview.reminder-minutes-before", "60", "直前通知"),
+                new SystemConfig("ai.price.input-yen-per-million-tokens", "150", "AI入力単価"),
+                new SystemConfig("ai.price.output-yen-per-million-tokens", "600", "AI出力単価"),
+                new SystemConfig("company.name", "テスト会社", "会社名")));
+
+        verify(mapper, times(5)).insert(any(SystemConfig.class));
+    }
+
+    @Test
+    void put_面談リマインダーとAI単価の範囲外は400で拒否する() {
+        seed();
+        when(mapper.selectById(anyString())).thenReturn(null);
+        java.util.List<SystemConfig> invalid = java.util.List.of(
+                new SystemConfig("interview.reminder-day-before-hour", "24", "前日通知時刻"),
+                new SystemConfig("interview.reminder-day-before-hour", "-1", "前日通知時刻"),
+                new SystemConfig("interview.reminder-minutes-before", "-1", "直前通知"),
+                new SystemConfig("interview.reminder-minutes-before", "10081", "直前通知"),
+                new SystemConfig("ai.price.input-yen-per-million-tokens", "-1", "AI入力単価"),
+                new SystemConfig("ai.price.output-yen-per-million-tokens", "abc", "AI出力単価"));
+        for (SystemConfig config : invalid) {
+            com.ses.common.exception.BusinessException rejected = assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.put(config.getConfigKey(), config.getConfigValue(), config.getDescription()),
+                    config.getConfigKey() + "=" + config.getConfigValue());
+            assertEquals(400, rejected.getCode(), config.getConfigKey());
+        }
+        verify(mapper, never()).insert(any(SystemConfig.class));
+
+        // 境界値は通る（0時・23時、0分、単価0=未設定）
+        service.put("interview.reminder-day-before-hour", "0", "前日通知時刻");
+        service.put("interview.reminder-day-before-hour", "23", "前日通知時刻");
+        service.put("interview.reminder-minutes-before", "0", "直前通知");
+        service.put("ai.price.input-yen-per-million-tokens", "0", "AI入力単価");
+        verify(mapper, times(4)).insert(any(SystemConfig.class));
+    }
+
+    /**
+     * #1434の再発防止（#430と同型が3回目）: migrationが m_system_config に入れるキーは、
+     * 一覧から隠す旧キー（#230）を除き、全部SCHEMASに登録されていなければならない。
+     * 1つでも欠けると全行一括保存が未知キー400で全体失敗する。
+     */
+    @Test
+    void migrationでseedする設定キーは全部SCHEMASに登録されている() throws Exception {
+        java.util.Set<String> seeded = new java.util.TreeSet<>();
+        java.util.regex.Pattern insert = java.util.regex.Pattern.compile(
+                "INSERT(?:\\s+IGNORE)?\\s+INTO\\s+m_system_config\\b[^;]*?VALUES(.*?);",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL);
+        java.util.regex.Pattern tuple = java.util.regex.Pattern.compile("\\(\\s*'((?:[^']|'')*)'");
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(
+                java.nio.file.Path.of("src/main/resources/db/migration"))) {
+            for (java.nio.file.Path file : files.filter(f -> f.toString().endsWith(".sql")).toList()) {
+                java.util.regex.Matcher m = insert.matcher(java.nio.file.Files.readString(file));
+                while (m.find()) {
+                    java.util.regex.Matcher t = tuple.matcher(m.group(1));
+                    while (t.find()) {
+                        seeded.add(t.group(1).replace("''", "'"));
+                    }
+                }
+            }
+        }
+        assertTrue(seeded.size() > 80, "seedキーの走査が空振りしていないこと: " + seeded.size());
+
+        java.lang.reflect.Field field = SystemConfigServiceImpl.class.getDeclaredField("SCHEMAS");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, ?> schemas = (java.util.Map<String, ?>) field.get(null);
+
+        // 一覧から隠し書込みも拒否する旧キー（#230。SystemConfigApiController.LEGACY_UNUSED_KEYS）
+        java.util.Set<String> legacyHidden = java.util.Set.of("ai_enabled", "company_name", "company_email",
+                "default_settlement_min", "default_settlement_max");
+        java.util.Set<String> missing = new java.util.TreeSet<>(seeded);
+        missing.removeAll(legacyHidden);
+        missing.removeAll(schemas.keySet());
+        assertTrue(missing.isEmpty(),
+                "SCHEMAS未登録のseedキーは全行一括保存を未知キー400で止める: " + missing);
+    }
 }

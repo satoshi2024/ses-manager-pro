@@ -196,6 +196,7 @@ class DocumentLinkCommandServiceTest {
         Document document = new Document();
         document.setId(DOCUMENT_ID);
         document.setTenantId(TENANT);
+        document.setDocumentType("OTHER");
         when(documentMapper.selectById(DOCUMENT_ID)).thenReturn(document);
 
         assertTrue(service.linkExistingDocument(DOCUMENT_ID, "ASSET_ASSIGNMENT", 70L));
@@ -209,6 +210,17 @@ class DocumentLinkCommandServiceTest {
                 () -> service.linkExistingDocument(99L, "ASSET_ASSIGNMENT", 70L));
         assertEquals(404, missing.getCode());
         assertEquals("error.document.notFound", missing.getMessageKey());
+
+        // 健康の文書は文書IDだけのlinkでは付けられず、不存在と同じ404（#1439）。
+        Document health = new Document();
+        health.setId(41L);
+        health.setTenantId(TENANT);
+        health.setDocumentType("HEALTH_CHECKUP_RECORD");
+        when(documentMapper.selectById(41L)).thenReturn(health);
+        BusinessException healthRejected = assertThrows(BusinessException.class,
+                () -> service.linkExistingDocument(41L, "ASSET_ASSIGNMENT", 70L));
+        assertEquals(404, healthRejected.getCode());
+        assertEquals("error.document.notFound", healthRejected.getMessageKey());
     }
 
     @Test

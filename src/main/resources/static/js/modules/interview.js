@@ -40,6 +40,8 @@
         add('subjectType', 'iv-filter-subject-type');
         add('kind', 'iv-filter-kind');
         add('status', 'iv-filter-status');
+        add('subjectName', 'iv-filter-subject-name');
+        add('organizerUserId', 'iv-filter-organizer');
         const from = byId('iv-filter-from').value;
         const to = byId('iv-filter-to').value;
         // 期間を指定したときは、上のボタンより指定した期間を使う。
@@ -55,7 +57,7 @@
             render(result.records || []);
             renderPager(result.total || 0);
         }).catch(e => {
-            byId('interview-body').innerHTML = '<tr><td colspan="7" class="text-center py-4 text-danger">'
+            byId('interview-body').innerHTML = '<tr><td colspan="8" class="text-center py-4 text-danger">'
                 + esc(t('interview.loadFailed')) + '</td></tr>';
             byId('interview-pagination').innerHTML = '';
             report(e);
@@ -78,7 +80,8 @@
     function render(rows) {
         const body = document.getElementById('interview-body');
         if (!rows.length) {
-            body.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">—</td></tr>';
+            body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">'
+                + esc(t('interview.empty')) + '</td></tr>';
             return;
         }
         body.innerHTML = rows.map(r => `<tr>
@@ -86,6 +89,7 @@
             <td class="text-nowrap">${SES.escapeHtml(SES.i18n.t('interview.kind.' + r.kind, r.kind))}</td>
             <td>${esc(r.subjectName)}<div class="text-muted">${esc(t('interview.subjectType.' + r.subjectType, r.subjectType))}</div></td>
             <td>${SES.escapeHtml((r.participants || []).map(p => p.displayName).join('、'))}</td>
+            <td>${esc(r.organizerName || '')}</td>
             <td>${SES.escapeHtml(r.locationText || r.meetingUrl || '')}</td>
             <td class="text-nowrap">${SES.escapeHtml(SES.i18n.t('interview.status.' + r.status, r.status))}</td>
             <td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary" data-open="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail', '詳細'))}</button></td>
@@ -103,16 +107,48 @@
         {value: 'OTHER', label: 'interview.participantType.OTHER', url: null}
     ];
     const participantOptions = {};
+    // 候補者を見られない人（マネージャー等）には候補者の選択肢が403で返る（#1435）。
+    // 画面を開いただけで権限エラーを出さず、その種別は新しい行の選択肢から外す。
+    const unavailableParticipantTypes = new Set();
 
     function loadParticipantOptions() {
         PARTICIPANT_TYPES.forEach(type => {
             if (!type.url) return;
-            SES.api.get(type.url).then(rows => {
+            SES.api.get(type.url, {}, {suppressForbiddenToast: true}).then(rows => {
                 participantOptions[type.value] = (rows || []).map(r => ({
                     id: r.id, name: r.name || r.realName || r.username || String(r.id)
                 }));
                 document.querySelectorAll('.iv-participant-row').forEach(fillPersonOptions);
-            }).catch(() => { participantOptions[type.value] = []; });
+            }).catch(e => {
+                participantOptions[type.value] = [];
+                if (e && e.status === 403) {
+                    unavailableParticipantTypes.add(type.value);
+                    removeUnavailableParticipantTypes();
+                }
+            });
+        });
+    }
+
+    // 403が返る前に作られた行からも、使えない種別を外す。既にその種別の人が
+    // 入っている行（既存の面談の編集）では、参加者を消さないよう選択肢を残す。
+    function removeUnavailableParticipantTypes() {
+        document.querySelectorAll('.iv-participant-row').forEach(row => {
+            const typeSelect = row.querySelector('.iv-participant-type');
+            const personSelect = row.querySelector('.iv-participant-person');
+            unavailableParticipantTypes.forEach(value => {
+                if (typeSelect.value === value && personSelect.value) return;
+                const option = Array.from(typeSelect.options)
+                    .find(o => o.value === value);
+                if (option) option.remove();
+                if (typeSelect.value === value) {
+                    const first = PARTICIPANT_TYPES.find(type =>
+                        !unavailableParticipantTypes.has(type.value));
+                    typeSelect.value = first ? first.value : 'OTHER';
+                    personSelect.value = '';
+                    personSelect.dataset.currentLabel = '';
+                    fillPersonOptions(row);
+                }
+            });
         });
     }
 
@@ -140,13 +176,17 @@
         p = p || {};
         const row = document.createElement('div');
         row.className = 'row g-2 mb-2 iv-participant-row';
-        const typeOptions = PARTICIPANT_TYPES.map(type =>
-            `<option value="${type.value}"${type.value === p.participantType ? ' selected' : ''}>`
-            + SES.escapeHtml(SES.i18n.t(type.label, type.value)) + '</option>').join('');
+        // 使えない種別は新しい行に出さない。既存の参加者の種別だけは残す。
+        const typeOptions = PARTICIPANT_TYPES
+            .filter(type => !unavailableParticipantTypes.has(type.value)
+                || type.value === p.participantType)
+            .map(type =>
+                `<option value="${type.value}"${type.value === p.participantType ? ' selected' : ''}>`
+                + SES.escapeHtml(SES.i18n.t(type.label, type.value)) + '</option>').join('');
         row.innerHTML = `<div class="col-md-3"><select class="form-select bg-dark border-secondary text-light iv-participant-type">${typeOptions}</select></div>`
             + '<div class="col-md-5"><select class="form-select bg-dark border-secondary text-light iv-participant-person"></select>'
-            + `<input class="form-control bg-dark border-secondary text-light iv-participant-name d-none" value="${SES.escapeHtml(p.participantType === 'OTHER' ? (p.displayName || '') : '')}"></div>`
-            + `<div class="col-md-3"><input type="email" class="form-control bg-dark border-secondary text-light iv-participant-email d-none" value="${SES.escapeHtml(p.email || '')}"></div>`
+            + `<input maxlength="200" class="form-control bg-dark border-secondary text-light iv-participant-name d-none" value="${SES.escapeHtml(p.participantType === 'OTHER' ? (p.displayName || '') : '')}"></div>`
+            + `<div class="col-md-3"><input type="email" maxlength="320" class="form-control bg-dark border-secondary text-light iv-participant-email d-none" value="${SES.escapeHtml(p.email || '')}"></div>`
             + '<div class="col-md-1"><button type="button" class="btn btn-sm btn-outline-danger iv-participant-remove">'
             + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></div>';
         const person = row.querySelector('.iv-participant-person');
@@ -190,7 +230,22 @@
                 participantId: Number(row.querySelector('.iv-participant-person').value) || null,
                 displayName: null, email: null
             };
-        }).filter(p => p.participantType === 'OTHER' ? p.displayName : p.participantId);
+        });
+    }
+
+    // 氏名の無い「その他」や人を選んでいない行を黙って捨てず、保存前に知らせる（#1329）。
+    function validateParticipants() {
+        for (const p of parseParticipants()) {
+            if (p.participantType === 'OTHER' && !p.displayName) {
+                Toast.error(t('error.interview.participantNameRequired'));
+                return false;
+            }
+            if (p.participantType !== 'OTHER' && !p.participantId) {
+                Toast.error(t('error.interview.participantPersonRequired'));
+                return false;
+            }
+        }
+        return true;
     }
 
     // サーバーの対象候補の上限（直近の件数）
@@ -222,11 +277,16 @@
 
     function loadOrganizers() {
         SES.api.get('/api/autocomplete/assignable-users').then(rows => {
+            const options = '<option value=""></option>' + (rows || [])
+                .map(o => `<option value="${esc(o.id)}">${esc(o.realName || o.username)}</option>`).join('');
             const select = byId('iv-organizer');
             const keep = select.value;
-            select.innerHTML = '<option value=""></option>' + (rows || [])
-                .map(o => `<option value="${esc(o.id)}">${esc(o.realName || o.username)}</option>`).join('');
+            select.innerHTML = options;
             setOrganizer(keep);
+            const filter = byId('iv-filter-organizer');
+            const keepFilter = filter.value;
+            filter.innerHTML = options;
+            filter.value = keepFilter;
         }).catch(report);
     }
 
@@ -275,6 +335,34 @@
         }
     }
 
+    // 保存していない変更を状態操作で黙って消さないための控え（#1347）。
+    let formSnapshot = null;
+    function snapshotForm() {
+        formSnapshot = JSON.stringify(payload());
+    }
+    function isDirty(excludeKeys) {
+        if (formSnapshot == null) return false;
+        const before = JSON.parse(formSnapshot);
+        const now = payload();
+        (excludeKeys || []).forEach(k => { delete before[k]; delete now[k]; });
+        return JSON.stringify(before) !== JSON.stringify(now);
+    }
+    function confirmDiscardIfDirty(excludeKeys) {
+        if (!isDirty(excludeKeys)) return Promise.resolve(true);
+        return Swal.fire({
+            icon: 'warning', text: t('interview.unsavedChanges'), showCancelButton: true,
+            confirmButtonText: t('common.ok'), cancelButtonText: t('common.btn.cancel')
+        }).then(result => result.isConfirmed);
+    }
+
+    // 通信中はボタンを止めて二重登録を防ぐ（#1332）。
+    function withBusy(buttons, promise) {
+        const list = (Array.isArray(buttons) ? buttons : [buttons]).filter(Boolean);
+        if (list.some(b => b.disabled)) return null;
+        list.forEach(b => { b.disabled = true; });
+        return promise.finally(() => list.forEach(b => { b.disabled = false; }));
+    }
+
     function fill(r) {
         current = r;
         const set = (id, v) => { document.getElementById(id).value = v == null ? '' : v; };
@@ -290,9 +378,27 @@
         set('iv-meeting-url', r.meetingUrl); set('iv-internal-memo', r.internalMemo);
         renderParticipants(r.participants || []);
         document.getElementById('interview-detail-actions').classList.remove('d-none');
+        // 題と今の状態を窓の中で分かるようにする（#1349）。
+        byId('iv-modal-title').textContent = t('interview.detail');
+        const badge = byId('iv-status-badge');
+        badge.textContent = t('interview.status.' + r.status, r.status);
+        badge.classList.remove('d-none');
+        // 登録した後は対象を変えられない（#1348）。
+        byId('iv-subject-type').disabled = true;
+        byId('iv-subject-id').disabled = true;
+        // 実施済・取消・不参加はメモ以外を書き換えられない（#1318）。
+        const terminal = ['DONE', 'CANCELLED', 'NO_SHOW'].includes(r.status);
+        ['iv-kind', 'iv-contract-form', 'iv-round-no', 'iv-organizer', 'iv-worker-requested',
+            'iv-worker-requested-date', 'iv-start', 'iv-end', 'iv-location-type', 'iv-location',
+            'iv-meeting-url', 'btn-add-participant'].forEach(id => { byId(id).disabled = terminal; });
+        document.querySelectorAll('#iv-participants select, #iv-participants input,'
+            + ' #iv-participants button').forEach(el => { el.disabled = terminal; });
+        // 候補日は調整中だけ追加・確定できる（#1354）。
+        byId('iv-slot-controls').classList.toggle('d-none', r.status !== 'ADJUSTING');
         showWarnings(r.warnings);
         loadSlots();
         loadMailHistory();
+        snapshotForm();
     }
 
     // 新規登録では前の面談の入力（参加者・社内メモ等）を残さない
@@ -314,6 +420,13 @@
         document.getElementById('interview-mail-history').innerHTML = '';
         showWarnings([]);
         document.getElementById('interview-detail-actions').classList.add('d-none');
+        byId('iv-modal-title').textContent = t('interview.register');
+        byId('iv-status-badge').classList.add('d-none');
+        ['iv-subject-type', 'iv-subject-id', 'iv-kind', 'iv-contract-form', 'iv-round-no',
+            'iv-organizer', 'iv-worker-requested', 'iv-worker-requested-date', 'iv-start',
+            'iv-end', 'iv-location-type', 'iv-location', 'iv-meeting-url',
+            'btn-add-participant'].forEach(id => { byId(id).disabled = false; });
+        snapshotForm();
     }
 
     function openDetail(id) {
@@ -335,7 +448,7 @@
                 `<div class="d-flex flex-wrap gap-2 align-items-center mb-1">
                     <span>${esc(fmt(m.sentAt))}</span>
                     <span>${esc(t(MAIL_KIND_KEYS[m.mailKind], m.mailKind))}</span>
-                    <span>${esc(names[m.participantId] || '')} ${esc(m.recipient)}</span>
+                    <span>${esc(m.participantName || names[m.participantId] || '')} ${esc(m.recipient)}</span>
                     <span class="badge ${m.status === 'FAILED' ? 'bg-danger' : 'bg-secondary'}">${esc(t('interview.mailStatus.' + m.status, m.status))}</span>
                     ${m.status === 'FAILED' && names[m.participantId] != null ? `<button type="button" class="btn btn-sm btn-outline-warning" data-resend="${index}">${esc(t('interview.mailResend'))}</button>` : ''}
                 </div>`).join('') || esc(t('common.msg.noData'));
@@ -362,26 +475,42 @@
     }
 
     function sendMail(kind, participantIds) {
-        SES.api.post(`/api/interviews/${current.id}/mail`, mailBody(kind, participantIds))
-            .then(() => { Toast.success(t('interview.mailQueued')); loadMailHistory(); })
-            .catch(report);
+        withBusy(byId('btn-mail-send'),
+            SES.api.post(`/api/interviews/${current.id}/mail`, mailBody(kind, participantIds))
+                .then(() => { Toast.success(t('interview.mailQueued')); loadMailHistory(); })
+                .catch(report));
     }
 
     function loadSlots() {
         if (!current) return;
-        SES.api.get(`/api/interviews/${current.id}/slots`).then(slots => {
+        const id = current.id;
+        // 外部カレンダーの確認に時間がかかっても空白にしない（#1410）。
+        document.getElementById('interview-slots').innerHTML =
+            '<span class="text-muted small">' + esc(t('interview.slotsLoading')) + '</span>';
+        SES.api.get(`/api/interviews/${id}/slots`).then(slots => {
+            if (!current || current.id !== id) return;
             document.getElementById('interview-slots').innerHTML = (slots || []).map(s =>
                 `<div class="d-flex flex-wrap gap-2 align-items-center mb-1">
                     <span>${SES.escapeHtml(fmt(s.startAt))}〜${SES.escapeHtml(fmt(s.endAt).substring(11))}</span>
                     <span class="badge bg-secondary">${esc(t('interview.slotStatus.' + s.status, s.status))}</span>
                     ${s.busy ? `<span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('interview.slotBusy', '予定あり'))}</span>` : ''}
                     ${s.busyReason === 'UNKNOWN' ? `<span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('interview.slotUnknown', '確認できない'))}</span>` : ''}
-                    ${s.status === 'CANDIDATE' ? `<button type="button" class="btn btn-sm btn-outline-success" data-slot="${s.id}">${SES.escapeHtml(SES.i18n.t('interview.confirm', '確定'))}</button>` : ''}
-                </div>`).join('') || '—';
+                    ${s.status === 'CANDIDATE' && current.status === 'ADJUSTING' ? `<button type="button" class="btn btn-sm btn-outline-success" data-slot="${s.id}">${SES.escapeHtml(SES.i18n.t('interview.confirm', '確定'))}</button>` : ''}
+                </div>`).join('') || esc(t('interview.slotsEmpty'));
             document.querySelectorAll('[data-slot]').forEach(btn =>
                 btn.addEventListener('click', () =>
-                    SES.api.post(`/api/interviews/${current.id}/slots/${btn.dataset.slot}/confirm`,
-                        { version: current.version }).then(r => { fill(r); load(); })));
+                    confirmDiscardIfDirty([]).then(ok => {
+                        if (!ok) return;
+                        withBusy(btn, SES.api.post(
+                            `/api/interviews/${current.id}/slots/${btn.dataset.slot}/confirm`,
+                            { version: current.version })
+                            .then(r => { fill(r); load(); }).catch(report));
+                    })));
+        }).catch(e => {
+            if (!current || current.id !== id) return;
+            document.getElementById('interview-slots').innerHTML =
+                '<span class="text-danger small">' + esc(t('interview.slotsLoadFailed')) + '</span>';
+            report(e);
         });
     }
 
@@ -415,37 +544,51 @@
         if (params.get('subjectType') && params.get('subjectId')) {
             document.getElementById('btn-new-interview').click();
         }
-        document.getElementById('btn-save-interview').addEventListener('click', () => {
+        document.getElementById('btn-save-interview').addEventListener('click', event => {
+            if (event.currentTarget.disabled) return;
+            if (!byId('iv-subject-id').value) {
+                Toast.error(t('error.interview.subjectRequired'));
+                return;
+            }
+            if (!validateParticipants()) return;
             const body = payload();
+            const wasNew = !current;
             const request = current
                 ? SES.api.put('/api/interviews/' + current.id, body)
                 : SES.api.post('/api/interviews', body);
-            const wasNew = !current;
-            request.then(r => {
+            withBusy(event.currentTarget, request.then(r => {
                 fill(r); load();
                 // 段階は自動で変えない。新規登録時のみ確認し、押したときだけ既存APIで進める。
                 Toast.success(t('common.msg.saved'));
                 if (wasNew) maybeAdvanceStage(r);
-            }).catch(report);
+            }).catch(report));
         });
         document.querySelectorAll('#interview-detail-actions [data-action]').forEach(btn =>
             btn.addEventListener('click', () => {
                 if (!current) return;
                 const action = btn.dataset.action;
-                const body = action === 'reschedule'
-                    ? { startAt: document.getElementById('iv-start').value,
-                        endAt: document.getElementById('iv-end').value || null, version: current.version }
-                    : { version: current.version, resultMemo: document.getElementById('iv-result-memo').value || null };
-                SES.api.post(`/api/interviews/${current.id}/${action}`, body)
-                    .then(r => { fill(r); load(); }).catch(report);
+                // 日時変更は開始・終了、実施済は結果メモが操作の入力なので控えとの差から除く。
+                const exclude = action === 'reschedule' ? ['startAt', 'endAt'] : ['resultMemo'];
+                confirmDiscardIfDirty(exclude).then(ok => {
+                    if (!ok) return;
+                    const body = action === 'reschedule'
+                        ? { startAt: document.getElementById('iv-start').value,
+                            endAt: document.getElementById('iv-end').value || null, version: current.version }
+                        : { version: current.version, resultMemo: document.getElementById('iv-result-memo').value || null };
+                    const buttons = Array.from(
+                        document.querySelectorAll('#interview-detail-actions [data-action]'));
+                    withBusy(buttons, SES.api.post(`/api/interviews/${current.id}/${action}`, body)
+                        .then(r => { fill(r); load(); }).catch(report));
+                });
             }));
         document.getElementById('btn-add-slot').addEventListener('click', () => {
             const start = document.getElementById('iv-slot-start').value;
             if (!current || !start) return;
             const end = localIso(new Date(new Date(start).getTime()
                 + Number(document.getElementById('iv-slot-minutes').value) * 60000));
-            SES.api.post(`/api/interviews/${current.id}/slots`, { slots: [{ startAt: start, endAt: end }] })
-                .then(loadSlots).catch(report);
+            withBusy(byId('btn-add-slot'),
+                SES.api.post(`/api/interviews/${current.id}/slots`, { slots: [{ startAt: start, endAt: end }] })
+                    .then(loadSlots).catch(report));
         });
         const copySlots = language => {
             if (!current) return;
@@ -496,7 +639,8 @@
                 const candidateIndex = candidateStages.indexOf(c.currentStage);
                 if (candidateIndex >= 0 && candidateIndex < candidateStages.indexOf('一次面談')) {
                     askStage(() => SES.api.post(`/api/candidates/${r.subjectId}/activities`,
-                        { stage: '一次面談', reason: null, remarks: null }));
+                        { stage: '一次面談', reason: null, remarks: null,
+                            expectedVersion: c.version }));
                 }
             }).catch(report);
         }

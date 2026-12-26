@@ -151,6 +151,10 @@
         return $('.permission-group-option:checked').map(function () { return Number($(this).val()); }).get();
     }
 
+    function modal() {
+        return bootstrap.Modal.getOrCreateInstance(document.getElementById('permissionGroupModal'));
+    }
+
     function save() {
         if (!editing) { return; }
         var row = editing;
@@ -160,6 +164,9 @@
         var addingStress = stressGroup && ids.indexOf(Number(stressGroup.id)) >= 0
             && (row.groupIds || []).map(Number).indexOf(Number(stressGroup.id)) < 0;
         if (addingStress && !window.__stressOperatorConfirmation) {
+            // Bootstrapの窓を開いたままSweetAlert2を出すと、focus trapが入力位置を
+            // 後ろの窓へ戻して「指名の理由」に打てない（#1327）。先に窓を閉じる。
+            modal().hide();
             Swal.fire({
                 title: t('permissionGroup.stressOperator.confirmTitle'),
                 html: '<div class="text-start"><p>' + esc(t('permissionGroup.stressOperator.confirmBody')) + '</p>'
@@ -177,7 +184,7 @@
                     return {confirmed: confirmed, reason: reason};
                 }
             }).then(function (answer) {
-                if (!answer.isConfirmed) { return; }
+                if (!answer.isConfirmed) { modal().show(); return; }
                 window.__stressOperatorConfirmation = answer.value;
                 save();
                 window.__stressOperatorConfirmation = null;
@@ -185,6 +192,7 @@
             return;
         }
         var stressConfirmation = window.__stressOperatorConfirmation;
+        modal().hide();
         Swal.fire({
             title: t('permissionGroup.confirm.title'),
             html: '<div class="text-start"><p>' + esc(row.realName || row.username) + '</p><p>'
@@ -196,7 +204,7 @@
             confirmButtonText: t('common.btn.save'),
             cancelButtonText: t('common.btn.cancel')
         }).then(function (answer) {
-            if (!answer.isConfirmed) { return; }
+            if (!answer.isConfirmed) { modal().show(); return; }
             // 対象が管理者なら、server が求めた時に確認と理由を入れてやり直す（user-security.js の adminOperation。ENT-AUTH-E）
             var send = function (reason) {
                 var body = {groupIds: ids, expectedGroupIds: row.groupIds || []};
@@ -211,13 +219,12 @@
                 });
             };
             (window.adminOperation ? window.adminOperation(send) : send(null)).then(function (res) {
-                if (!res) { return; }
-                if (res.code !== 200) { Toast.error(res.message); return; }
-                bootstrap.Modal.getOrCreateInstance(document.getElementById('permissionGroupModal')).hide();
+                if (!res) { modal().show(); return; }
+                if (res.code !== 200) { Toast.error(res.message); modal().show(); return; }
                 Toast.success(t('permissionGroup.saved'));
                 load(currentPage);
                 loadCount();
-            }, failed);
+            }, function (xhr) { failed(xhr); modal().show(); });
         });
     }
 

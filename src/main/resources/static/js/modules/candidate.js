@@ -436,11 +436,16 @@ function renderCandidateDetail(c) {
     $('#btn-ingest-resume').toggleClass('d-none',
         !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId));
     // 内定になったら「労働条件を作る」への導線を出す（#1257。カードがある管理者・HRだけ）。
+    // 労働条件の一覧を読み終わる前に判定すると、確定済みでも「無い」になって
+    // 案内が出てしまうため、読み込み完了を待ってから判定する（#1333）。
     const laborCard = document.getElementById('labor-condition-card');
-    if (laborCard && c.currentStage === '内定' && window.LaborConditionCard
-            && !LaborConditionCard.hasConditions()) {
-        laborCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        Toast.info(SES.i18n.t('laborCondition.createForOffer', '労働条件を作る'));
+    if (laborCard && c.currentStage === '内定' && window.LaborConditionCard) {
+        LaborConditionCard.whenLoaded(function () {
+            if (!LaborConditionCard.hasConditions()) {
+                laborCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                Toast.info(SES.i18n.t('laborCondition.createForOffer', '労働条件を作る'));
+            }
+        });
     }
 }
 
@@ -541,7 +546,9 @@ function saveStageChange() {
     }
 
     // 労働条件が無いまま「入社」にするときは注意を出す（止めない。#1257）。
+    // 一覧の読み込み前は「無い」と決め付けない（#1333と同じ競合）。
     if (newStage === '入社' && window.LaborConditionCard
+            && LaborConditionCard.isLoaded()
             && !LaborConditionCard.hasConditions()) {
         if (!window.confirm(SES.i18n.t('laborCondition.hiredWithoutConditionWarning',
                 '労働条件が無いまま入社にします。労働条件通知書の交付漏れに注意してください。'))) {

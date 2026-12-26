@@ -34,9 +34,7 @@ public class I18nJsController {
     public ResponseEntity<String> getI18nJs(@RequestParam(required = false) String lang, @RequestParam(required = false) String v) {
         // langパラメータを優先(URLの?lang=でキャッシュされるため、配信内容もlangに一致させる)。
         // 未指定時のみCookie由来のロケールにフォールバックする。
-        Locale locale = (lang != null && !lang.isBlank())
-                ? Locale.forLanguageTag(lang)
-                : LocaleContextHolder.getLocale();
+        Locale locale = com.ses.common.i18n.LocaleParam.parse(lang, LocaleContextHolder.getLocale());
         String messagesJson = messagesLoader.getMessagesJson(locale);
 
         String js = "window.SES_LANG = '" + locale.toLanguageTag() + "';\n" +

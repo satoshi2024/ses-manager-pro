@@ -42,6 +42,24 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
     BpAvailabilityIngestion selectByIdForTenant(@Param("id") Long id,
                                                 @Param("tenantId") String tenantId);
 
+    /**
+     * 同一内容の既存ジョブ（#1447）。tenant（作成者経由）・法人とも一致する行だけを返し、
+     * 他tenant・他法人のジョブIDを漏らさない。却下済みは再取込を許すため除く。
+     * 確定済・失敗も含める（確定済の再取込は二重在庫、失敗行は再解析・手入力で救えるため）。
+     */
+    @Select("""
+        SELECT b.* FROM t_bp_availability_ingestion b
+          INNER JOIN sys_user u ON u.id = b.created_by AND u.deleted_flag = 0
+         WHERE b.deleted_flag = 0 AND b.status <> '却下'
+           AND b.content_hash = #{contentHash}
+           AND b.legal_entity_id = #{legalEntityId}
+           AND u.tenant_id = #{tenantId}
+         ORDER BY b.id ASC LIMIT 1
+        """)
+    BpAvailabilityIngestion selectDuplicateForTenant(@Param("tenantId") String tenantId,
+                                                     @Param("legalEntityId") Long legalEntityId,
+                                                     @Param("contentHash") String contentHash);
+
     /** 解析workerの状態遷移も、作成者ユーザーのtenant ownershipを条件にする。 */
     @Update("UPDATE t_bp_availability_ingestion b SET status = #{toStatus} "
             + "WHERE b.id = #{id} AND b.status = #{fromStatus} AND b.deleted_flag = 0 "
@@ -107,7 +125,7 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
     List<BpAvailabilityIngestion> selectExpiredWithTextForTenant(@Param("tenantId") String tenantId,
                                                                   @Param("cutoff") LocalDateTime cutoff);
 
-    @Update("UPDATE t_bp_availability_ingestion b SET extracted_text = NULL "
+    @Update("UPDATE t_bp_availability_ingestion b SET extracted_text = NULL, content_hash = NULL "
             + "WHERE b.id = #{id} AND b.deleted_flag = 0 "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")

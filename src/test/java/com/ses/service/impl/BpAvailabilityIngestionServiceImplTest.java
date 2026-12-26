@@ -56,6 +56,16 @@ public class BpAvailabilityIngestionServiceImplTest {
     @Mock
     private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
+    @Mock
+    private com.ses.service.FileStorageService fileStorageService;
+
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<
+            com.ses.service.BpAvailabilityIngestionService> selfProvider;
+
+    @Mock
+    private org.springframework.context.MessageSource messageSource;
+
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(ingestionService, "baseMapper", ingestionMapper);
@@ -388,5 +398,189 @@ public class BpAvailabilityIngestionServiceImplTest {
     void confirm_負の経験年数は400になる() {
         assertEquals("error.bpAvailability.validation.experienceYearsNegative",
                 confirmRejected(dto -> dto.setExperienceYears(-3)).getMessageKey());
+    }
+
+    /** #1447: 同一本文の再貼付は409で止め、二重ジョブを作らない。改行コード差も同一とみなす。 */
+    @Test
+    void createJobFromPaste_同一本文は409で既存ジョブを案内する() {
+        BpAvailabilityIngestion existing = new BpAvailabilityIngestion();
+        existing.setId(25L);
+        when(ingestionMapper.selectDuplicateForTenant(eq("default"), eq(1L), anyString()))
+                .thenReturn(existing);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.createJobFromPaste("ZD10-DUP-UNIQUE-KEY\r\nA.Z Java 70万円"));
+
+        assertEquals(409, ex.getCode());
+        assertEquals("error.bpAvailabilityIngestion.duplicate", ex.getMessageKey());
+        assertEquals(25L, ex.getArgs()[0]);
+        verify(ingestionMapper, never()).insert(any(BpAvailabilityIngestion.class));
+    }
+
+    /** #1447: 新規貼付は正規化した本文とハッシュを持ち、同じ正規化結果は同じハッシュになる。 */
+    @Test
+    void createJobFromPaste_新規は正規化本文とハッシュを保存する() {
+        when(ingestionMapper.selectDuplicateForTenant(eq("default"), eq(1L), anyString()))
+                .thenReturn(null);
+        when(ingestionMapper.insert(any(BpAvailabilityIngestion.class))).thenReturn(1);
+
+        BpAvailabilityIngestion job = ingestionService.createJobFromPaste("  A.Z Java\r\n70万円  ");
+
+        assertEquals("A.Z Java\n70万円", job.getExtractedText());
+        assertEquals(BpAvailabilityIngestionServiceImpl.pasteContentHash("A.Z Java\n70万円"),
+                job.getContentHash());
+        assertEquals(64, job.getContentHash().length());
+    }
+
+    /**
+     * #1447: 正規化は改行コード統一に加え、タブ・改行・全角空白など
+     * strip() の空白集合を前後から除く。V276 の回填も TRIM ではなく
+     * 同じ集合の REGEXP_REPLACE でなければならない（末尾改行・先頭全角空白の
+     * 既存行で hash が Java 側とずれるため）。
+     */
+    @Test
+    void normalizePasteText_前後の空白集合を除きV276も同じ規則() throws Exception {
+        assertEquals("A.Z Java\n70万円", BpAvailabilityIngestionServiceImpl.normalizePasteText(
+                "　\t\r\n A.Z Java\r\n70万円 \t\n　"));
+        assertEquals(
+                BpAvailabilityIngestionServiceImpl.pasteContentHash("A.Z Java\n70万円"),
+                BpAvailabilityIngestionServiceImpl.pasteContentHash(
+                        BpAvailabilityIngestionServiceImpl.normalizePasteText(
+                                "　A.Z Java\n70万円\n")));
+        // U+00A0 は strip() の対象外。V276 の文字集合にも含めない。
+        assertEquals("\u00A0A.Z\u00A0",
+                BpAvailabilityIngestionServiceImpl.normalizePasteText("\u00A0A.Z\u00A0"));
+
+        String v276 = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V276__bp_availability_ingestion_content_hash.sql"),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(v276.contains("REGEXP_REPLACE"));
+        assertTrue(v276.contains("\\\\x{3000}"));
+        assertTrue(v276.contains("\\\\t"));
+        assertFalse(v276.contains("TRIM("));
+    }
+
+    /**
+     * #1447（第5回レビュー高1）: V276 の末尾空白除去は、本文途中の長い空白の
+     * 並びで開始位置を1文字ずつずらして試すと二乗の手間になり、MySQL の
+     * regexp_time_limit 超過（ERROR 3699）で migration が失敗する。末尾側の式の
+     * 直前に「直前が空白でない」否定の後読みを付け、SET と WHERE の両方で
+     * 開始位置を並びの先頭だけに絞ること。あわせて、V276 に書かれた式そのものを
+     * 取り出して Java の正規化と結果（＝hash）が一致することを確かめる
+     * （実MySQLでの回填は FlywayV276BpAvailabilityContentHashMySqlTest）。
+     */
+    @Test
+    void V276の末尾空白式は負後読みを持ちJavaの正規化と一致する() throws Exception {
+        String v276 = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V276__bp_availability_ingestion_content_hash.sql"),
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        // SET と WHERE の2か所とも後読み付きで、後読みなしの末尾式が残っていない。
+        assertEquals(2, v276.split("\\(\\?<\\!\\[", -1).length - 1,
+                "否定の後読みはSETとWHEREの両方に必要");
+        assertFalse(v276.contains("]+|["), "後読みなしの末尾空白式が残っている");
+
+        // V276 の式（SQL文字列リテラルなので \\ は1本に戻す）をそのまま使う。
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("'\\^\\[.*\\]\\+\\$',")
+                .matcher(v276);
+        assertTrue(matcher.find(), "V276の正規化式が見つからない");
+        String sqlPattern = matcher.group();
+        sqlPattern = sqlPattern.substring(1, sqlPattern.length() - 2).replace("\\\\", "\\");
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(sqlPattern);
+
+        String[] samples = {
+                "　\t\r\n A.Z Java\r\n70万円 \t\n　",
+                // 本文途中に空白800個（レビューで ERROR 3699 になった形）
+                "A.Z Java" + " ".repeat(800) + "70万円",
+                // 空白80個の行が100行（同上）
+                ("要員 Java" + " ".repeat(80) + "60万円\n").repeat(100),
+                // U+00A0 は strip() の対象外なので前後とも残る
+                "\u00A0A.Z\u00A0",
+                // 全角空白だけの末尾・先頭
+                "　　A.Z Java　　",
+                // 空白だけの本文は空になる（V276 の WHERE で回填対象外）
+                " \t\n　",
+                // 末尾が空白1文字だけ／空白なし
+                "A.Z Java ",
+                "A.Z Java",
+        };
+        for (String sample : samples) {
+            String sqlNormalized = pattern.matcher(
+                    sample.replace("\r\n", "\n").replace('\r', '\n')).replaceAll("");
+            String javaNormalized = BpAvailabilityIngestionServiceImpl.normalizePasteText(sample);
+            assertEquals(javaNormalized, sqlNormalized);
+            assertEquals(BpAvailabilityIngestionServiceImpl.pasteContentHash(javaNormalized),
+                    BpAvailabilityIngestionServiceImpl.pasteContentHash(sqlNormalized));
+        }
+    }
+
+    /** #1447: 同一ファイルの再アップロードは保存前に409で止める。 */
+    @Test
+    void createJob_同一ファイルは保存前に409で止める() {
+        BpAvailabilityIngestion existing = new BpAvailabilityIngestion();
+        existing.setId(26L);
+        when(ingestionMapper.selectDuplicateForTenant(eq("default"), eq(1L), anyString()))
+                .thenReturn(existing);
+        var file = new org.springframework.mock.web.MockMultipartFile(
+                "file", "mail.eml", "message/rfc822", "same-mail".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.createJob(file));
+
+        assertEquals(409, ex.getCode());
+        verify(fileStorageService, never()).store(any(), any());
+        verify(ingestionMapper, never()).insert(any(BpAvailabilityIngestion.class));
+    }
+
+    /** #1447: 30人分のメールは1人目だけ黙って残さず、空欄＋複数名警告になる。 */
+    @Test
+    void parseAsync_30人分は空欄と複数名警告になる() throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 30; i++) {
+            char first = (char) ('A' + (i % 26));
+            char second = (char) ('A' + (i / 26));
+            text.append("【要員").append(i + 1).append("】イニシャル：")
+                    .append(first).append('.').append(second)
+                    .append(" Java 5年、単価").append(50 + i).append("万円、即日\n");
+        }
+        ParsedBpAvailabilityDto parsed = parseWithWarningCapture(300L, text.toString());
+
+        assertNull(parsed.getAvailability().getInitialName());
+        assertNull(parsed.getAvailability().getUnitPrice());
+        assertTrue(parsed.getWarnings().stream().anyMatch(w -> w.contains("複数名")));
+        verify(ingestionMapper, never()).insert(any(BpAvailabilityIngestion.class));
+    }
+
+    /** #1447: 区切れない複数名（1行に並ぶ）も規則解析で警告し、混ざった値を残さない。 */
+    @Test
+    void parseAsync_区切れない複数名も警告して空欄にする() throws Exception {
+        ParsedBpAvailabilityDto parsed = parseWithWarningCapture(301L,
+                "イニシャル：A.Z、Java 5年、単価70万円、イニシャル：B.Y、COBOL 9年、単価60万円");
+
+        assertNull(parsed.getAvailability().getInitialName());
+        assertNull(parsed.getAvailability().getUnitPrice());
+        assertTrue(parsed.getWarnings().stream().anyMatch(w -> w.contains("複数名")));
+    }
+
+    private ParsedBpAvailabilityDto parseWithWarningCapture(Long jobId, String text) throws Exception {
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("取込待ち");
+        job.setFileExt("PASTE");
+        job.setCreatedBy(5L);
+        job.setExtractedText(text);
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(ingestionMapper.updateStatusForTenant(jobId, "default", "取込待ち", "抽出中")).thenReturn(1);
+        var ruleParser = new com.ses.service.skillsheet.impl.MockBpAvailabilityParseServiceImpl();
+        when(parseService.parse(anyString())).thenAnswer(inv -> ruleParser.parse(inv.getArgument(0)));
+        var captor = org.mockito.ArgumentCaptor.forClass(ParsedBpAvailabilityDto.class);
+        when(objectMapper.writeValueAsString(captor.capture())).thenReturn("{}");
+
+        ingestionService.parseAsync(jobId, "default", 1L, 5L);
+
+        return captor.getValue();
     }
 }

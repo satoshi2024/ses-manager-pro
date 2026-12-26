@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 労働条件通知書の様式項目（#1258）。一般用・派遣用、2024・2026項目。 */
@@ -153,5 +154,65 @@ class LaborConditionNoticeContentTest {
         assertTrue(pdf.length > 1000);
         assertTrue(new String(pdf, 0, 4, java.nio.charset.StandardCharsets.US_ASCII)
                 .startsWith("%PDF"));
+    }
+
+    @Test
+    void 無期の契約期間に疑問符を出さず未入力の選択肢に丸を付けない() {
+        ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new com.ses.config.PdfProperties()));
+        LaborCondition c = condition(false, false);
+        c.setContractStartDate(LocalDate.of(2026, 10, 1));
+        c.setRenewalType(null);
+        c.setRenewalLimitType(null);
+        c.setRenewalLimitValue(null);
+        c.setSpecialExceptionType(null);
+        String text = text(generator.buildLaborConditionNotice(
+                c, List.of(), "確認用要員", "確認用株式会社", "東京都", "GENERAL", false, false));
+        assertTrue(text.contains("契約期間=2026年10月1日（木） 〜"), text);
+        assertFalse(text.contains("〜 ?"), text);
+        assertTrue(text.contains("更新上限の有無=・無／・有"), text);
+        assertTrue(text.contains("有期労働契約の特例=・高度専門職／・定年後再雇用／・該当なし"), text);
+        // 明示的に選んだ「無」「該当なし」には○が付く。
+        c.setRenewalLimitType("NONE");
+        c.setSpecialExceptionType("NONE");
+        String selected = text(generator.buildLaborConditionNotice(
+                c, List.of(), "確認用要員", "確認用株式会社", "東京都", "GENERAL", false, false));
+        assertTrue(selected.contains("更新上限の有無=○無／・有"), selected);
+        assertTrue(selected.contains("○該当なし"), selected);
+    }
+
+    @Test
+    void 指紋は確定後の適用終了日と候補者から要員への結び付けで変わらない() {
+        LaborCondition c = condition(true, false);
+        c.setId(10L);
+        c.setCandidateId(20L);
+        String before = LaborNoticeServiceImpl.conditionHash(c);
+        c.setEffectiveTo(LocalDate.of(2027, 3, 31));
+        c.setEngineerId(30L);
+        assertEquals(before, LaborNoticeServiceImpl.conditionHash(c));
+        c.setWageAmount(new BigDecimal("410000"));
+        assertFalse(before.equals(LaborNoticeServiceImpl.conditionHash(c)));
+    }
+
+    @Test
+    void 交付の鍵は見本状態と様式の版で変わる() {
+        // #1436
+        String sample = LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 1, true);
+        assertEquals(sample,
+                LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 1, true));
+        assertFalse(sample.equals(
+                LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 1, false)),
+                "確認日を入れた後は別の鍵になる");
+        assertFalse(sample.equals(
+                LaborNoticeServiceImpl.deliveryBusinessKey(10L, "GENERAL", "hash", 2, true)),
+                "様式の版を変えたら別の鍵になる");
+    }
+
+    @Test
+    void 宛先メールの形式検査() {
+        assertTrue(LaborNoticeServiceImpl.isValidEmail("worker@example.com"));
+        assertFalse(LaborNoticeServiceImpl.isValidEmail("abc"));
+        assertFalse(LaborNoticeServiceImpl.isValidEmail("worker@example"));
+        assertFalse(LaborNoticeServiceImpl.isValidEmail("worker @example.com"));
+        assertFalse(LaborNoticeServiceImpl.isValidEmail(null));
     }
 }

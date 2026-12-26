@@ -104,7 +104,17 @@ public class UtilizationForecastServiceImpl implements UtilizationForecastServic
         int forecastMonths = months > 0 ? Math.min(months, 12) : 3;
 
         // 1. 権限スコープと対象要員の取得 (Requirement 3.2: DataScopeService に従う)
+        // 母集団は現在tenantの要員だけに閉じる（#1407）。管理レポート確定側の
+        // selectPopulationForTenant と同じ境界にしないと、tenant_id IS NULL の見本要員や
+        // 他tenantの要員が速報・画面予測の母数（totalCount / benchCount）へ混入し、
+        // 同じ対象月でも確定と速報で稼働率が食い違う。Copilot経路はbind済みsnapshotの
+        // tenantを正本とし、それ以外は明示tenant／security-bound tenantを必須化する
+        // （暗黙の "default" へ落とさない）。契約側の selectListForTenant とも同じ値を使う。
+        String tenantId = scopeSnapshot != null
+                ? scopeSnapshot.tenantId()
+                : com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         QueryWrapper<Engineer> engineerQuery = new QueryWrapper<>();
+        engineerQuery.eq("tenant_id", tenantId);
         engineerQuery.eq(legalEntityId != null, "legal_entity_id", legalEntityId);
         applyIdFilter(engineerQuery, "id", scopeSnapshot == null ? null : scopeSnapshot.engineerIds());
         List<Engineer> allEngineers = engineerMapper.selectList(engineerQuery);
@@ -157,8 +167,7 @@ public class UtilizationForecastServiceImpl implements UtilizationForecastServic
                         .in("engineer_id", engineerIds)
                         .eq(legalEntityId != null, "legal_entity_id", legalEntityId);
         applyIdFilter(contractQuery, "id", scopeSnapshot == null ? null : scopeSnapshot.contractIds());
-        List<Contract> contracts = contractMapper.selectListForTenant(contractQuery,
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        List<Contract> contracts = contractMapper.selectListForTenant(contractQuery, tenantId);
 
         Map<Long, List<Contract>> contractsByEngineer = contracts.stream()
                 .filter(c -> c.getEngineerId() != null)

@@ -36,6 +36,13 @@ public class AssetInventoryApiController {
     @PostMapping("/runs")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
     public ApiResult<AssetInventoryRun> startRun(@jakarta.validation.Valid @RequestBody StartRunRequest req) {
+        // 差異区分・理由・実地確認場所は明細確認（/items/{itemId}/check）の項目。
+        // 棚卸し開始に送られたら黙って捨てず400で断る（#1445。長文は上のSizeで項目別400）。
+        if (req.getDiscrepancyType() != null || req.getDiscrepancyReason() != null
+                || req.getObservedLocation() != null) {
+            throw com.ses.common.exception.BusinessException.of(400,
+                    "error.asset.inventory.validation.itemCheckFieldsOnRun");
+        }
         Long currentUserId = SecurityUtils.currentUserId();
         LocalDate targetDate = req.getTargetDate() != null ? req.getTargetDate() : LocalDate.now();
         AssetInventoryRun run = assetInventoryService.startInventoryRun(
@@ -84,6 +91,13 @@ public class AssetInventoryApiController {
         @jakarta.validation.constraints.Size(max = 128, message = "error.asset.inventory.validation.titleTooLong")
         private String title;
         private LocalDate targetDate;
+        // 明細確認の項目（開始では受け付けない。#1445）。長文は項目別400、短文も開始側で400。
+        @jakarta.validation.constraints.Size(max = 32, message = "error.asset.inventory.validation.discrepancyTypeTooLong")
+        private String discrepancyType;
+        @jakarta.validation.constraints.Size(max = 500, message = "error.asset.inventory.validation.discrepancyReasonTooLong")
+        private String discrepancyReason;
+        @jakarta.validation.constraints.Size(max = 128, message = "error.asset.inventory.validation.observedLocationTooLong")
+        private String observedLocation;
     }
 
     @Data

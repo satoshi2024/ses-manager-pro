@@ -1878,7 +1878,10 @@ const SES = {
             const keys = ['common.loading', 'js.common.loading', 'common.msg.loading',
                 'managementReport.loading', 'reconciliation.loading',
                 'accounting.table.loading', 'accounting.table.loadingConn',
-                'document.detail.loading'];
+                'document.detail.loading',
+                // 派遣コンプライアンス管理の権限バッジ（#1444）。この文言が
+                // 一覧に無いと失敗しても「権限情報読み込み中...」が残る
+                'compliance.gate.capabilityLoading'];
             const texts = new Set(['読み込み中...', '読み込み中…']);
             keys.forEach(function(key) {
                 const text = SES.i18n.t(key);

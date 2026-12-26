@@ -7,10 +7,12 @@ import com.ses.common.constant.NotificationLinks;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
+import com.ses.common.util.EmailTemplateVariables;
 import com.ses.common.util.TemplateRenderer;
 import com.ses.dto.mail.MailAttachment;
 import com.ses.dto.mail.MailDispatchResult;
 import com.ses.entity.Candidate;
+import com.ses.entity.Customer;
 import com.ses.entity.CustomerContact;
 import com.ses.entity.EmailTemplate;
 import com.ses.entity.Engineer;
@@ -26,6 +28,7 @@ import com.ses.entity.OneOnOneRequest;
 import com.ses.entity.Proposal;
 import com.ses.entity.SysUser;
 import com.ses.mapper.CandidateMapper;
+import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.CustomerContactMapper;
 import com.ses.mapper.EmailTemplateMapper;
 import com.ses.mapper.EngineerMapper;
@@ -49,7 +52,9 @@ import com.ses.service.SystemConfigService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.security.OrganizationScopeService;
+import com.ses.service.notification.NotificationMessageText;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -79,6 +84,7 @@ import java.util.stream.Collectors;
  * 提案=データ範囲、候補者=管理者・営業・HR（マネージャー不可）、
  * 1on1=OneOnOneRequestServiceImpl.managementScope と同じ母集団（機密メモは扱わない）。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class InterviewServiceImpl implements InterviewService {
@@ -102,6 +108,7 @@ public class InterviewServiceImpl implements InterviewService {
     private final EngineerMapper engineerMapper;
     private final SysUserMapper sysUserMapper;
     private final CustomerContactMapper customerContactMapper;
+    private final CustomerMapper customerMapper;
     private final EngineerSalesMapper engineerSalesMapper;
     private final LeaveRequestMapper leaveRequestMapper;
     private final EmailTemplateMapper emailTemplateMapper;
@@ -120,6 +127,10 @@ public class InterviewServiceImpl implements InterviewService {
     private SystemConfigService systemConfigService;
     @Autowired(required = false)
     private ObjectProvider<CalendarConnectionService> calendarConnectionService;
+    /** 通知dispatchを予定ごとに分けるため（手動構築の試験では未配線でもよい）。 */
+    @Autowired(required = false)
+    private ObjectProvider<org.springframework.transaction.PlatformTransactionManager>
+            transactionManagerProvider;
 
     @Value("${app.mail.from:noreply@example.com}")
     private String mailFrom;
@@ -130,6 +141,14 @@ public class InterviewServiceImpl implements InterviewService {
     @Transactional(readOnly = true)
     public Page<InterviewDto> list(String subjectType, String status, Long organizerUserId, String kind,
                                    LocalDateTime from, LocalDateTime to, long current, long size) {
+        return list(subjectType, status, organizerUserId, kind, from, to, null, current, size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<InterviewDto> list(String subjectType, String status, Long organizerUserId, String kind,
+                                   LocalDateTime from, LocalDateTime to, String subjectName,
+                                   long current, long size) {
         String tenantId = tenant();
         Scope scope = scope();
         LambdaQueryWrapper<InterviewSchedule> query = new LambdaQueryWrapper<InterviewSchedule>()
@@ -170,12 +189,75 @@ public class InterviewServiceImpl implements InterviewService {
         if (status != null && !status.isBlank()) query.eq(InterviewSchedule::getStatus, status);
         if (organizerUserId != null) query.eq(InterviewSchedule::getOrganizerUserId, organizerUserId);
         if (kind != null && !kind.isBlank()) query.eq(InterviewSchedule::getKind, kind);
+        if (subjectName != null && !subjectName.isBlank()) {
+            applySubjectNameFilter(query, subjectName.trim());
+        }
         if (from != null) query.ge(InterviewSchedule::getStartAt, from);
         if (to != null) query.lt(InterviewSchedule::getStartAt, to);
         Page<InterviewSchedule> page = scheduleMapper.selectPage(PageUtils.safePage(current, size), query);
         Page<InterviewDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(toListDtos(page.getRecords()));
         return result;
+    }
+
+    /**
+     * 対象の名前（要員・候補者・案件）での絞り込み（#1345）。
+     * 名前に合う対象の番号を種類ごとに集め、範囲の条件と AND で重ねるので、
+     * 見えない対象の面談が名前検索で出てくることはない。
+     */
+    private void applySubjectNameFilter(LambdaQueryWrapper<InterviewSchedule> query, String keyword) {
+        // LIKE のワイルドカードで範囲を広げさせない。
+        String word = keyword.replace("\\", "").replace("%", "").replace("_", "");
+        if (word.isBlank()) {
+            query.eq(InterviewSchedule::getId, -1L);
+            return;
+        }
+        Set<Long> engineerIds = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
+                        .like(Engineer::getFullName, word))
+                .stream().filter(e -> e.getTenantId() == null || tenant().equals(e.getTenantId()))
+                .map(Engineer::getId).collect(Collectors.toSet());
+        Set<Long> projectIds = projectMapper.selectList(new LambdaQueryWrapper<com.ses.entity.Project>()
+                        .like(com.ses.entity.Project::getProjectName, word))
+                .stream().map(com.ses.entity.Project::getId).collect(Collectors.toSet());
+        Set<Long> proposalIds = new HashSet<>();
+        if (!engineerIds.isEmpty() || !projectIds.isEmpty()) {
+            proposalMapper.selectList(new LambdaQueryWrapper<Proposal>()
+                            .and(w -> {
+                                if (!engineerIds.isEmpty()) w.in(Proposal::getEngineerId, engineerIds);
+                                if (!projectIds.isEmpty()) {
+                                    if (!engineerIds.isEmpty()) w.or();
+                                    w.in(Proposal::getProjectId, projectIds);
+                                }
+                            }))
+                    .forEach(pr -> proposalIds.add(pr.getId()));
+        }
+        Set<Long> candidateIds = candidateMapper.selectList(new LambdaQueryWrapper<Candidate>()
+                        .like(Candidate::getName, word)
+                        .and(w -> w.eq(Candidate::getTenantId, tenant()).or().isNull(Candidate::getTenantId)))
+                .stream().map(Candidate::getId).collect(Collectors.toSet());
+        Set<Long> oneOnOneIds = engineerIds.isEmpty() ? Set.of()
+                : oneOnOneMapper.selectList(new LambdaQueryWrapper<OneOnOneRequest>()
+                                .in(OneOnOneRequest::getEngineerId, engineerIds))
+                        .stream().map(OneOnOneRequest::getId).collect(Collectors.toSet());
+        query.and(w -> {
+            boolean any = false;
+            if (!proposalIds.isEmpty()) {
+                any = true;
+                w.or(s -> s.eq(InterviewSchedule::getSubjectType, "PROPOSAL")
+                        .in(InterviewSchedule::getSubjectId, proposalIds));
+            }
+            if (!candidateIds.isEmpty()) {
+                any = true;
+                w.or(s -> s.eq(InterviewSchedule::getSubjectType, "CANDIDATE")
+                        .in(InterviewSchedule::getSubjectId, candidateIds));
+            }
+            if (!oneOnOneIds.isEmpty()) {
+                any = true;
+                w.or(s -> s.eq(InterviewSchedule::getSubjectType, "ONE_ON_ONE")
+                        .in(InterviewSchedule::getSubjectId, oneOnOneIds));
+            }
+            if (!any) w.eq(InterviewSchedule::getId, -1L);
+        });
     }
 
     @Override
@@ -218,6 +300,7 @@ public class InterviewServiceImpl implements InterviewService {
             }
             if (transition(s, "CANCELLED", null, true)) {
                 cancelled++;
+                syncOneOnOne(s, "取消");
                 // 単件cancelと同じく、確定済みは参加者通知と外部カレンダーの取消同期を行う
                 if (wasConfirmed) {
                     notifyParticipants(s, "INTERVIEW_CANCELLED");
@@ -283,13 +366,30 @@ public class InterviewServiceImpl implements InterviewService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public InterviewDto update(Long id, SaveRequest request) {
+        if (request == null) throw BusinessException.of(400, "error.interview.invalid");
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, request.version());
+        // 登録した後は対象を変えられない（黙って無視せず断る。#1348）。
+        if ((request.subjectType() != null && !request.subjectType().equals(schedule.getSubjectType()))
+                || (request.subjectId() != null && !request.subjectId().equals(schedule.getSubjectId()))) {
+            throw BusinessException.of(400, "error.interview.subjectImmutable");
+        }
+        // 実施済・取消・不参加は履歴なので、日時・場所などを「保存」で書き換えさせない（#1318）。
+        // 結果メモ・社内メモだけは後から書ける。
+        if (Set.of("DONE", "CANCELLED", "NO_SHOW").contains(schedule.getStatus())
+                && terminalFieldsChanged(schedule, request)) {
+            throw BusinessException.of(400, "error.interview.terminalNotEditable");
+        }
         String before = summary(schedule);
         boolean timeOrPlaceChanged = !Objects.equals(schedule.getStartAt(), request.startAt())
                 || !Objects.equals(schedule.getLocationText(), request.locationText())
                 || !Objects.equals(schedule.getMeetingUrl(), request.meetingUrl())
                 || !Objects.equals(schedule.getLocationType(), request.locationType());
+        boolean participantsChanged = request.participants() != null
+                && !participantKeys(participantsOf(schedule.getId()))
+                        .equals(participantInputKeys(request.participants()));
+        boolean organizerChanged = request.organizerUserId() != null
+                && !Objects.equals(schedule.getOrganizerUserId(), request.organizerUserId());
         applyRequest(schedule, request, false);
         validate(schedule);
         if (timeOrPlaceChanged) {
@@ -300,8 +400,18 @@ public class InterviewServiceImpl implements InterviewService {
             replaceParticipants(schedule, request.participants());
         }
         history(schedule, "UPDATE", before, summary(schedule));
-        if ("CONFIRMED".equals(schedule.getStatus())) {
+        // #1383: 面談の予定で日時を変えたら1on1側の日付もそろえる。
+        if (timeOrPlaceChanged) syncOneOnOne(schedule, null);
+        // #1387: 社内メモだけの保存で「日時が変更されました」を出さない。
+        // 参加者の顔ぶれが変わったときは、新しい参加者へ知らせる必要があるので出す。
+        if ("CONFIRMED".equals(schedule.getStatus())
+                && (timeOrPlaceChanged || participantsChanged)) {
             notifyParticipants(schedule, "INTERVIEW_CHANGED");
+        }
+        // 担当者だけを替えた保存でも外部カレンダーをそろえる（#1425）。
+        // 前の担当者の予定を取り消し、新しい担当者へ積むのは enqueueSync 側。
+        if ("CONFIRMED".equals(schedule.getStatus())
+                && (timeOrPlaceChanged || participantsChanged || organizerChanged)) {
             enqueueSync(schedule, false);
         }
         return toDto(requireVisible(id), warnings(schedule));
@@ -315,6 +425,7 @@ public class InterviewServiceImpl implements InterviewService {
         if (!"ADJUSTING".equals(schedule.getStatus())) throw invalidTransition(schedule, "CONFIRMED");
         validate(schedule);
         transition(schedule, "CONFIRMED", version, false);
+        syncOneOnOne(schedule, "日程確定");
         notifyParticipants(schedule, "INTERVIEW_CONFIRMED");
         enqueueSync(schedule, false);
         return toDto(requireVisible(id), warnings(schedule));
@@ -336,6 +447,7 @@ public class InterviewServiceImpl implements InterviewService {
         schedule.setCalendarSequence(schedule.getCalendarSequence() + 1);
         casUpdate(schedule, version);
         history(schedule, "RESCHEDULE", before, summary(schedule));
+        syncOneOnOne(schedule, null);
         if ("CONFIRMED".equals(schedule.getStatus())) {
             notifyParticipants(schedule, "INTERVIEW_CHANGED");
             enqueueSync(schedule, false);
@@ -349,8 +461,12 @@ public class InterviewServiceImpl implements InterviewService {
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, version);
         if (!"CONFIRMED".equals(schedule.getStatus())) throw invalidTransition(schedule, "DONE");
+        if (resultMemo != null && resultMemo.length() > 2000) {
+            throw BusinessException.of(400, "error.interview.resultMemoTooLong");
+        }
         if (resultMemo != null) schedule.setResultMemo(resultMemo);
         transition(schedule, "DONE", version, false);
+        syncOneOnOne(schedule, "実施済");
         return toDto(requireVisible(id), List.of());
     }
 
@@ -365,6 +481,7 @@ public class InterviewServiceImpl implements InterviewService {
         boolean wasConfirmed = "CONFIRMED".equals(schedule.getStatus());
         schedule.setCalendarSequence(schedule.getCalendarSequence() + 1);
         transition(schedule, "CANCELLED", version, false);
+        syncOneOnOne(schedule, "取消");
         if (wasConfirmed) {
             notifyParticipants(schedule, "INTERVIEW_CANCELLED");
             enqueueSync(schedule, true);
@@ -427,6 +544,45 @@ public class InterviewServiceImpl implements InterviewService {
         schedule.setVersion(version + 1);
     }
 
+    /** 終結した面談で、メモ以外に変わっている欄があるか（#1318）。 */
+    private boolean terminalFieldsChanged(InterviewSchedule s, SaveRequest r) {
+        LocalDateTime endAt = r.endAt() == null && r.startAt() != null
+                ? r.startAt().plusMinutes(60) : r.endAt();
+        if (!Objects.equals(s.getKind(), r.kind())
+                || !Objects.equals(s.getRoundNo(), r.roundNo() == null ? 1 : r.roundNo())
+                || !Objects.equals(s.getExpectedContractForm(), r.expectedContractForm())
+                || !Objects.equals(s.getWorkerRequestedFlag(),
+                        Boolean.TRUE.equals(r.workerRequested()) ? 1 : 0)
+                || !Objects.equals(s.getWorkerRequestedDate(), r.workerRequestedDate())
+                || !Objects.equals(s.getStartAt(), r.startAt())
+                || !Objects.equals(s.getEndAt(), endAt)
+                || !Objects.equals(s.getLocationType(), r.locationType() == null ? "ONSITE" : r.locationType())
+                || !Objects.equals(s.getLocationText(), blankToNull(r.locationText()))
+                || !Objects.equals(s.getMeetingUrl(), blankToNull(r.meetingUrl()))
+                || (r.organizerUserId() != null
+                        && !Objects.equals(s.getOrganizerUserId(), r.organizerUserId()))) {
+            return true;
+        }
+        if (r.participants() == null) return false;
+        Set<String> before = participantsOf(s.getId()).stream()
+                .map(p -> participantKey(p.getParticipantType(), p.getParticipantId(),
+                        p.getDisplayName(), p.getEmail()))
+                .collect(Collectors.toSet());
+        Set<String> after = r.participants().stream()
+                .map(p -> participantKey(p.participantType(), p.participantId(),
+                        p.displayName(), p.email()))
+                .collect(Collectors.toSet());
+        return !before.equals(after);
+    }
+
+    private static String participantKey(String type, Long id, String name, String email) {
+        // 番号で選ぶ種別は番号で比べる（画面は氏名を送らない）。その他は氏名とメール。
+        return "OTHER".equals(type)
+                ? type + ":" + Objects.toString(name, "").trim() + ":"
+                        + Objects.toString(blankToNull(email), "")
+                : type + ":" + id;
+    }
+
     private void applyRequest(InterviewSchedule schedule, SaveRequest request, boolean creating) {
         if (request == null) throw BusinessException.of(400, "error.interview.invalid");
         if (creating) {
@@ -450,15 +606,34 @@ public class InterviewServiceImpl implements InterviewService {
     }
 
     private void validate(InterviewSchedule s) {
-        if (!SUBJECT_TYPES.contains(s.getSubjectType()) || s.getSubjectId() == null
-                || !KINDS.contains(s.getKind())) {
-            throw BusinessException.of(400, "error.interview.invalid");
+        // どの欄が足りないか分かる文で断る（#1328）。
+        // Set.of は contains(null) で落ちるため、空の本文は先にnullで断る（#1437）。
+        if (s.getSubjectType() == null || !SUBJECT_TYPES.contains(s.getSubjectType())
+                || s.getSubjectId() == null) {
+            throw BusinessException.of(400, "error.interview.subjectRequired");
+        }
+        if (s.getKind() == null || !KINDS.contains(s.getKind())) {
+            throw BusinessException.of(400, "error.interview.kindRequired");
+        }
+        // DB の列幅を超える入力は 500 でなく項目別の文で断る（#1331）。
+        if (s.getLocationText() != null && s.getLocationText().length() > 500) {
+            throw BusinessException.of(400, "error.interview.locationTooLong");
+        }
+        if (s.getMeetingUrl() != null && s.getMeetingUrl().length() > 1000) {
+            throw BusinessException.of(400, "error.interview.meetingUrlTooLong");
+        }
+        // メモ（notes alias含む）は2000文字まで。長文を保存・履歴summary超過の500にしない（#1445）。
+        if (s.getInternalMemo() != null && s.getInternalMemo().length() > 2000) {
+            throw BusinessException.of(400, "error.interview.internalMemoTooLong");
+        }
+        if (s.getResultMemo() != null && s.getResultMemo().length() > 2000) {
+            throw BusinessException.of(400, "error.interview.resultMemoTooLong");
         }
         if (s.getStartAt() == null) throw BusinessException.of(400, "error.interview.startRequired");
         if (s.getEndAt() == null || !s.getEndAt().isAfter(s.getStartAt())) {
             throw BusinessException.of(400, "error.interview.invalidTimeRange");
         }
-        if (!LOCATION_TYPES.contains(s.getLocationType())) {
+        if (s.getLocationType() == null || !LOCATION_TYPES.contains(s.getLocationType())) {
             throw BusinessException.of(400, "error.interview.invalidLocationType");
         }
         if (s.getMeetingUrl() != null && !s.getMeetingUrl().startsWith("https://")) {
@@ -505,7 +680,10 @@ public class InterviewServiceImpl implements InterviewService {
     }
 
     private boolean hasOverlap(InterviewSchedule schedule) {
-        List<InterviewParticipant> participants = participantsOf(schedule.getId());
+        return hasOverlap(schedule, participantsOf(schedule.getId()));
+    }
+
+    private boolean hasOverlap(InterviewSchedule schedule, List<InterviewParticipant> participants) {
         Set<Long> userIds = new HashSet<>();
         Set<Long> engineerIds = new HashSet<>();
         if (schedule.getOrganizerUserId() != null) userIds.add(schedule.getOrganizerUserId());
@@ -532,21 +710,26 @@ public class InterviewServiceImpl implements InterviewService {
 
     // ------------------------------------------------------------ 候補日
 
+    // 外部カレンダーの応答待ちでDB接続（transaction）を握らない（#1410）。
+    // 読み取りは各mapperの単発queryで足り、候補日一覧に原子性は要らない。
     @Override
-    @Transactional(readOnly = true)
     public List<SlotDto> slots(Long scheduleId) {
         InterviewSchedule schedule = requireVisible(scheduleId);
-        return slotMapper.selectList(new LambdaQueryWrapper<InterviewSlot>()
-                        .eq(InterviewSlot::getTenantId, tenant())
-                        .eq(InterviewSlot::getScheduleId, scheduleId)
-                        .orderByAsc(InterviewSlot::getStartAt))
-                .stream().map(slot -> toSlotDto(schedule, slot)).toList();
+        List<InterviewSlot> slots = slotMapper.selectList(new LambdaQueryWrapper<InterviewSlot>()
+                .eq(InterviewSlot::getTenantId, tenant())
+                .eq(InterviewSlot::getScheduleId, scheduleId)
+                .orderByAsc(InterviewSlot::getStartAt));
+        return toSlotDtos(schedule, slots, true);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<SlotDto> addSlots(Long scheduleId, List<SlotInput> inputs) {
         InterviewSchedule schedule = requireVisible(scheduleId);
+        // 確定済み・取消済みに候補を足せない（#1354）。
+        if (!"ADJUSTING".equals(schedule.getStatus())) {
+            throw BusinessException.of(400, "error.interview.slotsAdjustingOnly");
+        }
         if (inputs == null || inputs.isEmpty()) throw BusinessException.of(400, "error.interview.slotRequired");
         long existing = slotMapper.selectCount(new LambdaQueryWrapper<InterviewSlot>()
                 .eq(InterviewSlot::getScheduleId, scheduleId)
@@ -567,7 +750,13 @@ public class InterviewServiceImpl implements InterviewService {
             slotMapper.insert(slot);
         }
         history(schedule, "SLOTS_ADDED", null, inputs.size() + " slots");
-        return slots(scheduleId);
+        // 書込みtransactionの中で外部カレンダーを待たない（#1410）。
+        // 外部の空き判定は画面が続けて呼ぶGET slotsで付く。
+        List<InterviewSlot> all = slotMapper.selectList(new LambdaQueryWrapper<InterviewSlot>()
+                .eq(InterviewSlot::getTenantId, tenant())
+                .eq(InterviewSlot::getScheduleId, scheduleId)
+                .orderByAsc(InterviewSlot::getStartAt));
+        return toSlotDtos(schedule, all, false);
     }
 
     @Override
@@ -580,14 +769,14 @@ public class InterviewServiceImpl implements InterviewService {
                 .eq(InterviewSlot::getTenantId, tenant()));
         if (slot == null) throw BusinessException.of(404, "error.interview.slotNotFound");
         if (!"CANDIDATE".equals(slot.getStatus())) throw BusinessException.of(400, "error.interview.slotNotCandidate");
+        // 確定済みの日時を候補確定で動かさない。調整中だけ確定できる（#1354）。
+        if (!"ADJUSTING".equals(schedule.getStatus())) {
+            throw BusinessException.of(400, "error.interview.slotsAdjustingOnly");
+        }
         String before = summary(schedule);
         schedule.setStartAt(slot.getStartAt());
         schedule.setEndAt(slot.getEndAt());
         validate(schedule);
-        boolean wasAdjusting = "ADJUSTING".equals(schedule.getStatus());
-        if (!wasAdjusting && !"CONFIRMED".equals(schedule.getStatus())) {
-            throw invalidTransition(schedule, "CONFIRMED");
-        }
         schedule.setCalendarSequence(schedule.getCalendarSequence() + 1);
         casUpdate(schedule, version);
         slotMapper.update(null, new UpdateWrapper<InterviewSlot>()
@@ -595,12 +784,13 @@ public class InterviewServiceImpl implements InterviewService {
                 .set("status", "DECLINED").set("updated_at", LocalDateTime.now(clock)));
         slotMapper.update(null, new UpdateWrapper<InterviewSlot>()
                 .eq("id", slotId).set("status", "CONFIRMED").set("updated_at", LocalDateTime.now(clock)));
-        if (wasAdjusting) {
+        {
             InterviewSchedule fresh = requireVisible(scheduleId);
             transition(fresh, "CONFIRMED", null, false);
             schedule = fresh;
         }
         history(schedule, "SLOT_CONFIRMED", before, summary(schedule));
+        syncOneOnOne(schedule, "日程確定");
         notifyParticipants(schedule, "INTERVIEW_CONFIRMED");
         enqueueSync(schedule, false);
         return toDto(requireVisible(scheduleId), warnings(schedule));
@@ -635,11 +825,14 @@ public class InterviewServiceImpl implements InterviewService {
         return sb.toString().stripTrailing();
     }
 
-    private SlotDto toSlotDto(InterviewSchedule schedule, InterviewSlot slot) {
-        // 社内参加者の確定済み予定・要員の承認済み休暇・外部カレンダー空き時間と重なれば印を付ける。
-        // 休暇は「予定あり」だけ（理由は出さない）。
-        boolean busy = false;
-        String reason = null;
+    /**
+     * 候補日の空き判定（#1410）。外部カレンダーは候補日ごとではなく
+     * 全候補を覆う区間で1回だけ聞き、休暇も区間で1回だけ引く。
+     * 候補4件×応答10秒で40秒待たせる形にしない。
+     */
+    private List<SlotDto> toSlotDtos(InterviewSchedule schedule, List<InterviewSlot> slots,
+                                     boolean includeExternal) {
+        if (slots.isEmpty()) return List.of();
         List<InterviewParticipant> participants = participantsOf(schedule.getId());
         Set<Long> userIds = new HashSet<>();
         Set<Long> engineerIds = new HashSet<>();
@@ -648,42 +841,58 @@ public class InterviewServiceImpl implements InterviewService {
             if ("USER".equals(p.getParticipantType()) && p.getParticipantId() != null) userIds.add(p.getParticipantId());
             if ("ENGINEER".equals(p.getParticipantType()) && p.getParticipantId() != null) engineerIds.add(p.getParticipantId());
         });
-        InterviewSchedule probe = new InterviewSchedule();
-        probe.setId(schedule.getId());
-        probe.setTenantId(schedule.getTenantId());
-        probe.setStartAt(slot.getStartAt());
-        probe.setEndAt(slot.getEndAt());
-        probe.setOrganizerUserId(schedule.getOrganizerUserId());
-        if (hasOverlap(probe)) {
-            busy = true;
-            reason = "BUSY";
+        LocalDateTime rangeStart = slots.stream().map(InterviewSlot::getStartAt)
+                .min(LocalDateTime::compareTo).orElseThrow();
+        LocalDateTime rangeEnd = slots.stream().map(InterviewSlot::getEndAt)
+                .max(LocalDateTime::compareTo).orElseThrow();
+        // 要員の承認済み休暇（理由は出さない）。
+        List<LeaveRequest> leaves = engineerIds.isEmpty() ? List.of()
+                : leaveRequestMapper.selectList(new LambdaQueryWrapper<LeaveRequest>()
+                        .in(LeaveRequest::getEngineerId, engineerIds)
+                        .eq(LeaveRequest::getStatus, "承認済")
+                        .le(LeaveRequest::getStartDate, rangeEnd.toLocalDate())
+                        .ge(LeaveRequest::getEndDate, rangeStart.toLocalDate()));
+        // 外部カレンダーの空き時間は全候補の区間で1回だけ。
+        CalendarConnectionService.FreeBusyResult external = null;
+        if (includeExternal && calendarConnectionService != null && !userIds.isEmpty()) {
+            CalendarConnectionService service = calendarConnectionService.getIfAvailable();
+            if (service != null) {
+                external = service.freeBusy(List.copyOf(userIds), rangeStart, rangeEnd);
+            }
         }
-        if (!busy && !engineerIds.isEmpty()) {
-            long leaves = leaveRequestMapper.selectCount(new LambdaQueryWrapper<LeaveRequest>()
-                    .in(LeaveRequest::getEngineerId, engineerIds)
-                    .eq(LeaveRequest::getStatus, "承認済")
-                    .le(LeaveRequest::getStartDate, slot.getEndAt().toLocalDate())
-                    .ge(LeaveRequest::getEndDate, slot.getStartAt().toLocalDate()));
-            if (leaves > 0) {
+        List<SlotDto> result = new ArrayList<>();
+        for (InterviewSlot slot : slots) {
+            boolean busy = false;
+            String reason = null;
+            InterviewSchedule probe = new InterviewSchedule();
+            probe.setId(schedule.getId());
+            probe.setTenantId(schedule.getTenantId());
+            probe.setStartAt(slot.getStartAt());
+            probe.setEndAt(slot.getEndAt());
+            probe.setOrganizerUserId(schedule.getOrganizerUserId());
+            if (hasOverlap(probe, participants)) {
                 busy = true;
                 reason = "BUSY";
             }
-        }
-        if (!busy && calendarConnectionService != null && !userIds.isEmpty()) {
-            CalendarConnectionService service = calendarConnectionService.getIfAvailable();
-            if (service != null) {
-                CalendarConnectionService.FreeBusyResult result =
-                        service.freeBusy(List.copyOf(userIds), slot.getStartAt(), slot.getEndAt());
-                if (result.unknown()) {
+            if (!busy && leaves.stream().anyMatch(l ->
+                    !l.getStartDate().isAfter(slot.getEndAt().toLocalDate())
+                            && !l.getEndDate().isBefore(slot.getStartAt().toLocalDate()))) {
+                busy = true;
+                reason = "BUSY";
+            }
+            if (!busy && external != null) {
+                if (external.unknown()) {
                     reason = "UNKNOWN";
-                } else if (result.busy().stream().anyMatch(b ->
+                } else if (external.busy().stream().anyMatch(b ->
                         b.startAt().isBefore(slot.getEndAt()) && b.endAt().isAfter(slot.getStartAt()))) {
                     busy = true;
                     reason = "BUSY";
                 }
             }
+            result.add(new SlotDto(slot.getId(), slot.getStartAt(), slot.getEndAt(),
+                    slot.getStatus(), busy, reason));
         }
-        return new SlotDto(slot.getId(), slot.getStartAt(), slot.getEndAt(), slot.getStatus(), busy, reason);
+        return result;
     }
 
     // ------------------------------------------------------------ 案内メール
@@ -692,8 +901,12 @@ public class InterviewServiceImpl implements InterviewService {
     @Transactional(readOnly = true)
     public MailPreview mailPreview(Long scheduleId, MailRequest request) {
         InterviewSchedule schedule = requireVisible(scheduleId);
+        assertMailKindMatchesStatus(schedule, mailKind(request));
         List<InterviewParticipant> recipients = mailRecipients(schedule, request);
-        InterviewParticipant firstRecipient = recipients.isEmpty() ? null : recipients.get(0);
+        // 送信先が無くても下書きは参加者の名前で描く（未解決変数で止めないため）。
+        InterviewParticipant firstRecipient = recipients.isEmpty()
+                ? participantsOf(schedule.getId()).stream().findFirst().orElse(null)
+                : recipients.get(0);
         String[] subjectBody = subjectBody(schedule, request, firstRecipient);
         if (firstRecipient != null) {
             // 下書きでも送信時と同じく氏名を伏せる（高5）。
@@ -716,6 +929,7 @@ public class InterviewServiceImpl implements InterviewService {
     public List<MailResultDto> sendMail(Long scheduleId, MailRequest request) {
         InterviewSchedule schedule = requireVisible(scheduleId);
         String kind = mailKind(request);
+        assertMailKindMatchesStatus(schedule, kind);
         if ("CANCEL".equals(kind)) {
             schedule.setCalendarSequence(schedule.getCalendarSequence() + 1);
             scheduleMapper.update(null, new UpdateWrapper<InterviewSchedule>()
@@ -761,21 +975,51 @@ public class InterviewServiceImpl implements InterviewService {
     @Transactional(readOnly = true)
     public List<MailResultDto> mailHistory(Long scheduleId) {
         requireVisible(scheduleId);
+        Map<Long, String> names = participantsOf(scheduleId).stream()
+                .collect(Collectors.toMap(InterviewParticipant::getId,
+                        p -> p.getDisplayName() == null ? "" : p.getDisplayName(), (a, b) -> a));
         return interviewMailMapper.selectList(new LambdaQueryWrapper<InterviewMail>()
                         .eq(InterviewMail::getTenantId, tenant())
                         .eq(InterviewMail::getScheduleId, scheduleId)
                         .orderByDesc(InterviewMail::getId))
-                .stream().map(this::toMailDto).toList();
+                .stream().map(mail -> toMailDto(mail, names)).toList();
     }
 
     private MailResultDto toMailDto(InterviewMail mail) {
+        return toMailDto(mail, null);
+    }
+
+    private MailResultDto toMailDto(InterviewMail mail, Map<Long, String> participantNames) {
         String status = mail.getStatus();
         if (mail.getMailDeliveryId() != null && mailDeliveryMapper != null) {
             com.ses.entity.MailDelivery delivery = mailDeliveryMapper.selectById(mail.getMailDeliveryId());
             if (delivery != null && delivery.getStatus() != null) status = delivery.getStatus();
         }
+        // 宛先の名前は履歴の応答自体に載せる（画面が今の参加者番号で引く形にしない。#1389）。
+        String participantName = participantNames == null ? null
+                : participantNames.get(mail.getParticipantId());
+        if (participantName == null && mail.getParticipantId() != null) {
+            InterviewParticipant participant = participantMapper.selectById(mail.getParticipantId());
+            if (participant != null) participantName = participant.getDisplayName();
+        }
         return new MailResultDto(mail.getId(), mail.getParticipantId(), mail.getMailDeliveryId(),
-                mail.getMailKind(), mail.getRecipient(), status, mail.getSentAt());
+                mail.getMailKind(), mail.getRecipient(), status, mail.getSentAt(), participantName);
+    }
+
+    /**
+     * メールの種類と予定の状態を突き合わせる（#1388）。
+     * 取消メールは取消済みの予定だけ、案内・変更は調整中・確定済みだけ。
+     * 状態と食い違うメールで相手の予定表だけ取消・確定にしない。
+     */
+    private void assertMailKindMatchesStatus(InterviewSchedule schedule, String kind) {
+        boolean ok = switch (kind) {
+            case "CANCEL" -> "CANCELLED".equals(schedule.getStatus());
+            default -> Set.of("ADJUSTING", "CONFIRMED").contains(schedule.getStatus());
+        };
+        if (!ok) {
+            throw BusinessException.of(400, "error.interview.mailKindStatusMismatch",
+                    schedule.getStatus(), kind);
+        }
     }
 
     private String mailKind(MailRequest request) {
@@ -825,7 +1069,33 @@ public class InterviewServiceImpl implements InterviewService {
         }
         Map<String, String> params = mailParams(schedule, recipient,
                 Boolean.TRUE.equals(request == null ? null : request.showEngineerName()));
+        // 要員の参加者がいない面談（採用面接など）では「対象: 様」の行を出さない（#1372）。
+        if (params.getOrDefault("engineer_initial", "").isBlank()) {
+            subject = dropEngineerLines(subject);
+            body = dropEngineerLines(body);
+        }
+        // 置き換えられない変数が残る文は社外へ出さない。下書きの時点で止めて変数名を伝える（#1371）。
+        List<String> unresolved = new ArrayList<>(
+                EmailTemplateVariables.unresolvedKeys(subject, body, params));
+        if (TemplateRenderer.hasMalformedBraces(subject) || TemplateRenderer.hasMalformedBraces(body)) {
+            unresolved.add("...");
+        }
+        if (!unresolved.isEmpty()) {
+            throw BusinessException.of(400, "error.mail.unresolvedVariables",
+                    String.join(", ", unresolved.stream().map(k -> "{" + k + "}").toList()));
+        }
         return new String[]{TemplateRenderer.render(subject, params), TemplateRenderer.render(body, params)};
+    }
+
+    /** 要員変数だけの行（「対象: {engineer_initial}様」等）を落とす（#1372）。 */
+    private static String dropEngineerLines(String text) {
+        if (text == null) return null;
+        return java.util.Arrays.stream(text.split("\n", -1))
+                .filter(line -> !line.contains("{engineer_initial}")
+                        && !line.contains("{engineer_name}")
+                        && !line.contains("{{engineer_initial}}")
+                        && !line.contains("{{engineer_name}}"))
+                .collect(Collectors.joining("\n"));
     }
 
     private Map<String, String> mailParams(InterviewSchedule schedule, InterviewParticipant recipient,
@@ -849,7 +1119,66 @@ public class InterviewServiceImpl implements InterviewService {
         params.put("engineer_initial", showEngineerName && engineer != null
                 ? engineer.getDisplayName() : engineerInitial);
         params.put("engineer_name", showEngineerName && engineer != null ? engineer.getDisplayName() : engineerInitial);
+        // 画面が案内する変数を面談でも解決する（#1371）。解決できないものは空のままにし、
+        // subjectBody の未解決確認で止める（原文のまま送らない）。
+        InterviewParticipant contact = recipient != null
+                && "CUSTOMER_CONTACT".equals(recipient.getParticipantType()) ? recipient
+                : participants.stream()
+                        .filter(p -> "CUSTOMER_CONTACT".equals(p.getParticipantType()))
+                        .findFirst().orElse(null);
+        params.put("contact_person", contact == null ? "" : Objects.toString(contact.getDisplayName(), ""));
+        String projectName = "";
+        String customerName = "";
+        if ("PROPOSAL".equals(schedule.getSubjectType())) {
+            Proposal proposal = proposalMapper.selectById(schedule.getSubjectId());
+            if (proposal != null && proposal.getProjectId() != null) {
+                com.ses.entity.Project project = projectMapper.selectById(proposal.getProjectId());
+                if (project != null) {
+                    projectName = Objects.toString(project.getProjectName(), "");
+                    if (project.getCustomerId() != null && customerMapper != null) {
+                        Customer customer = customerMapper.selectById(project.getCustomerId());
+                        if (customer != null) {
+                            customerName = Objects.toString(customer.getCompanyName(), "");
+                            if (params.get("contact_person").isBlank()) {
+                                params.put("contact_person",
+                                        Objects.toString(customer.getContactPerson(), ""));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (customerName.isBlank() && contact != null && contact.getParticipantId() != null
+                && customerMapper != null) {
+            CustomerContact cc = customerContactMapper.selectById(contact.getParticipantId());
+            if (cc != null && cc.getCustomerId() != null) {
+                Customer customer = customerMapper.selectById(cc.getCustomerId());
+                if (customer != null) customerName = Objects.toString(customer.getCompanyName(), "");
+            }
+        }
+        params.put("project_name", projectName);
+        params.put("customer_name", customerName);
+        SysUser sender = schedule.getOrganizerUserId() == null ? null
+                : sysUserMapper.selectById(schedule.getOrganizerUserId());
+        if (sender == null && SecurityUtils.currentUserId() != null) {
+            sender = sysUserMapper.selectById(SecurityUtils.currentUserId());
+        }
+        params.put("sender_name", sender == null ? ""
+                : Objects.toString(sender.getRealName() == null
+                        ? sender.getUsername() : sender.getRealName(), ""));
+        params.put("sender_email", sender == null ? "" : Objects.toString(sender.getEmail(), ""));
+        params.put("company_name", configValue("company.name"));
+        params.put("sender_phone", configValue("company.phone"));
+        if (params.get("sender_email").isBlank()) {
+            params.put("sender_email", configValue("company.email"));
+        }
         return params;
+    }
+
+    private String configValue(String key) {
+        if (systemConfigService == null) return "";
+        String value = systemConfigService.getString(key, "");
+        return value == null ? "" : value.trim();
     }
 
     /** 社外向けの要員表示。イニシャルが無ければ氏名ではなく「要員」（高5）。 */
@@ -875,10 +1204,25 @@ public class InterviewServiceImpl implements InterviewService {
         for (InterviewParticipant p : participantsOf(schedule.getId())) {
             if ("ENGINEER".equals(p.getParticipantType()) && p.getDisplayName() != null
                     && !p.getDisplayName().isBlank()) {
-                result = result.replace(p.getDisplayName(), engineerLabel(p));
+                // 空白の有無・全角半角の違い（「架空 太郎」と「架空太郎」）でも伏せる（#1364）。
+                result = maskNameVariants(result, p.getDisplayName(), engineerLabel(p));
             }
         }
         return result;
+    }
+
+    /** 氏名の各文字の間に空白（半角・全角）が入っても入らなくても一致させて置き換える。 */
+    static String maskNameVariants(String text, String name, String label) {
+        String compact = name.replaceAll("[\\s\u3000]+", "");
+        if (compact.isEmpty()) return text;
+        StringBuilder pattern = new StringBuilder();
+        compact.codePoints().forEach(cp -> {
+            if (pattern.length() > 0) pattern.append("[\\s\u3000]*");
+            pattern.append(java.util.regex.Pattern.quote(new String(Character.toChars(cp))));
+        });
+        return java.util.regex.Pattern.compile(pattern.toString())
+                .matcher(text)
+                .replaceAll(java.util.regex.Matcher.quoteReplacement(label));
     }
 
     private String buildIcs(InterviewSchedule schedule, InterviewParticipant recipient,
@@ -890,13 +1234,17 @@ public class InterviewServiceImpl implements InterviewService {
                 + (schedule.getMeetingUrl() == null ? "" : "\n" + schedule.getMeetingUrl());
         description = maskEngineerName(schedule, description, recipient, showEngineerName);
         summary = maskEngineerName(schedule, summary, recipient, showEngineerName);
+        // .ics の場所・宛先名にも本文と同じ伏せ方を掛ける（#1364）。
+        String location = maskEngineerName(schedule, locationLabel(schedule), recipient, showEngineerName);
+        String attendeeName = maskEngineerName(schedule,
+                displayNameForMail(recipient, showEngineerName), recipient, showEngineerName);
         return icsGenerator.generate(cancel ? "CANCEL" : "REQUEST", List.of(new IcsGenerator.IcsEvent(
                 schedule.getCalendarUid(), schedule.getCalendarSequence(),
                 cancel ? "CANCEL" : "REQUEST", cancel ? "CANCELLED" : "CONFIRMED",
-                summary, description, locationLabel(schedule),
+                summary, description, location,
                 schedule.getStartAt(), schedule.getEndAt(),
                 organizerEmail(schedule), recipient.getEmail(),
-                displayNameForMail(recipient, showEngineerName))));
+                attendeeName)));
     }
 
     private String organizerEmail(InterviewSchedule schedule) {
@@ -909,8 +1257,15 @@ public class InterviewServiceImpl implements InterviewService {
 
     // ------------------------------------------------------------ 通知・1on1
 
+    /**
+     * 前日・直前の通知（#1385/#1386）。
+     * 定期実行はtenant文脈なしで呼ばれるため、予定ごとにその予定のtenantで処理する
+     * （要員参加者の紐付け解決がtenantを要求する）。1件の失敗で他の予定の通知まで
+     * 巻き戻さないよう、transactionも予定ごとに分け、失敗は記録して次へ進む。
+     * 「前日」の通知は前日中だけ（当日になってから確定した予定へ前日分を
+     * 直前分と重ねて出さない）。
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public int dispatchReminders(LocalDateTime nowTokyo) {
         int dayBeforeHour = systemConfigService == null ? 17
                 : systemConfigService.getInt("interview.reminder-day-before-hour", 17);
@@ -922,16 +1277,44 @@ public class InterviewServiceImpl implements InterviewService {
                 .le(InterviewSchedule::getStartAt, nowTokyo.plusDays(2)));
         int sent = 0;
         for (InterviewSchedule schedule : confirmed) {
-            LocalDateTime dayBeforeAt = schedule.getStartAt().toLocalDate().minusDays(1).atTime(dayBeforeHour, 0);
-            if (!nowTokyo.isBefore(dayBeforeAt) && nowTokyo.isBefore(schedule.getStartAt())) {
-                sent += remindOnce(schedule, "DAY_BEFORE");
-            }
-            LocalDateTime beforeAt = schedule.getStartAt().minusMinutes(minutesBefore);
-            if (!nowTokyo.isBefore(beforeAt) && nowTokyo.isBefore(schedule.getStartAt())) {
-                sent += remindOnce(schedule, "BEFORE_START");
+            try {
+                sent += dispatchRemindersFor(schedule, nowTokyo, dayBeforeHour, minutesBefore);
+            } catch (RuntimeException e) {
+                // 1件の失敗（紐付け・通知基盤等）で全員の通知を止めない。
+                log.warn("[面談通知] 予定の通知に失敗しました: scheduleId={} exceptionType={}",
+                        schedule.getId(), e.getClass().getSimpleName());
             }
         }
         return sent;
+    }
+
+    private int dispatchRemindersFor(InterviewSchedule schedule, LocalDateTime nowTokyo,
+                                     int dayBeforeHour, int minutesBefore) {
+        int[] sent = {0};
+        Runnable work = () -> AccountingTenantContextHolder.runWithTenant(
+                schedule.getTenantId(), () -> {
+                    LocalDateTime dayBeforeAt = schedule.getStartAt().toLocalDate()
+                            .minusDays(1).atTime(dayBeforeHour, 0);
+                    // 前日分は前日のうちだけ。当日確定の予定は直前分だけで足りる（#1386）。
+                    if (!nowTokyo.isBefore(dayBeforeAt)
+                            && nowTokyo.toLocalDate().isBefore(schedule.getStartAt().toLocalDate())) {
+                        sent[0] += remindOnce(schedule, "DAY_BEFORE");
+                    }
+                    LocalDateTime beforeAt = schedule.getStartAt().minusMinutes(minutesBefore);
+                    if (!nowTokyo.isBefore(beforeAt) && nowTokyo.isBefore(schedule.getStartAt())) {
+                        sent[0] += remindOnce(schedule, "BEFORE_START");
+                    }
+                });
+        org.springframework.transaction.PlatformTransactionManager txManager =
+                transactionManagerProvider == null ? null
+                        : transactionManagerProvider.getIfAvailable();
+        if (txManager == null) {
+            work.run();
+        } else {
+            new org.springframework.transaction.support.TransactionTemplate(txManager)
+                    .executeWithoutResult(status -> work.run());
+        }
+        return sent[0];
     }
 
     private int remindOnce(InterviewSchedule schedule, String kind) {
@@ -953,14 +1336,15 @@ public class InterviewServiceImpl implements InterviewService {
             // 要員本人は社内一覧（/interview/list）を開けないため本人画面へ寄せる。
             String linkUrl = engineerUserIds.contains(userId)
                     ? NotificationLinks.MY_INTERVIEWS : NotificationLinks.INTERVIEW_LIST;
-            AccountingTenantContextHolder.runWithTenant(schedule.getTenantId(), () ->
-                    notificationService.publishToUser(userId, "INTERVIEW_REMINDER",
-                            "notification.title.INTERVIEW_REMINDER",
-                            "面談が近づいています: " + formatDateTime(schedule.getStartAt()),
-                            linkUrl,
-                            "INTERVIEW_REMINDER:" + schedule.getId() + ":" + kind + ":"
-                                    + schedule.getStartAt() + ":" + userId,
-                            "interview"));
+            // 本文は文言key＋日時の形で保存し、表示時に閲覧者の言語で解決する（#1391）。
+            notificationService.publishToUser(userId, "INTERVIEW_REMINDER",
+                    "notification.title.INTERVIEW_REMINDER",
+                    NotificationMessageText.keyForm("notification.msg.INTERVIEW_REMINDER",
+                            schedule.getStartAt().toString()),
+                    linkUrl,
+                    "INTERVIEW_REMINDER:" + schedule.getId() + ":" + kind + ":"
+                            + schedule.getStartAt() + ":" + userId,
+                    "interview");
             sent++;
         }
         return sent;
@@ -972,7 +1356,8 @@ public class InterviewServiceImpl implements InterviewService {
             // 要員本人は社内一覧（/interview/list）を開けないため本人画面へ寄せる。
             notificationService.publishToUser(userId, type,
                     "notification.title." + type,
-                    "面談: " + formatDateTime(schedule.getStartAt()),
+                    NotificationMessageText.keyForm("notification.msg.INTERVIEW",
+                            schedule.getStartAt().toString()),
                     engineerUserIds.contains(userId)
                             ? NotificationLinks.MY_INTERVIEWS : NotificationLinks.INTERVIEW_LIST,
                     type + ":" + schedule.getId() + ":" + schedule.getCalendarSequence() + ":" + userId,
@@ -1008,6 +1393,41 @@ public class InterviewServiceImpl implements InterviewService {
             }
         }
         return userIds;
+    }
+
+    /**
+     * 「面談の予定」側の変更を1on1側へ写す（#1383）。
+     * targetStatusがnullなら日付だけそろえる（状態は日程確定のまま）。
+     * 既に実施済・取消の1on1は履歴なので書き換えない。
+     * 不参加（NO_SHOW）は1on1側に対応する状態が無いため写さない。
+     */
+    private void syncOneOnOne(InterviewSchedule schedule, String targetStatus) {
+        if (!"ONE_ON_ONE".equals(schedule.getSubjectType()) || schedule.getSubjectId() == null) {
+            return;
+        }
+        UpdateWrapper<OneOnOneRequest> update = new UpdateWrapper<OneOnOneRequest>()
+                .eq("id", schedule.getSubjectId())
+                .in("status", "申請", "日程確定")
+                .set("scheduled_at", schedule.getStartAt().toLocalDate())
+                .set("updated_at", LocalDateTime.now(clock));
+        if (targetStatus != null) {
+            update.set("status", targetStatus);
+        }
+        oneOnOneMapper.update(null, update);
+    }
+
+    private Set<String> participantKeys(List<InterviewParticipant> participants) {
+        return participants.stream()
+                .map(p -> participantKey(p.getParticipantType(), p.getParticipantId(),
+                        p.getDisplayName(), p.getEmail()))
+                .collect(Collectors.toSet());
+    }
+
+    private Set<String> participantInputKeys(List<ParticipantInput> inputs) {
+        return inputs.stream()
+                .map(p -> participantKey(p.participantType(), p.participantId(),
+                        p.displayName(), p.email()))
+                .collect(Collectors.toSet());
     }
 
     @Override
@@ -1166,8 +1586,9 @@ public class InterviewServiceImpl implements InterviewService {
     }
 
     private void assertSubjectVisible(String subjectType, Long subjectId) {
-        if (!SUBJECT_TYPES.contains(subjectType) || subjectId == null) {
-            throw BusinessException.of(400, "error.interview.invalid");
+        // 空・全部nullの本文はNullPointerExceptionでなく400で断る（#1437）。
+        if (subjectType == null || !SUBJECT_TYPES.contains(subjectType) || subjectId == null) {
+            throw BusinessException.of(400, "error.interview.subjectRequired");
         }
         Scope scope = scope();
         switch (subjectType) {
@@ -1215,14 +1636,47 @@ public class InterviewServiceImpl implements InterviewService {
                 .orderByAsc(InterviewParticipant::getId));
     }
 
+    /**
+     * 参加者の差し替え（#1389）。変わっていない参加者は行（番号）を残す。
+     * 全消し・作り直しだと送信履歴の participant_id が宙に浮き、
+     * 履歴の宛先名と「もう一度送る」が消える。
+     */
     private void replaceParticipants(InterviewSchedule schedule, List<ParticipantInput> inputs) {
-        participantMapper.delete(new LambdaQueryWrapper<InterviewParticipant>()
-                .eq(InterviewParticipant::getScheduleId, schedule.getId()));
-        if (inputs == null) return;
-        for (ParticipantInput input : inputs) {
-            InterviewParticipant participant = resolveParticipant(schedule, input);
-            participantMapper.insert(participant);
+        List<InterviewParticipant> existing = participantsOf(schedule.getId());
+        if (inputs == null) {
+            existing.forEach(p -> participantMapper.deleteById(p.getId()));
+            return;
         }
+        // 解決（検証）は先に全部行い、不正な参加者があれば何も書き換えない。
+        List<InterviewParticipant> resolved = inputs.stream()
+                .map(input -> resolveParticipant(schedule, input)).toList();
+        Map<String, java.util.Deque<InterviewParticipant>> reusable = new LinkedHashMap<>();
+        existing.forEach(p -> reusable
+                .computeIfAbsent(participantKey(p.getParticipantType(), p.getParticipantId(),
+                        p.getDisplayName(), p.getEmail()), k -> new java.util.ArrayDeque<>())
+                .add(p));
+        Set<Long> keptIds = new HashSet<>();
+        for (InterviewParticipant participant : resolved) {
+            java.util.Deque<InterviewParticipant> candidates = reusable.get(
+                    participantKey(participant.getParticipantType(), participant.getParticipantId(),
+                            participant.getDisplayName(), participant.getEmail()));
+            InterviewParticipant kept = candidates == null ? null : candidates.pollFirst();
+            if (kept == null) {
+                participantMapper.insert(participant);
+            } else {
+                keptIds.add(kept.getId());
+                // 表示名・メール・外部区分の最新値を同じ行へ写す（番号は変えない）。
+                participantMapper.update(null, new UpdateWrapper<InterviewParticipant>()
+                        .eq("id", kept.getId())
+                        .set("display_name", participant.getDisplayName())
+                        .set("email", participant.getEmail())
+                        .set("initial_name", participant.getInitialName())
+                        .set("external_flag", participant.getExternalFlag())
+                        .set("updated_at", LocalDateTime.now(clock)));
+            }
+        }
+        existing.stream().filter(p -> !keptIds.contains(p.getId()))
+                .forEach(p -> participantMapper.deleteById(p.getId()));
     }
 
     /** 名前とメールは登録時点の値を写して持つ。 */
@@ -1238,6 +1692,16 @@ public class InterviewServiceImpl implements InterviewService {
         p.setDisplayName(input.displayName());
         p.setEmail(blankToNull(input.email()));
         p.setExternalFlag(0);
+        // 人を選んでいない行・氏名の無いその他を黙って捨てず、項目別の文で断る（#1329）。
+        if ("OTHER".equals(input.participantType())
+                && (input.displayName() == null || input.displayName().isBlank())) {
+            throw BusinessException.of(400, "error.interview.participantNameRequired");
+        }
+        if (!"OTHER".equals(input.participantType()) && input.participantId() == null
+                && Set.of("USER", "ENGINEER", "CANDIDATE", "CUSTOMER_CONTACT")
+                        .contains(input.participantType())) {
+            throw BusinessException.of(400, "error.interview.participantPersonRequired");
+        }
         switch (input.participantType()) {
             case "USER" -> {
                 SysUser user = input.participantId() == null ? null : sysUserMapper.selectById(input.participantId());
@@ -1256,9 +1720,29 @@ public class InterviewServiceImpl implements InterviewService {
                 p.setInitialName(engineer.getInitialName());
             }
             case "CANDIDATE" -> {
+                // 候補者を見られない人（マネージャー等）が番号の直指定で候補者の
+                // 氏名・メールを参加者へ写せないようにする（#1435の同型）。
+                // 対象候補・一覧と同じ範囲（scope.candidates）で断る。
+                if (!scope().candidates()) {
+                    // 既にこの面談の参加者に入っている候補者をそのまま残す保存は
+                    // 止めない（新規の追加だけを断る。残すだけでは新たな露出はない）。
+                    boolean alreadyParticipant = input.participantId() != null
+                            && participantMapper.selectCount(
+                                    new LambdaQueryWrapper<InterviewParticipant>()
+                                            .eq(InterviewParticipant::getScheduleId, schedule.getId())
+                                            .eq(InterviewParticipant::getParticipantType, "CANDIDATE")
+                                            .eq(InterviewParticipant::getParticipantId,
+                                                    input.participantId())) > 0;
+                    if (!alreadyParticipant) {
+                        throw BusinessException.of(403, "error.accessDenied");
+                    }
+                }
                 Candidate candidate = input.participantId() == null ? null
                         : candidateMapper.selectById(input.participantId());
-                if (candidate == null) throw BusinessException.of(400, "error.interview.invalidParticipant");
+                if (candidate == null || (candidate.getTenantId() != null
+                        && !tenant().equals(candidate.getTenantId()))) {
+                    throw BusinessException.of(400, "error.interview.invalidParticipant");
+                }
                 if (p.getDisplayName() == null) p.setDisplayName(candidate.getName());
                 if (p.getEmail() == null) p.setEmail(candidate.getContactEmail());
                 p.setExternalFlag(1);
@@ -1275,7 +1759,14 @@ public class InterviewServiceImpl implements InterviewService {
             default -> throw BusinessException.of(400, "error.interview.invalidParticipant");
         }
         if (p.getDisplayName() == null || p.getDisplayName().isBlank()) {
-            throw BusinessException.of(400, "error.interview.invalidParticipant");
+            throw BusinessException.of(400, "error.interview.participantNameRequired");
+        }
+        // DB の列幅（氏名200・メール320）を超える入力は500でなく項目別の文で断る（#1331）。
+        if (p.getDisplayName().length() > 200) {
+            throw BusinessException.of(400, "error.interview.participantNameTooLong");
+        }
+        if (p.getEmail() != null && p.getEmail().length() > 320) {
+            throw BusinessException.of(400, "error.interview.participantEmailTooLong");
         }
         return p;
     }
@@ -1298,7 +1789,8 @@ public class InterviewServiceImpl implements InterviewService {
             if (delivery != null) lastMailStatus = delivery.getStatus();
         }
         return toDto(s, warnings, participantsOf(s.getId()), lastMailStatus,
-                subjectNames(List.of(s)).get(subjectKey(s.getSubjectType(), s.getSubjectId())));
+                subjectNames(List.of(s)).get(subjectKey(s.getSubjectType(), s.getSubjectId())),
+                organizerName(s.getOrganizerUserId()));
     }
 
     /** 一覧は参加者・送信状態・対象の名前をまとめて読む（件数が増えてもSQLを増やさない）。 */
@@ -1318,10 +1810,18 @@ public class InterviewServiceImpl implements InterviewService {
                     .forEach(d -> deliveryStatus.put(d.getId(), d.getStatus()));
         }
         Map<String, String> names = subjectNames(schedules);
+        List<Long> organizerIds = schedules.stream().map(InterviewSchedule::getOrganizerUserId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> organizerNames = organizerIds.isEmpty() ? Map.of()
+                : sysUserMapper.selectBatchIds(organizerIds).stream()
+                        .collect(Collectors.toMap(SysUser::getId,
+                                u -> u.getRealName() == null ? u.getUsername() : u.getRealName(),
+                                (a, b) -> a));
         return schedules.stream().map(s -> toDto(s, List.of(),
                 participants.getOrDefault(s.getId(), List.of()),
                 s.getLastMailDeliveryId() == null ? null : deliveryStatus.get(s.getLastMailDeliveryId()),
-                names.get(subjectKey(s.getSubjectType(), s.getSubjectId())))).toList();
+                names.get(subjectKey(s.getSubjectType(), s.getSubjectId())),
+                organizerNames.get(s.getOrganizerUserId()))).toList();
     }
 
     private static String subjectKey(String subjectType, Long subjectId) {
@@ -1411,9 +1911,16 @@ public class InterviewServiceImpl implements InterviewService {
         }
     }
 
+    private String organizerName(Long organizerUserId) {
+        if (organizerUserId == null) return null;
+        SysUser user = sysUserMapper.selectById(organizerUserId);
+        return user == null ? null
+                : (user.getRealName() == null ? user.getUsername() : user.getRealName());
+    }
+
     private InterviewDto toDto(InterviewSchedule s, List<String> warnings,
                                List<InterviewParticipant> participants, String lastMailStatus,
-                               String subjectName) {
+                               String subjectName, String organizerName) {
         return new InterviewDto(s.getId(), s.getSubjectType(), s.getSubjectId(), s.getKind(), s.getRoundNo(),
                 s.getExpectedContractForm(), Integer.valueOf(1).equals(s.getWorkerRequestedFlag()),
                 s.getWorkerRequestedDate(), s.getStartAt(), s.getEndAt(), s.getLocationType(),
@@ -1424,7 +1931,7 @@ public class InterviewServiceImpl implements InterviewService {
                         .map(p -> new ParticipantDto(p.getId(), p.getParticipantType(), p.getParticipantId(),
                                 p.getDisplayName(), p.getEmail(), Integer.valueOf(1).equals(p.getExternalFlag())))
                         .toList(),
-                warnings, s.getLastMailDeliveryId(), lastMailStatus, subjectName);
+                warnings, s.getLastMailDeliveryId(), lastMailStatus, subjectName, organizerName);
     }
 
     private String summary(InterviewSchedule s) {

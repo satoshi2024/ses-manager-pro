@@ -35,7 +35,7 @@ class ComplianceApprovalEventsOptionTest {
         when(tenantResolver.currentTenantId()).thenReturn("default");
         service = new ComplianceGateAdminServiceImpl(
                 null, null, null, null, versionMapper, null, null, null, null, null, null, null,
-                null, null, null, null, null, approvalEventMapper, null, null, null, null, null,
+                null, null, null, null, null, null, approvalEventMapper, null, null, null, null, null,
                 tenantResolver);
     }
 

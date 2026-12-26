@@ -104,7 +104,8 @@
                                 <option value="LOW" th:text="#{todo.task.priority.low}">低</option>
                             </select>
                         </div>
-                        <div class="col-md-2">
+                        <!-- #1316: 要員は autocomplete.view を持たず候補取得が403になる。自分宛タスクのみのため担当者絞り込み自体を出さない -->
+                        <div class="col-md-2" th:if="${currentRoleName != '要員'}">
                             <label for="taskAssigneeFilter" class="form-label text-muted small" th:text="#{todo.task.filter.assignee}">担当者</label>
                             <select class="form-select bg-dark border-secondary text-light" id="taskAssigneeFilter" name="assigneeUserId">
                                 <option value="" th:text="#{common.all}">すべて</option>

@@ -62,7 +62,7 @@ function renderEngineerLoadError(status, message) {
             ? SES.i18n.t('error.networkError')
             : SES.i18n.t('error.getDataFailed')));
 
-    $('#eng-name, #eng-initial, #det-name, #det-avatar, #det-status, #det-experience, #det-price, #det-station, #det-prefecture, #det-railway').empty();
+    $('#eng-name, #eng-initial, #det-name, #det-avatar, #det-status, #det-experience, #det-price, #det-station, #det-prefecture, #det-railway, #det-remarks').empty();
     $('#det-skills, #det-resume, #career-table-body, #proposal-history-table-body, #sales-rep-list, #followup-list, #account-link-current').empty();
     $('.engineer-detail-action').prop('disabled', true);
     $('#engineer-detail-content').addClass('d-none');
@@ -118,6 +118,8 @@ function renderEngineerDetail(eng) {
     $('#det-station').text(eng.nearestStation || '-');
     $('#det-prefecture').text(eng.prefecture || '-');
     $('#det-railway').text(eng.railwayCompany || '-');
+    // 備考（#1441。要員化時のBP会社名・取込備考・未確定スキル確認待ちメモ）
+    $('#det-remarks').text(eng.remarks || '-');
     
     // Load Skills
     loadSkills(eng.id);

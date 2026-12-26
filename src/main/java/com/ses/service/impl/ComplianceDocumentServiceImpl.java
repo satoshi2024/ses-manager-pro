@@ -578,7 +578,8 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         Contract contract = requireVisibleContract(contractId);
         requireComplianceAccess();
         requireWritable();
-        if (request == null || !ComplianceDocumentGenerator.DOCUMENT_TYPES.contains(request.getDocumentType())) {
+        if (request == null || request.getDocumentType() == null
+                || !ComplianceDocumentGenerator.DOCUMENT_TYPES.contains(request.getDocumentType())) {
             throw BusinessException.of(400, "contract.compliance.invalidDocumentType");
         }
         boolean ledger = ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER
@@ -1015,7 +1016,8 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         Contract contract = requireVisibleContract(contractId);
         requireComplianceAccess();
         requireWritable();
-        if (request == null || !ComplianceDocumentGenerator.DOCUMENT_TYPES.contains(request.getDocumentType())) {
+        if (request == null || request.getDocumentType() == null
+                || !ComplianceDocumentGenerator.DOCUMENT_TYPES.contains(request.getDocumentType())) {
             throw BusinessException.of(400, "contract.compliance.invalidDocumentType");
         }
         if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {

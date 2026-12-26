@@ -45,15 +45,34 @@ public final class HealthDtos {
     public record CheckupListView(CheckupSummary summary, List<CheckupView> checkups) {
     }
 
-    public record PlanPreview(List<WorkerView> targets, List<WorkerView> excluded) {
+    public record PlanPreview(List<WorkerView> targets, List<WorkerView> excluded,
+                              List<Long> alreadyPlannedWorkerIds) {
+    }
+
+    /** CSV取込み前の確認（#1374）。取り込む前に行と現在の状態を見せる。 */
+    public record CsvPreviewRow(Long workerId, String workerName, LocalDate takenDate,
+                                String institutionName, int itemCount, Integer findingFlag,
+                                String existingStatus) {
+    }
+
+    public record CsvPreview(List<CsvPreviewRow> rows) {
     }
 
     public record ItemAggregate(String itemCode, String itemName, long doneCount, long findingCount) {
     }
 
-    public record CheckupReportView(boolean reportRequired, long enrolledCount, long takenCount,
+    /**
+     * 様式第6号へ書き写す数字（#1381・#1382）。reportRequired は人数未入力なら null
+     * （要らないと言い切らない）。asOfDate は集計した日（在籍数はその時点の数）。
+     */
+    public record CheckupReportView(Boolean reportRequired, int formNumber, int fiscalYear,
+                                    LocalDate asOfDate, long enrolledCount, long takenCount,
                                     long findingPersonCount, long doctorInstructionCount,
                                     List<ItemAggregate> items, LocalDate submittedDate) {
+    }
+
+    /** ストレスチェック案内の結果（#1419）。上限で送らなかった人数も返す。 */
+    public record StressInviteResult(int sent, int skippedAtLimit, int reminderLimit) {
     }
 
     public record InterviewCandidate(Long workerId, String workerName, Long engineerId, String month,
@@ -65,13 +84,28 @@ public final class HealthDtos {
                                 LocalDate implementDueDate, LocalDate opinionDueDate) {
     }
 
+    /** 集団分析の閲覧者（#1428）。だれに・いつまで見せているかを担当者が確かめ、取り消せるようにする。 */
+    public record GroupViewerView(Long analysisId, Long userId, String userName, LocalDate expiresOn) {
+    }
+
     public record StressRoundView(StressCheckRound round, String workplaceName, String obligation,
                                   boolean reportRequired, List<String> missingSteps,
                                   List<StressCheckTarget> targets, Map<Long, String> workerNames,
-                                  List<StressCheckGroupAnalysis> groupAnalyses) {
+                                  List<StressCheckGroupAnalysis> groupAnalyses,
+                                  List<GroupViewerView> groupViewers,
+                                  List<Long> openableGroupAnalysisIds) {
     }
 
-    public record StressReportView(boolean reportRequired, long enrolledCount, long takenCount,
+    /**
+     * 自分が開ける集団分析（#1429）。健康情報の担当者か、期限付きで指名された人だけに出る。
+     * expiresOn は指名された人の期限（担当者は null）。
+     */
+    public record GroupAnalysisAccessView(Long analysisId, String groupName, Integer fiscalYear,
+                                          String workplaceName, LocalDate expiresOn) {
+    }
+
+    /** ストレスチェック報告の数字。reportRequired は人数未入力なら null（要らないと言い切らない）。 */
+    public record StressReportView(Boolean reportRequired, long enrolledCount, long takenCount,
                                    long interviewCount, boolean groupAnalysisDone,
                                    String implementerQualification, LocalDate submittedDate) {
     }
@@ -79,7 +113,8 @@ public final class HealthDtos {
     /** 本人の画面。自分の分だけ。 */
     public record ProfileHealthView(HealthWorker worker, List<CheckupView> checkups,
                                     List<InterviewView> interviews, List<StressTargetView> stressTargets,
-                                    List<HealthAccessLog> accessLogs) {
+                                    List<HealthAccessLog> accessLogs,
+                                    List<GroupAnalysisAccessView> groupAnalyses) {
     }
 
     public record StressTargetView(StressCheckTarget target, Integer fiscalYear,
