@@ -568,6 +568,22 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
      * 契約の途中の変更版は同じ契約として扱い、更新・無期転換で契約が
      * 変われば前の判断は引き継がない。判断は id 昇順で渡すこと。
      */
+    private static LaborContractDecision latestDecision(
+            List<LaborContractDecision> decisions, List<LaborCondition> versions,
+            LaborCondition latest) {
+        Set<Long> currentContractIds = versions.stream()
+                .filter(v -> sameContract(v, latest))
+                .map(LaborCondition::getId)
+                .collect(Collectors.toCollection(HashSet::new));
+        LaborContractDecision found = null;
+        for (LaborContractDecision decision : decisions) {
+            if (currentContractIds.contains(decision.getLaborConditionId())) {
+                found = decision;
+            }
+        }
+        return found;
+    }
+
     /** 同じ契約に付いた最新の判断IDを現在読み取り（FOR UPDATE）で返す（#1496）。 */
     private Long currentLatestDecisionIdForUpdate(LaborCondition condition) {
         Set<Long> sameContractIds = new HashSet<>();
@@ -590,22 +606,6 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
                         .orderByDesc(LaborContractDecision::getId)
                         .last("LIMIT 1 FOR UPDATE"));
         return decisions.isEmpty() ? null : decisions.get(0).getId();
-    }
-
-    private static LaborContractDecision latestDecision(
-            List<LaborContractDecision> decisions, List<LaborCondition> versions,
-            LaborCondition latest) {
-        Set<Long> currentContractIds = versions.stream()
-                .filter(v -> sameContract(v, latest))
-                .map(LaborCondition::getId)
-                .collect(Collectors.toCollection(HashSet::new));
-        LaborContractDecision found = null;
-        for (LaborContractDecision decision : decisions) {
-            if (currentContractIds.contains(decision.getLaborConditionId())) {
-                found = decision;
-            }
-        }
-        return found;
     }
 
     private static boolean sameContract(LaborCondition version, LaborCondition latest) {

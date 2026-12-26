@@ -5,6 +5,7 @@ import com.ses.config.LoginUser;
 import com.ses.config.PdfProperties;
 import com.ses.dto.labor.LaborConditionDto;
 import com.ses.dto.labor.LaborConditionSaveRequest;
+import com.ses.dto.labor.LaborConversionRequest;
 import com.ses.dto.labor.LaborDecisionRequest;
 import com.ses.entity.DoctorInterview;
 import com.ses.entity.Document;
@@ -401,6 +402,138 @@ class Issues1488To1500H2Test {
                         confirmed.getId(), LaborCondition.REASON_CHANGE, nextStart));
         assertEquals(409, dup.getCode());
         assertEquals("laborCondition.error.duplicateDraft", dup.getMessageKey());
+    }
+
+    @Test
+    void 更新の下書きがあっても同じ開始日の無期転換申込みを記録できる_1497() {
+        authenticate(admin);
+        Engineer eng = insertEngineer("無期転換共存", null);
+        LaborConditionDto draft = createDraft(eng.getId(), LocalDate.of(2026, 4, 1));
+        LaborConditionDto confirmed = laborConditionService.confirm(draft.getId(), draft.getVersion());
+
+        LocalDate nextStart = LocalDate.of(2027, 4, 1);
+        LaborConditionDto renewalDraft = laborConditionService.copyAsNewDraft(
+                confirmed.getId(), LaborCondition.REASON_RENEWAL, nextStart);
+        assertNotNull(renewalDraft.getId());
+
+        LaborConversionRequest conversionReq = new LaborConversionRequest();
+        conversionReq.setLaborConditionId(confirmed.getId());
+        conversionReq.setAppliedDate(LocalDate.of(2027, 1, 15));
+        var application = laborDeadlineService.applyConversion(conversionReq);
+        assertNotNull(application.getDraftLaborConditionId());
+        assertFalse(renewalDraft.getId().equals(application.getDraftLaborConditionId()));
+        LaborCondition conversionDraft = laborConditionMapper.selectById(application.getDraftLaborConditionId());
+        assertEquals(LaborCondition.TERM_INDEFINITE, conversionDraft.getTermType());
+        assertEquals(LaborCondition.REASON_CONVERSION, conversionDraft.getRevisionReason());
+
+        // 同じ変更理由（RENEWAL）・同じ開始日の二重複写は引き続き 409 で拒否される。
+        BusinessException dupRenewal = assertThrows(BusinessException.class,
+                () -> laborConditionService.copyAsNewDraft(
+                        confirmed.getId(), LaborCondition.REASON_RENEWAL, nextStart));
+        assertEquals(409, dupRenewal.getCode());
+        assertEquals("laborCondition.error.duplicateDraft", dupRenewal.getMessageKey());
+    }
+
+    @Test
+    void 異体字セレクタとゼロ幅文字は出力不可と判定せずゲタ無しで出力する_1499() throws Exception {
+        ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new PdfProperties()));
+        LaborCondition c = new LaborCondition();
+        c.setTermType(LaborCondition.TERM_FIXED);
+        c.setContractStartDate(LocalDate.of(2026, 4, 1));
+        c.setContractEndDate(LocalDate.of(2027, 3, 31));
+        c.setJobInitial("辻\uDB40\uDD00 神\uFE00");
+        c.setWorkplaceInitial("あ\u200Bい う\u200Cえ お\u2060か き\uFEFFく");
+        var content = generator.buildLaborConditionNotice(
+                c, List.of(), "確認用要員", "確認用株式会社", "東京都", "GENERAL", false, false);
+        List<String> unsupported = generator.findUnsupportedCharacters(content, messageSource);
+        assertTrue(unsupported.isEmpty(), unsupported.toString());
+
+        byte[] pdf = generator.toPdf(content, messageSource, null);
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            String extracted = new PDFTextStripper().getText(doc);
+            assertTrue(extracted.contains("辻"), extracted);
+            assertTrue(extracted.contains("神"), extracted);
+            assertTrue(extracted.contains("あい"), extracted);
+            assertTrue(extracted.contains("うえ"), extracted);
+            assertTrue(extracted.contains("おか"), extracted);
+            assertTrue(extracted.contains("きく"), extracted);
+            assertFalse(extracted.contains("〓"), extracted);
+        }
+    }
+
+    @Test
+    void 健康診断PDFの差し替えで旧文書はDISPOSEDになり保全中の旧文書は差し替えを妨げない_1491() {
+        SysUser u = insertUser("i1491-rep-u", "要員", 1);
+        Engineer eng = insertEngineer("差替対象", null);
+        HealthWorker worker = insertEligibleWorker(eng.getId(), u.getId(), "差替対象");
+        HealthCheckup checkup = new HealthCheckup();
+        checkup.setWorkerId(worker.getId());
+        checkup.setWorkplaceId(workplace.getId());
+        checkup.setCheckupType("PERIODIC");
+        checkup.setFiscalYear(2020);
+        checkup.setTakenDate(LocalDate.now().minusYears(6));
+        checkup.setStatus("RESULT_RECEIVED");
+        checkup.setFindingFlag(0);
+        MockMultipartFile pdfA = new MockMultipartFile(
+                "file", "a.pdf", "application/pdf",
+                "%PDF-1.4\n%A\n1 0 obj<<>>endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile pdfB = new MockMultipartFile(
+                "file", "b.pdf", "application/pdf",
+                "%PDF-1.4\n%B\n1 0 obj<<>>endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile pdfC = new MockMultipartFile(
+                "file", "c.pdf", "application/pdf",
+                "%PDF-1.4\n%C\n1 0 obj<<>>endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile pdfD = new MockMultipartFile(
+                "file", "d.pdf", "application/pdf",
+                "%PDF-1.4\n%D\n1 0 obj<<>>endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile pdfSub1 = new MockMultipartFile(
+                "file", "sub1.pdf", "application/pdf",
+                "%PDF-1.4\n%S1\n1 0 obj<<>>endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile pdfSub2 = new MockMultipartFile(
+                "file", "sub2.pdf", "application/pdf",
+                "%PDF-1.4\n%S2\n1 0 obj<<>>endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+
+        HealthCheckup savedA = healthService.saveCheckup(checkup, List.of(), pdfA);
+        Long docA = savedA.getDocumentId();
+        assertNotNull(docA);
+
+        // uploadCheckupDocument での差し替え -> docA は DISPOSED
+        HealthCheckup savedB = healthService.uploadCheckupDocument(savedA.getId(), pdfB);
+        Long docB = savedB.getDocumentId();
+        assertFalse(docA.equals(docB));
+        assertEquals("DISPOSED", documentMapper.selectById(docA).getStatus());
+        assertFalse("DISPOSED".equals(documentMapper.selectById(docB).getStatus()));
+
+        // saveCheckup での差し替え -> docB は DISPOSED
+        HealthCheckup savedC = healthService.saveCheckup(savedB, null, pdfC);
+        Long docC = savedC.getDocumentId();
+        assertFalse(docB.equals(docC));
+        assertEquals("DISPOSED", documentMapper.selectById(docB).getStatus());
+        assertFalse("DISPOSED".equals(documentMapper.selectById(docC).getStatus()));
+
+        // 保全中の旧文書 docC は差し替えを妨げず DISPOSED にもならない
+        jdbc.update("UPDATE t_document SET legal_hold_flag = 1 WHERE id = ?", docC);
+        HealthCheckup savedD = healthService.uploadCheckupDocument(savedC.getId(), pdfD);
+        Long docD = savedD.getDocumentId();
+        assertFalse(docC.equals(docD));
+        assertFalse("DISPOSED".equals(documentMapper.selectById(docC).getStatus()));
+
+        // 本人提出の差し替えと承認 -> 旧提出文書と旧個人票 docD が DISPOSED
+        authenticate(u);
+        HealthCheckup sub1 = healthService.submitOwnCheckupDocument(savedD.getId(), pdfSub1);
+        Long docSub1 = sub1.getSubmittedDocumentId();
+        HealthCheckup sub2 = healthService.submitOwnCheckupDocument(sub1.getId(), pdfSub2);
+        Long docSub2 = sub2.getSubmittedDocumentId();
+        assertEquals("DISPOSED", documentMapper.selectById(docSub1).getStatus());
+
+        authenticate(officer);
+        healthService.confirmSubmittedDocument(sub2.getId(), true);
+        assertEquals("DISPOSED", documentMapper.selectById(docD).getStatus());
+        assertFalse("DISPOSED".equals(documentMapper.selectById(docSub2).getStatus()));
+
+        // 記録廃棄 -> 最新の docSub2 も DISPOSED
+        healthService.dispose("CHECKUP", sub2.getId());
+        assertEquals("DISPOSED", documentMapper.selectById(docSub2).getStatus());
     }
 
     @Test

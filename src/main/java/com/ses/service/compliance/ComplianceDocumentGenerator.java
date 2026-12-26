@@ -410,7 +410,10 @@ public class ComplianceDocumentGenerator {
     }
 
     private static boolean isIgnorableVariationSelector(int cp) {
-        return cp == 0xFE0E || cp == 0xFE0F || cp == 0x200D;
+        return (cp >= 0xFE00 && cp <= 0xFE0F)
+                || (cp >= 0xE0100 && cp <= 0xE01EF)
+                || cp == 0x200B || cp == 0x200C || cp == 0x200D
+                || cp == 0x2060 || cp == 0xFEFF;
     }
 
     private String msg(MessageSource messageSource, String key, String fallback) {
