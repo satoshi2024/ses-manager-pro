@@ -132,6 +132,36 @@ class LifecycleCompletionLockOrderTest {
     }
 
     @Test
+    void 退社完了時に健康台帳の対象者へ退社日を同期する_1500() throws Exception {
+        LifecycleCase discovered = resignation("ACTIVE");
+        LifecycleCase locked = resignation("ACTIVE");
+        Engineer engineer = stubResignation(discovered, locked);
+        LifecycleLockPlan plan = resignationPlan();
+        when(completionLockPlanner.plan(any(LifecycleCase.class), eq(OPERATOR_ID), eq(TENANT))).thenReturn(plan, plan);
+        when(resignationGateChecker.applyAutomaticScopeActions(locked, engineer))
+                .thenReturn(new ResignationGateChecker.AutomaticActionResult(LINKED_USER_ID, List.of()));
+
+        com.ses.mapper.HealthWorkerMapper healthWorkerMapper = org.mockito.Mockito.mock(com.ses.mapper.HealthWorkerMapper.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.mapper.HealthWorkerMapper> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(healthWorkerMapper);
+        java.lang.reflect.Field field = LifecycleCaseServiceImpl.class.getDeclaredField("healthWorkerMapperProvider");
+        field.setAccessible(true);
+        field.set(service, provider);
+
+        service.completeCase(CASE_ID, OPERATOR_ID);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.ses.entity.HealthWorker>> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class);
+        verify(healthWorkerMapper).update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        String sqlSet = captor.getValue().getSqlSet();
+        String sqlSegment = captor.getValue().getSqlSegment();
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("retirement_date"), sqlSet);
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("retirement_date IS NULL"), sqlSegment);
+    }
+
+    @Test
     void lock対象がdiscovery後に消えていれば409で止め何も書かない() {
         LifecycleCase discovered = resignation("ACTIVE");
         stubResignation(discovered, resignation("ACTIVE"));

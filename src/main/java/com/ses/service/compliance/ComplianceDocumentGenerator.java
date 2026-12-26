@@ -238,7 +238,7 @@ public class ComplianceDocumentGenerator {
 
             Locale locale = pdfLocale(content);
             com.lowagie.text.Paragraph title = new com.lowagie.text.Paragraph(
-                    msg(messageSource, content.titleKey(), content.titleKey(), locale), titleFont);
+                    safePdfText(msg(messageSource, content.titleKey(), content.titleKey(), locale), baseFont), titleFont);
             title.setAlignment(com.lowagie.text.Element.ALIGN_CENTER);
             title.setSpacingAfter(16);
             document.add(title);
@@ -254,7 +254,7 @@ public class ComplianceDocumentGenerator {
                     }
                 }
                 com.lowagie.text.Paragraph header = new com.lowagie.text.Paragraph(
-                        msg(messageSource, section.titleKey(), section.titleKey(), locale), headerFont);
+                        safePdfText(msg(messageSource, section.titleKey(), section.titleKey(), locale), baseFont), headerFont);
                 header.setSpacingBefore(10);
                 header.setSpacingAfter(4);
                 document.add(header);
@@ -270,12 +270,12 @@ public class ComplianceDocumentGenerator {
                                 : msg(messageSource, row.labelKey(), row.labelKey(), locale);
                         String value = row.value() == null ? "" : row.value();
                         com.lowagie.text.pdf.PdfPCell labelCell = new com.lowagie.text.pdf.PdfPCell(
-                                new com.lowagie.text.Paragraph(label, normalFont));
+                                new com.lowagie.text.Paragraph(safePdfText(label, baseFont), normalFont));
                         labelCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
                         labelCell.setPadding(4);
                         table.addCell(labelCell);
                         com.lowagie.text.pdf.PdfPCell valueCell = new com.lowagie.text.pdf.PdfPCell(
-                                new com.lowagie.text.Paragraph(value, normalFont));
+                                new com.lowagie.text.Paragraph(safePdfText(value, baseFont), normalFont));
                         valueCell.setPadding(4);
                         table.addCell(valueCell);
                     }
@@ -292,7 +292,7 @@ public class ComplianceDocumentGenerator {
                     for (String column : section.columns()) {
                         com.lowagie.text.pdf.PdfPCell headerCell = new com.lowagie.text.pdf.PdfPCell(
                                 new com.lowagie.text.Paragraph(
-                                        msg(messageSource, column, column, locale), normalFont));
+                                        safePdfText(msg(messageSource, column, column, locale), baseFont), normalFont));
                         headerCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
                         headerCell.setPadding(4);
                         table.addCell(headerCell);
@@ -302,7 +302,7 @@ public class ComplianceDocumentGenerator {
                             String value = i < tableRow.size() && tableRow.get(i) != null
                                     ? tableRow.get(i) : "";
                             com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(
-                                    new com.lowagie.text.Paragraph(value, normalFont));
+                                    new com.lowagie.text.Paragraph(safePdfText(value, baseFont), normalFont));
                             cell.setPadding(4);
                             table.addCell(cell);
                         }
@@ -315,6 +315,105 @@ public class ComplianceDocumentGenerator {
         } catch (Exception e) {
             throw new IllegalStateException("帳票PDFの生成に失敗しました", e);
         }
+    }
+
+    private static final String MISSING_GLYPH_REPLACEMENT = "〓";
+    private static final int MAX_REPORTED_UNSUPPORTED_CHARS = 20;
+
+    /**
+     * 埋め込みフォントに字形が無い文字（𠮷・絵文字等）を重複なく返す（#1499）。
+     * 労働条件通知書では生成前に呼び、黙って文字が消える前に知らせて止める。
+     */
+    public List<String> findUnsupportedCharacters(Content content, MessageSource messageSource) {
+        if (content == null) {
+            return List.of();
+        }
+        com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        Locale locale = pdfLocale(content);
+        java.util.LinkedHashSet<String> unsupported = new java.util.LinkedHashSet<>();
+        collectUnsupported(msg(messageSource, content.titleKey(), content.titleKey(), locale),
+                baseFont, unsupported);
+        for (Section section : content.sections()) {
+            collectUnsupported(msg(messageSource, section.titleKey(), section.titleKey(), locale),
+                    baseFont, unsupported);
+            for (Row row : section.rows()) {
+                String label = row.labelOverride() != null ? row.labelOverride()
+                        : msg(messageSource, row.labelKey(), row.labelKey(), locale);
+                collectUnsupported(label, baseFont, unsupported);
+                collectUnsupported(row.value(), baseFont, unsupported);
+            }
+            for (String column : section.columns()) {
+                collectUnsupported(msg(messageSource, column, column, locale), baseFont, unsupported);
+            }
+            for (List<String> tableRow : section.tableRows()) {
+                for (String value : tableRow) {
+                    collectUnsupported(value, baseFont, unsupported);
+                }
+            }
+            if (unsupported.size() >= MAX_REPORTED_UNSUPPORTED_CHARS) {
+                break;
+            }
+        }
+        return new ArrayList<>(unsupported);
+    }
+
+    private static void collectUnsupported(String text, com.lowagie.text.pdf.BaseFont baseFont,
+                                           java.util.Set<String> unsupported) {
+        if (text == null || text.isEmpty() || unsupported.size() >= MAX_REPORTED_UNSUPPORTED_CHARS) {
+            return;
+        }
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (shouldIgnoreForGlyphCheck(cp)) {
+                continue;
+            }
+            if (Character.isSurrogate((char) (cp <= 0xFFFF ? cp : 0)) && cp <= 0xFFFF
+                    || !baseFont.charExists(cp)) {
+                unsupported.add(new String(Character.toChars(cp)));
+                if (unsupported.size() >= MAX_REPORTED_UNSUPPORTED_CHARS) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** フォントに無い文字がそのまま消えないよう、代替の印（〓）へ置き換える（#1499）。 */
+    static String safePdfText(String text, com.lowagie.text.pdf.BaseFont baseFont) {
+        if (text == null || text.isEmpty() || baseFont == null) {
+            return text == null ? "" : text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        boolean changed = false;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            if (isIgnorableVariationSelector(cp)) {
+                changed = true;
+            } else if (shouldIgnoreForGlyphCheck(cp)) {
+                out.appendCodePoint(cp);
+            } else if (cp <= 0xFFFF && Character.isSurrogate((char) cp)
+                    || !baseFont.charExists(cp)) {
+                out.append(MISSING_GLYPH_REPLACEMENT);
+                changed = true;
+            } else {
+                out.appendCodePoint(cp);
+            }
+            i += charCount;
+        }
+        return changed ? out.toString() : text;
+    }
+
+    private static boolean shouldIgnoreForGlyphCheck(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                || Character.isISOControl(cp) || isIgnorableVariationSelector(cp);
+    }
+
+    private static boolean isIgnorableVariationSelector(int cp) {
+        return (cp >= 0xFE00 && cp <= 0xFE0F)
+                || (cp >= 0xE0100 && cp <= 0xE01EF)
+                || cp == 0x200B || cp == 0x200C || cp == 0x200D
+                || cp == 0x2060 || cp == 0xFEFF;
     }
 
     private String msg(MessageSource messageSource, String key, String fallback) {

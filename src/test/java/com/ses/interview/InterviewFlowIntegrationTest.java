@@ -1089,6 +1089,79 @@ class InterviewFlowIntegrationTest {
         assertEquals("候補者花子", created.participants().get(0).displayName());
     }
 
+    @Test
+    void 相手が異動しても主催マネージャーは1on1と面談予定を開けて取り消せる_1502() {
+        long mgr1 = insertUser("マネージャー", "mgr1-1502@example.jp");
+        long mgr2 = insertUser("マネージャー", "mgr2-1502@example.jp");
+        long mgr3 = insertUser("マネージャー", "mgr3-1502@example.jp");
+        long engineerUser = insertUser("要員", "eng-1502@example.jp");
+
+        jdbc.update("INSERT INTO m_organization_unit (tenant_id, code, name, type, valid_from, status) "
+                + "VALUES (1, ?, '開発1部', '事業部', '2026-01-01', '有効')", "ORG1-" + System.nanoTime());
+        Long org1 = jdbc.queryForObject("SELECT MAX(id) FROM m_organization_unit", Long.class);
+        jdbc.update("INSERT INTO m_organization_unit (tenant_id, code, name, type, valid_from, status) "
+                + "VALUES (1, ?, '開発2部', '事業部', '2026-01-01', '有効')", "ORG2-" + System.nanoTime());
+        Long org2 = jdbc.queryForObject("SELECT MAX(id) FROM m_organization_unit", Long.class);
+        jdbc.update("INSERT INTO m_organization_unit (tenant_id, code, name, type, valid_from, status) "
+                + "VALUES (1, ?, '開発3部', '事業部', '2026-01-01', '有効')", "ORG3-" + System.nanoTime());
+        Long org3 = jdbc.queryForObject("SELECT MAX(id) FROM m_organization_unit", Long.class);
+
+        jdbc.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", mgr1, org1);
+        jdbc.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", mgr2, org2);
+        jdbc.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", mgr3, org3);
+
+        long engineerId = createEngineer("異動太郎", "I.T");
+        jdbc.update("UPDATE t_engineer SET organization_id = ? WHERE id = ?", org1, engineerId);
+        EngineerAccountLink link = new EngineerAccountLink();
+        link.setTenantId("default");
+        link.setEngineerId(engineerId);
+        link.setSysUserId(engineerUser);
+        accountLinkMapper.insert(link);
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto created = oneOnOneService.create(engineerId, mgr1,
+                List.of(LocalDate.now().plusDays(3)));
+
+        authenticate(mgr1, "マネージャー");
+        LocalDateTime start = LocalDateTime.now().plusDays(3).withHour(15).withMinute(0).withSecond(0).withNano(0);
+        oneOnOneService.schedule(created.id(), start, 60, "ONLINE", null, "https://meet.example.com/1502");
+        InterviewService.InterviewDto linked = interviewService.nextForSubject("ONE_ON_ONE", created.id());
+        assertNotNull(linked);
+
+        // 要員が別部署（org2）へ異動
+        jdbc.update("UPDATE t_engineer SET organization_id = ? WHERE id = ?", org2, engineerId);
+
+        // 無関係な部署の mgr3 は引き続き見えない（404）
+        authenticate(mgr3, "マネージャー");
+        assertTrue(interviewService.list("ONE_ON_ONE", null, null, null, null, null, null, 1, 20)
+                .getRecords().stream().noneMatch(r -> linked.id().equals(r.id())));
+        assertTrue(oneOnOneService.pageManagement(null, null, 1, 20)
+                .getRecords().stream().noneMatch(r -> created.id().equals(r.id())));
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> interviewService.detail(linked.id())).getCode());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> oneOnOneService.detailManagement(created.id())).getCode());
+
+        // 主催者 mgr1 は異動後も面談予定と1on1の一覧・詳細・名前検索・取消ができる（秘密メモは不可視）
+        authenticate(mgr1, "マネージャー");
+        assertTrue(interviewService.list("ONE_ON_ONE", null, null, null, null, null, null, 1, 20)
+                .getRecords().stream().anyMatch(r -> linked.id().equals(r.id())));
+        assertEquals(linked.id(), interviewService.detail(linked.id()).id());
+        assertTrue(oneOnOneService.pageManagement(null, null, 1, 20)
+                .getRecords().stream().anyMatch(r -> created.id().equals(r.id())));
+        assertTrue(oneOnOneService.pageManagement("異動太郎", null, 1, 20)
+                .getRecords().stream().anyMatch(r -> created.id().equals(r.id())));
+        OneOnOneRequestService.OneOnOneDto detail = oneOnOneService.detailManagement(created.id());
+        assertNull(detail.privateNoteRef());
+
+        OneOnOneRequestService.OneOnOneDto cancelled = oneOnOneService.cancel(created.id(), "異動に伴う再調整");
+        assertEquals("取消", cancelled.status());
+        assertEquals("CANCELLED", interviewService.detail(linked.id()).status());
+    }
+
     // ------------------------------------------------------------ helpers
 
     private InterviewService.SaveRequest request(String subjectType, Long subjectId, String kind,

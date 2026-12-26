@@ -203,4 +203,25 @@ class SafeErrorPolicyArgumentLedgerTest {
         assertFalse(message.contains("12,345"), message);
         assertEquals("error.health.csvCompleted", stored.split("\u001f")[0]);
     }
+
+    @Test
+    void 出力不可文字エラーは4言語で該当文字を表示し不正な形式は隠す() {
+        BusinessException valid = BusinessException.of(400,
+                "laborNotice.error.unsupportedCharacters", "𠮷 😀");
+        for (Locale locale : new Locale[]{Locale.JAPANESE, Locale.ENGLISH,
+                Locale.SIMPLIFIED_CHINESE, Locale.KOREAN}) {
+            String resolved = SafeErrorPolicy.resolveBusinessMessage(valid, csvSource(), locale);
+            assertTrue(resolved.contains("𠮷") && resolved.contains("😀"), locale + ": " + resolved);
+            assertFalse(resolved.contains("入力値"), locale + ": " + resolved);
+        }
+        String twentyone = String.join(" ", java.util.Collections.nCopies(21, "𠮷"));
+        for (String unsafe : List.of("a@b", "ab", "<script>", "090-1111-2222",
+                "\u200B", "a  b", "@", "<", ">", twentyone)) {
+            String resolved = SafeErrorPolicy.resolveBusinessMessage(
+                    BusinessException.of(400, "laborNotice.error.unsupportedCharacters", unsafe),
+                    csvSource(), Locale.JAPANESE);
+            assertTrue(resolved.contains("入力値"), unsafe + " -> " + resolved);
+            assertFalse(resolved.contains(unsafe), unsafe + " -> " + resolved);
+        }
+    }
 }

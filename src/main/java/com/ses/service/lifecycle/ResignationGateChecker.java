@@ -347,6 +347,34 @@ public class ResignationGateChecker {
                 .message(contractMsg)
                 .build());
 
+        // 10. 完了阻害タスクの完了確認 (BLOCKING_TASKS - #1503)
+        List<LifecycleTask> caseTasks = lcCase.getId() == null ? null
+                : lifecycleTaskMapper.selectByCaseId(lcCase.getId());
+        List<LifecycleTask> uncompletedBlocking = caseTasks == null ? List.of()
+                : caseTasks.stream()
+                        .filter(t -> Integer.valueOf(1).equals(t.getIsBlocking()))
+                        .filter(t -> !"COMPLETED".equals(t.getStatus()) && !"WAIVED".equals(t.getStatus()))
+                        .toList();
+        boolean blockingClear = uncompletedBlocking.isEmpty();
+        String blockingNames = uncompletedBlocking.stream()
+                .map(t -> t.getTaskName() != null && !t.getTaskName().isBlank()
+                        ? t.getTaskName() : t.getTaskCode())
+                .filter(name -> name != null && !name.isBlank())
+                .collect(java.util.stream.Collectors.joining("、"));
+        String blockingMsg = blockingClear
+                ? msg("lifecycle.gate.blockingTasks.none", "未完了の完了阻害タスクなし")
+                : msg("lifecycle.gate.blockingTasks.remain",
+                        "未完了の完了阻害タスクが {0} 件残っています（{1}）。完了または免除してから案件を完了してください。",
+                        uncompletedBlocking.size(), blockingNames.isEmpty() ? "-" : blockingNames);
+        if (!blockingClear) allPassed = false;
+        items.add(GateItemResult.builder()
+                .code("BLOCKING_TASKS")
+                .name(msg("lifecycle.gate.item.blockingTasks", "完了阻害タスクの完了確認"))
+                .passed(blockingClear)
+                .autoExecutable(false)
+                .message(blockingMsg)
+                .build());
+
         return ResignationGateResultDto.builder()
                 .passed(allPassed)
                 .summary(allPassed

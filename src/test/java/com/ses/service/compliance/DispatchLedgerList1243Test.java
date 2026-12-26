@@ -1,6 +1,10 @@
 package com.ses.service.compliance;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.ses.common.exception.BusinessException;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import com.ses.entity.Contract;
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.Customer;
@@ -55,6 +59,26 @@ import static org.mockito.Mockito.when;
  * 403で何も読まないことを固定する。値はすべて架空。</p>
  */
 class DispatchLedgerList1243Test {
+
+    @BeforeAll
+    static void initTableInfo() {
+        // Spring・MyBatisを起動しない単体試験のため、lambda cacheを明示的に作る（#1487）。
+        MapperBuilderAssistant assistant =
+                new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, Contract.class);
+        TableInfoHelper.initTableInfo(assistant, ContractComplianceProfile.class);
+        TableInfoHelper.initTableInfo(assistant, EngineerDispatchEmployment.class);
+        TableInfoHelper.initTableInfo(assistant, DocumentDelivery.class);
+        TableInfoHelper.initTableInfo(assistant, Engineer.class);
+        TableInfoHelper.initTableInfo(assistant, Customer.class);
+        TableInfoHelper.initTableInfo(assistant, DispatchOffice.class);
+        TableInfoHelper.initTableInfo(assistant, com.ses.entity.ComplianceComplaintHistory.class);
+        TableInfoHelper.initTableInfo(assistant, com.ses.entity.TrainingHistory.class);
+        TableInfoHelper.initTableInfo(assistant, com.ses.entity.CareerConsultingHistory.class);
+        TableInfoHelper.initTableInfo(assistant, com.ses.entity.EmploymentStabilityHistory.class);
+        TableInfoHelper.initTableInfo(assistant, com.ses.entity.WorkRecord.class);
+        TableInfoHelper.initTableInfo(assistant, com.ses.entity.WorkRecordDaily.class);
+    }
 
     private final ContractService contractService = mock(ContractService.class);
     private final ContractComplianceProfileMapper profileMapper =

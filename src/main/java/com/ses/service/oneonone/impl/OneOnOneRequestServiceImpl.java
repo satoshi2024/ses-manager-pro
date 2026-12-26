@@ -74,6 +74,9 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
     private com.ses.service.interview.InterviewService interviewService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.NotificationService notificationService;
+    /** 異動後も主催者が自分の1on1を開けるようにするための予定参照（#1502）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.InterviewScheduleMapper interviewScheduleMapper;
 
     // ----------------------------------------------------------------
     // 本人
@@ -248,13 +251,25 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
     @Transactional(readOnly = true)
     public Page<OneOnOneDto> pageManagement(String engineerName, String status, long current, long size) {
         Scope scope = managementScope();
-        if (scope.engineerIds() != null && scope.engineerIds().isEmpty()) {
+        if (scope.engineerIds() != null && scope.engineerIds().isEmpty() && scope.ownRequestIds().isEmpty()) {
             return new Page<>(current <= 0 ? 1 : current, size <= 0 ? PageUtils.DEFAULT_PAGE_SIZE : size);
         }
         LambdaQueryWrapper<OneOnOneRequest> query = new LambdaQueryWrapper<OneOnOneRequest>()
                 .orderByDesc(OneOnOneRequest::getId);
         if (scope.engineerIds() != null) {
-            query.in(OneOnOneRequest::getEngineerId, scope.engineerIds());
+            query.and(w -> {
+                boolean hasEngineers = !scope.engineerIds().isEmpty();
+                boolean hasOwn = !scope.ownRequestIds().isEmpty();
+                if (hasEngineers) {
+                    w.in(OneOnOneRequest::getEngineerId, scope.engineerIds());
+                }
+                if (hasOwn) {
+                    if (hasEngineers) {
+                        w.or();
+                    }
+                    w.in(OneOnOneRequest::getId, scope.ownRequestIds());
+                }
+            });
         }
         if (status != null && !status.isBlank()) {
             query.eq(OneOnOneRequest::getStatus, status);
@@ -265,12 +280,6 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                     .stream().map(Engineer::getId).collect(Collectors.toSet());
             if (nameIds.isEmpty()) {
                 return new Page<>(current <= 0 ? 1 : current, size <= 0 ? PageUtils.DEFAULT_PAGE_SIZE : size);
-            }
-            if (scope.engineerIds() != null) {
-                nameIds.retainAll(scope.engineerIds());
-                if (nameIds.isEmpty()) {
-                    return new Page<>(current <= 0 ? 1 : current, size <= 0 ? PageUtils.DEFAULT_PAGE_SIZE : size);
-                }
             }
             query.in(OneOnOneRequest::getEngineerId, nameIds);
         }
@@ -474,27 +483,54 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         String role = SecurityUtils.currentRole();
         switch (role == null ? "" : role) {
             case "HR" -> {
-                return new Scope(null, true);
+                return new Scope(null, Set.of(), true);
             }
             case "管理者" -> {
-                return new Scope(null, canAccessPrivateNote());
+                return new Scope(null, Set.of(), canAccessPrivateNote());
             }
             case "マネージャー" -> {
                 if (organizationScopeService.hasFullAccess()) {
-                    return new Scope(null, false);
+                    return new Scope(null, Set.of(), false);
                 }
                 Set<Long> allowed = organizationScopeService.allowedEngineerIds(LocalDate.now(clock));
-                return new Scope(allowed == null ? Set.of() : new HashSet<>(allowed), false);
+                return new Scope(allowed == null ? Set.of() : new HashSet<>(allowed),
+                        ownOneOnOneRequestIds(), false);
             }
             case "営業" -> {
                 Set<Long> own = engineerSalesService.list(new LambdaQueryWrapper<com.ses.entity.EngineerSales>()
                                 .eq(com.ses.entity.EngineerSales::getSalesUserId, SecurityUtils.currentUserId())
                                 .isNull(com.ses.entity.EngineerSales::getReleasedAt))
                         .stream().map(com.ses.entity.EngineerSales::getEngineerId).collect(Collectors.toSet());
-                return new Scope(own.isEmpty() ? Set.of() : own, false);
+                return new Scope(own.isEmpty() ? Set.of() : own, ownOneOnOneRequestIds(), false);
             }
             default -> throw BusinessException.of(403, "error.accessDenied");
         }
+    }
+
+    /** 相手が異動・担当解除されても、自分が相手（counterpart）または予定主催者である1on1は保持する（#1502）。 */
+    private Set<Long> ownOneOnOneRequestIds() {
+        Long userId = SecurityUtils.currentUserId();
+        if (userId == null) {
+            return Set.of();
+        }
+        Set<Long> ids = oneOnOneMapper.selectList(new LambdaQueryWrapper<OneOnOneRequest>()
+                        .eq(OneOnOneRequest::getCounterpartUserId, userId))
+                .stream().map(OneOnOneRequest::getId).collect(Collectors.toCollection(HashSet::new));
+        if (interviewScheduleMapper != null) {
+            String tenantId = SecurityUtils.currentTenantId();
+            LambdaQueryWrapper<com.ses.entity.InterviewSchedule> sq =
+                    new LambdaQueryWrapper<com.ses.entity.InterviewSchedule>()
+                            .eq(com.ses.entity.InterviewSchedule::getSubjectType, "ONE_ON_ONE")
+                            .eq(com.ses.entity.InterviewSchedule::getOrganizerUserId, userId);
+            if (tenantId != null && !tenantId.isBlank()) {
+                sq.eq(com.ses.entity.InterviewSchedule::getTenantId, tenantId);
+            }
+            interviewScheduleMapper.selectList(sq).stream()
+                    .map(com.ses.entity.InterviewSchedule::getSubjectId)
+                    .filter(Objects::nonNull)
+                    .forEach(ids::add);
+        }
+        return ids;
     }
 
     private void assertManagementAction(OneOnOneRequest request) {
@@ -513,9 +549,13 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (scope.engineerIds() == null) {
             return;
         }
-        if (request.getEngineerId() == null || !scope.engineerIds().contains(request.getEngineerId())) {
-            throw BusinessException.of(404, "error.organization.scope.notFound");
+        if (request.getEngineerId() != null && scope.engineerIds().contains(request.getEngineerId())) {
+            return;
         }
+        if (request.getId() != null && scope.ownRequestIds().contains(request.getId())) {
+            return;
+        }
+        throw BusinessException.of(404, "error.organization.scope.notFound");
     }
 
     private void casStatus(OneOnOneRequest request, String target) {
@@ -629,6 +669,6 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         return link == null ? null : link.getSysUserId();
     }
 
-    private record Scope(Set<Long> engineerIds, boolean withPrivateNote) {
+    private record Scope(Set<Long> engineerIds, Set<Long> ownRequestIds, boolean withPrivateNote) {
     }
 }

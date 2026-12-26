@@ -656,6 +656,10 @@
             showModal('labor-condition-copy-modal');
         },
         submitCopy: function () {
+            // 二重押しで同じ下書きが2件できないよう、送信中は止める（#1497）。
+            const submitBtn = document.getElementById('lc-copy-submit');
+            if (submitBtn && submitBtn.disabled) return;
+            if (submitBtn) submitBtn.disabled = true;
             const reason = document.getElementById('lc-copy-reason').value;
             const effectiveFrom = document.getElementById('lc-copy-effectiveFrom').value;
             $.ajax({
@@ -669,6 +673,9 @@
                 },
                 error: function (xhr) {
                     failed(xhr);
+                },
+                complete: function () {
+                    if (submitBtn) submitBtn.disabled = false;
                 }
             });
         },

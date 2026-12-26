@@ -274,7 +274,9 @@
                         var setting = (data.retention || []).find(function (r) { return r.recordKind === kind; });
                         return '<tr><td>' + esc(label('health.recordKind.', kind)) + '</td><td><input type="number" min="1" max="50" class="form-control form-control-sm w-auto" aria-label="'
                             + esc(t('health.field.years')) + '" data-retention-years="' + kind + '" value="' + esc(setting ? setting.retentionYears : 5) + '"></td><td>'
-                            + button('btn-outline-primary', 'data-save-retention="' + kind + '"', t('common.btn.save')) + '</td></tr>';
+                            + button('btn-outline-primary', 'data-save-retention="' + kind + '"'
+                                + ' data-retention-version="' + esc(setting && setting.version != null ? setting.version : '') + '"',
+                                t('common.btn.save')) + '</td></tr>';
                     })));
             html += '<div id="healthDisposal"></div>';
             $('#healthMain').html(html);
@@ -292,16 +294,25 @@
             });
             $('#wpCancel').on('click', function () { loadWorkers(); });
             $('#healthMain').off('click', '[data-save-retention]').on('click', '[data-save-retention]', function () {
-                var kind = $(this).attr('data-save-retention');
+                var btn = this;
+                var kind = $(btn).attr('data-save-retention');
+                var rawVersion = $(btn).attr('data-retention-version');
                 var yearsInput = $('[data-retention-years="' + kind + '"]')[0];
                 var years = Number(yearsInput.value);
                 if (!Number.isInteger(years) || years < 1 || years > 50) {
                     rejectFields([yearsInput], t('health.retention.range'));
                     return;
                 }
-                send('PUT', '/api/health-workers/retention', {
-                    recordKind: kind, retentionYears: years
-                }).done(saved(loadWorkers));
+                if (btn.disabled) { return; }
+                btn.disabled = true;
+                var payload = {
+                    recordKind: kind,
+                    retentionYears: years,
+                    version: rawVersion === '' ? null : Number(rawVersion)
+                };
+                send('PUT', '/api/health-workers/retention', payload)
+                    .done(saved(loadWorkers))
+                    .always(function () { btn.disabled = false; });
             });
             $('#wpForm').on('submit', function (e) {
                 e.preventDefault();
@@ -447,10 +458,13 @@
             $('#wkCancel').on('click', function () { clearDetail(); loadWorkers(); });
             $('#workerForm').on('submit', function (e) {
                 e.preventDefault();
+                var submitBtn = this.querySelector('[type="submit"]');
+                if (submitBtn && submitBtn.disabled) { return; }
                 if (!val('wkEngineerId') && !val('wkUserId')) {
                     rejectFields([$('#wkEngineerId')[0], $('#wkUserId')[0]], t('health.worker.linkRequired'));
                     return;
                 }
+                if (submitBtn) { submitBtn.disabled = true; }
                 var body = {
                     engineerId: num('wkEngineerId'), userId: num('wkUserId'), displayName: val('wkName'),
                     birthDate: val('wkBirth'), hireDate: val('wkHire'), workplaceId: num('wkWorkplaceId'),
@@ -467,7 +481,8 @@
                 var request = editingWorker
                     ? send('PUT', '/api/health-workers/' + editingWorker.id, merged(editingWorker, body))
                     : send('POST', '/api/health-workers', body);
-                request.done(saved(function () { clearDetail(); loadWorkers(); }));
+                request.done(saved(function () { clearDetail(); loadWorkers(); }))
+                    .always(function () { if (submitBtn) { submitBtn.disabled = false; } });
             });
         });
     }
@@ -1226,16 +1241,21 @@
             }
             bindRoundEdit(v);
             showStressReport(id);
-            // 送った人数・上限で送らなかった人数を出す（#1419）。0人のときも出す。
+            // 送った人数・アカウント未連携・上限で送らなかった人数をすべて出す（#1419・#1488）。
             function inviteDone(reminderOnly) {
                 return function (r) { ok(r, function (result) {
+                    var warnings = [];
                     if (result.skippedNoAccount > 0) {
                         // アカウントが無く届かなかった人を担当者に伝える（#1412）。
-                        Toast.warning(SES.i18n.t('health.stress.inviteNoAccount',
+                        warnings.push(SES.i18n.t('health.stress.inviteNoAccount',
                             [result.skippedNoAccount, result.sent]));
-                    } else if (result.skippedAtLimit > 0) {
-                        Toast.warning(SES.i18n.t('health.stress.reminderLimitReached',
+                    }
+                    if (result.skippedAtLimit > 0) {
+                        warnings.push(SES.i18n.t('health.stress.reminderLimitReached',
                             [result.reminderLimit, result.skippedAtLimit, result.sent]));
+                    }
+                    if (warnings.length) {
+                        Toast.warning(warnings.join(' '));
                     } else {
                         Toast.success(SES.i18n.t(reminderOnly
                             ? 'health.stress.reminded' : 'health.stress.invited', [result.sent]));
@@ -1252,14 +1272,23 @@
                     }); });
             }
             $('#stInvite').on('click', function () {
+                var btn = this;
+                if (btn.disabled) { return; }
                 guardDetail(function () {
-                    send('POST', '/api/stress-checks/' + id + '/invite', {}).done(inviteDone(false));
+                    btn.disabled = true;
+                    send('POST', '/api/stress-checks/' + id + '/invite', {})
+                        .done(inviteDone(false))
+                        .always(function () { btn.disabled = false; });
                 });
             });
             $('#stRemind').on('click', function () {
+                var btn = this;
+                if (btn.disabled) { return; }
                 guardDetail(function () {
+                    btn.disabled = true;
                     send('POST', '/api/stress-checks/' + id + '/invite', {reminderOnly: true})
-                        .done(inviteDone(true));
+                        .done(inviteDone(true))
+                        .always(function () { btn.disabled = false; });
                 });
             });
             // 先に確認画面を出し、内容を見てから取り込む（#1374）。件数も出す。

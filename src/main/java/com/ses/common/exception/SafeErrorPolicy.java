@@ -33,6 +33,16 @@ public final class SafeErrorPolicy {
     private static final Pattern AI_MODEL_ID =
             Pattern.compile("-|[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}");
 
+    /**
+     * 労働条件通知書PDFの出力不可文字エラー（#1499）の差し込み値。
+     * 空白区切りの単一Unicodeコードポイント列（最大20文字）だけを通し、
+     * 制御文字・不可視書式文字・HTML/メール記号を含む自由文字列は通さない。
+     */
+    public static final String UNSUPPORTED_CHARACTERS_KEY =
+            "laborNotice.error.unsupportedCharacters";
+    private static final int MAX_UNSUPPORTED_CHAR_TOKENS = 20;
+    private static final int MAX_UNSUPPORTED_CHAR_ARG_LENGTH = 60;
+
     private static final Set<String> ALLOWED_MESSAGE_KEYS = loadAllowedMessageKeys();
 
     /**
@@ -991,6 +1001,9 @@ public final class SafeErrorPolicy {
             } else if (i == 0 && AI_MODEL_UNAVAILABLE_KEY.equals(messageKey)
                     && arg instanceof String value && AI_MODEL_ID.matcher(value).matches()) {
                 result[i] = value;
+            } else if (i == 0 && UNSUPPORTED_CHARACTERS_KEY.equals(messageKey)
+                    && arg instanceof String value && isUnsupportedCharacterList(value)) {
+                result[i] = value;
             } else if (configArgs && arg instanceof String value && CONFIG_ARG_VALUE.matcher(value).matches()) {
                 result[i] = value;
             } else if (extensionArgs && arg instanceof String value && KNOWN_EXTENSION_LABELS.contains(value)) {
@@ -1021,6 +1034,31 @@ public final class SafeErrorPolicy {
             }
         }
         return result;
+    }
+
+    private static boolean isUnsupportedCharacterList(String value) {
+        if (value.isEmpty() || value.length() > MAX_UNSUPPORTED_CHAR_ARG_LENGTH) {
+            return false;
+        }
+        String[] tokens = value.split(" ", -1);
+        if (tokens.length == 0 || tokens.length > MAX_UNSUPPORTED_CHAR_TOKENS) {
+            return false;
+        }
+        for (String token : tokens) {
+            if (token.isEmpty() || token.codePointCount(0, token.length()) != 1) {
+                return false;
+            }
+            int cp = token.codePointAt(0);
+            int type = Character.getType(cp);
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                    || Character.isISOControl(cp)
+                    || type == Character.CONTROL || type == Character.FORMAT
+                    || type == Character.SURROGATE
+                    || cp == '@' || cp == '<' || cp == '>') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isLaborConditionFieldCodeList(String value) {

@@ -59,7 +59,10 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             // oneOnOneManagement）を持たない要員ロール本人にも一覧・未読数・既読で出す。
             // リンクは発行側が受信者ごとに本人が開ける画面へ寄せる（既存行は表示時に読み替える）。
             + "'HEALTH_NOTICE','INTERVIEW_CONFIRMED','INTERVIEW_CHANGED','INTERVIEW_CANCELLED',"
-            + "'INTERVIEW_REMINDER','ONE_ON_ONE_REQUESTED','ONE_ON_ONE_SCHEDULED','ONE_ON_ONE_CANCELLED'";
+            + "'INTERVIEW_REMINDER','ONE_ON_ONE_REQUESTED','ONE_ON_ONE_SCHEDULED','ONE_ON_ONE_CANCELLED',"
+            // #1492: 派遣の抵触日・コンプライアンス期限の個人通知は、compliance menuを持たない
+            // 担当営業・HRにも本人宛として出す（遷移先の契約詳細はcontract menu・dataScopeで認可される）。
+            + "'COMPLIANCE_DEADLINE'";
 
     String MENU_VISIBLE = "(n.menu_key IS NOT NULL AND n.menu_key IN "
             + "(SELECT m.menu_key FROM t_role_menu rm JOIN m_menu m ON m.id = rm.menu_id "

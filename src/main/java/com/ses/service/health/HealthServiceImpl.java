@@ -229,7 +229,8 @@ public class HealthServiceImpl {
         if (userId == null) {
             return;
         }
-        String title = MessageUtils.getMessage("health.notification.title");
+        // 題名も文言key形式で保存し、表示時に閲覧者の言語で解決する（#1493）。
+        String title = com.ses.service.notification.NotificationMessageText.keyForm("health.notification.title");
         notificationService.publishToUser(userId, "HEALTH_NOTICE", title,
                 "[\"health.notification.body\"]", linkUrl, dedupeKey, "health-worker");
     }
@@ -407,6 +408,7 @@ public class HealthServiceImpl {
             if (policyMapper.updateById(input) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(), "HEALTH_POLICY");
         }
         audit("HEALTH_POLICY_SAVED", "HEALTH_POLICY", input.getId());
         return input;
@@ -427,9 +429,19 @@ public class HealthServiceImpl {
                         .eq(HealthRetentionSetting::getRecordKind, input.getRecordKind()));
         if (existing == null) {
             input.setTenantId(tenantId());
-            retentionMapper.insert(input);
+            try {
+                retentionMapper.insert(input);
+            } catch (DuplicateKeyException e) {
+                throw BusinessException.withCause(409, "error.common.optimisticLock", e);
+            }
+            audit("HEALTH_RETENTION_SAVED", "HEALTH_RETENTION", input.getId());
             return input;
         }
+        // 同時保存で前の人の値を黙って上書きしないよう、開いた時の版を必ず照合する（#1495）。
+        if (input.getVersion() == null || !input.getVersion().equals(existing.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        existing.setVersion(input.getVersion());
         existing.setRetentionYears(input.getRetentionYears());
         if (retentionMapper.updateById(existing) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
@@ -451,17 +463,66 @@ public class HealthServiceImpl {
     // ------------------------------------------------------------------
 
     public HealthDtos.WorkerView workerView(HealthWorker worker) {
+        return workerView(worker, engineerFor(worker));
+    }
+
+    private HealthDtos.WorkerView workerView(HealthWorker worker, Engineer engineer) {
         LocalDate today = today();
+        // 健康台帳の退職日が空でも、要員側で退社済みなら対象判定に反映する（#1500）。
+        HealthWorker target = effectiveWorker(worker, engineer);
         HealthRules.Eligibility checkup = HealthRules.withOverride(
-                HealthRules.eligibility(worker, false, today), worker.getOverrideCheckup());
+                HealthRules.eligibility(target, false, today), worker.getOverrideCheckup());
         HealthRules.Eligibility stress = HealthRules.withOverride(
-                HealthRules.eligibility(worker, false, today), worker.getOverrideStress());
+                HealthRules.eligibility(target, false, today), worker.getOverrideStress());
         HealthRules.Eligibility specific = HealthRules.withOverride(
-                HealthRules.eligibility(worker, true, today), worker.getOverrideSpecific());
+                HealthRules.eligibility(target, true, today), worker.getOverrideSpecific());
         return new HealthDtos.WorkerView(worker,
                 checkup.eligible() ? "ELIGIBLE" : "INELIGIBLE", checkup.reason(), checkup.recommended(),
                 stress.eligible() ? "ELIGIBLE" : "INELIGIBLE", stress.reason(), stress.recommended(),
                 specific.eligible() ? "ELIGIBLE" : "INELIGIBLE", specific.reason());
+    }
+
+    private Engineer engineerFor(HealthWorker worker) {
+        if (worker == null || worker.getEngineerId() == null) {
+            return null;
+        }
+        return engineerMapper.selectByIdForTenant(worker.getEngineerId(), tenantId());
+    }
+
+    private Map<Long, Engineer> engineersById(List<HealthWorker> workers) {
+        Set<Long> engineerIds = workers.stream()
+                .map(HealthWorker::getEngineerId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (engineerIds.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        Map<Long, Engineer> result = new java.util.HashMap<>();
+        engineerMapper.selectBatchIds(engineerIds).stream()
+                .filter(e -> e.getTenantId() == null || tenantId().equals(e.getTenantId()))
+                .forEach(e -> result.putIfAbsent(e.getId(), e));
+        return result;
+    }
+
+    private LocalDate effectiveRetirementDate(HealthWorker worker, Engineer engineer) {
+        if (worker == null) {
+            return null;
+        }
+        if (worker.getRetirementDate() != null) {
+            return worker.getRetirementDate();
+        }
+        return engineer == null ? null : engineer.getResignedAt();
+    }
+
+    private HealthWorker effectiveWorker(HealthWorker worker, Engineer engineer) {
+        if (worker == null || worker.getRetirementDate() != null || engineer == null
+                || engineer.getResignedAt() == null) {
+            return worker;
+        }
+        HealthWorker copy = new HealthWorker();
+        org.springframework.beans.BeanUtils.copyProperties(worker, copy);
+        copy.setRetirementDate(engineer.getResignedAt());
+        return copy;
     }
 
     public List<HealthDtos.WorkerView> workers(Long workplaceId) {
@@ -470,7 +531,10 @@ public class HealthServiceImpl {
                 .eq(HealthWorker::getTenantId, tenantId())
                 .eq(workplaceId != null, HealthWorker::getWorkplaceId, workplaceId)
                 .orderByAsc(HealthWorker::getId);
-        return workerMapper.selectList(query).stream().map(this::workerView).toList();
+        List<HealthWorker> rows = workerMapper.selectList(query);
+        Map<Long, Engineer> engineers = engineersById(rows);
+        return rows.stream().map(w -> workerView(w,
+                w.getEngineerId() == null ? null : engineers.get(w.getEngineerId()))).toList();
     }
 
     public HealthWorker requireWorker(Long id) {
@@ -580,7 +644,12 @@ public class HealthServiceImpl {
             throw BusinessException.of(409, "error.health.workerDuplicate");
         }
         if (input.getId() == null) {
-            workerMapper.insert(input);
+            try {
+                workerMapper.insert(input);
+            } catch (DuplicateKeyException e) {
+                // 同時送信で事前確認をすり抜けても500にしない（#1498）。
+                throw BusinessException.withCause(409, "error.health.workerDuplicate", e);
+            }
         } else {
             HealthWorker existing = requireWorker(input.getId());
             // 要員と利用者の紐付けはサーバーが解決する派生値。解決できなかった
@@ -595,7 +664,13 @@ public class HealthServiceImpl {
             }
 
             input.setVersion(existing.getVersion());
-            if (workerMapper.updateById(input) != 1) {
+            int updated;
+            try {
+                updated = workerMapper.updateById(input);
+            } catch (DuplicateKeyException e) {
+                throw BusinessException.withCause(409, "error.health.workerDuplicate", e);
+            }
+            if (updated != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
         }
@@ -950,13 +1025,19 @@ public class HealthServiceImpl {
         int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
         List<HealthDtos.WorkerView> targets = new ArrayList<>();
         List<HealthDtos.WorkerView> excluded = new ArrayList<>();
-        for (HealthDtos.WorkerView view : workers(workplaceId)) {
+        List<HealthDtos.WorkerView> allWorkers = workers(workplaceId);
+        Map<Long, Engineer> engineers = engineersById(
+                allWorkers.stream().map(HealthDtos.WorkerView::worker).toList());
+        for (HealthDtos.WorkerView view : allWorkers) {
             boolean eligible = switch (type) {
                 case "SPECIFIC" -> "ELIGIBLE".equals(view.specificEligibility());
                 // 雇入れ時は新しく入った人だけ（#1355）。対象年度（4月〜翌3月）に入社した人と、
                 // 年度開始の直前3か月に入社してまだ手配できていない人を対象にし、
                 // 何年も前に入社した人に期限超過の予定を作らない。入社日不明も対象にしない。
-                case "HIRE" -> hireCheckupEligible(view.worker(), year);
+                case "HIRE" -> hireCheckupEligible(
+                        effectiveWorker(view.worker(),
+                                view.worker().getEngineerId() == null ? null
+                                        : engineers.get(view.worker().getEngineerId())), year);
                 default -> "ELIGIBLE".equals(view.checkupEligibility());
             };
             (eligible ? targets : excluded).add(view);
@@ -1207,6 +1288,8 @@ public class HealthServiceImpl {
             if (checkupMapper.updateById(input) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
+                    "HEALTH_CHECKUP_RECORD");
         }
         if (enteredItems != null) {
             for (HealthCheckupItemResult item : enteredItems) {
@@ -1401,6 +1484,7 @@ public class HealthServiceImpl {
                 .set("updated_at", LocalDateTime.now(clock))) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        disposeReplacedHealthDocument(checkup.getDocumentId(), documentId, "HEALTH_CHECKUP_RECORD");
         audit("HEALTH_CHECKUP_SAVED", "HEALTH_CHECKUP", checkupId);
         return requireCheckup(checkupId);
     }
@@ -1426,6 +1510,8 @@ public class HealthServiceImpl {
                 .set("updated_at", LocalDateTime.now(clock))) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        disposeReplacedHealthDocument(checkup.getSubmittedDocumentId(), documentId,
+                "HEALTH_CHECKUP_RECORD");
         // 提出のたびに文書が新しくなるので、差し戻し後の出し直しも担当者へ届く。
         notifyOfficers("health-checkup-submitted:" + checkup.getId() + ":" + documentId);
         return requireCheckup(checkupId);
@@ -1451,6 +1537,10 @@ public class HealthServiceImpl {
         if (checkupMapper.update(null, update) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        if (confirm) {
+            disposeReplacedHealthDocument(checkup.getDocumentId(), checkup.getSubmittedDocumentId(),
+                    "HEALTH_CHECKUP_RECORD");
+        }
         audit("HEALTH_CHECKUP_SUBMISSION_" + (confirm ? "CONFIRMED" : "REJECTED"),
                 "HEALTH_CHECKUP", checkupId);
         return requireCheckup(checkupId);
@@ -1475,12 +1565,12 @@ public class HealthServiceImpl {
         if (csvText != null && csvText.indexOf('\uFFFD') >= 0) {
             throw BusinessException.of(400, "error.health.csvEncoding");
         }
-        List<List<String>> rows = parseCsv(csvText);
+        List<CsvRow> rows = parseCsvRows(csvText);
         if (rows.size() < 2) {
             // 空・見出しだけは「許可されていない列」ではなく中身が無いと知らせる（#1374）。
             throw BusinessException.of(400, "error.health.csvEmpty");
         }
-        List<String> header = rows.get(0);
+        List<String> header = rows.get(0).cells();
         List<String> base = List.of("worker_id", "taken_date", "institution_name");
         // 項目コードは受診日で切り替わるため、既知コードは全期間分を許可し、
         // 受診日に有効かどうかは保存時の validateCheckupItems が確かめる。
@@ -1507,8 +1597,8 @@ public class HealthServiceImpl {
         List<ParsedCheckupCsvRow> parsed = new ArrayList<>();
         Set<Long> seenWorkers = new LinkedHashSet<>();
         for (int i = 1; i < rows.size(); i++) {
-            int rowNumber = i + 1;
-            List<String> row = rows.get(i);
+            int rowNumber = rows.get(i).rowNumber();
+            List<String> row = rows.get(i).cells();
             if (row.stream().allMatch(v -> v == null || v.isBlank())) {
                 continue;
             }
@@ -1695,7 +1785,11 @@ public class HealthServiceImpl {
         saveCheckup(checkup, items, null);
     }
 
-    static List<List<String>> parseCsv(String text) {
+    /** 空行を読み飛ばしてもファイル本来の行番号（1始まり）を失わないための行表現（#1489）。 */
+    record CsvRow(int rowNumber, List<String> cells) {
+    }
+
+    static List<CsvRow> parseCsvRows(String text) {
         if (text == null || text.isBlank()) {
             return List.of();
         }
@@ -1703,8 +1797,10 @@ public class HealthServiceImpl {
         if (normalized.startsWith("\uFEFF")) {
             normalized = normalized.substring(1);
         }
-        List<List<String>> rows = new ArrayList<>();
-        for (String line : normalized.split("\n", -1)) {
+        List<CsvRow> rows = new ArrayList<>();
+        String[] lines = normalized.split("\n", -1);
+        for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+            String line = lines[lineIndex];
             if (line.isBlank()) {
                 continue;
             }
@@ -1734,9 +1830,13 @@ public class HealthServiceImpl {
                 }
             }
             cells.add(cell.toString());
-            rows.add(cells);
+            rows.add(new CsvRow(lineIndex + 1, cells));
         }
         return rows;
+    }
+
+    static List<List<String>> parseCsv(String text) {
+        return parseCsvRows(text).stream().map(CsvRow::cells).toList();
     }
 
     /** 様式第6号へ書き写すための集計。所見の実数は1人を1回だけ数える。 */
@@ -1859,7 +1959,7 @@ public class HealthServiceImpl {
         // 直前に伝えた文と同じなら送らない。文が変わったら（元の文に戻した場合も）知らせる。
         if (sent.isEmpty() || !text.equals(sent.get(0).getMessage())) {
             notificationService.publishToUser(managerUserId, "HEALTH_RESTRICTION",
-                    MessageUtils.getMessage("health.notification.title"),
+                    com.ses.service.notification.NotificationMessageText.keyForm("health.notification.title"),
                     text, null, prefix + sent.size(), "health-worker");
         }
         audit("HEALTH_RESTRICTION_SHARED", "HEALTH_CHECKUP", checkupId);
@@ -1879,9 +1979,13 @@ public class HealthServiceImpl {
         boolean provisional = !target.isBefore(YearMonth.from(today()));
         List<HealthWorker> workers = workerMapper.selectList(new LambdaQueryWrapper<HealthWorker>()
                 .eq(HealthWorker::getTenantId, tenantId()).orderByAsc(HealthWorker::getId));
+        Map<Long, Engineer> engineers = engineersById(workers);
         Set<Long> engineerIds = workers.stream()
-                .filter(w -> w.getRetirementDate() == null
-                        || !w.getRetirementDate().isBefore(target.atDay(1)))
+                .filter(w -> {
+                    LocalDate retiredAt = effectiveRetirementDate(w,
+                            w.getEngineerId() == null ? null : engineers.get(w.getEngineerId()));
+                    return retiredAt == null || !retiredAt.isBefore(target.atDay(1));
+                })
                 .map(HealthWorker::getEngineerId)
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toSet());
@@ -1894,8 +1998,9 @@ public class HealthServiceImpl {
                         AttendanceMonth::getEngineerId, a -> a, (a, b) -> a));
         List<HealthDtos.InterviewCandidate> result = new ArrayList<>();
         for (HealthWorker worker : workers) {
-            if (worker.getRetirementDate() != null
-                    && worker.getRetirementDate().isBefore(target.atDay(1))) {
+            LocalDate retiredAt = effectiveRetirementDate(worker,
+                    worker.getEngineerId() == null ? null : engineers.get(worker.getEngineerId()));
+            if (retiredAt != null && retiredAt.isBefore(target.atDay(1))) {
                 continue;
             }
             AttendanceMonth attendance = worker.getEngineerId() == null ? null
@@ -2164,6 +2269,8 @@ public class HealthServiceImpl {
             if (interviewMapper.updateById(input) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
+                    "HEALTH_DOCTOR_REPORT");
         }
         audit("HEALTH_INTERVIEW_SAVED", "DOCTOR_INTERVIEW", input.getId());
         return input;
@@ -2651,6 +2758,8 @@ public class HealthServiceImpl {
             if (updated != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            disposeReplacedHealthDocument(existing.getRuleDocumentId(), input.getRuleDocumentId(),
+                    "HEALTH_STRESS_RULE");
         }
         audit("HEALTH_STRESS_ROUND_SAVED", "STRESS_CHECK_ROUND", input.getId());
         return input;
@@ -2705,7 +2814,12 @@ public class HealthServiceImpl {
             if (taken) {
                 continue;
             }
-            if (reminderOnly && target.getInvitedDate() == null) {
+            if (reminderOnly) {
+                if (target.getInvitedDate() == null) {
+                    continue;
+                }
+            } else if (target.getInvitedDate() != null) {
+                // 「受検を案内」を押し直しても、既に届いている人へ再案内せず回数も増やさない（#1488）。
                 continue;
             }
             int reminderCount = target.getReminderCount() == null ? 0 : target.getReminderCount();
@@ -2714,10 +2828,14 @@ public class HealthServiceImpl {
                 continue;
             }
             HealthWorker worker = workerMapper.selectById(target.getWorkerId());
+            LocalDate retiredAt = effectiveRetirementDate(worker, engineerFor(worker));
+            if (retiredAt != null && retiredAt.isBefore(today())) {
+                continue;
+            }
             // 対象者に利用者が入っていなくても要員とアカウントの紐付けから探す（#1412）。
             // 届け先が無ければ案内日・回数を進めず、送った人数にも数えない。
             Long userId = resolveWorkerUserId(worker);
-            if (userId == null) {
+            if (userId == null || !isActiveTenantUser(userId)) {
                 skippedNoAccount++;
                 continue;
             }
@@ -2760,12 +2878,12 @@ public class HealthServiceImpl {
         if (csvText != null && csvText.indexOf('\uFFFD') >= 0) {
             throw BusinessException.of(400, "error.health.csvEncoding");
         }
-        List<List<String>> rows = parseCsv(csvText);
+        List<CsvRow> rows = parseCsvRows(csvText);
         if (rows.size() < 2) {
             throw BusinessException.of(400, "error.health.csvEmpty");
         }
         List<String> allowed = List.of("worker_id", "taken", "taken_date");
-        List<String> header = rows.get(0).stream().map(String::trim).toList();
+        List<String> header = rows.get(0).cells().stream().map(String::trim).toList();
         Set<String> seenColumns = new LinkedHashSet<>();
         for (String column : header) {
             if (!allowed.contains(column) || !seenColumns.add(column)) {
@@ -2780,8 +2898,8 @@ public class HealthServiceImpl {
         List<ParsedStressCsvRow> parsed = new ArrayList<>();
         Set<Long> seen = new LinkedHashSet<>();
         for (int i = 1; i < rows.size(); i++) {
-            int rowNumber = i + 1;
-            List<String> row = rows.get(i);
+            int rowNumber = rows.get(i).rowNumber();
+            List<String> row = rows.get(i).cells();
             if (row.stream().allMatch(v -> v == null || v.isBlank())) {
                 continue;
             }
@@ -2923,6 +3041,8 @@ public class HealthServiceImpl {
             if (groupAnalysisMapper.updateById(input) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
+                    "HEALTH_STRESS_GROUP");
         }
         audit("HEALTH_STRESS_GROUP_SAVED", "STRESS_CHECK_GROUP", input.getId());
         return input;
@@ -3059,6 +3179,7 @@ public class HealthServiceImpl {
         groupAnalysisMapper.update(null, new UpdateWrapper<StressCheckGroupAnalysis>()
                 .eq("id", analysisId).eq("tenant_id", tenantId())
                 .set("document_id", documentId).set("updated_at", LocalDateTime.now(clock)));
+        disposeReplacedHealthDocument(analysis.getDocumentId(), documentId, "HEALTH_STRESS_GROUP");
         audit("HEALTH_STRESS_GROUP_DOCUMENT_SAVED", "STRESS_CHECK_GROUP", analysisId);
     }
 
@@ -3261,6 +3382,7 @@ public class HealthServiceImpl {
     public void dispose(String kind, Long id) {
         require(WORKER_EDIT);
         LocalDate today = today();
+        Map<Long, String> docsToDispose = new LinkedHashMap<>();
         switch (kind == null ? "" : kind) {
             case "CHECKUP" -> {
                 HealthCheckup checkup = requireCheckup(id);
@@ -3272,6 +3394,12 @@ public class HealthServiceImpl {
                         List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"));
                 requireDocumentDisposable(checkup.getDocumentId(), "HEALTH_CHECKUP_RECORD");
                 requireDocumentDisposable(checkup.getSubmittedDocumentId(), "HEALTH_CHECKUP_RECORD");
+                if (checkup.getDocumentId() != null) {
+                    docsToDispose.put(checkup.getDocumentId(), "HEALTH_CHECKUP_RECORD");
+                }
+                if (checkup.getSubmittedDocumentId() != null) {
+                    docsToDispose.put(checkup.getSubmittedDocumentId(), "HEALTH_CHECKUP_RECORD");
+                }
                 itemResultMapper.delete(new LambdaQueryWrapper<HealthCheckupItemResult>()
                         .eq(HealthCheckupItemResult::getTenantId, tenantId())
                         .eq(HealthCheckupItemResult::getCheckupId, id));
@@ -3286,6 +3414,9 @@ public class HealthServiceImpl {
                 requireHealthSubjectsDisposable(List.of(interview.getWorkerId()),
                         List.of("DOCTOR_INTERVIEW"));
                 requireDocumentDisposable(interview.getDocumentId(), "HEALTH_DOCTOR_REPORT");
+                if (interview.getDocumentId() != null) {
+                    docsToDispose.put(interview.getDocumentId(), "HEALTH_DOCTOR_REPORT");
+                }
                 interviewMapper.deleteById(id);
             }
             case "STRESS_CHECK" -> {
@@ -3301,6 +3432,9 @@ public class HealthServiceImpl {
                 requireHealthSubjectsDisposable(targetWorkerIds,
                         List.of("STRESS_CHECK_ROUND", "STRESS_CHECK_TARGET"));
                 requireDocumentDisposable(round.getRuleDocumentId(), "HEALTH_STRESS_RULE");
+                if (round.getRuleDocumentId() != null) {
+                    docsToDispose.put(round.getRuleDocumentId(), "HEALTH_STRESS_RULE");
+                }
                 targetMapper.delete(new LambdaQueryWrapper<StressCheckTarget>()
                         .eq(StressCheckTarget::getTenantId, tenantId())
                         .eq(StressCheckTarget::getRoundId, id));
@@ -3308,7 +3442,100 @@ public class HealthServiceImpl {
             }
             default -> throw BusinessException.of(400, "error.health.disposalKindInvalid");
         }
+        // 記録を廃棄した時に、他行から参照されていない添付文書も DISPOSED にして実体を削除する（#1491）。
+        disposeUnreferencedHealthDocuments(docsToDispose);
         audit("HEALTH_RECORD_DISPOSED", kind, id);
+    }
+
+    /**
+     * 差し替えで参照されなくなった旧健康PDFを廃棄する（#1491）。
+     * 旧文書が法的保全・プライバシー保全の対象である場合は、差し替え操作自体は妨げずに廃棄を見送る。
+     */
+    private void disposeReplacedHealthDocument(Long oldDocumentId, Long newDocumentId,
+                                               String documentType) {
+        if (oldDocumentId == null || oldDocumentId.equals(newDocumentId)) {
+            return;
+        }
+        if (isHealthDocumentReferenced(oldDocumentId, documentType)) {
+            return;
+        }
+        DocumentService documentService = documentServiceProvider.getIfAvailable();
+        if (documentService == null) {
+            return;
+        }
+        Document oldDoc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, oldDocumentId)
+                .eq(Document::getTenantId, tenantId()));
+        if (oldDoc == null || "DISPOSED".equals(oldDoc.getStatus())
+                || !documentType.equals(oldDoc.getDocumentType())) {
+            return;
+        }
+        if (Integer.valueOf(1).equals(oldDoc.getLegalHoldFlag())) {
+            log.warn("[健康管理] 差し替え前の文書が法的保全中のため廃棄を見送ります: documentId={} type={}",
+                    oldDocumentId, documentType);
+            return;
+        }
+        PrivacyHoldPathGuard guard = privacyHoldGuardProvider.getIfAvailable();
+        if (guard == null) {
+            log.warn("[健康管理] 保全判定を利用できないため差し替え前文書の廃棄を見送ります: documentId={} type={}",
+                    oldDocumentId, documentType);
+            return;
+        }
+        try {
+            guard.requireDocumentDisposable(PrivacyHoldPath.D2, tenantId(), oldDocumentId, documentType);
+        } catch (BusinessException e) {
+            log.warn("[健康管理] 差し替え前の文書が保全対象のため廃棄を見送ります: documentId={} type={}",
+                    oldDocumentId, documentType);
+            return;
+        }
+        documentService.disposeHealthDocument(tenantId(), oldDocumentId, documentType);
+    }
+
+    private void disposeUnreferencedHealthDocuments(Map<Long, String> docsToDispose) {
+        if (docsToDispose.isEmpty()) {
+            return;
+        }
+        DocumentService documentService = documentServiceProvider.getIfAvailable();
+        if (documentService == null) {
+            return;
+        }
+        for (Map.Entry<Long, String> entry : docsToDispose.entrySet()) {
+            Long docId = entry.getKey();
+            String docType = entry.getValue();
+            if (!isHealthDocumentReferenced(docId, docType)) {
+                documentService.disposeHealthDocument(tenantId(), docId, docType);
+            }
+        }
+    }
+
+    private boolean isHealthDocumentReferenced(Long documentId, String documentType) {
+        return switch (documentType) {
+            case "HEALTH_POLICY" -> policyMapper.selectCount(new LambdaQueryWrapper<HealthPolicy>()
+                    .eq(HealthPolicy::getTenantId, tenantId())
+                    .eq(HealthPolicy::getDocumentId, documentId)) > 0;
+            case "HEALTH_CHECKUP_RECORD" -> checkupMapper.selectCount(new LambdaQueryWrapper<HealthCheckup>()
+                    .eq(HealthCheckup::getTenantId, tenantId())
+                    .and(w -> w.eq(HealthCheckup::getDocumentId, documentId)
+                            .or().eq(HealthCheckup::getSubmittedDocumentId, documentId))) > 0;
+            case "HEALTH_DOCTOR_REPORT" -> interviewMapper.selectCount(new LambdaQueryWrapper<DoctorInterview>()
+                    .eq(DoctorInterview::getTenantId, tenantId())
+                    .eq(DoctorInterview::getDocumentId, documentId)) > 0;
+            case "HEALTH_STRESS_RULE" -> roundMapper.selectCount(new LambdaQueryWrapper<StressCheckRound>()
+                    .eq(StressCheckRound::getTenantId, tenantId())
+                    .eq(StressCheckRound::getRuleDocumentId, documentId)) > 0;
+            case "HEALTH_STRESS_GROUP" -> groupAnalysisMapper.selectCount(new LambdaQueryWrapper<StressCheckGroupAnalysis>()
+                    .eq(StressCheckGroupAnalysis::getTenantId, tenantId())
+                    .eq(StressCheckGroupAnalysis::getDocumentId, documentId)) > 0;
+            default -> true;
+        };
+    }
+
+    private boolean isActiveTenantUser(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        SysUser user = sysUserMapper.selectByIdAndTenant(userId, tenantId());
+        return user != null && Integer.valueOf(1).equals(user.getStatus());
     }
 
     private void requireHealthSubjectsDisposable(List<Long> workerIds, List<String> dataElementIds) {
@@ -3370,12 +3597,33 @@ public class HealthServiceImpl {
         LocalDate today = today();
         int sent = 0;
         // 健診: 本人へ期限の60・30・7日前。担当者へ期限切れ・結果待ち30日・意見期限30/7日前。
-        for (HealthCheckup checkup : checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
+        List<HealthCheckup> openCheckups = checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
                 .eq(HealthCheckup::getTenantId, tenantId())
-                .notIn(HealthCheckup::getStatus, "COMPLETED", "EXCLUDED"))) {
-            HealthWorker worker = workerMapper.selectById(checkup.getWorkerId());
-            if (checkup.getDueDate() != null && checkup.getTakenDate() == null
-                    && worker != null && worker.getUserId() != null) {
+                .notIn(HealthCheckup::getStatus, "COMPLETED", "EXCLUDED"));
+        Set<Long> checkupWorkerIds = openCheckups.stream()
+                .map(HealthCheckup::getWorkerId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, HealthWorker> workersById = checkupWorkerIds.isEmpty() ? java.util.Collections.emptyMap()
+                : workerMapper.selectBatchIds(checkupWorkerIds).stream()
+                .filter(w -> tenantId().equals(w.getTenantId()))
+                .collect(Collectors.toMap(HealthWorker::getId, w -> w, (a, b) -> a));
+        Map<Long, Engineer> checkupEngineers = engineersById(new ArrayList<>(workersById.values()));
+        Set<Long> checkupUserIds = workersById.values().stream()
+                .map(HealthWorker::getUserId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, SysUser> usersById = checkupUserIds.isEmpty() ? java.util.Collections.emptyMap()
+                : sysUserMapper.selectBatchIds(checkupUserIds).stream()
+                .filter(u -> tenantId().equals(u.getTenantId()))
+                .collect(Collectors.toMap(SysUser::getId, u -> u, (a, b) -> a));
+        for (HealthCheckup checkup : openCheckups) {
+            HealthWorker worker = checkup.getWorkerId() == null ? null : workersById.get(checkup.getWorkerId());
+            Engineer engineer = worker == null || worker.getEngineerId() == null ? null
+                    : checkupEngineers.get(worker.getEngineerId());
+            LocalDate retiredAt = effectiveRetirementDate(worker, engineer);
+            boolean retired = retiredAt != null && retiredAt.isBefore(today);
+            SysUser workerUser = worker == null || worker.getUserId() == null ? null
+                    : usersById.get(worker.getUserId());
+            boolean userActive = workerUser != null && Integer.valueOf(1).equals(workerUser.getStatus());
+            // 退職済み・アカウント無効の本人には受診予定のお知らせを送らない（#1500）。
+            if (!retired && userActive && checkup.getDueDate() != null && checkup.getTakenDate() == null) {
                 Integer stage = dueStage(today, checkup.getDueDate(), 7, 30, 60);
                 if (stage != null) {
                     notifyGeneric(worker.getUserId(),
@@ -3385,7 +3633,7 @@ public class HealthServiceImpl {
             }
             // 重複防止のkeyに当日の日付を入れない（入れると毎日届く。中5）。
             // 条件ごとに、起算日を含む安定したkeyで1回だけ知らせる。
-            if (checkup.getDueDate() != null && checkup.getDueDate().isBefore(today)) {
+            if (!retired && checkup.getDueDate() != null && checkup.getDueDate().isBefore(today)) {
                 notifyOfficers("health-checkup-officer:" + checkup.getId()
                         + ":OVERDUE:" + checkup.getDueDate());
                 sent++;

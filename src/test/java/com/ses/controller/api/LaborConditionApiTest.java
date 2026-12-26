@@ -768,7 +768,15 @@ class LaborConditionApiTest {
         long firstId = confirmIndefinite(engineerId);
         // 変更版と同じ 2027-02-01 開始で無期の下書き。4月以降も覆う形だが、
         // 確定しようとすると変更版（同日開始）と重なって断られる。
-        copyDraft(firstId, "CHANGE", "2027-02-01");
+        // #1497で同一元の版・同一開始日の複写(copy)二重作成は409になるため、別下書きとして作成する。
+        String overlappingDraft = fullBody("engineerId", engineerId, "CHANGE")
+                .replace("\"effectiveFrom\":\"2026-04-01\"", "\"effectiveFrom\":\"2027-02-01\"")
+                .replace("\"effectiveTo\":\"2027-03-31\"", "\"effectiveTo\":null")
+                .replace("\"termType\":\"FIXED_TERM\"", "\"termType\":\"INDEFINITE\"")
+                .replace("\"contractEndDate\":\"2027-03-31\"", "\"contractEndDate\":null");
+        mockMvc.perform(post("/api/labor-conditions").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(overlappingDraft))
+                .andExpect(status().isOk());
         long changeId = shortChangeDraft(engineerId, firstId);
 
         String confirmed = confirmShortChange(changeId);
