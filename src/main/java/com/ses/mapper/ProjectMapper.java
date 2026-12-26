@@ -89,13 +89,20 @@ public interface ProjectMapper extends BaseMapper<Project> {
     java.util.List<Long> selectIdsByCustomerAndTenant(@Param("customerId") Long customerId,
                                                       @Param("tenantId") String tenantId);
 
+    /** 指定した利用者が登録した案件（#1505）。顧客のtenant条件は常に必須。 */
+    @Select("SELECT p.id FROM t_project p JOIN m_customer c ON c.id = p.customer_id "
+            + "WHERE p.created_by = #{userId} AND c.tenant_id = #{tenantId} "
+            + "AND p.deleted_flag = 0 AND c.deleted_flag = 0")
+    java.util.Set<Long> selectIdsCreatedByForTenant(@Param("userId") Long userId,
+                                                    @Param("tenantId") String tenantId);
+
     /** 商機変換の冪等判定用。論理削除済みも含めてsourceを一意に解決する。 */
     @Select("SELECT * FROM t_project WHERE source_opportunity_id = #{opportunityId} LIMIT 1")
     Project selectBySourceOpportunityIdIncludingDeleted(@Param("opportunityId") Long opportunityId);
     
     /**
      * 案件一覧。顧客JOINのtenant条件は常に必須（allowedIdsがnull/空でもtenant外へ漏れない）。
-     * allowedIdsは顧客IDの組織/DataScope絞り込みであり、nullは「tenant内全顧客」、空は0件。
+     * allowedIdsは見てよい案件のID（#1505）であり、nullは「tenant内の全案件」、空は0件。
      */
     @Select("""
         <script>
@@ -126,7 +133,7 @@ public interface ProjectMapper extends BaseMapper<Project> {
                     AND 1 = 0
                 </when>
                 <otherwise>
-                    AND p.customer_id IN
+                    AND p.id IN
                     <foreach item="item" collection="allowedIds" open="(" separator="," close=")">
                         #{item}
                     </foreach>

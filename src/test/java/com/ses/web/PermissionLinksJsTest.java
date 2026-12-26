@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class PermissionLinksJsTest {
 
     @ParameterizedTest
-    @ValueSource(strings = {"issue1509-role-menu-test.js"})
+    @ValueSource(strings = {"issue1509-role-menu-test.js", "issue1505-project-operable-test.js"})
     void 画面JSが権限に合わせて表示を変える(String script) throws Exception {
         if ("true".equalsIgnoreCase(System.getenv("CI"))) {
             assertTrue(nodeAvailable(), "CI環境では Node.js が必須です");

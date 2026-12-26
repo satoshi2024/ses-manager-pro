@@ -57,7 +57,8 @@ public class StaffingBoardServiceImpl implements StaffingBoardService {
                                 positions.stream().map(ProjectPosition::getId).toList())
                         .ne(AllocationPlan::getStatus, STATUS_DISCARDED)
                         .orderByAsc(AllocationPlan::getStartDate));
-        // 社内/待機列は閲覧者のscope内の要員に限定する（S12-R1-P2-05・heatmapと同一母集団）
+        // 社内/待機列は閲覧者のscope内の要員に限定する（S12-R1-P2-05・heatmapと同一母集団）。
+        // ポジションの列は充足が分かるよう範囲外の要員も数えるが、期間だけのカードにする（#1505）。
         Set<Long> allowedEngineers = dataScopeService.isScoped() ? dataScopeService.allowedEngineerIds() : null;
         LambdaQueryWrapper<AllocationPlan> benchQuery = new LambdaQueryWrapper<AllocationPlan>()
                 .isNull(AllocationPlan::getPositionId)
@@ -79,7 +80,8 @@ public class StaffingBoardServiceImpl implements StaffingBoardService {
         for (ProjectPosition position : positions) {
             List<AllocationCardDto> columnCards = allocations.stream()
                     .filter(a -> position.getId().equals(a.getPositionId()))
-                    .map(a -> cards.get(a.getId()))
+                    .map(a -> allowedEngineers == null || allowedEngineers.contains(a.getEngineerId())
+                            ? cards.get(a.getId()) : AllocationCardDto.outOfScope(a))
                     .collect(Collectors.toList());
             int filledCount = (int) allocations.stream()
                     .filter(a -> position.getId().equals(a.getPositionId()))
