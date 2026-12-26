@@ -237,7 +237,8 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
 
     /** 一覧・詳細・ダウンロード・一括ZIPの可否が一致し、管理者以外は操作できない。 */
     private void assertVisibility(Long documentId, String role, boolean visible) throws Exception {
-        String title = "確認文書" + documentId;
+        // 番号の前方一致（1 と 13 など）で別の文書を拾わないよう、区切りまで含めて探す。
+        String zipEntry = "files/" + documentId + "_v1_";
         List<Long> listed = new ArrayList<>();
         JsonNode page = json("/api/documents?pageSize=1000", role).get("data");
         page.get("records").forEach(row -> listed.add(row.get("id").asLong()));
@@ -248,7 +249,7 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
         assertThat(perform(get(detail), role).getStatus()).as(role + "の詳細").isEqualTo(visible ? 200 : 403);
         assertThat(perform(get(detail + "/versions/1/download"), role).getStatus())
                 .as(role + "のダウンロード").isEqualTo(visible ? 200 : 403);
-        assertThat(manifest(role).contains(title)).as(role + "の一括ZIP").isEqualTo(visible);
+        assertThat(manifest(role).contains(zipEntry)).as(role + "の一括ZIP").isEqualTo(visible);
 
         boolean admin = "管理者".equals(role);
         if (visible) {
