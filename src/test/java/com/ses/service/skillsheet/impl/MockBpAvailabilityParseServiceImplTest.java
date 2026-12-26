@@ -103,4 +103,46 @@ class MockBpAvailabilityParseServiceImplTest {
                 || w.contains("unitPrice") || w.contains("スキーマ") || w.contains("HP.N")));
         assertTrue(BpAvailabilityTextSupport.indicatesMultiplePersons(sanitized));
     }
+
+    /** #1447: 【要員N】イニシャル：形式のブロックも人数分に分け、1人目が前置きに混ざらない。 */
+    @Test
+    void splitPersons_見出し付きラベルブロックを人数分に分ける() {
+        String text = "お世話になっております。\n"
+                + "【要員1】イニシャル：A.Z\nJava 5年、単価70万円、即日\n"
+                + "【要員2】イニシャル：B.Y\nCOBOL 9年、単価60万円、即日\n"
+                + "【要員3】イニシャル：C.X\nAWS 3年、単価80万円、即日";
+        List<String> segments = BpAvailabilityTextSupport.splitPersons(text);
+
+        assertEquals(3, segments.size());
+        assertEquals("A.Z", parser.parse(segments.get(0)).getAvailability().getInitialName());
+        assertEquals("B.Y", parser.parse(segments.get(1)).getAvailability().getInitialName());
+        assertEquals("C.X", parser.parse(segments.get(2)).getAvailability().getInitialName());
+        assertFalse(segments.get(1).contains("A.Z"));
+    }
+
+    /** #1447: 番号付きでコロンの無いイニシャル見出しも分ける。 */
+    @Test
+    void splitPersons_番号付きイニシャル見出しを分ける() {
+        List<String> segments = BpAvailabilityTextSupport.splitPersons(
+                "1. A.Z Java 5年、70万円、即日\n2. B.Y COBOL 9年、60万円、即日");
+        assertEquals(2, segments.size());
+    }
+
+    /** #1447: 1人分のイニシャル行＋氏名行は2人に分けない。担当者氏名も区切りにしない。 */
+    @Test
+    void splitPersons_1人分のラベル行は分けない() {
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "担当者氏名：営業 太郎\nイニシャル：K.S\n氏名：K.S\nJava 6年、単価58万円、即日").isEmpty());
+    }
+
+    /** #1447: 区切れない複数名の推定。1人分（相手のイニシャル言及のみ）は複数名にしない。 */
+    @Test
+    void looksLikeMultiplePersons_推定の境界() {
+        assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "イニシャル：A.Z、単価70万円、イニシャル：B.Y、単価60万円"));
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "イニシャル：K.S、Java 6年、単価58万円。M.T様宛のご提案です。"));
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "イニシャル：K.S、Java 6年、単価58万円、即日"));
+    }
 }

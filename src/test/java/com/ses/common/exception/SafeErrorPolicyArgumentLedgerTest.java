@@ -61,7 +61,9 @@ class SafeErrorPolicyArgumentLedgerTest {
             // 氏名等の個人情報は含まない。文言は {n,number,#} で桁区切りなし（PR #1424 review 高5・低1）。
             "error.health.csvRowInvalid", "error.health.csvDuplicateWorkerDetail",
             "error.health.csvWorkerNotFound", "error.health.csvWorkerIneligible",
-            "error.health.csvCompleted");
+            "error.health.csvCompleted",
+            // 外部要員メール取込の重複（#1447）。引数は既存ジョブID（Long）だけ。
+            "error.bpAvailabilityIngestion.duplicate");
 
     /** 利用者の入力や外部の値を差し込むため、わざと「入力値」のままにするkey。 */
     private static final Set<String> DELIBERATELY_MASKED = Set.of(

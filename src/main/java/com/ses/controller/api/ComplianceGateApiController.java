@@ -377,7 +377,7 @@ public class ComplianceGateApiController {
     @PutMapping("/verifications/{id}/revoke")
     public ApiResult<ComplianceVerificationEventDto> revokeVerification(
             @PathVariable Long id,
-            @RequestBody ComplianceVerificationRevokeRequest request) {
+            @jakarta.validation.Valid @RequestBody ComplianceVerificationRevokeRequest request) {
         ComplianceExternalReviewerVerificationEvent event = verificationService.revoke(
                 request.getTargetVerificationEventId(),
                 request.getReason(),
@@ -405,7 +405,7 @@ public class ComplianceGateApiController {
     @PostMapping("/submitted-reviews/{id}/adoptions/approve")
     public ApiResult<ComplianceAdoptionEventDto> approveAdoption(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceAdoptionRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceAdoptionRequest request) {
         ComplianceExternalReviewAdoptionEvent event = adoptionService.approve(
                 id,
                 request.getIdentityVerificationEventId(),
@@ -421,7 +421,7 @@ public class ComplianceGateApiController {
     @PostMapping("/submitted-reviews/{id}/adoptions/reject")
     public ApiResult<ComplianceAdoptionEventDto> rejectAdoption(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceAdoptionRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceAdoptionRequest request) {
         ComplianceExternalReviewAdoptionEvent event = adoptionService.reject(
                 id, request.getReason(), request.getIdempotencyKey());
         return ApiResult.success(ComplianceAdoptionEventDto.fromEntity(event));
@@ -430,7 +430,7 @@ public class ComplianceGateApiController {
     @PutMapping("/adoptions/{id}/revoke")
     public ApiResult<ComplianceAdoptionEventDto> revokeAdoption(
             @PathVariable Long id,
-            @RequestBody com.ses.dto.compliance.ComplianceAdoptionRequest request) {
+            @jakarta.validation.Valid @RequestBody com.ses.dto.compliance.ComplianceAdoptionRequest request) {
         ComplianceExternalReviewAdoptionEvent event = adoptionService.revoke(
                 id, request.getReason(), request.getIdempotencyKey());
         return ApiResult.success(ComplianceAdoptionEventDto.fromEntity(event));

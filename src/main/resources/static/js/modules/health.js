@@ -139,11 +139,13 @@
                 '<p class="small text-muted">' + esc(t('health.workplace.headcountNote')) + '</p>'
                 + table([t('health.field.name'), t('health.field.address'), t('health.field.headcount'), t('health.field.workerCount'), t('health.field.physician'), ''], wpRows)
                 + '<form id="wpForm" class="row g-2">'
-                + field('wpName', t('health.field.name')) + field('wpAddress', t('health.field.address'))
-                + field('wpIndustry', t('health.field.industry')) + field('wpHeadcount', t('health.field.headcount'), 'number')
+                + field('wpName', t('health.field.name'), 'text', '', 200)
+                + field('wpAddress', t('health.field.address'), 'text', '', 500)
+                + field('wpIndustry', t('health.field.industry'), 'text', '', 200) + field('wpHeadcount', t('health.field.headcount'), 'number')
                 + field('wpHeadcountOn', t('health.field.headcountOn'), 'date')
-                + field('wpPhysician', t('health.field.physician')) + field('wpPhysicianAff', t('health.field.physicianAffiliation'))
-                + field('wpReferral', t('health.field.referral'))
+                + field('wpPhysician', t('health.field.physician'), 'text', '', 200)
+                + field('wpPhysicianAff', t('health.field.physicianAffiliation'), 'text', '', 300)
+                + field('wpReferral', t('health.field.referral'), 'text', '', 300)
                 + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button> '
                 + button('btn-outline-secondary d-none', 'id="wpCancel"', t('common.btn.cancel'))
                 + ' <span class="small text-info d-none" id="wpEditing"></span></div></form>');
@@ -550,9 +552,9 @@
                 + field('ckMeasureDate', t('health.field.measureDate'), 'date', c.measureDate)
                 + field('ckExcludedReason', t('health.field.excludedReason'), 'text', c.excludedReason, 1000)
                 + '<div class="col-12"><label class="form-label small">' + esc(t('health.field.doctorOpinion')) + '</label>'
-                + '<textarea class="form-control form-control-sm" id="ckOpinion">' + esc(c.doctorOpinion) + '</textarea></div>'
+                + '<textarea class="form-control form-control-sm" id="ckOpinion" maxlength="10000">' + esc(c.doctorOpinion) + '</textarea></div>'
                 + '<div class="col-12"><label class="form-label small">' + esc(t('health.field.measure')) + '</label>'
-                + '<textarea class="form-control form-control-sm" id="ckMeasure">' + esc(c.measureText) + '</textarea></div>'
+                + '<textarea class="form-control form-control-sm" id="ckMeasure" maxlength="10000">' + esc(c.measureText) + '</textarea></div>'
                 + '</form>'
                 + '<div id="ckItems">' + itemTable(currentDefs, v.items) + '</div>'
                 + '<button class="btn btn-sm btn-primary" id="ckSave" type="button">' + esc(t('common.btn.save')) + '</button> '
@@ -764,9 +766,9 @@
                 + field('ivOpinionDate', t('health.field.opinionDate'), 'date', i.opinionDate)
                 + field('ivMeasureDate', t('health.field.measureDate'), 'date', i.measureDate)
                 + '<div class="col-12"><label class="form-label small">' + esc(t('health.field.doctorOpinion')) + '</label>'
-                + '<textarea class="form-control form-control-sm" id="ivOpinion">' + esc(i.doctorOpinion) + '</textarea></div>'
+                + '<textarea class="form-control form-control-sm" id="ivOpinion" maxlength="10000">' + esc(i.doctorOpinion) + '</textarea></div>'
                 + '<div class="col-12"><label class="form-label small">' + esc(t('health.field.measure')) + '</label>'
-                + '<textarea class="form-control form-control-sm" id="ivMeasure">' + esc(i.measureText) + '</textarea></div>'
+                + '<textarea class="form-control form-control-sm" id="ivMeasure" maxlength="10000">' + esc(i.measureText) + '</textarea></div>'
                 + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button></div></form>'
                 + '<form id="ivDocForm" class="row g-2 mt-3"><div class="col-md-4"><label class="form-label small" for="ivDoc">' + esc(t('health.interview.report')) + '</label>'
                 + '<input class="form-control form-control-sm" id="ivDoc" type="file" accept="application/pdf"></div>'
@@ -820,14 +822,14 @@
                 + field('rdYear', t('health.field.fiscalYear'), 'number', fiscalYear())
                 + field('rdPolicyNotified', t('health.field.policyNotifiedDate'), 'date')
                 + field('rdOpinionHeard', t('health.field.opinionHeardDate'), 'date')
-                + field('rdOpinionMethod', t('health.field.opinionMethod'))
+                + field('rdOpinionMethod', t('health.field.opinionMethod'), 'text', '', 200)
                 + field('rdRuleNotified', t('health.field.ruleNotifiedDate'), 'date')
-                + field('rdVendor', t('health.field.vendor'))
-                + field('rdImplementer', t('health.field.implementer'))
-                + field('rdQualification', t('health.field.qualification'))
+                + field('rdVendor', t('health.field.vendor'), 'text', '', 300)
+                + field('rdImplementer', t('health.field.implementer'), 'text', '', 200)
+                + field('rdQualification', t('health.field.qualification'), 'text', '', 100)
                 + field('rdPeriodFrom', t('health.field.periodFrom'), 'date')
                 + field('rdPeriodTo', t('health.field.periodTo'), 'date')
-                + field('rdCustodian', t('health.field.resultCustodian'))
+                + field('rdCustodian', t('health.field.resultCustodian'), 'text', '', 300)
                 + selectField('rdOperator', t('health.field.operator'))
                 + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button></div></form>');
             $('#healthMain').html(html);
@@ -870,16 +872,19 @@
         return '<form id="roundEditForm" class="row g-2">'
             + field('edPolicyNotified', t('health.field.policyNotifiedDate'), 'date', r.policyNotifiedDate)
             + field('edOpinionHeard', t('health.field.opinionHeardDate'), 'date', r.opinionHeardDate)
-            + field('edOpinionMethod', t('health.field.opinionMethod'), 'text', r.opinionMethod)
+            + field('edOpinionMethod', t('health.field.opinionMethod'), 'text', r.opinionMethod, 200)
             + field('edRuleNotified', t('health.field.ruleNotifiedDate'), 'date', r.ruleNotifiedDate)
-            + field('edVendor', t('health.field.vendor'), 'text', r.vendorName)
-            + field('edImplementer', t('health.field.implementer'), 'text', r.implementerName)
-            + field('edQualification', t('health.field.qualification'), 'text', r.implementerQualification)
+            + field('edVendor', t('health.field.vendor'), 'text', r.vendorName, 300)
+            + field('edImplementer', t('health.field.implementer'), 'text', r.implementerName, 200)
+            + field('edQualification', t('health.field.qualification'), 'text', r.implementerQualification, 100)
             + selectField('edOperator', t('health.field.operator'))
             + field('edPeriodFrom', t('health.field.periodFrom'), 'date', r.periodFrom)
             + field('edPeriodTo', t('health.field.periodTo'), 'date', r.periodTo)
-            + field('edCustodian', t('health.field.resultCustodian'), 'text', r.resultCustodian)
-            + field('edFinishedDate', t('health.field.finishedDate'), 'date', r.finishedDate)
+            + field('edCustodian', t('health.field.resultCustodian'), 'text', r.resultCustodian, 300)
+            // 終わった日は終了した回だけ直せる。終了前に欄を出すと、入れた日付が
+            // 保存で黙って捨てられる（終了にする日は当日で、終了後に直す）。
+            + (r.status === 'FINISHED'
+                ? field('edFinishedDate', t('health.field.finishedDate'), 'date', r.finishedDate) : '')
             + selectOf('edGroupFlag', t('health.field.groupAnalysisFlag'), [['1', t('common.yes')], ['0', t('common.no')]], r.groupAnalysisFlag == null ? '0' : r.groupAnalysisFlag)
             + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button> '
             + (r.status === 'PLANNING' ? button('btn-outline-success', 'data-round-status="IN_PROGRESS"', t('health.stress.start')) : '')
@@ -902,7 +907,7 @@
                 vendorName: val('edVendor'), implementerName: val('edImplementer'),
                 implementerQualification: val('edQualification'), operatorUserId: num('edOperator'),
                 periodFrom: val('edPeriodFrom'), periodTo: val('edPeriodTo'), resultCustodian: val('edCustodian'),
-                finishedDate: val('edFinishedDate'),
+                finishedDate: document.getElementById('edFinishedDate') ? val('edFinishedDate') : null,
                 groupAnalysisFlag: num('edGroupFlag')
             });
         }
@@ -1001,8 +1006,9 @@
                 + '<h6 class="fw-bold mt-3">' + esc(t('health.stress.groupAnalysis')) + '</h6>'
                 + table([t('health.field.groupName'), t('health.field.takenCount'), t('health.field.improvementNote'), ''], groupRows)
                 + '<form id="groupForm" class="row g-2">'
-                + field('gaName', t('health.field.groupName')) + field('gaCount', t('health.field.takenCount'), 'number')
-                + field('gaNote', t('health.field.improvementNote'))
+                + field('gaName', t('health.field.groupName'), 'text', '', 300)
+                + field('gaCount', t('health.field.takenCount'), 'number')
+                + field('gaNote', t('health.field.improvementNote'), 'text', '', 10000)
                 + '<div class="col-md-3"><label class="form-label small">' + esc(t('health.field.file')) + '</label>'
                 + '<input class="form-control form-control-sm" id="gaFile" type="file" accept="application/pdf"></div>'
                 + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button></div></form>'

@@ -73,6 +73,7 @@ public class ComplianceExternalReviewAdoptionServiceImpl implements ComplianceEx
             Long evidenceDocumentId,
             Long evidenceDocumentVersionId,
             String idempotencyKey) {
+        requireIdempotencyKeyLength(idempotencyKey);
         if (submittedReviewEventId == null || identityVerificationEventId == null || authorshipVerificationEventId == null) {
             throw BusinessException.of(400, "compliance.gate.invalidAdoption");
         }
@@ -164,6 +165,7 @@ public class ComplianceExternalReviewAdoptionServiceImpl implements ComplianceEx
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ComplianceExternalReviewAdoptionEvent reject(Long submittedReviewEventId, String reason, String idempotencyKey) {
+        requireIdempotencyKeyLength(idempotencyKey);
         if (submittedReviewEventId == null || !StringUtils.hasText(reason)) {
             throw BusinessException.of(400, "compliance.gate.invalidAdoption");
         }
@@ -201,6 +203,7 @@ public class ComplianceExternalReviewAdoptionServiceImpl implements ComplianceEx
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ComplianceExternalReviewAdoptionEvent revoke(Long targetAdoptionEventId, String reason, String idempotencyKey) {
+        requireIdempotencyKeyLength(idempotencyKey);
         if (targetAdoptionEventId == null || !StringUtils.hasText(reason)) {
             throw BusinessException.of(400, "compliance.gate.invalidAdoption");
         }
@@ -305,6 +308,13 @@ public class ComplianceExternalReviewAdoptionServiceImpl implements ComplianceEx
         IdempotentReplay(ComplianceExternalReviewAdoptionEvent existing) {
             super("idempotent replay");
             this.existing = existing;
+        }
+    }
+
+    /** idempotency_key VARCHAR(200) 超過はDBエラー500にせず項目別400にする（#1445）。 */
+    private static void requireIdempotencyKeyLength(String idempotencyKey) {
+        if (idempotencyKey != null && idempotencyKey.length() > 200) {
+            throw BusinessException.of(400, "compliance.gate.idempotencyKeyTooLong");
         }
     }
 }

@@ -7,48 +7,6 @@
 const SES = {
     
     /**
-     * 保存などの送信を1回に絞る（二度押し対策。#1121）。
-     * 同じkeyの送信が終わるまで次を送らない。成功後は画面が閉じるまでの間の
-     * 押し直しも拾わないよう、少し置いてから受け付ける。失敗したらすぐ押し直せる。
-     */
-    once: function(key, send) {
-        const running = SES._onceRunning || (SES._onceRunning = {});
-        if (running[key]) return null;
-        running[key] = true;
-        const release = () => { delete running[key]; };
-        let request;
-        try {
-            request = send();
-        } catch (e) {
-            release();
-            throw e;
-        }
-        request.then(() => setTimeout(release, 600), release);
-        return request;
-    },
-
-    /**
-     * 匿名のスキルシートを出す前に、自由文の確認を促す（#1273）。電話番号とメールアドレスは
-     * サーバーで伏せるが、学校名などの手がかりは機械では判断できない。
-     */
-    confirmAnonymizedFreeText: function(anonymize, proceed) {
-        if (!anonymize) {
-            proceed();
-            return;
-        }
-        Swal.fire({
-            title: SES.i18n.t('skillsheet.anonymize.checkTitle'),
-            text: SES.i18n.t('skillsheet.anonymize.checkText'),
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: SES.i18n.t('skillsheet.anonymize.export'),
-            cancelButtonText: SES.i18n.t('common.btn.cancel')
-        }).then(result => {
-            if (result.isConfirmed) proceed();
-        });
-    },
-
-    /**
      * i18n (Internationalization)
      */
     i18n: {
@@ -517,18 +475,6 @@ const SES = {
      * 各種フォーマット/ユーティリティ
      */
     util: {
-        /** 退勤が出勤より前の時刻か（勤怠の計算では翌日の退勤として扱う）。 */
-        isNextDayClockOut: function(clockIn, clockOut) {
-            return !!clockIn && !!clockOut && String(clockOut).slice(0, 5) < String(clockIn).slice(0, 5);
-        },
-
-        /** 退勤時刻の表示。翌日の退勤なら「翌日 05:00」のように示す（#1275）。 */
-        clockOutLabel: function(clockIn, clockOut) {
-            if (!clockOut) return '';
-            return SES.util.isNextDayClockOut(clockIn, clockOut)
-                ? SES.i18n.t('attendance.nextDayTime', [clockOut], '翌日 {0}') : String(clockOut);
-        },
-
         formatCurrency: function(amount) {
             if (amount == null) return '¥0';
             return '¥' + parseInt(amount).toLocaleString('ja-JP');
@@ -1878,7 +1824,10 @@ const SES = {
             const keys = ['common.loading', 'js.common.loading', 'common.msg.loading',
                 'managementReport.loading', 'reconciliation.loading',
                 'accounting.table.loading', 'accounting.table.loadingConn',
-                'document.detail.loading'];
+                'document.detail.loading',
+                // 派遣コンプライアンス管理の権限バッジ（#1444）。この文言が
+                // 一覧に無いと失敗しても「権限情報読み込み中...」が残る
+                'compliance.gate.capabilityLoading'];
             const texts = new Set(['読み込み中...', '読み込み中…']);
             keys.forEach(function(key) {
                 const text = SES.i18n.t(key);

@@ -122,9 +122,8 @@ public class InvoiceApiController {
                                       java.util.Locale locale) {
         assertInvoiceVisible(id);
         InvoiceDetailDto detail = invoiceService.detail(id);
-        java.util.Locale target = (lang != null && !lang.isBlank())
-                ? java.util.Locale.forLanguageTag(lang)
-                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        java.util.Locale target = com.ses.common.i18n.LocaleParam.parse(lang,
+                locale != null ? locale : java.util.Locale.JAPANESE);
         byte[] bytes = invoicePdfService.generate(detail, target);
         String fileName = "請求書_" + detail.getInvoiceNo() + ".pdf";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
