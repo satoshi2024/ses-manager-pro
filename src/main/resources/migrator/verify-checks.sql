@@ -83,9 +83,9 @@ SELECT code FROM m_organization_unit WHERE deleted_flag = 0;
 -- @expect 1
 SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin';
 
--- @title 個人情報の操作は、管理者の2つの group の外では全て拒否されている
+-- @title 個人情報の操作は、管理者の2つの group と健康管理の2つの group の外では全て拒否されている
 -- @scope fresh
--- @expect 6
+-- @expect 4
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1 AND g.group_key NOT IN ('privacy-admin', 'role-admin');
 

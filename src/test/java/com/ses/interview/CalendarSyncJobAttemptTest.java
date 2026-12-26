@@ -162,6 +162,7 @@ class CalendarSyncJobAttemptTest {
         lastConnectionMapper = connectionMapper;
 
         when(syncJobMapper.selectList(any())).thenReturn(List.of(job));
+        when(syncJobMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         when(scheduleMapper.selectById(2L)).thenReturn(schedule);
         when(connectionMapper.selectById(3L)).thenReturn(conn);
 
@@ -384,6 +385,7 @@ class CalendarSyncJobAttemptTest {
         conn.setExpiresAt(NOW.minusMinutes(5));
         conn.setEncryptedTokens(encryptTokens());
         when(syncJobMapper.selectList(any())).thenReturn(List.of(job));
+        when(syncJobMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         when(scheduleMapper.selectById(2L)).thenReturn(schedule);
         when(connectionMapper.selectById(3L)).thenReturn(conn);
         when(connectionMapper.selectOne(any())).thenReturn(conn);
@@ -423,6 +425,92 @@ class CalendarSyncJobAttemptTest {
                 "exchangeCode:false",
                 "createCalendar:false",
                 "revoke:false"), txStates);
+    }
+
+    /** PR #1486 第3回レビュー 低1: 通信中に面談が更新された場合は古い結果で上書きしない。 */
+    @Test
+    void 通信中に面談が更新されたらSUCCEEDEDで上書きせずPENDINGのまま残す() throws Exception {
+        CalendarSyncJobMapper syncJobMapper = mock(CalendarSyncJobMapper.class);
+        InterviewScheduleMapper scheduleMapper = mock(InterviewScheduleMapper.class);
+        UserCalendarConnectionMapper connectionMapper = mock(UserCalendarConnectionMapper.class);
+
+        CalendarSyncJob job = new CalendarSyncJob();
+        job.setId(1L);
+        job.setTenantId("default");
+        job.setScheduleId(2L);
+        job.setConnectionId(3L);
+        job.setAction("UPSERT");
+        job.setCalendarSequence(5);
+        job.setExternalEventId(null);
+        job.setStatus("PENDING");
+        job.setAttemptCount(0);
+        job.setNextAttemptAt(NOW.minusMinutes(1));
+
+        InterviewSchedule schedule = new InterviewSchedule();
+        schedule.setId(2L);
+        schedule.setTenantId("default");
+        schedule.setKind("CLIENT_MEETING");
+        schedule.setStatus("CONFIRMED");
+        schedule.setCalendarUid("uid-1");
+        schedule.setCalendarSequence(5);
+        schedule.setOrganizerUserId(9L);
+        schedule.setStartAt(NOW.plusDays(1));
+        schedule.setEndAt(NOW.plusDays(1).plusHours(1));
+
+        UserCalendarConnection conn = new UserCalendarConnection();
+        conn.setId(3L);
+        conn.setTenantId("default");
+        conn.setUserId(9L);
+        conn.setProvider("GOOGLE");
+        conn.setStatus("CONNECTED");
+        conn.setExternalCalendarId("cal-1");
+        conn.setEncryptedTokens(encryptTokens());
+
+        when(syncJobMapper.selectList(any())).thenReturn(List.of(job));
+        // 通信中に別処理で calendar_sequence が 6 に進み、条件付き更新が 0 件になった想定。
+        when(syncJobMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(0);
+        when(scheduleMapper.selectById(2L)).thenReturn(schedule);
+        when(connectionMapper.selectById(3L)).thenReturn(conn);
+
+        CalendarConnectionServiceImpl service = new CalendarConnectionServiceImpl(
+                mock(UserCalendarSubscriptionMapper.class), connectionMapper, syncJobMapper,
+                scheduleMapper, mock(InterviewParticipantMapper.class), mock(SysUserMapper.class),
+                mock(com.ses.mapper.EngineerAccountLinkMapper.class),
+                mock(com.ses.mapper.CustomerContactMapper.class),
+                mock(com.ses.mapper.CustomerMapper.class),
+                mock(com.ses.mapper.ProposalMapper.class),
+                mock(com.ses.mapper.ProjectMapper.class),
+                mock(NotificationService.class),
+                mock(IcsGenerator.class), List.of(new FakeAdapter(null)),
+                Clock.fixed(Instant.parse("2027-01-15T01:00:00Z"), ZoneId.of("Asia/Tokyo")),
+                KEY, "");
+
+        assertEquals(1, service.processSyncJobs(NOW));
+        assertEquals("PENDING", job.getStatus(), "古い結果でSUCCEEDEDにしない");
+        assertEquals(5, job.getCalendarSequence());
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<CalendarSyncJob>>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class);
+        org.mockito.Mockito.verify(syncJobMapper, org.mockito.Mockito.times(2))
+                .update(org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        var first = captor.getAllValues().get(0);
+        assertTrue(first.getSqlSegment().contains("status"), first.getSqlSegment());
+        assertTrue(first.getSqlSegment().contains("calendar_sequence"), first.getSqlSegment());
+        assertTrue(first.getSqlSegment().contains("action"), first.getSqlSegment());
+        assertTrue(first.getParamNameValuePairs().containsValue("PENDING"));
+        assertTrue(first.getParamNameValuePairs().containsValue(5));
+        assertTrue(first.getParamNameValuePairs().containsValue("UPSERT"));
+        // 2回目は新規作成した external_event_id だけを未記録の行に保存する。
+        var second = captor.getAllValues().get(1);
+        assertTrue(second.getSqlSet().contains("external_event_id"), second.getSqlSet());
+        assertTrue(!second.getSqlSet().contains("status"), second.getSqlSet());
+        assertTrue(!second.getSqlSet().contains("calendar_sequence"), second.getSqlSet());
+        assertTrue(second.getSqlSegment().contains("external_event_id IS NULL"), second.getSqlSegment());
+        // 接続側の last_error_kind は消さない。
+        org.mockito.Mockito.verify(connectionMapper, org.mockito.Mockito.never())
+                .update(org.mockito.ArgumentMatchers.isNull(), any());
     }
 
     /** serviceの復号と同じ形（AES-GCM、iv前置）でtokenを作る。 */
