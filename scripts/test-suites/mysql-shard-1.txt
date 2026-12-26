@@ -14,3 +14,4 @@ FlywayV273HealthCheckupMySqlTest
 HiringStatementAndWageMySqlTest
 HealthEditKeepsFieldsMySqlTest
 LaborConcurrentConfirmDeliverMySqlTest
+FlywayV276BpAvailabilityContentHashMySqlTest

@@ -460,6 +460,61 @@ public class BpAvailabilityIngestionServiceImplTest {
         assertFalse(v276.contains("TRIM("));
     }
 
+    /**
+     * #1447（第5回レビュー高1）: V276 の末尾空白除去は、本文途中の長い空白の
+     * 並びで開始位置を1文字ずつずらして試すと二乗の手間になり、MySQL の
+     * regexp_time_limit 超過（ERROR 3699）で migration が失敗する。末尾側の式の
+     * 直前に「直前が空白でない」否定の後読みを付け、SET と WHERE の両方で
+     * 開始位置を並びの先頭だけに絞ること。あわせて、V276 に書かれた式そのものを
+     * 取り出して Java の正規化と結果（＝hash）が一致することを確かめる
+     * （実MySQLでの回填は FlywayV276BpAvailabilityContentHashMySqlTest）。
+     */
+    @Test
+    void V276の末尾空白式は負後読みを持ちJavaの正規化と一致する() throws Exception {
+        String v276 = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V276__bp_availability_ingestion_content_hash.sql"),
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        // SET と WHERE の2か所とも後読み付きで、後読みなしの末尾式が残っていない。
+        assertEquals(2, v276.split("\\(\\?<\\!\\[", -1).length - 1,
+                "否定の後読みはSETとWHEREの両方に必要");
+        assertFalse(v276.contains("]+|["), "後読みなしの末尾空白式が残っている");
+
+        // V276 の式（SQL文字列リテラルなので \\ は1本に戻す）をそのまま使う。
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("'\\^\\[.*\\]\\+\\$',")
+                .matcher(v276);
+        assertTrue(matcher.find(), "V276の正規化式が見つからない");
+        String sqlPattern = matcher.group();
+        sqlPattern = sqlPattern.substring(1, sqlPattern.length() - 2).replace("\\\\", "\\");
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(sqlPattern);
+
+        String[] samples = {
+                "　\t\r\n A.Z Java\r\n70万円 \t\n　",
+                // 本文途中に空白800個（レビューで ERROR 3699 になった形）
+                "A.Z Java" + " ".repeat(800) + "70万円",
+                // 空白80個の行が100行（同上）
+                ("要員 Java" + " ".repeat(80) + "60万円\n").repeat(100),
+                // U+00A0 は strip() の対象外なので前後とも残る
+                "\u00A0A.Z\u00A0",
+                // 全角空白だけの末尾・先頭
+                "　　A.Z Java　　",
+                // 空白だけの本文は空になる（V276 の WHERE で回填対象外）
+                " \t\n　",
+                // 末尾が空白1文字だけ／空白なし
+                "A.Z Java ",
+                "A.Z Java",
+        };
+        for (String sample : samples) {
+            String sqlNormalized = pattern.matcher(
+                    sample.replace("\r\n", "\n").replace('\r', '\n')).replaceAll("");
+            String javaNormalized = BpAvailabilityIngestionServiceImpl.normalizePasteText(sample);
+            assertEquals(javaNormalized, sqlNormalized);
+            assertEquals(BpAvailabilityIngestionServiceImpl.pasteContentHash(javaNormalized),
+                    BpAvailabilityIngestionServiceImpl.pasteContentHash(sqlNormalized));
+        }
+    }
+
     /** #1447: 同一ファイルの再アップロードは保存前に409で止める。 */
     @Test
     void createJob_同一ファイルは保存前に409で止める() {

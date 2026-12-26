@@ -48,6 +48,10 @@ public final class BpAvailabilityTextSupport {
     /** 【要員2】や番号など、人の列挙であることが明示された見出し。 */
     private static final Pattern ENUMERATED_HEADING = Pattern.compile(
             "^[ \\t　]*(?:【[^】]{1,20}】|[①-⑳]|\\(\\d{1,2}\\)|\\d{1,2}[.)、．]|\\d{1,2}人目)");
+    /** 見出しの列挙番号（【要員2】・【2】・丸数字・番号・N人目）。 */
+    private static final Pattern ENUMERATION_NUMBER = Pattern.compile(
+            "^[ \\t　]*(?:【[ \\t　]*(?:要員[ \\t　]*)?([0-9０-９]{1,2})[ \\t　]*】"
+                    + "|([①-⑳])|\\(([0-9]{1,2})\\)|([0-9]{1,2})(?:[.)、．]|人目))");
 
     private BpAvailabilityTextSupport() {
     }
@@ -63,6 +67,10 @@ public final class BpAvailabilityTextSupport {
         }
         String[] lines = text.split("\\R", -1);
         List<Integer> starts = new ArrayList<>();
+        // starts と同じ順序で、各区切りの列挙番号・イニシャル・氏名を保持する。
+        List<Integer> startEnumerations = new ArrayList<>();
+        List<String> startInitials = new ArrayList<>();
+        List<String> startNames = new ArrayList<>();
         java.util.Set<String> seenInitials = new java.util.HashSet<>();
         java.util.Set<String> seenNames = new java.util.HashSet<>();
         boolean afterSignature = false;
@@ -90,10 +98,19 @@ public final class BpAvailabilityTextSupport {
             }
             String initial = headingInitial(line);
             String name = headingName(line);
+            Integer enumeration = enumerationNumber(line);
+            // 番号・丸数字・【要員N】で列挙され、まだ使われていない番号で、
+            // 前の人の区切りにもこの見出しの区切りにも単価・即日がある場合は、
+            // イニシャル・氏名が同じでも別の人として分ける（同イニシャルの
+            // 別人は1通に数人を書くメールでは珍しくない）。番号の無い再掲や
+            // 同じ番号の再掲は、従来どおり同じ人として扱う。
+            boolean distinctEnumerated = isDistinctEnumeratedHeading(lines, i, enumeration,
+                    initial, name, starts, startEnumerations, startInitials, startNames);
             // 同じイニシャル・同じ氏名の見出しが再び現れたら同じ人として扱い、
             // 1人分のメールを2人に分けない。
-            if ((initial != null && seenInitials.contains(initial))
-                    || (name != null && seenNames.contains(name))) {
+            if (!distinctEnumerated
+                    && ((initial != null && seenInitials.contains(initial))
+                        || (name != null && seenNames.contains(name)))) {
                 continue;
             }
             // 署名区間では、列挙やイニシャルが明示され、単価・即日が続く
@@ -106,7 +123,8 @@ public final class BpAvailabilityTextSupport {
             }
             // 同じ人の見出しが続く場合（イニシャル行の直後の氏名行など）は1つの区切りにする。
             // 間に単価・開始時期があれば前の人の本文なので、別の人の区切りとして扱う（#1447）。
-            if (!starts.isEmpty() && i - starts.get(starts.size() - 1) <= 2
+            if (!distinctEnumerated && !starts.isEmpty()
+                    && i - starts.get(starts.size() - 1) <= 2
                     && !hasPriceOrDate(String.join("\n",
                             List.of(lines).subList(starts.get(starts.size() - 1), i)))) {
                 // 同じ人の別表記として記録し、後段の再掲でも分けない。
@@ -116,9 +134,22 @@ public final class BpAvailabilityTextSupport {
                 if (name != null) {
                     seenNames.add(name);
                 }
+                int last = starts.size() - 1;
+                if (enumeration != null && startEnumerations.get(last) == null) {
+                    startEnumerations.set(last, enumeration);
+                }
+                if (initial != null && startInitials.get(last) == null) {
+                    startInitials.set(last, initial);
+                }
+                if (name != null && startNames.get(last) == null) {
+                    startNames.set(last, name);
+                }
                 continue;
             }
             starts.add(i);
+            startEnumerations.add(enumeration);
+            startInitials.add(initial);
+            startNames.add(name);
             if (initial != null) {
                 seenInitials.add(initial);
             }
@@ -195,6 +226,124 @@ public final class BpAvailabilityTextSupport {
         return name.isEmpty() || INITIAL.matcher(name).matches() ? null : name;
     }
 
+    /** 見出しの列挙番号（【要員2】・②・2.・2人目など。無ければ null）。 */
+    private static Integer enumerationNumber(String line) {
+        Matcher matcher = ENUMERATION_NUMBER.matcher(line);
+        if (!matcher.find()) {
+            return null;
+        }
+        if (matcher.group(2) != null) {
+            return matcher.group(2).charAt(0) - '①' + 1;
+        }
+        String digits = matcher.group(1) != null ? matcher.group(1)
+                : matcher.group(3) != null ? matcher.group(3) : matcher.group(4);
+        StringBuilder normalized = new StringBuilder();
+        for (int i = 0; i < digits.length(); i++) {
+            char c = digits.charAt(i);
+            normalized.append(c >= '０' && c <= '９' ? (char) ('0' + c - '０') : c);
+        }
+        return Integer.valueOf(normalized.toString());
+    }
+
+    /**
+     * 列挙番号の付いた見出しが、前の人とは別の人を指すか。まだ使われていない
+     * 番号で、前の区切りにもこの区切りにも単価・即日がある場合だけ別の人と
+     * みなす（番号の無い再掲・同じ番号の再掲は同じ人として残す）。
+     */
+    private static boolean isDistinctEnumeratedHeading(String[] lines, int index,
+            Integer enumeration, String initial, String name, List<Integer> starts,
+            List<Integer> startEnumerations, List<String> startInitials,
+            List<String> startNames) {
+        if (enumeration == null || starts.isEmpty()) {
+            return false;
+        }
+        boolean priorDifferent = false;
+        for (Integer prior : startEnumerations) {
+            if (prior == null) {
+                continue;
+            }
+            if (prior.equals(enumeration)) {
+                return false;
+            }
+            priorDifferent = true;
+        }
+        if (!priorDifferent
+                || !currentSegmentHasPriceOrImmediate(lines, index, enumeration, initial, name)) {
+            return false;
+        }
+        int last = starts.size() - 1;
+        if (segmentHasPriceOrImmediate(lines, starts.get(last), index)) {
+            return true;
+        }
+        // 直前の区切りに単価・即日が無くても、同じイニシャル・氏名の前の
+        // 区切りにあれば、列挙された2人分として扱う。
+        for (int k = 0; k < starts.size(); k++) {
+            boolean sameIdentity = (initial != null && initial.equals(startInitials.get(k)))
+                    || (name != null && name.equals(startNames.get(k)));
+            int to = k + 1 < starts.size() ? starts.get(k + 1) : index;
+            if (sameIdentity && segmentHasPriceOrImmediate(lines, starts.get(k), to)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 見出し行から次の人の見出し・区切り線の手前までに単価・即日があるか。 */
+    private static boolean currentSegmentHasPriceOrImmediate(String[] lines, int from,
+            Integer enumeration, String initial, String name) {
+        for (int i = from; i < lines.length; i++) {
+            if (i > from) {
+                if (SIGNATURE_DIVIDER.matcher(lines[i]).matches()
+                        || CLOSING_LINE.matcher(lines[i]).find()) {
+                    return false;
+                }
+                if (isHeadingLine(lines[i])) {
+                    Integer other = enumerationNumber(lines[i]);
+                    if (other != null && !other.equals(enumeration)) {
+                        return false;
+                    }
+                    String otherInitial = headingInitial(lines[i]);
+                    String otherName = headingName(lines[i]);
+                    if ((initial != null && otherInitial != null
+                                && !initial.equals(otherInitial))
+                            || (name != null && otherName != null
+                                && !name.equals(otherName))) {
+                        return false;
+                    }
+                }
+            }
+            if (lineHasPriceOrImmediate(lines[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean segmentHasPriceOrImmediate(String[] lines, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (lineHasPriceOrImmediate(lines[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 単価・即日の裏付けになる行か（署名の資本金・売上などの金額は除く）。 */
+    private static boolean lineHasPriceOrImmediate(String line) {
+        return line.contains("即日") || lineHasPrice(line);
+    }
+
+    /** 単価の裏付けになる行か（署名の資本金・売上などの金額は除く）。 */
+    private static boolean lineHasPrice(String line) {
+        if (line.contains("単価")) {
+            return true;
+        }
+        if (line.contains("資本金") || line.contains("売上") || line.contains("年商")) {
+            return false;
+        }
+        return PRICE.matcher(line).find();
+    }
+
     /** 見出し行以降に単価または即日があるか（署名区間の要員見出しの裏付け）。 */
     private static boolean hasPriceOrImmediate(String[] lines, int from) {
         for (int i = from; i < lines.length; i++) {
@@ -228,11 +377,18 @@ public final class BpAvailabilityTextSupport {
     /**
      * 区切りを読み取れなくても複数名らしい本文か（#1447）。規則解析は複数名の警告を
      * 出さないため、ラベル・イニシャル・単価の繰り返しから推定する。1人分を誤って
-     * 空欄にしないよう、異なるイニシャルが複数あることを必須にする。
+     * 空欄にしないよう、裏付けの弱い繰り返し（番号の無い同じイニシャルの再掲など）
+     * だけでは複数名にしない。異なるイニシャルが無くても、番号の違う列挙見出しに
+     * それぞれ単価・即日がある場合と、区切り線の後に別の氏名と単価が続く
+     * 場合は複数名とみなす（後者は署名と区別できないため分割はせず、警告で止める）。
      */
     public static boolean looksLikeMultiplePersons(String text) {
         if (text == null || text.isBlank()) {
             return false;
+        }
+        if (hasDistinctEnumeratedHeadingsWithPrice(text)
+                || hasDividerSeparatedNameWithPrice(text)) {
+            return true;
         }
         java.util.Set<String> initials = new java.util.HashSet<>();
         Matcher initialMatcher = INITIAL.matcher(text);
@@ -256,6 +412,72 @@ public final class BpAvailabilityTextSupport {
             prices++;
         }
         return initials.size() >= 3 && prices >= 2;
+    }
+
+    /** 番号の違う列挙見出しが2件以上あり、それぞれに単価・即日が続くか。 */
+    private static boolean hasDistinctEnumeratedHeadingsWithPrice(String text) {
+        String[] lines = text.split("\\R", -1);
+        java.util.Set<Integer> enumerations = new java.util.HashSet<>();
+        for (int i = 0; i < lines.length; i++) {
+            Integer enumeration = enumerationNumber(lines[i]);
+            // 番号付き経歴の項目は人の列挙ではない（分割側の経歴判定と揃える）。
+            if (enumeration == null || !isHeadingLine(lines[i])
+                    || CAREER_LINE.matcher(lines[i]).find()
+                    || (headingInitial(lines[i]) == null && headingName(lines[i]) == null)) {
+                continue;
+            }
+            if (currentSegmentHasPriceOrImmediate(lines, i, enumeration,
+                    headingInitial(lines[i]), headingName(lines[i]))) {
+                enumerations.add(enumeration);
+            }
+        }
+        return enumerations.size() >= 2;
+    }
+
+    /**
+     * 区切り線の後に、線より前とは別の氏名と単価が続くか。署名の氏名と
+     * 区別できないため分割の根拠にはしないが、1人目だけ黙って残さないよう
+     * 複数名の警告の根拠にする。線より前にも単価・即日がある場合だけ数える
+     * （署名の「氏名：山田太郎＋稼働時間」や資本金の金額では警告しない）。
+     */
+    private static boolean hasDividerSeparatedNameWithPrice(String text) {
+        String[] lines = text.split("\\R", -1);
+        java.util.Set<String> namesSeen = new java.util.HashSet<>();
+        java.util.Set<String> namesBeforeDivider = java.util.Set.of();
+        boolean priceSeen = false;
+        boolean priceBeforeDivider = false;
+        boolean afterDivider = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (SIGNATURE_DIVIDER.matcher(line).matches()) {
+                namesBeforeDivider = new java.util.HashSet<>(namesSeen);
+                priceBeforeDivider = priceSeen;
+                afterDivider = true;
+                continue;
+            }
+            String name = isHeadingLine(line) && !isSenderLabelLine(line)
+                    ? headingName(line) : null;
+            if (afterDivider && priceBeforeDivider && name != null
+                    && !namesBeforeDivider.contains(name)) {
+                for (int j = i; j < lines.length; j++) {
+                    if (j > i && (SIGNATURE_DIVIDER.matcher(lines[j]).matches()
+                            || CLOSING_LINE.matcher(lines[j]).find())) {
+                        break;
+                    }
+                    // 線より後は署名区間なので、即日だけでは数えず単価を必須にする。
+                    if (lineHasPrice(lines[j])) {
+                        return true;
+                    }
+                }
+            }
+            if (name != null) {
+                namesSeen.add(name);
+            }
+            if (lineHasPriceOrImmediate(line)) {
+                priceSeen = true;
+            }
+        }
+        return false;
     }
 
     /** 警告文が「複数名が混ざっている」ことを示しているか。 */

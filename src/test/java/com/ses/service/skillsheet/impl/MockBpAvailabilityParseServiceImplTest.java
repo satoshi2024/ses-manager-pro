@@ -183,6 +183,81 @@ class MockBpAvailabilityParseServiceImplTest {
                         + "2. B.Y COBOL案件対応可\n単価60万円、即日").size());
     }
 
+    /** 同じイニシャルでも、丸数字の番号が違い単価が続けば別の人として分ける。 */
+    @Test
+    void splitPersons_丸数字で同じイニシャルの別人を分ける() {
+        List<String> segments = BpAvailabilityTextSupport.splitPersons(
+                "①A.B：Java 5年、単価60万円、即日\n"
+                        + "②C.D：AWS 3年、単価55万円、即日\n"
+                        + "③A.B：COBOL 9年、単価70万円、即日");
+        assertEquals(3, segments.size());
+        assertFalse(segments.get(1).contains("COBOL"));
+        assertFalse(segments.get(1).contains("70万円"));
+        ParsedBpAvailabilityDto third = parser.parse(segments.get(2));
+        assertEquals("A.B", third.getAvailability().getInitialName());
+        assertEquals(700_000L, third.getAvailability().getUnitPrice());
+        assertTrue(third.getAvailability().getSkills().contains("COBOL"));
+    }
+
+    /** 同じイニシャルでも、番号付き見出しで番号が違い単価が続けば分ける。 */
+    @Test
+    void splitPersons_番号付きで同じイニシャルの別人を分ける() {
+        List<String> segments = BpAvailabilityTextSupport.splitPersons(
+                "1. T.K Java 5年、単価60万円、即日\n"
+                        + "2. T.K COBOL 9年、単価70万円、即日");
+        assertEquals(2, segments.size());
+        assertEquals(600_000L, parser.parse(segments.get(0)).getAvailability().getUnitPrice());
+        assertEquals(700_000L, parser.parse(segments.get(1)).getAvailability().getUnitPrice());
+        assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "1. T.K Java 5年、単価60万円、即日\n2. T.K COBOL 9年、単価70万円、即日"));
+    }
+
+    /** 同じイニシャルでも、【要員N】の番号が違い単価が続けば分ける。 */
+    @Test
+    void splitPersons_要員番号で同じイニシャルの別人を分ける() {
+        List<String> segments = BpAvailabilityTextSupport.splitPersons(
+                "【要員1】イニシャル：T.K\nJava 5年、単価60万円、即日\n"
+                        + "【要員2】イニシャル：T.K\nCOBOL 9年、単価70万円、即日");
+        assertEquals(2, segments.size());
+        assertFalse(segments.get(0).contains("COBOL"));
+        assertEquals(700_000L, parser.parse(segments.get(1)).getAvailability().getUnitPrice());
+    }
+
+    /**
+     * 区切り線の後の氏名＋単価は署名と区別できないため分割はしないが、
+     * 1人目だけ黙って残さないよう複数名と推定して警告側に回す。
+     */
+    @Test
+    void splitPersons_区切り線後の氏名は分割せず複数名と推定する() {
+        String text = "氏名：田中太郎\nJava 5年、単価60万円、即日\n"
+                + "------------------------------\n"
+                + "氏名：佐藤花子\nCOBOL 9年、単価70万円、即日";
+        assertTrue(BpAvailabilityTextSupport.splitPersons(text).isEmpty());
+        assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(text));
+        // 署名の氏名（単価・即日が続かない）や資本金の金額では警告しない。
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "氏名：K.S\nJava 6年、単価58万円、即日\n"
+                        + "------------------------------\n"
+                        + "氏名：山田太郎\n稼働時間：9:00～18:00"));
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "氏名：K.S\nJava 6年、単価58万円、即日\n"
+                        + "------------------------------\n"
+                        + "氏名：山田太郎\n資本金：1,000万円"));
+    }
+
+    /** 同じ列挙番号の再掲と、単価・即日の無い列挙見出しは別の人にしない。 */
+    @Test
+    void splitPersons_同じ番号の再掲は分けない() {
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "【要員1】イニシャル：A.B\nJava 5年、単価60万円、即日\n"
+                        + "【要員1】名前：A.B\nAWS 3年、単価75万円、即日").isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. T.K Java 5年、単価60万円、即日\n"
+                        + "2. T.K COBOL 9年").isEmpty());
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "1. T.K Java 5年、単価60万円、即日\n2. T.K COBOL 9年"));
+    }
+
     /** #1447: 区切れない複数名の推定。1人分（相手のイニシャル言及のみ）は複数名にしない。 */
     @Test
     void looksLikeMultiplePersons_推定の境界() {
