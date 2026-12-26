@@ -60,6 +60,10 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
+    /** 見積書など、業務の画面と同じ人にだけ見せる文書の規則（#1507）。未配線のsliceでは開かない（fail-closed）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.document.LinkedDocumentAccess linkedDocumentAccess;
+
     /** サービスリクエスト添付（SERVICE_REQUEST link）のscope解決用。テストスライス互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ServiceRequestMapper serviceRequestMapper;
@@ -341,6 +345,13 @@ public class FileScopeValidationService {
             org.springframework.security.core.Authentication auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
             boolean isAdmin = auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_管理者".equals(a.getAuthority()));
             if (!isAdmin) {
+                // #1507: 台帳の一覧・詳細に出さない種別は、ダウンロードもさせない。
+                java.util.Set<String> hiddenTypes = linkedDocumentAccess == null
+                        ? com.ses.service.document.LinkedDocumentAccess.allRuledDocumentTypes()
+                        : linkedDocumentAccess.hiddenDocumentTypes();
+                if (documentType != null && hiddenTypes.contains(documentType)) {
+                    throw BusinessException.of(403, "error.forbidden");
+                }
                 DocumentLinkMapper linkMapper = documentLinkMapperProvider.getIfAvailable();
                 if (linkMapper != null) {
                     List<DocumentLink> links = linkMapper.selectList(
@@ -405,6 +416,11 @@ public class FileScopeValidationService {
                                         dataScopeService.assertAllowedEngineer(
                                                 resumeIngestion.getConvertedEngineerId());
                                     }
+                                    anyAllowed = true;
+                                    break;
+                                } else if (linkedDocumentAccess != null
+                                        && linkedDocumentAccess.canView(type, targetId, currentTenant())) {
+                                    // #1507: 見積書など。台帳の詳細と同じ規則で渡す。
                                     anyAllowed = true;
                                     break;
                                 }

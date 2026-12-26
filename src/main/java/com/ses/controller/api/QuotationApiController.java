@@ -120,12 +120,8 @@ public class QuotationApiController {
         if (q == null) {
             throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
-        if (dataScopeService.isScoped()) {
-            boolean visible = (q.getCustomerId() != null && dataScopeService.allowedCustomerIds().contains(q.getCustomerId()))
-                    || (q.getEngineerId() != null && dataScopeService.allowedEngineerIds().contains(q.getEngineerId()));
-            if (!visible) {
-                throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
-            }
+        if (!com.ses.service.security.QuotationScope.isVisible(dataScopeService, q)) {
+            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
         return q;
     }

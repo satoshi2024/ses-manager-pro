@@ -654,7 +654,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @Transactional(rollbackFor = Exception.class)
     public void placeLegalHold(Long documentId, boolean hold, String reason) {
         Document doc = getDocumentOrThrow(documentId);
-        assertDocumentAccessAllowed(doc);
+        assertDocumentOperationAllowed(doc);
         int newFlag = hold ? 1 : 0;
         if (Integer.valueOf(newFlag).equals(doc.getLegalHoldFlag())) {
             return;
@@ -669,7 +669,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @Transactional(rollbackFor = Exception.class)
     public DocumentDisposalRequest requestDisposal(Long documentId, String reason) {
         Document doc = getDocumentOrThrow(documentId);
-        assertDocumentAccessAllowed(doc);
+        assertDocumentOperationAllowed(doc);
 
         if (doc.getLegalHoldFlag() != null && doc.getLegalHoldFlag() == 1) {
             throw BusinessException.of(400, "error.document.legalHoldActive");
@@ -1752,6 +1752,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         return com.ses.dto.document.DocumentDetailDTO.builder()
                 // 廃棄申請ボタンの可否は端末時計でなくサーバーの今日で判定する（#1470補足）。
                 .serverToday(LocalDate.now())
+                .operable(isOperable(doc))
                 .disposalRequestId(latestDisposal == null ? null : latestDisposal.getId())
                 .disposalRequestStatus(latestDisposal == null ? null : latestDisposal.getStatus())
                 .id(doc.getId())
@@ -1915,6 +1916,32 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 && customerMapper.selectByIdForTenant(customerId, tenantId) != null;
     }
 
+    /** 見積書など、業務の画面と同じ人にだけ見せる文書の規則（#1507）。未配線のsliceでは見せない（fail-closed）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.document.LinkedDocumentAccess linkedDocumentAccess;
+
+    private Set<String> hiddenLinkedDocumentTypes() {
+        return linkedDocumentAccess == null
+                ? com.ses.service.document.LinkedDocumentAccess.allRuledDocumentTypes()
+                : linkedDocumentAccess.hiddenDocumentTypes();
+    }
+
+    /**
+     * 法的ホールドの設定・解除と廃棄申請の可否。閲覧できることに加え、閲覧とダウンロードだけを開いた種別
+     * （#1507）では管理者に限る。それ以外の種別は、従来どおり閲覧できる人が操作できる。
+     */
+    private void assertDocumentOperationAllowed(Document doc) {
+        assertDocumentAccessAllowed(doc);
+        if (!isOperable(doc)) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+    }
+
+    private static boolean isOperable(Document doc) {
+        return "管理者".equals(SecurityUtils.currentRole())
+                || !com.ses.service.document.LinkedDocumentAccess.isAdminOperatedType(doc.getDocumentType());
+    }
+
     /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.MenuAccessService menuAccessService;
@@ -1951,6 +1978,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         boolean isAdmin = auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_管理者".equals(a.getAuthority()));
         if (isAdmin) {
             return;
+        }
+        // #1507: 一覧に出さない種別は、他のリンク経由でも開かせない。
+        if (hiddenLinkedDocumentTypes().contains(doc.getDocumentType())) {
+            throw BusinessException.of(403, "error.forbidden");
         }
 
         // 種別ごとの規則（ここと呼出し先の private method、FileScopeValidationService）へ SKILL_SHEET を加えるときは、
@@ -2048,6 +2079,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     // FileScope規則（resume-ingestionメニュー保持者＋変換先要員のDataScope）と
                     // 同じ境界で詳細も開き、営業等へは一覧・詳細とも出さない。
                     assertResumeIngestionDocumentAllowed(doc, targetId);
+                    anyAllowed = true;
+                    break;
+                } else if (linkedDocumentAccess != null
+                        && linkedDocumentAccess.canView(type, targetId, currentTenant(null))) {
+                    // #1507: 見積書など。一覧・ダウンロードと同じ規則で開く。
                     anyAllowed = true;
                     break;
                 }
@@ -2368,6 +2404,15 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             wrapper.ne(Document::getDocumentType, "RESUME_INGESTION");
         }
 
+        // #1507: 元の業務画面を開けない人の一覧・件数・CSV・一括ZIPに、見積書などの題名を出さない。
+        Set<String> hiddenLinkedTypes = hiddenLinkedDocumentTypes();
+        if (!hiddenLinkedTypes.isEmpty()) {
+            wrapper.notIn(Document::getDocumentType, hiddenLinkedTypes);
+        }
+        if (linkedDocumentAccess != null && !dataScopeService.isScoped()) {
+            linkedDocumentAccess.excludeOrphans(wrapper, currentTenant(null));
+        }
+
         // NF-09の資産証跡は、既存DataScopeが無効でもAssetScopeServiceを独立した同一境界として適用する。
         if (assetScopeService != null && Set.of("営業", "マネージャー", "要員").contains(role)) {
             List<Long> assetDocumentIds = assetScopeService.getAccessibleAssetDocumentIds(role, SecurityUtils.currentUserId());
@@ -2464,8 +2509,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
         // #850: scope絞り込み中でも、詳細を開ける取込原本（メニュー保持＋変換先scope内）は残す。
         Set<Long> allowedResumeDocIds = allowedResumeIngestionDocumentIds(allowedEngineers);
+        // #1507: 見積書などは、元の業務データが範囲内のものを残す。
+        Set<Long> allowedLinkedDocIds = linkedDocumentAccess == null
+                ? Set.of() : linkedDocumentAccess.visibleDocumentIds(currentTenant(null));
 
-        if (!hasCondition && allowedAcceptanceDocIds.isEmpty() && allowedResumeDocIds.isEmpty()) {
+        if (!hasCondition && allowedAcceptanceDocIds.isEmpty() && allowedResumeDocIds.isEmpty()
+                && allowedLinkedDocIds.isEmpty()) {
             wrapper.eq(Document::getId, -1L);
             return;
         }
@@ -2476,6 +2525,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         List<DocumentLink> links = hasCondition ? documentLinkMapper.selectList(linkWrapper) : List.of();
         Set<Long> allowedDocIds = links.stream().map(DocumentLink::getDocumentId).collect(Collectors.toSet());
         allowedDocIds.addAll(allowedResumeDocIds);
+        allowedDocIds.addAll(allowedLinkedDocIds);
 
         if (allowedDocIds.isEmpty() && allowedAcceptanceDocIds.isEmpty()) {
             wrapper.eq(Document::getId, -1L);
