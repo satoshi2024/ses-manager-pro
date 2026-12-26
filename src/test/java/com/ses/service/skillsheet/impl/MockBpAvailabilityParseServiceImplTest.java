@@ -274,6 +274,24 @@ class MockBpAvailabilityParseServiceImplTest {
                 .isEmpty());
         assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
                 "1. 氏名：T.K\n2. 年齢：30\n3. スキル：Java\n4. 単価：60万円\n5. 開始時期：即日"));
+        // 項目名が一覧に無い書き方（単金・稼動・入場可能日など）でも、
+        // 氏名ラベルで始まる1人分の番号付き項目は分けない（#1447）。
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. スキル：Java\n4. 単金：60万円\n5. 稼動：即日")
+                .isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. 性別：男性\n4. スキル：Java\n5. 単金：60万円\n"
+                        + "6. 稼動開始：4月\n7. 最寄駅：新宿")
+                .isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. スキル：Java\n4. 単価：60万円\n5. 入場可能日：即日")
+                .isEmpty());
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "1. 氏名：T.K\n2. 年齢：30\n3. スキル：Java\n4. 単金：60万円\n5. 稼動：即日"));
+        // 1人ごとに「1. 氏名：」から始まる2人分は、項目行の扱いに巻き込まず分ける。
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名：T.K\n2. 単金：60万円\n3. 稼動：即日\n"
+                        + "1. 氏名：S.A\n2. 単金：70万円\n3. 稼動：即日").size());
         // 「N人目の単価：」も項目行であり、人の見出しではない。
         assertTrue(BpAvailabilityTextSupport.splitPersons(
                 "1人目の単価：60万円\n2人目の単価：70万円").isEmpty());
@@ -316,6 +334,30 @@ class MockBpAvailabilityParseServiceImplTest {
         String text = "①T.K：Java、4月から\n②T.K：COBOL、5月から";
         assertEquals(2, BpAvailabilityTextSupport.splitPersons(text).size());
         assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(text));
+        // 番号付き見出しでも、開始月（4月から・5月から）だけの別人は2人に分ける。
+        String numbered = "1. T.K Java、4月から\n2. T.K COBOL、5月から";
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(numbered).size());
+        assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(numbered));
+    }
+
+    /**
+     * 経歴の年月（2020年4月・2020/4月）は開始月の裏付けにしない。
+     * 本人のイニシャル付き経歴が番号で並ぶ1人分を複数名にしない。
+     */
+    @Test
+    void splitPersons_経歴の年月は開始月の裏付けにしない() {
+        String text = "1. T.K 2020年4月 Java開発\n2. T.K 2021年5月 AWS構築";
+        assertTrue(BpAvailabilityTextSupport.splitPersons(text).isEmpty());
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(text));
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. T.K 2020/4月 Java開発\n2. T.K 2021/5月 AWS構築").isEmpty());
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "1. T.K 2020/4月 Java開発\n2. T.K 2021/5月 AWS構築"));
+        // 2桁月・全角数字でも、年の後の月だけが一致することはない。
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. T.K 2020年12月 Java開発\n2. T.K 2021年11月 AWS構築").isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. T.K ２０２０年４月 Java開発\n2. T.K ２０２１年５月 AWS構築").isEmpty());
     }
 
     /**
