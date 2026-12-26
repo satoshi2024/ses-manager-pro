@@ -2244,6 +2244,10 @@ public class HealthServiceImpl {
                     .eq(DoctorInterview::getTriggerType, trigger)
                     .in(DoctorInterview::getStatus, "BEFORE_NOTICE", "NOTIFIED")
                     .isNull(DoctorInterview::getImplementedDate)
+                    // 古い月の記録へ今の申出を付けない（PR #1486 review 低2）。
+                    // 対象月が直近3か月（当月含む）より古い記録しか無い場合は新しい記録を作る。
+                    .ge(DoctorInterview::getTargetMonth,
+                            java.time.YearMonth.from(today()).minusMonths(2).atDay(1))
                     .eq(stressRoundId != null, DoctorInterview::getStressRoundId, stressRoundId)
                     .orderByDesc(DoctorInterview::getTargetMonth)
                     .orderByDesc(DoctorInterview::getId).last("LIMIT 1"));
@@ -3021,7 +3025,7 @@ public class HealthServiceImpl {
                         .eq(StressCheckGroupAnalysis::getTenantId, tenantId())
                         .eq(StressCheckGroupAnalysis::getRoundId, roundId)) > 0;
         // 様式第6号の2・対象年度・集計日を一緒に出す（#1381）。
-        return new HealthDtos.StressReportView(required, "6の2", round.getFiscalYear(), today(),
+        return new HealthDtos.StressReportView(required, "6の3", round.getFiscalYear(), today(),
                 targets.size(), taken, interviews, groupDone,
                 round.getImplementerQualification(), round.getReportSubmittedDate());
     }

@@ -928,7 +928,50 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmIfDraft(Long documentId) {
-        Document doc = getDocumentForUpdateOrThrow(documentId);
+        confirmIfDraftLocked(getDocumentForUpdateOrThrow(documentId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmIfDraftForRetentionJob(String tenantId, Long documentId) {
+        // 保存期限jobはtenant contextもログイン利用者も持たない。文書行自身のtenantで
+        // 読み直し、請求書の法人照合（ログイン利用者の法人）は行わない（文書行の法人が正）。
+        Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId)
+                .last("FOR UPDATE"));
+        if (doc == null) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        confirmIfDraftLocked(doc);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void extendContractDocumentRetention(String tenantId, Long contractId) {
+        if (tenantId == null || contractId == null) {
+            return;
+        }
+        List<DocumentLink> links = documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
+                .eq(DocumentLink::getTenantId, tenantId)
+                .eq(DocumentLink::getTargetType, "CONTRACT")
+                .eq(DocumentLink::getTargetId, contractId)
+                .orderByAsc(DocumentLink::getDocumentId));
+        for (DocumentLink link : links) {
+            Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                    .eq(Document::getId, link.getDocumentId())
+                    .eq(Document::getTenantId, tenantId)
+                    .eq(Document::getDocumentType, "CONTRACT")
+                    .last("FOR UPDATE"));
+            if (doc != null) {
+                // 確定済みは延ばす方向だけ、下書きは確定して期限を付ける。
+                confirmIfDraftLocked(doc);
+            }
+        }
+    }
+
+    private void confirmIfDraftLocked(Document doc) {
+        Long documentId = doc.getId();
         if ("DRAFT".equals(doc.getStatus())) {
             LocalDate retentionUntil = computeRetentionUntil(doc);
             documentEligibilityService.confirm(doc, retentionUntil);
@@ -937,11 +980,15 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
             // 手動確定済み等で保存期限だけ欠けている場合は、種別の保存年数から補う（#759）。
-            // alignRetention は legal hold 中・既に同日以前の期限では何もしない。
-            if (doc.getRetentionUntil() == null) {
-                LocalDate retentionUntil = computeRetentionUntil(doc);
-                if (retentionUntil != null) {
+            // 契約終了日の延長等で起算日が後ろへ動いた場合は、期限も延ばす方向だけ追随する
+            // （早めることはしない。PR #1486 review 中1）。
+            LocalDate retentionUntil = computeRetentionUntil(doc);
+            if (retentionUntil != null) {
+                if (doc.getRetentionUntil() == null) {
+                    // alignRetention は legal hold 中では何もしない。
                     documentEligibilityService.alignRetention(doc, retentionUntil);
+                } else if (doc.getRetentionUntil().isBefore(retentionUntil)) {
+                    documentEligibilityService.extendRetention(doc, retentionUntil);
                 }
             }
             return;
