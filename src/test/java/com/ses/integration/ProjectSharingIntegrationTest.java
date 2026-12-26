@@ -1,18 +1,27 @@
 package com.ses.integration;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.BaseIntegrationTest;
 import com.ses.config.LoginUser;
 import com.ses.dto.search.GlobalSearchResultDTO;
 import com.ses.entity.Customer;
+import com.ses.entity.Engineer;
 import com.ses.entity.Project;
+import com.ses.entity.Proposal;
 import com.ses.entity.SysUser;
 import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
+import com.ses.mapper.ProposalMapper;
 import com.ses.service.SystemConfigService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.ai.AiGatewayRequest;
+import com.ses.service.ai.copilot.CopilotExecutionContextFactory;
+import com.ses.service.ai.copilot.CopilotFeatureGate;
 import com.ses.service.search.provider.ProjectSearchProvider;
+import com.ses.service.security.LegalEntityContextService;
 import com.ses.service.security.OrganizationScopeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -28,6 +39,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -40,11 +52,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
  * #1505: 案件を社内で共有する。一覧・詳細・要求スキル・ポジション・検索・補完・CSVの範囲が、ロールごとに
- * 全て一致し、他tenantの案件はどこにも出ないことを確かめる。
+ * 全て一致し、他tenantの案件はどこにも出ないこと、範囲外の案件へ自分の要員を提案できることを確かめる。
  */
 @Sql("/sql/engineer-schema-h2.sql")
 class ProjectSharingIntegrationTest extends BaseIntegrationTest {
@@ -65,6 +80,18 @@ class ProjectSharingIntegrationTest extends BaseIntegrationTest {
     private OrganizationScopeService organizationScopeService;
     @MockitoSpyBean
     private SystemConfigService systemConfigService;
+    @MockitoSpyBean
+    private LegalEntityContextService legalEntityContextService;
+    @MockitoBean
+    private CopilotFeatureGate copilotFeatureGate;
+    @Autowired
+    private EngineerMapper engineerMapper;
+    @Autowired
+    private ProposalMapper proposalMapper;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private CopilotExecutionContextFactory contextFactory;
 
     private Long sharedProjectId;
     private Long ownProjectId;
@@ -105,6 +132,96 @@ class ProjectSharingIntegrationTest extends BaseIntegrationTest {
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
         assertThat(statusOf("/api/projects", "要員")).isEqualTo(403);
         assertThat(statusOf("/api/projects/" + sharedProjectId, "要員")).isEqualTo(403);
+    }
+
+    @Test
+    void マネージャーは範囲外の案件へ自分の要員を提案し状態変更と履歴まで通せる() throws Exception {
+        restrictOrganization("マネージャー");
+        Long ownEngineerId = engineer("範囲内 太郎");
+        Long otherEngineerId = engineer("範囲外 花子");
+        when(organizationScopeService.allowedEngineerIds(any())).thenReturn(Set.of(ownEngineerId));
+
+        assertThat(optionIds("/api/projects/options?scope=viewable")).contains(sharedProjectId)
+                .doesNotContain(otherTenantProjectId);
+        assertThat(optionIds("/api/projects/options")).doesNotContain(sharedProjectId);
+
+        String check = "/api/proposals/duplicate-check?projectId=" + sharedProjectId + "&engineerId=";
+        assertThat(statusOf(check + otherEngineerId, "マネージャー")).isEqualTo(404);
+        assertThat(json(check + ownEngineerId, "マネージャー").get("data").size()).isZero();
+        assertThat(send(post("/api/proposals"), proposalBody(otherEngineerId, sharedProjectId))).isEqualTo(404);
+        assertThat(send(post("/api/proposals"), proposalBody(ownEngineerId, otherTenantProjectId))).isEqualTo(404);
+        assertThat(send(post("/api/proposals"), proposalBody(ownEngineerId, sharedProjectId))).isEqualTo(200);
+
+        Long proposalId = proposalMapper.selectList(new QueryWrapper<Proposal>()
+                .eq("engineer_id", ownEngineerId)).get(0).getId();
+        when(organizationScopeService.allowedProposalIds(any())).thenReturn(Set.of(proposalId));
+        assertThat(json(check + ownEngineerId, "マネージャー").get("data").size()).isEqualTo(1);
+        assertThat(send(put("/api/proposals/" + proposalId),
+                proposalBody(ownEngineerId, sharedProjectId))).isEqualTo(200);
+        assertThat(send(put("/api/proposals/" + proposalId + "/status"), "{\"status\":\"見送り\"}")).isEqualTo(200);
+        assertThat(json("/api/engineers/" + ownEngineerId + "/proposal-history", "マネージャー")
+                .at("/data/0/projectId").asLong()).isEqualTo(sharedProjectId);
+        // 案件の編集と、顧客の詳細の範囲は広がらない
+        assertThat(json("/api/projects/" + sharedProjectId, "マネージャー").at("/data/operable").asBoolean()).isFalse();
+    }
+
+    @Test
+    void マネージャーは範囲外の案件で候補を出せて推薦の記録まで成功する() throws Exception {
+        restrictOrganization("マネージャー");
+        doReturn(10L).when(legalEntityContextService).requireCurrentLegalEntityId(any(), any());
+        Long ownEngineerId = engineer("範囲内 太郎");
+        Long otherEngineerId = engineer("範囲外 花子");
+        when(organizationScopeService.allowedEngineerIds(any())).thenReturn(Set.of(ownEngineerId));
+
+        JsonNode result = json("/api/ai/matching/project/" + sharedProjectId, "マネージャー");
+        assertThat(result.get("code").asInt()).as(result.toString()).isEqualTo(200);
+        assertThat(result.at("/data").findValuesAsText("engineerId")).contains(ownEngineerId.toString())
+                .doesNotContain(otherEngineerId.toString());
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_ai_recommendation_item WHERE target_type = 'ENGINEER' AND target_id = ?",
+                Long.class, ownEngineerId)).isEqualTo(1L);
+        assertThat(statusOf("/api/ai/matching/project/" + otherTenantProjectId, "マネージャー")).isEqualTo(404);
+    }
+
+    @Test
+    void 案件を共有するsnapshotはマッチングと提案文だけで経営コパイロットなどは変わらない() {
+        restrictOrganization("マネージャー");
+        when(organizationScopeService.allowedProjectIds(any())).thenReturn(Set.of(ownProjectId));
+        doReturn(10L).when(legalEntityContextService).requireCurrentLegalEntityId(any(), any());
+        SecurityContextHolder.getContext().setAuthentication(user("マネージャー"));
+
+        for (String useCase : List.of(AiGatewayRequest.USE_MATCHING, AiGatewayRequest.USE_PROPOSAL_DRAFT)) {
+            assertThat(contextFactory.createForLegacyAi(useCase).effectiveScopeSnapshot().projectIds()).isNull();
+        }
+        assertThat(contextFactory.createForLegacyAi(AiGatewayRequest.USE_CHAT).effectiveScopeSnapshot().projectIds())
+                .containsExactly(ownProjectId);
+        assertThat(contextFactory.createForLegacyAi(null).effectiveScopeSnapshot().projectIds())
+                .containsExactly(ownProjectId);
+    }
+
+    private List<Long> optionIds(String url) throws Exception {
+        List<Long> ids = new ArrayList<>();
+        json(url, "マネージャー").get("data").forEach(node -> ids.add(node.get("id").asLong()));
+        return ids;
+    }
+
+    private int send(MockHttpServletRequestBuilder request, String body) throws Exception {
+        return mockMvc.perform(request.with(authentication(user("マネージャー"))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getStatus();
+    }
+
+    private static String proposalBody(Long engineerId, Long projectId) {
+        return "{\"engineerId\":" + engineerId + ",\"projectId\":" + projectId + ",\"proposedUnitPrice\":700000}";
+    }
+
+    private Long engineer(String name) {
+        Engineer engineer = new Engineer();
+        engineer.setFullName(name);
+        engineer.setEmploymentType("正社員");
+        engineer.setStatus("Bench");
+        engineer.setLegalEntityId(10L);
+        engineerMapper.insert(engineer);
+        jdbcTemplate.update("UPDATE t_engineer SET tenant_id = 'default' WHERE id = ?", engineer.getId());
+        return engineer.getId();
     }
 
     private void assertSamePopulationEverywhere(String role, Long... expected) throws Exception {
@@ -169,6 +286,8 @@ class ProjectSharingIntegrationTest extends BaseIntegrationTest {
         project.setCustomerId(customer.getId());
         project.setProjectName(name);
         project.setStatus("募集中");
+        // 法人はtenantごとに別。
+        project.setLegalEntityId("default".equals(tenantId) ? 10L : 11L);
         project.setCreatedBy(createdBy);
         projectMapper.insert(project);
         return project.getId();

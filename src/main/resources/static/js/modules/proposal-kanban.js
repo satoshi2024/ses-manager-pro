@@ -348,7 +348,7 @@ function loadSelectOptions() {
             if (current) select.val(current);
         }
     });
-    $.get('/api/projects/options', function(res) {
+    $.get('/api/projects/options?scope=viewable', function(res) {
         if(res.code === 200 && res.data) {
             const select = $('#prop-projectId');
             const current = select.val();

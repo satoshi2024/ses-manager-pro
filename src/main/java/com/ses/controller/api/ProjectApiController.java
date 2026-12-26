@@ -72,15 +72,21 @@ public class ProjectApiController {
 
     /**
      * ドロップダウン用案件一覧（軽量化）
+     *
+     * @param scope {@code viewable} なら見てよい案件（提案・AIマッチング用。#1505）。省略時は契約・見積・注文・配置と
+     *              同じ、組織とDataScopeの範囲
      */
     @GetMapping("/options")
-    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions(@RequestParam(required = false) Long customerId) {
+    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions(
+            @RequestParam(required = false) Long customerId, @RequestParam(required = false) String scope) {
         String tenantId = currentTenant();
-        java.util.Set<Long> allowedProjects = effectiveProjectIds(tenantId);
+        boolean viewable = "viewable".equals(scope);
+        java.util.Set<Long> allowedProjects = viewable
+                ? projectAccessService.viewableOwnedProjectIds() : effectiveProjectIds(tenantId);
         if (allowedProjects.isEmpty()) {
             return ApiResult.success(java.util.Collections.emptyList());
         }
-        if (customerId != null && !effectiveCustomerIds(tenantId).contains(customerId)) {
+        if (customerId != null && !viewable && !effectiveCustomerIds(tenantId).contains(customerId)) {
             return ApiResult.success(java.util.Collections.emptyList());
         }
         java.util.List<com.ses.dto.common.OptionDto> options = projectMapper

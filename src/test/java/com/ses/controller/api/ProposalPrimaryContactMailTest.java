@@ -132,7 +132,7 @@ class ProposalPrimaryContactMailTest {
         ProposalApiController controller = new ProposalApiController(proposalService,
                 mock(OpportunityService.class), mock(EngineerService.class), projectService,
                 customerService, mailService, dataScope, mock(OrganizationScopeService.class),
-                mock(CrmScopeService.class));
+                mock(CrmScopeService.class), mock(com.ses.service.security.ProjectAccessService.class));
         ReflectionTestUtils.setField(controller, "customerContactMapper", contactMapper);
         return new Fixture(controller, mailService, contactMapper);
     }
