@@ -34,6 +34,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -246,6 +247,32 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 .eq(ApprovalAction::getRequestId, requestId));
         return isCurrentApprover(read(request.getRouteSnapshotJson(), RouteSnapshot.class),
                 request, userId, role, actions == null ? List.of() : actions, cache);
+    }
+
+    @Override
+    public Set<Long> visibleRequestIds(Collection<Long> requestIds, Long userId, String role) {
+        if (requestIds == null || userId == null || role == null) {
+            return Set.of();
+        }
+        Set<Long> ids = requestIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        List<ApprovalRequest> requests = requestMapper.selectList(new LambdaQueryWrapper<ApprovalRequest>()
+                .in(ApprovalRequest::getId, ids)
+                .eq(ApprovalRequest::getTenantId, tenant()));
+        if (requests == null || requests.isEmpty()) {
+            return Set.of();
+        }
+        ScopeCheckCache cache = new ScopeCheckCache();
+        cache.roleByUserId.put(userId, role);
+        // 委任は行ごとに引かず一度だけ取る。承認者以外からの委任は approverPath が無視する。
+        List<ApprovalDelegation> delegations = "管理者".equals(role)
+                ? List.of() : validDelegationsToViewer(userId, LocalDate.now());
+        return requests.stream()
+                .filter(request -> isVisible(request, userId, role, delegations, cache))
+                .map(ApprovalRequest::getId)
+                .collect(Collectors.toSet());
     }
 
     private boolean viewMatches(ApprovalRequest request, String view, Long userId) {
@@ -507,6 +534,16 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         if (snapshot == null || snapshot.steps() == null) return false;
         return approverPath(request, snapshot, snapshot.steps(), userId,
                 delegationsToViewer(snapshot.steps(), userId), cache) == ApproverPath.VISIBLE;
+    }
+
+    /** {@link #isVisible(ApprovalRequest, Long, String, ScopeCheckCache)} の、取得済みの委任を使う版（一括判定用）。 */
+    private boolean isVisible(ApprovalRequest request, Long userId, String role,
+                              List<ApprovalDelegation> delegationsToViewer, ScopeCheckCache cache) {
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return true;
+        RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
+        if (snapshot == null || snapshot.steps() == null) return false;
+        return approverPath(request, snapshot, snapshot.steps(), userId,
+                delegationsToViewer, cache) == ApproverPath.VISIBLE;
     }
 
     /**
