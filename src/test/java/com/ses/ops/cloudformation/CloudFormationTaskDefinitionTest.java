@@ -88,6 +88,7 @@ class CloudFormationTaskDefinitionTest {
                 "CalendarGoogleRedirectUri", "https://ses.example.com/integrations/calendar/google/callback",
                 "CalendarMicrosoftEnabled", "true", "CalendarMicrosoftClientId", "microsoft-client-1",
                 "CalendarMicrosoftRedirectUri", "https://ses.example.com/integrations/calendar/microsoft/callback",
+                "CalendarMicrosoftTenant", "tenant.example.com",
                 "PrivacyTrustAnchorFile", "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
                 "ResumeLedgerCopyAlignmentEnabled", "true"};
         // IdP の二段階認証の値は OIDC の時だけ書ける
@@ -364,7 +365,8 @@ class CloudFormationTaskDefinitionTest {
                 expected.putAll(Map.of("CALENDAR_GOOGLE_ENABLED", "true", "CALENDAR_GOOGLE_CLIENT_ID", "google-client-1",
                         "CALENDAR_GOOGLE_REDIRECT_URI", "https://ses.example.com/integrations/calendar/google/callback",
                         "CALENDAR_MICROSOFT_ENABLED", "true", "CALENDAR_MICROSOFT_CLIENT_ID", "microsoft-client-1",
-                        "CALENDAR_MICROSOFT_REDIRECT_URI", "https://ses.example.com/integrations/calendar/microsoft/callback"));
+                        "CALENDAR_MICROSOFT_REDIRECT_URI", "https://ses.example.com/integrations/calendar/microsoft/callback",
+                        "CALENDAR_MICROSOFT_TENANT", "tenant.example.com"));
                 expected.putAll(Map.of("PRIVACY_TRUST_KMS_ANCHOR_FILE", "/app/privacy-trust/trust.json", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE", "7d",
                         "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));

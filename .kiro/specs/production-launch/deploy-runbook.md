@@ -194,10 +194,11 @@
 **面談カレンダー連携を使う場合だけ設定**（#1256。`CALENDAR_GOOGLE_ENABLED` / `CALENDAR_MICROSOFT_ENABLED` の既定はどちらも `false` で、無くても起動する。起動時fail-fastは無い）
 
 - Google: `CALENDAR_GOOGLE_ENABLED=true` と `CALENDAR_GOOGLE_CLIENT_ID`・`CALENDAR_GOOGLE_CLIENT_SECRET`（secret）・`CALENDAR_GOOGLE_REDIRECT_URI`（`https://<host>/integrations/calendar/google/callback`）。scopeは `calendar.app.created` と `calendar.events.freebusy` のみ。社内利用（Internal）なら審査不要。
-- Microsoft: `CALENDAR_MICROSOFT_ENABLED=true` と `CALENDAR_MICROSOFT_CLIENT_ID`・`CALENDAR_MICROSOFT_CLIENT_SECRET`（secret）・`CALENDAR_MICROSOFT_REDIRECT_URI`（`https://<host>/integrations/calendar/microsoft/callback`）・任意で `CALENDAR_MICROSOFT_TENANT`。委任許可 `Calendars.ReadBasic` / `Calendars.ReadWrite`。
-- `CALENDAR_TOKEN_ENCRYPTION_KEY`（secret）: 利用者tokenの暗号鍵。未設定時は `FREEE_TOKEN_ENCRYPTION_KEY` を使う。
+- Microsoft: `CALENDAR_MICROSOFT_ENABLED=true` と `CALENDAR_MICROSOFT_CLIENT_ID`・`CALENDAR_MICROSOFT_CLIENT_SECRET`（secret）・`CALENDAR_MICROSOFT_REDIRECT_URI`（`https://<host>/integrations/calendar/microsoft/callback`）・任意で `CALENDAR_MICROSOFT_TENANT`（既定 `common`。CloudFormation では `30-app.yaml` の `CalendarMicrosoftTenant` parameter で指定する。単一tenantの Entra ID だけを許可する場合は tenant ID か domain を書く）。委任許可 `Calendars.ReadBasic` / `Calendars.ReadWrite`。
+- `CALENDAR_TOKEN_ENCRYPTION_KEY`（secret）: 利用者tokenの暗号鍵。未設定時は `FREEE_TOKEN_ENCRYPTION_KEY` を使う。**prodで Google/Microsoft のどちらかを有効にする場合、空・32文字未満・開発用既定値（`change-me…` / `dev-only…`）では起動しない**（#1481。32文字以上の乱数を設定する）。
 - `APP_BASE_URL`: 購読URL（`/calendar/feed/<token>.ics`）の組み立てに使う公開URL。**本番の雛形（task definition・CloudFormation の `AppBaseUrl` parameter）は空が既定で、空のままでは購読URLが相対pathになり外部のカレンダーから開けない。** 購読URLを発行する前（メール内のリンクに使う場合も含め）に、利用者が到達できる公開origin（例 `https://ses.example.com`。末尾の `/` は付けない）を必ず設定すること。設定し忘れても起動は止まらないため、配備時の確認項目に入れる。
 - 設定が無い環境では接続ボタンが出ず、他の機能は今と同じに動く。
+- **購読URLと入口のアクセスログ（#1480）**: 購読用カレンダーURLは認証不要で開ける代わりに、URL path内のtoken自体が秘密情報である（`/calendar/feed/<token>.ics`）。アプリ本体のログ・監査では伏せ字になるが、**ALB／リバースプロキシ（nginx等）のアクセスログには平文tokenがそのまま残る**。そのため CloudFormation（`30-app.yaml`）は ALB のアクセスログ（`access_logs.s3.enabled`）を明示的に `false` にしている。有効化する場合や、入口に別のプロキシを置く場合は、事前に次を決めて記録すること。(1) ログ保管先（S3 bucket等）の閲覧者を最小限に制限し、購読URLを使える担当者以外が読めないようにする。(2) 保持期間を必要最小限にし、期限後に自動削除する（tokenは利用者が再発行するまで有効なため、保持期間中ずっと漏洩源になる）。(3) 伏せ字できるプロキシでは `/calendar/feed/` 配下のpathを伏せ字にする（nginxの例: `map $request_uri $log_uri { ~^/calendar/feed/ /calendar/feed/[redacted].ics; default $request_uri; }` として `log_format` で `$request` の代わりに `$log_uri` を使う）。(4) ログからtokenが漏れた疑いがある場合は、対象利用者に購読URLの再発行（旧tokenの無効化）を依頼する。
 
 **OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `rule`（規則マッチング・外部送信なし）で、その間は3項目とも空のままで起動する）
 
