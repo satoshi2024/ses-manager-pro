@@ -1980,7 +1980,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             return;
         }
         // #1507: 一覧に出さない種別は、他のリンク経由でも開かせない。
-        if (hiddenLinkedDocumentTypes().contains(doc.getDocumentType())) {
+        if (doc.getDocumentType() != null && hiddenLinkedDocumentTypes().contains(doc.getDocumentType())) {
             throw BusinessException.of(403, "error.forbidden");
         }
 
