@@ -34,6 +34,7 @@ import com.ses.service.MailService;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.compliance.ComplianceDocumentGenerator;
+import com.ses.service.notification.NotificationMessageText;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.storage.DocumentStorage;
 import lombok.RequiredArgsConstructor;
@@ -453,25 +454,28 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
             if (isDelivered(condition.getId()) || isResigned(condition)) {
                 continue;
             }
-            List<String> dueStages = new ArrayList<>();
+            // 当てはまる段階のうち、いちばん新しい1つだけを送る（#1459。
+            // 過ぎた段階まで送ると、同じ版のお知らせが一度に最大3件届く）。
+            String stage = null;
             if (condition.getContractConclusionDate() != null) {
                 LocalDate conclusion = condition.getContractConclusionDate();
-                if (!date.isBefore(conclusion.minusDays(7))) dueStages.add("MINUS_7");
-                if (!date.isBefore(conclusion)) dueStages.add("DAY_0");
-                if (!date.isBefore(conclusion.plusDays(1))) dueStages.add("PLUS_1");
+                if (!date.isBefore(conclusion.plusDays(1))) stage = "PLUS_1";
+                else if (!date.isBefore(conclusion)) stage = "DAY_0";
+                else if (!date.isBefore(conclusion.minusDays(7))) stage = "MINUS_7";
             } else if (condition.getContractStartDate() != null
                     && !condition.getContractStartDate().isAfter(date.plusDays(14))) {
-                dueStages.add("NO_CONCLUSION_APPROACHING");
+                stage = "NO_CONCLUSION_APPROACHING";
             }
-            for (String stage : dueStages) {
-                if (markReminder(condition.getId(), "NOTICE_UNDELIVERED", stage)) {
-                    notifyRole(StatusConstants.ROLE_HR, "LABOR_NOTICE_UNDELIVERED",
-                            "労働条件通知書が未交付です",
-                            "労働条件通知書の交付が確認できていません。台帳を確認してください。",
-                            linkFor(condition),
-                            "LABOR_NOTICE_UNDELIVERED:" + condition.getId() + ":" + stage);
-                    sent++;
-                }
+            if (stage != null && markReminder(condition.getId(), "NOTICE_UNDELIVERED", stage)) {
+                // 宛先はtenant内のHRだけで、台帳で全員の氏名を見られる人なので氏名を入れる。
+                // 賃金などの中身は入れない。
+                notifyRole(StatusConstants.ROLE_HR, "LABOR_NOTICE_UNDELIVERED",
+                        NotificationMessageText.keyForm("notification.title.LABOR_NOTICE_UNDELIVERED"),
+                        NotificationMessageText.keyForm("notification.msg.LABOR_NOTICE_UNDELIVERED",
+                                personName(condition), String.valueOf(condition.getEffectiveFrom())),
+                        linkFor(condition),
+                        "LABOR_NOTICE_UNDELIVERED:" + condition.getId() + ":" + stage);
+                sent++;
             }
         }
         return sent;
@@ -517,6 +521,15 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
             return NotificationLinks.engineerDetail(condition.getEngineerId());
         }
         return NotificationLinks.candidateDetail(condition.getCandidateId());
+    }
+
+    private String personName(LaborCondition condition) {
+        if (condition.getEngineerId() != null) {
+            Engineer engineer = engineerMapper.selectById(condition.getEngineerId());
+            return engineer == null || engineer.getFullName() == null ? "-" : engineer.getFullName();
+        }
+        Candidate candidate = candidateMapper.selectById(condition.getCandidateId());
+        return candidate == null || candidate.getName() == null ? "-" : candidate.getName();
     }
 
     private boolean isDelivered(Long conditionId) {

@@ -29,7 +29,9 @@
 
     <div class="alert alert-warning small" th:text="#{health.notice.noValues}">検査の数値・回答・点数は登録しません。法定外の結果は載せないでください。</div>
     <div id="healthSummary" class="row g-2 mb-3"></div>
-    <div id="healthMain"></div>
+    <div id="healthMain">
+        <div class="text-center text-muted small py-4" th:text="#{common.loading}">読み込み中...</div>
+    </div>
     <div id="healthDetail" class="mt-3"></div>
 </div>
 <th:block layout:fragment="page-js">

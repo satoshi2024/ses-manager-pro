@@ -32,6 +32,16 @@ class GlobalControllerAdviceTest {
         assertEquals("/accounting/integration", advice.currentNavKey(request));
     }
 
+    /** #1458: 登録が漏れた画面は、サイドバーで選択中にならない。 */
+    @Test
+    void 面談と雇用契約の期限と待遇の説明書の画面も解決する() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        for (String path : List.of("/interview", "/labor-contract-deadlines", "/my/treatment-statements")) {
+            request.setRequestURI(path);
+            assertEquals(path, advice.currentNavKey(request));
+        }
+    }
+
     @Test
     void 競合する接頭辞は境界と最長一致で一意に解決する() {
         MockHttpServletRequest request = new MockHttpServletRequest();

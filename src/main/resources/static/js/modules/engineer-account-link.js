@@ -68,7 +68,7 @@
             body: JSON.stringify({ sysUserId: Number(sysUserId) })
         }).then(res => res.json()).then(data => {
             if (data.code === 200) loadAccountLink();
-            else alert(data.message);
+            else Toast.error(data.message);
         });
     };
 
@@ -77,7 +77,7 @@
             method: 'DELETE', headers: SES.csrf.header()
         }).then(res => res.json()).then(data => {
             if (data.code === 200) loadAccountLink();
-            else alert(data.message);
+            else Toast.error(data.message);
         });
     };
 })();

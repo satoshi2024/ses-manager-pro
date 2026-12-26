@@ -23,9 +23,15 @@
             + '</tr></thead><tbody>' + (rows.length ? rows.join('') : '<tr><td colspan="' + headers.length + '" class="text-muted text-center py-3">' + esc(t('common.msg.noData')) + '</td></tr>')
             + '</tbody></table></div>';
     }
+    // 失敗を数秒のお知らせだけで終わらせず、「もう一度」を画面に残す（#1455）。
+    function showLoadFailed() {
+        var box = document.getElementById('profileHealthMain');
+        box.innerHTML = '<div class="text-center small py-4"></div>';
+        SES.listLoadError.show(box.firstChild, 1, load);
+    }
     function load() {
         $.get('/api/profile/health').done(function (res) {
-            if (res.code !== 200) { Toast.error(res.message); return; }
+            if (res.code !== 200) { Toast.error(res.message); showLoadFailed(); return; }
             var data = res.data;
             // 集団分析の閲覧者に指名された人・健康情報の担当者は、対象者として
             // 登録されていなくても開ける結果への入口が要る（#1429）。
@@ -105,7 +111,8 @@
             $('#profileHealthMain').off('submit', '[data-submit-doc]').on('submit', '[data-submit-doc]', function (e) {
                 e.preventDefault();
                 var file = $(this).find('input[type=file]')[0].files[0];
-                if (!file || !file.size || !/\.pdf$/i.test(file.name || '')) {
+                if (!file) { Toast.error(t('health.document.choose')); return; }
+                if (!file.size || !/\.pdf$/i.test(file.name || '')) {
                     Toast.error(t('health.document.pdfOnly')); return;
                 }
                 if (file.size > 10 * 1024 * 1024) { Toast.error(t('health.document.tooLarge')); return; }
@@ -115,7 +122,7 @@
                     method: 'POST', data: fd, processData: false, contentType: false})
                     .done(function () { Toast.success(t('common.msg.saved')); load(); }).fail(failed);
             });
-        }).fail(failed);
+        }).fail(function (xhr) { failed(xhr); showLoadFailed(); });
     }
     $(load);
 }(window, jQuery));

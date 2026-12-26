@@ -535,7 +535,7 @@ function toggleReasonRequired() {
     $('#stage-reason-required').toggleClass('d-none', !requiresReason);
 }
 
-function saveStageChange() {
+function saveStageChange(hiredWithoutConditionConfirmed) {
     const newStage = $('#stage-newStage').val();
     const reason = $('#stage-reason').val();
     const requiresReason = newStage === '不採用' || newStage === '内定辞退';
@@ -547,13 +547,19 @@ function saveStageChange() {
 
     // 労働条件が無いまま「入社」にするときは注意を出す（止めない。#1257）。
     // 一覧の読み込み前は「無い」と決め付けない（#1333と同じ競合）。
-    if (newStage === '入社' && window.LaborConditionCard
+    if (hiredWithoutConditionConfirmed !== true && newStage === '入社' && window.LaborConditionCard
             && LaborConditionCard.isLoaded()
             && !LaborConditionCard.hasConditions()) {
-        if (!window.confirm(SES.i18n.t('laborCondition.hiredWithoutConditionWarning',
-                '労働条件が無いまま入社にします。労働条件通知書の交付漏れに注意してください。'))) {
-            return;
-        }
+        // ブラウザ標準の窓ではなくアプリの確認の窓で出す（#1457）。
+        Swal.fire({
+            icon: 'warning',
+            text: SES.i18n.t('laborCondition.hiredWithoutConditionWarning',
+                '労働条件が無いまま入社にします。労働条件通知書の交付漏れに注意してください。'),
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+        }).then(result => { if (result.isConfirmed) saveStageChange(true); });
+        return;
     }
 
     const data = {
@@ -574,13 +580,7 @@ function saveStageChange() {
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('stageModal')).hide();
                 loadCandidateDetail();
                 if (newStage === '不採用' || newStage === '内定辞退') {
-                    $.get('/api/interviews/future-count', { subjectType: 'CANDIDATE', subjectId: candidateId }, function (r) {
-                        if (r.code === 200 && r.data.count > 0
-                                && confirm(SES.i18n.t('interview.cancelFuturePrompt', '先の面談予定が残っています。一緒に取り消しますか？'))) {
-                            SES.api.post('/api/interviews/cancel-future',
-                                { subjectType: 'CANDIDATE', subjectId: Number(candidateId) });
-                        }
-                    });
+                    SES.interview.confirmCancelFuture('CANDIDATE', candidateId);
                 }
             } else {
                 Toast.error(res.message || SES.i18n.t('error.saveFailed'));

@@ -2998,6 +2998,32 @@ SES.globalSearch = {
     }
 };
 
+// ================== 先の面談予定の取消確認 (#1457) ==================
+// 提案・候補者の段階を終わりにした時、残っている先の面談予定を一緒に取り消すか聞く。
+SES.interview = {
+    /** 窓を閉じ終えたら解決する（失敗しても後続の案内を止めない）。 */
+    confirmCancelFuture: function(subjectType, subjectId) {
+        const id = Number(subjectId);
+        // 面談を見られない人には、段階の変更とは関係のない権限エラーを出さない。
+        return SES.api.get('/api/interviews/future-count', { subjectType: subjectType, subjectId: id },
+            { suppressForbiddenToast: true })
+            .then(function(data) {
+                if (!data || !(data.count > 0)) return null;
+                return Swal.fire({
+                    icon: 'warning',
+                    text: SES.i18n.t('interview.cancelFuturePrompt', '先の面談予定が残っています。一緒に取り消しますか？'),
+                    showCancelButton: true,
+                    confirmButtonText: SES.i18n.t('interview.cancelFuture.confirm', '取り消す'),
+                    cancelButtonText: SES.i18n.t('interview.cancelFuture.keep', '残す')
+                }).then(function(result) {
+                    if (!result || !result.isConfirmed) return null;
+                    return SES.api.post('/api/interviews/cancel-future', { subjectType: subjectType, subjectId: id });
+                });
+            })
+            .catch(function(error) { console.error(error); });
+    }
+};
+
 // ================== 入力途中破棄の注意 (#1234) ==================
 // 登録・編集モーダルに入力したまま Esc・外側クリック・閉じるボタンで閉じたり、
 // ページを読み直したりすると、注意なしに入力が消えていた。共通部品で一括して守る。

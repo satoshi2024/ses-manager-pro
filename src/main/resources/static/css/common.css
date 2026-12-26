@@ -3341,3 +3341,23 @@ input[data-ses-picker-type="datetime-local"] {
 [data-bs-theme="dark"] .content-area h6.text-primary {
     color: #6ea8fe !important;
 }
+
+/* 雇用契約の期限を過ぎた行（#1452）。
+   Bootstrap の table-danger は明るいピンクの固定色で、暗い配色では字とボタンが
+   読めない。薄い赤を重ねるだけにし、氏名は本文の色で出す（明暗とも 4.5 以上）。 */
+.table > tbody > tr.labor-deadline-overdue > td {
+    --bs-table-bg-type: rgba(248, 113, 113, 0.07);
+}
+[data-bs-theme="light"] .table > tbody > tr.labor-deadline-overdue > td {
+    --bs-table-bg-type: rgba(200, 30, 30, 0.06);
+}
+.table > tbody > tr.labor-deadline-overdue > td:first-child {
+    border-left: 3px solid var(--accent-red);
+}
+.table > tbody > tr.labor-deadline-overdue > td:first-child > a {
+    color: var(--text-primary);
+}
+html:not([data-bs-theme="light"]) tr.labor-deadline-overdue .btn-outline-success {
+    --bs-btn-color: #34d399;
+    --bs-btn-border-color: #34d399;
+}

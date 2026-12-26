@@ -7,7 +7,9 @@
  * （window.SES_LANG、ポータルでは <html lang>）に追随する自前のピッカーに
  * 差し替える。入力欄の値は従来どおり ISO 形式
  * （yyyy-MM-dd / yyyy-MM / HH:mm[:ss] / yyyy-MM-ddTHH:mm[:ss]）のまま保持し、
- * 送信値・JS からの読み書きは変えない。手入力も ISO 形式（区切りは - / 可）で受け付ける。
+ * 送信値・JS からの読み書きは変えない。ただし日時の画面表示だけは一覧と同じ
+ * yyyy-MM-dd HH:mm とし、value の読み書きは T 区切りのままにする（#1461）。
+ * 手入力も ISO 形式（区切りは - / 可）で受け付ける。
  * スマホの数字キーパッド（inputmode="numeric"）には : や T が無いため、
  * 区切りなしの連続数字も受ける（date=yyyyMMdd、month=yyyyMM、
  * time=HHmm / Hmm / HHmmss / Hmmss、datetime-local=yyyyMMddHHmm 等）。
@@ -243,6 +245,41 @@
     // イベント単位で素通しする（ハンドラ内で別途発火された change は対象外）。
     var firedChangeEvents = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
 
+    var ISO_DATETIME = /^(\d{4,}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?)$/;
+    var SHOWN_DATETIME = /^(\d{4,}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)$/;
+
+    /**
+     * 日時の欄は「2027-01-04 10:00」と見せ、JS からの value は従来の
+     * 「2027-01-04T10:00」のまま読み書きできるようにする（#1461）。
+     * 保存する側（各画面の JS・unsavedGuard・Swal）を変えずに済むよう、
+     * 欄ごとに value の出入口だけを差し替える。打ちかけの値はそのまま返す。
+     */
+    function showDatetimeWithSpace(input) {
+        var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+        var native = proto && Object.getOwnPropertyDescriptor(proto, 'value');
+        if (!native || !native.get || !native.set) return;
+        var initial = native.get.call(input);
+        Object.defineProperty(input, 'value', {
+            configurable: true,
+            enumerable: true,
+            get: function () {
+                return native.get.call(input).replace(SHOWN_DATETIME, '$1T$2');
+            },
+            set: function (value) {
+                native.set.call(input, value == null ? ''
+                    : String(value).replace(ISO_DATETIME, '$1 $2'));
+            }
+        });
+        // form.reset() で戻る値も同じ見せ方にする。
+        if (input.defaultValue) input.defaultValue = input.defaultValue.replace(ISO_DATETIME, '$1 $2');
+        if (initial) input.value = initial;
+    }
+
+    /** T で手入力された日時も、確定時に画面の形へそろえる。 */
+    function refreshShownValue(input) {
+        if (input.dataset.sesPickerType === 'datetime-local' && input.value) input.value = input.value;
+    }
+
     function setValidity(input, error) {
         input.setCustomValidity(error || '');
         if (error) input.setAttribute('aria-invalid', 'true');
@@ -279,6 +316,7 @@
         var error = validateValue(input, type, normalized);
         var changed = input.value !== normalized;
         if (changed) input.value = normalized;
+        else refreshShownValue(input);
         setValidity(input, error);
         if (changed && !error) fireInputChange(input);
         return !error;
@@ -850,6 +888,7 @@
         if (TYPES.indexOf(type) < 0) return;
         input.dataset.sesPickerType = type;
         input.setAttribute('type', 'text');
+        if (type === 'datetime-local') showDatetimeWithSpace(input);
         input.classList.add('ses-date-input');
         input.setAttribute('autocomplete', 'off');
         // 数字キーパッドには : や T が無いが、区切りなし連続数字
@@ -859,7 +898,7 @@
         if (!input.getAttribute('placeholder')) {
             input.setAttribute('placeholder',
                 { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',
-                  'datetime-local': 'yyyy-MM-ddTHH:mm' }[type]);
+                  'datetime-local': 'yyyy-MM-dd HH:mm' }[type]);
         }
         // #1127: SweetAlert2は開いた直後に入力欄へ自動フォーカスするため、focusで
         // 開くと初期値入りの日付窓（input:'date' + inputValue）でカレンダーが
@@ -943,6 +982,7 @@
         if (normalized !== null && normalized === input.value
                 && !validateValue(input, type, normalized)) {
             setValidity(input, '');
+            refreshShownValue(input);
             return; // 正規化済みの正しい値: 元の change をそのまま通す
         }
         e.preventDefault();

@@ -15,6 +15,7 @@
     let copySourceId = null;
     let receiptDeliveryId = null;
     let legalEntitiesLoaded = false;
+    let legalEntitiesResolved = false;
     let editingPreviousId = null;
     // 一覧の読み込み完了前は「労働条件が無い」と判定しない（#1333）。
     let loaded = false;
@@ -90,6 +91,107 @@
         {name: 'remarks', label: 'laborCondition.remarks', type: 'area'}
     ];
 
+    // 区切りの見出し（#1462）。from は区切りの最初の欄。
+    const SECTIONS = [
+        {id: 'term', from: 'revisionReason', label: 'laborCondition.section.term', fallback: '期間'},
+        {id: 'renewal', from: 'renewalType', label: 'laborCondition.section.renewal', fallback: '更新・無期転換'},
+        {id: 'work', from: 'workplaceInitial', label: 'laborCondition.section.work', fallback: '就業の場所と業務'},
+        {id: 'hours', from: 'workStartTime', label: 'laborCondition.section.hours', fallback: '労働時間・休日・休暇'},
+        {id: 'wage', from: 'wageType', label: 'laborCondition.section.wage', fallback: '賃金'},
+        {id: 'retirement', from: 'retirementAge', label: 'laborCondition.section.retirement', fallback: '退職'},
+        {id: 'other', from: 'socialInsuranceDetail', label: 'laborCondition.section.other', fallback: '保険・窓口・その他'}
+    ];
+    // 有期の時だけ使う欄。
+    const FIXED_TERM_ONLY = ['contractEndDate', 'renewalType', 'renewalCriteria', 'renewalLimitType',
+        'renewalLimitValue', 'renewalLimitExplanationDate', 'conversionOpportunityDetail',
+        'conversionConditionChangeFlag', 'conversionConditionDetail', 'specialExceptionType',
+        'specialExceptionDetail', 'specialExceptionEndDate'];
+
+    function formValue(name) {
+        const el = document.getElementById('lc-' + name);
+        return el && el.value ? String(el.value).trim() : '';
+    }
+
+    /** 確定に必須の欄。サーバーの LaborConditionServiceImpl.validateForConfirm と揃える。 */
+    function requiredFields() {
+        const names = ['revisionReason', 'termType', 'effectiveFrom', 'contractStartDate'];
+        const reason = formValue('revisionReason');
+        if (reason !== 'CHANGE' && reason !== 'MIGRATION') names.push('contractConclusionDate');
+        if (formValue('termType') === 'FIXED_TERM') names.push('contractEndDate');
+        if (!formValue('weeklyScheduledHours')) names.push('workStartTime', 'workEndTime');
+        if (renewalLimitTightened()) names.push('renewalLimitExplanationDate');
+        return names;
+    }
+
+    /** 前の版より更新の上限を新しく付けた・短くしたか（サーバーの renewalLimitTightened と揃える）。 */
+    function renewalLimitTightened() {
+        const previous = editingPreviousId != null ? itemsById[editingPreviousId] : null;
+        const type = formValue('renewalLimitType');
+        if (!previous || !type || type === 'NONE') return false;
+        if (!previous.renewalLimitType || previous.renewalLimitType === 'NONE') return true;
+        const value = formValue('renewalLimitValue');
+        return previous.renewalLimitType === type && previous.renewalLimitValue != null
+            && value !== '' && Number(value) < Number(previous.renewalLimitValue);
+    }
+
+    /** 今の選び方では使わない欄か。 */
+    function notApplicable(name) {
+        if (formValue('termType') === 'INDEFINITE' && FIXED_TERM_ONLY.indexOf(name) >= 0) return true;
+        switch (name) {
+        case 'probationDetail': return formValue('probationFlag') !== '1';
+        case 'renewalLimitValue': return ['', 'NONE'].indexOf(formValue('renewalLimitType')) >= 0;
+        case 'conversionConditionDetail': return formValue('conversionConditionChangeFlag') !== '1';
+        case 'specialExceptionDetail':
+        case 'specialExceptionEndDate': return ['', 'NONE'].indexOf(formValue('specialExceptionType')) >= 0;
+        case 'migrationPaperDeliveredDate':
+        case 'migrationDeliveryMethod': return formValue('revisionReason') !== 'MIGRATION';
+        default: return false;
+        }
+    }
+
+    /** 使わない欄を隠す。値が入っている欄は、気付かずに保存されないよう隠さない。 */
+    function updateVisibility() {
+        const required = requiredFields();
+        const shown = {};
+        let section = null;
+        FIELDS.forEach(function (f) {
+            const start = SECTIONS.find(function (s) { return s.from === f.name; });
+            if (start) section = start.id;
+            const hidden = notApplicable(f.name) && !formValue(f.name) && required.indexOf(f.name) < 0;
+            $('#lc-field-' + f.name).toggleClass('d-none', hidden);
+            if (!hidden) shown[section] = true;
+        });
+        SECTIONS.forEach(function (s) {
+            $('#lc-section-' + s.id).toggleClass('d-none', !shown[s.id]);
+        });
+    }
+
+    /** 必須の印と、確定に足りない項目の数・名前を出す。 */
+    function updateRequired() {
+        const names = requiredFields();
+        FIELDS.forEach(function (f) {
+            $('#lc-req-' + f.name).toggleClass('d-none', names.indexOf(f.name) < 0);
+        });
+        const missing = names.filter(function (name) { return !formValue(name); });
+        $('#lc-missing').toggleClass('text-warning', missing.length > 0)
+            .toggleClass('text-success', missing.length === 0)
+            .text(missing.length
+                ? t2('laborCondition.missingForConfirm',
+                    [missing.length, missing.map(function (name) {
+                        return t(FIELDS.find(function (f) { return f.name === name; }).label, name);
+                    }).join('、')], '確定に足りない項目: {0}件（{1}）')
+                : t('laborCondition.readyForConfirm', '確定に必須の項目はすべて入っています'));
+    }
+
+    /** 誰の労働条件かを窓の題に出す（#1462）。 */
+    function updateTitle() {
+        const name = String($(targetType === 'candidate' ? '#info-name' : '#det-name').text() || '').trim();
+        $('#lc-modal-title').text(name && name !== '-'
+            ? t2('laborCondition.modalTitleFor', [name], '労働条件（{0}）')
+            : t('laborCondition.cardTitle', '労働条件'));
+    }
+
+    function t2(key, args, fallback) { return SES.i18n.t(key, args, fallback); }
     function t(key, fallback) { return SES.i18n.t(key, fallback); }
     function esc(v) { return SES.escapeHtml(v == null ? '' : String(v)); }
 
@@ -123,9 +225,11 @@
     }
 
     function renderError(message) {
+        // 読み込めない時に「まだ登録されていません」と出さず、その場で読み直せるようにする（#1453）。
         $('#labor-condition-list').html(
-            '<li class="list-group-item bg-transparent text-muted small py-3 text-center">'
-            + esc(message || t('laborCondition.empty', '労働条件はまだ登録されていません')) + '</li>');
+            '<li class="list-group-item bg-transparent text-danger small py-3 text-center"><span role="alert">'
+            + esc(message || t('common.listLoadFailed', '読み込めませんでした')) + '</span> '
+            + btn('LaborConditionCard.reload()', t('common.listRetry', 'もう一度')) + '</li>');
     }
 
     function render(data) {
@@ -201,7 +305,11 @@
 
     function buildForm() {
         const container = document.getElementById('lc-fields');
-        if (!container || container.dataset.built) return;
+        if (!container) return;
+        if (container.dataset.built) {
+            loadLegalEntities(); // 前回失敗していれば取り直す
+            return;
+        }
         container.dataset.built = '1';
         container.innerHTML = FIELDS.map(function (f) {
             const cls = 'form-control form-control-dark bg-secondary text-white border-dark';
@@ -230,15 +338,38 @@
                 input = '<input type="' + type + '"' + step + ph + ' id="lc-' + f.name + '" class="' + cls + '">';
             }
             const wide = f.type === 'area' ? 'col-12' : 'col-md-4';
-            return '<div class="' + wide + '"><label class="form-label text-muted small" for="lc-'
-                + f.name + '">' + esc(t(f.label, f.name)) + '</label>' + input + '</div>';
+            const section = SECTIONS.find(function (s) { return s.from === f.name; });
+            const heading = section
+                ? '<h6 class="col-12 text-white fw-bold border-bottom border-secondary pb-1 mt-4 mb-0" id="lc-section-'
+                    + section.id + '">' + esc(t(section.label, section.fallback)) + '</h6>' : '';
+            return heading + '<div class="' + wide + '" id="lc-field-' + f.name
+                + '"><label class="form-label text-muted small" for="lc-'
+                + f.name + '">' + esc(t(f.label, f.name))
+                + ' <span class="text-danger d-none" id="lc-req-' + f.name + '">*</span></label>' + input + '</div>';
         }).join('');
+        container.addEventListener('input', updateRequired);
+        // 打っている途中の欄が消えないよう、隠す判定は選び直した時だけ行う。
+        container.addEventListener('change', function (e) {
+            if (e.target && e.target.tagName === 'SELECT') updateVisibility();
+            updateRequired();
+        });
         ['lc-overtimePremiumRate', 'lc-holidayPremiumRate', 'lc-lateNightPremiumRate']
             .forEach(function (id) {
                 const premium = document.getElementById(id);
                 if (premium) premium.addEventListener('input', checkPremium);
             });
         loadLegalEntities();
+    }
+
+    /** 名前を取れなかった法人は、番号ではなくその旨を出す（#1450）。 */
+    function nameUnresolvedLegalEntity() {
+        const select = document.getElementById('lc-legalEntityId');
+        if (!select) return;
+        Array.from(select.options).forEach(function (o) {
+            if (o.dataset && o.dataset.pending) {
+                o.textContent = t('laborCondition.legalEntityUnknown', '（法人の名前を取得できません）');
+            }
+        });
     }
 
     function loadLegalEntities() {
@@ -251,11 +382,25 @@
                 if (!select || !res.data) return;
                 const current = select.value;
                 res.data.forEach(function (o) {
-                    const option = document.createElement('option');
-                    option.value = o.id; option.textContent = o.name;
-                    select.appendChild(option);
+                    // 先に仮の選択肢があれば、足さずに名前へ直す（#1450）。
+                    let option = Array.from(select.options)
+                        .find(function (x) { return x.value === String(o.id); });
+                    if (!option) {
+                        option = document.createElement('option');
+                        option.value = o.id;
+                        select.appendChild(option);
+                    }
+                    option.textContent = o.name;
+                    delete option.dataset.pending;
                 });
                 if (current) select.value = current;
+                legalEntitiesResolved = true;
+                nameUnresolvedLegalEntity();
+            },
+            error: function () {
+                // 次に窓を開いた時に取り直す。
+                legalEntitiesLoaded = false;
+                nameUnresolvedLegalEntity();
             }
         });
     }
@@ -310,6 +455,13 @@
                     && !Array.from(el.options).some(function (o) { return o.value === value; })) {
                 const option = document.createElement('option');
                 option.value = value; option.textContent = value;
+                if (f.type === 'legalEntity') {
+                    // 名前が届く前に番号を見せない（#1450）。
+                    option.dataset.pending = '1';
+                    option.textContent = legalEntitiesResolved
+                        ? t('laborCondition.legalEntityUnknown', '（法人の名前を取得できません）')
+                        : t('common.loading', '読み込み中...');
+                }
                 el.appendChild(option);
             }
             el.value = value;
@@ -325,6 +477,9 @@
         document.getElementById('lc-allowances').innerHTML =
             allowances.map(allowanceRow).join('');
         checkPremium();
+        updateTitle();
+        updateVisibility();
+        updateRequired();
     }
 
     function checkPremium() {

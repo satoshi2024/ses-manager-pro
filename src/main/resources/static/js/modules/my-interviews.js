@@ -56,9 +56,9 @@
         body.innerHTML = items.map(function (item) {
             return '<tr>'
                 + '<td class="px-3 py-2 small text-nowrap">' + SES.escapeHtml(dateTimeLabel(item)) + '</td>'
-                + '<td class="py-2 small">' + SES.escapeHtml(item.kind ? t('interview.kind.' + item.kind, item.kind) : '-') + '</td>'
-                + '<td class="py-2 small">' + locationLabel(item) + '</td>'
-                + '<td class="px-3 py-2 small">' + SES.escapeHtml(item.status ? t('interview.status.' + item.status, item.status) : '-') + '</td>'
+                + '<td class="py-2 small text-nowrap">' + SES.escapeHtml(item.kind ? t('interview.kind.' + item.kind, item.kind) : '-') + '</td>'
+                + '<td class="py-2 small text-break" style="min-width: 16rem">' + locationLabel(item) + '</td>'
+                + '<td class="px-3 py-2 small text-nowrap">' + SES.escapeHtml(item.status ? t('interview.status.' + item.status, item.status) : '-') + '</td>'
                 + '</tr>';
         }).join('');
     }

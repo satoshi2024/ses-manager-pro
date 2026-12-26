@@ -383,8 +383,7 @@ function openQuotationModal(q) {
                 appendBtn.onclick = () => {
                     const txt = appendText.value.trim();
                     if(!txt) {
-                        if(window.SES && SES.toast) SES.toast.error(SES.i18n.t('quotation.msg.appendRequired'));
-                        else alert(SES.i18n.t('quotation.msg.appendRequired'));
+                        SES.toast.error(SES.i18n.t('quotation.msg.appendRequired'));
                         return;
                     }
                     fetch(`/api/quotations/${q.id}/remarks`, {
@@ -397,8 +396,7 @@ function openQuotationModal(q) {
                             bootstrap.Modal.getInstance(document.getElementById('quotationModal')).hide();
                             loadQuotations(1);
                         } else {
-                            if(window.SES && SES.toast) SES.toast.error(resData.message);
-                            else alert(resData.message);
+                            SES.toast.error(resData.message);
                         }
                     });
                 };

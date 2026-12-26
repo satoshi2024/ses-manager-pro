@@ -11,12 +11,12 @@
     }
     function ok(res, fn) { if (res.code === 200) { fn(res.data); } else { Toast.error(res.message); } }
     function field(id, label, type, value, maxlength) {
-        return '<div class="col-md-3"><label class="form-label small">' + esc(label) + '</label>'
+        return '<div class="col-md-3"><label class="form-label small" for="' + id + '">' + esc(label) + '</label>'
             + '<input class="form-control form-control-sm" id="' + id + '" type="' + (type || 'text') + '" value="' + esc(value || '') + '"'
             + (maxlength ? ' maxlength="' + maxlength + '"' : '') + '></div>';
     }
     function selectField(id, label) {
-        return '<div class="col-md-3"><label class="form-label small">' + esc(label) + '</label>'
+        return '<div class="col-md-3"><label class="form-label small" for="' + id + '">' + esc(label) + '</label>'
             + '<select class="form-select form-select-sm" id="' + id + '"><option value=""></option></select></div>';
     }
     function fillSelect(id, rows, labelOf) {
@@ -28,6 +28,111 @@
         }).join('');
         if (current) { select.value = current; }
     }
+
+    // ---------- 必須の印と検査（#1456） ----------
+    /** 欄に必須の印を付ける。検査は checkRequired が data-required を見て行う。 */
+    function required(html) {
+        return html.replace('</label>', ' <span class="text-danger" aria-hidden="true">*</span></label>')
+            .replace(/<(input|select) class=/, '<$1 data-required="1" aria-required="true" class=');
+    }
+    function nameOf(el) {
+        var labelEl = el.id && document.querySelector('label[for="' + el.id + '"]');
+        return labelEl ? labelEl.firstChild.textContent.trim() : (el.getAttribute('aria-label') || '');
+    }
+    /** 欄を赤くして移動し、理由を出す。直し始めたら赤を消す。 */
+    function rejectFields(elements, message) {
+        elements.forEach(function (el) {
+            $(el).addClass('is-invalid').attr('aria-invalid', 'true')
+                .off('input.required change.required')
+                .on('input.required change.required', function () {
+                    $(elements).removeClass('is-invalid').removeAttr('aria-invalid');
+                });
+        });
+        Toast.error(message);
+        elements[0].focus();
+        return false;
+    }
+    /** 空の必須欄があれば、その名前を出して false を返す。 */
+    function checkRequired(container) {
+        var empty = Array.from(container.querySelectorAll('[data-required]')).filter(function (el) {
+            return !String(el.value || '').trim();
+        });
+        return !empty.length || rejectFields(empty,
+            SES.i18n.t('health.requiredMissing', [empty.map(nameOf).join('、')]));
+    }
+
+    // ---------- 読み込み中と失敗の表示（#1455） ----------
+    function showLoadFailed(id, retry) {
+        var box = document.getElementById(id);
+        if (!box) { return; }
+        box.innerHTML = '<div class="text-center small py-4"></div>';
+        SES.listLoadError.show(box.firstChild, 1, retry);
+    }
+    /** 一覧を取る。空の間は読み込み中を出し、失敗したら「もう一度」を画面に残す。 */
+    function loadInto(id, url, data, retry, render) {
+        var box = document.getElementById(id);
+        if (box && !box.children.length) {
+            box.innerHTML = '<div class="text-center text-muted small py-4">' + esc(t('common.loading')) + '</div>';
+        }
+        get(url, data).done(function (res) {
+            if (res.code === 200) { render(res.data); return; }
+            Toast.error(res.message);
+            showLoadFailed(id, retry);
+        }).fail(function () { showLoadFailed(id, retry); });
+    }
+
+    // ---------- 詳細の入力途中の注意（#1463） ----------
+    // 共通の unsavedGuard は開いている窓だけを見るため、画面の下に出す詳細はここで守る。
+    var detailBaseline = new Map();
+    var leaving = false;
+    function controlValue(el) {
+        if (el.type === 'checkbox') { return el.checked ? '1' : '0'; }
+        if (el.type === 'file') { return String(el.files.length); }
+        return el.value;
+    }
+    function detailControls() {
+        return Array.from(document.querySelectorAll('#healthDetail input, #healthDetail select, #healthDetail textarea'));
+    }
+    function captureDetail() {
+        detailBaseline = new Map(detailControls().map(function (el) { return [el, controlValue(el)]; }));
+    }
+    function clearDetail() { detailBaseline = new Map(); }
+    /** 後から選択肢や初期値が入る欄。触られていなければ、入った値を基準にする。 */
+    function keepClean(el, change) {
+        var clean = el && detailBaseline.has(el) && controlValue(el) === detailBaseline.get(el);
+        change();
+        if (clean) { detailBaseline.set(el, controlValue(el)); }
+    }
+    /** own: これから保存する欄の入れ物（保存されるので、失われる入力には数えない）。 */
+    function dirtyDetail(own) {
+        return detailControls().some(function (el) {
+            return detailBaseline.has(el) && controlValue(el) !== detailBaseline.get(el)
+                && !(own || []).some(function (box) { return box && box.contains(el); });
+        });
+    }
+    /** 詳細を描き直す・離れる操作の前に、保存していない入力があれば聞く。 */
+    function guardDetail(proceed, own) {
+        if (!dirtyDetail(own)) { proceed(); return; }
+        Swal.fire({
+            icon: 'warning', title: t('common.unsaved.title'), text: t('common.unsaved.leaveText'),
+            showCancelButton: true, confirmButtonText: t('common.unsaved.leave'),
+            cancelButtonText: t('common.unsaved.stay')
+        }).then(function (result) { if (result.isConfirmed) { proceed(); } });
+    }
+    $(document).on('click', '#healthTabs a', function (e) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || !dirtyDetail()) { return; }
+        e.preventDefault();
+        var href = this.href;
+        guardDetail(function () { leaving = true; window.location.href = href; });
+    });
+    // ファイルを開く操作では画面は変わらないので、離れる時の注意を出さない。
+    $(document).on('click', 'a[href*="/download"]', function () {
+        leaving = true;
+        setTimeout(function () { leaving = false; }, 1000);
+    });
+    window.addEventListener('beforeunload', function (e) {
+        if (!leaving && dirtyDetail()) { e.preventDefault(); e.returnValue = ''; }
+    });
     function loadWorkplaceOptions(id, value) {
         // 選択肢が取れない権限でも画面自体は開けるよう、ここではエラーを出さない。
         $.get('/api/health-workers/foundation').done(function (res) {
@@ -85,7 +190,8 @@
     }
     // PDF登録の事前確認（#1379）。大きさの理由が分かるようにする。
     function pdfProblem(file) {
-        if (!file || !file.size) { return t('health.document.pdfOnly'); }
+        if (!file) { return t('health.document.choose'); }
+        if (!file.size) { return t('health.document.pdfOnly'); }
         if (file.size > 10 * 1024 * 1024) { return t('health.document.tooLarge'); }
         if (!/\.pdf$/i.test(file.name || '')) { return t('health.document.pdfOnly'); }
         return null;
@@ -127,7 +233,7 @@
 
     // ---------- 対象者・事業場 ----------
     function loadWorkers() {
-        get('/api/health-workers/foundation').done(function (res) { ok(res, function (data) {
+        loadInto('healthMain', '/api/health-workers/foundation', {}, loadWorkers, function (data) {
             var wpRows = (data.workplaces || []).map(function (v) {
                 var w = v.workplace;
                 return '<tr><td>' + esc(w.name) + '</td><td>' + esc(w.address) + '</td><td>' + esc(w.confirmedHeadcount)
@@ -139,7 +245,7 @@
                 '<p class="small text-muted">' + esc(t('health.workplace.headcountNote')) + '</p>'
                 + table([t('health.field.name'), t('health.field.address'), t('health.field.headcount'), t('health.field.workerCount'), t('health.field.physician'), ''], wpRows)
                 + '<form id="wpForm" class="row g-2">'
-                + field('wpName', t('health.field.name'), 'text', '', 200)
+                + required(field('wpName', t('health.field.name'), 'text', '', 200))
                 + field('wpAddress', t('health.field.address'), 'text', '', 500)
                 + field('wpIndustry', t('health.field.industry'), 'text', '', 200) + field('wpHeadcount', t('health.field.headcount'), 'number')
                 + field('wpHeadcountOn', t('health.field.headcountOn'), 'date')
@@ -158,9 +264,9 @@
                             + (p.documentId ? link('/api/health-workers/policies/' + p.id + '/download', t('health.document.open')) : '') + '</td></tr>';
                     }))
                 + '<form id="policyForm" class="row g-2" enctype="multipart/form-data">'
-                + field('polVersion', t('health.field.version')) + field('polDecided', t('health.field.decidedOn'), 'date')
+                + required(field('polVersion', t('health.field.version'))) + required(field('polDecided', t('health.field.decidedOn'), 'date'))
                 + field('polNotified', t('health.field.notifiedOn'), 'date')
-                + '<div class="col-md-3"><label class="form-label small">' + esc(t('health.field.file')) + '</label><input class="form-control form-control-sm" id="polFile" type="file" accept="application/pdf"></div>'
+                + '<div class="col-md-3"><label class="form-label small" for="polFile">' + esc(t('health.field.file')) + '</label><input class="form-control form-control-sm" id="polFile" type="file" accept="application/pdf"></div>'
                 + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button></div></form>');
             html += card(t('health.retention.title'),
                 table([t('health.field.kind'), t('health.field.years'), ''],
@@ -187,12 +293,19 @@
             $('#wpCancel').on('click', function () { loadWorkers(); });
             $('#healthMain').off('click', '[data-save-retention]').on('click', '[data-save-retention]', function () {
                 var kind = $(this).attr('data-save-retention');
+                var yearsInput = $('[data-retention-years="' + kind + '"]')[0];
+                var years = Number(yearsInput.value);
+                if (!Number.isInteger(years) || years < 1 || years > 50) {
+                    rejectFields([yearsInput], t('health.retention.range'));
+                    return;
+                }
                 send('PUT', '/api/health-workers/retention', {
-                    recordKind: kind, retentionYears: Number($('[data-retention-years="' + kind + '"]').val())
+                    recordKind: kind, retentionYears: years
                 }).done(saved(loadWorkers));
             });
             $('#wpForm').on('submit', function (e) {
                 e.preventDefault();
+                if (!checkRequired(this)) { return; }
                 var body = {
                     name: val('wpName'), address: val('wpAddress'), industry: val('wpIndustry'),
                     confirmedHeadcount: num('wpHeadcount'), headcountConfirmedOn: val('wpHeadcountOn'),
@@ -207,17 +320,19 @@
             loadDisposal();
             $('#policyForm').on('submit', function (e) {
                 e.preventDefault();
+                if (!checkRequired(this)) { return; }
                 var fd = new FormData();
                 fd.append('versionLabel', val('polVersion') || '');
                 fd.append('decidedOn', val('polDecided') || '');
                 if (val('polNotified')) { fd.append('notifiedOn', val('polNotified')); }
                 var f = $('#polFile')[0].files[0];
+                if (f && pdfProblem(f)) { Toast.error(pdfProblem(f)); return; }
                 if (f) { fd.append('file', f); }
                 $.ajax({url: '/api/health-workers/policies', method: 'POST', data: fd, processData: false, contentType: false})
                     .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadWorkers(); }); }).fail(failed);
             });
             loadWorkerList(data.workplaces || []);
-        }); });
+        });
     }
     function loadDisposal() {
         get('/api/health-workers/disposal-candidates').done(function (res) { ok(res, function (rows) {
@@ -238,7 +353,13 @@
         }); });
     }
     function loadWorkerList(workplaces) {
-        get('/api/health-workers').done(function (res) { ok(res, function (rows) {
+        // 事業場や方針の保存で読み直しても、書きかけの対象者の入力は消さない（#1463）。
+        if (dirtyDetail()) {
+            fillSelect('wkWorkplaceId', (workplaces || []).map(function (v) { return v.workplace; }),
+                function (w) { return w.name; });
+            return;
+        }
+        loadInto('healthDetail', '/api/health-workers', {}, function () { loadWorkerList(workplaces); }, function (rows) {
             var body = (rows || []).map(function (v) {
                 var w = v.worker;
                 return '<tr><td>' + w.id + '</td><td>' + esc(w.displayName) + '</td><td>' + esc(label('health.workerType.', w.workerType)) + '</td><td>'
@@ -248,11 +369,12 @@
                     + button('btn-outline-primary', 'data-edit-worker="' + w.id + '"', t('common.btn.edit')) + '</td></tr>';
             });
             var html = card(t('health.worker.title'),
-                table(['ID', t('health.field.name'), t('health.field.type'), t('health.tab.checkups'), t('health.tab.stress'), t('health.specific'), ''], body)
-                + '<form id="workerForm" class="row g-2">'
+                table(['ID', t('health.field.workerName'), t('health.field.type'), t('health.tab.checkups'), t('health.tab.stress'), t('health.specific'), ''], body)
+                + '<form id="workerForm" class="row g-2"><div class="col-12 small text-muted"><span class="text-danger" aria-hidden="true">*</span> '
+                + esc(t('health.worker.linkRequired')) + '</div>'
                 + selectField('wkEngineerId', t('health.field.engineerId'))
                 + selectField('wkUserId', t('health.field.userId'))
-                + field('wkName', t('health.field.name')) + field('wkBirth', t('health.field.birthDate'), 'date')
+                + field('wkName', t('health.field.workerName')) + field('wkBirth', t('health.field.birthDate'), 'date')
                 + field('wkHire', t('health.field.hireDate'), 'date')
                 + selectField('wkWorkplaceId', t('health.field.workplaceId'))
                 + field('wkWeekly', t('health.field.weeklyMinutes'), 'number')
@@ -275,6 +397,7 @@
             $('#healthDetail').html(html);
             fillSelect('wkWorkplaceId', (workplaces || []).map(function (v) { return v.workplace; }),
                 function (w) { return w.name; });
+            captureDetail();
             var editingWorker = null;
             var wkFields = {wkEngineerId: 'engineerId', wkUserId: 'userId', wkName: 'displayName', wkBirth: 'birthDate',
                 wkHire: 'hireDate', wkWorkplaceId: 'workplaceId', wkWeekly: 'weeklyScheduledMinutes',
@@ -294,7 +417,7 @@
                         option.value = value; option.textContent = editingWorker.displayName;
                         select.appendChild(option);
                     }
-                    select.value = String(value);
+                    keepClean(select, function () { select.value = String(value); });
                 });
             }
             $.get('/api/autocomplete/engineer-options').done(function (r) {
@@ -308,18 +431,26 @@
             });
             $('#healthDetail').off('click', '[data-edit-worker]').on('click', '[data-edit-worker]', function () {
                 var id = Number($(this).attr('data-edit-worker'));
+                guardDetail(function () { editWorker(id); });
+            });
+            function editWorker(id) {
                 editingWorker = rows.find(function (v) { return v.worker.id === id; }).worker;
                 Object.keys(wkFields).forEach(function (key) { setVal(key, editingWorker[wkFields[key]]); });
                 $('#wkIndefinite').prop('checked', editingWorker.indefiniteFlag === 1);
                 $('#wkSpecific').prop('checked', editingWorker.specificWorkFlag === 1);
                 fillEditingSelects();
+                captureDetail();
                 $('#wkCancel').removeClass('d-none');
                 $('#wkEditing').removeClass('d-none').text(t('health.editing') + ': ' + editingWorker.displayName);
                 document.getElementById('workerForm').scrollIntoView({block: 'start'});
-            });
-            $('#wkCancel').on('click', function () { loadWorkers(); });
+            }
+            $('#wkCancel').on('click', function () { clearDetail(); loadWorkers(); });
             $('#workerForm').on('submit', function (e) {
                 e.preventDefault();
+                if (!val('wkEngineerId') && !val('wkUserId')) {
+                    rejectFields([$('#wkEngineerId')[0], $('#wkUserId')[0]], t('health.worker.linkRequired'));
+                    return;
+                }
                 var body = {
                     engineerId: num('wkEngineerId'), userId: num('wkUserId'), displayName: val('wkName'),
                     birthDate: val('wkBirth'), hireDate: val('wkHire'), workplaceId: num('wkWorkplaceId'),
@@ -336,9 +467,9 @@
                 var request = editingWorker
                     ? send('PUT', '/api/health-workers/' + editingWorker.id, merged(editingWorker, body))
                     : send('POST', '/api/health-workers', body);
-                request.done(saved(loadWorkers));
+                request.done(saved(function () { clearDetail(); loadWorkers(); }));
             });
-        }); });
+        });
     }
 
     // ---------- 健康診断 ----------
@@ -348,7 +479,7 @@
         var year = checkupFilter.fiscalYear || fiscalYear();
         var query = {};
         Object.keys(checkupFilter).forEach(function (key) { if (checkupFilter[key]) { query[key] = checkupFilter[key]; } });
-        get('/api/health-checks', query).done(function (res) { ok(res, function (data) {
+        loadInto('healthMain', '/api/health-checks', query, loadCheckups, function (data) {
             var s = data.summary;
             $('#healthSummary').html([
                 [t('health.summary.unbooked'), s.unbooked], [t('health.summary.overdue'), s.overdue],
@@ -367,28 +498,31 @@
                     + '<td><button class="btn btn-sm btn-outline-primary" data-checkup="' + c.id + '">' + esc(t('common.btn.edit')) + '</button></td></tr>';
             });
             var html = card(t('health.tab.checkups'),
-                '<form id="planForm" class="row g-2 mb-3">'
+                // 計画と絞り込みの欄が続くので、見出しと区切りで分ける（#1460）。
+                '<h6 class="fw-bold small">' + esc(t('health.plan.heading')) + '</h6>'
+                + '<form id="planForm" class="row g-2 mb-3">'
                 + selectField('planWorkplaceId', t('health.field.workplaceId'))
-                + field('planYear', t('health.field.fiscalYear'), 'number', year)
+                + required(field('planYear', t('health.field.fiscalYear'), 'number', year))
                 + selectOf('planType', t('health.field.type'), options(CHECKUP_TYPES, typeLabel), 'PERIODIC')
                 + '<div class="col-md-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('health.plan.preview')) + '</button> '
                 + button('btn-outline-secondary', 'id="specificCandidates"', t('health.plan.specificCandidates')) + '</div></form>'
                 + '<div id="planPreview" class="mb-3"></div>'
+                + '<hr><h6 class="fw-bold small">' + esc(t('health.filter.heading')) + '</h6>'
                 + '<form id="checkupFilterForm" class="row g-2 mb-2">'
                 + field('fltYear', t('health.field.fiscalYear'), 'number', year)
                 + selectField('fltWorkplaceId', t('health.field.workplaceId'))
                 + selectOf('fltStatus', t('health.field.status'), options(CHECKUP_STATUSES, statusLabel, t('health.filter.all')), checkupFilter.status)
                 + selectOf('fltType', t('health.field.type'), options(CHECKUP_TYPES, typeLabel, t('health.filter.all')), checkupFilter.checkupType)
                 + '<div class="col-12"><button class="btn btn-sm btn-outline-primary" type="submit">' + esc(t('health.filter.apply')) + '</button></div></form>'
-                + table(['ID', t('health.field.name'), t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), t('health.field.finding'), t('health.field.opinionDueDate'), t('health.field.submission'), ''], rows)
-                + '<form id="checkupCsvForm" class="row g-2 mt-3"><div class="col-md-4"><label class="form-label small">'
+                + table(['ID', t('health.field.workerName'), t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), t('health.field.finding'), t('health.field.opinionDueDate'), t('health.field.submission'), ''], rows)
+                + '<form id="checkupCsvForm" class="row g-2 mt-3"><div class="col-md-4"><label class="form-label small" for="checkupCsv">'
                 + esc(t('health.csv.import')) + '</label><input class="form-control form-control-sm" id="checkupCsv" type="file" accept=".csv"></div>'
                 + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.csv.preview')) + '</button></div>'
                 + '<div class="col-12 small text-muted" id="checkupCsvHeader"></div></form><div id="checkupCsvPreview"></div>');
             html += card(t('health.report.title'),
                 '<form id="checkupReportForm" class="row g-2">'
-                + selectField('rpWorkplaceId', t('health.field.workplaceId'))
-                + field('rpYear', t('health.field.fiscalYear'), 'number', year)
+                + required(selectField('rpWorkplaceId', t('health.field.workplaceId')))
+                + required(field('rpYear', t('health.field.fiscalYear'), 'number', year))
                 + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('health.report.show')) + '</button></div></form>'
                 + '<div id="checkupReport" class="mt-3"></div>');
             $('#healthMain').html(html);
@@ -397,10 +531,12 @@
             loadWorkplaceOptions('fltWorkplaceId', checkupFilter.workplaceId);
             $('#checkupFilterForm').on('submit', function (e) {
                 e.preventDefault();
-                checkupFilter = {fiscalYear: num('fltYear'), workplaceId: val('fltWorkplaceId'),
-                    status: val('fltStatus'), checkupType: val('fltType')};
-                $('#healthDetail').empty();
-                loadCheckups();
+                guardDetail(function () {
+                    checkupFilter = {fiscalYear: num('fltYear'), workplaceId: val('fltWorkplaceId'),
+                        status: val('fltStatus'), checkupType: val('fltType')};
+                    $('#healthDetail').empty();
+                    loadCheckups();
+                });
             });
             $('#specificCandidates').on('click', function () {
                 get('/api/health-checks/specific-candidates').done(function (r) { ok(r, function (list) {
@@ -409,10 +545,11 @@
             });
             $('#checkupReportForm').on('submit', function (e) {
                 e.preventDefault();
-                if (val('rpWorkplaceId')) { showCheckupReport(num('rpWorkplaceId'), num('rpYear')); }
+                if (checkRequired(this)) { showCheckupReport(num('rpWorkplaceId'), num('rpYear')); }
             });
             $('#planForm').on('submit', function (e) {
                 e.preventDefault();
+                if (!checkRequired(this)) { return; }
                 previewPlan({workplaceId: num('planWorkplaceId'), fiscalYear: num('planYear'), checkupType: val('planType')});
             });
             // 見出しの見本と項目コードを画面に出す（#1374）。
@@ -425,7 +562,7 @@
             $('#checkupCsvForm').on('submit', function (e) {
                 e.preventDefault();
                 var file = $('#checkupCsv')[0].files[0];
-                if (!file) { Toast.error(t('health.csv.import')); return; }
+                if (!file) { Toast.error(t('health.document.choose')); return; }
                 var fd = new FormData();
                 fd.append('file', file);
                 $.ajax({url: '/api/health-checks/import-csv/preview', method: 'POST', data: fd, processData: false, contentType: false})
@@ -436,7 +573,7 @@
                                 + row.itemCount + '</td><td>' + esc(yesNo(row.findingFlag)) + '</td><td>'
                                 + esc(label('health.checkupStatus.', row.existingStatus)) + '</td></tr>';
                         });
-                        $('#checkupCsvPreview').html(table(['ID', t('health.field.name'), t('health.field.takenDate'),
+                        $('#checkupCsvPreview').html(table(['ID', t('health.field.workerName'), t('health.field.takenDate'),
                             t('health.field.institution'), t('health.field.item'), t('health.field.finding'),
                             t('health.csv.existingStatus')], previewRows)
                             + button('btn-primary', 'id="checkupCsvConfirm"', t('health.csv.confirmImport')));
@@ -452,14 +589,14 @@
                     }); }).fail(failed);
             });
             $('#healthMain').off('click', '[data-checkup]').on('click', '[data-checkup]', function () {
-                loadCheckupDetail($(this).attr('data-checkup'), true);
+                guardDetail(function () { loadCheckupDetail($(this).attr('data-checkup'), true); }.bind(this));
             });
-        }); });
+        });
     }
     function workerReasons(title, views, reasonField, alreadyPlannedIds) {
         var planned = alreadyPlannedIds || [];
         return '<h6 class="fw-bold small mt-2">' + esc(title) + ' (' + views.length + ')</h6>'
-            + table([t('health.field.name'), t('health.field.reason')], views.map(function (v) {
+            + table([t('health.field.workerName'), t('health.field.reason')], views.map(function (v) {
                 // 雇入れ時は入社日と、対象年度内かどうかを出す（#1355）。
                 var reason = v[reasonField];
                 var extra = '';
@@ -567,9 +704,12 @@
                         ? ' ' + button('btn-success', 'data-submission="true"', t('health.submission.accept'))
                             + ' ' + button('btn-outline-danger', 'data-submission="false"', t('health.submission.reject'))
                         : '') + '</div>' : '')
-                + '<form id="ckDocForm" class="row g-2 mt-3"><div class="col-md-4"><input class="form-control form-control-sm" id="ckDoc" type="file" accept="application/pdf"></div>'
+                + '<form id="ckDocForm" class="row g-2 mt-3"><div class="col-md-4"><input class="form-control form-control-sm" aria-label="' + esc(t('health.field.file')) + '" id="ckDoc" type="file" accept="application/pdf"></div>'
                 + '<div class="col-md-3"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.document.upload')) + '</button></div></form>');
             $('#healthDetail').html(html);
+            captureDetail();
+            var itemBaseline = {};
+            keepItemBaseline();
             // 一覧の「編集」からは詳細まで動く（#1390）。保存後の読み直しでは動かさない。
             if (scrollToDetail) {
                 document.getElementById('healthDetail').scrollIntoView({block: 'start'});
@@ -582,10 +722,21 @@
                     ok(r, function (defs) {
                         currentDefs = defs || [];
                         $('#ckItems').html(itemTable(currentDefs, entered));
+                        keepItemBaseline();
                     });
                 });
             });
-            $('#ckSave').on('click', function () {
+            /** 項目の表を作り直しても、開いた時の値を基準にして入力途中かを見る（#1463）。 */
+            function keepItemBaseline() {
+                document.querySelectorAll('#ckItems input, #ckItems select').forEach(function (el) {
+                    var key = Object.keys(el.dataset).map(function (name) { return name + ':' + el.dataset[name]; }).join();
+                    if (!(key in itemBaseline)) { itemBaseline[key] = controlValue(el); }
+                    detailBaseline.set(el, itemBaseline[key]);
+                });
+            }
+            var ownFields = [$('#checkupForm')[0], $('#ckItems')[0]];
+            $('#ckSave').on('click', function () { guardDetail(saveCheckup, ownFields); });
+            function saveCheckup() {
                 // 未入力に戻した項目も含めて全部送る。サーバーは一覧に無い項目を消す（#1362）。
                 var items = enteredItems();
                 var checkup = Object.assign({}, c, {
@@ -600,24 +751,26 @@
                 });
                 send('PUT', '/api/health-checks/' + id, {checkup: checkup, items: items})
                     .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadCheckups(); loadCheckupDetail(id); }); });
-            });
-            $('#ckShare').on('click', function () { shareRestriction(c); });
+            }
+            $('#ckShare').on('click', function () { guardDetail(function () { shareRestriction(c); }); });
             $('[data-submission]').on('click', function () {
                 var accept = $(this).attr('data-submission') === 'true';
-                confirmThen(t(accept ? 'health.submission.acceptConfirm' : 'health.submission.rejectConfirm'), function () {
-                    send('POST', '/api/health-checks/' + id + '/confirm-submission', {confirm: accept})
-                        .done(saved(function () { loadCheckups(); loadCheckupDetail(id); }));
+                guardDetail(function () {
+                    confirmThen(t(accept ? 'health.submission.acceptConfirm' : 'health.submission.rejectConfirm'), function () {
+                        send('POST', '/api/health-checks/' + id + '/confirm-submission', {confirm: accept})
+                            .done(saved(function () { loadCheckups(); loadCheckupDetail(id); }));
+                    });
                 });
             });
             $('#ckDocForm').on('submit', function (e) {
                 e.preventDefault();
                 var file = $('#ckDoc')[0].files[0];
                 var problem = pdfProblem(file);
-                if (problem) { Toast.error(problem); return; }
-                var fd = new FormData();
-                fd.append('file', file);
-                $.ajax({url: '/api/health-checks/' + id + '/document', method: 'POST', data: fd, processData: false, contentType: false})
-                    .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadCheckupDetail(id); }); }).fail(failed);
+                if (problem) { rejectFields([$('#ckDoc')[0]], problem); return; }
+                guardDetail(function () {
+                    upload('/api/health-checks/' + id + '/document', file)
+                        .done(saved(function () { loadCheckupDetail(id); }));
+                }, [$('#ckDocForm')[0]]);
             });
         }); });
     }
@@ -651,7 +804,7 @@
         return rows.map(function (r) { return '<tr><th class="fw-normal">' + esc(r[0]) + '</th><td>' + esc(r[1]) + '</td></tr>'; }).join('');
     }
     function reportSubmitForm(submittedDate) {
-        return '<div class="row g-2">' + field('rpSubmitted', t('health.report.submittedDate'), 'date', submittedDate)
+        return '<div class="row g-2" id="rpSubmitBox">' + required(field('rpSubmitted', t('health.report.submittedDate'), 'date', submittedDate))
             + '<div class="col-md-3 align-self-end">' + button('btn-outline-primary', 'id="rpRecord"', t('health.report.record')) + '</div></div>';
     }
     function showCheckupReport(workplaceId, fiscal) {
@@ -675,7 +828,7 @@
                 + (d.reportRequired === true ? reportSubmitForm(d.submittedDate) : '');
             $('#checkupReport').html(html);
             $('#rpRecord').on('click', function () {
-                if (!val('rpSubmitted')) { return; }
+                if (!checkRequired($('#rpSubmitBox')[0])) { return; }
                 send('POST', '/api/health-checks/report-submitted',
                     {workplaceId: workplaceId, fiscalYear: fiscal, submittedDate: val('rpSubmitted')})
                     .done(saved(function () { showCheckupReport(workplaceId, fiscal); }));
@@ -687,7 +840,8 @@
     var candidateMonth = '';
     // afterList: 一覧を描き終えてから詳細を開き直す（先に開くと一覧に上書きされる）。
     function loadInterviews(afterList) {
-        get('/api/doctor-interviews/candidates', candidateMonth ? {month: candidateMonth} : {}).done(function (res) { ok(res, function (candidates) {
+        var retry = function () { loadInterviews(afterList); };
+        loadInto('healthMain', '/api/doctor-interviews/candidates', candidateMonth ? {month: candidateMonth} : {}, retry, function (candidates) {
             var rows = (candidates || []).map(function (c) {
                 return '<tr><td>' + esc(c.workerName) + '</td><td>' + esc(c.month) + '</td><td>'
                     + esc(c.unknownHours ? t('health.hoursUnknown') : duration(c.workedMinutes)) + '</td><td>'
@@ -701,16 +855,22 @@
             $('#healthMain').html(card(t('health.interview.candidates'),
                 '<form id="candidateForm" class="row g-2 mb-2">' + field('cdMonth', t('health.field.month'), 'month', candidateMonth)
                 + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-outline-primary" type="submit">' + esc(t('health.filter.apply')) + '</button></div></form>'
-                + table([t('health.field.name'), t('health.field.month'), t('health.field.workedMinutes'), t('health.field.excessMinutes'), ''], rows)));
+                + table([t('health.field.workerName'), t('health.field.month'), t('health.field.workedMinutes'), t('health.field.excessMinutes'), ''], rows)));
             $('#candidateForm').on('submit', function (e) {
                 e.preventDefault();
-                candidateMonth = val('cdMonth') || '';
-                loadInterviews();
+                guardDetail(function () {
+                    candidateMonth = val('cdMonth') || '';
+                    loadInterviews();
+                });
             });
             $('#healthMain').off('click', '[data-create-interview]').on('click', '[data-create-interview]', function () {
+                var button = this;
+                guardDetail(function () { createInterview(button); });
+            });
+            function createInterview(button) {
                 send('POST', '/api/doctor-interviews/create', {
-                    workerId: Number($(this).attr('data-create-interview')),
-                    month: $(this).attr('data-month'), notifyWorker: true
+                    workerId: Number($(button).attr('data-create-interview')),
+                    month: $(button).attr('data-month'), notifyWorker: true
                 }).done(function (r) { ok(r, function (interview) {
                     // 記録は残るが、アカウントが無く本人へ届いていない場合は
                     // 「保存しました」で済ませず担当者に分かるようにする。
@@ -721,8 +881,8 @@
                     }
                     loadInterviews();
                 }); });
-            });
-            get('/api/doctor-interviews').done(function (r2) { ok(r2, function (list) {
+            }
+            loadInto('healthDetail', '/api/doctor-interviews', {}, retry, function (list) {
                 var body = (list || []).map(function (v) {
                     var i = v.interview;
                     return '<tr><td>' + i.id + '</td><td>' + esc(v.workerName) + '</td><td>' + esc(label('health.trigger.', i.triggerType)) + '</td><td>'
@@ -733,13 +893,14 @@
                         + '<td><button class="btn btn-sm btn-outline-primary" data-interview="' + i.id + '">' + esc(t('common.btn.edit')) + '</button></td></tr>';
                 });
                 $('#healthDetail').html(card(t('health.tab.interviews'),
-                    table(['ID', t('health.field.name'), t('health.field.type'), t('health.field.month'), t('health.field.excessMinutes'), t('health.field.status'), t('health.field.requestedDate'), t('health.field.implementDueDate'), t('health.field.implementedDate'), t('health.field.opinionDueDate'), ''], body)));
+                    table(['ID', t('health.field.workerName'), t('health.field.type'), t('health.field.month'), t('health.field.excessMinutes'), t('health.field.status'), t('health.field.requestedDate'), t('health.field.implementDueDate'), t('health.field.implementedDate'), t('health.field.opinionDueDate'), ''], body)));
                 $('#healthDetail').off('click', '[data-interview]').on('click', '[data-interview]', function () {
-                    loadInterviewDetail($(this).attr('data-interview'));
+                    var button = this;
+                    guardDetail(function () { loadInterviewDetail($(button).attr('data-interview')); });
                 });
                 if (typeof afterList === 'function') { afterList(); }
-            }); });
-        }); });
+            });
+        });
     }
     function loadInterviewDetail(id) {
         get('/api/doctor-interviews/' + id).done(function (res) { ok(res, function (v) {
@@ -777,18 +938,25 @@
                 + '</div></form>');
             $('#healthDetail .iv-detail').remove();
             $('#healthDetail').append($(html).addClass('iv-detail'));
+            captureDetail();
             $('#ivRequested').on('change', function () {
                 if ($(this).val() === '1' && !$('#ivRequestedDate').val()) { $('#ivRequestedDate').val(todayText()); }
             });
             $('#ivDocForm').on('submit', function (e) {
                 e.preventDefault();
                 var file = $('#ivDoc')[0].files[0];
-                if (!file) { return; }
-                upload('/api/doctor-interviews/' + id + '/document', file)
-                    .done(saved(function () { loadInterviewDetail(id); }));
+                var problem = pdfProblem(file);
+                if (problem) { rejectFields([$('#ivDoc')[0]], problem); return; }
+                guardDetail(function () {
+                    upload('/api/doctor-interviews/' + id + '/document', file)
+                        .done(saved(function () { loadInterviewDetail(id); }));
+                }, [$('#ivDocForm')[0]]);
             });
             $('#interviewForm').on('submit', function (e) {
                 e.preventDefault();
+                guardDetail(saveInterview, [this]);
+            });
+            function saveInterview() {
                 // 状態はサーバーが入力内容から決める。
                 var body = merged(i, {
                     status: null, scheduledAt: val('ivScheduled'),
@@ -800,13 +968,13 @@
                 });
                 send('PUT', '/api/doctor-interviews/' + id, body)
                     .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadInterviews(function () { loadInterviewDetail(id); }); }); });
-            });
+            }
         }); });
     }
 
     // ---------- ストレスチェック ----------
     function loadStress(afterList) {
-        get('/api/stress-checks').done(function (res) { ok(res, function (rounds) {
+        loadInto('healthMain', '/api/stress-checks', {}, function () { loadStress(afterList); }, function (rounds) {
             $('#healthDetail').empty();
             var rows = (rounds || []).map(function (v) {
                 var r = v.round;
@@ -818,8 +986,8 @@
             var html = card(t('health.tab.stress'),
                 table(['ID', t('health.field.workplace'), t('health.field.fiscalYear'), t('health.field.status'), t('health.field.finishedDate'), t('health.field.obligation'), t('health.field.missingSteps'), ''], rows)
                 + '<form id="roundForm" class="row g-2">'
-                + selectField('rdWorkplaceId', t('health.field.workplaceId'))
-                + field('rdYear', t('health.field.fiscalYear'), 'number', fiscalYear())
+                + required(selectField('rdWorkplaceId', t('health.field.workplaceId')))
+                + required(field('rdYear', t('health.field.fiscalYear'), 'number', fiscalYear()))
                 + field('rdPolicyNotified', t('health.field.policyNotifiedDate'), 'date')
                 + field('rdOpinionHeard', t('health.field.opinionHeardDate'), 'date')
                 + field('rdOpinionMethod', t('health.field.opinionMethod'), 'text', '', 200)
@@ -837,6 +1005,9 @@
             loadOperators('rdOperator', null);
             $('#roundForm').on('submit', function (e) {
                 e.preventDefault();
+                if (checkRequired(this)) { guardDetail(createRound); }
+            });
+            function createRound() {
                 send('POST', '/api/stress-checks', {
                     workplaceId: num('rdWorkplaceId'), fiscalYear: num('rdYear'),
                     policyNotifiedDate: val('rdPolicyNotified'), opinionHeardDate: val('rdOpinionHeard'),
@@ -846,12 +1017,13 @@
                     periodFrom: val('rdPeriodFrom'), periodTo: val('rdPeriodTo'),
                     resultCustodian: val('rdCustodian'), operatorUserId: num('rdOperator')
                 }).done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStress(); }); });
-            });
+            }
             $('#healthMain').off('click', '[data-round]').on('click', '[data-round]', function () {
-                loadStressDetail($(this).attr('data-round'));
+                var button = this;
+                guardDetail(function () { loadStressDetail($(button).attr('data-round')); });
             });
             if (typeof afterList === 'function') { afterList(); }
-        }); });
+        });
     }
     function loadStressWorkplaces(id) {
         get('/api/stress-checks/workplaces').done(function (res) { ok(res, function (rows) {
@@ -860,8 +1032,10 @@
     }
     function loadOperators(id, current) {
         get('/api/stress-checks/operators').done(function (res) { ok(res, function (rows) {
-            fillSelect(id, rows, function (u) { return u.name; });
-            if (current != null) { $('#' + id).val(String(current)); }
+            keepClean(document.getElementById(id), function () {
+                fillSelect(id, rows, function (u) { return u.name; });
+                if (current != null) { $('#' + id).val(String(current)); }
+            });
         }); });
     }
     function missingText(steps) {
@@ -915,7 +1089,9 @@
         loadOperators('edOperator', r.operatorUserId);
         $('#roundEditForm').on('submit', function (e) {
             e.preventDefault();
-            send('PUT', '/api/stress-checks/' + r.id, edited()).done(saved(reload));
+            guardDetail(function () {
+                send('PUT', '/api/stress-checks/' + r.id, edited()).done(saved(reload));
+            }, [this]);
         });
         $('[data-round-status]').on('click', function () {
             var next = $(this).attr('data-round-status');
@@ -930,15 +1106,20 @@
                 Swal.fire({icon: 'warning', text: t('health.field.missingSteps') + ': ' + missingText(lacking)});
                 return;
             }
-            confirmThen(t(next === 'FINISHED' ? 'health.stress.finishConfirm' : 'health.stress.startConfirm'), function () {
-                send('PUT', '/api/stress-checks/' + r.id, body).done(saved(reload));
-            });
+            guardDetail(function () {
+                confirmThen(t(next === 'FINISHED' ? 'health.stress.finishConfirm' : 'health.stress.startConfirm'), function () {
+                    send('PUT', '/api/stress-checks/' + r.id, body).done(saved(reload));
+                });
+            }, [$('#roundEditForm')[0]]);
         });
         $('#ruleDocForm').on('submit', function (e) {
             e.preventDefault();
             var file = $('#ruleDoc')[0].files[0];
-            if (!file) { return; }
-            upload('/api/stress-checks/' + r.id + '/rule-document', file).done(saved(reload));
+            var problem = pdfProblem(file);
+            if (problem) { rejectFields([$('#ruleDoc')[0]], problem); return; }
+            guardDetail(function () {
+                upload('/api/stress-checks/' + r.id + '/rule-document', file).done(saved(reload));
+            }, [this]);
         });
     }
     function showStressReport(id) {
@@ -957,7 +1138,7 @@
                 + '</tbody></table>' + (d.reportRequired === true ? reportSubmitForm(d.submittedDate) : '');
             $('#stressReport').html(html);
             $('#rpRecord').on('click', function () {
-                if (!val('rpSubmitted')) { return; }
+                if (!checkRequired($('#rpSubmitBox')[0])) { return; }
                 send('POST', '/api/stress-checks/' + id + '/report-submitted', {submittedDate: val('rpSubmitted')})
                     .done(saved(function () { showStressReport(id); }));
             });
@@ -988,32 +1169,34 @@
                         : g.documentId ? '<span class="small text-muted">' + esc(t('health.stress.groupDocumentRegistered')) + '</span>' : '')
                     + viewerRows
                     + '<form class="row g-1 mt-1" data-group-doc="' + g.id + '">'
-                    + '<div class="col-auto"><input class="form-control form-control-sm" type="file" accept="application/pdf" data-group-file="' + g.id + '"></div>'
+                    + '<div class="col-auto"><input class="form-control form-control-sm" type="file" accept="application/pdf" aria-label="' + esc(t('health.field.file')) + '" data-group-file="' + g.id + '"></div>'
                     + '<div class="col-auto"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.document.upload')) + '</button></div></form>'
                     + '<form class="row g-1 mt-1" data-group-viewer="' + g.id + '">'
-                    + '<div class="col-auto"><select class="form-select form-select-sm" data-viewer-user="' + g.id + '"><option value=""></option></select></div>'
-                    + '<div class="col-auto"><input class="form-control form-control-sm" type="date" data-viewer-expires="' + g.id + '" aria-label="' + esc(t('health.field.expiresOn')) + '"></div>'
+                    + '<div class="col-auto"><select class="form-select form-select-sm" data-required="1" aria-required="true" aria-label="' + esc(t('health.stress.viewers')) + '" data-viewer-user="' + g.id + '"><option value=""></option></select></div>'
+                    + '<div class="col-auto"><input class="form-control form-control-sm" type="date" data-required="1" aria-required="true" data-viewer-expires="' + g.id + '" aria-label="' + esc(t('health.field.expiresOn')) + '"></div>'
                     + '<div class="col-auto"><button class="btn btn-sm btn-outline-primary" type="submit">' + esc(t('health.stress.grantViewer')) + '</button></div></form>'
                     + '</td></tr>';
             });
-            var html = card(t('health.tab.stress') + ' #' + id,
+            // どの事業場の何年度かを題に出す（#1460）。
+            var html = card(t('health.tab.stress') + ' ' + SES.i18n.t('health.stress.roundTitle', [v.workplaceName || '', v.round.fiscalYear]) + ' #' + id,
                 roundEditForm(v) + '<div class="mb-2"><button class="btn btn-sm btn-outline-primary" id="stConfirm">' + esc(t('health.stress.confirmTargets')) + '</button> '
                 + '<button class="btn btn-sm btn-outline-primary" id="stInvite">' + esc(t('health.stress.invite')) + '</button> '
                 + '<button class="btn btn-sm btn-outline-secondary" id="stRemind">' + esc(t('health.stress.remind')) + '</button></div>'
-                + table(['ID', t('health.field.name'), t('health.field.invitedDate'), t('health.field.taken'), t('health.field.takenDate'), t('health.field.reminders')], targetRows)
-                + '<form id="stressCsvForm" class="row g-2 mt-2"><div class="col-md-4"><input class="form-control form-control-sm" id="stressCsv" type="file" accept=".csv"></div>'
+                + table(['ID', t('health.field.workerName'), t('health.field.invitedDate'), t('health.field.taken'), t('health.field.stressTakenDate'), t('health.field.reminders')], targetRows)
+                + '<form id="stressCsvForm" class="row g-2 mt-2"><div class="col-md-4"><input class="form-control form-control-sm" aria-label="' + esc(t('health.csv.import')) + '" id="stressCsv" type="file" accept=".csv"></div>'
                 + '<div class="col-md-3"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.csv.import')) + '</button></div></form>'
                 + '<h6 class="fw-bold mt-3">' + esc(t('health.stress.groupAnalysis')) + '</h6>'
                 + table([t('health.field.groupName'), t('health.field.takenCount'), t('health.field.improvementNote'), ''], groupRows)
                 + '<form id="groupForm" class="row g-2">'
-                + field('gaName', t('health.field.groupName'), 'text', '', 300)
-                + field('gaCount', t('health.field.takenCount'), 'number')
+                + required(field('gaName', t('health.field.groupName'), 'text', '', 300))
+                + required(field('gaCount', t('health.field.takenCount'), 'number'))
                 + field('gaNote', t('health.field.improvementNote'), 'text', '', 10000)
-                + '<div class="col-md-3"><label class="form-label small">' + esc(t('health.field.file')) + '</label>'
+                + '<div class="col-md-3"><label class="form-label small" for="gaFile">' + esc(t('health.field.file')) + '</label>'
                 + '<input class="form-control form-control-sm" id="gaFile" type="file" accept="application/pdf"></div>'
                 + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button></div></form>'
                 + '<h6 class="fw-bold mt-3">' + esc(t('health.report.title')) + '</h6><div id="stressReport"></div>');
             $('#healthDetail').html(html);
+            captureDetail();
             bindRoundEdit(v);
             showStressReport(id);
             // 送った人数・上限で送らなかった人数を出す（#1419）。0人のときも出す。
@@ -1029,26 +1212,33 @@
                     loadStressDetail(id);
                 }); };
             }
-            $('#stConfirm').on('click', function () {
+            $('#stConfirm').on('click', function () { guardDetail(confirmTargets); });
+            function confirmTargets() {
                 send('POST', '/api/stress-checks/' + id + '/confirm-targets', {})
                     .done(function (r) { ok(r, function (result) {
                         Toast.success(SES.i18n.t('health.stress.targetsConfirmed', [result.created]));
                         loadStressDetail(id);
                     }); });
-            });
+            }
             $('#stInvite').on('click', function () {
-                send('POST', '/api/stress-checks/' + id + '/invite', {}).done(inviteDone(false));
+                guardDetail(function () {
+                    send('POST', '/api/stress-checks/' + id + '/invite', {}).done(inviteDone(false));
+                });
             });
             $('#stRemind').on('click', function () {
-                send('POST', '/api/stress-checks/' + id + '/invite', {reminderOnly: true})
-                    .done(inviteDone(true));
+                guardDetail(function () {
+                    send('POST', '/api/stress-checks/' + id + '/invite', {reminderOnly: true})
+                        .done(inviteDone(true));
+                });
             });
             $('#stressCsvForm').on('submit', function (e) {
                 e.preventDefault();
-                var fd = new FormData();
-                fd.append('file', $('#stressCsv')[0].files[0]);
-                $.ajax({url: '/api/stress-checks/' + id + '/import-csv', method: 'POST', data: fd, processData: false, contentType: false})
-                    .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); }).fail(failed);
+                var file = $('#stressCsv')[0].files[0];
+                if (!file) { rejectFields([$('#stressCsv')[0]], t('health.document.choose')); return; }
+                guardDetail(function () {
+                    upload('/api/stress-checks/' + id + '/import-csv', file)
+                        .done(saved(function () { loadStressDetail(id); }));
+                }, [this]);
             });
             $.get('/api/autocomplete/assignable-users').done(function (r) {
                 if (r.code !== 200) { return; }
@@ -1062,13 +1252,14 @@
                 form.addEventListener('submit', function (e) {
                     e.preventDefault();
                     var analysisId = form.getAttribute('data-group-doc');
-                    var file = document.querySelector('[data-group-file="' + analysisId + '"]').files[0];
-                    if (!file) { return; }
-                    var fd = new FormData();
-                    fd.append('file', file);
-                    $.ajax({url: '/api/stress-checks/group-analyses/' + analysisId + '/document',
-                        method: 'POST', data: fd, processData: false, contentType: false})
-                        .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); }).fail(failed);
+                    var input = document.querySelector('[data-group-file="' + analysisId + '"]');
+                    var file = input.files[0];
+                    var problem = pdfProblem(file);
+                    if (problem) { rejectFields([input], problem); return; }
+                    guardDetail(function () {
+                        upload('/api/stress-checks/group-analyses/' + analysisId + '/document', file)
+                            .done(saved(function () { loadStressDetail(id); }));
+                    }, [form]);
                 });
             });
             document.querySelectorAll('[data-group-viewer]').forEach(function (form) {
@@ -1077,24 +1268,33 @@
                     var analysisId = form.getAttribute('data-group-viewer');
                     var userId = document.querySelector('[data-viewer-user="' + analysisId + '"]').value;
                     var expiresOn = document.querySelector('[data-viewer-expires="' + analysisId + '"]').value;
-                    if (!userId || !expiresOn) { return; }
-                    send('POST', '/api/stress-checks/group-analyses/' + analysisId + '/viewers',
-                        {userId: Number(userId), expiresOn: expiresOn})
-                        .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); });
+                    if (!checkRequired(form)) { return; }
+                    guardDetail(function () {
+                        send('POST', '/api/stress-checks/group-analyses/' + analysisId + '/viewers',
+                            {userId: Number(userId), expiresOn: expiresOn})
+                            .done(saved(function () { loadStressDetail(id); }));
+                    }, [form]);
                 });
             });
             document.querySelectorAll('[data-revoke-viewer]').forEach(function (btn) {
                 btn.addEventListener('click', function () {
                     var parts = btn.getAttribute('data-revoke-viewer').split(':');
-                    confirmThen(t('health.stress.revokeViewerConfirm'), function () {
-                        send('DELETE', '/api/stress-checks/group-analyses/' + parts[0] + '/viewers/' + parts[1], {})
-                            .done(function (r) { ok(r, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); });
+                    guardDetail(function () {
+                        confirmThen(t('health.stress.revokeViewerConfirm'), function () {
+                            send('DELETE', '/api/stress-checks/group-analyses/' + parts[0] + '/viewers/' + parts[1], {})
+                                .done(saved(function () { loadStressDetail(id); }));
+                        });
                     });
                 });
             });
             $('#groupForm').on('submit', function (e) {
                 e.preventDefault();
                 var file = $('#gaFile')[0].files[0];
+                if (!checkRequired(this)) { return; }
+                if (file && pdfProblem(file)) { rejectFields([$('#gaFile')[0]], pdfProblem(file)); return; }
+                guardDetail(function () { saveGroup(file); }, [this]);
+            });
+            function saveGroup(file) {
                 send('POST', '/api/stress-checks/' + id + '/group-analyses', {
                     groupName: val('gaName'), takenCount: num('gaCount'),
                     improvementNote: val('gaNote')
@@ -1108,7 +1308,7 @@
                         method: 'POST', data: fd, processData: false, contentType: false})
                         .done(function (r2) { ok(r2, function () { Toast.success(t('common.msg.saved')); loadStressDetail(id); }); }).fail(failed);
                 }); });
-            });
+            }
         }); });
     }
 

@@ -14,6 +14,8 @@ const MESSAGES = {
   'laborCondition.continuousStartDate': '通算開始日',
   'laborCondition.salaryRaiseFlag': '昇給の有無',
   'laborCondition.laborDifference': '労働条件と食い違う項目があります',
+  'laborCondition.missingForConfirm': '確定に足りない項目: {0}件（{1}）',
+  'laborCondition.modalTitleFor': '労働条件（{0}）',
   'laborCondition.createForOffer': '労働条件を作る'
 };
 
@@ -274,6 +276,75 @@ async function main() {
     await new Promise(r => setImmediate(r));
     assert.ok(env.ajaxCalls.some(c => c.method === 'DELETE'),
       '確認後に削除APIを呼ぶ');
+  }
+
+  // ===== #1450 法人の名前 + #1453 失敗表示 + #1462 区切り・必須・題 =====
+  {
+    const env = makeSandbox();
+    env.run('labor-condition.js');
+    env.runReady();
+    env.ajaxCalls.splice(0)[0].error({ responseJSON: null });
+    const failedHtml = env.jqStub('#labor-condition-list').htmlValue;
+    assert.ok(failedHtml.includes('読み込めませんでした') && failedHtml.includes('reload()'),
+      '失敗は理由と「もう一度」を出す');
+    assert.ok(!failedHtml.includes('まだ登録されていません'), '失敗を「無い」と言わない');
+
+    env.sandbox.LaborConditionCard.reload();
+    env.respond('/api/labor-conditions?engineerId=',
+      { canEdit: true, items: [item], dispatchDifferences: [] });
+    env.jqStub('#det-name').textValue = '架空 太郎';
+    const select = env.element('lc-legalEntityId');
+    select.tagName = 'SELECT';
+    const originalCreate = env.sandbox.document.createElement;
+    env.sandbox.document.createElement = () => ({ ...originalCreate(), dataset: {} });
+    select.appendChild = option => { select.options.push(option); };
+    env.sandbox.LaborConditionCard.openEdit(5); // 法人なしの版
+    const lastHidden = id => {
+      const toggles = env.jqStub(id).toggles.filter(x => x[0] === 'd-none');
+      return toggles[toggles.length - 1][1];
+    };
+    assert.strictEqual(env.jqStub('#lc-modal-title').textValue, '労働条件（{0}）'.replace('{0}', '架空 太郎'));
+    assert.strictEqual(lastHidden('#lc-field-contractEndDate'), true, '無期では契約終了日を出さない');
+    assert.strictEqual(lastHidden('#lc-section-renewal'), true, '欄が無い区切りは見出しも出さない');
+    assert.strictEqual(lastHidden('#lc-req-contractConclusionDate'), true, '変更の版では締結日は必須でない');
+    const fields = env.element('lc-fields').innerHTML;
+    assert.strictEqual((fields.match(/id="lc-section-/g) || []).length, 7, '区切りの見出し');
+
+    env.ajaxCalls.length = 0;
+    env.sandbox.LaborConditionCard.openNew();
+    assert.ok(env.jqStub('#lc-missing').textValue.startsWith('確定に足りない項目: 6件'),
+      env.jqStub('#lc-missing').textValue);
+
+    // 更新の上限を新しく付けた・短くした版は、説明した日もサーバーが必須にする。
+    const tightened = (previousLimit, limit) => {
+      const e = makeSandbox();
+      e.run('labor-condition.js');
+      e.runReady();
+      const fixed = { ...item, termType: 'FIXED_TERM', contractEndDate: '2028-03-31' };
+      e.respond('/api/labor-conditions?engineerId=', { canEdit: true, dispatchDifferences: [],
+        items: [{ ...fixed, ...limit }, { ...fixed, id: 7, previousId: null, ...previousLimit }] });
+      e.sandbox.LaborConditionCard.openEdit(5);
+      return !e.jqStub('#lc-missing').textValue.startsWith('確定に必須の項目は');
+    };
+    const count = n => ({ renewalLimitType: 'COUNT', renewalLimitValue: n });
+    assert.strictEqual(tightened({}, count(3)), true, '新しい上限は説明した日が必須');
+    assert.strictEqual(tightened(count(5), count(3)), true, '短くした上限も必須');
+    assert.strictEqual(tightened(count(3), count(3)), false, '変えなければ必須でない');
+    assert.strictEqual(tightened({}, { ...count(3), renewalLimitExplanationDate: '2027-03-01' }), false, '入れれば足りる');
+
+    const withEntity = makeSandbox();
+    withEntity.sandbox.document.createElement = () => ({ value: '', textContent: '', dataset: {} });
+    const s2 = withEntity.element('lc-legalEntityId');
+    s2.tagName = 'SELECT';
+    s2.appendChild = option => { option.value = String(option.value); s2.options.push(option); };
+    withEntity.run('labor-condition.js');
+    withEntity.runReady();
+    withEntity.respond('/api/labor-conditions?engineerId=',
+      { canEdit: true, items: [{ ...item, legalEntityId: 3 }], dispatchDifferences: [] });
+    withEntity.sandbox.LaborConditionCard.openEdit(5);
+    assert.strictEqual(s2.options[0].textContent, '読み込み中...', '名前が届くまで番号を出さない');
+    withEntity.respond('legal-entities', [{ id: 3, name: '架空商事' }]);
+    assert.deepStrictEqual(s2.options.map(o => o.textContent), ['架空商事'], '重複させず名前にする');
   }
 
   // ===== #1330 派遣の雇用条件カードの項目名 =====
