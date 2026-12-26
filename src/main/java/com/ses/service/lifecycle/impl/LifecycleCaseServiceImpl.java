@@ -86,6 +86,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
             documentServiceProvider;
     /** 退社・復職の完了を健康台帳の退職日へ反映する（#1500）。任意注入で既存単体テストとの互換を保つ。 */
+    /** 退社の前に残っている先の面談を知らせる（#1510）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.InterviewScheduleMapper>
+            interviewScheduleMapperProvider;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.HealthWorkerMapper>
             healthWorkerMapperProvider;
@@ -1283,7 +1288,26 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         Engineer engineer = findEngineerInTenant(lcCase, tenantId);
         scopeService.assertCanViewCase(currentUser, lcCase, engineer);
 
-        return resignationGateChecker.evaluate(lcCase, engineer);
+        ResignationGateResultDto result = resignationGateChecker.evaluate(lcCase, engineer);
+        notifyRemainingInterviews(result, lcCase, tenantId);
+        return result;
+    }
+
+    /**
+     * 退職日より後に残っている面談の件数を結果へ載せる（#1510）。知らせるだけなので、完了の可否を決める
+     * {@link #assertCompletable} では数えず、ゲートの不合格にもしない。
+     */
+    private void notifyRemainingInterviews(ResignationGateResultDto result, LifecycleCase lcCase, String tenantId) {
+        com.ses.mapper.InterviewScheduleMapper mapper = interviewScheduleMapperProvider == null
+                ? null : interviewScheduleMapperProvider.getIfAvailable();
+        if (mapper == null || result == null || !"RESIGNATION".equals(lcCase.getLifecycleType())) {
+            return;
+        }
+        LocalDate resignationDate = lcCase.getAnchorDate() != null ? lcCase.getAnchorDate()
+                : LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"));
+        result.setResignationDate(resignationDate);
+        result.setRemainingInterviewCount(mapper.countRemainingForEngineer(
+                tenantId, lcCase.getEngineerId(), resignationDate.plusDays(1).atStartOfDay()));
     }
 
     private SysUser requireActor(Long userId) {

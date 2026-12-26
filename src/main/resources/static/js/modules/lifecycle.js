@@ -566,6 +566,23 @@ SES.lifecycle = {
     // ==========================================
     // 退社ゲート検証
     // ==========================================
+    // 退職日より後に残っている面談を知らせる文（#1510）。残っていなければ空。
+    remainingInterviewsText: function(gate) {
+        const count = Number((gate && gate.remainingInterviewCount) || 0);
+        return count > 0 ? SES.i18n.t('lifecycle.gate.remainingInterviews', [gate.resignationDate, count]) : '';
+    },
+
+    // 知らせるだけで、完了は止めない。面談の画面を開けない人には件数だけを出す。
+    showRemainingInterviews: function(gate) {
+        this.lastGate = gate;
+        const box = document.getElementById('gateRemainingInterviews');
+        if (!box) return;
+        const text = this.remainingInterviewsText(gate);
+        box.innerHTML = text ? SES.escapeHtml(text) + (SES.menu.can('interview')
+            ? ` <a href="/interview" class="alert-link">${this.msg('lifecycle.gate.openInterviews', '面談・予定を開く')}</a>` : '') : '';
+        box.classList.toggle('d-none', !text);
+    },
+
     checkGate: async function() {
         if (!this.currentCaseId) return;
         try {
@@ -577,6 +594,7 @@ SES.lifecycle = {
                 badge.innerHTML = '<span class="badge bg-danger px-3 py-2 fs-6"><i class="bi bi-shield-x me-1"></i>' + this.msg('lifecycle.gate.blocked', 'ゲート未通過') + '</span>';
             }
             document.getElementById('gateSummaryText').textContent = data.summary || '';
+            this.showRemainingInterviews(data);
 
             // ゲート項目はAPIの items（code/name/passed/message/pendingConfirmation）で返る。
             // 「要確認」（自動処理の対象外で人の確認が要る項目。例: 紐付けの無いポータルユーザー）は通過扱いのまま警告色で示す。
@@ -977,10 +995,16 @@ SES.lifecycle = {
         }
     },
 
-    completeCase: function() {
+    completeCase: async function() {
+        const card = document.getElementById('resignationGateCard');
+        const isResignation = !!card && card.style.display !== 'none';
+        // 画面を開いてから面談が増減していることがあるため、確認を出す直前に数え直す。
+        if (isResignation) await this.checkGate();
+        const remaining = isResignation ? this.remainingInterviewsText(this.lastGate) : '';
+        const text = SES.i18n.t('lifecycle.completeCase.text', 'すべての阻害タスクおよび退社ゲート条件が満たされている必要があります。');
         Swal.fire({
             title: SES.i18n.t('lifecycle.completeCase.title', '案件を完了確定しますか？'),
-            text: SES.i18n.t('lifecycle.completeCase.text', 'すべての阻害タスクおよび退社ゲート条件が満たされている必要があります。'),
+            text: remaining ? remaining + ' ' + text : text,
             icon: 'question',
             showCancelButton: true,
             confirmButtonText: SES.i18n.t('lifecycle.completeCase.confirm', '完了確定'),
