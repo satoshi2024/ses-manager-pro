@@ -72,14 +72,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
         });
     });
-    document.getElementById('btn-issue-subscription').addEventListener('click', () => {
+    document.getElementById('btn-issue-subscription').addEventListener('click', event => {
+        const btn = event.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
         SES.api.post('/api/profile/calendar-connections/subscription', options()).then(r => {
             const box = document.getElementById('subscription-url');
             box.textContent = r.url;
             box.classList.remove('d-none');
             if (r.subscription) showSubscriptionState(r.subscription.enabled);
             else showSubscriptionState(true);
-        }).catch(report);
+        }).catch(report).finally(() => { btn.disabled = false; });
     });
     document.getElementById('btn-disable-subscription').addEventListener('click', () => {
         SES.api.delete('/api/profile/calendar-connections/subscription').then(() => {

@@ -1045,6 +1045,60 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void disposeHealthDocument(String tenantId, Long documentId, String expectedDocumentType) {
+        if (documentId == null || expectedDocumentType == null
+                || !HEALTH_ONLY_TYPES.contains(expectedDocumentType)) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
+        Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId)
+                .last("FOR UPDATE"));
+        if (doc == null || !expectedDocumentType.equals(doc.getDocumentType())) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        if (doc.getLegalHoldFlag() != null && doc.getLegalHoldFlag() == 1) {
+            throw BusinessException.of(400, "error.document.legalHoldActive");
+        }
+        if ("DISPOSED".equals(doc.getStatus())) {
+            return;
+        }
+        privacyHoldPathGuard.requireDocumentDisposable(
+                com.ses.privacy.production.retention.hold.PrivacyHoldPath.D2,
+                doc.getTenantId(), doc.getId(), doc.getDocumentType());
+        if (!documentEligibilityService.disposeHealthDocument(
+                doc.getTenantId(), doc.getId(), expectedDocumentType)) {
+            return;
+        }
+        List<DocumentVersion> versions = findVersions(doc.getTenantId(), doc.getId());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    List<String> failedKeys = deleteDisposedStorage(versions);
+                    if (!failedKeys.isEmpty()) {
+                        log.error("[文書台帳] 健康文書のStorage削除に失敗しました: documentId={} failedKeys={}",
+                                doc.getId(), failedKeys);
+                    }
+                }
+            });
+        } else {
+            List<String> failedKeys = deleteDisposedStorage(versions);
+            if (!failedKeys.isEmpty()) {
+                log.error("[文書台帳] 健康文書のStorage削除に失敗しました: documentId={} failedKeys={}",
+                        doc.getId(), failedKeys);
+            }
+        }
+        recordAccessLog(doc.getId(), null, "DISPOSE");
+        log.info("[文書台帳] 健康文書廃棄完了: documentId={} type={}", doc.getId(), expectedDocumentType);
+    }
+
+    private static final Set<String> HEALTH_ONLY_TYPES = Set.of(
+            "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
+            "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
+
+    @Override
     public InputStream download(Long documentId, Integer versionNo) {
         assertNotDisposed(documentId);
         DocumentVersion version = findVersion(documentId, versionNo);

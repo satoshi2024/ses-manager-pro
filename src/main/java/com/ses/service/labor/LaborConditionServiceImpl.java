@@ -286,7 +286,22 @@ public class LaborConditionServiceImpl implements LaborConditionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LaborConditionDto copyAsNewDraft(Long id, String revisionReason, LocalDate effectiveFrom) {
+        assertAdminOrHr();
         LaborCondition previous = requireCondition(id);
+        lockPerson(previous.getEngineerId(), previous.getCandidateId());
+        // 同じ元の版・同じ適用開始日の下書きが既にあれば二重に作らない（#1497）。
+        // COUNT(*) ... FOR UPDATE は H2 で拒否されるため、行ロック付きで1件だけ確認する。
+        List<LaborCondition> duplicateDrafts = conditionMapper.selectList(new LambdaQueryWrapper<LaborCondition>()
+                .select(LaborCondition::getId)
+                .eq(LaborCondition::getTenantId, tenantId())
+                .eq(LaborCondition::getPreviousId, previous.getId())
+                .eq(effectiveFrom != null, LaborCondition::getEffectiveFrom, effectiveFrom)
+                .isNull(effectiveFrom == null, LaborCondition::getEffectiveFrom)
+                .eq(LaborCondition::getStatus, LaborCondition.STATUS_DRAFT)
+                .last("LIMIT 1 FOR UPDATE"));
+        if (!duplicateDrafts.isEmpty()) {
+            throw BusinessException.of(409, "laborCondition.error.duplicateDraft");
+        }
         LaborConditionSaveRequest request = new LaborConditionSaveRequest();
         request.setEngineerId(previous.getEngineerId());
         request.setCandidateId(previous.getCandidateId());

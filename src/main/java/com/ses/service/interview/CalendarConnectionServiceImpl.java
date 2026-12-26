@@ -266,8 +266,16 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         sub.setIncludeCustomerNameFlag(includeCustomerName ? 1 : 0);
         sub.setIncludeEngineerNameFlag(includeEngineerName ? 1 : 0);
         sub.setIncludeMeetingUrlFlag(includeMeetingUrl ? 1 : 0);
-        if (sub.getId() == null) subscriptionMapper.insert(sub);
-        else subscriptionMapper.updateById(sub);
+        if (sub.getId() == null) {
+            try {
+                subscriptionMapper.insert(sub);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 同時発行で一意制約に当たっても500にせず409で返す（#1498）。
+                throw BusinessException.withCause(409, "error.calendar.subscriptionConflict", e);
+            }
+        } else {
+            subscriptionMapper.updateById(sub);
+        }
         // 平文は発行直後のこの応答だけ。
         return new IssuedSubscription(baseUrl + "/calendar/feed/" + token + ".ics", toDto(sub));
     }

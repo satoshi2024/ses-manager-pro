@@ -100,6 +100,7 @@
     let modalMode = null;
     let modalConditionId = null;
     let assigneeUserId = null;
+    let expectedLatestDecisionId = null;
     // 画面の欄の id と、判断の項目名。最新の判断を欄へ入れ、全部まとめて送る（送らない項目は消えるため）。
     const DECISION_FIELDS = {
         'ld-decision': 'decision', 'ld-wish': 'workerWish', 'ld-reason': 'reason',
@@ -184,6 +185,8 @@
         });
         if (!latest) document.getElementById('ld-decision').value = 'UNDER_REVIEW';
         assigneeUserId = latest ? latest.assigneeUserId : null;
+        // 0は「開いた時点で判断が未記録」を表す（#1496）。
+        expectedLatestDecisionId = latest && latest.id != null ? latest.id : 0;
     }
 
     function failed(xhr) {
@@ -191,7 +194,11 @@
     }
 
     function decisionBody() {
-        const body = {laborConditionId: modalConditionId, assigneeUserId: assigneeUserId};
+        const body = {
+            laborConditionId: modalConditionId,
+            assigneeUserId: assigneeUserId,
+            expectedLatestDecisionId: expectedLatestDecisionId
+        };
         Object.keys(DECISION_FIELDS).forEach(function (id) {
             body[DECISION_FIELDS[id]] = document.getElementById(id).value || null;
         });

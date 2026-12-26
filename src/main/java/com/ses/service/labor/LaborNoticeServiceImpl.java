@@ -233,6 +233,12 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
         ComplianceDocumentGenerator.Content content = generator.buildLaborConditionNotice(
                 condition, allowances, workerName, employerName, employerAddress,
                 formType, explanationRequired, sample);
+        // フォントに無い文字（𠮷・絵文字等）を黙って消さないよう、生成前に知らせて止める（#1499）。
+        List<String> unsupported = generator.findUnsupportedCharacters(content, messageSource);
+        if (!unsupported.isEmpty()) {
+            throw BusinessException.of(400, "laborNotice.error.unsupportedCharacters",
+                    String.join(" ", unsupported));
+        }
         byte[] pdf = generator.toPdf(content, messageSource, sample ? "見本" : null);
 
         Document doc = documentService.registerGenerated(
@@ -352,9 +358,10 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                 && condition.getEngineerId() != null) {
             Long userId = portalUserId(condition.getEngineerId());
             if (userId != null) {
+                // #1494: 題名・本文とも文言key形式で保存し、表示時に閲覧者の言語で解決する。
                 notificationService.publishToUser(userId, "LABOR_CONDITION_NOTICE",
-                        "労働条件通知書が届いています",
-                        "書類の画面で開いて、受け取りの確認をお願いします。",
+                        NotificationMessageText.keyForm("notification.title.LABOR_CONDITION_NOTICE"),
+                        NotificationMessageText.keyForm("notification.msg.LABOR_CONDITION_NOTICE"),
                         NotificationLinks.MY_TREATMENT_STATEMENTS,
                         "LABOR_NOTICE:" + delivery.getId(), "myTreatmentStatements");
             }

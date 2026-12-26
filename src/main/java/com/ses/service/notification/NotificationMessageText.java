@@ -70,7 +70,11 @@ public final class NotificationMessageText {
      */
     private static final Map<String, String> TITLE_KEYS_BY_TYPE = Map.of(
             "DISPATCH_MARGIN_UNCONFIRMED", "dispatchMargin.notify.title",
-            "DISPATCH_REPORT_DEADLINE", "dispatchReport.notify.title");
+            "DISPATCH_REPORT_DEADLINE", "dispatchReport.notify.title",
+            // #1493 / #1494: 題名が固定keyで決まる通知は、旧い保存値（生成時言語のまま）も表示時に読み替える。
+            "HEALTH_NOTICE", "health.notification.title",
+            "HEALTH_RESTRICTION", "health.notification.title",
+            "LABOR_CONDITION_NOTICE", "notification.title.LABOR_CONDITION_NOTICE");
 
     /**
      * 題名に個別情報（資産名・タスク名・出来事の別など）が入る種別（#1230）。
@@ -86,7 +90,8 @@ public final class NotificationMessageText {
             "COMPLIANCE_DEADLINE", "FOLLOW_UP", "SYSTEM", "CONTRACT_RENEWAL_DRAFT",
             "CONTRACT_RENEWAL_DRAFT_ERROR", "RENEWAL_ESCALATION", "CONTRACT_END",
             "PORTAL_BP_AVAILABILITY", "PORTAL_BP_SUBMISSION", "FILE_RESCAN",
-            "PRIVACY_ADMIN_GROUP_CHANGED", "EXTERNAL_ACCOUNT_REVOKE_ALERT", "BREAK_GLASS_ACTIVE");
+            "PRIVACY_ADMIN_GROUP_CHANGED", "EXTERNAL_ACCOUNT_REVOKE_ALERT", "BREAK_GLASS_ACTIVE",
+            "LABOR_CONTRACT_DEADLINE");
 
     /**
      * 保存済み通知の題名を表示文言へ解決する（#1230）。

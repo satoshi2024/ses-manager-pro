@@ -195,6 +195,13 @@ public interface DocumentService {
     }
 
     /**
+     * 健康記録の廃棄に合わせて、紐付いていた健康文書を DISPOSED にして実体を削除する（#1491）。
+     * 健康の5種別以外は受け付けず、legal hold 中の文書は拒否する。
+     */
+    default void disposeHealthDocument(String tenantId, Long documentId, String expectedDocumentType) {
+    }
+
+    /**
      * 登録済み文書を取り消す（DRAFT・CONFIRMED・AMENDED → CANCELLED）。
      *
      * <p>台帳登録は業務transactionの外で独立にcommitされるため、登録後の

@@ -21,5 +21,7 @@ public class LaborDecisionRequest {
     /** RESET / CONTINUOUS（クーリングのHR判断） */
     private String coolingJudgment;
     private String coolingJudgmentDetail;
+    /** 画面を開いた時点の最新判断ID（0は未記録。同時更新の検知用。#1496）。 */
+    private Long expectedLatestDecisionId;
     private Integer version;
 }

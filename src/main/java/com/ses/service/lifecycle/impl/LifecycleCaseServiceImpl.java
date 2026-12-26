@@ -85,6 +85,10 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
             documentServiceProvider;
+    /** 退社・復職の完了を健康台帳の退職日へ反映する（#1500）。任意注入で既存単体テストとの互換を保つ。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.HealthWorkerMapper>
+            healthWorkerMapperProvider;
     /** 完了通知のafterCommit発行用。手動構築の単体テストではnullになり得る。 */
     private final PlatformTransactionManager transactionManager;
     /** 案件完了が書く行の列挙（NF01 W3-16b）。 */
@@ -1073,11 +1077,13 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             }
             engineer.setResignedAt(resignedAt);
             refreshLaborNoticeRetention(engineer.getId(), resignedAt);
+            syncHealthWorkerRetirementDate(engineer.getId(), tenantId, resignedAt, null);
             if (engineer.getVersion() != null) {
                 engineer.setVersion(engineer.getVersion() + 1);
             }
         } else if (("REINSTATEMENT".equals(lcCase.getLifecycleType())
                 || "JOIN".equals(lcCase.getLifecycleType())) && engineer.getResignedAt() != null) {
+            LocalDate previousResignedAt = engineer.getResignedAt();
             // 復職・入社の完了で在籍中へ戻す。紐付けは履歴に残っているため、同じ要員を再び紐付けられる。
             if (engineerMapper.updateResignedAtForTenant(engineer.getId(), tenantId, null,
                     engineer.getVersion()) != 1) {
@@ -1085,6 +1091,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             }
             engineer.setResignedAt(null);
             refreshLaborNoticeRetention(engineer.getId(), null);
+            syncHealthWorkerRetirementDate(engineer.getId(), tenantId, null, previousResignedAt);
             if (engineer.getVersion() != null) {
                 engineer.setVersion(engineer.getVersion() + 1);
             }
@@ -1352,6 +1359,43 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         com.ses.service.DocumentService documentService = documentServiceProvider.getIfAvailable();
         if (documentService != null) {
             documentService.refreshLaborNoticeRetention(engineerId, resignedAt);
+        }
+    }
+
+    /**
+     * 退社・復職の完了時に健康台帳の対象者の退職日を揃える（#1500）。
+     * 退社時は未設定の行へ退社日を入れ（手入力済みの日付は上書きしない）、
+     * 復職・入社時は退社日と一致していた行だけを空に戻す。
+     */
+    private void syncHealthWorkerRetirementDate(Long engineerId, String tenantId,
+                                                LocalDate newResignedAt, LocalDate previousResignedAt) {
+        if (healthWorkerMapperProvider == null || engineerId == null) {
+            return;
+        }
+        com.ses.mapper.HealthWorkerMapper healthWorkerMapper = healthWorkerMapperProvider.getIfAvailable();
+        if (healthWorkerMapper == null) {
+            return;
+        }
+        if (newResignedAt != null) {
+            healthWorkerMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.ses.entity.HealthWorker>()
+                            .eq("tenant_id", tenantId)
+                            .eq("engineer_id", engineerId)
+                            .eq("deleted_flag", 0)
+                            .isNull("retirement_date")
+                            .set("retirement_date", newResignedAt)
+                            .setSql("version = version + 1")
+                            .set("updated_at", LocalDateTime.now()));
+        } else if (previousResignedAt != null) {
+            healthWorkerMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.ses.entity.HealthWorker>()
+                            .eq("tenant_id", tenantId)
+                            .eq("engineer_id", engineerId)
+                            .eq("deleted_flag", 0)
+                            .eq("retirement_date", previousResignedAt)
+                            .set("retirement_date", null)
+                            .setSql("version = version + 1")
+                            .set("updated_at", LocalDateTime.now()));
         }
     }
 }

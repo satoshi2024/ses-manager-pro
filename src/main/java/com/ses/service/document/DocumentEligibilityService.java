@@ -487,6 +487,49 @@ public class DocumentEligibilityService {
         return true;
     }
 
+    /**
+     * 健康記録の廃棄に合わせて、紐付いていた健康文書（DRAFT・CONFIRMED・AMENDED）を DISPOSED にする（#1491）。
+     * 健康文書は文書台帳の一覧に出ず廃棄申請画面から処理できないため、呼出元の保存期間・保全hold検査の後に
+     * 同じ transaction 内で終端化する。既に DISPOSED なら冪等に false を返す。
+     *
+     * @throws BusinessException 404 文書が無い・種別が一致しない、400 hold中・廃棄できない状態
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public boolean disposeHealthDocument(String tenantId, long documentId, String expectedDocumentType) {
+        if (expectedDocumentType == null || !expectedDocumentType.startsWith("HEALTH_")) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
+        AuthorizationEpochAnchor.Document anchor = AuthorizationEpochAnchor.document(tenantId, documentId);
+        fence.lockForUpdate(anchor);
+        Document current = selectForUpdate(anchor);
+        if (current == null || !expectedDocumentType.equals(current.getDocumentType())) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        if (STATUS_DISPOSED.equals(current.getStatus())) {
+            return false;
+        }
+        if (flag(current.getLegalHoldFlag()) == 1) {
+            throw BusinessException.of(400, "error.document.legalHoldActive");
+        }
+        if (!List.of(STATUS_DRAFT, STATUS_CONFIRMED, STATUS_AMENDED).contains(current.getStatus())) {
+            throw BusinessException.of(400, "error.document.notDisposable");
+        }
+        long version = requireVersion(current);
+        int updated = documentMapper.update(null, new LambdaUpdateWrapper<Document>()
+                .eq(Document::getId, anchor.documentId())
+                .eq(Document::getTenantId, anchor.tenantId())
+                .eq(Document::getVersion, version)
+                .eq(Document::getLegalHoldFlag, 0)
+                .ne(Document::getStatus, STATUS_DISPOSED)
+                .set(Document::getStatus, STATUS_DISPOSED)
+                .set(Document::getVersion, version + 1));
+        if (updated == 0) {
+            throw BusinessException.of(409, "error.document.optimisticLock");
+        }
+        fence.advance(anchor);
+        return true;
+    }
+
     /** lock取得後に文書行を最新の値で読む（RRでも古いsnapshotを読まないようlocking readにする）。 */
     private Document selectForUpdate(AuthorizationEpochAnchor.Document anchor) {
         return documentMapper.selectOne(new LambdaQueryWrapper<Document>()

@@ -205,6 +205,18 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
             throw BusinessException.of(400,
                     "laborDeadline.error.certificateDeliveredBeforeRequested");
         }
+        // 画面を開いた時点の最新判断と今の最新を比べる（#1496）。2人の同時保存で黙って入れ替わるのを防ぐ。
+        if (request.getExpectedLatestDecisionId() != null) {
+            if (condition.getEngineerId() != null
+                    && engineerMapper.selectByIdForUpdate(condition.getEngineerId()) == null) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+            Long currentLatestId = currentLatestDecisionIdForUpdate(condition);
+            long actualLatestId = currentLatestId == null ? 0L : currentLatestId;
+            if (!request.getExpectedLatestDecisionId().equals(actualLatestId)) {
+                throw BusinessException.of(409, "laborDeadline.error.decisionConflict");
+            }
+        }
         LaborContractDecision entity = new LaborContractDecision();
         entity.setTenantId(tenantId());
         entity.setLaborConditionId(condition.getId());
@@ -457,16 +469,21 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
             String link = NotificationLinks.LABOR_CONTRACT_DEADLINES;
             String dedupe = "CONTRACT_DEADLINE:" + latest.getId() + ":"
                     + dueStages.get(dueStages.size() - 1);
+            // #1494: 題名・本文とも文言key形式で保存し、表示時に閲覧者の言語で解決する。
             noticeService.notifyRole(StatusConstants.ROLE_HR, "LABOR_CONTRACT_DEADLINE",
-                    "雇用契約の終わりが近づいています",
-                    "有期契約の更新判断の期限が近づいています。雇用契約の期限を確認してください。",
+                    com.ses.service.notification.NotificationMessageText.keyForm(
+                            "notification.title.LABOR_CONTRACT_DEADLINE"),
+                    com.ses.service.notification.NotificationMessageText.keyForm(
+                            "notification.msg.LABOR_CONTRACT_DEADLINE"),
                     link, dedupe);
             sent++;
             if (days <= 45 && decision == null) {
                 // 30日前の予告期限を過ぎてから気付くことが無いよう管理者にも出す。
                 noticeService.notifyRole(StatusConstants.ROLE_ADMIN, "LABOR_CONTRACT_DEADLINE",
-                        "雇用契約の更新判断が未記録です",
-                        "有期契約の終わりまで45日以内で、更新判断が記録されていません。",
+                        com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.title.LABOR_CONTRACT_DEADLINE.admin"),
+                        com.ses.service.notification.NotificationMessageText.keyForm(
+                                "notification.msg.LABOR_CONTRACT_DEADLINE.admin"),
                         link, dedupe + ":ADMIN");
             }
         }
@@ -551,6 +568,30 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
      * 契約の途中の変更版は同じ契約として扱い、更新・無期転換で契約が
      * 変われば前の判断は引き継がない。判断は id 昇順で渡すこと。
      */
+    /** 同じ契約に付いた最新の判断IDを現在読み取り（FOR UPDATE）で返す（#1496）。 */
+    private Long currentLatestDecisionIdForUpdate(LaborCondition condition) {
+        Set<Long> sameContractIds = new HashSet<>();
+        sameContractIds.add(condition.getId());
+        if (condition.getEngineerId() != null) {
+            conditionMapper.selectList(new LambdaQueryWrapper<LaborCondition>()
+                            .eq(LaborCondition::getTenantId, tenantId())
+                            .eq(LaborCondition::getEngineerId, condition.getEngineerId())
+                            .eq(LaborCondition::getStatus, LaborCondition.STATUS_CONFIRMED)
+                            .last("FOR UPDATE"))
+                    .stream()
+                    .filter(v -> sameContract(v, condition))
+                    .map(LaborCondition::getId)
+                    .forEach(sameContractIds::add);
+        }
+        List<LaborContractDecision> decisions = decisionMapper.selectList(
+                new LambdaQueryWrapper<LaborContractDecision>()
+                        .eq(LaborContractDecision::getTenantId, tenantId())
+                        .in(LaborContractDecision::getLaborConditionId, sameContractIds)
+                        .orderByDesc(LaborContractDecision::getId)
+                        .last("LIMIT 1 FOR UPDATE"));
+        return decisions.isEmpty() ? null : decisions.get(0).getId();
+    }
+
     private static LaborContractDecision latestDecision(
             List<LaborContractDecision> decisions, List<LaborCondition> versions,
             LaborCondition latest) {
