@@ -25,6 +25,7 @@ Follow these when adding a CRUD screen (`engineer.js`, `customer.js`, `project.j
 - Create/edit share one Bootstrap modal per area (`#<area>Modal`). `save<Area>()` POSTs or PUTs, then on `res.code === 200` calls `bootstrap.Modal.getInstance(...).hide()` and shows a success toast via the global `Toast` (`window.Toast = SES.toast`, defined in `common.js`).
 - Delete confirms via SweetAlert2 (`Swal.fire({...}).then(...)`) before the DELETE request.
 - `common.js` (`SES` global) also owns the sidebar toggle, header clock, Bootstrap tooltip init, the notification bell (`SES.notification.load()`, polls `/api/notifications`), and a global jQuery `ajaxSetup complete` handler that detects session expiry (an HTML response where JSON was expected) and redirects to `/login`.
+- **A link or button that moves to another screen is shown only when `SES.menu.can('<menu key>')` is true** (in templates, test the same key against the allowed menus). Otherwise the viewer gets a link that 403s once an admin removes that menu (#1508). Keep the name or number as plain text when the link goes away. URLs built on the server (documents, approvals, notifications) use `MenuAccessService` for the same decision (#1509); do not write a second rule. Guard: `PermissionLinksJsTest`.
 
 ## Every asset is served from this app
 

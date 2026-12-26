@@ -254,6 +254,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                 },
                 onClick: (event, elements, chart) => {
+                    if (!SES.menu.can('engineer')) return;
                     if (elements && elements.length > 0) {
                         const firstElement = elements[0];
                         const datasetIndex = firstElement.datasetIndex;

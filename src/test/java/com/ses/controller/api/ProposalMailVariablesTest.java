@@ -243,7 +243,7 @@ class ProposalMailVariablesTest {
         ProposalApiController controller = new ProposalApiController(proposalService,
                 mock(OpportunityService.class), engineerService, projectService,
                 customerService, mailService, dataScope, mock(OrganizationScopeService.class),
-                mock(CrmScopeService.class));
+                mock(CrmScopeService.class), mock(com.ses.service.security.ProjectAccessService.class));
         ReflectionTestUtils.setField(controller, "emailTemplateService", templateService);
         ReflectionTestUtils.setField(controller, "sysUserMapper", sysUserMapper);
         ReflectionTestUtils.setField(controller, "systemConfigService", configService);

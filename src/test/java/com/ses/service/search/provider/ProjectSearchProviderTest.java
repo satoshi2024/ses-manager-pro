@@ -6,14 +6,16 @@ import com.ses.entity.Project;
 import com.ses.mapper.ProjectMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.security.DataScopeService;
+import com.ses.service.security.OrganizationScopeService;
+import com.ses.service.security.ProjectAccessService;
 import com.ses.service.security.TenantOwnershipResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Set;
@@ -32,12 +34,17 @@ class ProjectSearchProviderTest {
 
     @Mock private ProjectMapper projectMapper;
     @Mock private DataScopeService dataScopeService;
+    @Mock private OrganizationScopeService organizationScopeService;
     @Mock private TenantOwnershipResolver tenantOwnershipResolver;
-    @InjectMocks private ProjectSearchProvider provider;
+    private ProjectSearchProvider provider;
 
     @BeforeEach
     void setUp() {
         AccountingTenantContextHolder.setTenantId("tenant-a");
+        provider = new ProjectSearchProvider();
+        ReflectionTestUtils.setField(provider, "projectMapper", projectMapper);
+        ReflectionTestUtils.setField(provider, "projectAccessService", new ProjectAccessService(
+                dataScopeService, organizationScopeService, tenantOwnershipResolver, projectMapper));
     }
 
     @AfterEach
@@ -48,7 +55,6 @@ class ProjectSearchProviderTest {
     @Test
     void 管理者でもtenant所有案件以外は検索母集合に入れない() {
         when(tenantOwnershipResolver.resolveProjectIds("tenant-a")).thenReturn(Set.of(1L));
-        when(dataScopeService.isScoped()).thenReturn(false);
         Project owned = Project.builder().projectName("A案件").build();
         owned.setId(1L);
         when(projectMapper.selectByIdsForTenant(eq("tenant-a"), eq(Set.of(1L)))).thenReturn(List.of(owned));
@@ -74,9 +80,9 @@ class ProjectSearchProviderTest {
     }
 
     @Test
-    void scoped時はownershipとdataScopeの交差のみ() {
+    void 担当データだけの営業はownershipとdataScopeの交差のみ() {
         when(tenantOwnershipResolver.resolveProjectIds("tenant-a")).thenReturn(Set.of(1L, 2L));
-        when(dataScopeService.isScoped()).thenReturn(true);
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
         when(dataScopeService.allowedProjectIds()).thenReturn(Set.of(2L, 99L));
         Project owned = Project.builder().projectName("交差案件").build();
         owned.setId(2L);
@@ -99,7 +105,6 @@ class ProjectSearchProviderTest {
     @Test
     void fullAccessでもselectPage全表は使わない() {
         when(tenantOwnershipResolver.resolveProjectIds("tenant-a")).thenReturn(Set.of(7L));
-        when(dataScopeService.isScoped()).thenReturn(false);
         when(projectMapper.selectByIdsForTenant(eq("tenant-a"), eq(Set.of(7L)))).thenReturn(List.of());
 
         provider.search("x", 5);

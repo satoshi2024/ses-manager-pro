@@ -48,7 +48,9 @@ public interface ExpenseRequestService {
             /** 学習計画が正本の費用か。本人画面の取下げ・編集ボタンを出さない判定に使う（#852）。 */
             boolean learningPlanManaged,
             /** 同じ領収書ファイル（SHA-256一致）が使われている他の経費の件数（#1137。警告用で申請は止めない）。 */
-            int receiptDuplicateCount) {
+            int receiptDuplicateCount,
+            /** 今の閲覧者が承認詳細を開けるか（管理画面のリンク表示用。#1506）。本人画面では常にfalse。 */
+            boolean approvalViewable) {
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -59,7 +61,7 @@ public interface ExpenseRequestService {
                                  String engineerName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0);
+                    paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0, false);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -71,7 +73,7 @@ public interface ExpenseRequestService {
                                  String engineerName, String customerName, String projectName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0);
+                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0, false);
         }
     }
 

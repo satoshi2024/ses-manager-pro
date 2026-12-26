@@ -53,6 +53,7 @@ public class CsvApiController {
     private final com.ses.service.security.DataScopeService dataScopeService;
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
+    private final com.ses.service.security.ProjectAccessService projectAccessService;
     private final org.springframework.context.MessageSource messageSource;
 
     /** 一覧（EngineerApiController）と同じ既知ステータス。未知値は一覧同様に0件へ倒す。 */
@@ -201,26 +202,28 @@ public class CsvApiController {
             if (StringUtils.hasText(projectName)) qw.like(Project::getProjectName, LikeEscape.escape(projectName));
             if (StringUtils.hasText(status)) qw.eq(Project::getStatus, status);
             if (customerId != null) qw.eq(Project::getCustomerId, customerId);
-            // 母集団は一覧（ProjectApiController.page）と同じ「tenant所有顧客∩DataScope∩組織scope」。
-            // fullAccess・scope無効でもtenant境界は外れないため、顧客tenant未設定・他tenantの案件は出ない（#1011）。
+            // 母集団は一覧（ProjectApiController.page）と同じ「tenant所有顧客の案件∩見てよい案件」（#1505）。
+            // 顧客をJOINしないので、tenant境界は所有顧客で必ず絞る。顧客tenant未設定・他tenantの案件は出ない（#1011）。
             String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
                     .requireTenantContext();
-            java.util.Set<Long> allowedCustomerIds = effectiveCustomerIds(tenantId);
-            if (allowedCustomerIds.isEmpty()) {
+            java.util.Set<Long> ownedCustomerIds = tenantOwnershipResolver.resolveCustomerIds(tenantId);
+            java.util.Set<Long> viewableIds = projectAccessService.viewableProjectIds();
+            if (ownedCustomerIds.isEmpty() || viewableIds != null && viewableIds.isEmpty()) {
                 prepareCsvResponse(response, "案件一覧");
                 try (BufferedWriter writer = writer(response)) {
                     writeProjectHeader(writer);
                 }
                 return;
             }
-            qw.in(Project::getCustomerId, allowedCustomerIds);
+            qw.in(Project::getCustomerId, ownedCustomerIds);
+            if (viewableIds != null) qw.in(Project::getId, viewableIds);
             if (StringUtils.hasText(customerName)) {
                 qw.apply("EXISTS (SELECT 1 FROM m_customer c "
                                 + "WHERE c.id = t_project.customer_id AND c.tenant_id = {0} "
                                 + "AND c.deleted_flag = 0 AND c.company_name LIKE {1})",
                         tenantId, "%" + LikeEscape.escape(customerName) + "%");
             }
-            qw.orderByDesc(Project::getId);
+            // 並び順はバッチごとに付ける（件数の集計に ORDER BY を付けるとH2で失敗する）。
             assertWithinMaxRows(projectService.count(qw));
             prepareCsvResponse(response, "案件一覧");
             try (BufferedWriter writer = writer(response)) {
@@ -261,18 +264,6 @@ public class CsvApiController {
             log.error("CSVインポートに失敗しました", e);
             return ApiResult.error(messageSource.getMessage("error.csv.importFailed", null, org.springframework.context.i18n.LocaleContextHolder.getLocale()));
         }
-    }
-
-    /** 一覧（ProjectApiController.effectiveCustomerIds）と同じ顧客母集団。null（無制限）は返さない。 */
-    private java.util.Set<Long> effectiveCustomerIds(String tenantId) {
-        java.util.Set<Long> ownedIds = new java.util.HashSet<>(tenantOwnershipResolver.resolveCustomerIds(tenantId));
-        java.util.Set<Long> dataIds = dataScopeService.isScoped()
-                ? dataScopeService.allowedCustomerIds() : null;
-        if (dataIds != null) ownedIds.retainAll(dataIds);
-        if (!organizationScopeService.hasFullAccess()) {
-            ownedIds.retainAll(organizationScopeService.allowedCustomerIds(LocalDate.now()));
-        }
-        return ownedIds;
     }
 
     private void prepareCsvResponse(HttpServletResponse response, String baseName) {

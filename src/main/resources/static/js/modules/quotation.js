@@ -276,7 +276,7 @@ function loadQuotations(page = 1) {
                 });
                 // #1128: 受注した見積から注文を作る入口（注文画面の ?quotationId= 受け側へ）。
                 // 承認待ち中は受注が確定していないため出さない。契約ドラフトの有無とは別。
-                if (q.status === '受注' && !approvalPending) {
+                if (q.status === '受注' && !approvalPending && SES.menu.can('sales-order')) {
                     actions += `<a href="/sales-order?quotationId=${q.id}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.btn.createSalesOrder', '注文を作る'))}</a>`;
                 }
                 // #762: 同じ見積の契約が既にある場合はドラフト生成を申請させない（冪等返却になるだけのため）。

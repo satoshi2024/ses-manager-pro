@@ -31,8 +31,19 @@ public class AllocationCardDto {
     private String approvalStatus;
     /** 楽観ロック（更新時に返却）。 */
     private Integer version;
+    /** 閲覧者の範囲外の要員の配置か（#1505）。真の時は期間以外を返さない。 */
+    private boolean outOfScope;
 
     public AllocationCardDto() {
+    }
+
+    /** 閲覧者の範囲外の要員の配置。期間だけを持ち、要員・配置・契約・承認を特定できる値は持たない（#1505）。 */
+    public static AllocationCardDto outOfScope(AllocationPlan plan) {
+        AllocationCardDto card = new AllocationCardDto();
+        card.startDate = plan.getStartDate();
+        card.endDate = plan.getEndDate();
+        card.outOfScope = true;
+        return card;
     }
 
     public AllocationCardDto(AllocationPlan plan) {
@@ -48,6 +59,14 @@ public class AllocationCardDto {
         this.exceptionReason = plan.getExceptionReason();
         this.approvalRequestId = plan.getApprovalRequestId();
         this.version = plan.getVersion();
+    }
+
+    public boolean isOutOfScope() {
+        return outOfScope;
+    }
+
+    public void setOutOfScope(boolean outOfScope) {
+        this.outOfScope = outOfScope;
     }
 
     public Long getId() {

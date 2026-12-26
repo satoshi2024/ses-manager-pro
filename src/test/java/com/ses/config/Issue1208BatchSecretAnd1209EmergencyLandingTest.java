@@ -86,11 +86,15 @@ class Issue1208BatchSecretAnd1209EmergencyLandingTest {
         ObjectProvider<AuthorizationService> authorizationProvider = mock(ObjectProvider.class);
         MenuCacheService menuCache = mock(MenuCacheService.class);
         when(menuProvider.getIfAvailable()).thenReturn(menuCache);
-        when(menuCache.getAllMenuKeys()).thenReturn(List.of("dashboard", "user"));
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        when(authorizationService.isAllowed(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+        when(authorizationProvider.getIfAvailable()).thenReturn(authorizationService);
         when(menuCache.getAllMenus()).thenReturn(List.of(
                 menu("dashboard", "/api/dashboard"), menu("user", "/api/users")));
 
-        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider));
         @SuppressWarnings("unchecked")
         ObjectProvider<BreakGlassService> breakGlassProvider = mock(ObjectProvider.class);
         BreakGlassService breakGlass = mock(BreakGlassService.class);
@@ -120,6 +124,7 @@ class Issue1208BatchSecretAnd1209EmergencyLandingTest {
         Menu menu = new Menu();
         menu.setMenuKey(key);
         menu.setApiPrefix(apiPrefix);
+        menu.setPathPrefix("/" + key);
         return menu;
     }
 }

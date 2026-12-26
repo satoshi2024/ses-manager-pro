@@ -79,6 +79,27 @@ class NotificationServiceImplTest {
         verify(notificationMapper).countPageForUserByTenant("tenant-a", 1L, null, false);
     }
 
+    /** #1508: 発行後にメニューを外された画面へのリンクは出さない。通知そのものは残す。 */
+    @Test
+    void 閲覧者が開けない画面へのリンクだけを消す() {
+        var menus = mock(com.ses.service.security.MenuAccessService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "menuAccessService", menus);
+        when(menus.canCurrentUserOpenPath(any())).thenAnswer(call -> "/my/timesheet".equals(call.getArgument(0)));
+        List<NotificationDto> stored = java.util.stream.Stream.of("/quotation?openId=1", "/my/timesheet", "https://example.com/")
+                .map(url -> {
+                    NotificationDto dto = new NotificationDto();
+                    dto.setTitle("題名");
+                    dto.setLinkUrl(url);
+                    return dto;
+                }).toList();
+        when(notificationMapper.selectPageForUserByTenant("default", 1L, null, null, 10, 0)).thenReturn(stored);
+
+        List<NotificationDto> result = notificationService.getRecentNotifications(1L);
+
+        assertEquals(java.util.Arrays.asList(null, "/my/timesheet", "https://example.com/"),
+                result.stream().map(NotificationDto::getLinkUrl).toList());
+    }
+
     @Test
     void testGetRecentNotifications() {
         NotificationDto dto = new NotificationDto();

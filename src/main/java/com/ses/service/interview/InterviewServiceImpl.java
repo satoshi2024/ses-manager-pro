@@ -1808,9 +1808,11 @@ public class InterviewServiceImpl implements InterviewService {
             com.ses.entity.MailDelivery delivery = mailDeliveryMapper.selectById(s.getLastMailDeliveryId());
             if (delivery != null) lastMailStatus = delivery.getStatus();
         }
-        return toDto(s, warnings, participantsOf(s.getId()), lastMailStatus,
-                subjectNames(List.of(s)).get(subjectKey(s.getSubjectType(), s.getSubjectId())),
-                organizerName(s.getOrganizerUserId()));
+        List<InterviewParticipant> participants = participantsOf(s.getId());
+        Subjects subjects = subjects(List.of(s));
+        return toDto(s, warnings, participants, lastMailStatus, subjects,
+                organizerName(s.getOrganizerUserId()),
+                resignedDates(subjects, participants));
     }
 
     /** 一覧は参加者・送信状態・対象の名前をまとめて読む（件数が増えてもSQLを増やさない）。 */
@@ -1829,7 +1831,9 @@ public class InterviewServiceImpl implements InterviewService {
             mailDeliveryMapper.selectBatchIds(deliveryIds)
                     .forEach(d -> deliveryStatus.put(d.getId(), d.getStatus()));
         }
-        Map<String, String> names = subjectNames(schedules);
+        Subjects subjects = subjects(schedules);
+        Map<Long, LocalDate> resignedDates = resignedDates(subjects,
+                participants.values().stream().flatMap(List::stream).toList());
         List<Long> organizerIds = schedules.stream().map(InterviewSchedule::getOrganizerUserId)
                 .filter(Objects::nonNull).distinct().toList();
         Map<Long, String> organizerNames = organizerIds.isEmpty() ? Map.of()
@@ -1840,21 +1844,50 @@ public class InterviewServiceImpl implements InterviewService {
         return schedules.stream().map(s -> toDto(s, List.of(),
                 participants.getOrDefault(s.getId(), List.of()),
                 s.getLastMailDeliveryId() == null ? null : deliveryStatus.get(s.getLastMailDeliveryId()),
-                names.get(subjectKey(s.getSubjectType(), s.getSubjectId())),
-                organizerNames.get(s.getOrganizerUserId()))).toList();
+                subjects,
+                organizerNames.get(s.getOrganizerUserId()), resignedDates)).toList();
+    }
+
+    /** 対象の表示名と、対象の要員の番号（候補者は要員でないため入らない）。キーは {@link #subjectKey}。 */
+    private record Subjects(Map<String, String> names, Map<String, Long> engineerIds) {
+    }
+
+    /**
+     * 対象・参加者の要員のうち退社済みの人の退職日（#1510）。保存せず表示のたびに求めるので、
+     * 復職で resigned_at が空に戻れば印も消える。件数が増えても1回で読む。
+     */
+    private Map<Long, LocalDate> resignedDates(Subjects subjects, List<InterviewParticipant> participants) {
+        List<Long> engineerIds = new ArrayList<>(subjects.engineerIds().values());
+        participants.stream().filter(p -> "ENGINEER".equals(p.getParticipantType()))
+                .map(InterviewParticipant::getParticipantId).forEach(engineerIds::add);
+        Map<Long, LocalDate> result = new java.util.HashMap<>();
+        engineersById(engineerIds).values().stream().filter(e -> e.getResignedAt() != null)
+                .forEach(e -> result.put(e.getId(), e.getResignedAt()));
+        return result;
+    }
+
+    /** 面談の日が退職日より後のときだけ退職日を返す。 */
+    private static LocalDate resignedBefore(InterviewSchedule s, Long engineerId, Map<Long, LocalDate> resignedDates) {
+        LocalDate resignedAt = engineerId == null ? null : resignedDates.get(engineerId);
+        return resignedAt != null && s.getStartAt() != null
+                && s.getStartAt().toLocalDate().isAfter(resignedAt) ? resignedAt : null;
     }
 
     private static String subjectKey(String subjectType, Long subjectId) {
         return subjectType + ":" + subjectId;
     }
 
-    private Map<String, String> subjectNames(List<InterviewSchedule> schedules) {
+    private Subjects subjects(List<InterviewSchedule> schedules) {
         Map<String, List<Long>> ids = schedules.stream().collect(Collectors.groupingBy(
                 InterviewSchedule::getSubjectType,
                 Collectors.mapping(InterviewSchedule::getSubjectId, Collectors.toList())));
         Map<String, String> names = new java.util.HashMap<>();
+        Map<String, Long> engineerIds = new java.util.HashMap<>();
         if (ids.containsKey("PROPOSAL")) {
-            proposalOptions(proposalMapper.selectBatchIds(ids.get("PROPOSAL")))
+            List<Proposal> proposals = proposalMapper.selectBatchIds(ids.get("PROPOSAL"));
+            proposals.stream().filter(p -> p.getEngineerId() != null)
+                    .forEach(p -> engineerIds.put(subjectKey("PROPOSAL", p.getId()), p.getEngineerId()));
+            proposalOptions(proposals)
                     .forEach(o -> names.put(subjectKey("PROPOSAL", o.id()), o.name()));
         }
         if (ids.containsKey("CANDIDATE")) {
@@ -1862,10 +1895,13 @@ public class InterviewServiceImpl implements InterviewService {
                     .forEach(c -> names.put(subjectKey("CANDIDATE", c.getId()), c.getName()));
         }
         if (ids.containsKey("ONE_ON_ONE")) {
-            oneOnOneOptions(oneOnOneMapper.selectBatchIds(ids.get("ONE_ON_ONE")))
+            List<OneOnOneRequest> requests = oneOnOneMapper.selectBatchIds(ids.get("ONE_ON_ONE"));
+            requests.stream().filter(r -> r.getEngineerId() != null)
+                    .forEach(r -> engineerIds.put(subjectKey("ONE_ON_ONE", r.getId()), r.getEngineerId()));
+            oneOnOneOptions(requests)
                     .forEach(o -> names.put(subjectKey("ONE_ON_ONE", o.id()), o.name()));
         }
-        return names;
+        return new Subjects(names, engineerIds);
     }
 
     private Map<Long, Engineer> engineersById(List<Long> ids) {
@@ -1940,7 +1976,9 @@ public class InterviewServiceImpl implements InterviewService {
 
     private InterviewDto toDto(InterviewSchedule s, List<String> warnings,
                                List<InterviewParticipant> participants, String lastMailStatus,
-                               String subjectName, String organizerName) {
+                               Subjects subjects, String organizerName,
+                               Map<Long, LocalDate> resignedDates) {
+        String subjectKey = subjectKey(s.getSubjectType(), s.getSubjectId());
         return new InterviewDto(s.getId(), s.getSubjectType(), s.getSubjectId(), s.getKind(), s.getRoundNo(),
                 s.getExpectedContractForm(), Integer.valueOf(1).equals(s.getWorkerRequestedFlag()),
                 s.getWorkerRequestedDate(), s.getStartAt(), s.getEndAt(), s.getLocationType(),
@@ -1949,9 +1987,13 @@ public class InterviewServiceImpl implements InterviewService {
                 s.getVersion(),
                 participants.stream()
                         .map(p -> new ParticipantDto(p.getId(), p.getParticipantType(), p.getParticipantId(),
-                                p.getDisplayName(), p.getEmail(), Integer.valueOf(1).equals(p.getExternalFlag())))
+                                p.getDisplayName(), p.getEmail(), Integer.valueOf(1).equals(p.getExternalFlag()),
+                                "ENGINEER".equals(p.getParticipantType())
+                                        ? resignedBefore(s, p.getParticipantId(), resignedDates) : null))
                         .toList(),
-                warnings, s.getLastMailDeliveryId(), lastMailStatus, subjectName, organizerName);
+                warnings, s.getLastMailDeliveryId(), lastMailStatus,
+                subjects.names().get(subjectKey), organizerName,
+                resignedBefore(s, subjects.engineerIds().get(subjectKey), resignedDates));
     }
 
     private String summary(InterviewSchedule s) {

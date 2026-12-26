@@ -42,6 +42,13 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @org.springframework.context.annotation.Lazy
     private com.ses.service.security.DataScopeService dataScopeService;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.ses.service.security.ProjectAccessService projectAccessService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ses.mapper.ProjectMapper projectMapper;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.ai.AiOutcomeService> aiOutcomeService;
 
@@ -226,8 +233,8 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
             if (proposal.getEngineerId() != null) {
                 dataScopeService.assertAllowedEngineer(proposal.getEngineerId());
             }
-            if (proposal.getProjectId() != null) {
-                dataScopeService.assertAllowedProject(proposal.getProjectId());
+            if (proposal.getProjectId() != null && dataScopeService.isScoped()) {
+                projectAccessService.assertViewable(proposal.getProjectId());
             }
         }
         
@@ -292,20 +299,31 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
             dataScopeService.assertAllowedEngineer(engineerId);
             dataScopeService.assertAllowedCustomer(customerId);
         }
+        return selectActiveDuplicates(engineerId, customerId, excludeId);
+    }
+
+    @Override
+    public List<ProposalKanbanDto> findActiveDuplicatesForProject(Long engineerId, Long projectId, Long excludeId) {
+        if (dataScopeService != null && dataScopeService.isScoped()) {
+            dataScopeService.assertAllowedEngineer(engineerId);
+            projectAccessService.assertViewable(projectId);
+        }
+        com.ses.entity.Project project = projectMapper.selectById(projectId);
+        return project == null || project.getCustomerId() == null ? List.of()
+                : selectActiveDuplicates(engineerId, project.getCustomerId(), excludeId);
+    }
+
+    private List<ProposalKanbanDto> selectActiveDuplicates(Long engineerId, Long customerId, Long excludeId) {
         return this.baseMapper.selectActiveDuplicates(engineerId, customerId, excludeId, com.ses.common.constant.StatusConstants.PROPOSAL_ACTIVE_STATUSES);
     }
 
     @Override
     public List<ProposalKanbanDto> getProposalHistory(Long engineerId) {
-        java.util.Collection<Long> allowedCustomerIds = null;
+        // 自分の要員を範囲外の顧客の案件へ提案できるため、カンバンと同じく要員の範囲だけで絞る（#1505）。
         if (dataScopeService != null && dataScopeService.isScoped()) {
             dataScopeService.assertAllowedEngineer(engineerId);
-            allowedCustomerIds = dataScopeService.allowedCustomerIds();
-            if (allowedCustomerIds.isEmpty()) {
-                return java.util.Collections.emptyList();
-            }
         }
-        return this.baseMapper.selectProposalHistory(engineerId, allowedCustomerIds);
+        return this.baseMapper.selectProposalHistory(engineerId);
     }
 
     @Override

@@ -91,11 +91,8 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
         Optional<Menu> matchedMenu;
         List<String> allowedMenuKeys;
         try {
-            // 画面プレフィックス・APIプレフィックスのどちらかに前方一致するメニューのうち、
-            // 一致した長さが最長のもの（最も具体的なもの）を対象メニューとする
-            matchedMenu = menuCacheService.getAllMenus().stream()
-                    .filter(menu -> matchedPrefixLength(menu, uri) > 0)
-                    .max((a, b) -> Integer.compare(matchedPrefixLength(a, uri), matchedPrefixLength(b, uri)));
+            // 対象メニューの決め方は、左ナビ・リンクの判定と同じ部品を使う（#1509）
+            matchedMenu = com.ses.service.security.MenuAccessService.matchMenu(menuCacheService.getAllMenus(), uri);
 
             allowedMenuKeys = role == null ? List.of() : menuCacheService.getMenuKeysByRole(role);
         } catch (Exception e) {
@@ -246,24 +243,6 @@ public class MenuPermissionFilter extends OncePerRequestFilter {
         }
         deny(request, response);
         return false;
-    }
-
-    /**
-     * URIがメニューの画面プレフィックスまたはAPIプレフィックスに前方一致する場合、
-     * 一致したプレフィックスの長さを返す（一致しなければ0）。
-     * 一致長が長いほど具体的なメニューとみなす。
-     */
-    private int matchedPrefixLength(Menu menu, String uri) {
-        int length = 0;
-        String pathPrefix = menu.getPathPrefix();
-        if (pathPrefix != null && !pathPrefix.isEmpty() && uri.startsWith(pathPrefix)) {
-            length = pathPrefix.length();
-        }
-        String apiPrefix = menu.getApiPrefix();
-        if (apiPrefix != null && !apiPrefix.isEmpty() && uri.startsWith(apiPrefix)) {
-            length = Math.max(length, apiPrefix.length());
-        }
-        return length;
     }
 
     private String currentRole(Authentication authentication) {

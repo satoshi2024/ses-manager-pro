@@ -99,6 +99,7 @@ const sandbox = {
     document: { __document: true },
     $: jquery,
     SES: {
+        menu: { can: () => true },
         i18n: { t: key => key, e: (group, value) => value },
         listLoadError: { show(el, span, retry) { retries.push([el.status, retry]); } },
         interview: { confirmCancelFuture: () => Promise.resolve() },

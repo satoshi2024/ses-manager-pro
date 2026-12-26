@@ -67,7 +67,7 @@ class StaffingApiControllerTest {
         when(menuCacheService.getMenuKeysByRole("営業")).thenReturn(List.of("engineer", "project"));
 
         String suffix = String.valueOf(System.nanoTime());
-        jdbcTemplate.update("INSERT INTO m_customer (company_name) VALUES (?)", "T077api-" + suffix);
+        jdbcTemplate.update("INSERT INTO m_customer (company_name, tenant_id) VALUES (?, 'default')", "T077api-" + suffix);
         customerId = jdbcTemplate.queryForObject(
                 "SELECT id FROM m_customer WHERE company_name = ?", Long.class, "T077api-" + suffix);
         jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status) "

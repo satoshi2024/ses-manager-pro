@@ -51,7 +51,7 @@
     <div class="card bg-card border-dark shadow-sm mt-4" id="position-board-card">
         <div class="card-header bg-transparent border-dark d-flex justify-content-between align-items-center py-3">
             <h6 class="mb-0 text-white fw-bold"><i class="bi bi-kanban me-2 text-accent-green"></i><span th:text="#{staffing.board.title}">募集ポジションボード</span></h6>
-            <button type="button" class="btn btn-sm btn-outline-primary" onclick="SES_staffing.openPositionModal(null)">
+            <button type="button" class="btn btn-sm btn-outline-primary d-none" id="position-board-add" onclick="SES_staffing.openPositionModal(null)">
                 <i class="bi bi-plus-lg me-1"></i><span th:text="#{staffing.board.addPosition}">ポジション追加</span>
             </button>
         </div>

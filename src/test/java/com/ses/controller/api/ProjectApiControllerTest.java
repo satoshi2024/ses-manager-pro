@@ -42,6 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 案件APIのテスト（P8 Task9）: 一覧・登録・バリデーションエラー・tenant境界。
  */
 @WebMvcTest(ProjectApiController.class)
+@org.springframework.context.annotation.Import(com.ses.service.security.ProjectAccessService.class)
 class ProjectApiControllerTest {
 
     @Autowired
@@ -271,6 +272,102 @@ class ProjectApiControllerTest {
                 .andExpect(jsonPath("$.code").value(404));
 
         verify(projectService, never()).removeById(99L);
+    }
+
+    // #1505: 案件は社内で共有する。一覧は契約・提案の有無で絞らず、詳細も同じ範囲で開ける
+    @Test
+    void マネージャーは範囲外の案件も一覧と詳細で見られるが操作はできない() throws Exception {
+        restrictToOtherProjects();
+        com.ses.dto.project.ProjectListDto row = new com.ses.dto.project.ProjectListDto();
+        row.setId(10L);
+        row.setCustomerId(1L);
+        row.setCreatedBy(2L);
+        Page<com.ses.dto.project.ProjectListDto> result = new Page<>(1, 10, 1);
+        result.setRecords(List.of(row));
+        when(projectMapper.selectPageWithNames(any(), any(), any(), any(), any(), any(), anyString()))
+                .thenReturn(result);
+
+        mockMvc.perform(get("/api/projects").with(tenantAuthentication("マネージャー")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].id").value(10))
+                .andExpect(jsonPath("$.data.records[0].operable").value(false))
+                .andExpect(jsonPath("$.data.records[0].customerViewable").value(false));
+        verify(projectMapper).selectPageWithNames(any(), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.isNull(), eq("default"));
+
+        mockMvc.perform(get("/api/projects/10").with(tenantAuthentication("マネージャー")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.operable").value(false))
+                .andExpect(jsonPath("$.data.customerViewable").value(false));
+
+        mockMvc.perform(put("/api/projects").with(tenantAuthentication("マネージャー")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(updateBody(1L)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/projects/10").with(tenantAuthentication("マネージャー")).with(csrf()))
+                .andExpect(status().isNotFound());
+        verify(projectService, never()).updateProjectWithSkills(any());
+        verify(projectService, never()).removeById(any());
+    }
+
+    @Test
+    void 登録者本人は範囲外になった案件も編集と削除ができるが範囲外の顧客へは付け替えられない() throws Exception {
+        restrictToOtherProjects();
+        Project own = new Project();
+        own.setId(10L);
+        own.setCustomerId(1L);
+        own.setCreatedBy(1L);
+        when(tenantOwnershipResolver.selectProject("default", 10L)).thenReturn(own);
+        when(tenantOwnershipResolver.selectCustomer("default", 2L)).thenReturn(new com.ses.entity.Customer());
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(404, "error.scope.notFound"))
+                .when(dataScopeService).assertAllowedCustomer(any());
+        when(projectService.updateProjectWithSkills(any())).thenReturn(true);
+        when(projectService.removeById(10L)).thenReturn(true);
+
+        mockMvc.perform(get("/api/projects/10").with(tenantAuthentication("マネージャー")))
+                .andExpect(jsonPath("$.data.operable").value(true));
+        mockMvc.perform(put("/api/projects").with(tenantAuthentication("マネージャー")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(updateBody(2L)))
+                .andExpect(status().isNotFound());
+        verify(projectService, never()).updateProjectWithSkills(any());
+        mockMvc.perform(put("/api/projects").with(tenantAuthentication("マネージャー")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(updateBody(1L)))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/projects/10").with(tenantAuthentication("マネージャー")).with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 担当データだけの営業は一覧も詳細も担当と自分が登録した案件に限る() throws Exception {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        when(dataScopeService.isScoped()).thenReturn(true);
+        when(dataScopeService.allowedProjectIds()).thenReturn(Set.of(30L));
+        when(projectMapper.selectIdsCreatedByForTenant(1L, "default")).thenReturn(Set.of(31L));
+        when(projectMapper.selectPageWithNames(any(), any(), any(), any(), any(), any(), anyString()))
+                .thenReturn(new Page<>());
+        Project own = new Project();
+        own.setId(31L);
+        when(tenantOwnershipResolver.selectProject("default", 31L)).thenReturn(own);
+
+        mockMvc.perform(get("/api/projects").with(tenantAuthentication("営業"))).andExpect(status().isOk());
+        verify(projectMapper).selectPageWithNames(any(), any(), any(), any(), any(),
+                eq(Set.of(30L, 31L)), eq("default"));
+        mockMvc.perform(get("/api/projects/10").with(tenantAuthentication("営業"))).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/projects/31").with(tenantAuthentication("営業"))).andExpect(status().isOk());
+    }
+
+    /** 案件10・顧客1が範囲に入らない部門責任者。 */
+    private void restrictToOtherProjects() {
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedProjectIds(any())).thenReturn(Set.of(20L));
+        when(organizationScopeService.allowedCustomerIds(any())).thenReturn(Set.of(2L));
+        when(dataScopeService.isScoped()).thenReturn(true);
+        when(dataScopeService.allowedProjectIds()).thenReturn(Set.of(20L));
+        when(dataScopeService.allowedCustomerIds()).thenReturn(Set.of(2L));
+    }
+
+    private String updateBody(Long customerId) throws Exception {
+        return objectMapper.writeValueAsString(Map.of("id", 10, "projectName", "案件",
+                "customerId", customerId, "version", 0));
     }
 
     private RequestPostProcessor tenantAuthentication(String role) {

@@ -255,7 +255,9 @@ function renderDetail(doc) {
     $('#detailRetentionUntil').text(doc.retentionUntil || SES.i18n.t('document.detail.retentionUndecided', '未確定 (確定後に自動算出)'));
     $('#detailLegalHold').html(doc.legalHoldFlag === 1 ? '<span class="badge bg-warning text-dark"><i class="bi bi-shield-lock me-1"></i>' + escapeHtml(SES.i18n.t('document.detail.holdActive', 'Hold中')) + '</span>' : '<span class="badge bg-light text-dark">' + escapeHtml(SES.i18n.t('document.detail.holdNone', 'なし')) + '</span>');
 
-    // ボタンの状態制御
+    // ボタンの状態制御。操作できない人には出さない（#1507。サーバー側でも拒否する）
+    $('#toggleHoldBtn').toggleClass('d-none', !doc.operable);
+    $('#requestDisposalBtn').toggleClass('d-none', !doc.operable);
     $('#toggleHoldBtn').attr('data-legal-hold', doc.legalHoldFlag === 1 ? '1' : '0');
     if (doc.legalHoldFlag === 1) {
         $('#toggleHoldBtn').removeClass('btn-warning').addClass('btn-outline-warning').html('<i class="bi bi-shield-slash me-1"></i>' + escapeHtml(SES.i18n.t('document.button.releaseLegalHold', '法的ホールド解除')));

@@ -17,6 +17,10 @@ import java.util.List;
 /** query開始時に1回だけ、security/org contextから法人を確定する。 */
 @Component
 public class CopilotExecutionContextFactory {
+    /** 案件を社内で共有する範囲で扱う用途（#1505）。 */
+    private static final java.util.Set<String> PROJECT_SHARING_USE_CASES = java.util.Set.of(
+            com.ses.service.ai.AiGatewayRequest.USE_MATCHING, com.ses.service.ai.AiGatewayRequest.USE_PROPOSAL_DRAFT);
+
     private final Clock clock;
     private final LegalEntityContextService legalEntityContextService;
     private final com.ses.service.security.LegalEntityReadinessService legalEntityReadinessService;
@@ -56,7 +60,7 @@ public class CopilotExecutionContextFactory {
     }
 
     public CopilotExecutionContext create() {
-        return create(true);
+        return create(true, false);
     }
 
     /**
@@ -70,12 +74,15 @@ public class CopilotExecutionContextFactory {
      * 1件残るだけで全員のマッチング・提案文が503になるのを避けるため、ここでは
      * 全表 readiness を要求しない。利用者自身の法人context（tenant・法人・scope snapshot）は
      * {@link #create()} と同じく必須であり、法人分離・権限は緩めない。</p>
+     *
+     * <p>マッチングと提案文の生成では、案件の範囲だけを社内で共有する範囲にする（#1505）。それ以外の用途
+     * （用途不明を含む）は通常の範囲のまま。</p>
      */
-    public CopilotExecutionContext createForLegacyAi() {
-        return create(false);
+    public CopilotExecutionContext createForLegacyAi(String useCase) {
+        return create(false, PROJECT_SHARING_USE_CASES.contains(useCase == null ? "" : useCase));
     }
 
-    private CopilotExecutionContext create(boolean requireLegalEntityReady) {
+    private CopilotExecutionContext create(boolean requireLegalEntityReady, boolean shareProjects) {
         if (requireLegalEntityReady) {
             assertLegalEntityReady();
         }
@@ -89,8 +96,10 @@ public class CopilotExecutionContextFactory {
         Long legalEntityId = legalEntityContextService.requireCurrentLegalEntityId(asOf, tenantZone);
         CopilotExecutionContext context = new CopilotExecutionContext(configuredTenantId, legalEntityId, asOf, tenantZone);
         if (effectiveScopeSnapshotFactory != null) {
-            EffectiveScopeSnapshot snapshot = effectiveScopeSnapshotFactory.create(
-                    configuredTenantId, legalEntityId, asOf.atZone(tenantZone).toLocalDate());
+            java.time.LocalDate asOfDate = asOf.atZone(tenantZone).toLocalDate();
+            EffectiveScopeSnapshot snapshot = shareProjects
+                    ? effectiveScopeSnapshotFactory.createWithSharedProjects(configuredTenantId, legalEntityId, asOfDate)
+                    : effectiveScopeSnapshotFactory.create(configuredTenantId, legalEntityId, asOfDate);
             context.bindSnapshot(snapshot);
         }
         return context;

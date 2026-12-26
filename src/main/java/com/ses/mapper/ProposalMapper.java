@@ -95,12 +95,7 @@ public interface ProposalMapper extends BaseMapper<Proposal> {
             "LEFT JOIN t_project pj ON p.project_id = pj.id " +
             "LEFT JOIN m_customer c ON pj.customer_id = c.id " +
             "WHERE p.deleted_flag = 0 AND pj.deleted_flag = 0 AND e.deleted_flag = 0 AND p.engineer_id = #{engineerId} " +
-            "<if test='allowedCustomerIds != null'>" +
-            " AND pj.customer_id IN " +
-            "<foreach item='id' collection='allowedCustomerIds' open='(' separator=',' close=')'>#{id}</foreach>" +
-            "</if>" +
             "ORDER BY p.proposed_at DESC, p.id DESC" +
             "</script>")
-    List<ProposalKanbanDto> selectProposalHistory(@org.apache.ibatis.annotations.Param("engineerId") Long engineerId,
-                                                  @org.apache.ibatis.annotations.Param("allowedCustomerIds") java.util.Collection<Long> allowedCustomerIds);
+    List<ProposalKanbanDto> selectProposalHistory(@org.apache.ibatis.annotations.Param("engineerId") Long engineerId);
 }

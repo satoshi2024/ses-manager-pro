@@ -20,8 +20,8 @@
         </div>
         <div>
             <button class="btn btn-outline-secondary btn-sm me-2" onclick="history.back()"><i class="bi bi-arrow-left me-1"></i><span th:text="#{document.button.back}">戻る</span></button>
-            <button class="btn btn-warning btn-sm me-2" id="toggleHoldBtn" onclick="toggleLegalHold()"><i class="bi bi-shield-lock me-1"></i><span th:text="#{document.button.legalHold}">法的Hold設定</span></button>
-            <button class="btn btn-danger btn-sm" id="requestDisposalBtn" onclick="openDisposalModal()"><i class="bi bi-trash me-1"></i><span th:text="#{document.button.requestDisposal}">廃棄申請</span></button>
+            <button class="btn btn-warning btn-sm me-2 d-none" id="toggleHoldBtn" onclick="toggleLegalHold()"><i class="bi bi-shield-lock me-1"></i><span th:text="#{document.button.legalHold}">法的Hold設定</span></button>
+            <button class="btn btn-danger btn-sm d-none" id="requestDisposalBtn" onclick="openDisposalModal()"><i class="bi bi-trash me-1"></i><span th:text="#{document.button.requestDisposal}">廃棄申請</span></button>
         </div>
     </div>
 

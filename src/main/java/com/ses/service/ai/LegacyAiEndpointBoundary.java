@@ -148,7 +148,7 @@ public class LegacyAiEndpointBoundary {
         try {
             // #1184 対象・候補は法人完全一致で絞るため、法人未設定行は外れるだけ。
             // 全表readiness（法人backfill完了）はlegacy入口では要求しない。
-            return contextBinder.bind(contextFactory.createForLegacyAi());
+            return contextBinder.bind(contextFactory.createForLegacyAi(useCase));
         } catch (BusinessException e) {
             // #836 システム側503を、権限不足・対象なしの404に隠蔽しない。
             // 対象の存在を伏せる必要があるのはscope・法人contextの403系だけ。

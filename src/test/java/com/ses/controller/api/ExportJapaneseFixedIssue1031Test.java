@@ -195,9 +195,12 @@ class ExportJapaneseFixedIssue1031Test {
         when(organizationScope.hasFullAccess()).thenReturn(true);
         TenantOwnershipResolver ownership = mock(TenantOwnershipResolver.class);
         when(ownership.resolveCustomerIds("default")).thenReturn(Set.of(1L));
+        com.ses.service.security.ProjectAccessService projectAccess =
+                mock(com.ses.service.security.ProjectAccessService.class);
+        when(projectAccess.viewableProjectIds()).thenReturn(null);
         CsvApiController controller = new CsvApiController(mock(EngineerService.class), projectService,
                 mock(EngineerCsvService.class), mock(RetentionRiskService.class), mock(DataScopeService.class),
-                organizationScope, ownership, messageSource);
+                organizationScope, ownership, projectAccess, messageSource);
         controller.initializeExportLimits();
 
         screenLanguage(tag);

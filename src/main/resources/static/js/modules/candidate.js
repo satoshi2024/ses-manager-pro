@@ -417,8 +417,9 @@ function renderCandidateDetail(c) {
     // IDは数値として検証してからリンクに使い、未変換時は行自体を隠す。
     const convertedEngineerId = Number(c.convertedEngineerId);
     if (Number.isSafeInteger(convertedEngineerId) && convertedEngineerId > 0) {
-        const link = $('<a>').attr('href', '/engineer/detail?id=' + encodeURIComponent(convertedEngineerId))
-            .text(convertedEngineerId);
+        const link = SES.menu.can('engineer')
+            ? $('<a>').attr('href', '/engineer/detail?id=' + encodeURIComponent(convertedEngineerId)).text(convertedEngineerId)
+            : $('<span>').text(convertedEngineerId);
         $('#info-convertedEngineerId').empty().append(link);
         $('#row-convertedEngineer').removeClass('d-none');
     } else {
@@ -432,9 +433,12 @@ function renderCandidateDetail(c) {
     // 「内定」で出すと押下時に notHiredStage エラーになる）。
     // 「スキルシートから要員化」はステージ条件が無いため従来どおり「内定」「入社」で表示する。
     // (design.md 2.2/3章: converted済みなら再度の変換は行わない)
-    $('#btn-convert-engineer').toggleClass('d-none', !(c.currentStage === '入社' && !c.convertedEngineerId));
+    // 登録は要員の新規作成画面で行うため、その画面を開けない人には出さない（#1508）。
+    $('#btn-convert-engineer').toggleClass('d-none', !(c.currentStage === '入社'
+        && !c.convertedEngineerId && SES.menu.can('engineer')));
     $('#btn-ingest-resume').toggleClass('d-none',
-        !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId));
+        !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId
+            && SES.menu.can('resume-ingestion')));
     // 内定になったら「労働条件を作る」への導線を出す（#1257。カードがある管理者・HRだけ）。
     // 労働条件の一覧を読み終わる前に判定すると、確定済みでも「無い」になって
     // 案内が出てしまうため、読み込み完了を待ってから判定する（#1333）。

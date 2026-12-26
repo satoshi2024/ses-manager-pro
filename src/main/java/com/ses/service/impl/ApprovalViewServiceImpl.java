@@ -34,6 +34,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,6 +62,10 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     /** 申請者・履歴の氏名解決（#769）。未配線sliceでは氏名なしで返し、画面側のfallbackに任せる。 */
     @Autowired(required = false)
     private SysUserMapper sysUserMapper;
+
+    /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
+    @Autowired(required = false)
+    private com.ses.service.security.MenuAccessService menuAccessService;
 
     /** 既存の直接テストconstructorを維持する。child mapperが無いsliceでは全種別扱いにする。 */
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
@@ -210,7 +215,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 request.getTargetType(), request.getTargetId(), request.getTargetVersion(), request.getApplicantId(),
                 request.getOrganizationId(), request.getAmountSnapshot(), request.getStatus(), request.getCurrentStep(),
                 request.getRequestedAt(), request.getFinalizedAt(),
-                targetUrl(request.getTargetType(), request.getTargetId(), payload),
+                openableTargetUrl(request.getTargetType(), request.getTargetId(), payload),
                 detailDiffItems(request, payload, authentication), actions,
                 maskMap(payload, authentication), approver && "in_review".equals(request.getStatus()),
                 approver && "in_review".equals(request.getStatus()), approver && "in_review".equals(request.getStatus()),
@@ -244,6 +249,32 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 request, userId, role, actions == null ? List.of() : actions, cache);
     }
 
+    @Override
+    public Set<Long> visibleRequestIds(Collection<Long> requestIds, Long userId, String role) {
+        if (requestIds == null || userId == null || role == null) {
+            return Set.of();
+        }
+        Set<Long> ids = requestIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        List<ApprovalRequest> requests = requestMapper.selectList(new LambdaQueryWrapper<ApprovalRequest>()
+                .in(ApprovalRequest::getId, ids)
+                .eq(ApprovalRequest::getTenantId, tenant()));
+        if (requests == null || requests.isEmpty()) {
+            return Set.of();
+        }
+        ScopeCheckCache cache = new ScopeCheckCache();
+        cache.roleByUserId.put(userId, role);
+        // 委任は行ごとに引かず一度だけ取る。承認者以外からの委任は approverPath が無視する。
+        List<ApprovalDelegation> delegations = "管理者".equals(role)
+                ? List.of() : validDelegationsToViewer(userId, LocalDate.now());
+        return requests.stream()
+                .filter(request -> isVisible(request, userId, role, delegations, cache))
+                .map(ApprovalRequest::getId)
+                .collect(Collectors.toSet());
+    }
+
     private boolean viewMatches(ApprovalRequest request, String view, Long userId) {
         if (view == null || view.isBlank() || "all".equals(view)) return true;
         if ("mine".equals(view)) return Objects.equals(request.getApplicantId(), userId);
@@ -264,7 +295,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 viewer.delegations, viewer.cache);
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
-                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId(), payload),
+                r.getRequestedAt(), r.getFinalizedAt(), openableTargetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload),
                 names.get(r.getApplicantId()), approverNames, myTurn);
     }
@@ -503,6 +534,16 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         if (snapshot == null || snapshot.steps() == null) return false;
         return approverPath(request, snapshot, snapshot.steps(), userId,
                 delegationsToViewer(snapshot.steps(), userId), cache) == ApproverPath.VISIBLE;
+    }
+
+    /** {@link #isVisible(ApprovalRequest, Long, String, ScopeCheckCache)} の、取得済みの委任を使う版（一括判定用）。 */
+    private boolean isVisible(ApprovalRequest request, Long userId, String role,
+                              List<ApprovalDelegation> delegationsToViewer, ScopeCheckCache cache) {
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return true;
+        RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
+        if (snapshot == null || snapshot.steps() == null) return false;
+        return approverPath(request, snapshot, snapshot.steps(), userId,
+                delegationsToViewer, cache) == ApproverPath.VISIBLE;
     }
 
     /**
@@ -967,6 +1008,12 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return normalized.contains("cost") || normalized.contains("profit") || normalized.contains("margin")
                 || normalized.contains("salary") || normalized.contains("wage") || normalized.contains("payroll")
                 || normalized.contains("bank") || normalized.contains("account");
+    }
+
+    /** 承認対象への導線のうち、閲覧者が開ける画面のものだけを返す（#1508）。開けなければ画面はリンクを出さない。 */
+    private String openableTargetUrl(String type, Long id, Map<String, Object> payload) {
+        String url = targetUrl(type, id, payload);
+        return url == null || menuAccessService == null || menuAccessService.canCurrentUserOpenPath(url) ? url : null;
     }
 
     /**

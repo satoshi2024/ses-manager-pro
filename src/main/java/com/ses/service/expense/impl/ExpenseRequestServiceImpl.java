@@ -95,6 +95,13 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ApprovalActionMapper approvalActionMapper;
 
+    /** 承認詳細へのリンクを出せるかの判定（#1506）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.approval.ApprovalViewService approvalViewService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.MenuAccessService menuAccessService;
+
     // ----------------------------------------------------------------
     // 本人
     // ----------------------------------------------------------------
@@ -485,7 +492,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     public ExpenseRequestDto detailManagement(Long id) {
         ExpenseRequest expense = require(id);
         assertManagementScope(expense.getEngineerId());
-        return toDto(expense, engineerNameOf(expense.getEngineerId()));
+        return toManagementDto(expense);
     }
 
     @Override
@@ -511,7 +518,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         notifyPaid(expense);
-        return toDto(require(id), engineerNameOf(expense.getEngineerId()));
+        return toManagementDto(require(id));
     }
 
     // ----------------------------------------------------------------
@@ -644,6 +651,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         RelatedNames related = relatedNamesOf(page.getRecords());
         Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
         Set<Long> learningPlanExpenseIds = learningPlanExpenseIdsOf(page.getRecords());
+        // 本人画面は承認詳細へのリンクを出さないため判定しない。
+        Set<Long> viewableApprovalIds = withEngineerName ? viewableApprovalIds(approvals.keySet()) : Set.of();
         List<ExpenseRequestDto> dtos = page.getRecords().stream()
                 .map(expense -> {
                     ApprovalRequest approval = expense.getApprovalRequestId() == null
@@ -654,7 +663,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                             related.projectNames().get(expense.getProjectId()),
                             approval == null ? null : approvalComments.get(approval.getId()),
                             learningPlanExpenseIds.contains(expense.getId()),
-                            receiptDuplicateCount(expense));
+                            receiptDuplicateCount(expense),
+                            approval != null && viewableApprovalIds.contains(approval.getId()));
                 })
                 .toList();
         Page<ExpenseRequestDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
@@ -682,7 +692,34 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         return latest;
     }
 
+    /** 管理画面の1件（氏名と、承認詳細を開けるかの判定付き）。 */
+    private ExpenseRequestDto toManagementDto(ExpenseRequest expense) {
+        Long approvalId = expense.getApprovalRequestId();
+        return toDto(expense, engineerNameOf(expense.getEngineerId()),
+                approvalId != null && viewableApprovalIds(Set.of(approvalId)).contains(approvalId));
+    }
+
+    /**
+     * 今の閲覧者が承認詳細を開ける申請のID（#1506）。申請自体の閲覧範囲（詳細APIと同じ基準）と、
+     * 承認画面のメニュー・権限の両方を満たすものだけ。判定できないときは空（リンクを出さない）。
+     */
+    private Set<Long> viewableApprovalIds(Set<Long> approvalIds) {
+        if (approvalIds.isEmpty() || approvalViewService == null || menuAccessService == null) {
+            return Set.of();
+        }
+        // メニューの可否は申請IDに依らないため、代表の1件で判定する。
+        if (!menuAccessService.canCurrentUserOpenPath("/approval/requests/" + approvalIds.iterator().next())) {
+            return Set.of();
+        }
+        return approvalViewService.visibleRequestIds(approvalIds,
+                SecurityUtils.currentUserId(), SecurityUtils.currentRole());
+    }
+
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName) {
+        return toDto(expense, engineerName, false);
+    }
+
+    private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, boolean approvalViewable) {
         ApprovalRequest approval = expense.getApprovalRequestId() == null
                 ? null : approvalRequestMapper.selectByIdAndTenant(expense.getApprovalRequestId(),
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
@@ -694,7 +731,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 related.customerNames().get(expense.getCustomerId()),
                 related.projectNames().get(expense.getProjectId()),
                 approval == null ? null : approvalComments.get(approval.getId()),
-                isLearningPlanExpense(expense), receiptDuplicateCount(expense));
+                isLearningPlanExpense(expense), receiptDuplicateCount(expense), approvalViewable);
     }
 
     /** ページ内の学習計画費用ID集合（行ごとの照会にしない。#852）。 */
@@ -764,7 +801,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, ApprovalRequest approval,
                                     Integer receiptVersionNo, String customerName, String projectName,
                                     String approvalComment, boolean learningPlanManaged,
-                                    int receiptDuplicateCount) {
+                                    int receiptDuplicateCount, boolean approvalViewable) {
         return new ExpenseRequestDto(
                 expense.getId(), expense.getExpenseNo(), expense.getExpenseDate(), expense.getCategory(),
                 expense.getAmount(), expense.getCustomerId(), expense.getProjectId(), expense.getDescription(),
@@ -772,7 +809,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 expense.getApprovalRequestId(),
                 approval == null ? null : approval.getStatus(), expense.getPaidAt(),
                 expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName,
-                approvalComment, learningPlanManaged, receiptDuplicateCount);
+                approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable);
     }
 
     /**

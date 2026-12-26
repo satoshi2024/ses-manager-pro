@@ -38,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 管理会計フィルターのID絞り込みが機能しない（第十四次Review P1-6/P2-1）。
  */
 @WebMvcTest(AutocompleteApiController.class)
+@org.springframework.context.annotation.Import(com.ses.service.security.ProjectAccessService.class)
 class AutocompleteApiControllerTest {
 
     @Autowired

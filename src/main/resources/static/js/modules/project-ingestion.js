@@ -79,7 +79,7 @@
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/project-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('projectIngestion.review', 'レビュー'))}</a>` : ''}
                         ${row.status === '失敗' ? `<a href="/project-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('mailIngestion.manualEntry', '手入力で登録'))}</a>` : ''}
                         ${row.status === '失敗' ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">${SES.escapeHtml(t('projectIngestion.reparse', '再解析'))}</button>` : ''}
-                        ${row.status === '確定済' && row.convertedProjectId ? `<a href="/project/detail?id=${row.convertedProjectId}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(t('projectIngestion.action.projectDetail', '案件詳細'))}</a>` : ''}
+                        ${row.status === '確定済' && row.convertedProjectId && SES.menu.can('project') ? `<a href="/project/detail?id=${row.convertedProjectId}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(t('projectIngestion.action.projectDetail', '案件詳細'))}</a>` : ''}
                     </div>
 </td>
                 </tr>
@@ -450,6 +450,22 @@
         };
     }
 
+    /** 確定後の移動。案件の画面を開けない人は移動させず、今の画面を読み直す（#1508）。 */
+    function leaveToProject(projectId) {
+        if (SES.menu.can('project')) {
+            location.href = '/project/detail?id=' + projectId;
+        } else {
+            location.reload();
+        }
+    }
+
+    function notifyConfirmed(projectId) {
+        Toast.success(SES.menu.can('project')
+            ? t('projectIngestion.msg.confirmedToDetail', '確定しました。案件詳細へ移動します。')
+            : t('projectIngestion.matching.confirmed', '案件を確定しました。'));
+        setTimeout(() => leaveToProject(projectId), 2000);
+    }
+
     function showMatchingModal(projectId) {
         // マッチング候補をAPIで取得し、SweetAlertや別モーダルで表示するか、直接提案画面へ飛ばす
         $.ajax({
@@ -470,25 +486,25 @@
                         html: SES.escapeHtml(t('projectIngestion.matching.confirmed', '案件を確定しました。')) + '<br>'
                             + SES.escapeHtml(t('projectIngestion.matching.matchedEngineers', '以下の要員がマッチしています:')) + html,
                         icon: 'success',
+                        showConfirmButton: SES.menu.can('proposal'),
                         showCancelButton: true,
                         confirmButtonText: t('projectIngestion.matching.toProposal', '提案作成へ'),
-                        cancelButtonText: t('projectIngestion.matching.toProjectDetail', '案件詳細へ'),
+                        cancelButtonText: SES.menu.can('project')
+                            ? t('projectIngestion.matching.toProjectDetail', '案件詳細へ') : t('common.close', '閉じる'),
                         width: '600px'
                     }).then((result) => {
                         if (result.isConfirmed) {
                             location.href = '/proposal/kanban'; // 提案作成への導線（既存のカンバン等）
                         } else {
-                            location.href = '/project/detail?id=' + projectId;
+                            leaveToProject(projectId);
                         }
                     });
                 } else {
-                    Toast.success(t('projectIngestion.msg.confirmedToDetail', '確定しました。案件詳細へ移動します。'));
-                    setTimeout(() => location.href = '/project/detail?id=' + projectId, 2000);
+                    notifyConfirmed(projectId);
                 }
             },
             error: function() {
-                Toast.success(t('projectIngestion.msg.confirmedToDetail', '確定しました。案件詳細へ移動します。'));
-                setTimeout(() => location.href = '/project/detail?id=' + projectId, 2000);
+                notifyConfirmed(projectId);
             }
         });
     }
