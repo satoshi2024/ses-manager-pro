@@ -46,6 +46,13 @@ public final class BpAvailabilityTextSupport {
             "^[ \\t　]*" + ENUMERATION_PREFIX + "[ \\t　]*[:：]?[ \\t　]*"
                     + "(?!(?:【|■|●|◆)?[ \\t　]*の?[ \\t　]*(?:" + ITEM_NAME + "))"
                     + "[^\\s:：、，]{1,20}[ \\t　]*[:：]");
+    /**
+     * 番号＋項目名＋コロンの行（例: {@code 2. 年齢：30}）。本文に1行でもあれば、
+     * 番号は人の列挙ではなく1人分の項目に付いているとみなす根拠になる。
+     */
+    private static final Pattern NUMBERED_ITEM_LINE = Pattern.compile(
+            "^[ \\t　]*" + ENUMERATION_PREFIX + "[ \\t　]*[:：]?[ \\t　]*"
+                    + "(?:【|■|●|◆)?[ \\t　]*の?[ \\t　]*(?:" + ITEM_NAME + ")[ \\t　]*[:：]");
     /** 氏名・イニシャルのラベル行（ブロック形式で人が繰り返される場合の区切り）。 */
     private static final Pattern NAME_LABEL_LINE = Pattern.compile(
             "^[ \\t　]*(?:【|■|●|◆)?[ \\t　]*(?:イニシャル|氏名|名前)[ \\t　]*[:：][ \\t　]*\\S");
@@ -80,9 +87,17 @@ public final class BpAvailabilityTextSupport {
             "^[ \\t　]*(?:【[ \\t　]*(?:要員[ \\t　]*)?(?:([0-9０-９]{1,2})(?:人目)?"
                     + "|([①-⑳])|([A-Za-zＡ-Ｚａ-ｚ]))[ \\t　]*】"
                     + "|([①-⑳])|\\(([0-9０-９]{1,2})\\)|([0-9０-９]{1,2})(?:[.)、．]|人目))");
-    /** 開始時期の裏付けになる月（{@code 4月から}・{@code 来月}など。{@code 3ヶ月}は含まない）。 */
+    /**
+     * 開始時期の裏付けになる月（{@code 4月から}・{@code 来月}など。{@code 3ヶ月}は含まない）。
+     * 経歴の年月（{@code 2020年4月}・{@code 2020/4月}）は開始時期ではないため、
+     * 月の数字の直前が年・/・数字の場合は一致させない（数字は {@code 12月} の
+     * {@code 2月} だけが一致することも防ぐ）。ただし年付きでも直後に
+     * {@code から}・{@code より}・{@code 開始}・{@code 以降} が続けば
+     * （{@code 2027年4月から}など）開始時期として一致させる。
+     */
     private static final Pattern START_MONTH = Pattern.compile(
-            "[0-9０-９]{1,2}月|今月|来月|翌月");
+            "[0-9０-９]{4}年[0-9０-９]{1,2}月(?:から|より|開始|以降)"
+                    + "|(?<![年/／0-9０-９])[0-9０-９]{1,2}月|今月|来月|翌月");
     /**
      * 見出しから裏付け（単価・即日・開始月）を探す行数の上限。見出しごとに
      * 残り全部を読むと行数の2乗になるため。1人分のブロックで単価等が
@@ -176,6 +191,15 @@ public final class BpAvailabilityTextSupport {
         java.util.Set<String> seenInitials = new java.util.HashSet<>();
         java.util.Set<String> seenNames = new java.util.HashSet<>();
         boolean afterSignature = false;
+        // 「2. 年齢：」のような番号＋項目名＋コロンの行が本文にあれば、
+        // 番号は項目に付いているとみなす（下の項目行判定で使う）。
+        boolean hasNumberedItemLine = false;
+        for (String line : lines) {
+            if (NUMBERED_ITEM_LINE.matcher(line).find()) {
+                hasNumberedItemLine = true;
+                break;
+            }
+        }
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             // 署名の区切り線・締めの挨拶より後は署名とみなし、氏名ラベル等を
@@ -201,6 +225,26 @@ public final class BpAvailabilityTextSupport {
             String initial = index.initial[i];
             String name = index.name[i];
             Integer enumeration = index.enumeration[i];
+            // 最初の見出しが氏名・イニシャル・名前のラベル行の場合と、本文に
+            // 「2. 年齢：」のような番号＋項目名＋コロンの行がある場合は、
+            // それより後の番号付きの行のうちイニシャルも氏名ラベルも無いものは、
+            // 項目名が ITEM_NAME の一覧に無くても（「単金」「稼動」「入場可能日」
+            // など）1人分の項目行とみなす。項目名を足していく方法では漏れが
+            // 残るため形で判断する。後者は、最初の見出しのラベルの書き方が
+            // 「氏名（イニシャル）：」「要員名：」「氏名 T.K」などで氏名ラベル
+            // として読めない場合にも効く。次の人の見出しは氏名ラベルか
+            // イニシャルを持つのでここでは落ちない（#1447）。
+            // ただし、その行と最初の見出しの行の両方に金額がある場合は
+            // 項目行とみなさない（「①氏名：田中太郎 Java 60万円」
+            // 「②佐藤：AWS 55万円」のような、1人目だけ氏名ラベルがある
+            // 一覧の2人目以降を落とさないため）。
+            if (numbered && initial == null && name == null && !starts.isEmpty()
+                    && (NAME_LABEL_ANYWHERE.matcher(lines[starts.get(0)]).find()
+                        || hasNumberedItemLine)
+                    && !(lineHasPriceAmount(line)
+                        && lineHasPriceAmount(lines[starts.get(0)]))) {
+                continue;
+            }
             // 番号・丸数字・【要員N】で列挙され、まだ使われていない番号で、
             // 前の人の区切りにもこの見出しの区切りにも単価・即日・開始月が
             // ある場合は、イニシャル・氏名が同じでも別の人として分ける
@@ -225,8 +269,12 @@ public final class BpAvailabilityTextSupport {
             }
             // 同じ人の見出しが続く場合（イニシャル行の直後の氏名行など）は1つの区切りにする。
             // 間に単価・開始時期があれば前の人の本文なので、別の人の区切りとして扱う（#1447）。
+            // ただし両方の見出しにイニシャルがあり、それが違う場合は別の人なので
+            // まとめない（単価も時期も無い一覧で2人目以降が消えるため。#1447）。
             if (!distinctEnumerated && !starts.isEmpty()
                     && i - starts.get(starts.size() - 1) <= 2
+                    && !(initial != null && startInitials.get(starts.size() - 1) != null
+                        && !initial.equals(startInitials.get(starts.size() - 1)))
                     && !hasPriceOrDate(String.join("\n",
                             List.of(lines).subList(starts.get(starts.size() - 1), i)))) {
                 // 同じ人の別表記として記録し、後段の再掲でも分けない。
