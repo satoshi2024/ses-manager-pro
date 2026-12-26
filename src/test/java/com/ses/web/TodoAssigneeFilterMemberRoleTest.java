@@ -29,7 +29,8 @@ class TodoAssigneeFilterMemberRoleTest {
         assertThat(filterIndex).isPositive();
         // 絞り込み欄を含む直前の div が要員以外に限定されていること
         String before = html.substring(Math.max(0, filterIndex - 400), filterIndex);
-        assertThat(before).contains("th:if=\"${currentRoleName != '要員'}\"");
+        // #1475: 表示用に翻訳される currentRoleName でなく未翻訳の currentRoleCode で比べる
+        assertThat(before).contains("th:if=\"${currentRoleCode != '要員'}\"");
     }
 
     @Test
@@ -42,5 +43,16 @@ class TodoAssigneeFilterMemberRoleTest {
         assertThat(js).contains("if (isTodoMemberRole()) return Promise.resolve();");
         // 要員以外では従来どおり候補を取得する（機能を落としていない）
         assertThat(js).contains("/api/autocomplete/assignable-users");
+    }
+
+    /** #1316再試験: 判定は表示言語で変わらない生ロールで行う（英・中・韓でも要員判定が外れない）。 */
+    @Test
+    void ロール判定は翻訳されない生ロールを使う() throws Exception {
+        String html = read("templates/todo/list.html");
+        assertThat(html).contains("th:data-current-role=\"${currentRoleCode}\"");
+        assertThat(html).doesNotContain("currentRoleName");
+        String engineer = read("templates/engineer/list.html");
+        assertThat(engineer).contains("currentRoleCode == '管理者' or currentRoleCode == 'HR'");
+        assertThat(engineer).doesNotContain("currentRoleName ==");
     }
 }

@@ -131,6 +131,7 @@ public final class SafeErrorPolicy {
             // 健康診断CSV（#1374）と健診項目コード（#1357）。列名・項目コードだけを通す。
             "error.health.csvUnknownColumnDetail", "error.health.csvFindingInvalid",
             "error.health.csvFindingWithoutDone", "error.health.csvDoneInvalid",
+            "error.health.csvMissingColumnDetail", "error.health.csvColumnValueInvalid",
             "error.health.itemNotValidOnDate");
 
     /**
@@ -215,6 +216,8 @@ public final class SafeErrorPolicy {
             "health.field.triggerType", "health.field.opinionMethod", "health.field.vendor",
             "health.field.implementer", "health.field.qualification", "health.field.resultCustodian",
             "health.field.groupName", "health.field.improvementNote",
+            "health.field.workerName", "health.override.Checkup", "health.override.Stress",
+            "health.override.Specific", "health.override.reason",
             // 労働条件の法人ひな型
             "laborTemplate.name", "laborCondition.wageClosingDay", "laborCondition.wagePaymentDay",
             "laborCondition.wagePaymentMethod", "laborCondition.holidaysDetail",
@@ -316,16 +319,19 @@ public final class SafeErrorPolicy {
      * 文言側は {@code {0,number,#}} 形式で桁区切りを付けない（対象者IDが「12,345」に
      * 化けないようにするため。review 低1）。
      */
-    private static final java.util.Map<String, String> NUMERIC_ONLY_ARG_KEYS = java.util.Map.of(
-            // 健康診断CSV取込（HealthServiceImpl）。引数は行番号（int）だけ。
-            "error.health.csvRowInvalid", "行番号のみ",
-            // 以下4件の引数は行番号（int）と対象者ID（Long）だけ。氏名等の個人情報は含まない。
-            "error.health.csvDuplicateWorkerDetail", "行番号と対象者IDのみ",
-            "error.health.csvWorkerNotFound", "行番号と対象者IDのみ",
-            "error.health.csvWorkerIneligible", "行番号と対象者IDのみ",
-            "error.health.csvCompleted", "行番号と対象者IDのみ",
-            // 外部要員メール取込の重複（#1447）。引数は既存ジョブID（Long）だけ。
-            "error.bpAvailabilityIngestion.duplicate", "既存ジョブIDのみ");
+    private static final java.util.Map<String, String> NUMERIC_ONLY_ARG_KEYS = java.util.Map.ofEntries(
+            // 健康・ストレスチェックCSV取込（HealthServiceImpl）。引数は行番号・対象者IDの数値だけ。
+            java.util.Map.entry("error.health.csvRowInvalid", "行番号のみ"),
+            java.util.Map.entry("error.health.csvDuplicateWorkerDetail", "行番号と対象者IDのみ"),
+            java.util.Map.entry("error.health.csvWorkerNotFound", "行番号と対象者IDのみ"),
+            java.util.Map.entry("error.health.csvWorkerIneligible", "行番号と対象者IDのみ"),
+            java.util.Map.entry("error.health.csvCompleted", "行番号と対象者IDのみ"),
+            java.util.Map.entry("error.health.csvWorkerNotInRoundDetail", "行番号と対象者IDのみ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateRequired", "行番号のみ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateNotAllowed", "行番号のみ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateFuture", "行番号のみ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateOutsidePeriod", "行番号のみ"),
+            java.util.Map.entry("error.bpAvailabilityIngestion.duplicate", "既存ジョブIDのみ"));
 
     /** 数値だけのkeyの引数を数値へ寄せる。数字だけの文字列は読み直し、他は0（元の値は出さない）。 */
     private static Number parseNumericArg(Object arg) {

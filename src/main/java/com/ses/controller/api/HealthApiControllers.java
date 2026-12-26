@@ -563,6 +563,13 @@ public final class HealthApiControllers {
             return ApiResult.success(health.inviteStressTargets(id, reminderOnly));
         }
 
+        /** 取込み前の確認（#1374）。検証だけ行い、1件も入れない。 */
+        @PostMapping(value = "/{id}/import-csv/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+        public ApiResult<HealthDtos.StressCsvPreview> previewCsv(@PathVariable Long id,
+                                                                 @RequestParam MultipartFile file) throws Exception {
+            return ApiResult.success(health.previewStressCsv(id, decodeCsv(file)));
+        }
+
         @PostMapping(value = "/{id}/import-csv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
         public ApiResult<HealthDtos.CsvImportResult> importCsv(@PathVariable Long id,
                                                                @RequestParam MultipartFile file) throws Exception {

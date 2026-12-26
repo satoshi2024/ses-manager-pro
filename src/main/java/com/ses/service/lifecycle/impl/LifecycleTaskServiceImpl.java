@@ -382,10 +382,15 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         if (templateId == null) {
             return Map.of();
         }
-        return templateTaskMapper.selectByTemplateId(templateId).stream()
+        Map<String, Integer> stepOrder = templateTaskMapper.selectByTemplateId(templateId).stream()
                 .filter(t -> t.getSortOrder() != null)
                 .collect(Collectors.toMap(LifecycleTemplateTask::getTaskCode, LifecycleTemplateTask::getSortOrder,
                         (left, right) -> left));
+        // 起票時に補った課題（#1353）は定義に無いため、最大の次の刻みで最後に出す（#1478）。
+        int nextStepOrder = stepOrder.values().stream()
+                .mapToInt(Integer::intValue).max().orElse(0) + 10;
+        stepOrder.putIfAbsent("LABOR_CONDITION_NOTICE_DELIVERY", nextStepOrder);
+        return stepOrder;
     }
 
     @Override

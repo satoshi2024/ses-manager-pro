@@ -223,8 +223,9 @@ const typeValues = row =>
 (async () => {
   domReady();
   await flush();
-  assert(fetched.some(u => u.includes('/api/autocomplete/candidate-options')),
-    'candidate-options was not fetched');
+  // #1467: 候補者メニューを持たない人では読みに行かない（403を出さない）。
+  assert(!fetched.some(u => u.includes('/api/autocomplete/candidate-options')),
+    'candidate-options must not be fetched without the candidate menu');
   assert.strictEqual(toastErrors, 0,
     'manager opening the interview screen must not see a forbidden toast');
 

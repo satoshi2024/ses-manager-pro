@@ -35,6 +35,8 @@ public class DocumentDetailDTO {
     private LocalDate retentionUntil;
     private Integer legalHoldFlag;
     /** 最新の廃棄申請とその状態（申請が無ければnull）。 */
+    /** サーバーの今日。廃棄申請可否の表示判定用（端末時計に依存しない。#1470）。 */
+    private LocalDate serverToday;
     private Long disposalRequestId;
     private String disposalRequestStatus;
     private Long version;

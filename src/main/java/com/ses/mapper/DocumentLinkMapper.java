@@ -161,4 +161,18 @@ public interface DocumentLinkMapper extends BaseMapper<DocumentLink> {
     DocumentLink selectByLinkKeyForUpdate(@Param("documentId") long documentId,
                                           @Param("targetType") String targetType,
                                           @Param("targetId") long targetId);
+
+    /**
+     * 文書と種別でリンク先をlocking readで取得する（#1471）。
+     *
+     * <p>文書登録（別transactionでcommit）の直後に呼出元の外枠transaction
+     * （REPEATABLE READ snapshot）から通常SELECTで読むと、直前にcommitされた
+     * link行が見えず保存期限が未確定のまま残る。文書行をX lockした後の
+     * current readとして使う。未命中時は (document_id, target_type) の
+     * 範囲にgap lockが掛かるが、同じ文書のlink書込みは文書行lockを先に取るため競合しない。</p>
+     */
+    @Select("SELECT * FROM t_document_link WHERE document_id = #{documentId} "
+            + "AND target_type = #{targetType} AND deleted_flag = 0 ORDER BY id LIMIT 1 FOR UPDATE")
+    DocumentLink selectByDocumentAndTargetForUpdate(@Param("documentId") Long documentId,
+                                                    @Param("targetType") String targetType);
 }

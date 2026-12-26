@@ -277,4 +277,38 @@ class HealthInvalidInputIssue1437H2Test {
         exact.setWageClosingDay("あ".repeat(50));
         laborConditionService.saveTemplate(exact);
     }
+
+    /** #1437再試験: 対象者の氏名201文字（画面の編集でも起きた）が500でなく400になること。 */
+    @Test
+    void 対象者の長い氏名と上書き理由は項目名つき400で断る() {
+        LaborWorkplace workplace = workplace();
+        HealthWorker saved = worker(workplace);
+
+        HealthWorker longName = worker(workplace);
+        longName.setId(saved.getId());
+        longName.setUserId(saved.getUserId());
+        longName.setDisplayName("あ".repeat(201));
+        assertTooLong(() -> healthService.saveWorker(longName), "health.field.workerName", 200);
+
+        HealthWorker longReason = worker(workplace);
+        longReason.setId(saved.getId());
+        longReason.setUserId(saved.getUserId());
+        longReason.setOverrideCheckup("ELIGIBLE");
+        longReason.setOverrideReason("あ".repeat(1001));
+        assertTooLong(() -> healthService.saveWorker(longReason), "health.override.reason", 1000);
+
+        HealthWorker longOverride = worker(workplace);
+        longOverride.setId(saved.getId());
+        longOverride.setUserId(saved.getUserId());
+        longOverride.setOverrideStress("あ".repeat(21));
+        longOverride.setOverrideReason("架空の理由");
+        assertTooLong(() -> healthService.saveWorker(longOverride), "health.override.Stress", 20);
+
+        // 上限ちょうど（200文字）は保存できる
+        HealthWorker exact = worker(workplace);
+        exact.setId(saved.getId());
+        exact.setUserId(saved.getUserId());
+        exact.setDisplayName("あ".repeat(200));
+        healthService.saveWorker(exact);
+    }
 }

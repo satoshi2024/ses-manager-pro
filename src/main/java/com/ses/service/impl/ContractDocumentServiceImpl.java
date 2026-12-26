@@ -670,7 +670,12 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                     .build();
 
             try (java.io.InputStream is = Files.newInputStream(path)) {
-                docService.registerGenerated(req, is);
+                com.ses.entity.Document registered = docService.registerGenerated(req, is);
+                // 生成済み契約書は下書きのまま残さず確定する。保存期限は契約終了日+10年で、
+                // 終了日未登録の間は未確定のまま保存期限jobが後日補う（#1470）。
+                if (registered != null && registered.getId() != null) {
+                    docService.confirmIfDraft(registered.getId());
+                }
             }
         } catch (Exception e) {
             log.warn("[帳票連携] 法定文書台帳への自動登録に失敗しました: contractId={} error={}", contract.getId(), e.getMessage());

@@ -61,7 +61,9 @@ class SafeErrorPolicyArgumentLedgerTest {
             // 氏名等の個人情報は含まない。文言は {n,number,#} で桁区切りなし（PR #1424 review 高5・低1）。
             "error.health.csvRowInvalid", "error.health.csvDuplicateWorkerDetail",
             "error.health.csvWorkerNotFound", "error.health.csvWorkerIneligible",
-            "error.health.csvCompleted",
+            "error.health.csvCompleted", "error.health.csvWorkerNotInRoundDetail",
+            "error.health.stressCsvTakenDateRequired", "error.health.stressCsvTakenDateNotAllowed",
+            "error.health.stressCsvTakenDateFuture", "error.health.stressCsvTakenDateOutsidePeriod",
             // 外部要員メール取込の重複（#1447）。引数は既存ジョブID（Long）だけ。
             "error.bpAvailabilityIngestion.duplicate");
 
@@ -122,7 +124,18 @@ class SafeErrorPolicyArgumentLedgerTest {
             java.util.Map.entry("error.health.csvDuplicateWorkerDetail", "引数は行番号（int）と対象者ID（Long）だけ"),
             java.util.Map.entry("error.health.csvWorkerNotFound", "引数は行番号（int）と対象者ID（Long）だけ"),
             java.util.Map.entry("error.health.csvWorkerIneligible", "引数は行番号（int）と対象者ID（Long）だけ"),
-            java.util.Map.entry("error.health.csvCompleted", "引数は行番号（int）と対象者ID（Long）だけ"));
+            java.util.Map.entry("error.health.csvCompleted", "引数は行番号（int）と対象者ID（Long）だけ"),
+            java.util.Map.entry("error.health.csvWorkerNotInRoundDetail", "引数は行番号（int）と対象者ID（Long）だけ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateRequired", "引数は行番号（int）だけ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateNotAllowed", "引数は行番号（int）だけ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateFuture", "引数は行番号（int）だけ"),
+            java.util.Map.entry("error.health.stressCsvTakenDateOutsidePeriod", "引数は行番号（int）だけ"));
+
+    /** 引数が行番号だけのkey。 */
+    private static final java.util.Set<String> CSV_SINGLE_ARG = java.util.Set.of(
+            "error.health.csvRowInvalid", "error.health.stressCsvTakenDateRequired",
+            "error.health.stressCsvTakenDateNotAllowed", "error.health.stressCsvTakenDateFuture",
+            "error.health.stressCsvTakenDateOutsidePeriod");
 
     private static org.springframework.context.support.ResourceBundleMessageSource csvSource() {
         org.springframework.context.support.ResourceBundleMessageSource source =
@@ -147,7 +160,7 @@ class SafeErrorPolicyArgumentLedgerTest {
                 String value = properties.getProperty(key);
                 assertTrue(value != null && value.contains("{0,number,#}"),
                         bundle + " " + key + ": " + value);
-                if (!"error.health.csvRowInvalid".equals(key)) {
+                if (!CSV_SINGLE_ARG.contains(key)) {
                     assertTrue(value.contains("{1,number,#}"), bundle + " " + key + ": " + value);
                 }
             }
@@ -157,7 +170,7 @@ class SafeErrorPolicyArgumentLedgerTest {
     @Test
     void 行番号と対象者IDに桁区切りが付かない() {
         for (String key : CSV_NUMERIC_ONLY.keySet()) {
-            BusinessException e = "error.health.csvRowInvalid".equals(key)
+            BusinessException e = CSV_SINGLE_ARG.contains(key)
                     ? BusinessException.of(400, key, 1234)
                     : BusinessException.of(400, key, 1234, 12345L);
             for (Locale locale : new Locale[]{Locale.JAPANESE, Locale.ENGLISH,
@@ -166,7 +179,7 @@ class SafeErrorPolicyArgumentLedgerTest {
                 assertTrue(message.contains("1234"), key + " " + locale + ": " + message);
                 assertFalse(message.contains("1,234"), key + " " + locale + ": " + message);
                 assertFalse(message.contains("12,345"), key + " " + locale + ": " + message);
-                if (!"error.health.csvRowInvalid".equals(key)) {
+                if (!CSV_SINGLE_ARG.contains(key)) {
                     assertTrue(message.contains("12345"), key + " " + locale + ": " + message);
                 }
             }

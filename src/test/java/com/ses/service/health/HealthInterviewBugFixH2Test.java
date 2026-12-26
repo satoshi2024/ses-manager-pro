@@ -212,6 +212,23 @@ class HealthInterviewBugFixH2Test {
         assertEquals(1, notifications(lateUser.getId(), "health-interview-notice:" + interview.getId()));
     }
 
+    /** #1476: 番号の無い申出でも知らせ済みの対象月の記録へ付き、別の記録を増やさない。 */
+    @Test
+    void 番号の無い申出は知らせ済みの記録へ付く() {
+        DoctorInterview interview = newInterview(worker.getId());
+        healthService.notifyInterview(interview.getId());
+
+        authenticate(workerUser);
+        DoctorInterview requested = healthService.requestOwnInterview(null, "LONG_HOURS", null);
+        assertEquals(interview.getId(), requested.getId(), "対象月の記録そのものへ申出が付く");
+        assertEquals(1, requested.getRequestedFlag());
+        assertEquals("REQUESTED", requested.getStatus());
+        assertEquals(interview.getTargetMonth(), requested.getTargetMonth());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_doctor_interview WHERE worker_id = ?",
+                Long.class, worker.getId()), "月・時間の無い別の記録が増えない");
+    }
+
     /** #1415・#1416: 前の段が無い保存は断り、状態は送られた値ではなくサーバーが決める。 */
     @Test
     void 段の順序を守り状態はサーバーが決める() {

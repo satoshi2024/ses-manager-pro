@@ -561,7 +561,11 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                     .targetId(record.getId())
                     .build();
             try (java.io.InputStream is = new java.io.ByteArrayInputStream(pdfBytes)) {
-                docService.registerGenerated(req, is);
+                com.ses.entity.Document doc = docService.registerGenerated(req, is);
+                // 生成済み作業報告書も下書きのまま残さず確定し、保存期限を付ける（#1470同型）。
+                if (doc != null && doc.getId() != null) {
+                    docService.confirmIfDraft(doc.getId());
+                }
             }
         } catch (Exception e) {
             log.warn("[帳票連携] 作業報告書PDFの法定文書台帳登録失敗: workRecordId={} error={}", record.getId(), e.getMessage());

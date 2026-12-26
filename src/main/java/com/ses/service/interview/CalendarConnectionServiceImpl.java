@@ -40,6 +40,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 
 import javax.crypto.Cipher;
@@ -139,6 +140,66 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     /** 同期jobを1件ごとのtransactionで処理するため（手動構築の試験では未配線でもよい）。 */
     @Autowired(required = false)
     private ObjectProvider<PlatformTransactionManager> transactionManagerProvider;
+
+    /**
+     * #1481: prodでカレンダー連携が有効なのに暗号鍵が空・短い・開発用既定値のまま
+     * 起動して接続できてしまうのを防ぐための判定材料。手動構築の試験では
+     * 既定値（prodでない・連携無効）のままとなり、従来の挙動を保つ。
+     */
+    @Value("${spring.profiles.active:}")
+    private String activeProfile = "";
+
+    @Value("${app.calendar.google.enabled:false}")
+    private boolean googleEnabled;
+
+    @Value("${app.calendar.microsoft.enabled:false}")
+    private boolean microsoftEnabled;
+
+    /** 有効profileの判定用（{@code @ActiveProfiles("prod")} でも効くようEnvironmentも見る）。 */
+    @Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
+    /**
+     * #1481: prodでGoogle/Microsoftのどちらかが有効なら、token暗号鍵
+     * （{@code CALENDAR_TOKEN_ENCRYPTION_KEY}、未設定時は
+     * {@code FREEE_TOKEN_ENCRYPTION_KEY}）が空・32文字未満・開発用既定値の
+     * 場合に起動を止める。連携が無効な間は鍵無しでも起動できる（従来どおり）。
+     */
+    @PostConstruct
+    void validateEncryptionKeyForProd() {
+        if (!isProdProfile() || !(googleEnabled || microsoftEnabled)) {
+            return;
+        }
+        if (encryptionKey == null || encryptionKey.isBlank()) {
+            throw new IllegalStateException(
+                    "カレンダー連携を有効にする場合（CALENDAR_GOOGLE_ENABLED / CALENDAR_MICROSOFT_ENABLED）は "
+                            + "CALENDAR_TOKEN_ENCRYPTION_KEY（未設定時は FREEE_TOKEN_ENCRYPTION_KEY）を"
+                            + "32文字以上の乱数で設定してください");
+        }
+        if (isWeakEncryptionKey(encryptionKey)) {
+            throw new IllegalStateException(
+                    "CALENDAR_TOKEN_ENCRYPTION_KEY（未設定時は FREEE_TOKEN_ENCRYPTION_KEY）は"
+                            + "32文字以上の非開発用値へ変更してください");
+        }
+    }
+
+    private boolean isProdProfile() {
+        if (activeProfile != null && activeProfile.contains("prod")) {
+            return true;
+        }
+        return environment != null
+                && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
+    }
+
+    /** 短い鍵（0埋めで黙って受理していた）と公開されている開発用既定値を弱い鍵とする。 */
+    static boolean isWeakEncryptionKey(String key) {
+        if (key == null || key.length() < 32) {
+            return true;
+        }
+        String trimmed = key.trim();
+        return trimmed.startsWith("change-me") || trimmed.startsWith("dev-only")
+                || trimmed.equals("ses-manager-pro-default-32byte-key!!");
+    }
 
     public CalendarConnectionServiceImpl(UserCalendarSubscriptionMapper subscriptionMapper,
                                          UserCalendarConnectionMapper connectionMapper,
@@ -943,6 +1004,11 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     private String requireKey() {
         if (encryptionKey == null || encryptionKey.isBlank()) {
             throw BusinessException.of(400, "error.calendar.encryptionKeyMissing");
+        }
+        // #1481: 起動時検査（validateEncryptionKeyForProd）の二重の防壁として、
+        // prodでは接続時にも弱い鍵での暗号化・復号を拒否する。
+        if (isProdProfile() && isWeakEncryptionKey(encryptionKey)) {
+            throw BusinessException.of(400, "error.calendar.encryptionKeyWeak");
         }
         return encryptionKey;
     }

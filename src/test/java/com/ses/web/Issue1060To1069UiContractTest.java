@@ -62,7 +62,7 @@ class Issue1060To1069UiContractTest {
                 .contains("id=\"eng-birthDate\"")
                 .contains("id=\"eng-gender\"")
                 .contains("id=\"eng-nationality\"")
-                .contains("currentRoleName == '管理者' or currentRoleName == 'HR'");
+                .contains("currentRoleCode == '管理者' or currentRoleCode == 'HR'");
         String js = read("static/js/modules/engineer.js");
         assertThat(js).contains("url: id ? '/api/skill-tags/' + id : '/api/skill-tags'")
                 .contains("method: 'DELETE'")

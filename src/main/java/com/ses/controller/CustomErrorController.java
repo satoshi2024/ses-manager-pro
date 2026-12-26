@@ -168,6 +168,7 @@ public class CustomErrorController implements ErrorController {
             model.addAttribute("emergencyAccess", advice.emergencyAccess(request));
             model.addAttribute("securitySettingsAvailable", securitySettingsAvailable);
             model.addAttribute("currentRoleName", currentRoleName);
+            model.addAttribute("currentRoleCode", advice.currentRoleCode(authentication));
             model.addAttribute("currentDisplayName", advice.currentDisplayName(authentication));
             model.addAttribute("currentUri", originalUri);
             model.addAttribute("currentNavKey", advice.currentNavKeyForUri(originalUri));

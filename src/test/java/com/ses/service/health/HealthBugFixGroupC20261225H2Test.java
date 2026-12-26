@@ -281,6 +281,57 @@ class HealthBugFixGroupC20261225H2Test {
                 Integer.class, saved.getId()));
     }
 
+    /** #1412: 対象者に利用者が無くても紐付け先へ届き、アカウントが無ければ案内済みにしない。 */
+    @Test
+    void ストレス案内は紐付け先へ届き無ければ数えない() {
+        LaborWorkplace workplace = workplace(60);
+        // 対象者に利用者を入れず、要員とアカウントだけをつなぐ人。
+        jdbc.update("INSERT INTO t_engineer (full_name, employment_type, tenant_id) "
+                + "VALUES ('架空四郎', '正社員', 'default')");
+        Long engineerId = jdbc.queryForObject("SELECT MAX(id) FROM t_engineer", Long.class);
+        SysUser linkedUser = insertUser("groupc-linked", "要員");
+        jdbc.update("INSERT INTO t_engineer_account_link (tenant_id, engineer_id, sys_user_id) "
+                + "VALUES ('default', ?, ?)", engineerId, linkedUser.getId());
+        HealthWorker linked = new HealthWorker();
+        linked.setEngineerId(engineerId);
+        linked.setWorkplaceId(workplace.getId());
+        linked.setBirthDate(LocalDate.of(1990, 4, 1));
+        linked.setHireDate(LocalDate.of(2024, 4, 1));
+        linked.setWeeklyScheduledMinutes(2400);
+        linked.setStandardWeeklyMinutes(2400);
+        linked.setIndefiniteFlag(1);
+        healthService.saveWorker(linked);
+        // アカウントが全く無い人（要員だけ居て紐付けが無い）。
+        jdbc.update("INSERT INTO t_engineer (full_name, employment_type, tenant_id) "
+                + "VALUES ('架空五郎', '正社員', 'default')");
+        Long noAccountEngineerId = jdbc.queryForObject(
+                "SELECT MAX(id) FROM t_engineer", Long.class);
+        HealthWorker noAccount = new HealthWorker();
+        noAccount.setEngineerId(noAccountEngineerId);
+        noAccount.setWorkplaceId(workplace.getId());
+        noAccount.setBirthDate(LocalDate.of(1991, 4, 1));
+        noAccount.setHireDate(LocalDate.of(2024, 4, 1));
+        noAccount.setWeeklyScheduledMinutes(2400);
+        noAccount.setStandardWeeklyMinutes(2400);
+        noAccount.setIndefiniteFlag(1);
+        noAccount.setDisplayName("架空五郎");
+        healthService.saveWorker(noAccount);
+
+        StressCheckRound saved = healthService.saveStressRound(round(workplace, 2026), null);
+        saved.setStatus("IN_PROGRESS");
+        healthService.saveStressRound(saved, null);
+        assertEquals(2, healthService.confirmStressTargets(saved.getId()));
+
+        var invited = healthService.inviteStressTargets(saved.getId(), false);
+        assertEquals(1, invited.sent(), "紐付け先へ届いた1人だけを数える");
+        assertEquals(1, invited.skippedNoAccount());
+        assertEquals(1, notificationCount(linkedUser.getId()));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_stress_check_target WHERE round_id = ? "
+                        + "AND invited_date IS NOT NULL", Integer.class, saved.getId()),
+                "届かなかった人に案内日が入らない");
+    }
+
     private long notificationCount(Long userId) {
         Long count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ? "

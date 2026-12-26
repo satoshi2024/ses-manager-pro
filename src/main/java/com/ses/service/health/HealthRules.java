@@ -170,6 +170,10 @@ public final class HealthRules {
         if (smallWorkplaceMandatoryFrom != null && !today.isBefore(smallWorkplaceMandatoryFrom)) {
             return "MANDATORY";
         }
+        // 人数が未入力なら50人未満とも言えない（#1382）。判定できないと出す。
+        if (confirmedHeadcount == null) {
+            return "UNKNOWN";
+        }
         return "EFFORT";
     }
 
