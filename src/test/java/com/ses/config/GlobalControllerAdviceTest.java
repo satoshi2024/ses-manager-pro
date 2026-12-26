@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GlobalControllerAdviceTest {
 
-    private final GlobalControllerAdvice advice = new GlobalControllerAdvice(null, null);
+    private final GlobalControllerAdvice advice = new GlobalControllerAdvice(null, null, null);
 
     @Test
     void 複数階層のパスからナビゲーションキーを解決する() {

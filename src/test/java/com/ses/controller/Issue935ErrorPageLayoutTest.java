@@ -43,7 +43,7 @@ class Issue935ErrorPageLayoutTest {
 
     /** メニュー取得だけ差し替えた GlobalControllerAdvice（他は実物の判定を使う）。 */
     private static GlobalControllerAdvice adviceWithMenus(List<String> menus) {
-        return new GlobalControllerAdvice(null, null) {
+        return new GlobalControllerAdvice(null, null, null) {
             @Override
             public List<String> allowedMenus(Authentication authentication, jakarta.servlet.http.HttpServletRequest request) {
                 return menus;

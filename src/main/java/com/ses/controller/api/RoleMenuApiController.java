@@ -22,6 +22,7 @@ public class RoleMenuApiController {
 
     private final RoleMenuService roleMenuService;
     private final MenuMapper menuMapper;
+    private final com.ses.service.security.MenuAccessService menuAccessService;
 
     /**
      * 全メニュー一覧（並び順）
@@ -38,6 +39,14 @@ public class RoleMenuApiController {
     @GetMapping
     public ApiResult<List<String>> getByRole(@RequestParam String role) {
         return ApiResult.success(roleMenuService.getMenuKeysByRole(role));
+    }
+
+    /**
+     * 付けても指定ロールでは画面を開けないメニューキー一覧（#1509。設定画面で選ばせないため）
+     */
+    @GetMapping("/unopenable")
+    public ApiResult<List<String>> unopenableByRole(@RequestParam String role) {
+        return ApiResult.success(menuAccessService.unopenableMenuKeys(role));
     }
 
     /**

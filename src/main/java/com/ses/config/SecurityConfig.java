@@ -296,6 +296,12 @@ public class SecurityConfig {
                 // 定期管理レポートは管理者・マネージャーのみ。section/scopeの再検証はserviceで行う。
                 .requestMatchers("/management-reports/**", "/api/management-reports/**")
                 .hasAnyRole("管理者", "マネージャー")
+                // 会計連携・労働契約の期限の画面。controllerの@PreAuthorizeと同じ規則をここにも置き、
+                // 左ナビ・リンクの判定（MenuAccessService）がロールの制限を知れるようにする（#1509）。
+                .requestMatchers("/accounting/integration", "/accounting/integration/**")
+                .hasAnyRole("管理者", "マネージャー")
+                .requestMatchers("/labor-contract-deadlines", "/labor-contract-deadlines/**")
+                .hasAnyRole("管理者", "HR", "マネージャー")
                 // 資格・学習・skill gapの管理導線。本人申請はA2の /api/my/** へ分離する。
                 .requestMatchers("/certification-learning-skill-gap/**", "/api/certification-learning-gap/**")
                 .hasAnyRole("管理者", "HR", "マネージャー")

@@ -15,3 +15,4 @@ HiringStatementAndWageMySqlTest
 HealthEditKeepsFieldsMySqlTest
 LaborConcurrentConfirmDeliverMySqlTest
 FlywayV276BpAvailabilityContentHashMySqlTest
+SidebarMenuEntranceMySqlTest

@@ -111,10 +111,11 @@ public class GlobalControllerAdvice {
 
     private final ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
     private final ObjectProvider<com.ses.service.security.AuthorizationService> authorizationServiceProvider;
+    private final ObjectProvider<com.ses.service.security.MenuAccessService> menuAccessServiceProvider;
 
     /**
      * 機能スイッチ。スライスでは存在しないためObjectProvider経由で取得し、未取得時は何も隠さない。
-     * 既存の2引数constructorを保つためfield injectionにする（Spring管理外で生成した場合はnull）。
+     * 既存のconstructorを保つためfield injectionにする（Spring管理外で生成した場合はnull）。
      */
     @org.springframework.beans.factory.annotation.Autowired
     private ObjectProvider<com.ses.config.feature.FeatureSwitches> featureSwitchesProvider;
@@ -235,11 +236,7 @@ public class GlobalControllerAdvice {
             return menuCacheService.getAllMenus().stream()
                     .filter(menu -> menuKeys.contains(menu.getMenuKey()))
                     .filter(menu -> {
-                        String apiPrefix = menu.getApiPrefix();
-                        if (apiPrefix == null || apiPrefix.isBlank()) {
-                            apiPrefix = "/api/" + menu.getMenuKey();
-                        }
-                        String action = com.ses.service.security.ActionPermissionResolver.resolve("GET", apiPrefix);
+                        String action = com.ses.service.security.MenuAccessService.viewAction(menu);
                         return action != null
                                 && breakGlass.allowsInBoundSession(request, authentication, action);
                     })
@@ -377,70 +374,19 @@ public class GlobalControllerAdvice {
             return Collections.emptyList();
         }
         try {
-            if ("管理者".equals(role)) {
-                return filterHealthMenus(authentication, filterProfileExcludedMenus(menuCacheService.getAllMenuKeys()));
-            }
-            // コンプライアンスゲートの画面は SecurityConfig で管理者のみに閉じている。
-            // 承認API（HR・マネージャー可）のためにメニュー付与自体は残すが、
-            // 開くと必ず403になるサイドバーの入口は出さない（#637）。
-            java.util.function.Predicate<String> visibleToNonAdmin =
-                    key -> !"compliance-gate".equals(key);
-            List<String> roleMenuKeys = menuCacheService.getMenuKeysByRole(role);
-            com.ses.service.security.AuthorizationService authorizationService =
-                    authorizationServiceProvider.getIfAvailable();
-            if (authorizationService == null) {
-                return filterProfileExcludedMenus(roleMenuKeys.stream().filter(visibleToNonAdmin).toList());
+            // 入口（MenuPermissionFilter・SecurityConfig）と同じ判定で、開けるメニューだけを出す（#1509）。
+            com.ses.service.security.MenuAccessService menuAccessService = menuAccessServiceProvider.getIfAvailable();
+            if (menuAccessService == null) {
+                return Collections.emptyList();
             }
             return filterProfileExcludedMenus(menuCacheService.getAllMenus().stream()
-                    .filter(menu -> roleMenuKeys.contains(menu.getMenuKey()))
-                    .filter(menu -> {
-                        String apiPrefix = menu.getApiPrefix();
-                        if (apiPrefix == null || apiPrefix.isBlank()) {
-                            apiPrefix = "/api/" + menu.getMenuKey();
-                        }
-                        String action = com.ses.service.security.ActionPermissionResolver.resolve("GET", apiPrefix);
-                        return action != null && authorizationService.isAllowed(authentication, action);
-                    })
+                    .filter(menu -> menuAccessService.canOpen(authentication, menu))
                     .map(com.ses.entity.Menu::getMenuKey)
-                    .filter(visibleToNonAdmin)
                     .toList());
         } catch (Exception e) {
             log.warn("メニュー権限の取得に失敗しました（role={}）", role, e);
             return Collections.emptyList();
         }
-    }
-
-    /**
-     * 健康管理のメニュー（#1260）は割当てのある人にだけ出す。管理者は全メニューが返るため、
-     * ここで action を確かめないと割当ての無い管理者にも見えてしまう。判定できない時は出さない。
-     */
-    private List<String> filterHealthMenus(Authentication authentication, List<String> menuKeys) {
-        java.util.Map<String, String> healthMenus = java.util.Map.of(
-                "health-worker", "health-worker.view",
-                "health-checkup", "health-check.view",
-                "health-doctor-interview", "doctor-interview.view",
-                "health-stress-check", "stress-check.view");
-        if (menuKeys.stream().noneMatch(healthMenus::containsKey)) {
-            return menuKeys;
-        }
-        com.ses.service.security.AuthorizationService authorizationService =
-                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
-        return menuKeys.stream()
-                .filter(key -> {
-                    String action = healthMenus.get(key);
-                    if (action == null) {
-                        return true;
-                    }
-                    if (authorizationService == null) {
-                        return false;
-                    }
-                    try {
-                        return authorizationService.isAllowed(authentication, action);
-                    } catch (RuntimeException e) {
-                        return false;
-                    }
-                })
-                .toList();
     }
 
     /** 健康管理の導線を出すか（サイドバー用。割当てのある人だけ）。 */
