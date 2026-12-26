@@ -135,6 +135,54 @@ class MockBpAvailabilityParseServiceImplTest {
                 "担当者氏名：営業 太郎\nイニシャル：K.S\n氏名：K.S\nJava 6年、単価58万円、即日").isEmpty());
     }
 
+    /** 同じイニシャルの見出しが再掲されても同じ人として扱い、2人に分けない。 */
+    @Test
+    void splitPersons_同じイニシャルの再掲は分けない() {
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "氏名：A.B\nJava 5年、単価70万円、即日稼働可\n"
+                        + "■名前：A.B\nAWS 3年、単価75万円、即日").isEmpty());
+    }
+
+    /** 署名の区切り線より後の氏名・稼働時間を要員の見出しにしない。 */
+    @Test
+    void splitPersons_署名は分けない() {
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "イニシャル：K.S\nJava 6年、単価58万円、即日稼働可\n"
+                        + "よろしくお願いいたします。\n"
+                        + "------------------------------\n"
+                        + "株式会社サンプル\n氏名：山田太郎\n稼働時間：9:00～18:00").isEmpty());
+        // 締めの挨拶や会社名が無く、区切り線だけの場合も署名として扱う。
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "氏名：K.S\nJava 6年、単価58万円、即日\n"
+                        + "------------------------------\n"
+                        + "氏名：山田太郎\n稼働時間：9:00～18:00").isEmpty());
+    }
+
+    /** 番号付きの経歴一覧は人の見出しとして分割しない。 */
+    @Test
+    void splitPersons_番号付き経歴は分けない() {
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "イニシャル：K.T\nJava 5年、単価70万円、即日稼働可\n経歴：\n"
+                        + "1. K.T Java案件 稼働中\n"
+                        + "2. K.T COBOL案件 稼働中\n"
+                        + "3. K.T AWS案件 稼働中").isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. K.T Java案件 稼働中\n2. K.T COBOL案件 稼働中\n3. K.T AWS案件 稼働中")
+                .isEmpty());
+    }
+
+    /** 区切り線で人を分ける形式と、単価が次行にある番号付き見出しは従来どおり分ける。 */
+    @Test
+    void splitPersons_区切り線で分けた複数名は分ける() {
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "イニシャル：A.Z\nJava 5年、単価70万円、即日\n"
+                        + "------------------------------\n"
+                        + "イニシャル：B.Y\nCOBOL 9年、単価60万円、即日").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "1. A.Z Java案件対応可\n単価70万円、即日\n"
+                        + "2. B.Y COBOL案件対応可\n単価60万円、即日").size());
+    }
+
     /** #1447: 区切れない複数名の推定。1人分（相手のイニシャル言及のみ）は複数名にしない。 */
     @Test
     void looksLikeMultiplePersons_推定の境界() {

@@ -12,8 +12,19 @@ CREATE INDEX idx_bpai_content_hash
   ON t_bp_availability_ingestion (legal_entity_id, content_hash, deleted_flag, status);
 
 -- 既存の貼付行へ回填する。正規化はアプリ側（改行コード統一＋前後空白除去）と同じ規則。
+-- MySQL の TRIM は半角空白しか除かないため、Java の String.strip()
+-- （Character.isWhitespace の集合: タブ・改行・全角空白 U+3000 等を含む）と
+-- 同じ集合を REGEXP_REPLACE で明示して前後を除く。\s は ICU の空白集合が
+-- Java と一致しない（U+00A0 等を含む）ため使わない。
 -- ファイル取込行は実体バイト列が無いため回填しない（新規アップロード分から検知する）。
 UPDATE t_bp_availability_ingestion
    SET content_hash = SHA2(CONCAT('PASTE\n',
-       TRIM(REPLACE(REPLACE(extracted_text, '\r\n', '\n'), '\r', '\n'))), 256)
- WHERE file_ext = 'PASTE' AND extracted_text IS NOT NULL AND TRIM(extracted_text) <> '';
+       REGEXP_REPLACE(
+           REPLACE(REPLACE(extracted_text, '\r\n', '\n'), '\r', '\n'),
+           '^[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+|[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+$',
+           '')), 256)
+ WHERE file_ext = 'PASTE' AND extracted_text IS NOT NULL
+   AND REGEXP_REPLACE(
+           REPLACE(REPLACE(extracted_text, '\r\n', '\n'), '\r', '\n'),
+           '^[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+|[ \\t\\n\\x0B\\f\\r\\x1C-\\x1F\\x{1680}\\x{2000}-\\x{2006}\\x{2008}-\\x{200A}\\x{2028}\\x{2029}\\x{205F}\\x{3000}]+$',
+           '') <> '';

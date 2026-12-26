@@ -225,33 +225,45 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
             return containsEncryptKey(tail.substring(trailer));
         }
         // xref stream形式（trailerキーワード無し）: /Encrypt はxref stream辞書内にある。
-        // 入れ子を数えて辞書範囲を取り、/Type/XRef と /Encrypt の両方がある辞書だけを数える。
-        int idx = 0;
-        while ((idx = tail.indexOf("<<", idx)) >= 0) {
-            int depth = 0;
-            int end = idx;
-            while (end < tail.length() - 1) {
-                String pair = tail.substring(end, end + 2);
-                if ("<<".equals(pair)) {
-                    depth++;
-                    end += 2;
-                } else if (">>".equals(pair)) {
-                    depth--;
-                    end += 2;
-                    if (depth == 0) {
-                        break;
+        // 開いた辞書をstackに積んで1回だけ走査し、閉じた辞書について
+        // /Type/XRef と /Encrypt の両方があるかを見る。辞書ごとに末尾まで
+        // 読み直すと、閉じていない "<<" が多い壊れたPDFで二次方になるため。
+        // 各stack要素はその辞書内で見つけた印（1=/XRef、2=/Encrypt）。
+        // 入れ子の辞書が閉じたら印を親へ引き継ぐ（親の辞書文字列にも含まれるため）。
+        int[] stack = new int[16];
+        int depth = 0;
+        int length = tail.length();
+        for (int i = 0; i < length; i++) {
+            char c = tail.charAt(i);
+            if (c == '<' && i + 1 < length && tail.charAt(i + 1) == '<') {
+                if (depth == stack.length) {
+                    stack = java.util.Arrays.copyOf(stack, depth * 2);
+                }
+                stack[depth++] = 0;
+                i++;
+            } else if (c == '>' && i + 1 < length && tail.charAt(i + 1) == '>') {
+                if (depth > 0) {
+                    int flags = stack[--depth];
+                    if (flags == 3) {
+                        return true;
                     }
-                } else {
-                    end++;
+                    if (depth > 0) {
+                        stack[depth - 1] |= flags;
+                    }
+                }
+                i++;
+            } else if (c == '/' && depth > 0) {
+                if (tail.startsWith("/XRef", i)) {
+                    stack[depth - 1] |= 1;
+                } else if (tail.startsWith("/Encrypt", i)) {
+                    int after = i + "/Encrypt".length();
+                    // /EncryptXYZ のような別キーを数えない（次が区切り文字であること）
+                    if (after >= length
+                            || "()<>[]{}/% \t\r\n\f\0".indexOf(tail.charAt(after)) >= 0) {
+                        stack[depth - 1] |= 2;
+                    }
                 }
             }
-            if (depth == 0) {
-                String dict = tail.substring(idx, end);
-                if (dict.contains("/XRef") && containsEncryptKey(dict)) {
-                    return true;
-                }
-            }
-            idx += 2;
         }
         return false;
     }

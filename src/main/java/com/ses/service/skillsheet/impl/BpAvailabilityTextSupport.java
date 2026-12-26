@@ -36,6 +36,18 @@ public final class BpAvailabilityTextSupport {
     private static final Pattern NAME_LABEL_ANYWHERE = Pattern.compile(
             "(?:イニシャル|氏名|名前)[ \t　]*[:：]");
     private static final Pattern PRICE = Pattern.compile("[0-9][0-9,]*[ \t　]*(?:円|万円|万)");
+    /** 署名の区切り線（{@code ----}・{@code ━━━━}・{@code -- } など）。 */
+    private static final Pattern SIGNATURE_DIVIDER = Pattern.compile(
+            "^[ \\t　]*(?:--[ \\t　]*|[-=━─_＊*~〜]{3,}[ \\t　]*)$");
+    /** 本文の締めの挨拶。これより後は署名とみなす（要員の見出しの後に現れた場合だけ）。 */
+    private static final Pattern CLOSING_LINE = Pattern.compile(
+            "よろしくお願い|宜しくお願い|何卒よろしく|敬具");
+    /** 番号付き経歴の行に現れる語（人の見出しではなく経歴の項目）。 */
+    private static final Pattern CAREER_LINE = Pattern.compile(
+            "案件|参画|稼働中|プロジェクト|業務内容|担当業務|開発業務|保守業務");
+    /** 【要員2】や番号など、人の列挙であることが明示された見出し。 */
+    private static final Pattern ENUMERATED_HEADING = Pattern.compile(
+            "^[ \\t　]*(?:【[^】]{1,20}】|[①-⑳]|\\(\\d{1,2}\\)|\\d{1,2}[.)、．]|\\d{1,2}人目)");
 
     private BpAvailabilityTextSupport() {
     }
@@ -51,15 +63,45 @@ public final class BpAvailabilityTextSupport {
         }
         String[] lines = text.split("\\R", -1);
         List<Integer> starts = new ArrayList<>();
+        java.util.Set<String> seenInitials = new java.util.HashSet<>();
+        java.util.Set<String> seenNames = new java.util.HashSet<>();
+        boolean afterSignature = false;
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
-            boolean heading = INITIAL_LINE.matcher(line).find()
-                    || NUMBERED_NAME_LINE.matcher(line).find()
-                    || NUMBERED_INITIAL_LINE.matcher(line).find()
-                    || ((NAME_LABEL_LINE.matcher(line).find()
-                            || PREFIXED_NAME_LABEL_LINE.matcher(line).find())
-                        && !isSenderLabelLine(line));
-            if (!heading) {
+            // 署名の区切り線・締めの挨拶より後は署名とみなし、氏名ラベル等を
+            // 要員の見出しにしない。ただし前置きの装飾線や冒頭の挨拶で
+            // 要員一覧そのものを潰さないよう、見出しを1件見つけた後だけ効かせる。
+            if (!starts.isEmpty()
+                    && (SIGNATURE_DIVIDER.matcher(line).matches()
+                        || CLOSING_LINE.matcher(line).find())) {
+                afterSignature = true;
+                continue;
+            }
+            boolean numbered = NUMBERED_NAME_LINE.matcher(line).find()
+                    || NUMBERED_INITIAL_LINE.matcher(line).find();
+            if (!isHeadingLine(line)) {
+                continue;
+            }
+            // 番号付きの経歴（「1. K.T Java案件 稼働中」等）は人の見出しではない。
+            // 次の見出しまでに単価・即日があれば要員の見出しとして残す。
+            if (numbered && CAREER_LINE.matcher(line).find()
+                    && !hasPriceOrImmediateInSegment(lines, i)) {
+                continue;
+            }
+            String initial = headingInitial(line);
+            String name = headingName(line);
+            // 同じイニシャル・同じ氏名の見出しが再び現れたら同じ人として扱い、
+            // 1人分のメールを2人に分けない。
+            if ((initial != null && seenInitials.contains(initial))
+                    || (name != null && seenNames.contains(name))) {
+                continue;
+            }
+            // 署名区間では、列挙やイニシャルが明示され、単価・即日が続く
+            // 見出しだけを次の要員として認める（区切り線で人を分ける形式の救済）。
+            // 署名の「氏名：山田太郎＋稼働時間」はここで落ちる。
+            if (afterSignature
+                    && !((ENUMERATED_HEADING.matcher(line).find() || initial != null)
+                        && hasPriceOrImmediate(lines, i))) {
                 continue;
             }
             // 同じ人の見出しが続く場合（イニシャル行の直後の氏名行など）は1つの区切りにする。
@@ -67,9 +109,22 @@ public final class BpAvailabilityTextSupport {
             if (!starts.isEmpty() && i - starts.get(starts.size() - 1) <= 2
                     && !hasPriceOrDate(String.join("\n",
                             List.of(lines).subList(starts.get(starts.size() - 1), i)))) {
+                // 同じ人の別表記として記録し、後段の再掲でも分けない。
+                if (initial != null) {
+                    seenInitials.add(initial);
+                }
+                if (name != null) {
+                    seenNames.add(name);
+                }
                 continue;
             }
             starts.add(i);
+            if (initial != null) {
+                seenInitials.add(initial);
+            }
+            if (name != null) {
+                seenNames.add(name);
+            }
         }
         if (starts.size() < 2) {
             return List.of();
@@ -88,6 +143,66 @@ public final class BpAvailabilityTextSupport {
             segments.add(preamble.isEmpty() ? segment : preamble + "\n" + segment);
         }
         return segments;
+    }
+
+    /** 人の見出しらしい行か（担当者・差出人の氏名ラベルは除く）。 */
+    private static boolean isHeadingLine(String line) {
+        return INITIAL_LINE.matcher(line).find()
+                || NUMBERED_NAME_LINE.matcher(line).find()
+                || NUMBERED_INITIAL_LINE.matcher(line).find()
+                || ((NAME_LABEL_LINE.matcher(line).find()
+                        || PREFIXED_NAME_LABEL_LINE.matcher(line).find())
+                    && !isSenderLabelLine(line));
+    }
+
+    /** 見出し行から次の見出し行の手前までに単価または即日があるか。 */
+    private static boolean hasPriceOrImmediateInSegment(String[] lines, int from) {
+        for (int i = from; i < lines.length; i++) {
+            if (i > from && isHeadingLine(lines[i])) {
+                return false;
+            }
+            if (PRICE.matcher(lines[i]).find() || lines[i].contains("即日")
+                    || lines[i].contains("単価")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 見出し行に書かれたイニシャル（無ければ null）。 */
+    private static String headingInitial(String line) {
+        Matcher matcher = INITIAL.matcher(line);
+        return matcher.find() ? matcher.group() : null;
+    }
+
+    /** 氏名・名前ラベルの値（空白を除いて正規化。ラベル行でなければ null）。 */
+    private static String headingName(String line) {
+        Matcher matcher = NAME_LABEL_ANYWHERE.matcher(line);
+        if (!matcher.find()) {
+            return null;
+        }
+        String value = line.substring(matcher.end()).strip();
+        int end = value.length();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '、' || c == '，' || c == ',' || c == '（' || c == '(' || c == '／' || c == '/') {
+                end = i;
+                break;
+            }
+        }
+        String name = value.substring(0, end).replaceAll("[ \\t　]", "");
+        // イニシャルだけの値は氏名として扱わない（イニシャル側で照合する）。
+        return name.isEmpty() || INITIAL.matcher(name).matches() ? null : name;
+    }
+
+    /** 見出し行以降に単価または即日があるか（署名区間の要員見出しの裏付け）。 */
+    private static boolean hasPriceOrImmediate(String[] lines, int from) {
+        for (int i = from; i < lines.length; i++) {
+            if (PRICE.matcher(lines[i]).find() || lines[i].contains("即日")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasPriceOrDate(String segment) {

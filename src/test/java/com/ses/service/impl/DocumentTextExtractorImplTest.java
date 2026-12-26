@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -109,6 +110,41 @@ public class DocumentTextExtractorImplTest {
         assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(
                 "trailer<</EncryptXYZ 2 0 R>>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
         assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(new byte[0]));
+        // 入れ子辞書: 内側の /XRef と外側の /Encrypt でも同じ辞書として数える。
+        // 閉じていない外側辞書の中の印だけでは暗号化と判定しない。
+        assertTrue(DocumentTextExtractorImpl.isEncryptedPdf(
+                "<< /Encrypt << /Type /XRef >> >>"
+                        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(
+                "<< /XRef << /Encrypt 2 0 R >>"
+                        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(
+                "<< /Type /XRef /EncryptXYZ 2 0 R >>"
+                        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+    }
+
+    /**
+     * 壊れたPDF（閉じていない {@code <<} が大量）でも暗号化判定が二次方にならない。
+     * 上限は flaky 回避のため緩く取る（旧実装は200KBで60秒超だった）。
+     */
+    @Test
+    void isEncryptedPdf_manyUnclosedDicts_returnsQuickly() {
+        byte[] unclosed = "<".repeat(200_000)
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(unclosed)));
+
+        byte[] unclosedWithKeys = ("<< /Type /XRef /Encrypt 2 0 R" + "<<".repeat(100_000))
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(unclosedWithKeys)));
+
+        // 深く入れ子になった閉じた辞書でも辞書文字列の再走査で二次方にならない。
+        byte[] nested = ("<<".repeat(50_000) + "/Type /XRef /Encrypt 2 0 R"
+                + ">>".repeat(50_000))
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> assertTrue(DocumentTextExtractorImpl.isEncryptedPdf(nested)));
     }
 
     @Test

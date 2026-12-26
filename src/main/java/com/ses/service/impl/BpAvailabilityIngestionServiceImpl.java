@@ -481,7 +481,11 @@ public class BpAvailabilityIngestionServiceImpl
         return BusinessException.of(409, "error.bpAvailabilityIngestion.duplicate", duplicate.getId());
     }
 
-    /** 貼付本文の正規化。改行コードと前後の空白だけを揃える（V276 の回填と同じ規則）。 */
+    /**
+     * 貼付本文の正規化。改行コードと前後の空白だけを揃える。
+     * strip() の空白集合（タブ・改行・全角空白 U+3000 等）は V276 の回填でも
+     * REGEXP_REPLACE で同じ集合を明示している。片方だけ変えないこと。
+     */
     static String normalizePasteText(String text) {
         return text == null ? null : text.replace("\r\n", "\n").replace('\r', '\n').strip();
     }

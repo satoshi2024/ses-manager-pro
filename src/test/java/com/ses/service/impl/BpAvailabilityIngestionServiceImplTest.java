@@ -432,6 +432,34 @@ public class BpAvailabilityIngestionServiceImplTest {
         assertEquals(64, job.getContentHash().length());
     }
 
+    /**
+     * #1447: 正規化は改行コード統一に加え、タブ・改行・全角空白など
+     * strip() の空白集合を前後から除く。V276 の回填も TRIM ではなく
+     * 同じ集合の REGEXP_REPLACE でなければならない（末尾改行・先頭全角空白の
+     * 既存行で hash が Java 側とずれるため）。
+     */
+    @Test
+    void normalizePasteText_前後の空白集合を除きV276も同じ規則() throws Exception {
+        assertEquals("A.Z Java\n70万円", BpAvailabilityIngestionServiceImpl.normalizePasteText(
+                "　\t\r\n A.Z Java\r\n70万円 \t\n　"));
+        assertEquals(
+                BpAvailabilityIngestionServiceImpl.pasteContentHash("A.Z Java\n70万円"),
+                BpAvailabilityIngestionServiceImpl.pasteContentHash(
+                        BpAvailabilityIngestionServiceImpl.normalizePasteText(
+                                "　A.Z Java\n70万円\n")));
+        // U+00A0 は strip() の対象外。V276 の文字集合にも含めない。
+        assertEquals("\u00A0A.Z\u00A0",
+                BpAvailabilityIngestionServiceImpl.normalizePasteText("\u00A0A.Z\u00A0"));
+
+        String v276 = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V276__bp_availability_ingestion_content_hash.sql"),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(v276.contains("REGEXP_REPLACE"));
+        assertTrue(v276.contains("\\\\x{3000}"));
+        assertTrue(v276.contains("\\\\t"));
+        assertFalse(v276.contains("TRIM("));
+    }
+
     /** #1447: 同一ファイルの再アップロードは保存前に409で止める。 */
     @Test
     void createJob_同一ファイルは保存前に409で止める() {
