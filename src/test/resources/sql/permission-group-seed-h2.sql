@@ -159,11 +159,10 @@ INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, 
   ('default', 9008, 6, CURRENT_TIMESTAMP, 0),
   ('default', 9008, 1, CURRENT_TIMESTAMP, 0);
 
--- V272: 健康情報は指名groupだけ。標準group（1〜5）には付けない。
+-- V272・V277（#1482）: 健康情報は指名groupだけ。標準group（1〜5）には付けない。
+-- 両groupは全体baseline '*' を持たないため privacy.* の拒否行は置かない（管理者との兼務を塞がない）。
 INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
   ('default', 7, 'health-worker.*', 0, 0),
   ('default', 7, 'health-check.*', 0, 0),
   ('default', 7, 'doctor-interview.*', 0, 0),
-  ('default', 7, 'privacy.*', 1, 0),
-  ('default', 8, 'stress-check.*', 0, 0),
-  ('default', 8, 'privacy.*', 1, 0);
+  ('default', 8, 'stress-check.*', 0, 0);

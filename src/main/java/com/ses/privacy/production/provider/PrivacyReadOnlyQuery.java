@@ -53,8 +53,8 @@ public class PrivacyReadOnlyQuery {
     private static final Pattern SINGLE_COLUMN_SUBQUERY = Pattern.compile("(?i)select [a-z]\\.([a-z_]+) from ");
 
     /** 副問合せが選んでよいキー列（主キー・外部キーだけ。値を返す列は選ばせない）。 */
-    static final Set<String> SUBQUERY_KEY_COLUMNS = Set.of("id", "run_id", "document_id", "private_note_ref",
-            "invoice_id", "order_id", "xml_document_id");
+    static final Set<String> SUBQUERY_KEY_COLUMNS = Set.of("id", "run_id", "document_id", "submitted_document_id",
+            "private_note_ref", "invoice_id", "order_id", "xml_document_id");
 
     private final NamedParameterJdbcOperations jdbc;
 

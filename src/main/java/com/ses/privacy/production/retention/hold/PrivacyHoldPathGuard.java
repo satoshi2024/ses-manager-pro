@@ -90,6 +90,51 @@ public class PrivacyHoldPathGuard {
         }
     }
 
+    /**
+     * 健康記録（健診・面接指導・ストレスチェック等、文書添付が無い行を含む。#1483）の処分可否を、
+     * 呼出し側の transaction の中で判定する。
+     *
+     * <p>NO_HOLDS なら照会は gate の1回だけ。SUBJECT hold は対象者参照（{@code ENGINEER:<id>} /
+     * {@code SYS_USER:<id>} の和集合）と照合し、DATA_ELEMENT hold は {@code dataElementIds} と照合する。
+     * 対象者を解決できない場合（{@code subjectUnresolved=true}）は hold 機構利用中の tenant で
+     * fail-closed（UNAVAILABLE）とする。未分類（UNKNOWN）の catalog 行だけで通常の健康記録処分を
+     * 止めないよう（V273〜V275 は provider 未登録・UNKNOWN で seed 済み）、明示の hold と gate UNAVAILABLE
+     * を拒否する。
+     */
+    public void requireHealthRecordDisposable(PrivacyHoldPath path, String tenantId,
+                                              Collection<String> subjectRefs,
+                                              Collection<String> dataElementIds,
+                                              boolean subjectUnresolved) {
+        Objects.requireNonNull(path, "path");
+        if (tenantId == null) {
+            refuse(path, PrivacyHoldGate.Verdict.UNAVAILABLE);
+        }
+        PrivacyHoldGate.Decision decision = gate.evaluateLocked(tenantId);
+        if (decision.state() == PrivacyHoldGate.State.NO_HOLDS) {
+            return;
+        }
+        if (decision.state() == PrivacyHoldGate.State.UNAVAILABLE) {
+            refuse(path, PrivacyHoldGate.Verdict.UNAVAILABLE);
+        }
+        if (dataElementIds != null) {
+            for (String elementId : dataElementIds) {
+                if (elementId != null && decision.heldDataElements().contains(elementId)) {
+                    refuse(path, PrivacyHoldGate.Verdict.HELD);
+                }
+            }
+        }
+        if (subjectUnresolved) {
+            refuse(path, PrivacyHoldGate.Verdict.UNAVAILABLE);
+        }
+        if (subjectRefs != null) {
+            for (String subjectRef : subjectRefs) {
+                if (subjectRef != null && decision.heldSubjects().contains(subjectRef)) {
+                    refuse(path, PrivacyHoldGate.Verdict.HELD);
+                }
+            }
+        }
+    }
+
     /** tenant ごとの batch 経路（D3〜D6）。gate を1回だけ照会する。tenant が無い行の batch は UNAVAILABLE（消さない）。 */
     public Batch openBatch(PrivacyHoldPath path, String tenantId) {
         Objects.requireNonNull(path, "path");

@@ -450,54 +450,57 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         return adapter.authorizationUrl(state, codeChallenge);
     }
 
+    // 外部通信（code交換・カレンダー作成）をDBトランザクションの外で行う（#1485）。
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public ConnectionDto completeAuthorization(String provider, String code, String codeVerifier) {
         CalendarProviderAdapter adapter = requireAdapter(provider);
         if (!adapter.configured()) throw BusinessException.of(400, "error.calendar.providerNotConfigured");
         CalendarProviderAdapter.TokenSet tokens = adapter.exchangeCode(code, codeVerifier);
         String calendarId = adapter.createCalendar(tokens.accessToken());
-        UserCalendarConnection conn = ownConnection(provider);
-        if (conn == null) {
-            conn = new UserCalendarConnection();
-            conn.setTenantId(tenant());
-            conn.setUserId(SecurityUtils.currentUserId());
-            conn.setProvider(provider);
-            conn.setVersion(0);
-        }
-        conn.setEncryptedTokens(encryptTokens(tokens));
-        conn.setGrantedScopes(tokens.scopes());
-        conn.setExternalCalendarId(calendarId);
-        conn.setStatus("CONNECTED");
-        conn.setExpiresAt(tokens.expiresInSeconds() == null ? null
-                : LocalDateTime.now(clock).plusSeconds(tokens.expiresInSeconds()));
-        conn.setLastErrorKind(null);
-        boolean reconnecting = conn.getId() != null;
-        if (conn.getId() == null) connectionMapper.insert(conn);
-        else connectionMapper.updateById(conn);
-        if (reconnecting) {
-            // つなぎ直すと外部カレンダーが新しくなる。前のカレンダーの予定番号を
-            // 残すと「変更」として送られ、新しいカレンダーに入らない（#1420）。
-            // 全jobの外部予定番号を消して「作成」からやり直す。
-            // last_error_kindも全体設定not_nullでは消えないため明示的にnullを書く（#1422）。
-            syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
-                    .eq("connection_id", conn.getId())
-                    .set("external_event_id", null)
-                    .set("updated_at", LocalDateTime.now(clock)));
-            connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
-                    .eq("id", conn.getId()).set("last_error_kind", null)
-                    .set("updated_at", LocalDateTime.now(clock)));
-        }
-        // 接続時点で今後の確定予定を積む。
-        UserCalendarConnection saved = conn;
-        ownSchedules(tenant(), SecurityUtils.currentUserId()).stream()
-                .filter(s -> "CONFIRMED".equals(s.getStatus()))
-                .forEach(s -> upsertJob(s, saved, false));
-        return connections().stream().filter(c -> c.provider().equals(provider)).findFirst().orElseThrow();
+        String encryptedTokens = encryptTokens(tokens);
+        return callInTx(() -> {
+            UserCalendarConnection conn = ownConnection(provider);
+            if (conn == null) {
+                conn = new UserCalendarConnection();
+                conn.setTenantId(tenant());
+                conn.setUserId(SecurityUtils.currentUserId());
+                conn.setProvider(provider);
+                conn.setVersion(0);
+            }
+            conn.setEncryptedTokens(encryptedTokens);
+            conn.setGrantedScopes(tokens.scopes());
+            conn.setExternalCalendarId(calendarId);
+            conn.setStatus("CONNECTED");
+            conn.setExpiresAt(tokens.expiresInSeconds() == null ? null
+                    : LocalDateTime.now(clock).plusSeconds(tokens.expiresInSeconds()));
+            conn.setLastErrorKind(null);
+            boolean reconnecting = conn.getId() != null;
+            if (conn.getId() == null) connectionMapper.insert(conn);
+            else connectionMapper.updateById(conn);
+            if (reconnecting) {
+                // つなぎ直すと外部カレンダーが新しくなる。前のカレンダーの予定番号を
+                // 残すと「変更」として送られ、新しいカレンダーに入らない（#1420）。
+                // 全jobの外部予定番号を消して「作成」からやり直す。
+                // last_error_kindも全体設定not_nullでは消えないため明示的にnullを書く（#1422）。
+                syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
+                        .eq("connection_id", conn.getId())
+                        .set("external_event_id", null)
+                        .set("updated_at", LocalDateTime.now(clock)));
+                connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
+                        .eq("id", conn.getId()).set("last_error_kind", null)
+                        .set("updated_at", LocalDateTime.now(clock)));
+            }
+            // 接続時点で今後の確定予定を積む。
+            UserCalendarConnection saved = conn;
+            ownSchedules(tenant(), SecurityUtils.currentUserId()).stream()
+                    .filter(s -> "CONFIRMED".equals(s.getStatus()))
+                    .forEach(s -> upsertJob(s, saved, false));
+            return connections().stream().filter(c -> c.provider().equals(provider)).findFirst().orElseThrow();
+        });
     }
 
+    // 外部取消通信（revoke）をDBトランザクションの外で行う（#1485）。
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void disconnect(String provider) {
         UserCalendarConnection conn = ownConnection(provider);
         if (conn == null) return;
@@ -510,16 +513,18 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 // 外部取消に失敗してもtokenは消す。
             }
         }
-        connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
-                .eq("id", conn.getId()).set("encrypted_tokens", null)
-                .set("status", "DISCONNECTED").set("external_calendar_id", null)
-                .set("last_error_kind", null)
-                .set("expires_at", null).set("updated_at", LocalDateTime.now(clock)));
-        // 次につないだとき前のカレンダーの予定番号で「変更」を送らない（#1420）。
-        syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
-                .eq("connection_id", conn.getId())
-                .set("external_event_id", null)
-                .set("updated_at", LocalDateTime.now(clock)));
+        runInTx(() -> {
+            connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
+                    .eq("id", conn.getId()).set("encrypted_tokens", null)
+                    .set("status", "DISCONNECTED").set("external_calendar_id", null)
+                    .set("last_error_kind", null)
+                    .set("expires_at", null).set("updated_at", LocalDateTime.now(clock)));
+            // 次につないだとき前のカレンダーの予定番号で「変更」を送らない（#1420）。
+            syncJobMapper.update(null, new UpdateWrapper<CalendarSyncJob>()
+                    .eq("connection_id", conn.getId())
+                    .set("external_event_id", null)
+                    .set("updated_at", LocalDateTime.now(clock)));
+        });
     }
 
     @Override
@@ -635,8 +640,9 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     }
 
     /**
-     * 最大100件の外部通信を1つのtransactionで行わない。1件ごとにtransactionを分け、
-     * 1件の失敗（外部通信・DB）が他のjobの結果を巻き戻さないようにする。
+     * 同期jobのDB読取・結果書込だけを短いtransactionで行い、外部HTTP通信（token更新・
+     * 予定作成/更新/取消）はDBトランザクションの外で実行する（#1485）。
+     * 1件の失敗（外部通信・DB）が他のjobを巻き戻したり止めたりしない。
      */
     @Override
     public int processSyncJobs(LocalDateTime nowTokyo) {
@@ -644,17 +650,10 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                 .eq(CalendarSyncJob::getStatus, "PENDING")
                 .le(CalendarSyncJob::getNextAttemptAt, nowTokyo)
                 .orderByAsc(CalendarSyncJob::getId).last("LIMIT 100"));
-        PlatformTransactionManager transactionManager = transactionManagerProvider == null
-                ? null : transactionManagerProvider.getIfAvailable();
         int processed = 0;
         for (CalendarSyncJob job : due) {
             try {
-                if (transactionManager == null) {
-                    processJob(job, nowTokyo);
-                } else {
-                    new TransactionTemplate(transactionManager)
-                            .executeWithoutResult(status -> processJob(job, nowTokyo));
-                }
+                processJob(job, nowTokyo);
             } catch (RuntimeException e) {
                 // 1件の失敗で残りを止めない。jobはPENDINGのまま次回に再試行される
                 log.warn("[カレンダー同期] jobの処理に失敗しました: jobId={} exceptionType={}",
@@ -665,11 +664,31 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         return processed;
     }
 
+    private void runInTx(Runnable action) {
+        PlatformTransactionManager transactionManager = transactionManagerProvider == null
+                ? null : transactionManagerProvider.getIfAvailable();
+        if (transactionManager == null) {
+            action.run();
+        } else {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> action.run());
+        }
+    }
+
+    private <T> T callInTx(java.util.function.Supplier<T> action) {
+        PlatformTransactionManager transactionManager = transactionManagerProvider == null
+                ? null : transactionManagerProvider.getIfAvailable();
+        if (transactionManager == null) {
+            return action.get();
+        }
+        return new TransactionTemplate(transactionManager).execute(status -> action.get());
+    }
+
     private void processJob(CalendarSyncJob job, LocalDateTime now) {
+        // Phase 1: 読取と宛先判定（外部通信なし）
         InterviewSchedule schedule = scheduleMapper.selectById(job.getScheduleId());
         UserCalendarConnection conn = connectionMapper.selectById(job.getConnectionId());
         if (schedule == null || conn == null || !"CONNECTED".equals(conn.getStatus())) {
-            markJob(job, "DEAD", "NOT_CONNECTED", null);
+            runInTx(() -> markJob(job, "DEAD", "NOT_CONNECTED", null));
             return;
         }
         // 参加者・担当者から外れた相手の仕事は、取消としてだけ処理する（#1425）。
@@ -688,9 +707,11 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
         }
         CalendarProviderAdapter adapter = adapter(conn.getProvider());
         if (adapter == null || !adapter.configured()) {
-            markJob(job, "DEAD", "NOT_CONFIGURED", null);
+            runInTx(() -> markJob(job, "DEAD", "NOT_CONFIGURED", null));
             return;
         }
+        // Phase 2: 外部カレンダーHTTP通信（DBトランザクション外で実行し接続を占有しない。#1485）
+        String externalId;
         try {
             CalendarProviderAdapter.TokenSet tokens = validTokens(adapter, conn);
             String title = "ONE_ON_ONE".equals(schedule.getKind()) ? "1on1"
@@ -710,45 +731,50 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
                         if (!isAlreadyGone(e)) throw e;
                     }
                 }
-                markJob(job, "SUCCEEDED", null, job.getExternalEventId());
+                externalId = job.getExternalEventId();
             } else if (job.getExternalEventId() == null) {
-                String externalId = adapter.createEvent(tokens.accessToken(),
+                externalId = adapter.createEvent(tokens.accessToken(),
                         conn.getExternalCalendarId(), event);
-                markJob(job, "SUCCEEDED", null, externalId);
             } else {
                 try {
                     adapter.updateEvent(tokens.accessToken(), conn.getExternalCalendarId(),
                             job.getExternalEventId(), event);
-                    markJob(job, "SUCCEEDED", null, job.getExternalEventId());
+                    externalId = job.getExternalEventId();
                 } catch (CalendarProviderAdapter.CalendarProviderException e) {
                     // つなぎ直し等で外部予定が無い（404／削除済みの410）なら作成し直す（#1420）。
                     // 8回失敗して止まる形にしない。
                     if (!isAlreadyGone(e)) throw e;
-                    String externalId = adapter.createEvent(tokens.accessToken(),
+                    externalId = adapter.createEvent(tokens.accessToken(),
                             conn.getExternalCalendarId(), event);
-                    markJob(job, "SUCCEEDED", null, externalId);
                 }
             }
         } catch (CalendarProviderAdapter.CalendarProviderException e) {
-            if (e.reconnectRequired()) {
-                markReconnectRequired(conn, e.kind());
-                markJob(job, "DEAD", e.kind(), job.getExternalEventId());
-            } else {
-                int attempts = (job.getAttemptCount() == null ? 0 : job.getAttemptCount()) + 1;
-                job.setAttemptCount(attempts);
-                if (attempts >= MAX_ATTEMPTS) {
+            // Phase 3 (失敗): 短いtransactionで結果と再試行時刻を記録
+            runInTx(() -> {
+                if (e.reconnectRequired()) {
+                    markReconnectRequired(conn, e.kind());
                     markJob(job, "DEAD", e.kind(), job.getExternalEventId());
-                    connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
-                            .eq("id", conn.getId()).set("last_error_kind", e.kind())
-                            .set("updated_at", LocalDateTime.now(clock)));
                 } else {
-                    job.setStatus("PENDING");
-                    job.setLastErrorKind(e.kind());
-                    job.setNextAttemptAt(now.plusMinutes(Math.min(60, 1L << attempts)));
-                    syncJobMapper.updateById(job);
+                    int attempts = (job.getAttemptCount() == null ? 0 : job.getAttemptCount()) + 1;
+                    job.setAttemptCount(attempts);
+                    if (attempts >= MAX_ATTEMPTS) {
+                        markJob(job, "DEAD", e.kind(), job.getExternalEventId());
+                        connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
+                                .eq("id", conn.getId()).set("last_error_kind", e.kind())
+                                .set("updated_at", LocalDateTime.now(clock)));
+                    } else {
+                        job.setStatus("PENDING");
+                        job.setLastErrorKind(e.kind());
+                        job.setNextAttemptAt(now.plusMinutes(Math.min(60, 1L << attempts)));
+                        syncJobMapper.updateById(job);
+                    }
                 }
-            }
+            });
+            return;
         }
+        // Phase 3 (成功): 短いtransactionで完了状態を記録
+        String resolvedExternalId = externalId;
+        runInTx(() -> markJob(job, "SUCCEEDED", null, resolvedExternalId));
     }
 
     /**
@@ -786,7 +812,8 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     private void markReconnectRequired(UserCalendarConnection conn, String errorKind) {
         boolean already = "RECONNECT_REQUIRED".equals(conn.getStatus());
         connectionMapper.update(null, new UpdateWrapper<UserCalendarConnection>()
-                .eq("id", conn.getId()).set("status", "RECONNECT_REQUIRED")
+                .eq("id", conn.getId()).eq("status", conn.getStatus())
+                .set("status", "RECONNECT_REQUIRED")
                 .set("last_error_kind", errorKind).set("updated_at", LocalDateTime.now(clock)));
         if (!already) {
             // 重複防止の鍵に接続の世代（外部カレンダー・更新時刻）を含める。

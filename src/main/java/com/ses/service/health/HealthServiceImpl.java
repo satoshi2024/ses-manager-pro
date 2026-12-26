@@ -672,7 +672,7 @@ public class HealthServiceImpl {
         }
         String direction = documentType.equals("HEALTH_POLICY") || documentType.equals("HEALTH_STRESS_RULE")
                 ? "INTERNAL" : "INCOMING";
-        DocumentRegisterRequest request = DocumentRegisterRequest.builder()
+        DocumentRegisterRequest.DocumentRegisterRequestBuilder requestBuilder = DocumentRegisterRequest.builder()
                 .documentType(documentType)
                 .title(documentType)
                 .sourceType("RECEIVED")
@@ -682,8 +682,14 @@ public class HealthServiceImpl {
                 .businessKey("HEALTH:" + documentType + ":" + java.util.UUID.randomUUID())
                 .versionDiscriminator("v1")
                 .originalName(originalName)
-                .contentType("application/pdf")
-                .build();
+                .contentType("application/pdf");
+        // 要員の個人票・面接指導報告書は ENGINEER link も付け、法的保全（SUBJECT hold）の
+        // 導出と文書台帳側チェックの両方から対象者へ到達できるようにする（#1483）。
+        if (engineerId != null
+                && Set.of("HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT").contains(documentType)) {
+            requestBuilder.targetType("ENGINEER").targetId(engineerId);
+        }
+        DocumentRegisterRequest request = requestBuilder.build();
         try (InputStream in = new java.io.ByteArrayInputStream(content)) {
             return documentService.registerReceived(request, in).getId();
         } catch (IOException e) {
@@ -1871,17 +1877,29 @@ public class HealthServiceImpl {
         require(INTERVIEW_VIEW);
         YearMonth target = month == null ? YearMonth.from(today()).minusMonths(1) : month;
         boolean provisional = !target.isBefore(YearMonth.from(today()));
+        List<HealthWorker> workers = workerMapper.selectList(new LambdaQueryWrapper<HealthWorker>()
+                .eq(HealthWorker::getTenantId, tenantId()).orderByAsc(HealthWorker::getId));
+        Set<Long> engineerIds = workers.stream()
+                .filter(w -> w.getRetirementDate() == null
+                        || !w.getRetirementDate().isBefore(target.atDay(1)))
+                .map(HealthWorker::getEngineerId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        // 月次勤怠は対象者ごとに引かず1回でまとめて読む（#1484）。
+        Map<Long, AttendanceMonth> attendanceByEngineer = engineerIds.isEmpty() ? Map.of()
+                : attendanceMonthMapper.selectList(new LambdaQueryWrapper<AttendanceMonth>()
+                        .in(AttendanceMonth::getEngineerId, engineerIds)
+                        .eq(AttendanceMonth::getWorkMonth, target.atDay(1)))
+                .stream().collect(Collectors.toMap(
+                        AttendanceMonth::getEngineerId, a -> a, (a, b) -> a));
         List<HealthDtos.InterviewCandidate> result = new ArrayList<>();
-        for (HealthWorker worker : workerMapper.selectList(new LambdaQueryWrapper<HealthWorker>()
-                .eq(HealthWorker::getTenantId, tenantId()).orderByAsc(HealthWorker::getId))) {
+        for (HealthWorker worker : workers) {
             if (worker.getRetirementDate() != null
                     && worker.getRetirementDate().isBefore(target.atDay(1))) {
                 continue;
             }
             AttendanceMonth attendance = worker.getEngineerId() == null ? null
-                    : attendanceMonthMapper.selectOne(new LambdaQueryWrapper<AttendanceMonth>()
-                            .eq(AttendanceMonth::getEngineerId, worker.getEngineerId())
-                            .eq(AttendanceMonth::getWorkMonth, target.atDay(1)));
+                    : attendanceByEngineer.get(worker.getEngineerId());
             if (attendance == null || attendance.getWorkedMinutes() == null) {
                 result.add(new HealthDtos.InterviewCandidate(worker.getId(), worker.getDisplayName(),
                         worker.getEngineerId(), target.toString(), null, null, provisional, true,
@@ -1913,6 +1931,11 @@ public class HealthServiceImpl {
         HealthWorker worker = workerMapper.selectById(interview.getWorkerId());
         int implementMonths = configInt("health.doctor-interview.implement-months", 1);
         int opinionMonths = configInt("health.doctor-interview.opinion-months", 1);
+        return interviewView(interview, worker, implementMonths, opinionMonths);
+    }
+
+    private HealthDtos.InterviewView interviewView(DoctorInterview interview, HealthWorker worker,
+                                                   int implementMonths, int opinionMonths) {
         return new HealthDtos.InterviewView(interview,
                 worker == null ? null : worker.getDisplayName(),
                 interview.getRequestedDate() == null ? null
@@ -1923,11 +1946,26 @@ public class HealthServiceImpl {
 
     public List<HealthDtos.InterviewView> interviews(String status) {
         require(INTERVIEW_VIEW);
-        return interviewMapper.selectList(new LambdaQueryWrapper<DoctorInterview>()
-                        .eq(DoctorInterview::getTenantId, tenantId())
-                        .eq(StringUtils.hasText(status), DoctorInterview::getStatus, status)
-                        .orderByDesc(DoctorInterview::getId))
-                .stream().map(this::interviewView).toList();
+        List<DoctorInterview> rows = interviewMapper.selectList(new LambdaQueryWrapper<DoctorInterview>()
+                .eq(DoctorInterview::getTenantId, tenantId())
+                .eq(StringUtils.hasText(status), DoctorInterview::getStatus, status)
+                .orderByDesc(DoctorInterview::getId));
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        // 対象者と期限設定は件数分引かずまとめて読む（#1484）。
+        Set<Long> workerIds = rows.stream().map(DoctorInterview::getWorkerId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, HealthWorker> workers = workerIds.isEmpty() ? Map.of()
+                : workerMapper.selectBatchIds(workerIds).stream()
+                .filter(w -> tenantId().equals(w.getTenantId()))
+                .collect(Collectors.toMap(HealthWorker::getId, w -> w, (a, b) -> a));
+        int implementMonths = configInt("health.doctor-interview.implement-months", 1);
+        int opinionMonths = configInt("health.doctor-interview.opinion-months", 1);
+        return rows.stream()
+                .map(interview -> interviewView(interview, workers.get(interview.getWorkerId()),
+                        implementMonths, opinionMonths))
+                .toList();
     }
 
     public DoctorInterview requireInterview(Long id) {
@@ -2245,9 +2283,12 @@ public class HealthServiceImpl {
                     .in(DoctorInterview::getStatus, "BEFORE_NOTICE", "NOTIFIED")
                     .isNull(DoctorInterview::getImplementedDate)
                     // 古い月の記録へ今の申出を付けない（PR #1486 review 低2）。
-                    // 対象月が直近3か月（当月含む）より古い記録しか無い場合は新しい記録を作る。
-                    .ge(DoctorInterview::getTargetMonth,
-                            java.time.YearMonth.from(today()).minusMonths(2).atDay(1))
+                    // 対象月が無い記録（ストレスチェック・番号なしの長時間労働申出）はそのまま拾う
+                    // （PR #1486 再レビュー 低1）。
+                    .and(w -> w.isNull(DoctorInterview::getTargetMonth)
+                            .or()
+                            .ge(DoctorInterview::getTargetMonth,
+                                    java.time.YearMonth.from(today()).minusMonths(2).atDay(1)))
                     .eq(stressRoundId != null, DoctorInterview::getStressRoundId, stressRoundId)
                     .orderByDesc(DoctorInterview::getTargetMonth)
                     .orderByDesc(DoctorInterview::getId).last("LIMIT 1"));
@@ -2412,11 +2453,20 @@ public class HealthServiceImpl {
                         .eq(StressCheckTarget::getTenantId, tenantId())
                         .eq(StressCheckTarget::getRoundId, round.getId()))
                 : List.of();
+        // 対象者名は1人ずつ引かずまとめて読む（#1484）。
         Map<Long, String> names = new LinkedHashMap<>();
-        for (StressCheckTarget target : targets) {
-            HealthWorker worker = workerMapper.selectById(target.getWorkerId());
-            if (worker != null) {
-                names.put(worker.getId(), worker.getDisplayName());
+        if (!targets.isEmpty()) {
+            Set<Long> workerIds = targets.stream().map(StressCheckTarget::getWorkerId)
+                    .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, HealthWorker> workerMap = workerIds.isEmpty() ? Map.of()
+                    : workerMapper.selectBatchIds(workerIds).stream()
+                    .filter(w -> tenantId().equals(w.getTenantId()))
+                    .collect(Collectors.toMap(HealthWorker::getId, w -> w, (a, b) -> a));
+            for (StressCheckTarget target : targets) {
+                HealthWorker worker = workerMap.get(target.getWorkerId());
+                if (worker != null) {
+                    names.put(worker.getId(), worker.getDisplayName());
+                }
             }
         }
         List<StressCheckGroupAnalysis> analyses = withTargets
@@ -2431,13 +2481,20 @@ public class HealthServiceImpl {
         List<Long> openable = new ArrayList<>();
         if (withTargets && !analyses.isEmpty()) {
             List<Long> analysisIds = analyses.stream().map(StressCheckGroupAnalysis::getId).toList();
-            for (StressCheckGroupViewer viewer : groupViewerMapper.selectList(
+            List<StressCheckGroupViewer> viewerRows = groupViewerMapper.selectList(
                     new LambdaQueryWrapper<StressCheckGroupViewer>()
                             .eq(StressCheckGroupViewer::getTenantId, tenantId())
                             .in(StressCheckGroupViewer::getAnalysisId, analysisIds)
                             .orderByAsc(StressCheckGroupViewer::getAnalysisId)
-                            .orderByAsc(StressCheckGroupViewer::getId))) {
-                SysUser viewerUser = sysUserMapper.selectById(viewer.getUserId());
+                            .orderByAsc(StressCheckGroupViewer::getId));
+            Set<Long> viewerUserIds = viewerRows.stream().map(StressCheckGroupViewer::getUserId)
+                    .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, SysUser> viewerUsers = viewerUserIds.isEmpty() ? Map.of()
+                    : sysUserMapper.selectBatchIds(viewerUserIds).stream()
+                    .filter(u -> tenantId().equals(u.getTenantId()))
+                    .collect(Collectors.toMap(SysUser::getId, u -> u, (a, b) -> a));
+            for (StressCheckGroupViewer viewer : viewerRows) {
+                SysUser viewerUser = viewerUsers.get(viewer.getUserId());
                 viewers.add(new HealthDtos.GroupViewerView(viewer.getAnalysisId(), viewer.getUserId(),
                         viewerUser == null ? null
                                 : StringUtils.hasText(viewerUser.getRealName())
@@ -3024,7 +3081,7 @@ public class HealthServiceImpl {
                 new LambdaQueryWrapper<StressCheckGroupAnalysis>()
                         .eq(StressCheckGroupAnalysis::getTenantId, tenantId())
                         .eq(StressCheckGroupAnalysis::getRoundId, roundId)) > 0;
-        // 様式第6号の2・対象年度・集計日を一緒に出す（#1381）。
+        // 様式第6号の3・対象年度・集計日を一緒に出す（#1381）。
         return new HealthDtos.StressReportView(required, "6の3", round.getFiscalYear(), today(),
                 targets.size(), taken, interviews, groupDone,
                 round.getImplementerQualification(), round.getReportSubmittedDate());
@@ -3109,12 +3166,15 @@ public class HealthServiceImpl {
                                 .eq(HealthCheckup::getWorkerId, own.getId())
                                 .orderByDesc(HealthCheckup::getId))
                 .stream().map(c -> checkupView(c, true)).toList();
+        int implementMonths = configInt("health.doctor-interview.implement-months", 1);
+        int opinionMonths = configInt("health.doctor-interview.opinion-months", 1);
         List<HealthDtos.InterviewView> interviews = interviewMapper.selectList(
                         new LambdaQueryWrapper<DoctorInterview>()
                                 .eq(DoctorInterview::getTenantId, tenantId())
                                 .eq(DoctorInterview::getWorkerId, own.getId())
                                 .orderByDesc(DoctorInterview::getId))
-                .stream().map(this::interviewView).toList();
+                .stream().map(interview -> interviewView(interview, own, implementMonths, opinionMonths))
+                .toList();
         List<HealthDtos.StressTargetView> stress = targetMapper.selectList(
                         new LambdaQueryWrapper<StressCheckTarget>()
                                 .eq(StressCheckTarget::getTenantId, tenantId())
@@ -3193,7 +3253,8 @@ public class HealthServiceImpl {
     }
 
     /**
-     * 保存期間を過ぎた記録だけ廃棄できる。文書がある場合は PrivacyHoldPathGuard を通す。
+     * 保存期間を過ぎた記録だけ廃棄できる。文書添付の有無にかかわらず法的保全
+     * （SUBJECT / DATA_ELEMENT Legal Hold）を PrivacyHoldPathGuard で確認する（#1483）。
      * 期間の中の記録は画面からも API からも消せない。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -3207,7 +3268,10 @@ public class HealthServiceImpl {
                 if (base == null || base.plusYears(retentionYears("CHECKUP")).isAfter(today)) {
                     throw BusinessException.of(400, "error.health.retentionNotExpired");
                 }
+                requireHealthSubjectsDisposable(List.of(checkup.getWorkerId()),
+                        List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"));
                 requireDocumentDisposable(checkup.getDocumentId(), "HEALTH_CHECKUP_RECORD");
+                requireDocumentDisposable(checkup.getSubmittedDocumentId(), "HEALTH_CHECKUP_RECORD");
                 itemResultMapper.delete(new LambdaQueryWrapper<HealthCheckupItemResult>()
                         .eq(HealthCheckupItemResult::getTenantId, tenantId())
                         .eq(HealthCheckupItemResult::getCheckupId, id));
@@ -3219,6 +3283,8 @@ public class HealthServiceImpl {
                 if (base == null || base.plusYears(retentionYears("DOCTOR_INTERVIEW")).isAfter(today)) {
                     throw BusinessException.of(400, "error.health.retentionNotExpired");
                 }
+                requireHealthSubjectsDisposable(List.of(interview.getWorkerId()),
+                        List.of("DOCTOR_INTERVIEW"));
                 requireDocumentDisposable(interview.getDocumentId(), "HEALTH_DOCTOR_REPORT");
                 interviewMapper.deleteById(id);
             }
@@ -3228,6 +3294,13 @@ public class HealthServiceImpl {
                 if (base == null || base.plusYears(retentionYears("STRESS_CHECK")).isAfter(today)) {
                     throw BusinessException.of(400, "error.health.retentionNotExpired");
                 }
+                List<Long> targetWorkerIds = targetMapper.selectList(new LambdaQueryWrapper<StressCheckTarget>()
+                                .eq(StressCheckTarget::getTenantId, tenantId())
+                                .eq(StressCheckTarget::getRoundId, id))
+                        .stream().map(StressCheckTarget::getWorkerId).toList();
+                requireHealthSubjectsDisposable(targetWorkerIds,
+                        List.of("STRESS_CHECK_ROUND", "STRESS_CHECK_TARGET"));
+                requireDocumentDisposable(round.getRuleDocumentId(), "HEALTH_STRESS_RULE");
                 targetMapper.delete(new LambdaQueryWrapper<StressCheckTarget>()
                         .eq(StressCheckTarget::getTenantId, tenantId())
                         .eq(StressCheckTarget::getRoundId, id));
@@ -3236,6 +3309,45 @@ public class HealthServiceImpl {
             default -> throw BusinessException.of(400, "error.health.disposalKindInvalid");
         }
         audit("HEALTH_RECORD_DISPOSED", kind, id);
+    }
+
+    private void requireHealthSubjectsDisposable(List<Long> workerIds, List<String> dataElementIds) {
+        PrivacyHoldPathGuard guard = privacyHoldGuardProvider.getIfAvailable();
+        if (guard == null) {
+            throw BusinessException.of(409, "error.privacy.holdUnverifiable");
+        }
+        Set<Long> uniqueIds = new LinkedHashSet<>();
+        boolean subjectUnresolved = false;
+        if (workerIds != null) {
+            for (Long workerId : workerIds) {
+                if (workerId == null) {
+                    subjectUnresolved = true;
+                } else {
+                    uniqueIds.add(workerId);
+                }
+            }
+        }
+        Set<String> subjectRefs = new LinkedHashSet<>();
+        if (!uniqueIds.isEmpty()) {
+            Map<Long, HealthWorker> workers = workerMapper.selectBatchIds(uniqueIds).stream()
+                    .filter(w -> tenantId().equals(w.getTenantId()))
+                    .collect(Collectors.toMap(HealthWorker::getId, w -> w, (a, b) -> a));
+            for (Long workerId : uniqueIds) {
+                HealthWorker worker = workers.get(workerId);
+                if (worker == null) {
+                    subjectUnresolved = true;
+                    continue;
+                }
+                if (worker.getEngineerId() != null) {
+                    subjectRefs.add("ENGINEER:" + worker.getEngineerId());
+                }
+                if (worker.getUserId() != null) {
+                    subjectRefs.add("SYS_USER:" + worker.getUserId());
+                }
+            }
+        }
+        guard.requireHealthRecordDisposable(PrivacyHoldPath.D2, tenantId(), subjectRefs,
+                dataElementIds, subjectUnresolved);
     }
 
     private void requireDocumentDisposable(Long documentId, String documentType) {

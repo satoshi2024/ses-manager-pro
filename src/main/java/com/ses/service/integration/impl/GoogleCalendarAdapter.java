@@ -40,7 +40,7 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
     private final String apiBaseUrl;
     private final String revokeUrl;
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
 
     public GoogleCalendarAdapter(
             @Value("${app.calendar.google.enabled:false}") boolean enabled,
@@ -198,7 +198,7 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
         try {
             send(HttpRequest.newBuilder(URI.create(revokeUrl))
                     .header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString("token=" + enc(token))));
+                    .POST(HttpRequest.BodyPublishers.ofString("token=" + enc(token))), 5);
         } catch (CalendarProviderException ignored) {
             // 外部取消の失敗で接続解除を止めない（tokenはDBから消す）。
         }
@@ -242,7 +242,7 @@ public class GoogleCalendarAdapter implements CalendarProviderAdapter {
     }
 
     private JsonNode send(HttpRequest.Builder builder) {
-        return send(builder, 20);
+        return send(builder, 10);
     }
 
     private JsonNode send(HttpRequest.Builder builder, int timeoutSeconds) {

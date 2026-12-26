@@ -1,9 +1,13 @@
 package com.ses.service.job;
 
+import com.ses.entity.Contract;
 import com.ses.entity.Document;
+import com.ses.mapper.ContractMapper;
 import com.ses.mapper.DocumentMapper;
+import com.ses.service.ContractService;
 import com.ses.service.DocumentService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.test.TenantTestSecurity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +40,8 @@ class DocumentRetentionBackfillH2Test {
     @Autowired private DocumentRetentionJob retentionJob;
     @Autowired private DocumentService documentService;
     @Autowired private DocumentMapper documentMapper;
+    @Autowired private ContractService contractService;
+    @Autowired private ContractMapper contractMapper;
 
     @AfterEach
     void clearContext() {
@@ -71,6 +77,39 @@ class DocumentRetentionBackfillH2Test {
         assertEquals(LocalDate.of(2040, 12, 26), retentionUntil(contractDocId), "早めても縮まない");
     }
 
+    /** PR #1486 再レビュー 中1: 廃棄済み・取消済みの契約書が紐付く契約でも更新でき、確定済み契約書だけ期限が延びる。 */
+    @Test
+    void 廃棄済みや取消済みの契約書があっても契約を更新できる() {
+        String tenant = "default";
+        long contractId = insertContract(tenant, LocalDate.of(2027, 12, 26));
+        long disposedDocId = insertDocument(tenant, "CONTRACT", "DISPOSED", LocalDate.of(2016, 3, 31));
+        long cancelledDocId = insertDocument(tenant, "CONTRACT", "CANCELLED", LocalDate.of(2020, 3, 31));
+        long confirmedDocId = insertDocument(tenant, "CONTRACT", "CONFIRMED", LocalDate.of(2026, 12, 1));
+        jdbc.update("UPDATE t_document SET retention_until = DATE '2037-12-26' WHERE id = ?", confirmedDocId);
+        insertLink(tenant, disposedDocId, contractId);
+        insertLink(tenant, cancelledDocId, contractId);
+        insertLink(tenant, confirmedDocId, contractId);
+
+        Contract contract = contractMapper.selectById(contractId);
+        contract.setRemarks("備考だけ更新");
+        contract.setEndDate(LocalDate.of(2030, 12, 26));
+        String adminUsername = "retention-admin-" + SEQUENCE.incrementAndGet();
+        jdbc.update("INSERT INTO sys_user (username, password, real_name, role, status, tenant_id, deleted_flag) "
+                + "VALUES (?, 'x', '保存期限管理者', '管理者', 1, ?, 0)", adminUsername, tenant);
+        long adminUserId = jdbc.queryForObject(
+                "SELECT id FROM sys_user WHERE username = ?", Long.class, adminUsername);
+        TenantTestSecurity.ensureLegalEntity(jdbc, 1L, adminUserId);
+        SecurityContextHolder.getContext().setAuthentication(
+                TenantTestSecurity.authentication(adminUserId, adminUsername, tenant, "管理者"));
+        AccountingTenantContextHolder.runWithTenant(tenant, () ->
+                contractService.updateWithBusinessRules(contract));
+
+        assertEquals("DISPOSED", status(disposedDocId));
+        assertEquals("CANCELLED", status(cancelledDocId));
+        assertEquals("CONFIRMED", status(confirmedDocId));
+        assertEquals(LocalDate.of(2040, 12, 26), retentionUntil(confirmedDocId));
+    }
+
     private String tenant() {
         return "retention-backfill-" + SEQUENCE.incrementAndGet();
     }
@@ -79,7 +118,7 @@ class DocumentRetentionBackfillH2Test {
         jdbc.update("INSERT INTO m_customer (tenant_id, legal_entity_id, company_name) VALUES (?, 1, '保存期限検証顧客')", tenant);
         long customerId = jdbc.queryForObject(
                 "SELECT MAX(id) FROM m_customer WHERE tenant_id = ?", Long.class, tenant);
-        jdbc.update("INSERT INTO t_engineer (tenant_id, full_name, employment_type) VALUES (?, '保存期限検証要員', '正社員')",
+        jdbc.update("INSERT INTO t_engineer (tenant_id, legal_entity_id, full_name, employment_type) VALUES (?, 1, '保存期限検証要員', '正社員')",
                 tenant);
         long engineerId = jdbc.queryForObject(
                 "SELECT MAX(id) FROM t_engineer WHERE tenant_id = ?", Long.class, tenant);

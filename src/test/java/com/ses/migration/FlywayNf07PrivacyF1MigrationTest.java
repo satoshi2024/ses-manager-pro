@@ -294,7 +294,8 @@ class FlywayNf07PrivacyF1MigrationTest {
     void V191とV241は管理者の2group以外の全groupでdenyしprivacy_adminとrole_adminだけに明示許可を与え割当はしない() throws Exception {
         migrateFresh();
         try (Connection connection = FRESH.createConnection(""); Statement st = connection.createStatement()) {
-            assertPrivacySeed(st, "default", 6);
+            // V277（#1482）で健康管理2group（health-officer / stress-check-operator）の不要な deny を外したため 4 件。
+            assertPrivacySeed(st, "default", 4);
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                     + "ON g.id = u.group_id WHERE g.group_key='privacy-admin'"), "privacy-adminへ誰も割り当てない");
             // V191 は privacy-retention と privacy-dsar の 2 つの menu を入れる。privacy-dsar は V222 で本人請求の機能と一緒に撤去した。
@@ -330,10 +331,10 @@ class FlywayNf07PrivacyF1MigrationTest {
         latest.validate();
 
         try (Connection connection = UPGRADE.createConnection(""); Statement st = connection.createStatement()) {
-            assertPrivacySeed(st, "default", 7);
-            // tenant-x にも role-admin があるため、V272 が health-officer・stress-check-operator と
-            // その privacy.* deny 2件を足す（無効な role-admin でも対象）
-            assertPrivacySeed(st, "tenant-x", 2);
+            // V277（#1482）: '*' を持たない health-officer / stress-check-operator から不要な privacy.* deny を削除したため
+            // default は 5 件（ops-copy を含む）、tenant-x は 0 件。
+            assertPrivacySeed(st, "default", 5);
+            assertPrivacySeed(st, "tenant-x", 0);
             assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                     + "ON g.id = a.group_id WHERE g.group_key='role-sales' AND g.tenant_id='default' "
                     + "AND a.action_key='privacy.*' AND a.deny_flag=1 AND a.deleted_flag=0"),
@@ -448,9 +449,15 @@ class FlywayNf07PrivacyF1MigrationTest {
                 + "' AND g.group_key NOT IN ('privacy-admin', 'role-admin') AND a.action_key='privacy.*' AND a.deny_flag=1 "
                 + "AND a.deleted_flag=0"), tenant + " の privacy.* deny 件数");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_permission_group g WHERE g.tenant_id='" + tenant
-                + "' AND g.group_key NOT IN ('privacy-admin', 'role-admin') AND NOT EXISTS (SELECT 1 FROM t_permission_group_action d "
+                + "' AND g.group_key NOT IN ('privacy-admin', 'role-admin', 'health-officer', 'stress-check-operator') "
+                + "AND NOT EXISTS (SELECT 1 FROM t_permission_group_action d "
                 + "WHERE d.group_id = g.id AND d.action_key='privacy.*' AND d.deny_flag=1 AND d.deleted_flag=0)"),
                 tenant + " に privacy.* の deny を欠く group がある");
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a "
+                + "JOIN m_permission_group g ON g.id = a.group_id WHERE g.tenant_id='" + tenant
+                + "' AND g.group_key IN ('health-officer', 'stress-check-operator') "
+                + "AND a.action_key='privacy.*' AND a.deny_flag=1 AND a.deleted_flag=0"),
+                tenant + " の健康管理2groupには不要な privacy.* deny を残さない（V277、#1482）");
         // prod 起動検査（PermissionGroupMapper.selectWildcardGroupKeysMissingPrivacyDeny）と同じ条件で0件
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_permission_group g WHERE g.tenant_id='" + tenant
                 + "' AND g.enabled=1 AND g.deleted_flag=0 AND g.group_key NOT IN ('privacy-admin', 'role-admin') "

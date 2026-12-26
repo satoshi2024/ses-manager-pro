@@ -249,6 +249,51 @@ class HealthInterviewBugFixH2Test {
         assertEquals("NOTIFIED", oldAfter.getStatus(), "古い記録は申出ありにならない");
     }
 
+    /** PR #1486 再レビュー 低1: 対象月が NULL の記録（長時間労働・ストレスチェック）にも申出が付き2件にならない。 */
+    @Test
+    void 対象月の無い知らせ済み記録にも申出が付き二重にならない() {
+        DoctorInterview longHours = new DoctorInterview();
+        longHours.setWorkerId(worker.getId());
+        longHours.setTriggerType("LONG_HOURS");
+        longHours.setTargetMonth(null);
+        DoctorInterview savedLong = healthService.saveInterview(longHours, null);
+        healthService.notifyInterview(savedLong.getId());
+
+        authenticate(workerUser);
+        DoctorInterview firstReq = healthService.requestOwnInterview(null, "LONG_HOURS", null);
+        assertEquals(savedLong.getId(), firstReq.getId());
+
+        // 担当者が希望を戻して未確認（NOTIFIED）に戻した後、もう一度申し出ても同じ行に付く。
+        authenticate(officer);
+        DoctorInterview reset = healthService.requireInterview(savedLong.getId());
+        reset.setRequestedFlag(0);
+        reset.setRequestedDate(null);
+        healthService.saveInterview(reset, null);
+        jdbc.update("UPDATE t_doctor_interview SET status = 'NOTIFIED' WHERE id = ?", savedLong.getId());
+
+        authenticate(workerUser);
+        DoctorInterview secondReq = healthService.requestOwnInterview(null, "LONG_HOURS", null);
+        assertEquals(savedLong.getId(), secondReq.getId());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_doctor_interview WHERE worker_id = ? AND trigger_type = 'LONG_HOURS'",
+                Long.class, worker.getId()));
+
+        authenticate(officer);
+        DoctorInterview stress = new DoctorInterview();
+        stress.setWorkerId(worker.getId());
+        stress.setTriggerType("STRESS_CHECK");
+        stress.setTargetMonth(null);
+        DoctorInterview savedStress = healthService.saveInterview(stress, null);
+        jdbc.update("UPDATE t_doctor_interview SET status = 'NOTIFIED' WHERE id = ?", savedStress.getId());
+
+        authenticate(workerUser);
+        DoctorInterview stressReq = healthService.requestOwnInterview(null, "STRESS_CHECK", null);
+        assertEquals(savedStress.getId(), stressReq.getId());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_doctor_interview WHERE worker_id = ? AND trigger_type = 'STRESS_CHECK'",
+                Long.class, worker.getId()));
+    }
+
     /** #1415・#1416: 前の段が無い保存は断り、状態は送られた値ではなくサーバーが決める。 */
     @Test
     void 段の順序を守り状態はサーバーが決める() {

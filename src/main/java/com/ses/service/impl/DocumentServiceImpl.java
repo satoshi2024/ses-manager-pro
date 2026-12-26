@@ -958,10 +958,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .eq(DocumentLink::getTargetId, contractId)
                 .orderByAsc(DocumentLink::getDocumentId));
         for (DocumentLink link : links) {
+            // 廃棄済み・取消済みの契約書は対象外（含めると契約の更新全体が error.document.notDraft で失敗する。PR #1486 再レビュー 中1）。
             Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
                     .eq(Document::getId, link.getDocumentId())
                     .eq(Document::getTenantId, tenantId)
                     .eq(Document::getDocumentType, "CONTRACT")
+                    .in(Document::getStatus, "DRAFT", "CONFIRMED", "AMENDED")
                     .last("FOR UPDATE"));
             if (doc != null) {
                 // 確定済みは延ばす方向だけ、下書きは確定して期限を付ける。

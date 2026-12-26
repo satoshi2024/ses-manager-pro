@@ -253,6 +253,47 @@ class PrivacyHoldPathGuardTest {
                 HoldSubjectResolver.DOCUMENT_TABLE, 1L)).isInstanceOf(IllegalStateException.class);
     }
 
+    /** #1483: 文書添付の無い健康記録も SUBJECT hold・DATA_ELEMENT hold・未解決対象者・Journal不達で 409 になる。 */
+    @Test
+    void 健康記録の処分判定はSUBJECTとDATA_ELEMENTのholdと未解決対象者を拒否する() {
+        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(fixture.dataSource));
+        fixture.dataSource.statements.set(0);
+
+        // 未使用 tenant では照会1回だけで通る
+        transaction.executeWithoutResult(status -> guard.requireHealthRecordDisposable(
+                PrivacyHoldPath.D2, UNUSED_TENANT, List.of(HELD_ENGINEER),
+                List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"), false));
+        assertThat(fixture.dataSource.statements.get()).isEqualTo(1);
+
+        startSubjectHold();
+        // held な本人（ENGINEER:7）は拒否、別の本人（ENGINEER:8）は未分類要素でも許可
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> guard.requireHealthRecordDisposable(
+                PrivacyHoldPath.D2, PrivacyHoldTestFixture.TENANT, List.of(HELD_ENGINEER),
+                List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"), false)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo(PrivacyHoldPathGuard.HOLD_ACTIVE);
+                });
+        transaction.executeWithoutResult(status -> guard.requireHealthRecordDisposable(
+                PrivacyHoldPath.D2, PrivacyHoldTestFixture.TENANT, List.of("ENGINEER:8"),
+                List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"), false));
+
+        // 対象者を解決できない場合も fail-closed
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> guard.requireHealthRecordDisposable(
+                PrivacyHoldPath.D2, PrivacyHoldTestFixture.TENANT, List.of(),
+                List.of("HEALTH_CHECKUP"), true)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+
+        // DATA_ELEMENT hold（HEALTH_CHECKUP）は別人の記録でも拒否
+        fixture.jdbc.update("INSERT INTO m_pii_data_element (tenant_id, data_element_id, subject_attribution) "
+                + "VALUES (?, 'HEALTH_CHECKUP', 'UNKNOWN')", PrivacyHoldTestFixture.TENANT);
+        fixture.service.start(fixture.elementRequest("HEALTH_CHECKUP"));
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> guard.requireHealthRecordDisposable(
+                PrivacyHoldPath.D2, PrivacyHoldTestFixture.TENANT, List.of("ENGINEER:8"),
+                List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"), false)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+    }
+
     private void startSubjectHold() {
         fixture.service.start(fixture.subjectRequest(HELD_ENGINEER, "ACCEPT_RISK", "ACCEPT_RISK"));
         assertThat(fixture.gate.evaluate(PrivacyHoldTestFixture.TENANT).heldSubjects()).containsExactly(HELD_ENGINEER);

@@ -39,7 +39,7 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
     private final String authBaseUrl;
     private final String apiBaseUrl;
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
 
     public MicrosoftCalendarAdapter(
             @Value("${app.calendar.microsoft.enabled:false}") boolean enabled,
@@ -214,7 +214,7 @@ public class MicrosoftCalendarAdapter implements CalendarProviderAdapter {
     }
 
     private JsonNode send(HttpRequest.Builder builder) {
-        return send(builder, 20);
+        return send(builder, 10);
     }
 
     private JsonNode send(HttpRequest.Builder builder, int timeoutSeconds) {

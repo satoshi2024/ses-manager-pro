@@ -243,6 +243,57 @@ class DocumentFileProviderTest {
         assertThat(provider.findBySubject(TENANT, PrivacySubjectRef.of(PrivacySubjectType.SYS_USER, ENGINEER_ID))).isEmpty();
     }
 
+    /** #1483: link を持たない健康文書（採用済み・提出中個人票、面接指導報告書）も要員・社内利用者へ逆引きする。 */
+    @Test
+    void linkの無い健康文書も健診と面接指導から要員と社内利用者へ導出する() {
+        long engUser = fx.sysUser(BASE_ID + 501, TENANT, "nf07-health-eng-user", "x");
+        long staffUser = fx.sysUser(BASE_ID + 502, TENANT, "nf07-health-staff-user", "x");
+        fx.engineer(ENGINEER_ID, TENANT, "健康要員", null, false);
+        long workerEng = BASE_ID + 511;
+        long workerUser = BASE_ID + 512;
+        jdbc.update("INSERT INTO t_health_worker (id, tenant_id, worker_type, engineer_id, display_name, deleted_flag) "
+                + "VALUES (?, ?, 'ENGINEER', ?, '健康要員', 0)", workerEng, TENANT, ENGINEER_ID);
+        jdbc.update("INSERT INTO t_health_worker (id, tenant_id, worker_type, user_id, display_name, deleted_flag) "
+                + "VALUES (?, ?, 'USER', ?, '健康社員', 0)", workerUser, TENANT, staffUser);
+
+        long engCheckupDoc = fx.document(BASE_ID + 521, TENANT, "HEALTH_CHECKUP_RECORD", false);
+        fx.version(BASE_ID + 522, TENANT, engCheckupDoc, 1, "eng-checkup.pdf", false);
+        long engSubmittedDoc = fx.document(BASE_ID + 523, TENANT, "HEALTH_CHECKUP_RECORD", false);
+        fx.version(BASE_ID + 524, TENANT, engSubmittedDoc, 1, "eng-submitted.pdf", false);
+        long engInterviewDoc = fx.document(BASE_ID + 525, TENANT, "HEALTH_DOCTOR_REPORT", true);
+        fx.version(BASE_ID + 526, TENANT, engInterviewDoc, 1, "eng-interview.pdf", true);
+
+        long userCheckupDoc = fx.document(BASE_ID + 531, TENANT, "HEALTH_CHECKUP_RECORD", false);
+        fx.version(BASE_ID + 532, TENANT, userCheckupDoc, 1, "user-checkup.pdf", false);
+        long userInterviewDoc = fx.document(BASE_ID + 533, TENANT, "HEALTH_DOCTOR_REPORT", false);
+        fx.version(BASE_ID + 534, TENANT, userInterviewDoc, 1, "user-interview.pdf", false);
+
+        jdbc.update("INSERT INTO t_health_checkup (id, tenant_id, worker_id, checkup_type, fiscal_year, status, "
+                + "document_id, submitted_document_id, deleted_flag) VALUES (?, ?, ?, 'PERIODIC', 2026, 'COMPLETED', ?, ?, 1)",
+                BASE_ID + 541, TENANT, workerEng, engCheckupDoc, engSubmittedDoc);
+        jdbc.update("INSERT INTO t_doctor_interview (id, tenant_id, worker_id, trigger_type, status, document_id, deleted_flag) "
+                + "VALUES (?, ?, ?, 'LONG_HOURS', 'IMPLEMENTED', ?, 1)",
+                BASE_ID + 542, TENANT, workerEng, engInterviewDoc);
+        jdbc.update("INSERT INTO t_health_checkup (id, tenant_id, worker_id, checkup_type, fiscal_year, status, "
+                + "document_id, deleted_flag) VALUES (?, ?, ?, 'PERIODIC', 2026, 'COMPLETED', ?, 0)",
+                BASE_ID + 543, TENANT, workerUser, userCheckupDoc);
+        jdbc.update("INSERT INTO t_doctor_interview (id, tenant_id, worker_id, trigger_type, status, document_id, deleted_flag) "
+                + "VALUES (?, ?, ?, 'LONG_HOURS', 'IMPLEMENTED', ?, 0)",
+                BASE_ID + 544, TENANT, workerUser, userInterviewDoc);
+
+        assertThat(PrivacyProviderH2Fixture.rowIds(provider.findBySubject(TENANT, engineer(ENGINEER_ID)), "t_document"))
+                .containsExactlyInAnyOrder(engCheckupDoc, engSubmittedDoc, engInterviewDoc);
+        assertThat(provider.resolveStoredNames(TENANT, engineer(ENGINEER_ID)))
+                .containsExactlyInAnyOrder("eng-checkup.pdf", "eng-submitted.pdf", "eng-interview.pdf");
+
+        assertThat(PrivacyProviderH2Fixture.rowIds(
+                provider.findBySubject(TENANT, PrivacySubjectRef.of(PrivacySubjectType.SYS_USER, staffUser)), "t_document"))
+                .containsExactlyInAnyOrder(userCheckupDoc, userInterviewDoc);
+        assertThat(provider.resolveStoredNames(TENANT, PrivacySubjectRef.of(PrivacySubjectType.SYS_USER, staffUser)))
+                .containsExactlyInAnyOrder("user-checkup.pdf", "user-interview.pdf");
+        assertThat(provider.findBySubject(TENANT, PrivacySubjectRef.of(PrivacySubjectType.SYS_USER, engUser))).isEmpty();
+    }
+
     @Test
     void 他tenantのlink文書と版は返さない() {
         long otherDoc = fx.document(BASE_ID + 371, OTHER_TENANT, "SKILL_SHEET", false);

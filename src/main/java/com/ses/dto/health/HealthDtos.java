@@ -115,7 +115,7 @@ public final class HealthDtos {
     }
 
     /**
-     * 様式第6号の2へ書き写す数字（#1381・#1382）。reportRequired は人数未入力なら null
+     * 様式第6号の3へ書き写す数字（#1381・#1382）。reportRequired は人数未入力なら null
      * （要らないと言い切らない）。enrolledCount は確定した対象者の数で、asOfDate は集計した日。
      */
     public record StressReportView(Boolean reportRequired, String formNumber, int fiscalYear,
