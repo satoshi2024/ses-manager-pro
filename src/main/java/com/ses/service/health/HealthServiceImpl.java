@@ -506,6 +506,13 @@ public class HealthServiceImpl {
         if (hasOverride && !StringUtils.hasText(input.getOverrideReason())) {
             throw BusinessException.of(400, "error.health.overrideReasonRequired");
         }
+        // #1437再試験: 対象者の文字列列も列長で項目名つき400で断る
+        // （display_name VARCHAR(200)・override_* VARCHAR(20)・override_reason VARCHAR(1000)）。
+        // 氏名は要員・利用者から写す場合も同じ上限で確かめるため、写しの後に検証する。
+        requireFieldMaxLength("health.override.Checkup", input.getOverrideCheckup(), 20);
+        requireFieldMaxLength("health.override.Stress", input.getOverrideStress(), 20);
+        requireFieldMaxLength("health.override.Specific", input.getOverrideSpecific(), 20);
+        requireFieldMaxLength("health.override.reason", input.getOverrideReason(), 1000);
         input.setTenantId(tenantId());
         if (input.getEngineerId() != null) {
             Engineer engineer = engineerMapper.selectByIdForTenant(input.getEngineerId(), tenantId());
@@ -563,6 +570,7 @@ public class HealthServiceImpl {
         if (!StringUtils.hasText(input.getDisplayName())) {
             throw BusinessException.of(400, "error.health.workerInvalid");
         }
+        requireFieldMaxLength("health.field.workerName", input.getDisplayName(), 200);
         if (input.getWorkplaceId() != null) {
             requireWorkplace(input.getWorkplaceId());
         }
@@ -948,11 +956,24 @@ public class HealthServiceImpl {
             (eligible ? targets : excluded).add(view);
         }
         // 既に計画がある人を画面で分かるようにする（#1344）。
-        List<Long> alreadyPlanned = checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
-                        .eq(HealthCheckup::getTenantId, tenantId())
-                        .eq(HealthCheckup::getCheckupType, type)
-                        .eq(HealthCheckup::getFiscalYear, year))
-                .stream().map(HealthCheckup::getWorkerId).distinct().toList();
+        // 雇入れ時は年度をまたいでも同じ入社日の計画は1件だけなので、他年度の計画も印に出す（#1468）。
+        List<HealthCheckup> plannedRows = checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
+                .eq(HealthCheckup::getTenantId, tenantId())
+                .eq(HealthCheckup::getCheckupType, type)
+                .eq(!"HIRE".equals(type), HealthCheckup::getFiscalYear, year));
+        List<Long> alreadyPlanned;
+        if ("HIRE".equals(type)) {
+            Map<Long, LocalDate> hireDates = new LinkedHashMap<>();
+            targets.forEach(v -> hireDates.put(v.worker().getId(), v.worker().getHireDate()));
+            excluded.forEach(v -> hireDates.put(v.worker().getId(), v.worker().getHireDate()));
+            alreadyPlanned = plannedRows.stream()
+                    .filter(r -> r.getFiscalYear() != null && r.getFiscalYear() == year
+                            || r.getDueDate() != null
+                                    && r.getDueDate().equals(hireDates.get(r.getWorkerId())))
+                    .map(HealthCheckup::getWorkerId).distinct().toList();
+        } else {
+            alreadyPlanned = plannedRows.stream().map(HealthCheckup::getWorkerId).distinct().toList();
+        }
         return new HealthDtos.PlanPreview(targets, excluded, alreadyPlanned);
     }
 
@@ -986,12 +1007,19 @@ public class HealthServiceImpl {
         int created = 0;
         for (HealthDtos.WorkerView view : checkupPlanPreview(workplaceId, type, year).targets()) {
             HealthWorker worker = view.worker();
+            // 雇入れ時は年度をまたいでも同じ入社日で2件作らない（#1468）。
+            // 1〜3月入社は前年度と翌年度の両方で対象になるため、他年度の行も見る。
             List<HealthCheckup> existingRows = checkupMapper.selectList(
                     new LambdaQueryWrapper<HealthCheckup>()
                             .eq(HealthCheckup::getTenantId, tenantId())
                             .eq(HealthCheckup::getWorkerId, worker.getId())
                             .eq(HealthCheckup::getCheckupType, type)
-                            .eq(HealthCheckup::getFiscalYear, year));
+                            .eq(!"HIRE".equals(type), HealthCheckup::getFiscalYear, year))
+                    .stream()
+                    .filter(r -> !"HIRE".equals(type)
+                            || (r.getFiscalYear() != null && r.getFiscalYear() == year)
+                            || (r.getDueDate() != null && r.getDueDate().equals(worker.getHireDate())))
+                    .toList();
             if ("SPECIFIC".equals(type)) {
                 // 年2回まで。未受診の予定が残っている間は次の予定を作らない。
                 if (existingRows.size() >= 2 || existingRows.stream()
@@ -1443,7 +1471,8 @@ public class HealthServiceImpl {
         }
         List<List<String>> rows = parseCsv(csvText);
         if (rows.size() < 2) {
-            throw BusinessException.of(400, "error.health.csvInvalid");
+            // 空・見出しだけは「許可されていない列」ではなく中身が無いと知らせる（#1374）。
+            throw BusinessException.of(400, "error.health.csvEmpty");
         }
         List<String> header = rows.get(0);
         List<String> base = List.of("worker_id", "taken_date", "institution_name");
@@ -1463,8 +1492,10 @@ public class HealthServiceImpl {
                 throw BusinessException.of(400, "error.health.csvUnknownColumnDetail", name);
             }
         }
-        if (!seen.containsAll(base)) {
-            throw BusinessException.of(400, "error.health.csvInvalid");
+        for (String requiredColumn : base) {
+            if (!seen.contains(requiredColumn)) {
+                throw BusinessException.of(400, "error.health.csvMissingColumnDetail", requiredColumn);
+            }
         }
         int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
         List<ParsedCheckupCsvRow> parsed = new ArrayList<>();
@@ -1486,9 +1517,16 @@ public class HealthServiceImpl {
             LocalDate taken;
             try {
                 workerId = Long.valueOf(values.get("worker_id"));
+            } catch (RuntimeException e) {
+                throw BusinessException.of(400, "error.health.csvColumnValueInvalid",
+                        rowNumber, "worker_id");
+            }
+            try {
                 taken = LocalDate.parse(values.get("taken_date"));
             } catch (RuntimeException e) {
-                throw BusinessException.of(400, "error.health.csvRowInvalid", rowNumber);
+                // 2026/12/12 のような形も行だけでなく列まで知らせる（#1374再試験）。
+                throw BusinessException.of(400, "error.health.csvColumnValueInvalid",
+                        rowNumber, "taken_date");
             }
             if (!seenWorkers.add(workerId)) {
                 throw BusinessException.of(400, "error.health.csvDuplicateWorkerDetail",
@@ -1562,6 +1600,32 @@ public class HealthServiceImpl {
                             item.getItemCode());
                 }
             }
+            // CSVに無い項目は消さない（#1472）。既存の項目を引き継ぎ、CSVにある項目だけを
+            // 上書きする。所見が空の列も、既存の所見ありを黙って「なし」にしない。
+            if (existing != null) {
+                Map<String, HealthCheckupItemResult> merged = new LinkedHashMap<>();
+                for (HealthCheckupItemResult old : itemResultMapper.selectList(
+                        new LambdaQueryWrapper<HealthCheckupItemResult>()
+                                .eq(HealthCheckupItemResult::getTenantId, tenantId())
+                                .eq(HealthCheckupItemResult::getCheckupId, existing.getId()))) {
+                    merged.put(old.getItemCode(), old);
+                }
+                for (HealthCheckupItemResult item : items) {
+                    HealthCheckupItemResult old = merged.get(item.getItemCode());
+                    if (item.getFindingFlag() == null && old != null) {
+                        item.setFindingFlag(old.getFindingFlag());
+                    }
+                    merged.put(item.getItemCode(), item);
+                }
+                items = new ArrayList<>(merged.values());
+            }
+            // 引き継いだ項目も受診日に有効か確認の時点で確かめる（確認を通って取り込めない形にしない）。
+            for (HealthCheckupItemResult item : items) {
+                if (!validCodes.contains(item.getItemCode())) {
+                    throw BusinessException.of(400, "error.health.itemNotValidOnDate",
+                            item.getItemCode());
+                }
+            }
             Integer findingFlag;
             if (items.stream().anyMatch(item -> Integer.valueOf(1).equals(item.getFindingFlag()))) {
                 findingFlag = 1;
@@ -1572,11 +1636,17 @@ public class HealthServiceImpl {
                 // 項目が無い・所見が空のときは分からないので「なし」にしない（#1377）。
                 findingFlag = null;
             }
+            // 全体の所見もCSVで黙って消さない（#1472）。既存が「あり」なら項目の計算が
+            // 「なし」でも残し、計算できないときは既存値を引き継ぐ。直すときは画面で直す。
+            if (existing != null && (findingFlag == null
+                    || Integer.valueOf(1).equals(existing.getFindingFlag()))) {
+                findingFlag = existing.getFindingFlag();
+            }
             parsed.add(new ParsedCheckupCsvRow(rowNumber, worker, taken,
                     values.get("institution_name"), items, findingFlag, existing));
         }
         if (parsed.isEmpty()) {
-            throw BusinessException.of(400, "error.health.csvInvalid");
+            throw BusinessException.of(400, "error.health.csvEmpty");
         }
         return parsed;
     }
@@ -1939,6 +2009,28 @@ public class HealthServiceImpl {
     }
 
     /**
+     * 対象者へお知らせを届ける利用者。対象者に利用者が紐付いていなくても、
+     * 要員とアカウントの紐付けから探す（後からアカウントを作った人。#1412）。
+     * 面接指導の案内とストレスチェックの案内で同じ解決を使う。
+     */
+    private Long resolveWorkerUserId(HealthWorker worker) {
+        if (worker == null) {
+            return null;
+        }
+        if (worker.getUserId() != null) {
+            return worker.getUserId();
+        }
+        if (worker.getEngineerId() == null) {
+            return null;
+        }
+        EngineerAccountLink link = accountLinkMapper.selectOne(
+                new LambdaQueryWrapper<EngineerAccountLink>()
+                        .eq(EngineerAccountLink::getTenantId, tenantId())
+                        .eq(EngineerAccountLink::getEngineerId, worker.getEngineerId()));
+        return link == null ? null : link.getSysUserId();
+    }
+
+    /**
      * 本人へ知らせる。対象者に利用者が紐付いていなくても、要員とアカウントの
      * 紐付けから探す（後からアカウントを作った人。#1412）。届け先が無ければ
      * 状態を進めず {@code false} を返す（「お知らせ済み」にしない）。
@@ -1946,14 +2038,7 @@ public class HealthServiceImpl {
      * お知らせでは理由を返して断る。
      */
     private boolean notifyInterviewWorker(DoctorInterview interview, HealthWorker worker) {
-        Long userId = worker.getUserId();
-        if (userId == null && worker.getEngineerId() != null) {
-            EngineerAccountLink link = accountLinkMapper.selectOne(
-                    new LambdaQueryWrapper<EngineerAccountLink>()
-                            .eq(EngineerAccountLink::getTenantId, tenantId())
-                            .eq(EngineerAccountLink::getEngineerId, worker.getEngineerId()));
-            userId = link == null ? null : link.getSysUserId();
-        }
+        Long userId = resolveWorkerUserId(worker);
         if (userId == null) {
             return false;
         }
@@ -2148,6 +2233,23 @@ public class HealthServiceImpl {
         HealthWorker own = ownWorker();
         if (own == null) {
             throw notFound();
+        }
+        // 番号の無い申出でも、知らせ済み（対象月・時間のある）の記録があれば
+        // その記録へ申出を付ける。別の月・時間の無い記録を増やさない（#1476）。
+        if (interviewId == null) {
+            String trigger = "STRESS_CHECK".equals(triggerType) ? "STRESS_CHECK" : "LONG_HOURS";
+            DoctorInterview notified = interviewMapper.selectOne(new LambdaQueryWrapper<DoctorInterview>()
+                    .eq(DoctorInterview::getTenantId, tenantId())
+                    .eq(DoctorInterview::getWorkerId, own.getId())
+                    .eq(DoctorInterview::getTriggerType, trigger)
+                    .in(DoctorInterview::getStatus, "BEFORE_NOTICE", "NOTIFIED")
+                    .isNull(DoctorInterview::getImplementedDate)
+                    .eq(stressRoundId != null, DoctorInterview::getStressRoundId, stressRoundId)
+                    .orderByDesc(DoctorInterview::getTargetMonth)
+                    .orderByDesc(DoctorInterview::getId).last("LIMIT 1"));
+            if (notified != null) {
+                interviewId = notified.getId();
+            }
         }
         DoctorInterview interview;
         if (interviewId != null) {
@@ -2534,6 +2636,7 @@ public class HealthServiceImpl {
         int limit = configInt("health.stress-check.reminder-limit", 2);
         int sent = 0;
         int skippedAtLimit = 0;
+        int skippedNoAccount = 0;
         for (StressCheckTarget target : targetMapper.selectList(new LambdaQueryWrapper<StressCheckTarget>()
                 .eq(StressCheckTarget::getTenantId, tenantId())
                 .eq(StressCheckTarget::getRoundId, roundId))) {
@@ -2550,15 +2653,20 @@ public class HealthServiceImpl {
                 continue;
             }
             HealthWorker worker = workerMapper.selectById(target.getWorkerId());
-            if (worker != null && worker.getUserId() != null) {
-                // 最初の案内と再案内で重複防止keyを分ける（#1418）。同じkeyだと
-                // 1回目の再案内が重複として捨てられ、回数だけ増えていた。
-                String kind = target.getInvitedDate() == null
-                        ? "initial" : "reminder:" + (reminderCount + 1);
-                notifyGeneric(worker.getUserId(),
-                        "health-stress-invite:" + roundId + ":" + target.getId() + ":" + kind,
-                        NotificationLinks.PROFILE_HEALTH);
+            // 対象者に利用者が入っていなくても要員とアカウントの紐付けから探す（#1412）。
+            // 届け先が無ければ案内日・回数を進めず、送った人数にも数えない。
+            Long userId = resolveWorkerUserId(worker);
+            if (userId == null) {
+                skippedNoAccount++;
+                continue;
             }
+            // 最初の案内と再案内で重複防止keyを分ける（#1418）。同じkeyだと
+            // 1回目の再案内が重複として捨てられ、回数だけ増えていた。
+            String kind = target.getInvitedDate() == null
+                    ? "initial" : "reminder:" + (reminderCount + 1);
+            notifyGeneric(userId,
+                    "health-stress-invite:" + roundId + ":" + target.getId() + ":" + kind,
+                    NotificationLinks.PROFILE_HEALTH);
             UpdateWrapper<StressCheckTarget> update = new UpdateWrapper<StressCheckTarget>()
                     .eq("id", target.getId()).eq("tenant_id", tenantId())
                     .set("updated_at", LocalDateTime.now(clock));
@@ -2571,34 +2679,53 @@ public class HealthServiceImpl {
             sent++;
         }
         audit("HEALTH_STRESS_INVITED", "STRESS_CHECK_ROUND", roundId);
-        return new HealthDtos.StressInviteResult(sent, skippedAtLimit, limit);
+        return new HealthDtos.StressInviteResult(sent, skippedAtLimit, limit, skippedNoAccount);
     }
 
     /**
      * 受検状況のCSV（受けた・受けていないだけ）。知らない列が1つでもあれば
      * ファイル全体を拒み、中身を保存も log への出力もしない。
+     * 悪い行・列は行番号と列名で知らせる（#1374・#1426）。空・見出しだけは
+     * 「許可されていない列」ではなく中身が無いと知らせる。
      */
-    @Transactional(rollbackFor = Exception.class)
-    public HealthDtos.CsvImportResult importStressCsv(Long roundId, String csvText) {
+    private record ParsedStressCsvRow(Long workerId, String workerName, int taken,
+                                      LocalDate takenDate, Integer existingTakenFlag,
+                                      LocalDate existingTakenDate) {
+    }
+
+    private List<ParsedStressCsvRow> parseStressCsv(Long roundId, String csvText) {
         require(STRESS_EDIT);
         StressCheckRound round = requireRound(roundId);
+        if (csvText != null && csvText.indexOf('\uFFFD') >= 0) {
+            throw BusinessException.of(400, "error.health.csvEncoding");
+        }
         List<List<String>> rows = parseCsv(csvText);
-        if (rows.size() < 2
-                || !HealthRules.headerAllowed(rows.get(0), List.of("worker_id", "taken", "taken_date"))) {
-            throw BusinessException.of(400, "error.health.csvUnknownColumn");
+        if (rows.size() < 2) {
+            throw BusinessException.of(400, "error.health.csvEmpty");
         }
+        List<String> allowed = List.of("worker_id", "taken", "taken_date");
         List<String> header = rows.get(0).stream().map(String::trim).toList();
-        record Parsed(Long workerId, int taken, LocalDate takenDate) {
+        Set<String> seenColumns = new LinkedHashSet<>();
+        for (String column : header) {
+            if (!allowed.contains(column) || !seenColumns.add(column)) {
+                throw BusinessException.of(400, "error.health.csvUnknownColumnDetail", column);
+            }
         }
-        List<Parsed> parsed = new ArrayList<>();
+        for (String requiredColumn : allowed) {
+            if (!seenColumns.contains(requiredColumn)) {
+                throw BusinessException.of(400, "error.health.csvMissingColumnDetail", requiredColumn);
+            }
+        }
+        List<ParsedStressCsvRow> parsed = new ArrayList<>();
         Set<Long> seen = new LinkedHashSet<>();
         for (int i = 1; i < rows.size(); i++) {
+            int rowNumber = i + 1;
             List<String> row = rows.get(i);
             if (row.stream().allMatch(v -> v == null || v.isBlank())) {
                 continue;
             }
             if (row.size() != header.size()) {
-                throw BusinessException.of(400, "error.health.csvInvalid");
+                throw BusinessException.of(400, "error.health.csvRowInvalid", rowNumber);
             }
             Map<String, String> values = new LinkedHashMap<>();
             for (int c = 0; c < header.size(); c++) {
@@ -2608,49 +2735,76 @@ public class HealthServiceImpl {
             try {
                 workerId = Long.valueOf(values.get("worker_id"));
             } catch (RuntimeException e) {
-                throw BusinessException.of(400, "error.health.csvInvalid");
+                throw BusinessException.of(400, "error.health.csvColumnValueInvalid",
+                        rowNumber, "worker_id");
             }
             if (!seen.add(workerId)) {
-                throw BusinessException.of(400, "error.health.csvDuplicateWorker");
+                throw BusinessException.of(400, "error.health.csvDuplicateWorkerDetail",
+                        rowNumber, workerId);
             }
             String taken = values.get("taken");
             if (!"1".equals(taken) && !"0".equals(taken)) {
-                throw BusinessException.of(400, "error.health.csvInvalid");
+                throw BusinessException.of(400, "error.health.csvColumnValueInvalid",
+                        rowNumber, "taken");
             }
             LocalDate takenDate = null;
             if (StringUtils.hasText(values.get("taken_date"))) {
                 try {
                     takenDate = LocalDate.parse(values.get("taken_date"));
                 } catch (RuntimeException e) {
-                    throw BusinessException.of(400, "error.health.csvInvalid");
+                    throw BusinessException.of(400, "error.health.csvColumnValueInvalid",
+                            rowNumber, "taken_date");
                 }
             }
             // あり得ない受検日をそのまま入れない（#1426）。受検済みは再案内と報告の人数に関わる。
             if ("1".equals(taken) && takenDate == null) {
-                throw BusinessException.of(400, "error.health.stressCsvTakenDateRequired");
+                throw BusinessException.of(400, "error.health.stressCsvTakenDateRequired", rowNumber);
             }
             if ("0".equals(taken) && takenDate != null) {
-                throw BusinessException.of(400, "error.health.stressCsvTakenDateNotAllowed");
+                throw BusinessException.of(400, "error.health.stressCsvTakenDateNotAllowed", rowNumber);
             }
             if (takenDate != null && takenDate.isAfter(today())) {
-                throw BusinessException.of(400, "error.health.stressCsvTakenDateFuture");
+                throw BusinessException.of(400, "error.health.stressCsvTakenDateFuture", rowNumber);
             }
             if (takenDate != null && ((round.getPeriodFrom() != null
                     && takenDate.isBefore(round.getPeriodFrom()))
                     || (round.getPeriodTo() != null && takenDate.isAfter(round.getPeriodTo())))) {
-                throw BusinessException.of(400, "error.health.stressCsvTakenDateOutsidePeriod");
+                throw BusinessException.of(400, "error.health.stressCsvTakenDateOutsidePeriod", rowNumber);
             }
             // 別の事業場・対象外の人が混ざっていたら全体を拒む。
-            Long inRound = targetMapper.selectCount(new LambdaQueryWrapper<StressCheckTarget>()
+            StressCheckTarget target = targetMapper.selectOne(new LambdaQueryWrapper<StressCheckTarget>()
                     .eq(StressCheckTarget::getTenantId, tenantId())
                     .eq(StressCheckTarget::getRoundId, roundId)
                     .eq(StressCheckTarget::getWorkerId, workerId));
-            if (inRound == null || inRound == 0) {
-                throw BusinessException.of(400, "error.health.csvWorkerNotInRound");
+            if (target == null) {
+                throw BusinessException.of(400, "error.health.csvWorkerNotInRoundDetail",
+                        rowNumber, workerId);
             }
-            parsed.add(new Parsed(workerId, Integer.parseInt(taken), takenDate));
+            HealthWorker worker = workerMapper.selectById(workerId);
+            parsed.add(new ParsedStressCsvRow(workerId,
+                    worker == null ? null : worker.getDisplayName(),
+                    Integer.parseInt(taken), takenDate,
+                    target.getTakenFlag(), target.getTakenDate()));
         }
-        for (Parsed row : parsed) {
+        if (parsed.isEmpty()) {
+            throw BusinessException.of(400, "error.health.csvEmpty");
+        }
+        return parsed;
+    }
+
+    /** 取込み前の確認（#1374）。検証だけ行い、1件も入れない。 */
+    public HealthDtos.StressCsvPreview previewStressCsv(Long roundId, String csvText) {
+        return new HealthDtos.StressCsvPreview(parseStressCsv(roundId, csvText).stream()
+                .map(row -> new HealthDtos.StressCsvPreviewRow(row.workerId(), row.workerName(),
+                        row.taken(), row.takenDate(), row.existingTakenFlag(),
+                        row.existingTakenDate()))
+                .toList());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public HealthDtos.CsvImportResult importStressCsv(Long roundId, String csvText) {
+        List<ParsedStressCsvRow> parsed = parseStressCsv(roundId, csvText);
+        for (ParsedStressCsvRow row : parsed) {
             targetMapper.update(null, new UpdateWrapper<StressCheckTarget>()
                     .eq("tenant_id", tenantId()).eq("round_id", roundId)
                     .eq("worker_id", row.workerId())
@@ -2866,7 +3020,9 @@ public class HealthServiceImpl {
                 new LambdaQueryWrapper<StressCheckGroupAnalysis>()
                         .eq(StressCheckGroupAnalysis::getTenantId, tenantId())
                         .eq(StressCheckGroupAnalysis::getRoundId, roundId)) > 0;
-        return new HealthDtos.StressReportView(required, targets.size(), taken, interviews, groupDone,
+        // 様式第6号の2・対象年度・集計日を一緒に出す（#1381）。
+        return new HealthDtos.StressReportView(required, "6の2", round.getFiscalYear(), today(),
+                targets.size(), taken, interviews, groupDone,
                 round.getImplementerQualification(), round.getReportSubmittedDate());
     }
 

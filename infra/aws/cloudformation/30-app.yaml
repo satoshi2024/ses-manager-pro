@@ -84,6 +84,7 @@ Metadata:
           - CalendarMicrosoftEnabled
           - CalendarMicrosoftClientId
           - CalendarMicrosoftRedirectUri
+          - CalendarMicrosoftTenant
           - AppBaseUrl
       - Label:
           default: ClamAV の署名の取得（社内の mirror・proxy を使う時だけ）
@@ -437,6 +438,12 @@ Parameters:
     AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
     ConstraintDescription: https:// で始まる URL を書くか、空のままにしてください。
     Description: Microsoft に登録した redirect URI（https）。CalendarMicrosoftEnabled が true の時だけ app に渡します。
+  CalendarMicrosoftTenant:
+    Type: String
+    Default: common
+    AllowedPattern: ^[A-Za-z0-9][A-Za-z0-9.-]*$
+    ConstraintDescription: Entra ID の tenant（common・organizations・consumers・tenant ID・domain）を書いてください。
+    Description: Microsoft カレンダーの Entra ID tenant 指定。単一tenantだけを許可する場合は tenant ID か domain を書きます。CalendarMicrosoftEnabled が true の時だけ app に渡します。
   AppBaseUrl:
     Type: String
     Default: ''
@@ -1897,6 +1904,11 @@ Resources:
                 Value: !Ref CalendarMicrosoftRedirectUri
               - !Ref AWS::NoValue
             - !If
+              - UseCalendarMicrosoft
+              - Name: CALENDAR_MICROSOFT_TENANT
+                Value: !Ref CalendarMicrosoftTenant
+              - !Ref AWS::NoValue
+            - !If
               - UseMail
               - Name: SMTP_HOST
                 Value: !Ref SmtpHost
@@ -2844,6 +2856,11 @@ Resources:
           Value: defensive
         # WAF が応答しない時に素通りさせない
         - Key: waf.fail_open.enabled
+          Value: 'false'
+        # 購読用カレンダーURL（/calendar/feed/<token>.ics）の秘密tokenが
+        # 平文で残るため、ALBのアクセスログは有効化しない。有効化する場合は
+        # 手引きの購読URLの項の制限・保持期間を先に決めること。
+        - Key: access_logs.s3.enabled
           Value: 'false'
 
   TargetGroup:
