@@ -14,6 +14,9 @@ import com.ses.service.DocumentService;
 import com.ses.service.MenuCacheService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.document.LinkedDocumentAccess;
+import com.ses.service.security.AuthorizationService;
+import com.ses.service.security.LegalEntityContextService;
 import com.ses.service.security.OrganizationScopeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -78,15 +81,25 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
     @Autowired
     private MenuCacheService menuCacheService;
 
+    @MockitoSpyBean
+    private AuthorizationService authorizationService;
+
+    @MockitoSpyBean
+    private LegalEntityContextService legalEntityContextService;
+
     private Long customerId;
+    private Long contractId;
 
     @BeforeEach
     void setUp() {
         // 本番の既定の付与と同じ。H2の種データには文書台帳・見積などのメニューが無い。
         menu("document-archive", "/document", "/api/documents", "管理者", "営業", "HR", "マネージャー");
         menu("quotation", "/quotation", "/api/quotations", "管理者", "営業", "マネージャー");
+        menu("invoice", "/invoice", "/api/invoices", "管理者", "営業", "マネージャー");
+        menu("work-record", "/work-record", "/api/work-records", "管理者", "営業", "HR", "マネージャー");
         menuCacheService.invalidate();
         customerId = customer("default");
+        doReturn(1L).when(legalEntityContextService).requireCurrentLegalEntityId();
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
         when(organizationScopeService.allowedCustomerIds(any())).thenReturn(Set.of());
         when(organizationScopeService.allowedEngineerIds(any())).thenReturn(Set.of());
@@ -133,6 +146,85 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
         quotationMapper.deleteById(deleted);
         assertVisibility(deletedDocument, "営業", false);
         assertVisibility(document("QUOTATION", "QUOTATION", quotation(customer("tenant-b"), null)), "営業", false);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "INVOICE_OUT, INVOICE, 管理者, true", "INVOICE_OUT, INVOICE, 営業, true",
+            "INVOICE_OUT, INVOICE, HR, false", "INVOICE_OUT, INVOICE, マネージャー, true",
+            "WORK_REPORT, WORK_RECORD, 管理者, true", "WORK_REPORT, WORK_RECORD, 営業, true",
+            "WORK_REPORT, WORK_RECORD, HR, true", "WORK_REPORT, WORK_RECORD, マネージャー, true",
+            "BP_ORDER, BP_ORDER, 管理者, true", "BP_ORDER, BP_ORDER, 営業, true", "BP_ORDER_ACK, BP_ORDER, マネージャー, true",
+            "BP_SUBMISSION, BP_PAYMENT, 管理者, true", "BP_SUBMISSION, BP_PAYMENT, 営業, true",
+            "BP_SUBMISSION, BP_PAYMENT, HR, false", "BP_SUBMISSION, BP_PAYMENT, マネージャー, true"
+    })
+    void 業務の文書は元の画面を開ける人にだけ見える(String documentType, String targetType, String role, boolean visible)
+            throws Exception {
+        assertVisibility(document(documentType, targetType, target(targetType)), role, visible);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"INVOICE_OUT, INVOICE", "WORK_REPORT, WORK_RECORD", "BP_ORDER, BP_ORDER", "BP_ORDER_ACK, BP_ORDER",
+            "BP_SUBMISSION, BP_PAYMENT"})
+    void マネージャーは対象が範囲内の業務文書だけを開ける(String documentType, String targetType) throws Exception {
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedContractIds(any())).thenReturn(Set.of());
+        when(organizationScopeService.allowedInvoiceIds(any())).thenReturn(Set.of());
+        Long target = target(targetType);
+        Long document = document(documentType, targetType, target);
+        assertVisibility(document, "マネージャー", false);
+
+        when(organizationScopeService.allowedContractIds(any())).thenReturn(Set.of(contractId));
+        when(organizationScopeService.allowedInvoiceIds(any())).thenReturn(Set.of(target));
+        assertVisibility(document, "マネージャー", true);
+        Long outside = document(documentType, targetType, target(targetType));
+        assertVisibility(outside, "マネージャー", false);
+    }
+
+    @Test
+    void 原価を見られない人にはBP注文書を見せない() throws Exception {
+        doReturn(false).when(authorizationService).isAllowed(any(), eq("contract.cost.view"));
+        assertVisibility(document("BP_ORDER", "BP_ORDER", target("BP_ORDER")), "営業", false);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ISSUER_IMAGE, ISSUER_PROFILE", "CERTIFICATION_EVIDENCE, CERTIFICATION_RECORD", "MANAGEMENT_REPORT,"})
+    void 専用の画面で開く文書は管理者以外の一覧に出さない(String documentType, String targetType) throws Exception {
+        Long id = document(documentType, targetType, targetType == null ? null : 1L);
+        for (String role : List.of("営業", "HR", "マネージャー")) {
+            assertVisibility(id, role, false);
+        }
+    }
+
+    /** 再発防止: 文書を登録するときの紐付け先には、見せる規則か「一覧から隠す」のどちらかが必ずある。 */
+    @Test
+    void 登録で使う紐付け先は全て閲覧の規則を持つ() throws Exception {
+        String rules = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/java/com/ses/service/impl/DocumentServiceImpl.java"));
+        // 専用種別ACL（労働条件通知書・領収書）が、紐付け先を見る前に文書種別で判定する。
+        Set<String> decidedByDocumentType = Set.of("CANDIDATE", "EXPENSE_REQUEST");
+        java.util.regex.Pattern registration = java.util.regex.Pattern.compile(
+                "(?:\\.targetType\\(|LINK_TARGET\\w* = |ocument\\w*\\.link\\()([^;]*?)(?:;|\\n\\s+\\.)");
+        Set<String> used = new java.util.TreeSet<>();
+        try (var files = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java"))) {
+            for (var file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
+                String source = java.nio.file.Files.readString(file);
+                if (!source.contains("DocumentRegisterRequest") && !source.contains("ocumentLinkCommandService")) {
+                    continue;
+                }
+                var match = registration.matcher(source);
+                while (match.find()) {
+                    var literal = java.util.regex.Pattern.compile("\"([A-Z_]{3,})\"").matcher(match.group(1));
+                    while (literal.find()) {
+                        used.add(literal.group(1));
+                    }
+                }
+            }
+        }
+        assertThat(used).contains("QUOTATION", "INVOICE", "WORK_RECORD", "BP_ORDER", "BP_PAYMENT", "CONTRACT", "ENGINEER");
+        assertThat(used).allSatisfy(type -> assertThat(LinkedDocumentAccess.covers(type)
+                || rules.contains("\"" + type + "\".equals(type)") || decidedByDocumentType.contains(type))
+                .as(type + " の閲覧の規則").isTrue());
     }
 
     @Test
@@ -196,13 +288,15 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
         SecurityContextHolder.getContext().setAuthentication(user("管理者"));
         try {
             Long id = documentService.registerGenerated(DocumentRegisterRequest.builder()
-                    .documentType(documentType).title("確認文書").sourceType("GENERATED")
+                    // 種別のmasterがH2に無いものがあるため、見積書として登録してから種別を差し替える
+                    .documentType("QUOTATION").title("確認文書").sourceType("GENERATED")
                     .businessKey("ISSUE1507:" + documentType + ":" + targetId).versionDiscriminator("v1")
                     .direction("OUTGOING").originalName("a.pdf").contentType("application/pdf")
                     .transactionDate(java.time.LocalDate.of(2026, 10, 1)).createdBy(USER_ID)
                     .targetType(targetType).targetId(targetId).build(),
                     new ByteArrayInputStream("PDF".getBytes(StandardCharsets.UTF_8))).getId();
-            jdbcTemplate.update("UPDATE t_document SET title = ?, status = 'CONFIRMED' WHERE id = ?", "確認文書" + id, id);
+            jdbcTemplate.update("UPDATE t_document SET title = ?, document_type = ?, legal_entity_id = '1', "
+                    + "status = 'CONFIRMED' WHERE id = ?", "確認文書" + id, documentType, id);
             return id;
         } finally {
             SecurityContextHolder.clearContext();
@@ -219,6 +313,33 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
             jdbcTemplate.update("INSERT INTO t_role_menu (role, menu_id) SELECT ?, id FROM m_menu WHERE menu_key = ?",
                     role, key);
         }
+    }
+
+    /** 呼ぶたびに別の契約（{@link #contractId}）と、その契約の業務データを作る。 */
+    private Long target(String targetType) {
+        contractId = insert("INSERT INTO t_contract (contract_no, customer_id, status, tenant_id, start_date) "
+                + "VALUES ('C-" + System.nanoTime() + "', " + customerId + ", '稼動中', 'default', DATE '2026-04-01')");
+        return switch (targetType) {
+            case "INVOICE" -> insert("INSERT INTO t_invoice (invoice_no, customer_id, billing_month, subtotal, tax, total, "
+                    + "legal_entity_id) VALUES ('I-" + System.nanoTime() + "', " + customerId + ", '2026-10', 1, 0, 1, 1)");
+            case "WORK_RECORD" -> workRecord();
+            case "BP_PAYMENT" -> insert("INSERT INTO t_bp_payment (work_record_id, amount) VALUES (" + workRecord() + ", 1)");
+            case "BP_ORDER" -> insert("INSERT INTO t_bp_order (contract_id, bp_company_id, order_no, version_no, order_date, "
+                    + "content_snapshot_json) VALUES (" + contractId + ", 1, 'PO-" + System.nanoTime()
+                    + "', 1, DATE '2026-10-01', '{}')");
+            default -> throw new IllegalArgumentException(targetType);
+        };
+    }
+
+    private Long workRecord() {
+        return insert("INSERT INTO t_work_record (contract_id, work_month, actual_hours) VALUES ("
+                + contractId + ", '2026-10', 160)");
+    }
+
+    private Long insert(String sql) {
+        var keys = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> connection.prepareStatement(sql, new String[] {"id"}), keys);
+        return keys.getKey().longValue();
     }
 
     private Long customer(String tenantId) {
