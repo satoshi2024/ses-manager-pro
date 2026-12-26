@@ -81,7 +81,7 @@ function renderCompliance(rows) {
                 : '')
             + `</span>`
         ).join('');
-        const contractCell = r.contractId != null
+        const contractCell = r.contractId != null && SES.menu.can('contract')
             ? `<a href="/contract/detail/${encodeURIComponent(r.contractId)}" title="${SES.escapeHtml(SES.i18n.t('contract.action.detail'))}">${SES.escapeHtml(r.contractNo || '')}</a>`
             : SES.escapeHtml(r.contractNo || '');
         html += `<tr>

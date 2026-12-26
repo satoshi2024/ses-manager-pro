@@ -33,10 +33,10 @@ $(function () {
         $('#pd-status').text(SES.i18n.e('projectStatus', p.status) || '—');
         $('#pd-priority').text(SES.i18n.e('priority', p.priority) || '—');
         // #281: 顧客は番号でなく顧客名を表示し、顧客詳細へリンクする（textContent で XSS 回避）。
-        // 顧客の詳細を見られない時は、開くと404になるため文字だけにする（#1505）。
+        // 顧客の詳細を見られない時は、開くと404・403になるため文字だけにする（#1505・#1508）。
         const customerEl = document.getElementById('pd-customerId');
         customerEl.textContent = '';
-        if (p.customerName && !p.customerViewable) {
+        if (p.customerName && !(p.customerViewable && SES.menu.can('customer'))) {
             customerEl.textContent = p.customerName;
         } else if (p.customerName) {
             const link = document.createElement('a');

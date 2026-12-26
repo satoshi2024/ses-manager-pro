@@ -404,7 +404,7 @@ function openSalesOrderDetail(id, fromLink) {
                 <td class="text-end">${l.unitPrice ? Number(l.unitPrice).toLocaleString() : '-'}</td>
                 <td class="text-nowrap">${SES.escapeHtml(settlement)}</td>
                 <td class="text-end">${l.amount ? Number(l.amount).toLocaleString() : '-'}</td>
-                <td>${l.contractNo ? `<a href="/contract/list?openId=${l.contractId}">${SES.escapeHtml(l.contractNo)}</a>` : '-'}</td></tr>`;
+                <td>${!l.contractNo ? '-' : SES.menu.can('contract') ? `<a href="/contract/list?openId=${l.contractId}">${SES.escapeHtml(l.contractNo)}</a>` : SES.escapeHtml(l.contractNo)}</td></tr>`;
         });
         html += `</tbody></table></div>`;
         if (d.diffs && d.diffs.length > 0) {

@@ -506,7 +506,7 @@ function exportCashflowCsv() {
 function matchAI(engineerId, name) {
     if (typeof showAiMatchModal === 'function') {
         showAiMatchModal(engineerId, name);
-    } else {
+    } else if (SES.menu.can('engineer')) {
         window.location.href = `/engineer/detail?id=${engineerId}&action=ai-match`;
     }
 }
@@ -660,7 +660,9 @@ function renderRolloffList(list) {
                             ${initial}
                         </div>
                         <div class="min-w-0">
-                            <a href="/engineer/detail?id=${Number(item.engineerId)}" class="fw-bold text-white text-decoration-none hover-text-blue small text-break">${engineerName}</a>
+                            ${SES.menu.can('engineer')
+                                ? `<a href="/engineer/detail?id=${Number(item.engineerId)}" class="fw-bold text-white text-decoration-none hover-text-blue small text-break">${engineerName}</a>`
+                                : `<span class="fw-bold text-white small text-break">${engineerName}</span>`}
                         </div>
                     </div>
                 </td>
@@ -672,9 +674,9 @@ function renderRolloffList(list) {
                     <span class="small text-muted text-break">${salesUserName}</span>
                 </td>
                 <td class="px-3 py-2 text-end">
-                    <a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-info text-nowrap rounded-pill px-2 py-1" title="${SES.i18n.t('dashboard.utilizationForecast.renewalCalendar', '更新カレンダー')}">
+                    ${SES.menu.can('contract') ? `<a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-info text-nowrap rounded-pill px-2 py-1" title="${SES.i18n.t('dashboard.utilizationForecast.renewalCalendar', '更新カレンダー')}">
                         <i class="bi bi-calendar-check me-1"></i><span class="small">${SES.i18n.t('contract.renewalCalendar.btn', '更新')}</span>
-                    </a>
+                    </a>` : ''}
                 </td>
             </tr>
         `;

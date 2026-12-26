@@ -474,8 +474,14 @@
                             headers: SES.csrf.header(),
                             success: function (res) {
                                 if (res.code === 200) {
-                                    Toast.success(t('bpAvailabilityIngestion.msg.confirmedToList', '確定しました。在庫一覧へ移動します。'));
-                                    setTimeout(() => location.href = '/bp-availability/list', 2000);
+                                    // 行き先を開けない人は移動させず、今の画面を読み直す（#1508）
+                                    if (SES.menu.can('bp-availability')) {
+                                        Toast.success(t('bpAvailabilityIngestion.msg.confirmedToList', '確定しました。在庫一覧へ移動します。'));
+                                        setTimeout(() => location.href = '/bp-availability/list', 2000);
+                                    } else {
+                                        Toast.success(t('bpAvailabilityIngestion.msg.confirmedOnly', '確定しました。'));
+                                        setTimeout(() => location.reload(), 2000);
+                                    }
                                 } else {
                                     Toast.error(res.message || t('mailIngestion.msg.confirmFailed', '確定に失敗しました。'));
                                 }

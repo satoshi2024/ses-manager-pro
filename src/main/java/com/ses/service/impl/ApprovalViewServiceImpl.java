@@ -62,6 +62,10 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     @Autowired(required = false)
     private SysUserMapper sysUserMapper;
 
+    /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
+    @Autowired(required = false)
+    private com.ses.service.security.MenuAccessService menuAccessService;
+
     /** 既存の直接テストconstructorを維持する。child mapperが無いsliceでは全種別扱いにする。 */
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
                                    ApprovalDelegationMapper delegationMapper, ObjectMapper objectMapper,
@@ -210,7 +214,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 request.getTargetType(), request.getTargetId(), request.getTargetVersion(), request.getApplicantId(),
                 request.getOrganizationId(), request.getAmountSnapshot(), request.getStatus(), request.getCurrentStep(),
                 request.getRequestedAt(), request.getFinalizedAt(),
-                targetUrl(request.getTargetType(), request.getTargetId(), payload),
+                openableTargetUrl(request.getTargetType(), request.getTargetId(), payload),
                 detailDiffItems(request, payload, authentication), actions,
                 maskMap(payload, authentication), approver && "in_review".equals(request.getStatus()),
                 approver && "in_review".equals(request.getStatus()), approver && "in_review".equals(request.getStatus()),
@@ -264,7 +268,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 viewer.delegations, viewer.cache);
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
-                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId(), payload),
+                r.getRequestedAt(), r.getFinalizedAt(), openableTargetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload),
                 names.get(r.getApplicantId()), approverNames, myTurn);
     }
@@ -967,6 +971,12 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return normalized.contains("cost") || normalized.contains("profit") || normalized.contains("margin")
                 || normalized.contains("salary") || normalized.contains("wage") || normalized.contains("payroll")
                 || normalized.contains("bank") || normalized.contains("account");
+    }
+
+    /** 承認対象への導線のうち、閲覧者が開ける画面のものだけを返す（#1508）。開けなければ画面はリンクを出さない。 */
+    private String openableTargetUrl(String type, Long id, Map<String, Object> payload) {
+        String url = targetUrl(type, id, payload);
+        return url == null || menuAccessService == null || menuAccessService.canCurrentUserOpenPath(url) ? url : null;
     }
 
     /**

@@ -507,6 +507,7 @@ function findMatchingEngineers(projectId) {
                                         <h6 class="text-white fw-bold mb-1">
                                             ${match.isExternalBp ? 
                                                 `<span class="text-light">${SES.escapeHtml(match.engineerName)} (外部BP)</span>` : 
+                                                !SES.menu.can('engineer') ? `<span class="text-light">${SES.escapeHtml(match.engineerName)}</span>` :
                                                 `<a href="/engineer/detail?id=${match.engineerId}" target="_blank" class="text-decoration-none text-light">${SES.escapeHtml(match.engineerName)}</a>`
                                             }
                                         </h6>

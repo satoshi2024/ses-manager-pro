@@ -6,6 +6,7 @@ const assert = require('assert');
 const read = name => fs.readFileSync('src/main/resources/static/js/modules/' + name, 'utf8');
 const SES = {
   escapeHtml: s => String(s == null ? '' : s).replace(/</g, '&lt;'),
+  menu: { can: () => true },
   i18n: { t: k => k, e: (_, v) => v }
 };
 

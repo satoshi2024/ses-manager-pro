@@ -1915,10 +1915,14 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 && customerMapper.selectByIdForTenant(customerId, tenantId) != null;
     }
 
-    /** 業務リンク先画面のURL（#312）。対象画面が無い種別は null（リンクなし表示）。 */
+    /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.MenuAccessService menuAccessService;
+
+    /** 業務リンク先画面のURL（#312）。対象画面が無い種別と、閲覧者が開けない画面は null（リンクなし表示）。 */
     private String linkTargetUrl(DocumentLink link) {
         Long targetId = link.getTargetId();
-        return switch (link.getTargetType()) {
+        String url = switch (link.getTargetType()) {
             case "CONTRACT" -> "/contract/detail/" + targetId;
             case "SALES_ORDER" -> "/sales-order?openId=" + targetId;
             case "QUOTATION" -> "/quotation?openId=" + targetId;
@@ -1928,6 +1932,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             case "CUSTOMER" -> "/customer/" + targetId;
             default -> null;
         };
+        return url == null || menuAccessService == null || menuAccessService.canCurrentUserOpenPath(url)
+                ? url : null;
     }
 
     @Override

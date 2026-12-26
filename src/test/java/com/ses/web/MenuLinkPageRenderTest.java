@@ -37,6 +37,31 @@ class MenuLinkPageRenderTest {
         assertTrue(body.contains("data-allowed-menus=\"dashboard,engineer\""), body);
     }
 
+    @Test
+    void ダッシュボードは開けない画面へのリンクだけを消しKPIを残す() throws Exception {
+        String allowed = render("/dashboard", "dashboard", "engineer", "contract");
+        assertTrue(allowed.contains("href=\"/engineer/list?status=Bench\""));
+        assertTrue(allowed.contains("id=\"retiring-view-all\""));
+        assertTrue(allowed.contains("href=\"/contract/renewal-calendar\""));
+
+        String denied = render("/dashboard", "dashboard");
+        String main = denied.substring(denied.indexOf("id=\"kpi-utilization"));
+        assertFalse(main.contains("href=\"/engineer"), "要員");
+        assertFalse(main.contains("href=\"/contract"), "契約");
+        assertTrue(denied.contains("id=\"kpi-bench-count\""));
+        assertTrue(denied.contains("id=\"kpi-utilization-trend\""));
+    }
+
+    @Test
+    void 詳細画面は開けないライフサイクルと面談へのリンクを出さない() throws Exception {
+        assertTrue(render("/engineer/detail", "engineer", "lifecycle").contains("href=\"/lifecycle\""));
+        assertFalse(render("/engineer/detail", "engineer").contains("href=\"/lifecycle\""));
+        assertTrue(render("/candidate/detail", "candidate", "interview").contains("id=\"link-register-interview\""));
+        String denied = render("/candidate/detail", "candidate");
+        assertFalse(denied.contains("id=\"link-register-interview\""));
+        assertTrue(denied.contains("id=\"info-nextInterview\""));
+    }
+
     private String render(String path, String... menus) throws Exception {
         when(roleMenuService.getAllMenuKeys()).thenReturn(List.of("dashboard", "engineer", "contract", "candidate",
                 "interview", "lifecycle", "acceptance"));

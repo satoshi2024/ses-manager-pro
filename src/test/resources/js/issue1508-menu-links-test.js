@@ -78,4 +78,79 @@ assert(!plain.includes('href=') && plain.includes('候補&lt;b>') && plain.inclu
 assert(read('modules/contract.js').includes("c.quotationId && SES.menu.can('quotation')"));
 assert(read('modules/candidate.js').includes("SES.menu.can('resume-ingestion')"));
 
+// ---- メニューを外したときに403になるリンク ----
+// 描画関数を動かし、必要なメニューがあればリンク、無ければ文字だけになることを確かめる。
+const jqueryStub = html => {
+  const node = { length: 1, append(h) { html.push(h); return node; }, html(h) { html.push(h); return node; } };
+  ['empty', 'val', 'on', 'text', 'attr', 'toggleClass', 'addClass', 'removeClass', 'data', 'find', 'each'].forEach(k => { node[k] = () => node; });
+  node.val = () => '';
+  return node;
+};
+function draw(module, allowed, action, response) {
+  const html = [];
+  const node = jqueryStub(html);
+  const $ = a => { if (typeof a === 'function') { try { a(); } catch (e) { /* 描画後の配線は対象外 */ } } return node; };
+  $.ajax = o => { if (response && o.success) o.success({ code: 200, data: response }); };
+  $.get = () => ({ done() {} });
+  node.ready = f => $(f);
+  const page = load(module, allowed, { $, jQuery: $, bootstrap: { Tooltip: function () {} }, Toast: { success() {}, error() {} } });
+  html.length = action ? 0 : html.length;
+  if (action) action(page.box);
+  return html.join('\n');
+}
+const cases = [
+  ['dashboard.js', { engineer: '/engineer/detail?id=5', contract: '/contract/renewal-calendar' },
+    b => b.renderRolloffList([{ engineerId: 5, engineerName: '残る名前' }]), null, '残る名前'],
+  ['engineer-detail.js', { lifecycle: '/lifecycle/7' },
+    b => b.loadEngineerLifecycleCases(5), [{ id: 7, caseNo: '残る番号', lifecycleType: 'JOIN' }], '残る番号'],
+  ['analytics.js', { engineer: '/engineer/detail?id=5', ai: '/ai/matching?engineerId=5' },
+    b => b.renderBenchTable([{ engineerId: 5, fullName: '残る名前', skills: [] }]), null, '残る名前'],
+  ['compliance.js', { contract: '/contract/detail/9' },
+    b => b.renderCompliance([{ contractId: 9, contractNo: '残る番号', findings: [] }]), null, '残る番号'],
+  ['proposal-kanban.js', { interview: '/interview/list?subjectType=PROPOSAL&subjectId=1' },
+    b => b.$('x').append(b.createKanbanCard(Object.assign({}, card, { engineerName: '残る名前' }))), null, '残る名前'],
+  ['resume-ingestion.js', { engineer: '/engineer/detail?id=5' }, null,
+    { records: [{ id: 1, originalFileName: '残る名前', status: '確定済', convertedEngineerId: 5 }] }, '残る名前'],
+  ['project-ingestion.js', { project: '/project/detail?id=6' }, null,
+    { records: [{ id: 1, subject: '残る名前', originalFileName: '残る名前', status: '確定済', convertedProjectId: 6 }] }, null],
+  ['bp-availability.js', { engineer: '/engineer/detail?id=5' }, null,
+    { records: [{ id: 1, initialName: '残る名前', status: '要員化済', promotedEngineerId: 5 }] }, '残る名前']
+];
+for (const [module, links, action, response, kept] of cases) {
+  const all = draw(module, Object.keys(links).join(','), action, response);
+  const none = draw(module, 'dashboard', action, response);
+  for (const url of Object.values(links)) {
+    assert(all.includes(`href="${url}`), `${module}: ${url} が出る\n${all}`);
+    assert(!none.includes(`href="${url}`), `${module}: ${url} を出さない`);
+  }
+  if (kept) assert(none.includes(kept), `${module}: 名前・番号は残る\n${none}`);
+}
+
+// 成約後の案内：契約を開けない人には移動を勧めない
+const won = allowed => {
+  let options;
+  load('proposal-kanban.js', allowed, { Swal: { fire(o) { options = o; return { then() {} }; } } }).box.showWonDialog();
+  return options;
+};
+assert.strictEqual(won('contract').showCancelButton, true);
+assert.strictEqual(won('proposal').showCancelButton, undefined);
+assert.strictEqual(won('proposal').text, 'js.kanban.won.created');
+
+// 画面JSにある行き先は、どれも同じメニューの判定と組になっている（操作しないと出ない移動も含む）
+const guarded = [
+  ['project-detail.js', "'/customer/'", 'customer'], ['project.js', '/engineer/detail?id=', 'engineer'],
+  ['quotation.js', '/sales-order?quotationId=', 'sales-order'], ['sales-order.js', '/contract/list?openId=', 'contract'],
+  ['candidate.js', '/engineer/detail?id=', 'engineer'], ['candidate.js', '/engineer/list?', 'engineer'],
+  ['dashboard.js', '/engineer/detail?id=', 'engineer'], ['availability-calendar.js', '/engineer/detail?id=', 'engineer'],
+  ['resume-ingestion.js', '/engineer/detail?id=', 'engineer'], ['project-ingestion.js', '/project/detail?id=', 'project'],
+  ['project-ingestion.js', '/proposal/kanban', 'proposal'], ['bp-availability.js', '/engineer/detail?id=', 'engineer'],
+  ['bp-availability-ingestion.js', '/bp-availability/list', 'bp-availability'], ['crm-opportunities.js', '/proposal/kanban', 'proposal'],
+  ['proposal-kanban.js', '/contract/list', 'contract'], ['contract.js', '/quotation?openId=', 'quotation']
+];
+for (const [module, url, menu] of guarded) {
+  const source = read('modules/' + module);
+  assert(source.includes(url), `${module}: ${url}`);
+  assert(source.includes(`SES.menu.can('${menu}')`), `${module}: ${url} の前に ${menu} を確かめる`);
+}
+
 console.log('issue1508 ok');

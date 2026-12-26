@@ -1503,6 +1503,23 @@ class DocumentServiceImplTest {
     }
 
     @Test
+    void getDocumentDetail_開けない画面へのリンクは付けず業務番号は残す() {
+        var contract = new com.ses.entity.Contract();
+        contract.setId(302L);
+        contract.setContractNo("C-202701-0106");
+        stubDocumentDetailWithContractLink(contract);
+        var menus = mock(com.ses.service.security.MenuAccessService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "menuAccessService", menus);
+
+        var denied = sut.getDocumentDetail(1L).getLinks().get(0);
+        assertEquals("C-202701-0106", denied.getTargetName());
+        assertNull(denied.getTargetUrl());
+
+        when(menus.canCurrentUserOpenPath("/contract/detail/302")).thenReturn(true);
+        assertEquals("/contract/detail/302", sut.getDocumentDetail(1L).getLinks().get(0).getTargetUrl());
+    }
+
+    @Test
     void getDocumentDetail_tenant不一致の契約番号は返さずリンクも付けない() {
         // selectByIdForTenant が null（他tenant・削除済み）なら業務番号を漏らさない
         stubDocumentDetailWithContractLink(null);
