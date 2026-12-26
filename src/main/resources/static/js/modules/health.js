@@ -363,6 +363,10 @@
             });
         }); });
     }
+    // 休職中の印（#1511）。要員一覧と同じ文言。対象から外すかどうかは担当者が決める。
+    function onLeaveBadge(onLeave) {
+        return onLeave ? ' <span class="badge bg-warning text-dark">' + esc(t('engineer.onLeave.badge')) + '</span>' : '';
+    }
     function loadWorkerList(workplaces) {
         // 事業場や方針の保存で読み直しても、書きかけの対象者の入力は消さない（#1463）。
         if (dirtyDetail()) {
@@ -373,7 +377,7 @@
         loadInto('healthDetail', '/api/health-workers', {}, function () { loadWorkerList(workplaces); }, function (rows) {
             var body = (rows || []).map(function (v) {
                 var w = v.worker;
-                return '<tr><td>' + w.id + '</td><td>' + esc(w.displayName) + '</td><td>' + esc(label('health.workerType.', w.workerType)) + '</td><td>'
+                return '<tr><td>' + w.id + '</td><td>' + esc(w.displayName) + onLeaveBadge(v.onLeave) + '</td><td>' + esc(label('health.workerType.', w.workerType)) + '</td><td>'
                     + eligibilityCell(v.checkupEligibility, v.checkupReason, v.checkupRecommended)
                     + '</td><td>' + eligibilityCell(v.stressEligibility, v.stressReason, v.stressRecommended)
                     + '</td><td>' + eligibilityCell(v.specificEligibility, v.specificReason, false) + '</td><td>'
@@ -623,7 +627,7 @@
                 }
                 var badge = planned.indexOf(v.worker.id) >= 0
                     ? ' <span class="badge bg-secondary">' + esc(t('health.plan.alreadyPlanned')) + '</span>' : '';
-                return '<tr><td>' + esc(v.worker.displayName) + badge + '</td><td>'
+                return '<tr><td>' + esc(v.worker.displayName) + onLeaveBadge(v.onLeave) + badge + '</td><td>'
                     + esc(label('health.reason.', reason)) + extra + '</td></tr>';
             }));
     }
@@ -1182,7 +1186,8 @@
     function loadStressDetail(id, scrollToDetail) {
         get('/api/stress-checks/' + id).done(function (res) { ok(res, function (v) {
             var targetRows = (v.targets || []).map(function (target) {
-                return '<tr><td>' + target.workerId + '</td><td>' + esc(v.workerNames[target.workerId]) + '</td><td>'
+                return '<tr><td>' + target.workerId + '</td><td>' + esc(v.workerNames[target.workerId])
+                    + onLeaveBadge((v.onLeaveWorkerIds || []).indexOf(target.workerId) >= 0) + '</td><td>'
                     + esc(target.invitedDate) + '</td><td>' + esc(yesNo(target.takenFlag)) + '</td><td>' + esc(target.takenDate)
                     + '</td><td>' + esc(target.reminderCount) + '</td></tr>';
             });
