@@ -29,8 +29,8 @@ STATUSES.forEach(status => { columns[status] = { cards: [], badge: '0' }; });
 function bodyWrapper(status) {
     const col = columns[status];
     return {
-        html() { return this; },
-        empty() { col.cards = []; return this; },
+        html(v) { if (v) { col.cards = []; col.failedHtml = v; } return this; },
+        empty() { col.failedHtml = null; col.cards = []; return this; },
         append(html) {
             const m = /data-id="([^"]+)"/.exec(String(html));
             if (m) col.cards.push(m[1]);
@@ -38,6 +38,7 @@ function bodyWrapper(status) {
         },
         find(selector) {
             if (selector === '.kanban-card') return { length: col.cards.length, each(cb) { col.cards.forEach(id => cb.call({ dataset: { id } })); } };
+            if (selector === '[data-kanban-load-failed]') return [{ status }];
             return { length: 0, remove() {} };
         },
         closest() {
@@ -63,9 +64,16 @@ function jquery(arg) {
 
 let putMode = 'success'; // success | error | pending
 let pendingPut = null;
+let failingStatus = null;
+const retries = [];
 const putRequests = [];
 jquery.ajax = options => {
     if (options.url === '/api/proposals/kanban/page') {
+        if (options.data.status === failingStatus) {
+            options.error(new Error('network'));
+            if (options.complete) options.complete();
+            return {};
+        }
         const ids = datasets[options.data.status];
         const start = (options.data.current - 1) * options.data.size;
         const records = ids.slice(start, start + options.data.size)
@@ -92,6 +100,8 @@ const sandbox = {
     $: jquery,
     SES: {
         i18n: { t: key => key, e: (group, value) => value },
+        listLoadError: { show(el, span, retry) { retries.push([el.status, retry]); } },
+        interview: { confirmCancelFuture: () => Promise.resolve() },
         escapeHtml: s => String(s == null ? '' : s)
     },
     Toast: { error() {}, success() {} },
@@ -164,5 +174,17 @@ pendingPut.success({ code: 200, data: true });
 pendingPut.complete();
 assertBadges({ '書類選考中': 60, '一次面接': 40, '二次面接': 26, '結果待ち': 25, '成約': 100, '見送り': 50 },
     '更新完了後');
+
+// #1454: 1列だけ読めない時は、0件ではなく「－」と失敗表示にし、再試行で直る。
+putMode = 'success';
+failingStatus = '二次面接';
+sandbox.__load();
+assert.strictEqual(columns['二次面接'].badge, '－', '失敗した列の件数');
+assert.ok(columns['二次面接'].failedHtml, '失敗を列に残す');
+assert.strictEqual(columns['成約'].badge, '100', '他の列は表示できる');
+assert.deepStrictEqual(retries.map(r => r[0]), ['二次面接']);
+failingStatus = null;
+retries[0][1]();
+assert.strictEqual(columns['二次面接'].badge, String(datasets['二次面接'].length), '再試行で件数が戻る');
 
 console.log('ok - 提案カンバンの件数バッジは実件数のまま、動かした2列だけ増減する');

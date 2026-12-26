@@ -175,6 +175,8 @@ const kanbanColumnLoading = new Set();
 /** 列ごとの取得世代。全件再取得（loadKanbanData）が追加取得より新しい世代を発行し、
  *  遅れて返った旧世代の応答が spinner・カード・件数を上書きしないようにする。 */
 const kanbanColumnGenerations = {};
+/** 読み込みに失敗した列。0件と見分けられるよう件数を「－」にする（#1454）。 */
+const kanbanColumnFailed = new Set();
 const KANBAN_PAGE_SIZE = 20;
 /** 提案カンバンAPIの size 上限（ProposalServiceImpl#getKanbanPage）。 */
 const KANBAN_MAX_PAGE_SIZE = 100;
@@ -226,7 +228,10 @@ function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_S
         success: function(res) {
             // 新しい取得が始まっていたら旧応答は捨てる（カード・件数の上書き防止）。
             if (kanbanColumnGenerations[status] !== generation) return;
-            if (res.code === 200 && res.data) {
+            if (res.code !== 200 || !res.data) {
+                showKanbanColumnFailed(status, append);
+            } else {
+                kanbanColumnFailed.delete(status);
                 const pageData = res.data;
                 kanbanColumnTotals[status] = pageData.total || 0;
                 colHeaderBadge.text(kanbanColumnTotals[status]);
@@ -256,7 +261,7 @@ function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_S
         error: function(err) {
             if (kanbanColumnGenerations[status] !== generation) return;
             console.error(err);
-            if (!append) colBody.empty();
+            showKanbanColumnFailed(status, append);
         },
         complete: function() {
             // 旧世代の完了で新しい取得の「取得中」状態やボタンを消さない。
@@ -266,6 +271,23 @@ function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_S
             renderKanbanLoadMore(status);
         }
     });
+}
+
+/**
+ * 列の読み込み失敗を列の中に残し、その列だけ読み直せるようにする（#1454）。
+ * 「さらに表示」の失敗では表示済みのカードを残し、お知らせだけを出す（ボタンで再試行できる）。
+ */
+function showKanbanColumnFailed(status, append) {
+    if (append) {
+        Toast.error(SES.i18n.t('common.listLoadFailed', '読み込めませんでした'));
+        return;
+    }
+    kanbanColumnFailed.add(status);
+    const colBody = $(KANBAN_STATUS_MAP[status]);
+    colBody.html('<div class="text-center small p-3" data-kanban-load-failed></div>');
+    SES.listLoadError.show(colBody.find('[data-kanban-load-failed]')[0], 1,
+        () => loadKanbanColumnPage(status, 1, false, KANBAN_PAGE_SIZE, true));
+    updateBadgeCounts();
 }
 
 /** 未表示分が残っている列だけ「さらに表示 (表示済み/実件数)」を出す（#301）。 */
@@ -506,32 +528,26 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
                 renderKanbanLoadMore(oldStatus);
                 renderKanbanLoadMore(newStatus);
 
+                // 先の面談予定の確認を先に出し、閉じてから成約の案内を出す（窓を重ねない。#1457）。
+                const futureChecked = newStatus === '見送り' || newStatus === '成約'
+                    ? SES.interview.confirmCancelFuture('PROPOSAL', proposalId) : Promise.resolve();
                 if (isWon) {
                     // 契約ドラフトはサーバー側(成約と同一トランザクション)で自動生成済み。
                     // クライアントからの契約作成は行わず、確認導線のみ提示する。
-                    Swal.fire({
+                    futureChecked.then(() => Swal.fire({
                         title: SES.i18n.t('js.kanban.won.title'),
                         text: SES.i18n.t('js.kanban.won.text'),
                         icon: 'success',
                         showCancelButton: true,
                         confirmButtonText: SES.i18n.t('js.kanban.won.confirm'),
                         cancelButtonText: SES.i18n.t('js.kanban.won.cancel')
-                    }).then((result) => {
+                    })).then((result) => {
                         if (result.isConfirmed) {
                             window.location.href = '/contract/list';
                         }
                     });
                 } else {
                     Toast.success(SES.i18n.t('js.kanban.status.update').replace('{0}', SES.i18n.e('proposalStatus', newStatus)));
-                }
-                if (newStatus === '見送り' || newStatus === '成約') {
-                    $.get('/api/interviews/future-count', { subjectType: 'PROPOSAL', subjectId: proposalId }, function (r) {
-                        if (r.code === 200 && r.data.count > 0
-                                && confirm(SES.i18n.t('interview.cancelFuturePrompt', '先の面談予定が残っています。一緒に取り消しますか？'))) {
-                            SES.api.post('/api/interviews/cancel-future',
-                                { subjectType: 'PROPOSAL', subjectId: Number(proposalId) });
-                        }
-                    });
                 }
             } else {
                 Toast.error(res.message);
@@ -560,7 +576,8 @@ function updateBadgeCounts() {
     Object.keys(KANBAN_STATUS_MAP).forEach(status => {
         const column = $(KANBAN_STATUS_MAP[status]).closest('.kanban-column');
         const total = kanbanColumnTotals[status];
-        column.find('.badge').text(total != null ? total : column.find('.kanban-card').length);
+        column.find('.badge').text(total != null ? total
+            : kanbanColumnFailed.has(status) ? '－' : column.find('.kanban-card').length);
     });
 }
 
@@ -743,16 +760,19 @@ function changeProposalStatusFromModal(statusChange, method) {
         success: function(res) {
             if (res.code === 200) {
                 finishProposalSave(method);
+                // 編集の窓から終わりにした時も、ドラッグ時と同じ順で聞く（#1457）。
+                const futureChecked = statusChange.to === '見送り' || statusChange.to === '成約'
+                    ? SES.interview.confirmCancelFuture('PROPOSAL', statusChange.proposalId) : Promise.resolve();
                 if (statusChange.to === '成約') {
                     // 契約ドラフトはサーバー側で自動生成済み。ドラッグ時と同じ確認導線を出す。
-                    Swal.fire({
+                    futureChecked.then(() => Swal.fire({
                         title: SES.i18n.t('js.kanban.won.title'),
                         text: SES.i18n.t('js.kanban.won.text'),
                         icon: 'success',
                         showCancelButton: true,
                         confirmButtonText: SES.i18n.t('js.kanban.won.confirm'),
                         cancelButtonText: SES.i18n.t('js.kanban.won.cancel')
-                    }).then((result) => {
+                    })).then((result) => {
                         if (result.isConfirmed) {
                             window.location.href = '/contract/list';
                         }

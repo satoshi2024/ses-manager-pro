@@ -10,7 +10,9 @@
         <p class="text-muted small mb-0" th:text="#{health.profile.subtitle}">自分の予定・受診日・個人票と、誰がいつ見たかを確認できます。</p>
     </div>
     <div class="alert alert-info small" th:text="#{health.profile.noDisadvantage}">面接指導の申出や健康診断の結果を理由にした不利益な扱いは禁止されています。</div>
-    <div id="profileHealthMain"></div>
+    <div id="profileHealthMain">
+        <div class="text-center text-muted small py-4" th:text="#{common.loading}">読み込み中...</div>
+    </div>
 </div>
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/health-profile.js}"></script>

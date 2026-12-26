@@ -170,6 +170,8 @@
         select.classList.toggle('d-none', other);
         row.querySelector('.iv-participant-name').classList.toggle('d-none', !other);
         row.querySelector('.iv-participant-email').classList.toggle('d-none', !other);
+        const emailCol = row.querySelector('.iv-participant-email-col');
+        if (emailCol) emailCol.classList.toggle('d-none', !other);
     }
 
     function participantRow(p) {
@@ -183,11 +185,16 @@
             .map(type =>
                 `<option value="${type.value}"${type.value === p.participantType ? ' selected' : ''}>`
                 + SES.escapeHtml(SES.i18n.t(type.label, type.value)) + '</option>').join('');
-        row.innerHTML = `<div class="col-md-3"><select class="form-select bg-dark border-secondary text-light iv-participant-type">${typeOptions}</select></div>`
-            + '<div class="col-md-5"><select class="form-select bg-dark border-secondary text-light iv-participant-person"></select>'
-            + `<input maxlength="200" class="form-control bg-dark border-secondary text-light iv-participant-name d-none" value="${SES.escapeHtml(p.participantType === 'OTHER' ? (p.displayName || '') : '')}"></div>`
-            + `<div class="col-md-3"><input type="email" maxlength="320" class="form-control bg-dark border-secondary text-light iv-participant-email d-none" value="${SES.escapeHtml(p.email || '')}"></div>`
-            + '<div class="col-md-1"><button type="button" class="btn btn-sm btn-outline-danger iv-participant-remove">'
+        // 欄ごとに見出しと読み上げ用の名前を付ける（#1451）。
+        const heading = text => `<div class="form-label text-muted small mb-1" aria-hidden="true">${esc(text)}</div>`;
+        const typeName = t('interview.participantTypeLabel');
+        const personName = t('interview.participantNameLabel');
+        const emailName = t('interview.participantEmailLabel');
+        row.innerHTML = `<div class="col-md-3">${heading(typeName)}<select aria-label="${esc(typeName)}" class="form-select bg-dark border-secondary text-light iv-participant-type">${typeOptions}</select></div>`
+            + `<div class="col-md">${heading(personName)}<select aria-label="${esc(personName)}" class="form-select bg-dark border-secondary text-light iv-participant-person"></select>`
+            + `<input maxlength="200" aria-label="${esc(personName)}" class="form-control bg-dark border-secondary text-light iv-participant-name d-none" value="${SES.escapeHtml(p.participantType === 'OTHER' ? (p.displayName || '') : '')}"></div>`
+            + `<div class="col-md-3 iv-participant-email-col d-none">${heading(emailName)}<input type="email" maxlength="320" aria-label="${esc(emailName)}" class="form-control bg-dark border-secondary text-light iv-participant-email d-none" value="${SES.escapeHtml(p.email || '')}"></div>`
+            + '<div class="col-md-auto align-self-end"><button type="button" class="btn btn-sm btn-outline-danger text-nowrap iv-participant-remove">'
             + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></div>';
         const person = row.querySelector('.iv-participant-person');
         if (p.participantId != null) {

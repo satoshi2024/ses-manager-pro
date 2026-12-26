@@ -17,6 +17,9 @@ function load(p) {
     SES.api.get('/api/one-on-ones', params).then(d => { page = { current: d.current, size: d.size, total: d.total }; render(d.records || []); }).catch(error => {
         console.error(error);
         console.error(error.message || '1on1一覧の取得に失敗しました');
+        // お知らせは数秒で消えるので、表の中に失敗と「もう一度」を残す（#1455）。
+        SES.listLoadError.show('#oneonone-body', 7, () => load(page.current));
+        document.getElementById('oneonone-pagination').innerHTML = '';
     });
 }
 
@@ -85,15 +88,18 @@ function openDetail(id) {
             ${r.cancellationReason ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.cancelReason', '取消理由'))}</dt><dd class="col-9">${SES.escapeHtml(r.cancellationReason)}</dd>` : ''}
         </dl>`;
         if (canSchedule) {
-            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.scheduleDate','確定日程'))}</label>
+            html += `<div class="mb-2"><label class="form-label text-muted small" for="schedule-date">${SES.escapeHtml(SES.i18n.t('oneOnOne.scheduleDate','確定日程'))}</label>
                 <input type="datetime-local" class="form-control form-control-sm bg-dark border-secondary text-light" id="schedule-date">
-                <input type="number" min="15" step="15" value="60" class="form-control form-control-sm bg-dark border-secondary text-light mt-1" id="schedule-duration" aria-label="${SES.escapeHtml(SES.i18n.t('oneOnOne.durationMinutes','長さ（分）'))}">
-                <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light mt-1" id="schedule-location" placeholder="${SES.escapeHtml(SES.i18n.t('interview.location','場所'))}">
-                <input type="url" class="form-control form-control-sm bg-dark border-secondary text-light mt-1" id="schedule-url" placeholder="https://"></div>
+                <label class="form-label text-muted small mt-2" for="schedule-duration">${SES.escapeHtml(SES.i18n.t('oneOnOne.durationMinutes','長さ（分）'))}</label>
+                <input type="number" min="15" step="15" value="60" class="form-control form-control-sm bg-dark border-secondary text-light" id="schedule-duration">
+                <label class="form-label text-muted small mt-2" for="schedule-location">${SES.escapeHtml(SES.i18n.t('interview.location','場所'))}</label>
+                <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light" id="schedule-location">
+                <label class="form-label text-muted small mt-2" for="schedule-url">${SES.escapeHtml(SES.i18n.t('interview.meetingUrl','会議URL'))}</label>
+                <input type="url" class="form-control form-control-sm bg-dark border-secondary text-light" id="schedule-url" placeholder="https://"></div>
                 <button class="btn btn-sm btn-outline-primary mb-2" id="btn-schedule">${SES.escapeHtml(SES.i18n.t('oneOnOne.schedule','日程確定'))}</button>`;
         }
         if (canComplete) {
-            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.note','実施記録（本人公開）'))}</label>
+            html += `<div class="mb-2"><label class="form-label text-muted small" for="done-note">${SES.escapeHtml(SES.i18n.t('oneOnOne.note','実施記録（本人公開）'))}</label>
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="done-note" rows="2">${SES.escapeHtml(r.employeeVisibleNote || '')}</textarea></div>
                 <button class="btn btn-sm btn-outline-success mb-2" id="btn-complete">${SES.escapeHtml(SES.i18n.t('oneOnOne.complete','実施済にする'))}</button>`;
         }
@@ -105,11 +111,11 @@ function openDetail(id) {
         if (!r.canEditPrivateNote) {
             // 欄・ボタン自体を出さない
         } else if (r.privateNoteRef) {
-            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
+            html += `<div class="mb-2"><label class="form-label text-muted small" for="private-note">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3" placeholder="${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNoteHint','保存済み。更新する場合は入力して保存'))}"></textarea></div>
                 <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;
         } else {
-            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
+            html += `<div class="mb-2"><label class="form-label text-muted small" for="private-note">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3"></textarea></div>
                 <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;
         }

@@ -83,15 +83,31 @@
         }
     }
 
+    // 失敗しても数秒のお知らせだけで終わらせず、表の中に「もう一度」を残す（#1455）。
+    function showLoadFailed(page) {
+        $('#permissionGroupPagination').empty();
+        SES.listLoadError.show('#permissionGroupTableBody', 5, function () { start(page); });
+    }
+
+    // グループ名が無いと割当てが読めないため、一覧より先にグループを読む。
+    function start(page) {
+        $('#permissionGroupTableBody').html('<tr><td colspan="5" class="text-center text-muted py-4">'
+            + esc(t('common.loading')) + '</td></tr>');
+        if (groups.length) { load(page); return; }
+        loadGroups().always(function () {
+            if (groups.length) { load(page); } else { showLoadFailed(page); }
+        });
+    }
+
     function load(page) {
         currentPage = page || 1;
         $.get('/api/permission-groups/assignments', {
             current: currentPage, size: PAGE_SIZE,
             keyword: $('#permissionGroupKeyword').val(), role: $('#permissionGroupRole').val()
         }).done(function (res) {
-            if (res.code !== 200) { Toast.error(res.message); return; }
+            if (res.code !== 200) { Toast.error(res.message); showLoadFailed(currentPage); return; }
             render(res.data);
-        }).fail(failed);
+        }).fail(function (xhr) { failed(xhr); showLoadFailed(currentPage); });
     }
 
     function render(data) {
@@ -233,7 +249,7 @@
             if (loaded) { return; }
             loaded = true;
             loadCount();
-            loadGroups().always(function () { load(1); });
+            start(1);
         });
         $('#permissionGroupSearchForm').on('submit', function (e) { e.preventDefault(); load(1); });
         $('#permissionGroupTableBody').on('click', 'button[data-user-id]', function () {

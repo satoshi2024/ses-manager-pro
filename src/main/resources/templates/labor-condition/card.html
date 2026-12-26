@@ -24,7 +24,7 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content bg-card border-dark shadow-lg">
             <div class="modal-header border-dark bg-dark">
-                <h5 class="modal-title text-white fw-bold" th:text="#{laborCondition.cardTitle}">労働条件</h5>
+                <h5 class="modal-title text-white fw-bold" id="lc-modal-title" th:text="#{laborCondition.cardTitle}">労働条件</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" th:aria-label="#{common.close}"></button>
             </div>
             <div class="modal-body p-4">
@@ -34,6 +34,8 @@
                         <select id="lc-templateId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
                         <div class="form-text" th:text="#{laborTemplate.note}">版を作るときに選ぶと、空いている欄だけに入ります。入力した値は上書きしません。</div>
                     </div>
+                    <div class="small text-muted" th:text="#{laborCondition.requiredNote}">* は確定に必須の項目です。</div>
+                    <div class="small mb-3" id="lc-missing" role="status"></div>
                     <div class="row g-3" id="lc-fields"></div>
                     <div class="alert alert-warning small mt-3 d-none" id="lc-premium-warning" th:text="#{laborCondition.premiumRateWarning}">法定の初期値より下げています。</div>
                     <h6 class="text-white fw-bold mt-4" th:text="#{laborCondition.allowances}">手当</h6>

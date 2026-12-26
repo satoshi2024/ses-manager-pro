@@ -70,7 +70,7 @@
                     + esc(item.candidateName || '-') + '</a>'
                 : '<a href="/engineer/detail?id=' + item.engineerId + '">'
                     + esc(item.engineerName) + '</a>';
-            let row = '<tr' + (item.overdue ? ' class="table-danger"' : '') + '>'
+            let row = '<tr' + (item.overdue ? ' class="labor-deadline-overdue"' : '') + '>'
                 + '<td class="px-3 py-2 small">' + person + overdue + '</td>'
                 + '<td class="py-2 small">' + esc(item.contractEndDate || '-') + '</td>'
                 + '<td class="py-2 small">' + decision + '</td>';
