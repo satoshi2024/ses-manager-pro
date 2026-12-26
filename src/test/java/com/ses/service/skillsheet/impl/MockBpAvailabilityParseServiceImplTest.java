@@ -298,6 +298,57 @@ class MockBpAvailabilityParseServiceImplTest {
     }
 
     /**
+     * 最初の見出しのラベルが氏名ラベルとして読めない書き方でも、本文に
+     * 「2. 年齢：」のような番号＋項目名＋コロンの行があれば番号は項目に
+     * 付いているとみなし、項目名が一覧に無い「単金」「稼動」の行で
+     * 1人分を分けない（第8回レビュー低1）。
+     */
+    @Test
+    void splitPersons_ラベルの書き方が違っても番号付き項目の1人分は分けない() {
+        String items = "\n2. 年齢：30\n3. スキル：Java\n4. 単金：60万円\n5. 稼動：即日";
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名（イニシャル）：T.K" + items).isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 要員名：T.K" + items).isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 技術者：T.K" + items).isEmpty());
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名（年齢）：T.K" + items).isEmpty());
+        // コロンの無い「氏名 T.K」でも分けない。
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名 T.K" + items).isEmpty());
+        assertFalse(BpAvailabilityTextSupport.looksLikeMultiplePersons(
+                "1. 氏名（イニシャル）：T.K" + items));
+        // 1人ごとに同じ書き方で始まる2人分は、項目行の扱いに巻き込まず分ける。
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "1. 氏名（イニシャル）：T.K" + items
+                        + "\n1. 氏名（イニシャル）：S.A"
+                        + "\n2. 年齢：28\n3. スキル：AWS\n4. 単金：70万円\n5. 稼動：即日")
+                .size());
+    }
+
+    /**
+     * 1人目だけ氏名ラベルがある一覧では、その行と最初の見出しの行の
+     * 両方に金額がある番号付きの行は項目行とみなさず、人数分に分ける
+     * （第8回レビュー低2）。
+     */
+    @Test
+    void splitPersons_1人目だけ氏名ラベルがある一覧は人数分に分ける() {
+        List<String> segments = BpAvailabilityTextSupport.splitPersons(
+                "①氏名：田中太郎 Java 60万円\n"
+                        + "②佐藤：AWS 55万円\n"
+                        + "③鈴木：PHP 50万円");
+        assertEquals(3, segments.size());
+        assertTrue(segments.get(0).contains("田中太郎"));
+        assertTrue(segments.get(1).contains("佐藤"));
+        assertFalse(segments.get(1).contains("鈴木"));
+        assertTrue(segments.get(2).contains("鈴木"));
+        // 金額が片方だけの番号付きの行は、従来どおり項目行として扱う。
+        assertTrue(BpAvailabilityTextSupport.splitPersons(
+                "①氏名：田中太郎 Java 60万円\n②稼動：即日").isEmpty());
+    }
+
+    /**
      * 区切り線の後の署名で「単価」という語だけがあっても複数名にしない。
      * 金額そのものがある場合だけ複数名と推定する（真の複数名の例は
      * {@link #splitPersons_区切り線後の氏名は分割せず複数名と推定する}）。
@@ -358,6 +409,41 @@ class MockBpAvailabilityParseServiceImplTest {
                 "1. T.K 2020年12月 Java開発\n2. T.K 2021年11月 AWS構築").isEmpty());
         assertTrue(BpAvailabilityTextSupport.splitPersons(
                 "1. T.K ２０２０年４月 Java開発\n2. T.K ２０２１年５月 AWS構築").isEmpty());
+    }
+
+    /**
+     * 単価も時期も無い一覧でも、イニシャルの違う人は1人にまとめない（#1447）。
+     * 近い見出しの合併判定が、開始時期の書き方によらず別人を見落とさないこと。
+     */
+    @Test
+    void splitPersons_単価も時期も無い一覧でイニシャルの違う人を分ける() {
+        assertEquals(3, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java 5年\n②M.S：COBOL 9年\n③A.B：PHP 3年").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java、4/1から\n②M.S：COBOL、5/1から").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java、2027年4月から\n②M.S：COBOL、2027年5月から").size());
+    }
+
+    /**
+     * 年付きの開始月でも、直後に「から・より・開始・以降」が続けば
+     * 開始時期の裏付けとし、同じイニシャルの別人を分ける
+     * （第8回レビュー低2。経歴の年月は上のテストのとおり裏付けにしない）。
+     */
+    @Test
+    void splitPersons_年付き開始月でも同じイニシャルの別人を分ける() {
+        String text = "①T.K：Java、2027年4月から\n②T.K：COBOL、2027年5月から";
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(text).size());
+        assertTrue(BpAvailabilityTextSupport.looksLikeMultiplePersons(text));
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java、2027年4月より\n②T.K：COBOL、2027年5月より").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java、2027年4月開始\n②T.K：COBOL、2027年5月開始").size());
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java、2027年4月以降\n②T.K：COBOL、2027年5月以降").size());
+        // 全角数字の年月でも同じ。
+        assertEquals(2, BpAvailabilityTextSupport.splitPersons(
+                "①T.K：Java、２０２７年４月から\n②T.K：COBOL、２０２７年５月から").size());
     }
 
     /**
