@@ -49,6 +49,7 @@ public class LicensePlan extends BaseEntity {
      * 現在割当数 (CAS保護)
      */
     @Builder.Default
+    @PositiveOrZero(message = "error.license.validation.allocatedCountNegative")
     private Integer allocatedCount = 0;
 
     /**

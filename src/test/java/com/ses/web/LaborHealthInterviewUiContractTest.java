@@ -131,6 +131,39 @@ class LaborHealthInterviewUiContractTest {
         assertThat(profile).contains("health.document.tooLarge");
     }
 
+    /**
+     * PR #1424 第3回レビュー低1・低2: 終わった日の欄は終了した回だけに出し
+     * （終了前に入れた日付が黙って捨てられない）、長さ上限のある欄には
+     * サーバーと同じ maxlength を付ける。
+     */
+    @Test
+    void 終わった日は終了後だけ直せて長さ上限のある欄にはmaxlengthがある() throws Exception {
+        String health = read("static/js/modules/health.js");
+        // 低1: 終了した回だけに欄を出し、欄が無いときは finishedDate を送らない値にする。
+        assertThat(health).contains("r.status === 'FINISHED'",
+                "field('edFinishedDate'",
+                "document.getElementById('edFinishedDate') ? val('edFinishedDate') : null");
+        // 低2: 委託先などサーバー上限のある欄（新規・編集とも）。
+        assertThat(health).contains(
+                "field('rdVendor', t('health.field.vendor'), 'text', '', 300)",
+                "field('edVendor', t('health.field.vendor'), 'text', r.vendorName, 300)",
+                "field('rdQualification', t('health.field.qualification'), 'text', '', 100)",
+                "field('edQualification', t('health.field.qualification'), 'text', r.implementerQualification, 100)",
+                "field('wpName', t('health.field.name'), 'text', '', 200)",
+                "field('gaName', t('health.field.groupName'), 'text', '', 300)",
+                "id=\"ckOpinion\" maxlength=\"10000\"",
+                "id=\"ivMeasure\" maxlength=\"10000\"");
+        // 低2: 労働条件ひな型の全欄。
+        String templates = read("templates/labor-contract-deadlines/list.html");
+        assertThat(templates).contains(
+                "id=\"lt-name\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"200\"",
+                "id=\"lt-wageClosingDay\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                "id=\"lt-wagePaymentDay\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                "id=\"lt-wagePaymentMethod\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"500\"",
+                "id=\"lt-holidaysDetail\" rows=\"2\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"10000\"",
+                "id=\"lt-employmentInsuranceDetail\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"10000\"");
+    }
+
     /** 結合テストR6の面接指導画面（#1404・#1405・#1413・#1414）の回帰。 */
     @Test
     void 面接指導の対象月と超過分と期限と申出入口が出る() throws Exception {

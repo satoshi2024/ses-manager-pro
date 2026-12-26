@@ -625,6 +625,7 @@ function editEngineer(id) {
                 $('#eng-resumeSummary').val(eng.resumeSummary || '');
                 $('#eng-careerSummary').val(eng.careerSummary || '');
                 $('#eng-selfPr').val(eng.selfPr || '');
+                $('#eng-remarks').val(eng.remarks || '');
                 
                 // 最寄り駅・都道府県・鉄道会社を復元
                 $('#eng-nearestStation').val(eng.nearestStation || '');
@@ -726,7 +727,8 @@ function saveEngineer() {
         railwayCompany: $('#eng-railwayCompany').val() || null,
         resumeSummary: $('#eng-resumeSummary').val() || null,
         careerSummary: $('#eng-careerSummary').val() || null,
-        selfPr: $('#eng-selfPr').val() || null
+        selfPr: $('#eng-selfPr').val() || null,
+        remarks: $('#eng-remarks').val() || null
     };
 
     // 生年月日・性別は管理者・HRだけに欄が出る（#1119）。欄が無いロールは送らない

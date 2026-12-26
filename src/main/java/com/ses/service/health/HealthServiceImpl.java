@@ -303,13 +303,13 @@ public class HealthServiceImpl {
             throw BusinessException.of(400, "error.health.workplaceNameRequired");
         }
         // 列の長さを超える入力はDBで500になる前に項目名つき400で断る（#1437）。
-        requireFieldMaxLength("name", input.getName(), 200);
-        requireFieldMaxLength("address", input.getAddress(), 500);
-        requireFieldMaxLength("industry", input.getIndustry(), 200);
-        requireFieldMaxLength("industrialPhysicianName", input.getIndustrialPhysicianName(), 200);
-        requireFieldMaxLength("industrialPhysicianAffiliation", input.getIndustrialPhysicianAffiliation(), 300);
-        requireFieldMaxLength("referralName", input.getReferralName(), 300);
-        requireFieldMaxLength("status", input.getStatus(), 20);
+        requireFieldMaxLength("health.field.name", input.getName(), 200);
+        requireFieldMaxLength("health.field.address", input.getAddress(), 500);
+        requireFieldMaxLength("health.field.industry", input.getIndustry(), 200);
+        requireFieldMaxLength("health.field.physician", input.getIndustrialPhysicianName(), 200);
+        requireFieldMaxLength("health.field.physicianAffiliation", input.getIndustrialPhysicianAffiliation(), 300);
+        requireFieldMaxLength("health.field.referral", input.getReferralName(), 300);
+        requireFieldMaxLength("health.field.status", input.getStatus(), 20);
         if (input.getValidFrom() != null && input.getValidTo() != null
                 && input.getValidFrom().isAfter(input.getValidTo())) {
             throw BusinessException.of(400, "error.health.invalidPeriod");
@@ -1239,17 +1239,17 @@ public class HealthServiceImpl {
         requireMaxLength(input.getExcludedReason(), 1000, "error.health.excludedReasonTooLong");
         // #1437: 残りの文字列列も同じく列長で断る。TEXT列は10000文字を上限にする
         // （MySQL TEXTのバイト上限で500になる前に断る。意見・措置の文として十分な長さ）。
-        requireFieldMaxLength("checkupType", input.getCheckupType(), 30);
-        requireFieldMaxLength("status", input.getStatus(), 30);
-        requireFieldMaxLength("restrictionNote", input.getRestrictionNote(), 500);
-        requireFieldMaxLength("doctorOpinion", input.getDoctorOpinion(), 10000);
-        requireFieldMaxLength("measureText", input.getMeasureText(), 10000);
+        requireFieldMaxLength("health.field.checkupType", input.getCheckupType(), 30);
+        requireFieldMaxLength("health.field.status", input.getStatus(), 30);
+        requireFieldMaxLength("health.field.restrictionNote", input.getRestrictionNote(), 500);
+        requireFieldMaxLength("health.field.doctorOpinion", input.getDoctorOpinion(), 10000);
+        requireFieldMaxLength("health.field.measure", input.getMeasureText(), 10000);
         if (items != null) {
             for (HealthCheckupItemResult item : items) {
                 if (item != null && StringUtils.hasText(item.getResultStatus())) {
                     requireMaxLength(item.getOmitReason(), 1000, "error.health.omitReasonTooLong");
-                    requireFieldMaxLength("itemCode", item.getItemCode(), 50);
-                    requireFieldMaxLength("resultStatus", item.getResultStatus(), 30);
+                    requireFieldMaxLength("health.field.item", item.getItemCode(), 50);
+                    requireFieldMaxLength("health.field.status", item.getResultStatus(), 30);
                 }
             }
         }
@@ -1265,15 +1265,19 @@ public class HealthServiceImpl {
         requireMaxLength(input.getDoctorAffiliation(), 300, "error.health.doctorAffiliationTooLong");
         requireMaxLength(input.getWorkCategory(), 30, "error.health.workCategoryTooLong");
         // #1437: trigger_type VARCHAR(30) とTEXT列（意見・措置）も列長で断る。
-        requireFieldMaxLength("triggerType", input.getTriggerType(), 30);
-        requireFieldMaxLength("doctorOpinion", input.getDoctorOpinion(), 10000);
-        requireFieldMaxLength("measureText", input.getMeasureText(), 10000);
+        requireFieldMaxLength("health.field.triggerType", input.getTriggerType(), 30);
+        requireFieldMaxLength("health.field.doctorOpinion", input.getDoctorOpinion(), 10000);
+        requireFieldMaxLength("health.field.measure", input.getMeasureText(), 10000);
     }
 
-    /** 項目名と上限つきの長さ検証（#1437）。項目名はサーバ固定のcodeだけを渡す。 */
-    private void requireFieldMaxLength(String field, String value, int max) {
+    /**
+     * 項目名と上限つきの長さ検証（#1437）。項目名は内部のfield名でなく、画面の
+     * ラベルのmessage key（health.field.*）を渡す。表示時に利用者の言語の項目名へ
+     * 解決する（SafeErrorPolicy）。未知のkeyは項目名にせず「入力値」に倒れる。
+     */
+    private void requireFieldMaxLength(String labelKey, String value, int max) {
         if (value != null && value.codePointCount(0, value.length()) > max) {
-            throw BusinessException.of(400, "error.validation.fieldTooLong", field, max);
+            throw BusinessException.of(400, "error.validation.fieldTooLong", labelKey, max);
         }
     }
 
@@ -1750,7 +1754,7 @@ public class HealthServiceImpl {
             throw BusinessException.of(400, "error.health.restrictionNoteRequired");
         }
         // restriction_note VARCHAR(500)。保存する形（trim後）で確かめる（#1437）。
-        requireFieldMaxLength("restrictionNote", restrictionNote.trim(), 500);
+        requireFieldMaxLength("health.field.restrictionNote", restrictionNote.trim(), 500);
         SysUser manager = sysUserMapper.selectById(managerUserId);
         if (manager == null || !tenantId().equals(manager.getTenantId())
                 || !"マネージャー".equals(manager.getRole()) || !Integer.valueOf(1).equals(manager.getStatus())) {
@@ -2373,12 +2377,12 @@ public class HealthServiceImpl {
             throw BusinessException.of(400, "error.validation.fieldInvalid", "fiscalYear");
         }
         // 列の長さを超える入力はDBで500になる前に項目名つき400で断る（#1437）。
-        requireFieldMaxLength("opinionMethod", input.getOpinionMethod(), 200);
-        requireFieldMaxLength("vendorName", input.getVendorName(), 300);
-        requireFieldMaxLength("implementerName", input.getImplementerName(), 200);
-        requireFieldMaxLength("implementerQualification", input.getImplementerQualification(), 100);
-        requireFieldMaxLength("resultCustodian", input.getResultCustodian(), 300);
-        requireFieldMaxLength("status", input.getStatus(), 20);
+        requireFieldMaxLength("health.field.opinionMethod", input.getOpinionMethod(), 200);
+        requireFieldMaxLength("health.field.vendor", input.getVendorName(), 300);
+        requireFieldMaxLength("health.field.implementer", input.getImplementerName(), 200);
+        requireFieldMaxLength("health.field.qualification", input.getImplementerQualification(), 100);
+        requireFieldMaxLength("health.field.resultCustodian", input.getResultCustodian(), 300);
+        requireFieldMaxLength("health.field.status", input.getStatus(), 20);
         requireWorkplace(input.getWorkplaceId());
         // 実施期間の前後が逆のまま保存しない（#1433）。本人の画面にもそのまま出てしまう。
         if (input.getPeriodFrom() != null && input.getPeriodTo() != null
@@ -2663,8 +2667,8 @@ public class HealthServiceImpl {
         if (input == null || input.getRoundId() == null || !StringUtils.hasText(input.getGroupName())) {
             throw BusinessException.of(400, "error.health.groupAnalysisInvalid");
         }
-        requireFieldMaxLength("groupName", input.getGroupName(), 300);
-        requireFieldMaxLength("improvementNote", input.getImprovementNote(), 10000);
+        requireFieldMaxLength("health.field.groupName", input.getGroupName(), 300);
+        requireFieldMaxLength("health.field.improvementNote", input.getImprovementNote(), 10000);
         requireRound(input.getRoundId());
         if (!HealthRules.groupAnalysisAllowed(input.getTakenCount())) {
             throw BusinessException.of(400, "error.health.groupTooSmall");

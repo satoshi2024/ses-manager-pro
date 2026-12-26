@@ -81,7 +81,8 @@ public interface InterviewService {
                        String expectedContractForm, Boolean workerRequested, LocalDate workerRequestedDate,
                        LocalDateTime startAt, LocalDateTime endAt, String locationType,
                        String locationText, String meetingUrl, Long organizerUserId,
-                       String internalMemo, String resultMemo, Integer version,
+                       @com.fasterxml.jackson.annotation.JsonAlias("notes") String internalMemo,
+                       String resultMemo, Integer version,
                        List<ParticipantInput> participants) {
     }
 

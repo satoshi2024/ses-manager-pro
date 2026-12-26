@@ -160,7 +160,7 @@ public class ComplianceDocumentGenerator {
                          com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
                          boolean preview, TreatmentStatementData treatment,
                          DispatchLedgerData ledger) {
-        if (!DOCUMENT_TYPES.contains(documentType)) {
+        if (documentType == null || !DOCUMENT_TYPES.contains(documentType)) {
             throw new IllegalArgumentException("unknown document type: " + documentType);
         }
         List<Section> sections = switch (documentType) {

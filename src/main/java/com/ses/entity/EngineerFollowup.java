@@ -27,7 +27,8 @@ public class EngineerFollowup extends BaseEntity {
     /** 要員ID */
     private Long engineerId;
 
-    /** フォロー種別: 1on1/面談/連絡 */
+    /** フォロー種別: 1on1/面談/連絡（followup_type VARCHAR(20)。超過は500でなく400。#1445） */
+    @Size(max = 20, message = "error.engineerFollowup.validation.typeTooLong")
     private String followupType;
 
     /** 実施日 */

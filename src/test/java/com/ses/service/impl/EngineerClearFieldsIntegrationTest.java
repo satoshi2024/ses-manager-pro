@@ -47,6 +47,7 @@ class EngineerClearFieldsIntegrationTest {
         e.setPrefecture("東京都");
         e.setRailwayCompany("JR山手線");
         e.setResumeSummary("経歴サマリ");
+        e.setRemarks("IT31 BP商事株式会社\n\n未確定スキル（HR確認待ち）: Java、Spring");
         e.setPhone("090-0000-0000");
         e.setNationality("日本");
         assertTrue(engineerService.save(e));
@@ -72,6 +73,7 @@ class EngineerClearFieldsIntegrationTest {
         update.setPrefecture(null);
         update.setRailwayCompany(null);
         update.setResumeSummary(null);
+        update.setRemarks(null);
 
         assertTrue(engineerService.updateWithStatusGuard(update));
 
@@ -84,6 +86,7 @@ class EngineerClearFieldsIntegrationTest {
         assertNull(after.getPrefecture(), "都道府県が未設定に戻ること");
         assertNull(after.getRailwayCompany(), "鉄道会社が未設定に戻ること");
         assertNull(after.getResumeSummary(), "経歴サマリが未設定に戻ること");
+        assertNull(after.getRemarks(), "#1441: 備考を空にしたら未設定に戻ること");
         // フォームが送らない項目（電話・国籍）は巻き添えで消えないこと
         assertEquals("090-0000-0000", after.getPhone());
         assertEquals("日本", after.getNationality());
@@ -118,6 +121,8 @@ class EngineerClearFieldsIntegrationTest {
         assertEquals("東京都", after.getPrefecture());
         assertEquals("JR山手線", after.getRailwayCompany());
         assertEquals("経歴サマリ", after.getResumeSummary());
+        assertEquals("IT31 BP商事株式会社\n\n未確定スキル（HR確認待ち）: Java、Spring", after.getRemarks(),
+                "#1441: 未送信の備考が黙って消えないこと");
     }
 
     @Test
@@ -130,10 +135,12 @@ class EngineerClearFieldsIntegrationTest {
                 "未送信キーは出現記録に入らないこと");
 
         com.ses.dto.engineer.EngineerSaveDto explicitNull = mapper.readValue(
-                "{\"fullName\":\"空欄化太郎\",\"expectedUnitPrice\":null,\"organizationId\":null}",
+                "{\"fullName\":\"空欄化太郎\",\"expectedUnitPrice\":null,\"organizationId\":null,\"remarks\":null}",
                 com.ses.dto.engineer.EngineerSaveDto.class);
         assertTrue(explicitNull.getPresentAlwaysFields().contains("expectedUnitPrice"));
         assertTrue(explicitNull.getPresentAlwaysFields().contains("organizationId"));
+        assertTrue(explicitNull.getPresentAlwaysFields().contains("remarks"),
+                "#1441: 備考の明示nullも出現記録に入ること");
     }
 
     @Test

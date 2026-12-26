@@ -320,21 +320,21 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         }
         // 列の長さを超える入力はDBで500になる前に項目名つき400で断る（#1437）。
         // TEXT列の詳細は10000文字を上限にする（MySQL TEXTのバイト上限で落ちる前に断る）。
-        requireTemplateMaxLength("name", template.getName(), 200);
-        requireTemplateMaxLength("wageClosingDay", template.getWageClosingDay(), 50);
-        requireTemplateMaxLength("wagePaymentDay", template.getWagePaymentDay(), 50);
-        requireTemplateMaxLength("wagePaymentMethod", template.getWagePaymentMethod(), 500);
-        requireTemplateMaxLength("holidaysDetail", template.getHolidaysDetail(), 10000);
-        requireTemplateMaxLength("leaveDetail", template.getLeaveDetail(), 10000);
-        requireTemplateMaxLength("retirementDetail", template.getRetirementDetail(), 10000);
-        requireTemplateMaxLength("continuedEmploymentDetail", template.getContinuedEmploymentDetail(), 10000);
-        requireTemplateMaxLength("dismissalGroundsDetail", template.getDismissalGroundsDetail(), 10000);
-        requireTemplateMaxLength("consultationContactDetail", template.getConsultationContactDetail(), 10000);
-        requireTemplateMaxLength("explanationRequestContactDetail",
+        requireTemplateMaxLength("laborTemplate.name", template.getName(), 200);
+        requireTemplateMaxLength("laborCondition.wageClosingDay", template.getWageClosingDay(), 50);
+        requireTemplateMaxLength("laborCondition.wagePaymentDay", template.getWagePaymentDay(), 50);
+        requireTemplateMaxLength("laborCondition.wagePaymentMethod", template.getWagePaymentMethod(), 500);
+        requireTemplateMaxLength("laborCondition.holidaysDetail", template.getHolidaysDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.leaveDetail", template.getLeaveDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.retirementDetail", template.getRetirementDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.continuedEmploymentDetail", template.getContinuedEmploymentDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.dismissalGroundsDetail", template.getDismissalGroundsDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.consultationContactDetail", template.getConsultationContactDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.explanationRequestContactDetail",
                 template.getExplanationRequestContactDetail(), 10000);
-        requireTemplateMaxLength("workRulesLocation", template.getWorkRulesLocation(), 10000);
-        requireTemplateMaxLength("socialInsuranceDetail", template.getSocialInsuranceDetail(), 10000);
-        requireTemplateMaxLength("employmentInsuranceDetail", template.getEmploymentInsuranceDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.workRulesLocation", template.getWorkRulesLocation(), 10000);
+        requireTemplateMaxLength("laborCondition.socialInsuranceDetail", template.getSocialInsuranceDetail(), 10000);
+        requireTemplateMaxLength("laborCondition.employmentInsuranceDetail", template.getEmploymentInsuranceDetail(), 10000);
         template.setTenantId(tenantId());
         if (template.getActiveFlag() == null) {
             template.setActiveFlag(1);
@@ -360,10 +360,14 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         return templateMapper.selectById(template.getId());
     }
 
-    /** ひな型の項目名と上限つきの長さ検証（#1437）。項目名はサーバ固定のcodeだけを渡す。 */
-    private void requireTemplateMaxLength(String field, String value, int max) {
+    /**
+     * ひな型の項目名と上限つきの長さ検証（#1437）。項目名は内部のfield名でなく、
+     * 画面のラベルのmessage keyを渡す。表示時に利用者の言語の項目名へ解決する
+     * （SafeErrorPolicy）。未知のkeyは項目名にせず「入力値」に倒れる。
+     */
+    private void requireTemplateMaxLength(String labelKey, String value, int max) {
         if (value != null && value.codePointCount(0, value.length()) > max) {
-            throw BusinessException.of(400, "error.validation.fieldTooLong", field, max);
+            throw BusinessException.of(400, "error.validation.fieldTooLong", labelKey, max);
         }
     }
 

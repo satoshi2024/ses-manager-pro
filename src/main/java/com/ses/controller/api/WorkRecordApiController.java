@@ -164,9 +164,8 @@ public class WorkRecordApiController {
                                          @org.springframework.web.bind.annotation.RequestParam(required = false) String lang,
                                          java.util.Locale locale) {
         workRecordService.assertAllowed(id);
-        java.util.Locale target = (lang != null && !lang.isBlank())
-                ? java.util.Locale.forLanguageTag(lang)
-                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        java.util.Locale target = com.ses.common.i18n.LocaleParam.parse(lang,
+                locale != null ? locale : java.util.Locale.JAPANESE);
         byte[] bytes = timesheetPdfService.generate(id, target);
         String fileName = "作業報告書_" + id + ".pdf";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");

@@ -17,6 +17,8 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -73,5 +75,53 @@ public class DocumentTextExtractorImplTest {
     @Test
     void extract_rejectsPathTraversal() {
         assertEquals("", extractor.extract("../secret.txt", "txt"));
+    }
+
+    /** #1446: パスワード付きPDFはNoClassDefFoundErrorでなく分かる文言の業務例外にする。 */
+    @Test
+    void extract_encryptedPdf_throwsPasswordProtected() {
+        byte[] encrypted = ("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n"
+                + "trailer<</Size 2/Root 1 0 R/Encrypt 2 0 R>>\n%%EOF")
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        FileStorageService storage = mock(FileStorageService.class);
+        when(storage.load("encrypted.pdf")).thenReturn(new ByteArrayResource(encrypted));
+        extractor.setFileStorageService(storage);
+
+        var e = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> extractor.extract("encrypted.pdf", "pdf"));
+        assertEquals(400, e.getCode());
+        assertEquals("error.ingestion.pdfPasswordProtected", e.getMessageKey());
+        // 格子経路でも同じく明確に失敗させる（内部エラーにしない）
+        var gridError = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> extractor.extractGrid("encrypted.pdf", "pdf"));
+        assertEquals("error.ingestion.pdfPasswordProtected", gridError.getMessageKey());
+    }
+
+    @Test
+    void isEncryptedPdf_detectsTrailerAndXrefStreamOnly() {
+        assertTrue(DocumentTextExtractorImpl.isEncryptedPdf(
+                "trailer<</Encrypt 2 0 R>>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        assertTrue(DocumentTextExtractorImpl.isEncryptedPdf(
+                "<< /Type /XRef /Encrypt 2 0 R >>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        // 本文中の文字列や別キーでは誤判定しない
+        assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(
+                "(text /Encrypt here) trailer<</Size 1>>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(
+                "trailer<</EncryptXYZ 2 0 R>>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        assertFalse(DocumentTextExtractorImpl.isEncryptedPdf(new byte[0]));
+    }
+
+    @Test
+    void extract_plainPdf_stillExtractsText() throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        com.lowagie.text.Document document = new com.lowagie.text.Document();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, bos);
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("Hello Skill Sheet"));
+        document.close();
+        FileStorageService storage = mock(FileStorageService.class);
+        when(storage.load("plain.pdf")).thenReturn(new ByteArrayResource(bos.toByteArray()));
+        extractor.setFileStorageService(storage);
+        assertTrue(extractor.extract("plain.pdf", "pdf").contains("Hello Skill Sheet"));
     }
 }

@@ -124,7 +124,7 @@ public class BpCompanyApiController {
     @PreAuthorize("hasAnyRole('管理者')")
     public ApiResult<Void> updateApplicability(
             @PathVariable Long id,
-            @RequestBody ApplicabilityReq req) {
+            @jakarta.validation.Valid @RequestBody ApplicabilityReq req) {
         requireAdmin();
         Long currentUserId = SecurityUtils.currentUserId();
         if (currentUserId == null) {
@@ -227,6 +227,11 @@ public class BpCompanyApiController {
     public ApiResult<com.ses.entity.BpPriceNegotiation> requestNegotiation(
             @PathVariable Long id,
             @jakarta.validation.Valid @RequestBody PriceNegotiationReq req) {
+        // 合意額は回答（respond）でのみ記録する。作成時に送られた agreedAmount（負数含む）を
+        // 黙って捨てて200にせず、項目が分かる400で断る（#1445）。
+        if (req.getAgreedAmount() != null) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.validation.agreedAmountOnCreate");
+        }
         return ApiResult.success(bpPriceNegotiationService.requestNegotiation(
                 new com.ses.service.BpPriceNegotiationService.RequestCommand(
                         id, req.getRequestedAmount(), req.getSummary(), req.getDocumentId(),
@@ -265,6 +270,8 @@ public class BpCompanyApiController {
 
     @Data
     public static class ApplicabilityReq {
+        // compliance_applicability VARCHAR(50)。超過・未知値は500/保存にせず項目別400にする（#1445）。
+        @jakarta.validation.constraints.Size(max = 50, message = "error.bpCompany.validation.complianceApplicabilityTooLong")
         private String applicability;
         private String note;
     }
@@ -320,6 +327,8 @@ public class BpCompanyApiController {
         @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
         private java.math.BigDecimal currentAmount;
         private Long contractId;
+        /** 作成時は受け付けない（回答時に記録する）。送られたら400にするためだけに受ける（#1445）。 */
+        private java.math.BigDecimal agreedAmount;
     }
 
     @Data

@@ -1254,7 +1254,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     private Long resolveRegistrationLegalEntity(DocumentRegisterRequest request) {
-        if (request == null || !DIGITAL_INVOICE_DOCUMENT_TYPES.contains(request.getDocumentType())) {
+        // documentType未指定は不変Setへのcontains(null)でNPE(500)にせず、
+        // 後段のvalidateDocumentTypeで400にする（#1442同型。addVersionは検証前にここを通る）。
+        if (request == null || request.getDocumentType() == null
+                || !DIGITAL_INVOICE_DOCUMENT_TYPES.contains(request.getDocumentType())) {
             return request == null ? null : request.getLegalEntityId();
         }
         Long requested = request.getLegalEntityId();
