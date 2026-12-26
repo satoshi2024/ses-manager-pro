@@ -1541,7 +1541,7 @@ public class InterviewServiceImpl implements InterviewService {
                     proposalIds = dataScopeService.allowedProposalIds();
                 }
                 return new Scope(allProposals, proposalIds, true, false,
-                        oneOnOneIdsForEngineers(assignedEngineerIds()));
+                        visibleOneOnOneIds(assignedEngineerIds()));
             }
             case "マネージャー" -> {
                 Set<Long> proposalIds = null;
@@ -1552,7 +1552,7 @@ public class InterviewServiceImpl implements InterviewService {
                 }
                 boolean allOneOnOnes = organizationScopeService != null
                         && organizationScopeService.hasFullAccess();
-                Set<Long> oneOnOneIds = allOneOnOnes ? null : oneOnOneIdsForEngineers(
+                Set<Long> oneOnOneIds = allOneOnOnes ? null : visibleOneOnOneIds(
                         organizationScopeService == null ? Set.of()
                                 : organizationScopeService.allowedEngineerIds(LocalDate.now(clock)));
                 // 候補者の面接はマネージャーへ返さない。
@@ -1567,6 +1567,26 @@ public class InterviewServiceImpl implements InterviewService {
                         .eq(EngineerSales::getSalesUserId, SecurityUtils.currentUserId())
                         .isNull(EngineerSales::getReleasedAt))
                 .stream().map(EngineerSales::getEngineerId).collect(Collectors.toSet());
+    }
+
+    /**
+     * 組織・担当範囲内の要員に紐づく1on1に加え、相手が異動した後でも
+     * 自分が相手（counterpart）または予定の主催者（organizer）である1on1を見られるようにする（#1502）。
+     */
+    private Set<Long> visibleOneOnOneIds(Set<Long> engineerIds) {
+        Set<Long> ids = new HashSet<>(oneOnOneIdsForEngineers(engineerIds));
+        Long userId = SecurityUtils.currentUserId();
+        if (userId != null) {
+            oneOnOneMapper.selectList(new LambdaQueryWrapper<OneOnOneRequest>()
+                            .eq(OneOnOneRequest::getCounterpartUserId, userId))
+                    .stream().map(OneOnOneRequest::getId).forEach(ids::add);
+            scheduleMapper.selectList(new LambdaQueryWrapper<InterviewSchedule>()
+                            .eq(InterviewSchedule::getTenantId, tenant())
+                            .eq(InterviewSchedule::getSubjectType, "ONE_ON_ONE")
+                            .eq(InterviewSchedule::getOrganizerUserId, userId))
+                    .stream().map(InterviewSchedule::getSubjectId).forEach(ids::add);
+        }
+        return ids;
     }
 
     private Set<Long> oneOnOneIdsForEngineers(Set<Long> engineerIds) {

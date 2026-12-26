@@ -84,7 +84,9 @@ public class LaborDeadlineServiceImpl implements LaborDeadlineService {
         for (Map.Entry<Long, List<LaborCondition>> entry : byEngineer.entrySet()) {
             Long engineerId = entry.getKey();
             Engineer engineer = engineers.get(engineerId);
-            if (engineer == null || "BP".equals(engineer.getEmploymentType())) {
+            // 定時処理（runDeadlineReminders）と揃え、退社済みの要員は期限一覧に出さない（#1501）。
+            if (engineer == null || engineer.getResignedAt() != null
+                    || "BP".equals(engineer.getEmploymentType())) {
                 continue;
             }
             if (manager) {

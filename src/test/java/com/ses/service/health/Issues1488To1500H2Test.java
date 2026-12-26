@@ -601,6 +601,22 @@ class Issues1488To1500H2Test {
         assertEquals(0L, sentCount);
     }
 
+    @Test
+    void 退社済みの有期要員は雇用契約の期限一覧に出ない_1501() {
+        authenticate(admin);
+        Engineer active = insertEngineer("在籍有期", null);
+        LaborConditionDto activeDraft = createDraft(active.getId(), LocalDate.of(2026, 4, 1));
+        laborConditionService.confirm(activeDraft.getId(), activeDraft.getVersion());
+
+        Engineer resigned = insertEngineer("退社有期", LocalDate.of(2026, 12, 29));
+        LaborConditionDto resignedDraft = createDraft(resigned.getId(), LocalDate.of(2026, 4, 1));
+        laborConditionService.confirm(resignedDraft.getId(), resignedDraft.getVersion());
+
+        var rows = laborDeadlineService.list(null, null, null, null, LocalDate.of(2026, 12, 30));
+        assertTrue(rows.stream().anyMatch(r -> active.getId().equals(r.getEngineerId())));
+        assertFalse(rows.stream().anyMatch(r -> resigned.getId().equals(r.getEngineerId())));
+    }
+
     // ===== helpers =====
 
     private LaborConditionDto createDraft(Long engineerId, LocalDate start) {

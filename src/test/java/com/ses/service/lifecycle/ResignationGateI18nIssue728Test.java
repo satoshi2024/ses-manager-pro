@@ -92,7 +92,7 @@ class ResignationGateI18nIssue728Test {
         ResignationGateResultDto result = evaluate(checker(true));
 
         assertEquals("Some resignation gate items are not satisfied.", result.getSummary());
-        assertEquals(10, result.getItems().size());
+        assertEquals(11, result.getItems().size());
         for (var item : result.getItems()) {
             assertFalse(item.getName().matches(".*[\\u3040-\\u30ff\\u4e00-\\u9fff].*"),
                     item.getCode() + ": " + item.getName());
@@ -129,5 +129,74 @@ class ResignationGateI18nIssue728Test {
         var asset = result.getItems().stream()
                 .filter(item -> "ASSET_RETURN".equals(item.getCode())).findFirst().orElseThrow();
         assertTrue(asset.getMessage().contains("完了時に失効要求を登録: 5件"), asset.getMessage());
+    }
+
+    @Test
+    void 完了阻害タスクが未完了ならゲートは不通過になる_1503() {
+        LocaleContextHolder.setLocale(Locale.JAPANESE);
+        com.ses.entity.LifecycleTask assetTask = new com.ses.entity.LifecycleTask();
+        assetTask.setTaskCode("RESIGN_ASSET_RETURN");
+        assetTask.setTaskName("貸与資産返却");
+        assetTask.setIsBlocking(1);
+        assetTask.setStatus("COMPLETED");
+
+        com.ses.entity.LifecycleTask docTask = new com.ses.entity.LifecycleTask();
+        docTask.setTaskCode("RESIGN_DOC_RETENTION");
+        docTask.setTaskName("文書保管");
+        docTask.setIsBlocking(1);
+        docTask.setStatus("COMPLETED");
+
+        com.ses.entity.LifecycleTask dualTask = new com.ses.entity.LifecycleTask();
+        dualTask.setTaskCode("RESIGN_DUAL_CONFIRM");
+        dualTask.setTaskName("二者確認タスク");
+        dualTask.setIsBlocking(1);
+        dualTask.setStatus("PENDING");
+
+        // 本試験では専用 instance を組む。
+        LifecycleTaskMapper taskMapper = mock(LifecycleTaskMapper.class);
+        when(taskMapper.selectByCaseId(100L)).thenReturn(List.of(assetTask, docTask, dualTask));
+        com.ses.service.AssetOffboardingService offboarding = mock(com.ses.service.AssetOffboardingService.class);
+        when(offboarding.checkOffboardingClearanceForTenant(any(), any(), any(), any()))
+                .thenReturn(com.ses.dto.asset.OffboardingClearanceResultDto.builder().build());
+        com.ses.mapper.PortalUserEngineerLinkMapper portalLinks = mock(com.ses.mapper.PortalUserEngineerLinkMapper.class);
+        when(portalLinks.countActiveScopeMismatchForEngineer(any(), any())).thenReturn(0L);
+        when(portalLinks.selectActiveForEngineerInTenant(any(), any())).thenReturn(List.of());
+        com.ses.mapper.ExpenseRequestMapper expenses = mock(com.ses.mapper.ExpenseRequestMapper.class);
+        when(expenses.selectCount(any())).thenReturn(0L);
+        com.ses.mapper.ContractMapper contracts = mock(com.ses.mapper.ContractMapper.class);
+        when(contracts.selectCountForTenant(any(), any())).thenReturn(0L);
+        ResignationGateChecker local = new ResignationGateChecker(
+                mock(com.ses.mapper.SysUserMapper.class),
+                mock(com.ses.service.EngineerAccountLinkService.class),
+                mock(com.ses.service.EngineerSalesService.class),
+                mock(com.ses.mapper.EngineerSalesMapper.class),
+                portalLinks, contracts,
+                mock(com.ses.service.OrganizationService.class),
+                mock(com.ses.service.security.PersistentSessionService.class),
+                mock(com.ses.service.portal.PortalSessionService.class),
+                expenses, taskMapper, offboarding,
+                mock(com.ses.mapper.EngineerAccountLinkMapper.class),
+                mock(com.ses.service.security.epoch.AuthorizationEpochFence.class));
+        org.springframework.context.support.ResourceBundleMessageSource src =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        src.setBasename("messages");
+        src.setDefaultEncoding("UTF-8");
+        local.setMessageSource(src);
+
+        LifecycleCase lcCase = new LifecycleCase();
+        lcCase.setId(100L);
+        lcCase.setTenantId(TENANT);
+        lcCase.setLifecycleType("RESIGNATION");
+        Engineer engineer = new Engineer();
+        engineer.setId(20L);
+        ResignationGateResultDto result = AccountingTenantContextHolder.runWithTenant(
+                TENANT, () -> local.evaluate(lcCase, engineer));
+
+        assertFalse(result.isPassed());
+        assertEquals("退社ゲートに未充足の項目が存在します。", result.getSummary());
+        var blocking = result.getItems().stream()
+                .filter(item -> "BLOCKING_TASKS".equals(item.getCode())).findFirst().orElseThrow();
+        assertFalse(blocking.isPassed());
+        assertTrue(blocking.getMessage().contains("二者確認タスク"), blocking.getMessage());
     }
 }
