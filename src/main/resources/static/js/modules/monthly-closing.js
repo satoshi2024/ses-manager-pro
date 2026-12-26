@@ -95,6 +95,12 @@ function renderCards() {
     document.getElementById('closingDetail').innerHTML = '';
 }
 
+/** 明細の操作ボタン。行き先の画面を開けない閲覧者には出さない（#1508）。 */
+function closingAction(menuKey, href, labelKey) {
+    return SES.menu.can(menuKey)
+        ? `<a href="${href}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(SES.i18n.t(labelKey))}</a>` : '-';
+}
+
 function showClosingDetail(key) {
     const s = closingSummary;
     const month = encodeURIComponent(s.month);
@@ -105,11 +111,11 @@ function showClosingDetail(key) {
     const h = (k) => SES.i18n.t(k);
     if (key === 'closing.item.unentered') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.action')];
-        rows = s.unenteredWork.map(r => [r.contractNo, r.engineerName, r.projectName, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
+        rows = s.unenteredWork.map(r => [r.contractNo, r.engineerName, r.projectName, closingAction('work-record', `/work-record?month=${month}`, 'closing.detail.openWorkRecord')]);
     } else if (key === 'closing.item.unconfirmed') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.status'), h('closing.detail.hours'), h('closing.detail.action')];
         numericCols = [4];
-        rows = s.unconfirmedRecords.map(r => [r.contractNo, r.engineerName, r.projectName, workRecordStatusLabel(r.status), r.actualHours, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
+        rows = s.unconfirmedRecords.map(r => [r.contractNo, r.engineerName, r.projectName, workRecordStatusLabel(r.status), r.actualHours, closingAction('work-record', `/work-record?month=${month}`, 'closing.detail.openWorkRecord')]);
     } else if (key === 'closing.item.unbilled') {
         headers = [h('closing.detail.customerEngineer'), h('closing.detail.project'), h('closing.detail.amount'), h('closing.detail.action')];
         let html = `<h5>${SES.escapeHtml(SES.i18n.t(key))}</h5>`;
@@ -126,7 +132,7 @@ function showClosingDetail(key) {
                     <td>${SES.escapeHtml(r.engineerName)}</td>
                     <td>${SES.escapeHtml(r.projectName)}</td>
                     <td class="text-end tabular-nums text-nowrap">¥${Number(r.billingAmount || 0).toLocaleString()}</td>
-                    <td><a href="/invoice?month=${month}&customerId=${encodeURIComponent(g.customerId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.createInvoice'))}</a></td>
+                    <td>${closingAction('invoice', `/invoice?month=${month}&customerId=${encodeURIComponent(g.customerId)}`, 'closing.detail.createInvoice')}</td>
                 </tr>`;
             });
             html += `</tbody></table></div>`;
@@ -136,21 +142,21 @@ function showClosingDetail(key) {
     } else if (key === 'closing.item.unpaidBp') {
         headers = [h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.amount'), h('closing.detail.action')];
         numericCols = [2];
-        rows = s.unpaidBp.map(r => [r.engineerName, r.projectName, r.amount == null ? '-' : '¥' + Number(r.amount).toLocaleString(), `<a href="/invoice?tab=bp-payment&month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openPayment'))}</a>`]);
+        rows = s.unpaidBp.map(r => [r.engineerName, r.projectName, r.amount == null ? '-' : '¥' + Number(r.amount).toLocaleString(), closingAction('invoice', `/invoice?tab=bp-payment&month=${month}`, 'closing.detail.openPayment')]);
     } else if (key === 'closing.item.overdue') {
         headers = [h('closing.detail.invoiceNo'), h('closing.detail.customer'), h('closing.detail.balance'), h('closing.detail.dueDate'), h('closing.detail.action')];
         numericCols = [2];
-        rows = s.overdueInvoices.map(r => [r.invoiceNo, r.customerName, '¥' + Number(r.balance || 0).toLocaleString(), r.dueDate, `<a href="/invoice?invoiceId=${encodeURIComponent(r.invoiceId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.remind'))}</a>`]);
+        rows = s.overdueInvoices.map(r => [r.invoiceNo, r.customerName, '¥' + Number(r.balance || 0).toLocaleString(), r.dueDate, closingAction('invoice', `/invoice?invoiceId=${encodeURIComponent(r.invoiceId)}`, 'closing.detail.remind')]);
     } else if (key === 'closing.item.unaccepted') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.workMonth'), h('closing.detail.status'), h('closing.detail.action')];
-        rows = (s.unaccepted || []).map(r => [r.contractNo, r.engineerName, r.projectName, r.workMonth, acceptanceStatusLabel(r.status), `<a href="/acceptance?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openAcceptance'))}</a>`]);
+        rows = (s.unaccepted || []).map(r => [r.contractNo, r.engineerName, r.projectName, r.workMonth, acceptanceStatusLabel(r.status), closingAction('acceptance', `/acceptance?month=${month}`, 'closing.detail.openAcceptance')]);
     } else if (key === 'closing.item.compliance') {
         // 該当リスク列は最終列(操作)より前のため showClosingDetail の共通ループでエスケープされる。
         // 生HTML(<br>等)は差し込まずプレーンテキストで連結する。
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.risk'), h('closing.detail.action')];
         rows = s.complianceFindings.map(r => [r.contractNo, r.engineerName, r.projectName,
             (r.findings || []).map(f => f.message).join(' / '),
-            `<a href="/compliance" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openDetail'))}</a>`]);
+            closingAction('compliance', `/compliance`, 'closing.detail.openDetail')]);
     }
     let html = `<h5>${SES.escapeHtml(SES.i18n.t(key))}</h5><div class="table-responsive"><table class="table table-sm table-bordered"><thead><tr>`;
     headers.forEach((hdr, i) => html += `<th${numericCols.includes(i) ? ' class="text-end tabular-nums text-nowrap"' : ''}>${SES.escapeHtml(hdr)}</th>`);

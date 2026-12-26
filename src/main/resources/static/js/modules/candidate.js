@@ -434,7 +434,8 @@ function renderCandidateDetail(c) {
     // (design.md 2.2/3章: converted済みなら再度の変換は行わない)
     $('#btn-convert-engineer').toggleClass('d-none', !(c.currentStage === '入社' && !c.convertedEngineerId));
     $('#btn-ingest-resume').toggleClass('d-none',
-        !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId));
+        !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId
+            && SES.menu.can('resume-ingestion')));
     // 内定になったら「労働条件を作る」への導線を出す（#1257。カードがある管理者・HRだけ）。
     // 労働条件の一覧を読み終わる前に判定すると、確定済みでも「無い」になって
     // 案内が出てしまうため、読み込み完了を待ってから判定する（#1333）。

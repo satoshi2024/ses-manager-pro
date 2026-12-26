@@ -102,6 +102,7 @@ function makeSandbox() {
       info(m) { toasts.push(['info', m]); }
     },
     SES: {
+        menu: { can: () => true },
       escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
       i18n: { t: i18nT }
     },

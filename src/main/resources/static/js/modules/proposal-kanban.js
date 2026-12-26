@@ -433,10 +433,10 @@ function createKanbanCard(item) {
                         onclick="event.stopPropagation(); openSkillSheetModal(${item.id})">
                     <i class="bi bi-file-earmark-person"></i>
                 </button>
-                <button class="btn btn-sm btn-link text-warning p-0 ms-2 tap-target-32" title="${SES.i18n.t('quotation.btn.new', '見積作成')}"
+                ${SES.menu.can('quotation') ? `<button class="btn btn-sm btn-link text-warning p-0 ms-2 tap-target-32" title="${SES.i18n.t('quotation.btn.new', '見積作成')}"
                         onclick="event.stopPropagation(); location.href='/quotation?fromProposal=${item.id}'">
                     <i class="bi bi-file-earmark-ruled"></i>
-                </button>
+                </button>` : ''}
             </div>
         </div>
     `;
