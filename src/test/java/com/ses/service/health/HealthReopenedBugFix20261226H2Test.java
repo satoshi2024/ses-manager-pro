@@ -223,7 +223,7 @@ class HealthReopenedBugFix20261226H2Test {
         StressCheckRound round = roundWithTarget();
         authenticate(operator);
         var report = healthService.stressReport(round.getId());
-        assertEquals("6の2", report.formNumber());
+        assertEquals("6の3", report.formNumber());
         assertEquals(2026, report.fiscalYear());
         assertNotNull(report.asOfDate());
         assertEquals(1, report.enrolledCount());

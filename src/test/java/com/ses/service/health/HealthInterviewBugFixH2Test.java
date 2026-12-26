@@ -229,6 +229,26 @@ class HealthInterviewBugFixH2Test {
                 Long.class, worker.getId()), "月・時間の無い別の記録が増えない");
     }
 
+    /** PR #1486 review 低2: 古い月の知らせ済み記録へ今の申出を付けず、新しい記録を作る。 */
+    @Test
+    void 古い月の記録しか無い申出は新しい記録になる() {
+        DoctorInterview old = new DoctorInterview();
+        old.setWorkerId(worker.getId());
+        old.setTriggerType("LONG_HOURS");
+        old.setTargetMonth(YearMonth.now().minusYears(1).atDay(1));
+        old.setExcessMinutes(61);
+        DoctorInterview savedOld = healthService.saveInterview(old, null);
+        healthService.notifyInterview(savedOld.getId());
+
+        authenticate(workerUser);
+        DoctorInterview requested = healthService.requestOwnInterview(null, "LONG_HOURS", null);
+        org.junit.jupiter.api.Assertions.assertNotEquals(savedOld.getId(), requested.getId(),
+                "1年前の月の記録へ申出が付かない");
+        assertEquals(1, requested.getRequestedFlag());
+        DoctorInterview oldAfter = healthService.requireInterview(savedOld.getId());
+        assertEquals("NOTIFIED", oldAfter.getStatus(), "古い記録は申出ありにならない");
+    }
+
     /** #1415・#1416: 前の段が無い保存は断り、状態は送られた値ではなくサーバーが決める。 */
     @Test
     void 段の順序を守り状態はサーバーが決める() {

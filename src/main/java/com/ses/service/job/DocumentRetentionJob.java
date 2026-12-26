@@ -118,7 +118,8 @@ public class DocumentRetentionJob {
      * <p>請求書・契約書等は生成時に確定するよう直したが、修正前に作られた文書は
      * DRAFT・保存期限NULLのまま残り、廃棄候補に永遠に抽出されない。退職済み要員への
      * 労働条件通知書も、確定済み・期限NULLのまま残った分がある。対象種別に限って
-     * {@code confirmIfDraft} を呼び直し、確定と期限算出（契約終了日・退職日から）を
+     * {@code confirmIfDraftForRetentionJob}（文書行のtenantを渡すjob専用入口）を呼び直し、
+     * 確定と期限算出（契約終了日・退職日から）を
      * 補う。起算日がまだ無い文書（在職中・契約終了日未登録）は期限NULLのまま残り、
      * 翌日以降の実行で再計算される。1文書の失敗で残りを止めない。</p>
      */
@@ -136,7 +137,7 @@ public class DocumentRetentionJob {
         int failedCount = 0;
         for (Document doc : targets) {
             try {
-                documentService.confirmIfDraft(doc.getId());
+                documentService.confirmIfDraftForRetentionJob(doc.getTenantId(), doc.getId());
             } catch (RuntimeException failure) {
                 failedCount++;
                 log.warn("[保存期限ジョブ] 確定・保存期限の補完に失敗したため次の文書へ進みます: documentId={} exceptionType={}",

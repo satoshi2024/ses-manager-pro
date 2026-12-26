@@ -491,14 +491,6 @@ public class GlobalControllerAdvice {
     }
 
     /**
-     * サイドバーに表示するロール名。
-     *
-     * <p>テンプレートから {@code principal.authorities} を直接出すと "[ROLE_管理者]" のような
-     * 内部表現がそのまま画面に出てしまう。かといって principal の具象型(LoginUser)に依存すると、
-     * principal が素の UserDetails であるテストスライス等で テンプレート評価が落ちる。
-     * ここで権限名から接頭辞を外した表示用の文字列を用意し、テンプレートは型に依存しないようにする。
-     */
-    /**
      * ロール判定用の生ロール名（表示言語で変わらない。#1316・#1475）。
      * {@code currentRoleName} は表示用に翻訳されるため、テンプレートやJSで
      * 「要員」等の文字列と比較すると非日本語画面で判定が外れる。判定にはこちらを使う。
@@ -516,6 +508,14 @@ public class GlobalControllerAdvice {
                 .orElse("");
     }
 
+    /**
+     * サイドバーに表示するロール名。
+     *
+     * <p>テンプレートから {@code principal.authorities} を直接出すと "[ROLE_管理者]" のような
+     * 内部表現がそのまま画面に出てしまう。かといって principal の具象型(LoginUser)に依存すると、
+     * principal が素の UserDetails であるテストスライス等で テンプレート評価が落ちる。
+     * ここで権限名から接頭辞を外した表示用の文字列を用意し、テンプレートは型に依存しないようにする。
+     */
     @ModelAttribute("currentRoleName")
     public String currentRoleName(Authentication authentication) {
         String role = currentRoleCode(authentication);
