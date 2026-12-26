@@ -708,6 +708,8 @@
                 + '<div class="col-md-3"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.document.upload')) + '</button></div></form>');
             $('#healthDetail').html(html);
             captureDetail();
+            var itemBaseline = {};
+            keepItemBaseline();
             // 一覧の「編集」からは詳細まで動く（#1390）。保存後の読み直しでは動かさない。
             if (scrollToDetail) {
                 document.getElementById('healthDetail').scrollIntoView({block: 'start'});
@@ -720,9 +722,18 @@
                     ok(r, function (defs) {
                         currentDefs = defs || [];
                         $('#ckItems').html(itemTable(currentDefs, entered));
+                        keepItemBaseline();
                     });
                 });
             });
+            /** 項目の表を作り直しても、開いた時の値を基準にして入力途中かを見る（#1463）。 */
+            function keepItemBaseline() {
+                document.querySelectorAll('#ckItems input, #ckItems select').forEach(function (el) {
+                    var key = Object.keys(el.dataset).map(function (name) { return name + ':' + el.dataset[name]; }).join();
+                    if (!(key in itemBaseline)) { itemBaseline[key] = controlValue(el); }
+                    detailBaseline.set(el, itemBaseline[key]);
+                });
+            }
             var ownFields = [$('#checkupForm')[0], $('#ckItems')[0]];
             $('#ckSave').on('click', function () { guardDetail(saveCheckup, ownFields); });
             function saveCheckup() {

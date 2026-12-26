@@ -315,6 +315,23 @@ async function main() {
     assert.ok(env.jqStub('#lc-missing').textValue.startsWith('確定に足りない項目: 6件'),
       env.jqStub('#lc-missing').textValue);
 
+    // 更新の上限を新しく付けた・短くした版は、説明した日もサーバーが必須にする。
+    const tightened = (previousLimit, limit) => {
+      const e = makeSandbox();
+      e.run('labor-condition.js');
+      e.runReady();
+      const fixed = { ...item, termType: 'FIXED_TERM', contractEndDate: '2028-03-31' };
+      e.respond('/api/labor-conditions?engineerId=', { canEdit: true, dispatchDifferences: [],
+        items: [{ ...fixed, ...limit }, { ...fixed, id: 7, previousId: null, ...previousLimit }] });
+      e.sandbox.LaborConditionCard.openEdit(5);
+      return !e.jqStub('#lc-missing').textValue.startsWith('確定に必須の項目は');
+    };
+    const count = n => ({ renewalLimitType: 'COUNT', renewalLimitValue: n });
+    assert.strictEqual(tightened({}, count(3)), true, '新しい上限は説明した日が必須');
+    assert.strictEqual(tightened(count(5), count(3)), true, '短くした上限も必須');
+    assert.strictEqual(tightened(count(3), count(3)), false, '変えなければ必須でない');
+    assert.strictEqual(tightened({}, { ...count(3), renewalLimitExplanationDate: '2027-03-01' }), false, '入れれば足りる');
+
     const withEntity = makeSandbox();
     withEntity.sandbox.document.createElement = () => ({ value: '', textContent: '', dataset: {} });
     const s2 = withEntity.element('lc-legalEntityId');

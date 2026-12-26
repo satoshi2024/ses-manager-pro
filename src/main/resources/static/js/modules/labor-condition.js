@@ -119,7 +119,19 @@
         if (reason !== 'CHANGE' && reason !== 'MIGRATION') names.push('contractConclusionDate');
         if (formValue('termType') === 'FIXED_TERM') names.push('contractEndDate');
         if (!formValue('weeklyScheduledHours')) names.push('workStartTime', 'workEndTime');
+        if (renewalLimitTightened()) names.push('renewalLimitExplanationDate');
         return names;
+    }
+
+    /** 前の版より更新の上限を新しく付けた・短くしたか（サーバーの renewalLimitTightened と揃える）。 */
+    function renewalLimitTightened() {
+        const previous = editingPreviousId != null ? itemsById[editingPreviousId] : null;
+        const type = formValue('renewalLimitType');
+        if (!previous || !type || type === 'NONE') return false;
+        if (!previous.renewalLimitType || previous.renewalLimitType === 'NONE') return true;
+        const value = formValue('renewalLimitValue');
+        return previous.renewalLimitType === type && previous.renewalLimitValue != null
+            && value !== '' && Number(value) < Number(previous.renewalLimitValue);
     }
 
     /** 今の選び方では使わない欄か。 */
@@ -139,12 +151,13 @@
 
     /** 使わない欄を隠す。値が入っている欄は、気付かずに保存されないよう隠さない。 */
     function updateVisibility() {
+        const required = requiredFields();
         const shown = {};
         let section = null;
         FIELDS.forEach(function (f) {
             const start = SECTIONS.find(function (s) { return s.from === f.name; });
             if (start) section = start.id;
-            const hidden = notApplicable(f.name) && !formValue(f.name);
+            const hidden = notApplicable(f.name) && !formValue(f.name) && required.indexOf(f.name) < 0;
             $('#lc-field-' + f.name).toggleClass('d-none', hidden);
             if (!hidden) shown[section] = true;
         });
