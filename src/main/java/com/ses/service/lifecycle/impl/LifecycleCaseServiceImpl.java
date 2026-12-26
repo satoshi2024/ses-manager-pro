@@ -549,7 +549,10 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                         (left, right) -> left));
 
         // 起票時に補った課題（#1353）はテンプレート定義に無いため、最後に並べる。
-        stepOrderByTaskCode.putIfAbsent("LABOR_CONDITION_NOTICE_DELIVERY", Integer.MAX_VALUE);
+        // 画面の順序列には整数の最大値を出さず、定義の最大の次の刻み（+10）を出す（#1478）。
+        int nextStepOrder = stepOrderByTaskCode.values().stream()
+                .mapToInt(Integer::intValue).max().orElse(0) + 10;
+        stepOrderByTaskCode.putIfAbsent("LABOR_CONDITION_NOTICE_DELIVERY", nextStepOrder);
 
         int total = 0;
         int completed = 0;

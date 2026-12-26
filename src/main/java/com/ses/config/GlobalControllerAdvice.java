@@ -498,17 +498,27 @@ public class GlobalControllerAdvice {
      * principal が素の UserDetails であるテストスライス等で テンプレート評価が落ちる。
      * ここで権限名から接頭辞を外した表示用の文字列を用意し、テンプレートは型に依存しないようにする。
      */
-    @ModelAttribute("currentRoleName")
-    public String currentRoleName(Authentication authentication) {
+    /**
+     * ロール判定用の生ロール名（表示言語で変わらない。#1316・#1475）。
+     * {@code currentRoleName} は表示用に翻訳されるため、テンプレートやJSで
+     * 「要員」等の文字列と比較すると非日本語画面で判定が外れる。判定にはこちらを使う。
+     */
+    @ModelAttribute("currentRoleCode")
+    public String currentRoleCode(Authentication authentication) {
         if (authentication == null) {
             return "";
         }
-        String role = authentication.getAuthorities().stream()
+        return authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .filter(a -> a.startsWith("ROLE_"))
                 .map(a -> a.substring("ROLE_".length()))
                 .findFirst()
                 .orElse("");
+    }
+
+    @ModelAttribute("currentRoleName")
+    public String currentRoleName(Authentication authentication) {
+        String role = currentRoleCode(authentication);
         // 既知ロールは表示言語に合わせる（#458）。未知のロール名・MessageSource不在時は原文のまま。
         String key = switch (role) {
             case "管理者" -> "user.role.admin";

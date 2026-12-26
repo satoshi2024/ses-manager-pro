@@ -561,6 +561,70 @@ class DocumentServiceImplTest {
         assertNull(result, "CLOSED_AT起算日が未確定の場合はnullを返さなければならない");
     }
 
+    /** #1470: 契約書（CLOSED_AT）はリンク先契約の終了日+保存年数が保存期限になる。 */
+    @Test
+    void computeRetentionUntil_closedAt_契約終了日から起算する() {
+        Document doc = new Document();
+        doc.setId(31L);
+        doc.setTenantId("default");
+        doc.setDocumentType("CONTRACT");
+        doc.setTransactionDate(LocalDate.of(2026, 4, 1));
+
+        DocumentType type = new DocumentType();
+        type.setCode("CONTRACT");
+        type.setRetentionYears(10);
+        type.setRetentionStartRule("CLOSED_AT");
+        when(documentTypeMapper.selectActiveByCode(anyString())).thenReturn(type);
+
+        DocumentLink link = new DocumentLink();
+        link.setDocumentId(31L);
+        link.setTargetType("CONTRACT");
+        link.setTargetId(7L);
+        when(documentLinkMapper.selectByDocumentAndTargetForUpdate(31L, "CONTRACT")).thenReturn(link);
+        com.ses.mapper.ContractMapper contractMapper = mock(com.ses.mapper.ContractMapper.class);
+        com.ses.entity.Contract contract = new com.ses.entity.Contract();
+        contract.setId(7L);
+        contract.setTenantId("default");
+        contract.setEndDate(LocalDate.of(2027, 3, 31));
+        when(contractMapper.selectById(7L)).thenReturn(contract);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "contractMapper", contractMapper);
+
+        assertEquals(LocalDate.of(2037, 3, 31), sut.computeRetentionUntil(doc));
+    }
+
+    /** #1471: 労働条件通知書のlinkはlocking readで読む（登録直後のsnapshotで見えない対策）。 */
+    @Test
+    void computeRetentionUntil_resignationDate_linkをlockingReadで読む() {
+        Document doc = new Document();
+        doc.setId(32L);
+        doc.setTenantId("default");
+        doc.setDocumentType("LABOR_CONDITION_NOTICE");
+
+        DocumentType type = new DocumentType();
+        type.setCode("LABOR_CONDITION_NOTICE");
+        type.setRetentionYears(5);
+        type.setRetentionStartRule("RESIGNATION_DATE");
+        when(documentTypeMapper.selectActiveByCode(anyString())).thenReturn(type);
+
+        DocumentLink link = new DocumentLink();
+        link.setDocumentId(32L);
+        link.setTargetType("ENGINEER");
+        link.setTargetId(11L);
+        when(documentLinkMapper.selectByDocumentAndTargetForUpdate(32L, "ENGINEER")).thenReturn(link);
+        com.ses.mapper.EngineerMapper engineerMapper = mock(com.ses.mapper.EngineerMapper.class);
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setId(11L);
+        engineer.setTenantId("default");
+        engineer.setResignedAt(LocalDate.of(2026, 12, 25));
+        when(engineerMapper.selectById(11L)).thenReturn(engineer);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                sut, "engineerMapperForRetention", engineerMapper);
+
+        assertEquals(LocalDate.of(2031, 12, 25), sut.computeRetentionUntil(doc));
+        verify(documentLinkMapper).selectByDocumentAndTargetForUpdate(32L, "ENGINEER");
+        verify(documentLinkMapper, never()).selectOne(any());
+    }
+
     @Test
     void verifyIntegrity_hashMismatch_returnsMismatchFinding() {
         Document document = new Document();
