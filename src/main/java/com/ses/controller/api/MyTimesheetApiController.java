@@ -176,9 +176,8 @@ public class MyTimesheetApiController {
         if (!"提出済".equals(w.getStatus()) && !"確定".equals(w.getStatus())) {
             throw BusinessException.of("error.workRecord.submittedEdit");
         }
-        java.util.Locale target = (lang != null && !lang.isBlank())
-                ? java.util.Locale.forLanguageTag(lang)
-                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        java.util.Locale target = com.ses.common.i18n.LocaleParam.parse(lang,
+                locale != null ? locale : java.util.Locale.JAPANESE);
         byte[] bytes = timesheetPdfService.generate(workRecordId, target);
         String fileName = "作業報告書_" + workRecordId + ".pdf";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");

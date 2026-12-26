@@ -461,6 +461,9 @@ public class InterviewServiceImpl implements InterviewService {
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, version);
         if (!"CONFIRMED".equals(schedule.getStatus())) throw invalidTransition(schedule, "DONE");
+        if (resultMemo != null && resultMemo.length() > 2000) {
+            throw BusinessException.of(400, "error.interview.resultMemoTooLong");
+        }
         if (resultMemo != null) schedule.setResultMemo(resultMemo);
         transition(schedule, "DONE", version, false);
         syncOneOnOne(schedule, "実施済");
@@ -618,6 +621,13 @@ public class InterviewServiceImpl implements InterviewService {
         }
         if (s.getMeetingUrl() != null && s.getMeetingUrl().length() > 1000) {
             throw BusinessException.of(400, "error.interview.meetingUrlTooLong");
+        }
+        // メモ（notes alias含む）は2000文字まで。長文を保存・履歴summary超過の500にしない（#1445）。
+        if (s.getInternalMemo() != null && s.getInternalMemo().length() > 2000) {
+            throw BusinessException.of(400, "error.interview.internalMemoTooLong");
+        }
+        if (s.getResultMemo() != null && s.getResultMemo().length() > 2000) {
+            throw BusinessException.of(400, "error.interview.resultMemoTooLong");
         }
         if (s.getStartAt() == null) throw BusinessException.of(400, "error.interview.startRequired");
         if (s.getEndAt() == null || !s.getEndAt().isAfter(s.getStartAt())) {

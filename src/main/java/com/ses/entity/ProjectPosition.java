@@ -65,6 +65,7 @@ public class ProjectPosition extends BaseEntity {
     /** 必須/歓迎skillのJSON配列（例: ["Java","Spring"]）。明示nullでクリア可（#1165）。 */
     @Setter(AccessLevel.NONE)
     @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    @Size(max = 2000, message = "error.staffing.validation.skillsJsonTooLong")
     private String skillsJson;
 
     /** 単価帯下限（円/月）。明示nullでクリア可（#1166）。 */
@@ -111,7 +112,8 @@ public class ProjectPosition extends BaseEntity {
     @Size(max = 20, message = "error.staffing.validation.priorityTooLong")
     private String priority;
 
-    /** 状態（serviceの状態機械が管理するためentity側では必須検証しない） */
+    /** 状態（serviceの状態機械が管理するためentity側では必須検証しない。status VARCHAR(20)超過は400。#1445） */
+    @Size(max = 20, message = "error.staffing.validation.statusTooLong")
     private String status;
 
     /** 楽観ロック */

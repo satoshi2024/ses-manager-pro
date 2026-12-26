@@ -107,16 +107,48 @@
         {value: 'OTHER', label: 'interview.participantType.OTHER', url: null}
     ];
     const participantOptions = {};
+    // 候補者を見られない人（マネージャー等）には候補者の選択肢が403で返る（#1435）。
+    // 画面を開いただけで権限エラーを出さず、その種別は新しい行の選択肢から外す。
+    const unavailableParticipantTypes = new Set();
 
     function loadParticipantOptions() {
         PARTICIPANT_TYPES.forEach(type => {
             if (!type.url) return;
-            SES.api.get(type.url).then(rows => {
+            SES.api.get(type.url, {}, {suppressForbiddenToast: true}).then(rows => {
                 participantOptions[type.value] = (rows || []).map(r => ({
                     id: r.id, name: r.name || r.realName || r.username || String(r.id)
                 }));
                 document.querySelectorAll('.iv-participant-row').forEach(fillPersonOptions);
-            }).catch(() => { participantOptions[type.value] = []; });
+            }).catch(e => {
+                participantOptions[type.value] = [];
+                if (e && e.status === 403) {
+                    unavailableParticipantTypes.add(type.value);
+                    removeUnavailableParticipantTypes();
+                }
+            });
+        });
+    }
+
+    // 403が返る前に作られた行からも、使えない種別を外す。既にその種別の人が
+    // 入っている行（既存の面談の編集）では、参加者を消さないよう選択肢を残す。
+    function removeUnavailableParticipantTypes() {
+        document.querySelectorAll('.iv-participant-row').forEach(row => {
+            const typeSelect = row.querySelector('.iv-participant-type');
+            const personSelect = row.querySelector('.iv-participant-person');
+            unavailableParticipantTypes.forEach(value => {
+                if (typeSelect.value === value && personSelect.value) return;
+                const option = Array.from(typeSelect.options)
+                    .find(o => o.value === value);
+                if (option) option.remove();
+                if (typeSelect.value === value) {
+                    const first = PARTICIPANT_TYPES.find(type =>
+                        !unavailableParticipantTypes.has(type.value));
+                    typeSelect.value = first ? first.value : 'OTHER';
+                    personSelect.value = '';
+                    personSelect.dataset.currentLabel = '';
+                    fillPersonOptions(row);
+                }
+            });
         });
     }
 
@@ -144,9 +176,13 @@
         p = p || {};
         const row = document.createElement('div');
         row.className = 'row g-2 mb-2 iv-participant-row';
-        const typeOptions = PARTICIPANT_TYPES.map(type =>
-            `<option value="${type.value}"${type.value === p.participantType ? ' selected' : ''}>`
-            + SES.escapeHtml(SES.i18n.t(type.label, type.value)) + '</option>').join('');
+        // 使えない種別は新しい行に出さない。既存の参加者の種別だけは残す。
+        const typeOptions = PARTICIPANT_TYPES
+            .filter(type => !unavailableParticipantTypes.has(type.value)
+                || type.value === p.participantType)
+            .map(type =>
+                `<option value="${type.value}"${type.value === p.participantType ? ' selected' : ''}>`
+                + SES.escapeHtml(SES.i18n.t(type.label, type.value)) + '</option>').join('');
         row.innerHTML = `<div class="col-md-3"><select class="form-select bg-dark border-secondary text-light iv-participant-type">${typeOptions}</select></div>`
             + '<div class="col-md-5"><select class="form-select bg-dark border-secondary text-light iv-participant-person"></select>'
             + `<input maxlength="200" class="form-control bg-dark border-secondary text-light iv-participant-name d-none" value="${SES.escapeHtml(p.participantType === 'OTHER' ? (p.displayName || '') : '')}"></div>`

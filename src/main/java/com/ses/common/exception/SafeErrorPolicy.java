@@ -199,6 +199,31 @@ public final class SafeErrorPolicy {
             "allowanceAmount", "allowanceFixedOvertimeHours", "holidayPremiumRate",
             "lateNightPremiumRate", "retirementAge", "specialExceptionType");
 
+    /**
+     * 長さ超過（error.validation.fieldTooLong）の項目名。差し込み値は画面のラベルの
+     * message key（サーバ固定の語彙）だけで、利用者入力は含まない。表示時に項目名へ
+     * 利用者の言語で解決し、内部のfield名（vendorName等）を出さない。未知のkeyは
+     * 項目名にせず「入力値」に倒す。keyの正本は HealthServiceImpl の
+     * requireFieldMaxLength と LaborConditionServiceImpl の requireTemplateMaxLength。
+     */
+    private static final Set<String> KNOWN_FIELD_LABEL_KEYS = Set.of(
+            // 健康管理（事業場・健診・面接指導・ストレスチェック・集団分析）
+            "health.field.name", "health.field.address", "health.field.industry",
+            "health.field.physician", "health.field.physicianAffiliation", "health.field.referral",
+            "health.field.status", "health.field.checkupType", "health.field.restrictionNote",
+            "health.field.doctorOpinion", "health.field.measure", "health.field.item",
+            "health.field.triggerType", "health.field.opinionMethod", "health.field.vendor",
+            "health.field.implementer", "health.field.qualification", "health.field.resultCustodian",
+            "health.field.groupName", "health.field.improvementNote",
+            // 労働条件の法人ひな型
+            "laborTemplate.name", "laborCondition.wageClosingDay", "laborCondition.wagePaymentDay",
+            "laborCondition.wagePaymentMethod", "laborCondition.holidaysDetail",
+            "laborCondition.leaveDetail", "laborCondition.retirementDetail",
+            "laborCondition.continuedEmploymentDetail", "laborCondition.dismissalGroundsDetail",
+            "laborCondition.consultationContactDetail",
+            "laborCondition.explanationRequestContactDetail", "laborCondition.workRulesLocation",
+            "laborCondition.socialInsuranceDetail", "laborCondition.employmentInsuranceDetail");
+
     private static final Pattern IMPORT_CSV_NUMBER = Pattern.compile("[0-9]{1,10}");
     private static final Pattern IMPORT_CSV_HEADER =
             Pattern.compile("[\\p{L}\\p{N}\\p{M}_.:\\-/()（）・ ]{1,64}");
@@ -278,7 +303,8 @@ public final class SafeErrorPolicy {
             Map.entry("error.survey.invalidAnswerForQuestion", java.util.List.of(ARG_LABEL)),
             Map.entry("error.mail.unresolvedVariables", java.util.List.of(ARG_VARIABLE_LIST)),
             Map.entry("error.emailTemplate.unknownVariable", java.util.List.of(ARG_VARIABLE_LIST)),
-            // 入力検証（#1437）。差し込み値はサーバ固定の項目codeと上限文字数（数値）だけ。
+            // 入力検証（#1437）。fieldInvalidはサーバ固定の項目code、fieldTooLongは
+            // 画面ラベルのmessage key（KNOWN_FIELD_LABEL_KEYSで項目名へ解決）と上限文字数だけ。
             Map.entry("error.validation.fieldInvalid", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.validation.fieldTooLong", java.util.List.of(ARG_CODE_LIST)));
 
@@ -297,7 +323,9 @@ public final class SafeErrorPolicy {
             "error.health.csvDuplicateWorkerDetail", "行番号と対象者IDのみ",
             "error.health.csvWorkerNotFound", "行番号と対象者IDのみ",
             "error.health.csvWorkerIneligible", "行番号と対象者IDのみ",
-            "error.health.csvCompleted", "行番号と対象者IDのみ");
+            "error.health.csvCompleted", "行番号と対象者IDのみ",
+            // 外部要員メール取込の重複（#1447）。引数は既存ジョブID（Long）だけ。
+            "error.bpAvailabilityIngestion.duplicate", "既存ジョブIDのみ");
 
     /** 数値だけのkeyの引数を数値へ寄せる。数字だけの文字列は読み直し、他は0（元の値は出さない）。 */
     private static Number parseNumericArg(Object arg) {
@@ -511,6 +539,10 @@ public final class SafeErrorPolicy {
                     safeArgs = laborConditionFieldArgs(exception, source, locale);
                 }
                 if (safeArgs == null) {
+                    safeArgs = fieldTooLongArgs(exception.getMessageKey(), exception.getArgs(),
+                            source, locale);
+                }
+                if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
@@ -631,6 +663,9 @@ public final class SafeErrorPolicy {
                 Object[] raw = new Object[parts.length - 1];
                 System.arraycopy(parts, 1, raw, 0, raw.length);
                 args = interviewStatusArgs(key, raw, source, locale);
+                if (args == null) {
+                    args = fieldTooLongArgs(key, raw, source, locale);
+                }
                 if (args == null) {
                     args = safeArgs(key, raw);
                 }
@@ -901,6 +936,30 @@ public final class SafeErrorPolicy {
             }
         }
         return new Object[]{labels.isEmpty() ? "入力値" : String.join("、", labels)};
+    }
+
+    /**
+     * 長さ超過の差し込み値を、既知の画面ラベルkeyの項目名と上限文字数へ解決する。
+     * 対象keyでない場合は null（通常の safeArgs へ）。未知のkey・内部のfield名は
+     * そのまま出さず「入力値」に倒す。上限は保存形式から読み直した数字文字列も
+     * 数値へ戻す（文言の {1,number,#} が文字列で整形失敗しないため）。
+     */
+    private static Object[] fieldTooLongArgs(String messageKey, Object[] args,
+                                             org.springframework.context.MessageSource source,
+                                             java.util.Locale locale) {
+        if (!"error.validation.fieldTooLong".equals(messageKey)) {
+            return null;
+        }
+        Object labelKey = args == null || args.length == 0 ? null : args[0];
+        String label = labelKey instanceof String key && KNOWN_FIELD_LABEL_KEYS.contains(key)
+                ? source.getMessage(key, null, null,
+                        locale == null ? java.util.Locale.getDefault() : locale)
+                : null;
+        Object max = args == null || args.length < 2 ? 0 : args[1];
+        if (!(max instanceof Number)) {
+            max = parseNumericArg(max);
+        }
+        return new Object[]{label == null || label.isBlank() ? "入力値" : label, max};
     }
 
     private static Object[] safeArgs(String messageKey, Object[] args) {

@@ -1108,6 +1108,7 @@ CREATE TABLE t_bp_availability_ingestion (
   error_message         VARCHAR(500),
   converted_availability_id BIGINT,
   review_note           VARCHAR(500),
+  content_hash          CHAR(64),
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,

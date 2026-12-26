@@ -459,11 +459,19 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateComplianceApplicability(Long id, String applicability, String note, Long operatorUserId) {
+        // 適用区分は既知の3値（または未確認=null/空）だけ。長文・未知値を
+        // VARCHAR(50)超過の500や不正値の保存にしない（#1445）。
+        String normalizedApplicability = applicability == null || applicability.isBlank()
+                ? null : applicability.trim();
+        if (normalizedApplicability != null && !java.util.Set.of(
+                "FREELANCE_ACT", "SUBCOMMITTEE_ACT", "EXEMPT").contains(normalizedApplicability)) {
+            throw BusinessException.of(400, "error.bpCompany.validation.complianceApplicabilityInvalid");
+        }
         BpCompany existing = this.getById(id);
         if (existing == null) {
             throw new BusinessException(404, "対象BP会社が見つかりません");
         }
-        existing.setComplianceApplicability(applicability);
+        existing.setComplianceApplicability(normalizedApplicability);
         existing.setApplicabilityNote(note);
         existing.setApplicabilityCheckedBy(operatorUserId);
         existing.setApplicabilityCheckedAt(LocalDateTime.now());

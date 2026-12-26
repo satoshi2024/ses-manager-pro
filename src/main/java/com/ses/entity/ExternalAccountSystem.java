@@ -45,5 +45,7 @@ public class ExternalAccountSystem extends BaseEntity {
      * 有効フラグ: 1=有効, 0=無効
      */
     @Builder.Default
+    @jakarta.validation.constraints.Min(value = 0, message = "error.externalAccount.validation.isActiveInvalid")
+    @jakarta.validation.constraints.Max(value = 1, message = "error.externalAccount.validation.isActiveInvalid")
     private Integer isActive = 1;
 }
