@@ -82,7 +82,7 @@
 
 ### 1.0 prod 必須設定（無い・形式が違うとアプリが起動しない。一覧の正本）
 
-`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能スイッチには関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `rule`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。42 は欠番である（緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` は画面「機能の開放」と共に撤去した）。
+`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能スイッチには関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。カレンダー連携を使う場合（`CALENDAR_GOOGLE_ENABLED=true` または `CALENDAR_MICROSOFT_ENABLED=true`）は、49（未設定時は30 `FREEE_TOKEN_ENCRYPTION_KEY`）の暗号鍵が32文字以上・非開発用値でなければ起動しない（#1481）。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `rule`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。42 は欠番である（緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` は画面「機能の開放」と共に撤去した）。
 
 - 一覧はコードを走査して作った（FINAL-FIX、2026-11-17）。走査した出処は3つ: prod profile の validator の必須項目、`@Value` のうち既定値が空・開発用で prod では拒否されるもの、`application-prod.yml` の `${...}` のうち既定値が空で prod では拒否されるもの。
 - 既定値を全く持たない `@Value` と、既定値の無い `application-prod.yml` の `${...}` は、どちらも0件だった。どの項目も空か開発用の既定値を持つため、Spring の解決では止まらない。止めるのは validator である。
@@ -189,15 +189,20 @@
 | 27 | `FREEE_CLIENT_ID`（`freee.client-id`） | freee会計・給与のOAuth client | 空でなく `dummy-client-id` でない | × | `application.yml`、`FreeeAccountingProvider.java:79-107`、`FreeeIntegrationServiceImpl.java:199-221` |
 | 28 | `FREEE_CLIENT_SECRET`（`freee.client-secret`） | 同上 | 空でなく `dummy-client-secret` でない | 〇 | `application.yml`、同上 |
 | 29 | `FREEE_REDIRECT_URI`（`freee.redirect-uri`） | OAuthのredirect URI | HTTPS | × | `application-prod.yml`、`FreeeIntegrationServiceImpl.java:199-221` |
-| 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.token.encryption-key` を設定しなければ同じ鍵を使う | `change-me` で始まらない十分な長さの乱数 | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
+| 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.token.encryption-key` を設定しなければ同じ鍵を使う。カレンダー連携の鍵（49）が未設定のときはそちらにも使われる | **32文字以上**で、`change-me`・`dev-only` で始まらない乱数。32文字未満・開発用既定値では prod は起動しない（#1481。短い鍵で動いている環境は更新前に鍵を替えること） | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
 
-**面談カレンダー連携を使う場合だけ設定**（#1256。`CALENDAR_GOOGLE_ENABLED` / `CALENDAR_MICROSOFT_ENABLED` の既定はどちらも `false` で、無くても起動する。起動時fail-fastは無い）
+**面談カレンダー連携を使う場合だけ設定**（#1256。`CALENDAR_GOOGLE_ENABLED` / `CALENDAR_MICROSOFT_ENABLED` の既定はどちらも `false` で、無くても起動する。ただしどちらかを有効にした場合、暗号鍵（49）が弱いと prod は起動しない。#1481）
 
 - Google: `CALENDAR_GOOGLE_ENABLED=true` と `CALENDAR_GOOGLE_CLIENT_ID`・`CALENDAR_GOOGLE_CLIENT_SECRET`（secret）・`CALENDAR_GOOGLE_REDIRECT_URI`（`https://<host>/integrations/calendar/google/callback`）。scopeは `calendar.app.created` と `calendar.events.freebusy` のみ。社内利用（Internal）なら審査不要。
-- Microsoft: `CALENDAR_MICROSOFT_ENABLED=true` と `CALENDAR_MICROSOFT_CLIENT_ID`・`CALENDAR_MICROSOFT_CLIENT_SECRET`（secret）・`CALENDAR_MICROSOFT_REDIRECT_URI`（`https://<host>/integrations/calendar/microsoft/callback`）・任意で `CALENDAR_MICROSOFT_TENANT`。委任許可 `Calendars.ReadBasic` / `Calendars.ReadWrite`。
-- `CALENDAR_TOKEN_ENCRYPTION_KEY`（secret）: 利用者tokenの暗号鍵。未設定時は `FREEE_TOKEN_ENCRYPTION_KEY` を使う。
+- Microsoft: `CALENDAR_MICROSOFT_ENABLED=true` と `CALENDAR_MICROSOFT_CLIENT_ID`・`CALENDAR_MICROSOFT_CLIENT_SECRET`（secret）・`CALENDAR_MICROSOFT_REDIRECT_URI`（`https://<host>/integrations/calendar/microsoft/callback`）・任意で `CALENDAR_MICROSOFT_TENANT`（既定 `common`。CloudFormation では `30-app.yaml` の `CalendarMicrosoftTenant` parameter で指定する。単一tenantの Entra ID だけを許可する場合は tenant ID か domain を書く）。委任許可 `Calendars.ReadBasic` / `Calendars.ReadWrite`。
+
+| # | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |
+|---|---|---|---|---|---|
+| 49 | `CALENDAR_TOKEN_ENCRYPTION_KEY` | カレンダー連携の利用者tokenの暗号鍵。未設定時は `FREEE_TOKEN_ENCRYPTION_KEY`（30）を使う | prodで Google/Microsoft のどちらかを有効にする場合、**32文字以上**で `change-me`・`dev-only` で始まらない乱数。空・32文字未満・開発用既定値では起動しない（#1481） | 〇 | `CalendarConnectionServiceImpl.java`（`validateEncryptionKeyForProd`） |
+
 - `APP_BASE_URL`: 購読URL（`/calendar/feed/<token>.ics`）の組み立てに使う公開URL。**本番の雛形（task definition・CloudFormation の `AppBaseUrl` parameter）は空が既定で、空のままでは購読URLが相対pathになり外部のカレンダーから開けない。** 購読URLを発行する前（メール内のリンクに使う場合も含め）に、利用者が到達できる公開origin（例 `https://ses.example.com`。末尾の `/` は付けない）を必ず設定すること。設定し忘れても起動は止まらないため、配備時の確認項目に入れる。
 - 設定が無い環境では接続ボタンが出ず、他の機能は今と同じに動く。
+- **購読URLと入口のアクセスログ（#1480）**: 購読用カレンダーURLは認証不要で開ける代わりに、URL path内のtoken自体が秘密情報である（`/calendar/feed/<token>.ics`）。アプリ本体のログ・監査では伏せ字になるが、**ALB／リバースプロキシ（nginx等）のアクセスログには平文tokenがそのまま残る**。そのため CloudFormation（`30-app.yaml`）は ALB のアクセスログ（`access_logs.s3.enabled`）を明示的に `false` にしている。有効化する場合や、入口に別のプロキシを置く場合は、事前に次を決めて記録すること。(1) ログ保管先（S3 bucket等）の閲覧者を最小限に制限し、購読URLを使える担当者以外が読めないようにする。(2) 保持期間を必要最小限にし、期限後に自動削除する（tokenは利用者が再発行するまで有効なため、保持期間中ずっと漏洩源になる）。(3) 伏せ字できるプロキシでは `/calendar/feed/` 配下のpathを伏せ字にする（nginxの例: `map $request_uri $log_uri { ~^/calendar/feed/ /calendar/feed/[redacted].ics; default $request_uri; }` として `log_format` で `$request` の代わりに `$log_uri` を使う）。(4) ログからtokenが漏れた疑いがある場合は、対象利用者に購読URLの再発行（旧tokenの無効化）を依頼する。
 
 **OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `rule`（規則マッチング・外部送信なし）で、その間は3項目とも空のままで起動する）
 
@@ -683,7 +688,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `276`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `277`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -969,7 +974,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V276（versioned 270件。SQL 269件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V265はAI単価設定の初期行（#1280）、V266〜V268は労働条件（#1257〜#1259）、V269〜V271は面談・カレンダー（#1254〜#1256）、V272〜V275は健康管理（#1260〜#1263）。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V277（versioned 271件。SQL 270件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V265はAI単価設定の初期行（#1280）、V266〜V268は労働条件（#1257〜#1259）、V269〜V271は面談・カレンダー（#1254〜#1256）、V272〜V275は健康管理（#1260〜#1263）、V276は外部要員メール取込の重複検知hash列（#1447）、V277は健康管理2groupからの不要な `privacy.*` 拒否行削除（#1482）。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -988,9 +993,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '276'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '277'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 270
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 271
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1014,11 +1019,11 @@ SELECT (SELECT COUNT(*) FROM m_customer) AS customers, (SELECT COUNT(*) FROM t_p
 SELECT contract_id FROM t_contract_acceptance_backfill;                                        -- 0 の1行（V80の完了marker）
 SELECT code FROM m_organization_unit WHERE deleted_flag = 0;                                   -- LEGACY（V60の移行組織。V2 sampleとは無関係に作られる）
 
--- NF07 W-5（V191・V241）: privacy-admin は1件、privacy.* の拒否は privacy-admin・role-admin 以外の全group（新規導入では6件。健康管理の health-officer・stress-check-operator を含む）、role-admin は許可1件、menu 2件
+-- NF07 W-5（V191・V241・V277）: privacy-admin は1件、privacy.* の拒否は privacy-admin・role-admin・健康管理2group（V277、#1482）以外の全group（新規導入では4件）、role-admin は許可1件、menu 2件
 SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin';                    -- 1
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1
-   AND g.group_key NOT IN ('privacy-admin', 'role-admin');                                    -- 6
+   AND g.group_key NOT IN ('privacy-admin', 'role-admin');                                    -- 4
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE g.group_key = 'privacy-admin' AND a.deny_flag = 0 AND a.action_key IN ('*', 'privacy.*'); -- 2
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id

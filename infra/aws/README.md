@@ -401,6 +401,7 @@ parameter はありません。
 | `CalendarMicrosoftEnabled` | `false` | Microsoft カレンダーと連携するか（`true` の時は下の 2 つも必須。client secret は `calendar-microsoft` の secret に入れる） |
 | `CalendarMicrosoftClientId` | 空 | Microsoft カレンダーの client id |
 | `CalendarMicrosoftRedirectUri` | 空 | Microsoft に登録した redirect URI |
+| `CalendarMicrosoftTenant` | `common` | Microsoft カレンダーの Entra ID tenant 指定（単一tenantだけ許可する場合は tenant ID か domain） |
 | `AppBaseUrl` | 空 | 購読URLの組み立てに使う公開 origin。購読URLを発行する前に必ず設定する（空では相対pathになり外部から開けない） |
 | `ClamavPrivateMirror` | 空 | 社内の署名の mirror（443 番） |
 | `ClamavProxyServer` | 空 | 署名の取得に使う、認証の無い proxy |

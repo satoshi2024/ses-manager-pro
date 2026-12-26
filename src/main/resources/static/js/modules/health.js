@@ -374,7 +374,7 @@
                 + esc(t('health.worker.linkRequired')) + '</div>'
                 + selectField('wkEngineerId', t('health.field.engineerId'))
                 + selectField('wkUserId', t('health.field.userId'))
-                + field('wkName', t('health.field.workerName')) + field('wkBirth', t('health.field.birthDate'), 'date')
+                + field('wkName', t('health.field.workerName'), 'text', '', 200) + field('wkBirth', t('health.field.birthDate'), 'date')
                 + field('wkHire', t('health.field.hireDate'), 'date')
                 + selectField('wkWorkplaceId', t('health.field.workplaceId'))
                 + field('wkWeekly', t('health.field.weeklyMinutes'), 'number')
@@ -390,7 +390,7 @@
                     return selectOf('wkOverride' + kind, t('health.override.' + kind),
                         [['', t('health.override.auto')], ['ELIGIBLE', t('health.eligibility.ELIGIBLE')], ['INELIGIBLE', t('health.eligibility.INELIGIBLE')]], '');
                 }).join('')
-                + field('wkOverrideReason', t('health.override.reason'))
+                + field('wkOverrideReason', t('health.override.reason'), 'text', '', 1000)
                 + '<div class="col-12"><button class="btn btn-sm btn-primary" type="submit">' + esc(t('common.btn.save')) + '</button> '
                 + button('btn-outline-secondary d-none', 'id="wkCancel"', t('common.btn.cancel'))
                 + ' <span class="small text-info d-none" id="wkEditing"></span></div></form>');
@@ -619,9 +619,20 @@
         get('/api/health-checks/plan-preview', query).done(function (res) { ok(res, function (preview) {
             var reasonField = plan.checkupType === 'SPECIFIC' ? 'specificReason'
                 : plan.checkupType === 'HIRE' ? 'hire' : 'checkupReason';
-            // 雇入れ時の理由は対象・対象外の別で決まる（サーバーの判定とそろえる）。
-            (preview.targets || []).forEach(function (v) { v.hireReason = 'HIRE_RECENT'; });
-            (preview.excluded || []).forEach(function (v) { v.hireReason = 'HIRE_NOT_RECENT'; });
+            // 雇入れ時の理由は入社日と対象年度の前後で決まる（#1468。対象・対象外の別では決めない）。
+            function hireReason(v) {
+                if (!v.worker.hireDate) { return 'HIRE_DATE_UNKNOWN'; }
+                var from = plan.fiscalYear + '-04-01';
+                var justBefore = (plan.fiscalYear - 1) + '-12-31';
+                var to = (plan.fiscalYear + 1) + '-03-31';
+                if (v.worker.hireDate > to) { return 'HIRE_AFTER_FISCAL_YEAR'; }
+                if (v.worker.hireDate >= from) { return 'HIRE_RECENT'; }
+                // 年度開始の直前3か月（1〜3月入社）は前年度内でもある旨をそのまま出す。
+                if (v.worker.hireDate > justBefore) { return 'HIRE_JUST_BEFORE'; }
+                return 'HIRE_NOT_RECENT';
+            }
+            (preview.targets || []).concat(preview.excluded || [])
+                .forEach(function (v) { v.hireReason = hireReason(v); });
             $('#planPreview').html(workerReasons(t('health.plan.targets'), preview.targets, reasonField, preview.alreadyPlannedWorkerIds)
                 + workerReasons(t('health.plan.excluded'), preview.excluded, reasonField, preview.alreadyPlannedWorkerIds)
                 + button('btn-primary', 'id="planCreate"' + (preview.targets.length ? '' : ' disabled'), t('health.plan.create')));
@@ -896,13 +907,13 @@
                     table(['ID', t('health.field.workerName'), t('health.field.type'), t('health.field.month'), t('health.field.excessMinutes'), t('health.field.status'), t('health.field.requestedDate'), t('health.field.implementDueDate'), t('health.field.implementedDate'), t('health.field.opinionDueDate'), ''], body)));
                 $('#healthDetail').off('click', '[data-interview]').on('click', '[data-interview]', function () {
                     var button = this;
-                    guardDetail(function () { loadInterviewDetail($(button).attr('data-interview')); });
+                    guardDetail(function () { loadInterviewDetail($(button).attr('data-interview'), true); });
                 });
                 if (typeof afterList === 'function') { afterList(); }
             });
         });
     }
-    function loadInterviewDetail(id) {
+    function loadInterviewDetail(id, scrollToDetail) {
         get('/api/doctor-interviews/' + id).done(function (res) { ok(res, function (v) {
             var i = v.interview;
             var html = card(t('health.tab.interviews') + ' #' + i.id + ' ' + esc(v.workerName),
@@ -939,6 +950,11 @@
             $('#healthDetail .iv-detail').remove();
             $('#healthDetail').append($(html).addClass('iv-detail'));
             captureDetail();
+            // 一覧の「編集」からは詳細まで動く（#1390）。保存後の読み直しでは動かさない。
+            if (scrollToDetail) {
+                document.querySelector('#healthDetail .iv-detail')
+                    .scrollIntoView({block: 'start'});
+            }
             $('#ivRequested').on('change', function () {
                 if ($(this).val() === '1' && !$('#ivRequestedDate').val()) { $('#ivRequestedDate').val(todayText()); }
             });
@@ -1020,7 +1036,7 @@
             }
             $('#healthMain').off('click', '[data-round]').on('click', '[data-round]', function () {
                 var button = this;
-                guardDetail(function () { loadStressDetail($(button).attr('data-round')); });
+                guardDetail(function () { loadStressDetail($(button).attr('data-round'), true); });
             });
             if (typeof afterList === 'function') { afterList(); }
         });
@@ -1131,7 +1147,11 @@
                         ? 'health.report.notRequired' : 'health.report.headcountUnknown')) + '</div>';
             var html = notice
                 + '<table class="table table-sm"><tbody>' + reportRows([
-                    [t('health.field.headcountEnrolled'), d.enrolledCount], [t('health.report.takenCount'), d.takenCount],
+                    // 様式の番号・年度・基準日を出す（#1381）。人数は確定した対象者の数。
+                    [t('health.report.form'), t('health.report.stressFormName')],
+                    [t('health.field.fiscalYear'), d.fiscalYear],
+                    [t('health.report.asOfDate'), d.asOfDate],
+                    [t('health.report.confirmedTargets'), d.enrolledCount], [t('health.report.takenCount'), d.takenCount],
                     [t('health.report.interviewCount'), d.interviewCount],
                     [t('health.stress.groupAnalysis'), d.groupAnalysisDone ? t('common.yes') : t('common.no')],
                     [t('health.field.qualification'), d.implementerQualification || '']])
@@ -1144,7 +1164,7 @@
             });
         }); });
     }
-    function loadStressDetail(id) {
+    function loadStressDetail(id, scrollToDetail) {
         get('/api/stress-checks/' + id).done(function (res) { ok(res, function (v) {
             var targetRows = (v.targets || []).map(function (target) {
                 return '<tr><td>' + target.workerId + '</td><td>' + esc(v.workerNames[target.workerId]) + '</td><td>'
@@ -1183,8 +1203,11 @@
                 + '<button class="btn btn-sm btn-outline-primary" id="stInvite">' + esc(t('health.stress.invite')) + '</button> '
                 + '<button class="btn btn-sm btn-outline-secondary" id="stRemind">' + esc(t('health.stress.remind')) + '</button></div>'
                 + table(['ID', t('health.field.workerName'), t('health.field.invitedDate'), t('health.field.taken'), t('health.field.stressTakenDate'), t('health.field.reminders')], targetRows)
-                + '<form id="stressCsvForm" class="row g-2 mt-2"><div class="col-md-4"><input class="form-control form-control-sm" aria-label="' + esc(t('health.csv.import')) + '" id="stressCsv" type="file" accept=".csv"></div>'
-                + '<div class="col-md-3"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.csv.import')) + '</button></div></form>'
+                + '<form id="stressCsvForm" class="row g-2 mt-2"><div class="col-md-4"><label class="form-label small" for="stressCsv">'
+                + esc(t('health.csv.import')) + '</label><input class="form-control form-control-sm" id="stressCsv" type="file" accept=".csv"></div>'
+                + '<div class="col-md-3 align-self-end"><button class="btn btn-sm btn-secondary" type="submit">' + esc(t('health.csv.preview')) + '</button></div>'
+                + '<div class="col-12 small text-muted">' + esc(t('health.csv.stressHeaderSample')) + '</div></form>'
+                + '<div id="stressCsvPreview"></div>'
                 + '<h6 class="fw-bold mt-3">' + esc(t('health.stress.groupAnalysis')) + '</h6>'
                 + table([t('health.field.groupName'), t('health.field.takenCount'), t('health.field.improvementNote'), ''], groupRows)
                 + '<form id="groupForm" class="row g-2">'
@@ -1197,12 +1220,20 @@
                 + '<h6 class="fw-bold mt-3">' + esc(t('health.report.title')) + '</h6><div id="stressReport"></div>');
             $('#healthDetail').html(html);
             captureDetail();
+            // 一覧の「編集」からは詳細まで動く（#1390）。保存後の読み直しでは動かさない。
+            if (scrollToDetail) {
+                document.getElementById('healthDetail').scrollIntoView({block: 'start'});
+            }
             bindRoundEdit(v);
             showStressReport(id);
             // 送った人数・上限で送らなかった人数を出す（#1419）。0人のときも出す。
             function inviteDone(reminderOnly) {
                 return function (r) { ok(r, function (result) {
-                    if (result.skippedAtLimit > 0) {
+                    if (result.skippedNoAccount > 0) {
+                        // アカウントが無く届かなかった人を担当者に伝える（#1412）。
+                        Toast.warning(SES.i18n.t('health.stress.inviteNoAccount',
+                            [result.skippedNoAccount, result.sent]));
+                    } else if (result.skippedAtLimit > 0) {
                         Toast.warning(SES.i18n.t('health.stress.reminderLimitReached',
                             [result.reminderLimit, result.skippedAtLimit, result.sent]));
                     } else {
@@ -1231,13 +1262,39 @@
                         .done(inviteDone(true));
                 });
             });
+            // 先に確認画面を出し、内容を見てから取り込む（#1374）。件数も出す。
             $('#stressCsvForm').on('submit', function (e) {
                 e.preventDefault();
                 var file = $('#stressCsv')[0].files[0];
                 if (!file) { rejectFields([$('#stressCsv')[0]], t('health.document.choose')); return; }
                 guardDetail(function () {
-                    upload('/api/stress-checks/' + id + '/import-csv', file)
-                        .done(saved(function () { loadStressDetail(id); }));
+                    var fd = new FormData();
+                    fd.append('file', file);
+                    $.ajax({url: '/api/stress-checks/' + id + '/import-csv/preview', method: 'POST',
+                        data: fd, processData: false, contentType: false})
+                        .done(function (r) { ok(r, function (preview) {
+                            var previewRows = (preview.rows || []).map(function (row) {
+                                return '<tr><td>' + row.workerId + '</td><td>' + esc(row.workerName)
+                                    + '</td><td>' + esc(yesNo(row.takenFlag)) + '</td><td>'
+                                    + esc(row.takenDate) + '</td><td>'
+                                    + esc(yesNo(row.existingTakenFlag)) + ' ' + esc(row.existingTakenDate)
+                                    + '</td></tr>';
+                            });
+                            $('#stressCsvPreview').html(table(['ID', t('health.field.workerName'),
+                                t('health.field.taken'), t('health.field.stressTakenDate'),
+                                t('health.csv.existingTaken')], previewRows)
+                                + button('btn-primary', 'id="stressCsvConfirm"', t('health.csv.confirmImport')));
+                            $('#stressCsvConfirm').on('click', function () {
+                                var importFd = new FormData();
+                                importFd.append('file', file);
+                                $.ajax({url: '/api/stress-checks/' + id + '/import-csv', method: 'POST',
+                                    data: importFd, processData: false, contentType: false})
+                                    .done(function (r2) { ok(r2, function (result) {
+                                        Toast.success(SES.i18n.t('health.csv.imported', [result.imported]));
+                                        loadStressDetail(id);
+                                    }); }).fail(failed);
+                            });
+                        }); }).fail(failed);
                 }, [this]);
             });
             $.get('/api/autocomplete/assignable-users').done(function (r) {

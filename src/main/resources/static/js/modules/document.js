@@ -263,7 +263,7 @@ function renderDetail(doc) {
     } else {
         $('#toggleHoldBtn').removeClass('btn-outline-warning').addClass('btn-warning').html('<i class="bi bi-shield-lock me-1"></i>' + escapeHtml(SES.i18n.t('document.button.legalHold', '法的ホールド設定')));
         // 保存期限未経過・未確定の文書は廃棄申請できない（#791。サーバー側でも拒否する）
-        const today = SES.util.getLocalDateString();
+        const today = doc.serverToday || SES.util.getLocalDateString();
         $('#requestDisposalBtn').prop('disabled',
             doc.status === 'DISPOSED' || !doc.retentionUntil || doc.retentionUntil > today
             || isOpenDisposal(doc.disposalRequestStatus));

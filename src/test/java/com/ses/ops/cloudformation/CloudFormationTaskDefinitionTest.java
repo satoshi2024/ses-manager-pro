@@ -88,6 +88,7 @@ class CloudFormationTaskDefinitionTest {
                 "CalendarGoogleRedirectUri", "https://ses.example.com/integrations/calendar/google/callback",
                 "CalendarMicrosoftEnabled", "true", "CalendarMicrosoftClientId", "microsoft-client-1",
                 "CalendarMicrosoftRedirectUri", "https://ses.example.com/integrations/calendar/microsoft/callback",
+                "CalendarMicrosoftTenant", "tenant.example.com",
                 "PrivacyTrustAnchorFile", "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
                 "ResumeLedgerCopyAlignmentEnabled", "true"};
         // IdP の二段階認証の値は OIDC の時だけ書ける
@@ -364,7 +365,8 @@ class CloudFormationTaskDefinitionTest {
                 expected.putAll(Map.of("CALENDAR_GOOGLE_ENABLED", "true", "CALENDAR_GOOGLE_CLIENT_ID", "google-client-1",
                         "CALENDAR_GOOGLE_REDIRECT_URI", "https://ses.example.com/integrations/calendar/google/callback",
                         "CALENDAR_MICROSOFT_ENABLED", "true", "CALENDAR_MICROSOFT_CLIENT_ID", "microsoft-client-1",
-                        "CALENDAR_MICROSOFT_REDIRECT_URI", "https://ses.example.com/integrations/calendar/microsoft/callback"));
+                        "CALENDAR_MICROSOFT_REDIRECT_URI", "https://ses.example.com/integrations/calendar/microsoft/callback",
+                        "CALENDAR_MICROSOFT_TENANT", "tenant.example.com"));
                 expected.putAll(Map.of("PRIVACY_TRUST_KMS_ANCHOR_FILE", "/app/privacy-trust/trust.json", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE", "7d",
                         "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
@@ -457,15 +459,16 @@ class CloudFormationTaskDefinitionTest {
     }
 
     /**
-     * runbook §1.0 の必須の設定（1〜26 と 43。freee を使う時は 30 まで。31 と 42 は明示する）が、どの段階でも task definition に現れる。
+     * runbook §1.0 の必須の設定（1〜26 と 43。freee を使う時は 30 まで。31 は明示する）が、どの段階でも task definition に現れる。
      * 6〜12（IdP の 5 項目と client）は OIDC の方式だけで、LOCAL の方式には現れない。44・45（緊急の入口）は、開く組の時だけ置く（ENT-AUTH-F1）。
      * 46〜48（OpenAI 互換 AI provider）は、CloudFormation が {@code AI_PROVIDER=rule} 固定（#724 AI-01）のため名前だけを空で持つ。
+     * 49（カレンダー連携の暗号鍵）は Google / Microsoft カレンダーのどちらかを有効にする組だけ現れる（#1481）。
      */
     @Test
     void runbookの必須の設定は全てtask_definitionに現れる() throws IOException {
         Map<Integer, String> rows = requiredSettings();
         // 42（緊急の総スイッチ FEATURE_ENABLEMENT_ALLOWED）は画面「機能の開放」と共に撤去した欠番
-        assertThat(rows).hasSize(47).doesNotContainKey(42);
+        assertThat(rows).hasSize(48).doesNotContainKey(42);
         for (Scenario scenario : scenarios()) {
             if (!scenario.kind().equals("app")) {
                 continue;
@@ -474,6 +477,8 @@ class CloudFormationTaskDefinitionTest {
             Set<String> names = new LinkedHashSet<>(environments(rendered).keySet());
             names.addAll(secrets(rendered).keySet());
             boolean freee = scenario.parameters().getOrDefault("FreeeEnabled", "false").equals("true");
+            boolean calendar = scenario.parameters().getOrDefault("CalendarGoogleEnabled", "false").equals("true")
+                    || scenario.parameters().getOrDefault("CalendarMicrosoftEnabled", "false").equals("true");
             boolean localLogin = scenario.parameters().get("LoginMode").equals("LOCAL");
             boolean emergencyOpen = !scenario.parameters().getOrDefault("EmergencyAccessTicket", "").isEmpty();
             rows.forEach((number, name) -> {
@@ -489,6 +494,7 @@ class CloudFormationTaskDefinitionTest {
             assertThat(names).doesNotContain("OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
             assertThat(names.contains(rows.get(44))).as(scenario.file()).isEqualTo(emergencyOpen);
             assertThat(names.contains(rows.get(45))).as(scenario.file()).isEqualTo(emergencyOpen);
+            assertThat(names.contains(rows.get(49))).as("%s: 49 番の設定（カレンダー連携）", scenario.file()).isEqualTo(calendar);
             assertThat(environment(rendered, "AI_PROVIDER")).as(scenario.file()).isEqualTo("rule");
             for (int number = 46; number <= 48; number++) {
                 assertThat(environment(rendered, rows.get(number)))

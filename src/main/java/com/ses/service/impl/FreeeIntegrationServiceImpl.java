@@ -210,9 +210,9 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             return;
         }
         if (isBlank(clientId) || isBlank(clientSecret) || isBlank(redirectUri)
-                || encryptionKey == null || encryptionKey.startsWith("change-me")) {
+                || isWeakEncryptionKey()) {
             throw new IllegalStateException("freee連携を有効にする場合（freee.enabled=true）は client-id, client-secret, "
-                    + "redirect-uri(HTTPS), token-encryption-key を一式設定してください");
+                    + "redirect-uri(HTTPS), token-encryption-key（32文字以上の非開発用値）を一式設定してください");
         }
         URI redirect = URI.create(redirectUri);
         if (!"https".equalsIgnoreCase(redirect.getScheme())) {
@@ -250,7 +250,13 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         if (isBlank(clientId) || isBlank(clientSecret) || isBlank(redirectUri)) {
             return false;
         }
-        return !(isProdProfile() && encryptionKey.startsWith("change-me"));
+        return !(isProdProfile() && isWeakEncryptionKey());
+    }
+
+    /** #1481と同種: 短い鍵・開発用既定値のままprodで接続させない（カレンダー側のフォールバック先でもある）。 */
+    private boolean isWeakEncryptionKey() {
+        return encryptionKey == null || encryptionKey.length() < 32
+                || encryptionKey.startsWith("change-me") || encryptionKey.startsWith("dev-only");
     }
 
     private static boolean isBlank(String value) {

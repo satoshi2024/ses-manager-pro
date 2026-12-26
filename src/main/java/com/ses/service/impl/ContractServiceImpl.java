@@ -98,10 +98,22 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ComplianceFindingMapper complianceFindingMapper;
 
-    /** 契約の終了日を書き換えたら、受領済みの派遣先待遇情報の保存期限も延ばす。 */
+    /** 契約書（CONTRACT）の保存期限延長（#1470）。相互参照を避けるため使うときに取り出す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+
+    /** 契約の終了日を書き換えたら、受領済みの派遣先待遇情報と契約書の保存期限も延ばす。 */
     private void extendTreatmentInfoRetention(Long contractId, LocalDate endDate) {
         if (treatmentInfoRetentionService != null) {
             treatmentInfoRetentionService.extendForContractEnd(requireTenant(), contractId, endDate);
+        }
+        // 契約書の期限は契約終了日＋10年で確定するため、終了日の延長に追随させる
+        // （延ばす方向だけ。PR #1486 review 中1）。
+        if (documentServiceProvider != null) {
+            com.ses.service.DocumentService documentService = documentServiceProvider.getIfAvailable();
+            if (documentService != null) {
+                documentService.extendContractDocumentRetention(requireTenant(), contractId);
+            }
         }
     }
 

@@ -108,12 +108,16 @@
     ];
     const participantOptions = {};
     // 候補者を見られない人（マネージャー等）には候補者の選択肢が403で返る（#1435）。
-    // 画面を開いただけで権限エラーを出さず、その種別は新しい行の選択肢から外す。
-    const unavailableParticipantTypes = new Set();
+    // 画面を開いただけで403を出さないよう、候補者メニューを持たない人では
+    // 読みに行かず、その種別は新しい行の選択肢から外す（#1467）。
+    // 判定はサーバーが画面へ出した目印（allowedMenus の candidate）で行う。
+    const canViewCandidates =
+        document.getElementById('interviewRoot')?.dataset.canViewCandidates === 'true';
+    const unavailableParticipantTypes = new Set(canViewCandidates ? [] : ['CANDIDATE']);
 
     function loadParticipantOptions() {
         PARTICIPANT_TYPES.forEach(type => {
-            if (!type.url) return;
+            if (!type.url || unavailableParticipantTypes.has(type.value)) return;
             SES.api.get(type.url, {}, {suppressForbiddenToast: true}).then(rows => {
                 participantOptions[type.value] = (rows || []).map(r => ({
                     id: r.id, name: r.name || r.realName || r.username || String(r.id)
@@ -362,11 +366,20 @@
         }).then(result => result.isConfirmed);
     }
 
-    // 通信中はボタンを止めて二重登録を防ぐ（#1332）。
-    function withBusy(buttons, promise) {
+    // 通信中はボタンを止めて二重登録を防ぐ（#1332・#1474）。
+    // 送信は関数で受け取り、ボタンを止めた後にだけ始める。Promiseを先に作ると
+    // 止める前に送信が始まり、二度押しの2通目を止められない。
+    function withBusy(buttons, start) {
         const list = (Array.isArray(buttons) ? buttons : [buttons]).filter(Boolean);
         if (list.some(b => b.disabled)) return null;
         list.forEach(b => { b.disabled = true; });
+        let promise;
+        try {
+            promise = start();
+        } catch (e) {
+            list.forEach(b => { b.disabled = false; });
+            throw e;
+        }
         return promise.finally(() => list.forEach(b => { b.disabled = false; }));
     }
 
@@ -462,7 +475,7 @@
             byId('interview-mail-history').querySelectorAll('[data-resend]').forEach(btn =>
                 btn.addEventListener('click', () => {
                     const m = rows[Number(btn.dataset.resend)];
-                    sendMail(m.mailKind, [m.participantId]);
+                    sendMail(m.mailKind, [m.participantId], btn);
                 }));
         }).catch(report);
     }
@@ -481,8 +494,10 @@
         };
     }
 
-    function sendMail(kind, participantIds) {
-        withBusy(byId('btn-mail-send'),
+    function sendMail(kind, participantIds, sourceButton) {
+        // 「送信する」と押された「もう一度送る」の両方を止める（#1474）。
+        const buttons = [byId('btn-mail-send'), sourceButton].filter(Boolean);
+        withBusy(buttons, () =>
             SES.api.post(`/api/interviews/${current.id}/mail`, mailBody(kind, participantIds))
                 .then(() => { Toast.success(t('interview.mailQueued')); loadMailHistory(); })
                 .catch(report));
@@ -508,7 +523,7 @@
                 btn.addEventListener('click', () =>
                     confirmDiscardIfDirty([]).then(ok => {
                         if (!ok) return;
-                        withBusy(btn, SES.api.post(
+                        withBusy(btn, () => SES.api.post(
                             `/api/interviews/${current.id}/slots/${btn.dataset.slot}/confirm`,
                             { version: current.version })
                             .then(r => { fill(r); load(); }).catch(report));
@@ -560,10 +575,10 @@
             if (!validateParticipants()) return;
             const body = payload();
             const wasNew = !current;
-            const request = current
-                ? SES.api.put('/api/interviews/' + current.id, body)
-                : SES.api.post('/api/interviews', body);
-            withBusy(event.currentTarget, request.then(r => {
+            const interviewId = current ? current.id : null;
+            withBusy(event.currentTarget, () => (interviewId
+                ? SES.api.put('/api/interviews/' + interviewId, body)
+                : SES.api.post('/api/interviews', body)).then(r => {
                 fill(r); load();
                 // 段階は自動で変えない。新規登録時のみ確認し、押したときだけ既存APIで進める。
                 Toast.success(t('common.msg.saved'));
@@ -575,7 +590,10 @@
                 if (!current) return;
                 const action = btn.dataset.action;
                 // 日時変更は開始・終了、実施済は結果メモが操作の入力なので控えとの差から除く。
-                const exclude = action === 'reschedule' ? ['startAt', 'endAt'] : ['resultMemo'];
+                // 確定・不参加・取消は結果メモを受け付けないため、書いた結果メモも
+                // 未保存の変更として確かめる（黙って消さない。#1347）。
+                const exclude = action === 'reschedule' ? ['startAt', 'endAt']
+                    : action === 'complete' ? ['resultMemo'] : [];
                 confirmDiscardIfDirty(exclude).then(ok => {
                     if (!ok) return;
                     const body = action === 'reschedule'
@@ -584,7 +602,7 @@
                         : { version: current.version, resultMemo: document.getElementById('iv-result-memo').value || null };
                     const buttons = Array.from(
                         document.querySelectorAll('#interview-detail-actions [data-action]'));
-                    withBusy(buttons, SES.api.post(`/api/interviews/${current.id}/${action}`, body)
+                    withBusy(buttons, () => SES.api.post(`/api/interviews/${current.id}/${action}`, body)
                         .then(r => { fill(r); load(); }).catch(report));
                 });
             }));
@@ -593,7 +611,7 @@
             if (!current || !start) return;
             const end = localIso(new Date(new Date(start).getTime()
                 + Number(document.getElementById('iv-slot-minutes').value) * 60000));
-            withBusy(byId('btn-add-slot'),
+            withBusy(byId('btn-add-slot'), () =>
                 SES.api.post(`/api/interviews/${current.id}/slots`, { slots: [{ startAt: start, endAt: end }] })
                     .then(loadSlots).catch(report));
         });

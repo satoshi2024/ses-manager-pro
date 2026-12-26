@@ -41,12 +41,26 @@ public class DocumentRetentionJob {
     private final PrivacyHoldPathGuard privacyHoldPathGuard;
 
     /**
+     * 既存文書の確定・保存期限補完用（#1470・#1471）。単体生成の試験では未配線で、
+     * その場合は補完を飛ばして従来の抽出だけ行う。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.DocumentService documentService;
+
+    /** 生成済みなのに下書きのまま残り得る法定文書と、期限未確定を補う対象。 */
+    private static final List<String> RETENTION_BACKFILL_TYPES = List.of(
+            "INVOICE_OUT", "CONTRACT", "QUOTATION", "WORK_REPORT",
+            "ORDER_ACKNOWLEDGEMENT", "LABOR_CONDITION_NOTICE");
+
+    /**
      * 毎日深夜 02:30 に実行され、保存期限が切れた非ホールド文書を廃棄申請候補（PENDING）に追加する。
      */
     @Scheduled(cron = "0 30 2 * * ?")
     @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "DocumentRetentionJob_processExpiredDocuments", lockAtLeastFor = "PT1M", lockAtMostFor = "PT30M")
     public void processExpiredDocuments() {
         log.info("[保存期限ジョブ] 保存期限経過文書のチェックを開始します");
+
+        backfillRetention();
 
         LocalDate today = LocalDate.now();
 
@@ -95,6 +109,43 @@ public class DocumentRetentionJob {
         } else {
             log.info("[保存期限ジョブ] 抽出完了: 対象文書数={} 新規廃棄候補作成数={} 保全hold保留数={}",
                     expiredDocs.size(), createdCount, heldCount);
+        }
+    }
+
+    /**
+     * 確定漏れ・保存期限未確定の既存文書を補う（#1470・#1471）。
+     *
+     * <p>請求書・契約書等は生成時に確定するよう直したが、修正前に作られた文書は
+     * DRAFT・保存期限NULLのまま残り、廃棄候補に永遠に抽出されない。退職済み要員への
+     * 労働条件通知書も、確定済み・期限NULLのまま残った分がある。対象種別に限って
+     * {@code confirmIfDraftForRetentionJob}（文書行のtenantを渡すjob専用入口）を呼び直し、
+     * 確定と期限算出（契約終了日・退職日から）を
+     * 補う。起算日がまだ無い文書（在職中・契約終了日未登録）は期限NULLのまま残り、
+     * 翌日以降の実行で再計算される。1文書の失敗で残りを止めない。</p>
+     */
+    private void backfillRetention() {
+        if (documentService == null) {
+            return;
+        }
+        List<Document> targets = documentMapper.selectList(new LambdaQueryWrapper<Document>()
+                .in(Document::getDocumentType, RETENTION_BACKFILL_TYPES)
+                .and(w -> w.eq(Document::getStatus, "DRAFT")
+                        .or(inner -> inner.in(Document::getStatus, "CONFIRMED", "AMENDED")
+                                .isNull(Document::getRetentionUntil)))
+                .eq(Document::getLegalHoldFlag, 0)
+                .orderByAsc(Document::getId));
+        int failedCount = 0;
+        for (Document doc : targets) {
+            try {
+                documentService.confirmIfDraftForRetentionJob(doc.getTenantId(), doc.getId());
+            } catch (RuntimeException failure) {
+                failedCount++;
+                log.warn("[保存期限ジョブ] 確定・保存期限の補完に失敗したため次の文書へ進みます: documentId={} exceptionType={}",
+                        doc.getId(), LogRedaction.exceptionType(failure));
+            }
+        }
+        if (!targets.isEmpty()) {
+            log.info("[保存期限ジョブ] 確定・保存期限の補完: 対象={} 失敗={}", targets.size(), failedCount);
         }
     }
 }

@@ -58,6 +58,15 @@ public final class HealthDtos {
     public record CsvPreview(List<CsvPreviewRow> rows) {
     }
 
+    /** ストレスチェックCSV取込み前の確認（#1374）。現在の受検状況と並べて見せる。 */
+    public record StressCsvPreviewRow(Long workerId, String workerName, Integer takenFlag,
+                                      LocalDate takenDate, Integer existingTakenFlag,
+                                      LocalDate existingTakenDate) {
+    }
+
+    public record StressCsvPreview(List<StressCsvPreviewRow> rows) {
+    }
+
     public record ItemAggregate(String itemCode, String itemName, long doneCount, long findingCount) {
     }
 
@@ -72,7 +81,8 @@ public final class HealthDtos {
     }
 
     /** ストレスチェック案内の結果（#1419）。上限で送らなかった人数も返す。 */
-    public record StressInviteResult(int sent, int skippedAtLimit, int reminderLimit) {
+    public record StressInviteResult(int sent, int skippedAtLimit, int reminderLimit,
+                                     int skippedNoAccount) {
     }
 
     public record InterviewCandidate(Long workerId, String workerName, Long engineerId, String month,
@@ -104,8 +114,12 @@ public final class HealthDtos {
                                           String workplaceName, LocalDate expiresOn) {
     }
 
-    /** ストレスチェック報告の数字。reportRequired は人数未入力なら null（要らないと言い切らない）。 */
-    public record StressReportView(Boolean reportRequired, long enrolledCount, long takenCount,
+    /**
+     * 様式第6号の3へ書き写す数字（#1381・#1382）。reportRequired は人数未入力なら null
+     * （要らないと言い切らない）。enrolledCount は確定した対象者の数で、asOfDate は集計した日。
+     */
+    public record StressReportView(Boolean reportRequired, String formNumber, int fiscalYear,
+                                   LocalDate asOfDate, long enrolledCount, long takenCount,
                                    long interviewCount, boolean groupAnalysisDone,
                                    String implementerQualification, LocalDate submittedDate) {
     }

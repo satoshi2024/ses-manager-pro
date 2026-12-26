@@ -30,8 +30,10 @@ import java.util.TreeSet;
  *   <li>{@code BP_ORDER}: {@code t_bp_order.contract_id → t_contract.engineer_id}（注文書・注文請書とも）</li>
  * </ul>
  * link を持たない文書は逆参照で導出する: 1on1 相談メモ（{@code t_one_on_one_request.private_note_ref} は文書IDの
- * 文字列。H2・MySQL とも数値との暗黙比較で一致する。書込みは常に {@code String.valueOf(documentId)}）と、電子請求書
- * XML（{@code t_digital_invoice.xml_document_id} → 請求の明細 → 実績 → 契約 → 要員）。
+ * 文字列。H2・MySQL とも数値との暗黙比較で一致する。書込みは常に {@code String.valueOf(documentId)}）、電子請求書
+ * XML（{@code t_digital_invoice.xml_document_id} → 請求の明細 → 実績 → 契約 → 要員）、および健康文書
+ * （{@code t_health_checkup.document_id} / {@code submitted_document_id}・{@code t_doctor_interview.document_id}
+ * → {@code t_health_worker} の要員・社内利用者。#1483）。
  * どの経路にも当たらない文書は帰属できない行として扱う（§3.4.3 規則4）。
  *
  * <p>中間の表（契約・実績・BP支払・見積・請求明細・注文明細・1on1）は tenant で絞らない。文書と link は tenant で
@@ -92,9 +94,9 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             residual("SERVICE_REQUEST_ATTACHMENT", "SERVICE_REQUEST link。顧客 portal の依頼で本人種別に当たらない"),
             residual("IMPORT", "IMPORT_JOB link。取込CSVは複数人の行を含み、行と本人を対応付けられない"),
             residual("ISSUER_IMAGE", "ISSUER_PROFILE link。発行法人のロゴ・角印画像で、個人を対象としない"),
-            // 健康の文書（#1260）。個人票・報告書は健康APIだけが開き、DSARの自動packageには入れない。
-            mixed("HEALTH_CHECKUP_RECORD", "t_health_checkup.document_id → worker（要員はENGINEER link併用）"),
-            mixed("HEALTH_DOCTOR_REPORT", "t_doctor_interview.document_id → worker"),
+            // 健康の文書（#1260・#1483）。個人票・報告書は健康APIだけが開き、DSARの自動packageには入れない。
+            mixed("HEALTH_CHECKUP_RECORD", "t_health_checkup.document_id / submitted_document_id → worker（要員はENGINEER link併用）"),
+            mixed("HEALTH_DOCTOR_REPORT", "t_doctor_interview.document_id → worker（要員はENGINEER link併用）"),
             residual("HEALTH_POLICY", "link なし。取扱規程は特定の個人を対象としない"),
             residual("HEALTH_STRESS_RULE", "link なし。社内ルールは特定の個人を対象としない"),
             residual("HEALTH_STRESS_GROUP", "link なし。10人以上の集団分析で個人を対象としない"));
@@ -142,6 +144,30 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
     private static final String ENGINEER_DIGITAL_INVOICES = "SELECT x.xml_document_id FROM t_digital_invoice x "
             + "WHERE x.invoice_id IN (" + INVOICES_OF_ENGINEER + ")";
 
+    /** link を持たない健康診断個人票（採用済み・提出中とも。要員の健康対象者経由。#1483）。 */
+    private static final String ENGINEER_HEALTH_CHECKUPS =
+            "SELECT c.document_id FROM t_health_checkup c WHERE c.document_id IS NOT NULL "
+                    + "AND c.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId)";
+    private static final String ENGINEER_HEALTH_CHECKUP_SUBMISSIONS =
+            "SELECT c.submitted_document_id FROM t_health_checkup c WHERE c.submitted_document_id IS NOT NULL "
+                    + "AND c.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId)";
+
+    /** link を持たない面接指導の報告書（要員の健康対象者経由。#1483）。 */
+    private static final String ENGINEER_DOCTOR_INTERVIEWS =
+            "SELECT i.document_id FROM t_doctor_interview i WHERE i.document_id IS NOT NULL "
+                    + "AND i.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId)";
+
+    /** 社内利用者（SYS_USER）の健康文書（健康対象者経由。#1483）。 */
+    private static final String SYS_USER_HEALTH_CHECKUPS =
+            "SELECT c.document_id FROM t_health_checkup c WHERE c.document_id IS NOT NULL "
+                    + "AND c.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.user_id = :subjectId)";
+    private static final String SYS_USER_HEALTH_CHECKUP_SUBMISSIONS =
+            "SELECT c.submitted_document_id FROM t_health_checkup c WHERE c.submitted_document_id IS NOT NULL "
+                    + "AND c.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.user_id = :subjectId)";
+    private static final String SYS_USER_DOCTOR_INTERVIEWS =
+            "SELECT i.document_id FROM t_doctor_interview i WHERE i.document_id IS NOT NULL "
+                    + "AND i.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.user_id = :subjectId)";
+
     private static final String CANDIDATE_LINKED_DOCUMENTS = "SELECT l.document_id FROM t_document_link l "
             + "WHERE l.tenant_id = :tenantId AND l.target_type = 'RESUME_INGESTION' AND l.target_id IN "
             + "(SELECT r.id FROM t_resume_ingestion r WHERE r.tenant_id = :tenantId AND r.candidate_id = :subjectId)";
@@ -169,7 +195,15 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             new SubjectLink(PrivacySubjectType.ENGINEER,
                     "t_one_on_one_request.private_note_ref(=t_document.id)→engineer_id"),
             new SubjectLink(PrivacySubjectType.ENGINEER,
-                    "t_digital_invoice.xml_document_id(=t_document.id)→t_invoice_item→t_work_record→t_contract.engineer_id"));
+                    "t_digital_invoice.xml_document_id(=t_document.id)→t_invoice_item→t_work_record→t_contract.engineer_id"),
+            new SubjectLink(PrivacySubjectType.ENGINEER,
+                    "t_health_checkup.document_id/submitted_document_id→t_health_worker.engineer_id"),
+            new SubjectLink(PrivacySubjectType.ENGINEER,
+                    "t_doctor_interview.document_id→t_health_worker.engineer_id"),
+            new SubjectLink(PrivacySubjectType.SYS_USER,
+                    "t_health_checkup.document_id/submitted_document_id→t_health_worker.user_id"),
+            new SubjectLink(PrivacySubjectType.SYS_USER,
+                    "t_doctor_interview.document_id→t_health_worker.user_id"));
 
     private final PrivacyReadOnlyQuery query;
 
@@ -216,14 +250,25 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
         switch (subject.type()) {
             case ENGINEER -> {
                 documentFilter = "tenant_id = :tenantId AND (id IN (" + ENGINEER_LINKED_DOCUMENTS + ") OR id IN ("
-                        + ENGINEER_PRIVATE_NOTES + ") OR id IN (" + ENGINEER_DIGITAL_INVOICES + "))";
+                        + ENGINEER_PRIVATE_NOTES + ") OR id IN (" + ENGINEER_DIGITAL_INVOICES + ") OR id IN ("
+                        + ENGINEER_HEALTH_CHECKUPS + ") OR id IN (" + ENGINEER_HEALTH_CHECKUP_SUBMISSIONS
+                        + ") OR id IN (" + ENGINEER_DOCTOR_INTERVIEWS + "))";
                 versionFilter = "tenant_id = :tenantId AND (document_id IN (" + ENGINEER_LINKED_DOCUMENTS
                         + ") OR document_id IN (" + ENGINEER_PRIVATE_NOTES + ") OR document_id IN ("
-                        + ENGINEER_DIGITAL_INVOICES + "))";
+                        + ENGINEER_DIGITAL_INVOICES + ") OR document_id IN (" + ENGINEER_HEALTH_CHECKUPS
+                        + ") OR document_id IN (" + ENGINEER_HEALTH_CHECKUP_SUBMISSIONS + ") OR document_id IN ("
+                        + ENGINEER_DOCTOR_INTERVIEWS + "))";
             }
             case CANDIDATE -> {
                 documentFilter = "tenant_id = :tenantId AND id IN (" + CANDIDATE_LINKED_DOCUMENTS + ")";
                 versionFilter = "tenant_id = :tenantId AND document_id IN (" + CANDIDATE_LINKED_DOCUMENTS + ")";
+            }
+            case SYS_USER -> {
+                documentFilter = "tenant_id = :tenantId AND (id IN (" + SYS_USER_HEALTH_CHECKUPS + ") OR id IN ("
+                        + SYS_USER_HEALTH_CHECKUP_SUBMISSIONS + ") OR id IN (" + SYS_USER_DOCTOR_INTERVIEWS + "))";
+                versionFilter = "tenant_id = :tenantId AND (document_id IN (" + SYS_USER_HEALTH_CHECKUPS
+                        + ") OR document_id IN (" + SYS_USER_HEALTH_CHECKUP_SUBMISSIONS + ") OR document_id IN ("
+                        + SYS_USER_DOCTOR_INTERVIEWS + "))";
             }
             default -> {
                 return List.of();

@@ -84,6 +84,22 @@ class HealthBugFix20261225H2Test {
                     def[0], def[1], def[2], def[3], def[4], def[0]);
         }
 
+        // 文書種別のseedは実行順に左右されるため、使う分を確実に用意する（#1466）。
+        // 他の試験が m_document_type を作り直すと健康の種別行が消え、PDF登録が
+        // error.document.invalidType で落ちることがあった。
+        for (Object[] type : new Object[][]{
+                {"HEALTH_POLICY", "健康情報の取扱規程", "INTERNAL"},
+                {"HEALTH_CHECKUP_RECORD", "健康診断個人票", "INCOMING"},
+                {"HEALTH_DOCTOR_REPORT", "面接指導の報告書", "INCOMING"},
+                {"HEALTH_STRESS_GROUP", "ストレスチェック集団分析", "INCOMING"},
+                {"HEALTH_STRESS_RULE", "ストレスチェック社内ルール", "INTERNAL"}}) {
+            jdbc.update("INSERT INTO m_document_type "
+                            + "(code, name, direction, retention_years, retention_start_rule, legal_hold_supported) "
+                            + "SELECT ?, ?, ?, 5, 'TRANSACTION_DATE', 1 WHERE NOT EXISTS "
+                            + "(SELECT 1 FROM m_document_type WHERE code = ?)",
+                    type[0], type[1], type[2], type[0]);
+        }
+
         HealthPolicy policy = new HealthPolicy();
         policy.setVersionLabel("v1");
         policy.setDecidedOn(LocalDate.now().minusDays(30));

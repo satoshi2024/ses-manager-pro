@@ -563,9 +563,16 @@ class ActionPermissionMatrixTest {
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action "
                 + "WHERE group_id = 6 AND deny_flag = 1", Integer.class));
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_permission_group g "
-                + "WHERE g.group_key NOT IN ('privacy-admin', 'role-admin') AND NOT EXISTS (SELECT 1 FROM t_permission_group_action a "
+                + "WHERE g.group_key NOT IN ('privacy-admin', 'role-admin', 'health-officer', 'stress-check-operator') "
+                + "AND NOT EXISTS (SELECT 1 FROM t_permission_group_action a "
                 + "WHERE a.group_id = g.id AND a.action_key = 'privacy.*' AND a.deny_flag = 1)", Integer.class),
-                "privacy-admin・role-admin以外で privacy.* の deny を持たない group がある");
+                "privacy-admin・role-admin・健康管理2group以外で privacy.* の deny を持たない group がある");
+        // V277（#1482）: 健康管理2groupは '*' を持たないため privacy.* の拒否行（も許可行も）持たない。
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action a "
+                + "JOIN m_permission_group g ON g.id = a.group_id "
+                + "WHERE g.group_key IN ('health-officer', 'stress-check-operator') "
+                + "AND a.action_key LIKE 'privacy.%'", Integer.class),
+                "健康管理2groupに privacy.* 行は残さない（管理者との兼務を塞がない）");
         assertEquals("privacy-admin", jdbcTemplate.queryForObject(
                 "SELECT group_key FROM m_permission_group WHERE id = 6", String.class));
     }

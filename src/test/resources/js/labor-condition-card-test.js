@@ -165,9 +165,11 @@ async function main() {
     assert.strictEqual(env.sandbox.LaborConditionCard.isLoaded(), true);
     assert.strictEqual(env.sandbox.LaborConditionCard.hasConditions(), true);
     assert.deepStrictEqual(env.toasts, [], '労働条件がある時は案内を出さない');
-    // #1341: 長い就業場所でもボタンが縮まない指定がある。
+    // #1473: 左の文に最低幅を確保し、ボタンは下の行へ回せる（縮まない固定にしない）。
     const html = env.jqStub('#labor-condition-list').htmlValue;
-    assert.ok(html.includes('flex-shrink-0'), 'ボタン側が縮まない');
+    assert.ok(!html.includes('flex-shrink-0'), 'ボタン側を縮まない固定にしない');
+    assert.ok(html.includes('flex:1 1 240px'), '左の文に最低幅がある');
+    assert.ok(html.includes('flex-wrap'), '収まらなければボタンが下の行へ回る');
     assert.ok(html.includes('text-nowrap'), 'ボタンの字が折り返さない');
     assert.ok(html.includes('min-width:0'), '左の文が縮んで折り返す');
     assert.ok(html.includes('text-break'), '長い就業場所が折り返す');

@@ -155,6 +155,8 @@ spring:
         # V272〜V275（#1260〜#1263）: 健康管理の表・指名group・menu・文書種別・catalog行。
         #       permission group・文書・catalog・lifecycle template の作成・seed より後
         - classpath:sql/schema-health-h2.sql
+        # V277（#1482）: 健康管理の指名groupから不要な privacy.* の拒否行を外す
+        - classpath:db/migration/V277__health_groups_remove_privacy_deny.sql
       data-locations:
         - classpath:sql/dummy.sql
 

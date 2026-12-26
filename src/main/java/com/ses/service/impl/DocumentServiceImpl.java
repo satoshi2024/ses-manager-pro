@@ -928,7 +928,52 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmIfDraft(Long documentId) {
-        Document doc = getDocumentForUpdateOrThrow(documentId);
+        confirmIfDraftLocked(getDocumentForUpdateOrThrow(documentId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmIfDraftForRetentionJob(String tenantId, Long documentId) {
+        // 保存期限jobはtenant contextもログイン利用者も持たない。文書行自身のtenantで
+        // 読み直し、請求書の法人照合（ログイン利用者の法人）は行わない（文書行の法人が正）。
+        Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId)
+                .last("FOR UPDATE"));
+        if (doc == null) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        confirmIfDraftLocked(doc);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void extendContractDocumentRetention(String tenantId, Long contractId) {
+        if (tenantId == null || contractId == null) {
+            return;
+        }
+        List<DocumentLink> links = documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
+                .eq(DocumentLink::getTenantId, tenantId)
+                .eq(DocumentLink::getTargetType, "CONTRACT")
+                .eq(DocumentLink::getTargetId, contractId)
+                .orderByAsc(DocumentLink::getDocumentId));
+        for (DocumentLink link : links) {
+            // 廃棄済み・取消済みの契約書は対象外（含めると契約の更新全体が error.document.notDraft で失敗する。PR #1486 再レビュー 中1）。
+            Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                    .eq(Document::getId, link.getDocumentId())
+                    .eq(Document::getTenantId, tenantId)
+                    .eq(Document::getDocumentType, "CONTRACT")
+                    .in(Document::getStatus, "DRAFT", "CONFIRMED", "AMENDED")
+                    .last("FOR UPDATE"));
+            if (doc != null) {
+                // 確定済みは延ばす方向だけ、下書きは確定して期限を付ける。
+                confirmIfDraftLocked(doc);
+            }
+        }
+    }
+
+    private void confirmIfDraftLocked(Document doc) {
+        Long documentId = doc.getId();
         if ("DRAFT".equals(doc.getStatus())) {
             LocalDate retentionUntil = computeRetentionUntil(doc);
             documentEligibilityService.confirm(doc, retentionUntil);
@@ -937,11 +982,15 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
             // 手動確定済み等で保存期限だけ欠けている場合は、種別の保存年数から補う（#759）。
-            // alignRetention は legal hold 中・既に同日以前の期限では何もしない。
-            if (doc.getRetentionUntil() == null) {
-                LocalDate retentionUntil = computeRetentionUntil(doc);
-                if (retentionUntil != null) {
+            // 契約終了日の延長等で起算日が後ろへ動いた場合は、期限も延ばす方向だけ追随する
+            // （早めることはしない。PR #1486 review 中1）。
+            LocalDate retentionUntil = computeRetentionUntil(doc);
+            if (retentionUntil != null) {
+                if (doc.getRetentionUntil() == null) {
+                    // alignRetention は legal hold 中では何もしない。
                     documentEligibilityService.alignRetention(doc, retentionUntil);
+                } else if (doc.getRetentionUntil().isBefore(retentionUntil)) {
+                    documentEligibilityService.extendRetention(doc, retentionUntil);
                 }
             }
             return;
@@ -1339,15 +1388,32 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
         LocalDate startDate = null;
         String rule = docType.getRetentionStartRule();
-        if ("TRANSACTION_DATE".equals(rule)) {
+        if ("TRANSACTION_DATE".equals(rule) || "SIGNED_AT".equals(rule)) {
+            // 署名済PDF・合意締結証明書（SIGNED_AT）も取引日（署名日として登録される）から起算する。
             startDate = doc.getTransactionDate();
         } else if ("RESIGNATION_DATE".equals(rule)) {
             // 労働条件通知書（#1258）: 起算は退職の日。在職中は期限が空のままで、
             // 今の作りどおり廃棄の申請が拒まれる。
-            Long engineerId = linkedEngineerId(doc.getId());
+            // linkはlocking readで読む（#1471。登録直後はsnapshotで見えない）。
+            Long engineerId = linkedTargetIdForUpdate(doc.getId(), "ENGINEER");
             if (engineerId != null && engineerMapperForRetention != null) {
                 com.ses.entity.Engineer engineer = engineerMapperForRetention.selectById(engineerId);
-                startDate = engineer == null ? null : engineer.getResignedAt();
+                if (engineer != null && doc.getTenantId() != null
+                        && doc.getTenantId().equals(engineer.getTenantId())) {
+                    startDate = engineer.getResignedAt();
+                }
+            }
+        } else if ("CLOSED_AT".equals(rule) || "DISPATCH_END".equals(rule)) {
+            // 契約書（CLOSED_AT・#1470）と派遣の法定帳票（DISPATCH_END）は
+            // リンク先契約の終了日から起算する。終了日が未登録の契約は未確定のまま
+            // （保存期限jobが後日、確定済み・期限未確定の文書を再計算して補う）。
+            Long contractId = linkedTargetIdForUpdate(doc.getId(), "CONTRACT");
+            if (contractId != null && contractMapper != null) {
+                com.ses.entity.Contract contract = contractMapper.selectById(contractId);
+                if (contract != null && doc.getTenantId() != null
+                        && doc.getTenantId().equals(contract.getTenantId())) {
+                    startDate = contract.getEndDate();
+                }
             }
         }
         if (startDate == null) {
@@ -1630,6 +1696,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                         .orderByDesc(DocumentDisposalRequest::getId).last("LIMIT 1"));
 
         return com.ses.dto.document.DocumentDetailDTO.builder()
+                // 廃棄申請ボタンの可否は端末時計でなくサーバーの今日で判定する（#1470補足）。
+                .serverToday(LocalDate.now())
                 .disposalRequestId(latestDisposal == null ? null : latestDisposal.getId())
                 .disposalRequestStatus(latestDisposal == null ? null : latestDisposal.getStatus())
                 .id(doc.getId())
@@ -2483,6 +2551,18 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             throw BusinessException.of(403, "error.forbidden");
         }
         throw BusinessException.of(403, "error.forbidden");
+    }
+
+    /**
+     * 保存期限の起算に使うリンク先をlocking read（current read）で読む（#1471）。
+     * 呼出元は文書行をX lock済みであること（confirm・confirmIfDraft経由）。
+     */
+    private Long linkedTargetIdForUpdate(Long documentId, String targetType) {
+        if (documentId == null) {
+            return null;
+        }
+        DocumentLink link = documentLinkMapper.selectByDocumentAndTargetForUpdate(documentId, targetType);
+        return link != null ? link.getTargetId() : null;
     }
 
     private Long linkedEngineerId(Long documentId) {

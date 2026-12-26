@@ -481,7 +481,7 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("ELIGIBLE", "INELIGIBLE"),
                 "HealthServiceImpl の対象判定"));
         registry.put("health.js|health.reason.", Entry.domain(
-                Set.of("NO_WORKER", "RETIRED", "NOT_SPECIFIC_WORK", "EMPLOYMENT_UNDER_1_YEAR", "EMPLOYMENT_UNDER_6_MONTHS", "HOURS_UNKNOWN", "ELIGIBLE", "RECOMMENDED_HALF_OR_MORE", "HOURS_UNDER_HALF", "OVERRIDE_ELIGIBLE", "OVERRIDE_INELIGIBLE", "HIRE_RECENT", "HIRE_NOT_RECENT", "HIRE_DATE_UNKNOWN"),
+                Set.of("NO_WORKER", "RETIRED", "NOT_SPECIFIC_WORK", "EMPLOYMENT_UNDER_1_YEAR", "EMPLOYMENT_UNDER_6_MONTHS", "HOURS_UNKNOWN", "ELIGIBLE", "RECOMMENDED_HALF_OR_MORE", "HOURS_UNDER_HALF", "OVERRIDE_ELIGIBLE", "OVERRIDE_INELIGIBLE", "HIRE_RECENT", "HIRE_NOT_RECENT", "HIRE_DATE_UNKNOWN", "HIRE_JUST_BEFORE", "HIRE_AFTER_FISCAL_YEAR"),
                 "HealthRules の Eligibility.reason"));
         registry.put("health.js|health.item.", Entry.domain(
                 Set.of("HISTORY", "SYMPTOMS", "BODY", "CHEST_XRAY", "SPUTUM", "BLOOD_PRESSURE",
@@ -491,7 +491,7 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("DONE", "OMITTED_BY_DOCTOR", "SUBSTITUTED"),
                 "HealthServiceImpl の項目の実施状況"));
         registry.put("health.js|health.obligation.", Entry.domain(
-                Set.of("MANDATORY", "EFFORT"),
+                Set.of("MANDATORY", "EFFORT", "UNKNOWN"),
                 "HealthRules の実施義務"));
         registry.put("health.js|health.recordKind.", Entry.domain(
                 Set.of("CHECKUP", "DOCTOR_INTERVIEW", "STRESS_CHECK", "ACCESS_LOG"),

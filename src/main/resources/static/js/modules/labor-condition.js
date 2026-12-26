@@ -284,22 +284,24 @@
                 }
             }
             return '<li class="list-group-item bg-transparent text-light py-3">'
-                // 左の文が長くてもボタンが縦1列にならないよう、左は縮んで折り返し、
-                // ボタン側は縮まない（#1341）。
-                + '<div class="d-flex justify-content-between align-items-start gap-2"><div style="min-width:0">'
+                // 左の文に最低限の幅（240px）を確保し、収まらなければボタンを
+                // 下の行へ回す（#1473。ボタン側を縮まない固定にすると狭いカードで
+                // 左の文が数十pxまで潰れて日付が途中で折れる）。
+                + '<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">'
+                + '<div style="flex:1 1 240px;min-width:0">'
                 + status + current + notice + revert
                 + ' <span class="fw-bold">' + esc(t('laborCondition.reason.' + item.revisionReason, item.revisionReason)) + '</span>'
-                + ' <span class="text-muted small">' + esc(item.effectiveFrom || '-') + ' 〜 ' + esc(item.effectiveTo || '-') + '</span>'
+                + ' <span class="text-muted small text-nowrap">' + esc(item.effectiveFrom || '-') + ' 〜 ' + esc(item.effectiveTo || '-') + '</span>'
                 + '<div class="small">' + esc(t('laborCondition.term.' + item.termType, item.termType || ''))
-                + ' ' + esc(item.contractStartDate || '-') + ' 〜 ' + esc(item.contractEndDate || '-') + '</div>'
+                + ' <span class="text-nowrap">' + esc(item.contractStartDate || '-') + ' 〜 ' + esc(item.contractEndDate || '-') + '</span></div>'
                 + '<div class="small text-muted text-break">' + esc(item.workplaceInitial || '') + ' / ' + esc(item.jobInitial || '')
                 + ' / ' + esc(item.workStartTime || '') + '〜' + esc(item.workEndTime || '') + '</div>'
-                + changed + '</div><div class="d-flex flex-wrap gap-1 justify-content-end flex-shrink-0">' + buttons + '</div></div></li>';
+                + changed + '</div><div class="d-flex flex-wrap gap-1 justify-content-end ms-auto">' + buttons + '</div></div></li>';
         }).join(''));
     }
 
     function btn(onclick, label) {
-        return '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2 text-nowrap" onclick="'
+        return '<button type="button" class="btn btn-sm btn-outline-info px-2 text-nowrap tap-target-32" onclick="'
             + onclick + '">' + esc(label) + '</button>';
     }
 

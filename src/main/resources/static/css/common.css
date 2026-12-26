@@ -256,6 +256,16 @@
     border-color: #0284c7 !important;
     color: #ffffff !important;
 }
+/* 選択中の絞り込みボタン（.active）は字が読める配色にする（#1477）。
+   Bootstrap既定の .active 背景（水色）に上の字色 !important が重なると読めない。 */
+:root:not([data-bs-theme="light"]) .content-area .btn-outline-info.active,
+[data-bs-theme="dark"] .content-area .btn-outline-info.active,
+:root:not([data-bs-theme="light"]) .modal .btn-outline-info.active,
+[data-bs-theme="dark"] .modal .btn-outline-info.active {
+    background-color: #0369a1 !important;
+    border-color: #0369a1 !important;
+    color: #ffffff !important;
+}
 :root:not([data-bs-theme="light"]) .content-area .btn-outline-success,
 [data-bs-theme="dark"] .content-area .btn-outline-success,
 :root:not([data-bs-theme="light"]) .modal .btn-outline-success,
@@ -460,6 +470,14 @@
 [data-bs-theme="light"] .content-area .btn-outline-info:focus-visible,
 [data-bs-theme="light"] .modal .btn-outline-info:hover,
 [data-bs-theme="light"] .modal .btn-outline-info:focus-visible {
+    background-color: #0369a1 !important;
+    border-color: #0369a1 !important;
+    color: #ffffff !important;
+}
+/* 選択中の絞り込みボタン（.active）は通常時と見分けられる配色にする（#1477） */
+[data-bs-theme="light"] .btn-outline-info.active,
+[data-bs-theme="light"] .content-area .btn-outline-info.active,
+[data-bs-theme="light"] .modal .btn-outline-info.active {
     background-color: #0369a1 !important;
     border-color: #0369a1 !important;
     color: #ffffff !important;
@@ -3213,6 +3231,10 @@ input[data-ses-picker-type="datetime-local"] {
 /* 離れた位置に開く折りたたみ欄（#936）: スクロール先が固定ヘッダーに隠れないようにする。
    欄自体（tabindex="-1"）へのフォーカスは位置の目印なので枠は出さない。 */
 [data-collapse-scroll] {
+    scroll-margin-top: 5.5rem;
+}
+/* 健康管理の詳細（#1390）: 一覧の「編集」から動いた先が固定ヘッダーに隠れないようにする。 */
+#healthDetail, #healthDetail .iv-detail {
     scroll-margin-top: 5.5rem;
 }
 [data-collapse-scroll]:focus {

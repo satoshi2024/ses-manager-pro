@@ -120,6 +120,39 @@ class PrivacyRoleAdminAccessH2Test {
         }
     }
 
+    /** #1482: 管理者が健康担当（health-officer / stress-check-operator）を兼務しても privacy を操作できる。 */
+    @Test
+    void role_adminの管理者に健康担当groupを追加してもprivacyの画面とAPIを開ける() throws Exception {
+        User adminWithHealth = user("admin-health", "管理者", 1);
+        assignGroup(adminWithHealth.id(), 7);
+        assignGroup(adminWithHealth.id(), 8);
+
+        for (String path : APIS) {
+            assertThat(call(path, adminWithHealth).getStatus()).as(path).isEqualTo(200);
+        }
+        for (String path : PAGES) {
+            MockHttpServletResponse page = call(path, adminWithHealth);
+            assertThat(page.getStatus()).as(path).isEqualTo(200);
+            assertThat(page.getContentAsString(StandardCharsets.UTF_8)).as(path)
+                    .contains("href=\"/privacy/holds\"", "href=\"/privacy/policies\"");
+        }
+
+        // 健康担当単独の管理者や非管理者は、privacy.* の deny を外しても引き続き 403。
+        User healthOnlyAdmin = user("health-only-admin", "管理者", 7);
+        assignGroup(healthOnlyAdmin.id(), 8);
+        assertForbidden(healthOnlyAdmin);
+
+        User hrWithHealth = user("hr-health", "HR", 3);
+        assignGroup(hrWithHealth.id(), 7);
+        assignGroup(hrWithHealth.id(), 8);
+        assertForbidden(hrWithHealth);
+    }
+
+    private void assignGroup(long userId, int groupId) {
+        jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                + "VALUES ('default', ?, ?, CURRENT_TIMESTAMP, 0)", userId, groupId);
+    }
+
     private void assertForbidden(User user) throws Exception {
         for (String path : APIS) {
             assertThat(call(path, user).getStatus()).as(user.name() + " " + path).isEqualTo(403);

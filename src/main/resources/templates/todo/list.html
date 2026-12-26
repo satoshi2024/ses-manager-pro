@@ -45,7 +45,7 @@
         }
     </style>
 </th:block>
-<div layout:fragment="content" class="container-fluid py-4" id="todoRoot" th:data-current-role="${currentRoleName}">
+<div layout:fragment="content" class="container-fluid py-4" id="todoRoot" th:data-current-role="${currentRoleCode}">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-check2-square me-2 text-primary"></i><span th:text="#{todo.title}">ToDo・通知</span></h2>
         <!-- O1: 補助ボタンが左、主ボタン（新規タスク）が一番右（#919） -->
@@ -54,7 +54,7 @@
                 <i class="bi bi-check-all me-1"></i><span th:text="#{todo.btn.mark_all_read}">すべて既読にする</span>
             </button>
             <!-- #1173: 要員は自分宛タスクの閲覧・完了のみ（作成は管理側） -->
-            <button class="btn btn-primary" th:if="${currentRoleName != '要員'}" data-bs-toggle="modal" data-bs-target="#taskModal" onclick="openNewTaskModal()">
+            <button class="btn btn-primary" th:if="${currentRoleCode != '要員'}" data-bs-toggle="modal" data-bs-target="#taskModal" onclick="openNewTaskModal()">
                 <i class="bi bi-plus-lg me-1"></i><span th:text="#{todo.task.btn.new}">新規タスク</span>
             </button>
         </div>
@@ -105,7 +105,7 @@
                             </select>
                         </div>
                         <!-- #1316: 要員は autocomplete.view を持たず候補取得が403になる。自分宛タスクのみのため担当者絞り込み自体を出さない -->
-                        <div class="col-md-2" th:if="${currentRoleName != '要員'}">
+                        <div class="col-md-2" th:if="${currentRoleCode != '要員'}">
                             <label for="taskAssigneeFilter" class="form-label text-muted small" th:text="#{todo.task.filter.assignee}">担当者</label>
                             <select class="form-select bg-dark border-secondary text-light" id="taskAssigneeFilter" name="assigneeUserId">
                                 <option value="" th:text="#{common.all}">すべて</option>

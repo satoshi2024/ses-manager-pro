@@ -150,6 +150,24 @@ public interface DocumentService {
     void confirmIfDraft(Long documentId);
 
     /**
+     * 保存期限job専用の確定・補完（#1470・#1471、PR #1486 review 高1）。
+     * jobはログイン利用者もtenant contextも持たないため、文書行自身のtenantを
+     * 引数で受け取り、そのtenantの文書だけを確定する。請求書（INVOICE_OUT）の
+     * 法人照合はログイン利用者の法人ではなく文書行の法人を正とする。
+     * 画面・業務経路からは使わないこと（tenant境界の照合を迂回するため）。
+     */
+    default void confirmIfDraftForRetentionJob(String tenantId, Long documentId) {
+        confirmIfDraft(documentId);
+    }
+
+    /**
+     * 契約の終了日が変わったときに、契約に紐付く契約書（CONTRACT）の保存期限を
+     * 終了日＋保存年数へ延ばす（延ばす方向だけ。#1470、PR #1486 review 中1）。
+     */
+    default void extendContractDocumentRetention(String tenantId, Long contractId) {
+    }
+
+    /**
      * 文書を確定し、業務側で計算した保存期限を固定する（#1023 台帳）。
      * 保存期限は未設定なら設定し、設定済みなら遅い方へだけ延ばす（早めない）。
      * {@code retentionUntil} が null（派遣中・労働契約継続中で未確定）の場合は

@@ -583,6 +583,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                 if (doc == null || doc.getId() == null) {
                     throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
                 }
+                // 注文請書も下書きのまま残さず確定し、保存期限を付ける（#1470同型）。
+                docService.confirmIfDraft(doc.getId());
                 return doc.getId();
             }
         } catch (BusinessException e) {

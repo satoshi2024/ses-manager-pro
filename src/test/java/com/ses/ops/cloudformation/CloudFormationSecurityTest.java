@@ -820,7 +820,9 @@ class CloudFormationSecurityTest {
                 attributes.put(String.valueOf(asMap(each).get("Key")), String.valueOf(asMap(each).get("Value"))));
         assertThat(attributes).containsEntry("idle_timeout.timeout_seconds", "130").containsEntry("routing.http.xff_header_processing.mode", "append")
                 .containsEntry("routing.http.xff_client_port.enabled", "false").containsEntry("routing.http.drop_invalid_header_fields.enabled", "true")
-                .containsEntry("waf.fail_open.enabled", "false");
+                .containsEntry("waf.fail_open.enabled", "false")
+                // #1480: 購読URLの秘密tokenが平文で残るためALBアクセスログは有効化しない
+                .containsEntry("access_logs.s3.enabled", "false");
         assertThat(asMap(asList(stack.properties("HttpListener").get("DefaultActions")).get(0))).containsEntry("Type", "redirect");
         Map<String, Object> https = stack.properties("HttpsListener");
         assertThat(https).containsEntry("Port", 443).containsEntry("Protocol", "HTTPS");

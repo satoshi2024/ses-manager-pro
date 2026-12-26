@@ -43,8 +43,8 @@ class ProductionPrivacyProviderReadOnlyStructureTest {
     private static final Map<String, Map<String, List<String>>> EXPECTED_ALLOW_LISTS = expectedAllowLists();
 
     /** WHERE の副問合せが選んでよいキー列。 */
-    private static final Set<String> SUBQUERY_KEY_COLUMNS = Set.of("id", "run_id", "document_id", "private_note_ref",
-            "invoice_id", "order_id", "xml_document_id");
+    private static final Set<String> SUBQUERY_KEY_COLUMNS = Set.of("id", "run_id", "document_id",
+            "submitted_document_id", "private_note_ref", "invoice_id", "order_id", "xml_document_id");
 
     private static final Pattern SUBQUERY = Pattern.compile("(?i)\\bselect\\s+([a-z])\\.([a-z_]+)\\s+from\\b");
 
