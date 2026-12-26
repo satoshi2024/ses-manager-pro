@@ -396,6 +396,32 @@ class DocumentServiceImplTest {
     }
 
     @Test
+    void addVersion_digitalInvoiceDocument_nullDocumentType_throws400NotNpe() {
+        // #1442同型: 電子インボイス文書への版追加でdocumentType未指定だと、
+        // 種別検証より前の法人解決がcontains(null)でNPE(500)になっていた。
+        Document doc = new Document();
+        doc.setId(10L);
+        doc.setTenantId("default");
+        doc.setDocumentType("INVOICE_OUT");
+        doc.setLegalEntityId("1");
+        doc.setStatus("CONFIRMED");
+        doc.setVersion(1L);
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+        when(legalEntityContextService.requireCurrentLegalEntityId()).thenReturn(1L);
+
+        var req = DocumentRegisterRequest.builder()
+                .legalEntityId(1L)
+                .sourceType("RECEIVED")
+                .direction("OUTGOING")
+                .build();
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                sut.addVersion(10L, req, new ByteArrayInputStream("pdf2".getBytes())));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.document.invalidType", ex.getMessageKey());
+    }
+
+    @Test
     void requestDisposal_legalHoldActive_throwsBusinessException() {
         Document doc = new Document();
         doc.setId(5L);

@@ -295,7 +295,10 @@ class ExpenseRequestFlowIntegrationTest {
                     .eq(NotificationOutbox::getType, "EXPENSE_ACCOUNTING_SENT")
                     .eq(NotificationOutbox::getDedupeKey, "expense-accounting-sent:" + draft.id() + "#u" + applicant));
             assertEquals(1, outboxes.size());
-            assertEquals("RETRY", outboxes.get(0).getStatus(), "通知配信失敗はoutbox RETRYで再送対象になる");
+            // 即時配達は別thread（#1244）で結果を書くため、PENDINGの間は期限付きで読み直して待つ。
+            // 固定sleepで済ませず、配達結果が確定した時点で次へ進む。
+            NotificationOutbox settled = awaitOutboxSettled(outboxes.get(0).getId());
+            assertEquals("RETRY", settled.getStatus(), "通知配信失敗はoutbox RETRYで再送対象になる");
 
             // scheduler 2回目: 外部senderは再呼び出しされずjobはSUCCEEDEDのまま
             scheduler.processDue(100);
@@ -838,6 +841,24 @@ class ExpenseRequestFlowIntegrationTest {
                 .eq(Notification::getType, type)
                 .eq(Notification::getDedupeKey, dedupeKeyBase + "#u" + userId)
                 .eq(Notification::getRecipientUserId, userId));
+    }
+
+    /**
+     * 非同期の即時配達（notificationOutboxExecutor）が結果を書くまで待つ。
+     * PENDINGでなくなった行を返す。期限を過ぎたら最後に読んだ行を返し、
+     * 呼出し側の状態assertが期待値と実際の値で失敗する（skip・固定sleepはしない）。
+     */
+    private NotificationOutbox awaitOutboxSettled(Long outboxId) {
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+        NotificationOutbox current = outboxMapper.selectById(outboxId);
+        while (current != null && "PENDING".equals(current.getStatus())
+                && System.nanoTime() - deadline < 0) {
+            java.util.concurrent.locks.LockSupport.parkNanos(
+                    java.time.Duration.ofMillis(10).toNanos());
+            current = outboxMapper.selectById(outboxId);
+        }
+        assertNotNull(current, "outbox行が消えている");
+        return current;
     }
 
     long insertUser(String role) {

@@ -84,6 +84,12 @@
                             <span class="text-white fw-bold text-end ms-2" id="det-railway">-</span>
                         </li>
                     </ul>
+                    <!-- 備考（#1441。外部要員の要員化で保存したBP会社名・取込備考・
+                         未確定スキル確認待ちメモをここで読めるようにする） -->
+                    <div class="text-start border-top border-dark pt-3 mt-1">
+                        <div class="text-muted small mb-1" th:text="#{engineer.remarks}">備考</div>
+                        <p class="text-light small mb-0" id="det-remarks" style="white-space: pre-wrap;">-</p>
+                    </div>
                 </div>
             </div>
             

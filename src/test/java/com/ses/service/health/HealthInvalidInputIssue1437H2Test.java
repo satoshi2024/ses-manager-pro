@@ -35,7 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * #1437: 健康管理・労働条件ひな型の保存で、列の長さを超える文字や知らない健診種類を
- * DBのDataIntegrityViolation（500）でなく項目名つき400で断ること。架空の名前だけを使う。
+ * DBのDataIntegrityViolation（500）でなく項目名つき400で断ること。
+ * 項目名の引数は内部のfield名でなく画面ラベルのmessage keyであること。架空の名前だけを使う。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -122,17 +123,17 @@ class HealthInvalidInputIssue1437H2Test {
     void 事業場の長い文字は項目名つき400で断る() {
         LaborWorkplace longName = new LaborWorkplace();
         longName.setName("あ".repeat(201));
-        assertTooLong(() -> healthService.saveWorkplace(longName), "name", 200);
+        assertTooLong(() -> healthService.saveWorkplace(longName), "health.field.name", 200);
 
         LaborWorkplace longAddress = new LaborWorkplace();
         longAddress.setName("架空事業場");
         longAddress.setAddress("あ".repeat(501));
-        assertTooLong(() -> healthService.saveWorkplace(longAddress), "address", 500);
+        assertTooLong(() -> healthService.saveWorkplace(longAddress), "health.field.address", 500);
 
         LaborWorkplace longStatus = new LaborWorkplace();
         longStatus.setName("架空事業場");
         longStatus.setStatus("あ".repeat(5000));
-        assertTooLong(() -> healthService.saveWorkplace(longStatus), "status", 20);
+        assertTooLong(() -> healthService.saveWorkplace(longStatus), "health.field.status", 20);
 
         // 上限ちょうどは保存できる
         LaborWorkplace exact = new LaborWorkplace();
@@ -148,19 +149,19 @@ class HealthInvalidInputIssue1437H2Test {
 
         HealthCheckup longType = checkup(worker, workplace);
         longType.setCheckupType("あ".repeat(5000));
-        assertTooLong(() -> healthService.saveCheckup(longType, null, null), "checkupType", 30);
+        assertTooLong(() -> healthService.saveCheckup(longType, null, null), "health.field.checkupType", 30);
 
         HealthCheckup longStatus = checkup(worker, workplace);
         longStatus.setStatus("あ".repeat(5000));
-        assertTooLong(() -> healthService.saveCheckup(longStatus, null, null), "status", 30);
+        assertTooLong(() -> healthService.saveCheckup(longStatus, null, null), "health.field.status", 30);
 
         HealthCheckup longRestriction = checkup(worker, workplace);
         longRestriction.setRestrictionNote("あ".repeat(501));
-        assertTooLong(() -> healthService.saveCheckup(longRestriction, null, null), "restrictionNote", 500);
+        assertTooLong(() -> healthService.saveCheckup(longRestriction, null, null), "health.field.restrictionNote", 500);
 
         HealthCheckup longOpinion = checkup(worker, workplace);
         longOpinion.setDoctorOpinion("あ".repeat(10001));
-        assertTooLong(() -> healthService.saveCheckup(longOpinion, null, null), "doctorOpinion", 10000);
+        assertTooLong(() -> healthService.saveCheckup(longOpinion, null, null), "health.field.doctorOpinion", 10000);
     }
 
     private HealthCheckup checkup(HealthWorker worker, LaborWorkplace workplace) {
@@ -195,7 +196,7 @@ class HealthInvalidInputIssue1437H2Test {
         SysUser manager = insertUser("issue1437-manager", "マネージャー");
 
         assertTooLong(() -> healthService.shareRestriction(saved.getId(), manager.getId(),
-                "あ".repeat(501)), "restrictionNote", 500);
+                "あ".repeat(501)), "health.field.restrictionNote", 500);
         // 上限ちょうどは共有できる
         healthService.shareRestriction(saved.getId(), manager.getId(), "あ".repeat(500));
     }
@@ -208,12 +209,12 @@ class HealthInvalidInputIssue1437H2Test {
         DoctorInterview longTrigger = new DoctorInterview();
         longTrigger.setWorkerId(worker.getId());
         longTrigger.setTriggerType("あ".repeat(5000));
-        assertTooLong(() -> healthService.saveInterview(longTrigger, null), "triggerType", 30);
+        assertTooLong(() -> healthService.saveInterview(longTrigger, null), "health.field.triggerType", 30);
 
         DoctorInterview longOpinion = new DoctorInterview();
         longOpinion.setWorkerId(worker.getId());
         longOpinion.setDoctorOpinion("あ".repeat(10001));
-        assertTooLong(() -> healthService.saveInterview(longOpinion, null), "doctorOpinion", 10000);
+        assertTooLong(() -> healthService.saveInterview(longOpinion, null), "health.field.doctorOpinion", 10000);
     }
 
     @Test
@@ -224,13 +225,13 @@ class HealthInvalidInputIssue1437H2Test {
         longVendor.setWorkplaceId(workplace.getId());
         longVendor.setFiscalYear(2026);
         longVendor.setVendorName("あ".repeat(5000));
-        assertTooLong(() -> healthService.saveStressRound(longVendor, null), "vendorName", 300);
+        assertTooLong(() -> healthService.saveStressRound(longVendor, null), "health.field.vendor", 300);
 
         StressCheckRound longStatus = new StressCheckRound();
         longStatus.setWorkplaceId(workplace.getId());
         longStatus.setFiscalYear(2026);
         longStatus.setStatus("あ".repeat(5000));
-        assertTooLong(() -> healthService.saveStressRound(longStatus, null), "status", 20);
+        assertTooLong(() -> healthService.saveStressRound(longStatus, null), "health.field.status", 20);
 
         StressCheckRound bigYear = new StressCheckRound();
         bigYear.setWorkplaceId(workplace.getId());
@@ -244,31 +245,31 @@ class HealthInvalidInputIssue1437H2Test {
         longGroup.setRoundId(1L);
         longGroup.setGroupName("あ".repeat(5000));
         longGroup.setTakenCount(20);
-        assertTooLong(() -> healthService.saveGroupAnalysis(longGroup, null), "groupName", 300);
+        assertTooLong(() -> healthService.saveGroupAnalysis(longGroup, null), "health.field.groupName", 300);
 
         StressCheckGroupAnalysis longNote = new StressCheckGroupAnalysis();
         longNote.setRoundId(1L);
         longNote.setGroupName("架空集団");
         longNote.setTakenCount(20);
         longNote.setImprovementNote("あ".repeat(10001));
-        assertTooLong(() -> healthService.saveGroupAnalysis(longNote, null), "improvementNote", 10000);
+        assertTooLong(() -> healthService.saveGroupAnalysis(longNote, null), "health.field.improvementNote", 10000);
     }
 
     @Test
     void 労働条件ひな型の長い文字は項目名つき400で断る() {
         LaborConditionTemplate longName = new LaborConditionTemplate();
         longName.setName("あ".repeat(5000));
-        assertTooLong(() -> laborConditionService.saveTemplate(longName), "name", 200);
+        assertTooLong(() -> laborConditionService.saveTemplate(longName), "laborTemplate.name", 200);
 
         LaborConditionTemplate longMethod = new LaborConditionTemplate();
         longMethod.setName("架空ひな型");
         longMethod.setWagePaymentMethod("あ".repeat(501));
-        assertTooLong(() -> laborConditionService.saveTemplate(longMethod), "wagePaymentMethod", 500);
+        assertTooLong(() -> laborConditionService.saveTemplate(longMethod), "laborCondition.wagePaymentMethod", 500);
 
         LaborConditionTemplate longDetail = new LaborConditionTemplate();
         longDetail.setName("架空ひな型");
         longDetail.setHolidaysDetail("あ".repeat(10001));
-        assertTooLong(() -> laborConditionService.saveTemplate(longDetail), "holidaysDetail", 10000);
+        assertTooLong(() -> laborConditionService.saveTemplate(longDetail), "laborCondition.holidaysDetail", 10000);
 
         // 上限ちょうどは保存できる
         LaborConditionTemplate exact = new LaborConditionTemplate();

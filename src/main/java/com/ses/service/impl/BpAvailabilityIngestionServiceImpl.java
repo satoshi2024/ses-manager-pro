@@ -47,6 +47,13 @@ public class BpAvailabilityIngestionServiceImpl
     /** 複数名メールを人数分の候補に分ける上限（AI 解析の回数が際限なく増えるのを防ぐ）。 */
     private static final int MAX_SPLIT_PERSONS = 20;
 
+    /**
+     * 重複確認とジョブ作成を直列化する錠（#1447）。一意制約は既に二重登録された
+     * 既存データがある環境で migration が失敗するため付けず、単一プロセス前提
+     * （capacity 規約）で確認→作成の競合を塞ぐ。複数インスタンス間の同時取込は残留。
+     */
+    private static final Object DUPLICATE_LOCK = new Object();
+
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
     private final BpAvailabilityParseService parseService;
@@ -107,6 +114,14 @@ public class BpAvailabilityIngestionServiceImpl
     public BpAvailabilityIngestion createJob(MultipartFile file) {
         requireLegalEntityContext();
         String tenantId = requireTenant();
+        Long legalEntityId = legalEntityContextService.requireCurrentLegalEntityId();
+        // 同一ファイルの二重取込を保存前に止める（#1447）。上限超過は store 側の
+        // 検証エラーに任せるため、大きすぎるファイルではハッシュ計算をしない。
+        String contentHash = file != null && file.getSize() <= FileKind.BP_EMAIL.getMaxBytes()
+                ? fileContentHash(file) : null;
+        if (contentHash != null) {
+            assertNotDuplicate(tenantId, legalEntityId, contentHash);
+        }
         StoredFile stored = fileStorageService.store(file, FileKind.BP_EMAIL);
 
         BpAvailabilityIngestion job = new BpAvailabilityIngestion();
@@ -115,8 +130,20 @@ public class BpAvailabilityIngestionServiceImpl
         job.setOriginalFileName(stored.getOriginalName());
         job.setStoredFileName(stored.getStoredName());
         job.setStatus(STATUS_PENDING);
-        job.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
-        this.save(job);
+        job.setLegalEntityId(legalEntityId);
+        job.setContentHash(contentHash);
+        synchronized (DUPLICATE_LOCK) {
+            // 保存中に並行取込が先行した場合の再確認。当たったら保存済み実体も消す。
+            if (contentHash != null) {
+                BpAvailabilityIngestion duplicate =
+                        baseMapper.selectDuplicateForTenant(tenantId, legalEntityId, contentHash);
+                if (duplicate != null) {
+                    fileStorageService.delete(stored.getStoredName());
+                    throw duplicateException(duplicate);
+                }
+            }
+            this.save(job);
+        }
 
         log.info("要員空き状況メール取込ジョブを作成しました (FILE): jobId={}", job.getId());
         BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
@@ -130,12 +157,19 @@ public class BpAvailabilityIngestionServiceImpl
     public BpAvailabilityIngestion createJobFromPaste(String text) {
         requireLegalEntityContext();
         String tenantId = requireTenant();
+        Long legalEntityId = legalEntityContextService.requireCurrentLegalEntityId();
+        String normalized = normalizePasteText(text);
+        String contentHash = pasteContentHash(normalized);
         BpAvailabilityIngestion job = new BpAvailabilityIngestion();
         job.setFileExt("PASTE");
-        job.setExtractedText(text);
+        job.setExtractedText(normalized);
         job.setStatus(STATUS_PENDING);
-        job.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
-        this.save(job);
+        job.setLegalEntityId(legalEntityId);
+        job.setContentHash(contentHash);
+        synchronized (DUPLICATE_LOCK) {
+            assertNotDuplicate(tenantId, legalEntityId, contentHash);
+            this.save(job);
+        }
 
         log.info("要員空き状況メール取込ジョブを作成しました (PASTE): jobId={}", job.getId());
         BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
@@ -241,7 +275,9 @@ public class BpAvailabilityIngestionServiceImpl
                 normalizeParsed(parsed, text);
                 if (segments.size() > MAX_SPLIT_PERSONS
                         || com.ses.service.skillsheet.impl.BpAvailabilityTextSupport
-                                .indicatesMultiplePersons(parsed.getWarnings())) {
+                                .indicatesMultiplePersons(parsed.getWarnings())
+                        || com.ses.service.skillsheet.impl.BpAvailabilityTextSupport
+                                .looksLikeMultiplePersons(text)) {
                     // 区切りが読み取れず分けられない複数名メールは、混ざった値を確定できないよう
                     // 個人を特定する項目を空欄にし、日本語で次の操作を案内する（#1186）。
                     clearPersonFields(parsed);
@@ -429,6 +465,58 @@ public class BpAvailabilityIngestionServiceImpl
         int updated = baseMapper.rejectForTenant(id, requireTenant(), reason);
         if (updated == 0) {
             throw BusinessException.of(409, "error.projectIngestion.invalidStatus");
+        }
+    }
+
+    /** 同一内容の既存ジョブがあれば、既存ジョブIDを伝えて409で止める（#1447）。 */
+    private void assertNotDuplicate(String tenantId, Long legalEntityId, String contentHash) {
+        BpAvailabilityIngestion duplicate =
+                baseMapper.selectDuplicateForTenant(tenantId, legalEntityId, contentHash);
+        if (duplicate != null) {
+            throw duplicateException(duplicate);
+        }
+    }
+
+    private BusinessException duplicateException(BpAvailabilityIngestion duplicate) {
+        return BusinessException.of(409, "error.bpAvailabilityIngestion.duplicate", duplicate.getId());
+    }
+
+    /** 貼付本文の正規化。改行コードと前後の空白だけを揃える（V276 の回填と同じ規則）。 */
+    static String normalizePasteText(String text) {
+        return text == null ? null : text.replace("\r\n", "\n").replace('\r', '\n').strip();
+    }
+
+    static String pasteContentHash(String normalizedText) {
+        return sha256Hex(("PASTE\n" + (normalizedText == null ? "" : normalizedText))
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** アップロード実体のハッシュ。貼付本文とは領域を分ける（同一メールでも貼付とファイルは一致しない）。 */
+    private String fileContentHash(MultipartFile file) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            digest.update("FILE\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try (java.io.InputStream in = file.getInputStream()) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) >= 0) {
+                    digest.update(buffer, 0, read);
+                }
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
+            // ハッシュが取れない場合は重複検知だけを諦め、取込自体は従来どおり進める。
+            log.warn("要員空き状況メール取込の重複検知用ハッシュ計算に失敗しました", e);
+            return null;
+        }
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 

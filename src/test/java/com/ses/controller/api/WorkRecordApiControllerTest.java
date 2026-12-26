@@ -225,4 +225,17 @@ public class WorkRecordApiControllerTest {
 
         verify(workRecordService).reopenMonth(eq("2026-11"), isNull());
     }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void testReport_langアンダースコア形式zh_CNでも中国語ロケールで生成する() throws Exception {
+        // #1443: ?lang=zh_CN が Locale.forLanguageTag で言語コード空になり
+        // 日本語PDFへ落ちていた。画面の言語切替値と同じ形式で中国語になること。
+        when(timesheetPdfService.generate(eq(1L), any())).thenReturn(new byte[]{1});
+
+        mockMvc.perform(get("/api/work-records/1/report.pdf").param("lang", "zh_CN"))
+                .andExpect(status().isOk());
+
+        verify(timesheetPdfService).generate(1L, java.util.Locale.SIMPLIFIED_CHINESE);
+    }
 }

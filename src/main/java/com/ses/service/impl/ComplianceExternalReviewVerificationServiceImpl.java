@@ -93,6 +93,7 @@ public class ComplianceExternalReviewVerificationServiceImpl
             Long externalReviewEventId,
             String externalReviewChainId,
             String idempotencyKey) {
+        requireIdempotencyKeyLength(idempotencyKey);
         if (submittedReviewEventId == null || reviewerSubjectId == null || reviewerTypeId == null
                 || !StringUtils.hasText(verificationKind) || !StringUtils.hasText(result)
                 || checkedAt == null || checkedBy == null) {
@@ -233,6 +234,7 @@ public class ComplianceExternalReviewVerificationServiceImpl
     @Transactional(rollbackFor = Exception.class)
     public ComplianceExternalReviewerVerificationEvent revoke(
             Long targetVerificationEventId, String reason, Long revokedBy, String idempotencyKey) {
+        requireIdempotencyKeyLength(idempotencyKey);
         if (targetVerificationEventId == null || !StringUtils.hasText(reason) || revokedBy == null) {
             throw BusinessException.of(400, "compliance.gate.invalidVerificationRevoke");
         }
@@ -346,6 +348,13 @@ public class ComplianceExternalReviewVerificationServiceImpl
             return sb.toString();
         } catch (Exception ex) {
             throw new IllegalStateException("SHA-256計算に失敗しました", ex);
+        }
+    }
+
+    /** idempotency_key VARCHAR(200) 超過はDBエラー500にせず項目別400にする（#1445）。 */
+    private static void requireIdempotencyKeyLength(String idempotencyKey) {
+        if (idempotencyKey != null && idempotencyKey.length() > 200) {
+            throw BusinessException.of(400, "compliance.gate.idempotencyKeyTooLong");
         }
     }
 }

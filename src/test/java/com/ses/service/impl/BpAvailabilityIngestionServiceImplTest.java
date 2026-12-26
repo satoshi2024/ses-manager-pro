@@ -56,6 +56,16 @@ public class BpAvailabilityIngestionServiceImplTest {
     @Mock
     private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
+    @Mock
+    private com.ses.service.FileStorageService fileStorageService;
+
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<
+            com.ses.service.BpAvailabilityIngestionService> selfProvider;
+
+    @Mock
+    private org.springframework.context.MessageSource messageSource;
+
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(ingestionService, "baseMapper", ingestionMapper);
@@ -388,5 +398,106 @@ public class BpAvailabilityIngestionServiceImplTest {
     void confirm_負の経験年数は400になる() {
         assertEquals("error.bpAvailability.validation.experienceYearsNegative",
                 confirmRejected(dto -> dto.setExperienceYears(-3)).getMessageKey());
+    }
+
+    /** #1447: 同一本文の再貼付は409で止め、二重ジョブを作らない。改行コード差も同一とみなす。 */
+    @Test
+    void createJobFromPaste_同一本文は409で既存ジョブを案内する() {
+        BpAvailabilityIngestion existing = new BpAvailabilityIngestion();
+        existing.setId(25L);
+        when(ingestionMapper.selectDuplicateForTenant(eq("default"), eq(1L), anyString()))
+                .thenReturn(existing);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.createJobFromPaste("ZD10-DUP-UNIQUE-KEY\r\nA.Z Java 70万円"));
+
+        assertEquals(409, ex.getCode());
+        assertEquals("error.bpAvailabilityIngestion.duplicate", ex.getMessageKey());
+        assertEquals(25L, ex.getArgs()[0]);
+        verify(ingestionMapper, never()).insert(any(BpAvailabilityIngestion.class));
+    }
+
+    /** #1447: 新規貼付は正規化した本文とハッシュを持ち、同じ正規化結果は同じハッシュになる。 */
+    @Test
+    void createJobFromPaste_新規は正規化本文とハッシュを保存する() {
+        when(ingestionMapper.selectDuplicateForTenant(eq("default"), eq(1L), anyString()))
+                .thenReturn(null);
+        when(ingestionMapper.insert(any(BpAvailabilityIngestion.class))).thenReturn(1);
+
+        BpAvailabilityIngestion job = ingestionService.createJobFromPaste("  A.Z Java\r\n70万円  ");
+
+        assertEquals("A.Z Java\n70万円", job.getExtractedText());
+        assertEquals(BpAvailabilityIngestionServiceImpl.pasteContentHash("A.Z Java\n70万円"),
+                job.getContentHash());
+        assertEquals(64, job.getContentHash().length());
+    }
+
+    /** #1447: 同一ファイルの再アップロードは保存前に409で止める。 */
+    @Test
+    void createJob_同一ファイルは保存前に409で止める() {
+        BpAvailabilityIngestion existing = new BpAvailabilityIngestion();
+        existing.setId(26L);
+        when(ingestionMapper.selectDuplicateForTenant(eq("default"), eq(1L), anyString()))
+                .thenReturn(existing);
+        var file = new org.springframework.mock.web.MockMultipartFile(
+                "file", "mail.eml", "message/rfc822", "same-mail".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.createJob(file));
+
+        assertEquals(409, ex.getCode());
+        verify(fileStorageService, never()).store(any(), any());
+        verify(ingestionMapper, never()).insert(any(BpAvailabilityIngestion.class));
+    }
+
+    /** #1447: 30人分のメールは1人目だけ黙って残さず、空欄＋複数名警告になる。 */
+    @Test
+    void parseAsync_30人分は空欄と複数名警告になる() throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 30; i++) {
+            char first = (char) ('A' + (i % 26));
+            char second = (char) ('A' + (i / 26));
+            text.append("【要員").append(i + 1).append("】イニシャル：")
+                    .append(first).append('.').append(second)
+                    .append(" Java 5年、単価").append(50 + i).append("万円、即日\n");
+        }
+        ParsedBpAvailabilityDto parsed = parseWithWarningCapture(300L, text.toString());
+
+        assertNull(parsed.getAvailability().getInitialName());
+        assertNull(parsed.getAvailability().getUnitPrice());
+        assertTrue(parsed.getWarnings().stream().anyMatch(w -> w.contains("複数名")));
+        verify(ingestionMapper, never()).insert(any(BpAvailabilityIngestion.class));
+    }
+
+    /** #1447: 区切れない複数名（1行に並ぶ）も規則解析で警告し、混ざった値を残さない。 */
+    @Test
+    void parseAsync_区切れない複数名も警告して空欄にする() throws Exception {
+        ParsedBpAvailabilityDto parsed = parseWithWarningCapture(301L,
+                "イニシャル：A.Z、Java 5年、単価70万円、イニシャル：B.Y、COBOL 9年、単価60万円");
+
+        assertNull(parsed.getAvailability().getInitialName());
+        assertNull(parsed.getAvailability().getUnitPrice());
+        assertTrue(parsed.getWarnings().stream().anyMatch(w -> w.contains("複数名")));
+    }
+
+    private ParsedBpAvailabilityDto parseWithWarningCapture(Long jobId, String text) throws Exception {
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("取込待ち");
+        job.setFileExt("PASTE");
+        job.setCreatedBy(5L);
+        job.setExtractedText(text);
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(ingestionMapper.updateStatusForTenant(jobId, "default", "取込待ち", "抽出中")).thenReturn(1);
+        var ruleParser = new com.ses.service.skillsheet.impl.MockBpAvailabilityParseServiceImpl();
+        when(parseService.parse(anyString())).thenAnswer(inv -> ruleParser.parse(inv.getArgument(0)));
+        var captor = org.mockito.ArgumentCaptor.forClass(ParsedBpAvailabilityDto.class);
+        when(objectMapper.writeValueAsString(captor.capture())).thenReturn("{}");
+
+        ingestionService.parseAsync(jobId, "default", 1L, 5L);
+
+        return captor.getValue();
     }
 }

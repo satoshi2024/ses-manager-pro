@@ -119,6 +119,9 @@ public class Engineer extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String selfPr;
     private String photoUrl;
+    /** 備考（外部要員の要員化でBP会社名・取込備考・未確定スキル確認待ちメモが入る。#1441。
+     *  編集で空にしたらNULL保存できるようALWAYS＋出現記録（#268方式）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String remarks;
     @TableField(fill = FieldFill.INSERT)
     private Long createdBy;
@@ -230,5 +233,10 @@ public class Engineer extends BaseEntity {
     public void setSelfPr(String selfPr) {
         this.selfPr = selfPr;
         markPresent("selfPr");
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        markPresent("remarks");
     }
 }
