@@ -535,4 +535,50 @@ class PersistentSessionServiceImplTest {
         verify(userSessionMapper).revoke(10L, T0.plusMinutes(5), "LOGOUT");
         assertTrue(captured.summary().contains("session=hashed-s"));
     }
+
+    /** #1527: 登録・第二要素の完了・要求ごとの延長が、同じ決め方（方式とロール）の長さを使う。 */
+    @Test
+    void 操作しない時間は登録と第二要素の完了と延長で同じ長さになる() {
+        PersistentSessionProperties properties = new PersistentSessionProperties();
+        OidcSecurityProperties oidcProperties = new OidcSecurityProperties();
+        oidcProperties.setTenantId("tenant-a");
+        com.ses.config.LoginModePolicy mode = org.mockito.Mockito.mock(com.ses.config.LoginModePolicy.class);
+        when(mode.isLocal()).thenReturn(true);
+        MutableClock time = new MutableClock(T0.toInstant(ZoneOffset.UTC));
+        PersistentSessionServiceImpl local = new PersistentSessionServiceImpl(userSessionMapper, sysUserMapper, properties,
+                oidcProperties, time);
+        local.setIdlePolicy(new SessionIdlePolicy(properties, oidcProperties, () -> mode));
+        for (String role : List.of("要員", "管理者")) {
+            org.mockito.Mockito.reset(userSessionMapper);
+            int idle = "管理者".equals(role) ? 30 : 120;
+            SysUser user = new SysUser();
+            user.setId(7L);
+            user.setUsername("daily-user");
+            user.setRole(role);
+            UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken(
+                    new LoginUser(user, List.of(), "tenant-a"), null, List.of());
+            SecurityContextHolder.getContext().setAuthentication(login);
+            time.set(T0);
+
+            when(userSessionMapper.selectActiveByUser(anyString(), eq(7L), any())).thenReturn(List.of());
+            local.register(new MockHttpServletRequest(), login);
+            ArgumentCaptor<UserSession> inserted = ArgumentCaptor.forClass(UserSession.class);
+            verify(userSessionMapper).insert(inserted.capture());
+            assertEquals(T0.plusMinutes(idle), inserted.getValue().getIdleExpiresAt());
+            assertEquals(T0.plusHours(12), inserted.getValue().getExpiresAt(), "最長の時間は変えない");
+
+            stubRow(T0.plusMinutes(10), T0.plusMinutes(10));
+            UserSession pending = userSessionMapper.selectBySessionHash("tenant-a", "hashed-session");
+            pending.setSecondFactorPending(1);
+            when(userSessionMapper.completeSecondFactor(10L, 7L, T0, T0.plusMinutes(idle), T0.plusHours(12))).thenReturn(1);
+            local.completeSecondFactor(login, "hashed-session");
+
+            stubRow(T0.plusMinutes(idle), T0.plusHours(12));
+            time.set(T0.plusMinutes(idle - 1));
+            when(userSessionMapper.touch(10L, T0.plusMinutes(idle - 1), T0.plusMinutes(2L * idle - 1))).thenReturn(1);
+            assertTrue(local.validateAndTouch(trackedRequest(new HttpSession[1]), login));
+            time.set(T0.plusMinutes(idle));
+            assertFalse(local.validateAndTouch(trackedRequest(new HttpSession[1]), login), "ちょうどの時刻で切れる");
+        }
+    }
 }

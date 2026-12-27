@@ -124,6 +124,8 @@
 
 **MFA の値の範囲**（設定は不要。既定の値は全て範囲の内）: prod の起動時検査（`ProductionSecurityConfigurationValidator.validateMfaRanges`）は、`MFA_DIGITS`（6 だけ）・`MFA_PERIOD_SECONDS`（30〜60）・`MFA_CLOCK_SKEW_STEPS`（0〜1）・`MFA_RECOVERY_CODE_COUNT`（5〜20）と、確認コードの試行の上限（`app.security.mfa.max-attempts` 1〜10・`attempt-window-seconds` 60〜3600・`lock-seconds` 300〜86400）が範囲に無ければ起動を拒否する（値の誤り1つで第二要素が形だけにならないように）。通常は設定しない。
 
+**操作しない時間の範囲**（設定は不要）: LOCAL の方式の一般の利用者（営業・HR・マネージャー・要員）は、`SESSION_EMPLOYEE_IDLE_TIMEOUT_MINUTES`（既定 120。30〜120 の外は起動を拒否する）の間操作しないと切れる。管理者・緊急の口座・OIDC の方式の利用者は、今までどおり `SESSION_IDLE_TIMEOUT_MINUTES`（既定 30）。どちらも `SESSION_MAX_LIFETIME_HOURS`（既定 12）で切れる（#1527）。
+
 **MFA の鍵の輪番**（任意。13 の `MFA_ENCRYPTION_KEY` を替える時だけ設定する。初回の配備では設定しない）
 
 | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |

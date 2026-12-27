@@ -230,6 +230,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         validateMfaKeyring(errors);
         validateMfaRanges(errors);
         validateLoginProtectionRanges(errors);
+        requireRange(errors, "SESSION_EMPLOYEE_IDLE_TIMEOUT_MINUTES", sessionProperties.getEmployeeIdleTimeoutMinutes(), 30, 120);
         if (mfaKeyInventory != null) {
             errors.addAll(mfaKeyInventory.problems());
         }

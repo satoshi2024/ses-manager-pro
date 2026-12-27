@@ -76,6 +76,10 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private Clock clock;
 
+    /** 操作しないで切れるまでの長さ（#1527）。sliceで未配線の場合は、全体の既定のまま。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.SessionIdlePolicy sessionIdlePolicy;
+
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
                                         Authentication authentication) throws IOException, ServletException {
@@ -158,8 +162,14 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending.withSessionHash((String) session.getAttribute(
                     PersistentSessionService.SESSION_HASH_ATTRIBUTE)).withTrustedDevice(
                     com.ses.service.security.LoginThrottle.isTrustedDevice(userId, request)));
+            if (sessionIdlePolicy != null) {
+                sessionIdlePolicy.resetToDefault(session);
+            }
         } else {
             persistentSessionService.register(request, authentication);
+            if (sessionIdlePolicy != null) {
+                sessionIdlePolicy.applyTo(request.getSession(true), authentication);
+            }
             // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）。OIDCのloginは、localの
             // パスワードの失敗回数・停止に触れない（OIDCで入れることは、推測が本人の誤りだった証拠にならない。ENT-AUTH-E B3）
             if (!AuthenticationSubjects.isFederated(authentication)) {

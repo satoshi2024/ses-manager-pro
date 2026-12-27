@@ -378,6 +378,8 @@ app:
     session:
       enabled: ${PERSISTENT_SESSION_ENABLED:true}
       idle-timeout-minutes: ${SESSION_IDLE_TIMEOUT_MINUTES:30}
+      # ログインの方式が LOCAL の営業・HR・マネージャー・要員だけの長さ（30〜120。管理者・緊急の口座・OIDC は上の値のまま。#1527）
+      employee-idle-timeout-minutes: ${SESSION_EMPLOYEE_IDLE_TIMEOUT_MINUTES:120}
       max-lifetime-hours: ${SESSION_MAX_LIFETIME_HOURS:12}
       max-concurrent-sessions: ${SESSION_MAX_CONCURRENT:5}
       allow-untracked-sessions: ${ALLOW_UNTRACKED_SESSIONS:true}

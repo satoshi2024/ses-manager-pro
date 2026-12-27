@@ -164,6 +164,11 @@ class AdminGuideTest {
         assertThat(codes).contains(MfaService.RECOVERY_ENROLLMENT_RESTRICTION.toHours() + " 時間は確認コードの再入力が要る操作");
         assertThat(section(guide, "### 5.2 ", "### 5.3 "))
                 .contains("パスワードを " + AccountLockService.MAX_FAILED + " 回誤ると、その口座のログインは " + AccountLockService.LOCK_MINUTES + " 分止まります");
+        com.ses.config.PersistentSessionProperties sessions = new com.ses.config.PersistentSessionProperties();
+        assertThat(guide).as("操作しない時間（#1527）").contains("| 画面がログインの画面に戻る | " + sessions.getIdleTimeoutMinutes()
+                + " 分操作しないと、ログインは切れます（パスワードの方式では、「管理者」でない人は "
+                + sessions.getEmployeeIdleTimeoutMinutes() / 60 + " 時間）。続けて使っていても、ログインから "
+                + sessions.getMaxLifetimeHours() + " 時間で切れます。");
     }
 
     @Test

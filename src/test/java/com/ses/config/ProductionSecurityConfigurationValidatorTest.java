@@ -151,6 +151,23 @@ class ProductionSecurityConfigurationValidatorTest {
         }
     }
 
+    /** #1527: 一般の利用者の操作しない時間が範囲に無ければ起動しない（短すぎると使えず、長すぎると席を離れた端末が残る）。 */
+    @Test
+    void 一般の利用者の操作しない時間が範囲に無ければ起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper);
+        for (int accepted : new int[]{30, 60, 120}) {
+            sessionOf(validator).setEmployeeIdleTimeoutMinutes(accepted);
+            assertDoesNotThrow(validator::validate, "分=" + accepted);
+        }
+        for (int refused : new int[]{-1, 0, 29, 121}) {
+            sessionOf(validator).setEmployeeIdleTimeoutMinutes(refused);
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, validator::validate, "分=" + refused);
+            org.assertj.core.api.Assertions.assertThat(thrown).hasMessageContaining("SESSION_EMPLOYEE_IDLE_TIMEOUT_MINUTES");
+        }
+    }
+
     // ---------------------------------------------------------------- NF07 W-5（§3.1.3）
 
     /** ENT-AUTH-E2 P3-11: 節流と保存期間の値が範囲に無ければ起動しない。 */

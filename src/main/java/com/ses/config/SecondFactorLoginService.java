@@ -87,6 +87,14 @@ public class SecondFactorLoginService {
         this.oidcSecurityProperties = oidcSecurityProperties;
     }
 
+    /** 操作しないで切れるまでの長さ（#1527）。未配線の場合（単体の生成）は、全体の既定のまま。 */
+    private com.ses.service.security.SessionIdlePolicy sessionIdlePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessionIdlePolicy(com.ses.service.security.SessionIdlePolicy sessionIdlePolicy) {
+        this.sessionIdlePolicy = sessionIdlePolicy;
+    }
+
     /**
      * @throws BusinessException 401 第一要素の login が既に使えない（失効・期限切れ・本人でない）場合
      */
@@ -157,6 +165,9 @@ public class SecondFactorLoginService {
             session.removeAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE);
             if (pending != null) {
                 session.removeAttribute(SecondFactorPending.SESSION_ATTRIBUTE);
+                if (sessionIdlePolicy != null) {
+                    sessionIdlePolicy.applyTo(session, authentication);
+                }
             }
         }
         if (pending != null && loginThrottle != null && !AuthenticationSubjects.isFederated(authentication)) {
