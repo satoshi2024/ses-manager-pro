@@ -246,4 +246,102 @@ class LimitationDateServiceTest {
         assertEquals(LocalDate.parse("2029-12-01"), assessment.getOrganizationDate());
         assertEquals(List.of(2L), assessment.getOrganizationCountedContractIds());
     }
+
+    // ===== #1518: 派遣の途中で対象外になる人 =====
+
+    private EngineerDispatchEmployment indefiniteFrom(long engineerId, LocalDate validFrom) {
+        EngineerDispatchEmployment row = new EngineerDispatchEmployment();
+        row.setEngineerId(engineerId);
+        row.setEmploymentTermType(EngineerDispatchEmployment.TERM_INDEFINITE);
+        row.setValidFrom(validFrom);
+        return row;
+    }
+
+    /** 検索条件にその要員のIDが入っているときだけ行を返す。 */
+    private void stubEmploymentByEngineer(EngineerDispatchEmployment row) {
+        lenient().when(dispatchEmploymentMapper.selectList(any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?> wrapper = invocation.getArgument(0);
+            if (wrapper == null) {
+                return List.of();
+            }
+            wrapper.getSqlSegment();
+            return wrapper.getParamNameValuePairs().containsValue(row.getEngineerId())
+                    ? List.of(row) : List.of();
+        });
+    }
+
+    private void stubEngineer(long engineerId, LocalDate birthDate) {
+        Engineer engineer = new Engineer();
+        engineer.setId(engineerId);
+        engineer.setBirthDate(birthDate);
+        lenient().when(engineerMapper.selectById(engineerId)).thenReturn(engineer);
+        lenient().when(engineerMapper.selectBatchIds(any())).thenReturn(List.of(engineer));
+    }
+
+    @Test
+    void 途中で60歳になる人は前日まで抵触日が出て当日から対象外になる() {
+        LocalDate today = LocalDate.now();
+        Contract target = contract(2, 200, "派遣",
+                today.minusMonths(3).toString(), today.plusMonths(9).toString());
+        ContractComplianceProfile profile = profile(2, 100L, 10L);
+        stubChain(List.of(target), List.of(profile));
+
+        stubEngineer(200L, today.plusDays(1).minusYears(60));
+        LimitationAssessmentDto before = service.assess(target, profile);
+        assertFalse(before.isExempt(), "誕生日の前日までは期間制限の対象");
+        assertEquals(today.minusMonths(3).plusMonths(36), before.getOrganizationDate());
+
+        stubEngineer(200L, today.minusDays(3).minusYears(60));
+        LimitationAssessmentDto after = service.assess(target, profile);
+        assertTrue(after.isExempt());
+        assertEquals("AGE_60_OR_OVER", after.getExemptionType());
+        assertEquals(today.minusDays(3), after.getExemptFrom());
+        assertTrue(after.isExemptDuringDispatch());
+        assertEquals("生年月日（派遣の途中で60歳以上）", after.getExemptionBasis());
+        assertEquals(null, after.getOrganizationDate());
+    }
+
+    @Test
+    void 途中で無期になった人は無期の開始日から対象外になる() {
+        LocalDate today = LocalDate.now();
+        Contract target = contract(2, 200, "派遣",
+                today.minusMonths(3).toString(), today.plusMonths(9).toString());
+        ContractComplianceProfile profile = profile(2, 100L, 10L);
+        stubChain(List.of(target), List.of(profile));
+
+        lenient().when(dispatchEmploymentMapper.selectList(any()))
+                .thenReturn(List.of(indefiniteFrom(200L, today.plusDays(1))));
+        assertFalse(service.assess(target, profile).isExempt());
+
+        lenient().when(dispatchEmploymentMapper.selectList(any()))
+                .thenReturn(List.of(indefiniteFrom(200L, today)));
+        LimitationAssessmentDto after = service.assess(target, profile);
+        assertTrue(after.isExempt());
+        assertEquals("INDEFINITE_EMPLOYMENT", after.getExemptionType());
+        assertEquals(today, after.getExemptFrom());
+        assertEquals("雇用条件の登録（派遣の途中で無期）", after.getExemptionBasis());
+    }
+
+    @Test
+    void 事業所単位の参考値は対象外の人の派遣を数えず有期の人の抵触日は残す() {
+        Contract a = contract(1, 100, "派遣", "2025-04-01", "2026-11-30");
+        Contract b = contract(2, 200, "派遣", "2026-12-01", "2027-11-30");
+        ContractComplianceProfile profileB = profile(2, 100L, 10L);
+        stubChain(List.of(a, b), List.of(profile(1, 100L, 10L), profileB));
+
+        // Aが無期なら数えない
+        stubEmploymentByEngineer(indefiniteFrom(100L, LocalDate.parse("2025-04-01")));
+        LimitationAssessmentDto withoutA = service.assess(b, profileB);
+        assertFalse(withoutA.isExempt());
+        assertEquals(LocalDate.parse("2029-12-01"), withoutA.getWorkplaceDate());
+        assertEquals(LocalDate.parse("2029-12-01"), withoutA.getOrganizationDate());
+
+        // Aが途中で無期になったなら、対象外になる前日までは数える
+        stubEmploymentByEngineer(indefiniteFrom(100L, LocalDate.parse("2026-10-01")));
+        assertEquals(LocalDate.parse("2028-04-01"), service.assess(b, profileB).getWorkplaceDate());
+
+        // Aも有期なら今までどおり
+        lenient().when(dispatchEmploymentMapper.selectList(any())).thenReturn(List.of());
+        assertEquals(LocalDate.parse("2028-04-01"), service.assess(b, profileB).getWorkplaceDate());
+    }
 }

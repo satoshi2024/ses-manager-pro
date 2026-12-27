@@ -71,6 +71,9 @@ public class ComplianceRuleEngine {
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LimitationDateService limitationDateService;
+    /** 交付済み通知書の内容（CLIENT_NOTICE_CHANGE_REQUIRED 用、#1518）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ContractComplianceWorkerSnapshotMapper workerSnapshotMapper;
 
     public ComplianceRuleEngine(ContractMapper contractMapper, BpPaymentMapper bpPaymentMapper,
                                 ContractComplianceProfileMapper profileMapper,
@@ -244,6 +247,9 @@ public class ComplianceRuleEngine {
                                 new LambdaQueryWrapper<com.ses.entity.ClientTreatmentInfo>()
                                         .eq(com.ses.entity.ClientTreatmentInfo::getContractId,
                                                 contract.getId()));
+        Long deliveredNoticeWorkerId = workerSnapshotMapper == null ? null
+                : ClientNoticeChangeRule.latestNotice(deliveries)
+                        .map(DocumentDelivery::getWorkerSnapshotId).orElse(null);
         return ComplianceRuleContext.builder()
                 .maxLayer(maxLayer != null ? maxLayer : 0)
                 .profile(profile)
@@ -257,6 +263,8 @@ public class ComplianceRuleEngine {
                 .clientTreatmentInfos(clientTreatmentInfos)
                 .limitationAssessment(limitationDateService == null ? null
                         : limitationDateService.assess(contract, profile))
+                .deliveredNoticeWorker(deliveredNoticeWorkerId == null ? null
+                        : workerSnapshotMapper.selectById(deliveredNoticeWorkerId))
                 .build();
     }
 
@@ -277,6 +285,7 @@ public class ComplianceRuleEngine {
                 new MissingInstructionRouteRule(systemConfigService, messageSource),
                 new WorkOutsidePeriodRule(systemConfigService, messageSource),
                 new DeliveryDeadlineRule(systemConfigService, messageSource),
-                new TreatmentComplianceRule(systemConfigService, messageSource));
+                new TreatmentComplianceRule(systemConfigService, messageSource),
+                new ClientNoticeChangeRule(systemConfigService, messageSource));
     }
 }

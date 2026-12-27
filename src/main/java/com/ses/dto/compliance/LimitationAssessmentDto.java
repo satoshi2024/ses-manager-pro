@@ -25,6 +25,10 @@ public class LimitationAssessmentDto {
     private String exemptionBasis;
     /** 無期・60歳以上として自動で対象外になったか。 */
     private boolean exemptionAutomatic;
+    /** 自動判定で対象外が始まった日（#1518。派遣開始日より前からなら派遣開始日）。 */
+    private LocalDate exemptFrom;
+    /** 派遣の途中で今の理由の対象外になったか（#1518）。 */
+    private boolean exemptDuringDispatch;
 
     /** 事業所単位の抵触日（通知があれば通知の日付、無ければ参考値）。 */
     private LocalDate workplaceDate;

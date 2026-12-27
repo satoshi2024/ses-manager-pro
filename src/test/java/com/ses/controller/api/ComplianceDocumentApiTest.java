@@ -59,6 +59,9 @@ class ComplianceDocumentApiTest {
     private DocumentStorage documentStorage;
 
     @Autowired
+    private com.ses.service.compliance.ComplianceRuleEngine complianceRuleEngine;
+
+    @Autowired
     private com.ses.service.compliance.ComplianceMappingCanonicalizer canonicalizer;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -1015,6 +1018,57 @@ class ComplianceDocumentApiTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertThat(pdfAfter).isEqualTo(pdfBefore);
+    }
+
+    @Test
+    void 派遣中に60歳になると変更通知の指摘が1件出て作り直して交付すると消える() throws Exception {
+        assertClientNoticeChange("UPDATE t_engineer SET birth_date='"
+                + java.time.LocalDate.now().minusYears(60) + "' WHERE id=(SELECT engineer_id FROM t_contract WHERE id=?)");
+    }
+
+    @Test
+    void 派遣中に無期になると変更通知の指摘が1件出て作り直して交付すると消える() throws Exception {
+        assertClientNoticeChange("UPDATE t_engineer_dispatch_employment SET employment_term_type='INDEFINITE', "
+                + "employment_end_date=NULL WHERE engineer_id=(SELECT engineer_id FROM t_contract WHERE id=?)");
+    }
+
+    /** #1518: 交付済みの通知書と今の内容が違う間だけ指摘が1件あり、確定済みPDFは変わらない。 */
+    private void assertClientNoticeChange(String changeSql) throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update(changeSql, contractId);
+        assertThat(clientNoticeChangeFindings(contractId)).as("交付済みの通知書が無い間は出さない").isEmpty();
+        // 変更前の内容へ戻して交付する
+        jdbcTemplate.update("UPDATE t_engineer SET birth_date='1990-04-01' "
+                + "WHERE id=(SELECT engineer_id FROM t_contract WHERE id=?)", contractId);
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET employment_term_type='FIXED_TERM', "
+                + "employment_end_date='2027-03-31' "
+                + "WHERE engineer_id=(SELECT engineer_id FROM t_contract WHERE id=?)", contractId);
+        long firstId = generate(contractId, "DISPATCH_NOTICE", "PAPER");
+        byte[] pdfBefore = downloadPdf(contractId, firstId);
+        assertThat(extractPdfText(pdfBefore)).doesNotContain("対象外");
+        assertThat(clientNoticeChangeFindings(contractId)).isEmpty();
+
+        jdbcTemplate.update(changeSql, contractId);
+        assertThat(clientNoticeChangeFindings(contractId)).containsExactly("OPEN");
+        assertThat(clientNoticeChangeFindings(contractId)).as("再実行しても増えない").containsExactly("OPEN");
+
+        long secondId = generate(contractId, "DISPATCH_NOTICE", "PAPER");
+        assertThat(secondId).isNotEqualTo(firstId);
+        assertThat(clientNoticeChangeFindings(contractId)).containsExactly("RESOLVED");
+        assertThat(downloadPdf(contractId, firstId)).isEqualTo(pdfBefore);
+    }
+
+    private java.util.List<String> clientNoticeChangeFindings(long contractId) {
+        complianceRuleEngine.runForContract(contractId);
+        return jdbcTemplate.queryForList("SELECT status FROM t_compliance_finding "
+                + "WHERE contract_id=? AND code='CLIENT_NOTICE_CHANGE_REQUIRED'", String.class, contractId);
+    }
+
+    private byte[] downloadPdf(long contractId, long deliveryId) throws Exception {
+        return mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + deliveryId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
     }
 
     @Test

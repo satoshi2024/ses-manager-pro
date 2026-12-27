@@ -36,6 +36,9 @@ public class ComplianceRuleContext {
     /** 抵触日の判定（#1025）。未注入の経路ではnull。 */
     private final com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment;
 
+    /** 最後に交付した派遣先通知書の worker snapshot（#1518）。交付が無ければnull。 */
+    private final com.ses.entity.ContractComplianceWorkerSnapshot deliveredNoticeWorker;
+
     private ComplianceRuleContext(Builder builder) {
         this.maxLayer = builder.maxLayer;
         this.profile = builder.profile;
@@ -48,6 +51,7 @@ public class ComplianceRuleContext {
         this.laborAgreement = builder.laborAgreement;
         this.clientTreatmentInfos = builder.clientTreatmentInfos;
         this.limitationAssessment = builder.limitationAssessment;
+        this.deliveredNoticeWorker = builder.deliveredNoticeWorker;
     }
 
     public int maxLayer() {
@@ -94,6 +98,10 @@ public class ComplianceRuleContext {
         return limitationAssessment;
     }
 
+    public com.ses.entity.ContractComplianceWorkerSnapshot deliveredNoticeWorker() {
+        return deliveredNoticeWorker;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -110,6 +118,13 @@ public class ComplianceRuleContext {
         private LaborAgreement laborAgreement;
         private List<ClientTreatmentInfo> clientTreatmentInfos = List.of();
         private com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment;
+        private com.ses.entity.ContractComplianceWorkerSnapshot deliveredNoticeWorker;
+
+        public Builder deliveredNoticeWorker(
+                com.ses.entity.ContractComplianceWorkerSnapshot deliveredNoticeWorker) {
+            this.deliveredNoticeWorker = deliveredNoticeWorker;
+            return this;
+        }
 
         public Builder maxLayer(int maxLayer) {
             this.maxLayer = maxLayer;

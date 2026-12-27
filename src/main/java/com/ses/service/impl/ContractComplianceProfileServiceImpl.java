@@ -630,6 +630,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             assessment.setExemptionType(null);
             assessment.setExemptionLabel(null);
             assessment.setExemptionBasis(null);
+            // 対象外になった日は60歳の誕生日を示すことがある（#1518）。
+            assessment.setExemptFrom(null);
+            assessment.setExemptDuringDispatch(false);
             assessment.setWorkplaceCountedContractIds(List.of());
             assessment.setOrganizationCountedContractIds(List.of());
         }
@@ -648,15 +651,16 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         String type = dto.getLimitationExemptionType();
         java.time.LocalDate dispatchStart = dto.getDispatchPeriodStart() != null
                 ? dto.getDispatchPeriodStart() : contract.getStartDate();
-        com.ses.service.compliance.LimitationExemptionType automatic =
+        java.time.LocalDate dispatchEnd = dto.getDispatchPeriodEnd() != null
+                ? dto.getDispatchPeriodEnd() : contract.getEndDate();
+        com.ses.service.compliance.LimitationExemptionPeriods.AutomaticExemption automatic =
                 limitationDateService == null ? null
-                        : limitationDateService.automaticExemption(contract, dispatchStart);
+                        : limitationDateService.automaticExemption(contract, dispatchStart, dispatchEnd,
+                                java.time.LocalDate.now());
         if (automatic != null) {
             // 自動判定を正として保存する（画面の選択と食い違っても根拠のある値を残す）。
-            dto.setLimitationExemptionType(automatic.name());
-            dto.setLimitationExemptionBasis(
-                    automatic == com.ses.service.compliance.LimitationExemptionType.INDEFINITE_EMPLOYMENT
-                            ? "雇用条件の登録（無期）" : "生年月日と派遣開始日（60歳以上）");
+            dto.setLimitationExemptionType(automatic.type().name());
+            dto.setLimitationExemptionBasis(automatic.basisJa());
             return;
         }
         com.ses.service.compliance.LimitationExemptionType stored = existing == null ? null

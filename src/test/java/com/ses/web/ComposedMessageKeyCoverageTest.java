@@ -591,6 +591,9 @@ class ComposedMessageKeyCoverageTest {
                         "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE"),
                 "contract-compliance.js の itemFallbacks（#1080。未知のコードはコードそのものへfallbackする）",
                 "itemFallbacks[itemCode] || itemCode"));
+        registry.put("contract-compliance.js|compliance.finding.clientNoticeChange.", Entry.domainWith(
+                Set.of("EMPLOYMENT_TERM", "AGE_OVER_60"),
+                "WorkerSnapshotAssembler.clientNoticeChanges", "changeFallbacks[itemCode] || itemCode"));
         registry.put("contract-compliance.js|cpp.limitation.exemptionLabel.", Entry.domain(
                 Set.of("INDEFINITE_EMPLOYMENT", "AGE_60_OR_OVER", "FIXED_TERM_PROJECT",
                         "LOW_FREQUENCY_WORK", "CHILDCARE_CARE_LEAVE_SUBSTITUTE"),

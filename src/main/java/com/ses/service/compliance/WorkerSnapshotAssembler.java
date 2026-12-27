@@ -18,6 +18,8 @@ import java.util.List;
  * 要員・雇用条件・保険の現在値から snapshot 候補を作り、不足項目を列挙する。
  * 値が無い法定項目は推測で埋めず、不足として返す（本番帳票の生成停止・指摘の根拠）。
  * 年齢区分は派遣開始日で判定し、基準日を age_at_reference_date に残す。
+ * 60歳以上の別は無期・有期と同じ基準日（生成日。派遣期間の外なら端の日）で判定する（#1518）。
+ * 生成日そのものは内容 hash に入れない（毎日違う版にしない）。
  */
 public final class WorkerSnapshotAssembler {
 
@@ -46,6 +48,10 @@ public final class WorkerSnapshotAssembler {
         }
     }
 
+    /** 派遣先への変更通知が要る項目（#1518）。 */
+    public static final String CHANGE_EMPLOYMENT_TERM = "EMPLOYMENT_TERM";
+    public static final String CHANGE_AGE_OVER_60 = "AGE_OVER_60";
+
     private WorkerSnapshotAssembler() {
     }
 
@@ -67,7 +73,7 @@ public final class WorkerSnapshotAssembler {
                 .orElse(null);
     }
 
-    /** 派遣開始日時点の満年齢。 */
+    /** 基準日の満年齢。 */
     public static int ageAt(LocalDate birthDate, LocalDate referenceDate) {
         return Period.between(birthDate, referenceDate).getYears();
     }
@@ -92,12 +98,13 @@ public final class WorkerSnapshotAssembler {
      * @param engineer      要員（氏名・性別・生年月日）
      * @param employment    基準日に有効な雇用条件（未登録なら null）
      * @param profile       契約の compliance profile（保険3種の現在値）
-     * @param dispatchStart 派遣開始日（年齢判定の基準日）
+     * @param dispatchStart 派遣開始日（年齢区分の基準日）
+     * @param over60ReferenceDate 60歳以上の別の基準日（雇用条件を選ぶ基準日と同じ日）
      * @param employerName  雇用主名称（発行法人プロフィールの法人名＝派遣元）
      */
     public static Assessment assess(Engineer engineer, EngineerDispatchEmployment employment,
                                     ContractComplianceProfile profile, LocalDate dispatchStart,
-                                    String employerName) {
+                                    LocalDate over60ReferenceDate, String employerName) {
         List<MissingItem> missing = new ArrayList<>();
         ContractComplianceWorkerSnapshot candidate = new ContractComplianceWorkerSnapshot();
 
@@ -123,7 +130,8 @@ public final class WorkerSnapshotAssembler {
             int age = ageAt(engineer.getBirthDate(), dispatchStart);
             candidate.setAgeBand(ageBand(age));
             candidate.setAgeAtReferenceDate(dispatchStart);
-            candidate.setAgeOver60Flag(age >= 60 ? 1 : 0);
+            candidate.setAgeOver60Flag(ageAt(engineer.getBirthDate(),
+                    over60ReferenceDate == null ? dispatchStart : over60ReferenceDate) >= 60 ? 1 : 0);
         }
 
         if (employment == null) {
@@ -168,6 +176,29 @@ public final class WorkerSnapshotAssembler {
         }
 
         return new Assessment(candidate, List.copyOf(missing));
+    }
+
+    /**
+     * 派遣先への変更通知が要る項目のうち、無期・有期の別と60歳以上の別の違い（#1518）。
+     * どちらかの値が無い項目は比べない（値を推測しない）。
+     */
+    public static List<String> clientNoticeChanges(ContractComplianceWorkerSnapshot delivered,
+                                                   ContractComplianceWorkerSnapshot current) {
+        List<String> changes = new ArrayList<>();
+        if (delivered == null || current == null) {
+            return changes;
+        }
+        if (differs(delivered.getIndefiniteWorkerFlag(), current.getIndefiniteWorkerFlag())) {
+            changes.add(CHANGE_EMPLOYMENT_TERM);
+        }
+        if (differs(delivered.getAgeOver60Flag(), current.getAgeOver60Flag())) {
+            changes.add(CHANGE_AGE_OVER_60);
+        }
+        return changes;
+    }
+
+    private static boolean differs(Integer before, Integer after) {
+        return before != null && after != null && !before.equals(after);
     }
 
     /**
