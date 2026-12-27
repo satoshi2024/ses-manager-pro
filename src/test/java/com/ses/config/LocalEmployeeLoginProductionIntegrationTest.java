@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
 import com.ses.common.util.TotpUtil;
+import com.ses.service.security.MfaEvidenceMethod;
+import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.UserActivationPurpose;
 import com.ses.service.security.UserActivationService;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -39,7 +42,9 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -49,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
  * #1527: {@code LOCAL} の方式の一般の利用者（営業・HR・マネージャー・要員）の日常の login を、{@code prod} profile の実際の filter の鎖・DB・
@@ -126,6 +132,8 @@ class LocalEmployeeLoginProductionIntegrationTest {
     @Autowired
     private LoginModePolicy loginModePolicy;
     @Autowired
+    private RememberedDeviceProperties rememberedDeviceProperties;
+    @Autowired
     private MockMvc mockMvc;
     @Autowired
     private JdbcTemplate jdbc;
@@ -153,6 +161,9 @@ class LocalEmployeeLoginProductionIntegrationTest {
                 "t_notification_read", "t_notification", "t_audit_log")) {
             jdbc.update("DELETE FROM " + table);
         }
+        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username LIKE '" + PREFIX
+                + "%')");
+        jdbc.update("DELETE FROM m_permission_group WHERE group_name = '" + PREFIX + "group'");
         jdbc.update("DELETE FROM sys_user WHERE username LIKE '" + PREFIX + "%'");
     }
 
@@ -207,7 +218,262 @@ class LocalEmployeeLoginProductionIntegrationTest {
         assertThat(idleExpiresAt(session)).isEqualTo(now().plusMinutes(30));
     }
 
+    // ---------------------------------------------------------------- 端末を覚えて確認コードを省略する
+
+    /** 印を付けて6桁で入ると、同じ browser の次の login はパスワードだけで終わり、権限の高い操作の前にだけ6桁を求める。 */
+    @ParameterizedTest
+    @CsvSource({"営業", "HR", "マネージャー", "要員"})
+    void 覚えた端末ではパスワードだけで入り重要な変更の前に6桁を求める(String role) throws Exception {
+        String username = PREFIX + "role";
+        user(username, role);
+        String secret = enroll(username);
+        MockHttpSession first = login(username, "/mfa/challenge");
+        assertThat(page("/mfa/challenge", first)).contains("id=\"mfa-remember-device\"").contains("30日間")
+                .doesNotContain("checked");
+        MockHttpServletResponse verified = verify(first, nextCode(secret), true);
+        Cookie device = verified.getCookie("SES_DEVICE");
+        assertThat(evidence(first).method()).isEqualTo(MfaEvidenceMethod.TOTP);
+        Instant provedAt = evidence(first).verifiedAt();
+        assertThat(device.isHttpOnly()).isTrue();
+        assertThat(device.getSecure()).isTrue();
+        assertThat(device.getPath()).isEqualTo("/login");
+        assertThat(response(post("/logout").with(csrf()), first).getStatus()).isEqualTo(302);
+
+        CLOCK.advance(Duration.ofDays(1));
+        MockHttpSession session = login(username, "/", device);
+        assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.REMEMBERED_DEVICE);
+        assertThat(evidence(session).verifiedAt()).isEqualTo(provedAt.truncatedTo(ChronoUnit.SECONDS));
+        assertThat(session.getMaxInactiveInterval()).isEqualTo(120 * 60);
+        assertThat(idleExpiresAt(session)).isEqualTo(now().plusMinutes(120));
+        assertThat(status(session)).isEqualTo(200);
+        assertThat(json(response(get("/api/security/mfa/status"), session)).get("data").get("method").asText())
+                .isEqualTo("REMEMBERED_DEVICE");
+        assertThat(auditCodes(username)).contains("MFA_DEVICE_REMEMBERED", "LOGIN_SUCCESS_REMEMBERED_DEVICE");
+        assertThat(response(get("/api/security/activity"), session).getContentAsString())
+                .contains("SIGNED_IN_REMEMBERED_DEVICE").contains("DEVICE_REMEMBERED");
+        assertThat(page("/security/settings", session)).contains("確認コードの省略をやめる時");
+
+        // 省略した session では、パスワードの変更と回復コードの作り直しの前に6桁を求め、確かめると続けられる
+        MockHttpServletResponse refused = changePassword(session, "Changed-Employee-2026");
+        assertThat(refused.getStatus()).isEqualTo(403);
+        assertThat(refused.getHeader("X-SES-Error-Code")).isEqualTo("STEP_UP_REQUIRED");
+        MockHttpServletResponse codes = response(json(post("/api/security/mfa/recovery-codes"), "{}"), session);
+        assertThat(codes.getHeader("X-SES-Error-Code")).isEqualTo("STEP_UP_REQUIRED");
+        MockHttpServletResponse stepUp = response(json(post("/api/security/step-up"), "{\"code\":\"" + nextCode(secret) + "\"}"), session);
+        assertThat(stepUp.getStatus()).isEqualTo(200);
+        assertThat(stepUp.getCookie("SES_DEVICE")).as("操作の前の確認では30日を数え直さない").isNull();
+        assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.TOTP);
+        assertThat(changePassword(session, "Changed-Employee-2026").getStatus()).isEqualTo(200);
+        assertThat(submit(username, "Changed-Employee-2026", new MockHttpSession(), device).getRedirectedUrl())
+                .as("パスワードを変えると省略は終わる").endsWith("/mfa/challenge");
+    }
+
+    /** 30日は最後に6桁で入った時から数え、パスワードだけの login では延びない。 */
+    @Test
+    void 覚えた端末は毎日使っても最後の6桁から30日で切れる() throws Exception {
+        String secret = enroll(SALES);
+        Cookie device = remember(SALES, secret);
+        Instant proved = CLOCK.instant().truncatedTo(ChronoUnit.SECONDS);
+        for (int day = 1; day < 30; day += 7) {
+            CLOCK.advance(Duration.between(CLOCK.instant(), proved.plus(Duration.ofDays(day))));
+            MockHttpSession session = new MockHttpSession();
+            MockHttpServletResponse signedIn = submit(SALES, PASSWORD, session, device);
+            assertThat(signedIn.getRedirectedUrl()).endsWith("localhost/");
+            assertThat(signedIn.getCookie("SES_DEVICE")).isNull();
+        }
+        CLOCK.advance(Duration.between(CLOCK.instant(), proved.plus(Duration.ofDays(30)).minusSeconds(1)));
+        login(SALES, "/", device);
+        CLOCK.advance(Duration.ofSeconds(1));
+        MockHttpSession expired = login(SALES, "/mfa/challenge", device);
+        assertThat(evidence(expired)).isNull();
+        // もう一度印を付けて6桁で入れば、そこから数え直す
+        Cookie renewed = verify(expired, nextCode(secret), true).getCookie("SES_DEVICE");
+        CLOCK.advance(Duration.ofDays(29));
+        login(SALES, "/", renewed);
+    }
+
+    @Test
+    void 印を付けない時と別のbrowserと別の人と違うパスワードでは省略しない() throws Exception {
+        String secret = enroll(SALES);
+        Cookie plain = verify(login(SALES, "/mfa/challenge"), nextCode(secret), null).getCookie("SES_DEVICE");
+        login(SALES, "/mfa/challenge", plain);
+        Cookie device = remember(SALES, secret);
+        login(SALES, "/mfa/challenge");
+
+        String other = PREFIX + "other";
+        user(other, "営業");
+        enroll(other);
+        login(other, "/mfa/challenge", device);
+
+        MockHttpSession wrong = new MockHttpSession();
+        assertThat(submit(SALES, "wrong-password", wrong, device).getRedirectedUrl()).endsWith("/login?error");
+        assertThat(evidence(wrong)).isNull();
+        assertThat(status(wrong)).isEqualTo(401);
+
+        Cookie tampered = (Cookie) device.clone();
+        char last = device.getValue().charAt(device.getValue().length() - 2);
+        tampered.setValue(device.getValue().substring(0, device.getValue().length() - 2) + (last == 'A' ? 'B' : 'A')
+                + device.getValue().charAt(device.getValue().length() - 1));
+        login(SALES, "/mfa/challenge", tampered);
+        // 対照: 元の cookie は今も使える。次に印を付けずに6桁で入ると、その browser の省略は終わる
+        login(SALES, "/", device);
+        MockHttpServletResponse again = verify(login(SALES, "/mfa/challenge"), nextCode(secret), false);
+        login(SALES, "/mfa/challenge", again.getCookie("SES_DEVICE"));
+    }
+
+    /** 管理者の画面には出さず、API へ印を直接送っても省略にならない。 */
+    @Test
+    void 管理者は印を送っても毎回6桁を入れる() throws Exception {
+        String secret = enroll(ADMIN);
+        MockHttpSession session = login(ADMIN, "/mfa/challenge");
+        assertThat(page("/mfa/challenge", session)).contains("mfa-verify-code").doesNotContain("mfa-remember-device");
+        Cookie device = verify(session, nextCode(secret), true).getCookie("SES_DEVICE");
+        assertThat(device).isNotNull();
+        assertThat(page("/security/settings", session)).doesNotContain("確認コードの省略をやめる時");
+        login(ADMIN, "/mfa/challenge", device);
+        assertThat(auditCodes(ADMIN)).doesNotContain("MFA_DEVICE_REMEMBERED", "LOGIN_SUCCESS_REMEMBERED_DEVICE");
+    }
+
+    /** 管理者の側の変更と、本人の側の取り消しの後は、覚えた端末でも6桁が要る。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"ロールを管理者へ", "ロールをHRへ", "無効にして有効へ戻す", "登録の解除", "他の端末のログアウト", "全ての端末のログアウト",
+            "回復コードの作り直し"})
+    void 変更と取り消しの後は省略が終わる(String change) throws Exception {
+        String secret = enroll(SALES);
+        MockHttpSession admin = signIn(ADMIN, enroll(ADMIN));
+        // role の変更は、新しい role の既定の権限 group へ移す（H2 の既定の data には無い）。cleanup で消す
+        for (String key : List.of("role-hr", "role-admin")) {
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM m_permission_group WHERE tenant_id = 'default' AND group_key = ?",
+                    Integer.class, key) == 0) {
+                jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                        + "VALUES ('default', ?, ?, 1, 0)", key, PREFIX + "group");
+            }
+        }
+        MockHttpSession own = login(SALES, "/mfa/challenge");
+        Cookie device = verify(own, nextCode(secret), true).getCookie("SES_DEVICE");
+        login(SALES, "/", device);
+        String path = "/api/users/" + userId(SALES);
+        List<MockHttpServletRequestBuilder> steps = switch (change) {
+            case "ロールを管理者へ", "ロールをHRへ" -> List.of(json(put(path), "{\"username\":\"" + SALES + "\",\"realName\":\"" + SALES
+                    + "\",\"role\":\"" + (change.contains("HR") ? "HR" : "管理者") + "\",\"status\":1,\"operationReason\":\"異動\"}"));
+            case "無効にして有効へ戻す" -> List.of(json(put(path + "/status?status=0"), "{}"), json(put(path + "/status?status=1"), "{}"));
+            case "登録の解除" -> List.of(json(post("/api/security/mfa/" + userId(SALES) + "/reset"), "{\"reason\":\"紛失\"}"));
+            default -> List.of();
+        };
+        for (MockHttpServletRequestBuilder step : steps) {
+            MockHttpServletResponse changed = response(step, admin);
+            assertThat(changed.getStatus()).as(changed.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
+        }
+        if (change.endsWith("ログアウト")) {
+            // 他の端末の session が残っていなくても終えられる
+            assertThat(response(post("/api/security/sessions/" + (change.startsWith("他") ? "revoke-others" : "revoke-all")).with(csrf()),
+                    own).getStatus()).isEqualTo(200);
+        } else if (change.startsWith("回復コード")) {
+            assertThat(response(json(post("/api/security/mfa/recovery-codes"), "{}"), own).getStatus()).isEqualTo(200);
+        }
+        MockHttpSession after = new MockHttpSession();
+        assertThat(submit(SALES, PASSWORD, after, device).getRedirectedUrl()).isNotNull().doesNotEndWith("localhost/").doesNotContain("error");
+        assertThat(evidence(after)).isNull();
+    }
+
+    @Test
+    void パスワードの変更を求められている人は覚えた端末でも6桁を入れる() throws Exception {
+        String secret = enroll(SALES);
+        Cookie device = remember(SALES, secret);
+        jdbc.update("UPDATE sys_user SET password_change_required = 1 WHERE username = ?", SALES);
+        MockHttpSession session = login(SALES, "/mfa/challenge", device);
+        assertThat(changePassword(session, "Changed-Employee-2026").getStatus()).isEqualTo(403);
+        assertThat(evidence(session)).isNull();
+    }
+
+    /** 回復コードで入った時と、回復コードから登録し直した後の制限の間は、覚えない。 */
+    @Test
+    void 回復コードで入った時と登録し直した後の24時間は覚えない() throws Exception {
+        String secret = enroll(SALES);
+        List<String> codes = new ArrayList<>();
+        json(response(json(post("/api/security/mfa/recovery-codes"), "{}"), signIn(SALES, secret))).get("data").get("recoveryCodes")
+                .forEach(code -> codes.add(code.asText()));
+        Cookie recovered = verify(login(SALES, "/mfa/challenge"), codes.get(0), true).getCookie("SES_DEVICE");
+        assertThat(recovered).isNotNull();
+        login(SALES, "/mfa/challenge", recovered);
+
+        jdbc.update("UPDATE t_user_mfa SET enrollment_origin = 'RECOVERY_CODE', enrollment_origin_at = ? WHERE user_id = ?",
+                now(), userId(SALES));
+        MockHttpSession restricted = login(SALES, "/mfa/challenge");
+        assertThat(page("/mfa/challenge", restricted)).doesNotContain("mfa-remember-device");
+        login(SALES, "/mfa/challenge", verify(restricted, nextCode(secret), true).getCookie("SES_DEVICE"));
+        assertThat(auditCodes(SALES)).doesNotContain("MFA_DEVICE_REMEMBERED");
+    }
+
+    /** 機能・日数・ロールの設定は、既に配った cookie にも次の login から効く。 */
+    @Test
+    void 機能を止めると覚えた端末でも6桁に戻る() throws Exception {
+        String secret = enroll(SALES);
+        Cookie device = remember(SALES, secret);
+        List<String> roles = rememberedDeviceProperties.getRoles();
+        try {
+            rememberedDeviceProperties.setEnabled(false);
+            MockHttpSession session = login(SALES, "/mfa/challenge", device);
+            assertThat(page("/mfa/challenge", session)).doesNotContain("mfa-remember-device");
+            rememberedDeviceProperties.setEnabled(true);
+            rememberedDeviceProperties.setRoles(List.of("HR", "管理者"));
+            login(SALES, "/mfa/challenge", device);
+            rememberedDeviceProperties.setRoles(roles);
+            login(SALES, "/", device);
+            rememberedDeviceProperties.setDays(1);
+            CLOCK.advance(Duration.ofDays(1));
+            login(SALES, "/mfa/challenge", device);
+        } finally {
+            rememberedDeviceProperties.setEnabled(true);
+            rememberedDeviceProperties.setRoles(roles);
+            rememberedDeviceProperties.setDays(30);
+        }
+    }
+
+    @Test
+    void 確認コードの画面の文言は4言語で出る() throws Exception {
+        enroll(SALES);
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        for (Map.Entry<String, String> text : Map.of("ja", "この端末では30日間、確認コードの入力を省略する",
+                "en", "Skip the confirmation code on this device for 30 days", "zh-CN", "30 天内在此设备上免输验证码",
+                "ko", "이 기기에서 30일 동안 확인 코드 입력 생략").entrySet()) {
+            assertThat(page("/mfa/challenge?lang=" + text.getKey(), session)).as(text.getKey()).contains(text.getValue());
+        }
+    }
+
     // ---------------------------------------------------------------- 部品
+
+    /** 印を付けて6桁で入り、その browser の cookie を返す。 */
+    private Cookie remember(String username, String secret) throws Exception {
+        Cookie device = verify(login(username, "/mfa/challenge"), nextCode(secret), true).getCookie("SES_DEVICE");
+        assertThat(device).isNotNull();
+        return device;
+    }
+
+    private MockHttpServletResponse verify(MockHttpSession session, String code, Boolean remember) throws Exception {
+        MockHttpServletResponse response = response(json(post("/api/security/mfa/verify"), "{\"code\":\"" + code + "\""
+                + (remember == null ? "" : ",\"rememberDevice\":" + remember) + "}"), session);
+        assertThat(response.getStatus()).as(response.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
+        return response;
+    }
+
+    private MockHttpServletResponse changePassword(MockHttpSession session, String next) throws Exception {
+        return response(json(put("/api/profile/password"),
+                "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"" + next + "\"}"), session);
+    }
+
+    private String page(String path, MockHttpSession session) throws Exception {
+        return response(get(path), session).getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private static MfaSessionEvidence evidence(MockHttpSession session) {
+        return (MfaSessionEvidence) session.getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE);
+    }
+
+    private List<String> auditCodes(String username) {
+        return jdbc.queryForList("SELECT application_code FROM t_audit_log WHERE username = ? AND application_code IS NOT NULL",
+                String.class, username);
+    }
 
     private void user(String username, String role) {
         jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "

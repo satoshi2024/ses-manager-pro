@@ -131,6 +131,14 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         this.accountRecordProperties = accountRecordProperties;
     }
 
+    /** 端末を覚える機能の値（#1527）。単体の生成（試験等）では未配線で、検査しない。 */
+    private RememberedDeviceProperties rememberedDeviceProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRememberedDeviceProperties(RememberedDeviceProperties rememberedDeviceProperties) {
+        this.rememberedDeviceProperties = rememberedDeviceProperties;
+    }
+
     /** ログインの方式。単体の生成（試験等）で未配線なら OIDC の方式として検査する（従来の検査）。 */
     private LoginModePolicy loginModePolicy;
 
@@ -231,6 +239,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         validateMfaRanges(errors);
         validateLoginProtectionRanges(errors);
         requireRange(errors, "SESSION_EMPLOYEE_IDLE_TIMEOUT_MINUTES", sessionProperties.getEmployeeIdleTimeoutMinutes(), 30, 120);
+        validateRememberedDevice(errors);
         if (mfaKeyInventory != null) {
             errors.addAll(mfaKeyInventory.problems());
         }
@@ -253,6 +262,18 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         if (productionBootstrapMode == null || !productionBootstrapMode.isRequested()) {
             markBootstrapCompleted();
+        }
+    }
+
+    /** 確認コードの省略の日数とロール（管理者には、どの設定でも省略させない。知らないロールは書き間違いとして拒む）。 */
+    private void validateRememberedDevice(List<String> errors) {
+        if (rememberedDeviceProperties == null) {
+            return;
+        }
+        requireRange(errors, "REMEMBERED_DEVICE_DAYS", rememberedDeviceProperties.getDays(), 1, RememberedDeviceProperties.MAX_DAYS);
+        List<String> roles = rememberedDeviceProperties.getRoles() == null ? List.of() : rememberedDeviceProperties.getRoles();
+        if (!com.ses.service.security.SessionIdlePolicy.EMPLOYEE_ROLES.containsAll(roles)) {
+            errors.add("REMEMBERED_DEVICE_ROLESには営業・HR・マネージャー・要員だけを書いてください（管理者は対象にできません）");
         }
     }
 

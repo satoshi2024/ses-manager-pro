@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * ENT-AUTH-F1: ログインの方式 LOCAL の最初の設定を、実 Chrome（CDP）の 375px 幅で一通り操作する。login の画面の入口は form と
  * 「初めての方」だけ（企業の SSO の入口は無い）→ 「初めての方」から設定の画面 → 管理者から受け取った設定コードを入力 → パスワード →
- * 認証アプリ → 回復コードの保管 → ログイン → 確認コード → 業務の画面。判定の部品は差し替えず、方式 LOCAL の本物の判定
+ * 認証アプリ → 回復コードの保管 → ログイン → 確認コード（端末を覚える）→ 業務の画面 → ログアウト → パスワードだけで業務の画面（#1527）。判定の部品は差し替えず、方式 LOCAL の本物の判定
  * （{@code DefaultMfaRequirementPolicy}）で、作った利用者を一般の local の利用者として扱う。
  */
 @Tag("browser")
@@ -162,12 +162,37 @@ class LocalLoginModeFirstSetupBrowserTest {
                     + "document.querySelector('#password').value='" + PASSWORD + "';document.querySelector('form').submit();return true;})()");
             assertTrue(browser.waitFor("window.location.pathname === '/mfa/challenge' && document.readyState === 'complete'",
                     Duration.ofSeconds(30)), "第二要素の画面");
+            // #1527: 「この端末では省略する」は初めは印が無く、375px 幅で収まる。印を付けて入る
+            assertFalse(browser.evaluateStrict("document.getElementById('mfa-remember-device').checked").asBoolean(true), "既定は印なし");
+            assertFalse(browser.evaluateStrict("document.documentElement.scrollWidth > window.innerWidth").asBoolean(true),
+                    "375px 幅で横にはみ出さない");
+            Files.write(evidence.resolve("02b-challenge.png"), browser.screenshot());
+            browser.evaluateStrict("document.querySelector('label[for=\"mfa-remember-device\"]').click(); true");
+            assertTrue(browser.evaluateStrict("document.getElementById('mfa-remember-device').checked").asBoolean(false),
+                    "文言を押しても印が付く");
             CLOCK.advance(Duration.ofSeconds(30));
             browser.evaluateStrict("(function(){document.getElementById('mfa-verify-code').value='" + code(secret) + "';"
                     + "document.getElementById('mfa-verify-button').click();return true;})()");
             assertTrue(browser.waitFor("window.location.pathname !== '/mfa/challenge' && window.location.pathname !== '/login'",
                     Duration.ofSeconds(30)), "業務の画面へ進む");
             Files.write(evidence.resolve("03-signed-in.png"), browser.screenshot());
+
+            // #1527: ログアウトしても端末は覚えたままで、次はパスワードだけで業務の画面へ進む（実 browser が cookie を保存して送る）
+            assertTrue(browser.waitForStrict("document.readyState === 'complete' && (document.getElementById('logoutButton') !== null"
+                    + " || document.querySelector('form[action$=\"/logout\"]') !== null)", Duration.ofSeconds(30)), "ログアウトの操作");
+            browser.evaluateStrict("(function(){var form=document.querySelector('form[action$=\"/logout\"]');"
+                    + "if(form){form.submit();}else{document.getElementById('logoutButton').click();}return true;})()");
+            assertTrue(browser.waitFor("window.location.pathname === '/login' && document.readyState === 'complete'"
+                    + " && document.querySelector('#username') !== null", Duration.ofSeconds(30)), "ログアウトの後の login の form");
+            browser.evaluateStrict("(function(){document.querySelector('#username').value='" + USERNAME + "';"
+                    + "document.querySelector('#password').value='" + PASSWORD + "';document.querySelector('form').submit();return true;})()");
+            assertTrue(browser.waitFor("window.location.pathname !== '/login' && document.readyState === 'complete'",
+                    Duration.ofSeconds(30)), "パスワードだけで login が終わる");
+            assertFalse(browser.evaluateStrict("window.location.pathname.indexOf('/mfa/') === 0").asBoolean(true),
+                    "確認コードの画面を出さない");
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE username = ? "
+                    + "AND application_code = 'LOGIN_SUCCESS_REMEMBERED_DEVICE'", Integer.class, USERNAME), "省略した login の監査");
+            Files.write(evidence.resolve("04-remembered-sign-in.png"), browser.screenshot());
 
             assertTrue(browser.networkRequests().stream().noneMatch(event -> event.path("params").path("request").path("url")
                     .asText("").contains(code)), "コードはどの要求の URL にも出ない");

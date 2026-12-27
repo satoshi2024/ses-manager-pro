@@ -12,6 +12,7 @@ import com.ses.dto.security.MfaResetImpactResponse;
 import com.ses.dto.security.MfaResetRequest;
 import com.ses.dto.security.MfaSetupResponse;
 import com.ses.dto.security.MfaStatusResponse;
+import com.ses.dto.security.MfaVerifyRequest;
 import com.ses.dto.security.SessionSummary;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountSecurityEventType;
@@ -128,7 +129,7 @@ public class SecuritySessionApiController {
     }
 
     @PostMapping("/mfa/verify")
-    public ApiResult<Boolean> verify(@Valid @RequestBody MfaCodeRequest request,
+    public ApiResult<Boolean> verify(@Valid @RequestBody MfaVerifyRequest request,
                                      Authentication authentication,
                                      HttpServletRequest httpRequest,
                                      HttpServletResponse httpResponse) {
@@ -155,13 +156,15 @@ public class SecuritySessionApiController {
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/verify", 200,
                 auditCode(authentication, httpRequest, "MFA_VERIFIED"), true);
         mfaAttemptService.recordSuccess(userId, httpRequest);
-        secondFactorLoginService.complete(httpRequest, httpResponse, authentication, verification.method());
+        secondFactorLoginService.complete(httpRequest, httpResponse, authentication, verification.method(),
+                Boolean.TRUE.equals(request.rememberDevice()));
         return ApiResult.success(true);
     }
 
     /**
      * 権限の高い操作の直前の確認（step-up）。第二要素まで済んだ local の session で、認証アプリの6桁だけを受け付ける（回復コードで入った
-     * session は、その session では使えない）。
+     * session は、その session では使えない）。覚えた端末で省略した session は、ここで初めて6桁を確かめた session になる（#1527。端末の
+     * 30日の起点は動かさない）。
      */
     @PostMapping("/step-up")
     public ApiResult<Boolean> stepUp(@Valid @RequestBody MfaCodeRequest request, Authentication authentication,
@@ -171,7 +174,7 @@ public class SecuritySessionApiController {
         if (evidence == null) {
             throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
         }
-        if (evidence.method() != MfaEvidenceMethod.TOTP) {
+        if (evidence.method() == MfaEvidenceMethod.RECOVERY_CODE) {
             throw BusinessException.of(403, "error.stepUp.recoverySession");
         }
         stepUpService.requireUnrestricted(authentication);
@@ -247,20 +250,24 @@ public class SecuritySessionApiController {
             loginThrottle.forgetDevices(currentUserId());
         }
         persistentSessionService.revoke(sessionId, currentUserId(), currentHash(request), "USER_REVOKED");
+        forgetDevicesIssuedMeanwhile();
         return ApiResult.success(true);
     }
 
     @PostMapping("/sessions/revoke-others")
     public ApiResult<Boolean> revokeOthers(Authentication authentication, HttpServletRequest request) {
-        persistentSessionService.revokeOthers(currentUserId(), currentHash(request), "USER_REVOKED_OTHERS");
+        // 端末の版を進めてから失効させる（逆の順だと、間に覚えた端末で入った session が残る。#1527）
         forgetTrust(currentUserId());
+        persistentSessionService.revokeOthers(currentUserId(), currentHash(request), "USER_REVOKED_OTHERS");
+        forgetDevicesIssuedMeanwhile();
         return ApiResult.success(true);
     }
 
     @PostMapping("/sessions/revoke-all")
     public ApiResult<Boolean> revokeAll(Authentication authentication, HttpServletRequest request) {
-        persistentSessionService.revokeAllForUser(currentUserId(), "USER_REVOKED_ALL");
         forgetTrust(currentUserId());
+        persistentSessionService.revokeAllForUser(currentUserId(), "USER_REVOKED_ALL");
+        forgetDevicesIssuedMeanwhile();
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
@@ -288,8 +295,12 @@ public class SecuritySessionApiController {
         if (evidence == null) {
             throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
         }
-        if (evidence.method() != MfaEvidenceMethod.TOTP) {
+        if (evidence.method() == MfaEvidenceMethod.RECOVERY_CODE) {
             throw BusinessException.of(403, "error.stepUp.recoverySession");
+        }
+        if (evidence.method() != MfaEvidenceMethod.TOTP) {
+            // 覚えた端末で省略した session は、先に6桁を求める（#1527）
+            stepUpService.requireRecentTotp(authentication, request);
         }
         stepUpService.requireUnrestricted(authentication);
     }
@@ -338,6 +349,16 @@ public class SecuritySessionApiController {
     private void forgetTrust(Long userId) {
         if (loginThrottle != null) {
             loginThrottle.forgetTrust(userId);
+        }
+    }
+
+    /**
+     * 版を進めてから失効させるまでの間に終わった login が出した cookie も効かなくする（その session は失効済み。#1527）。この後に終わる
+     * login は、行が失効しているため成立しない。
+     */
+    private void forgetDevicesIssuedMeanwhile() {
+        if (loginThrottle != null) {
+            loginThrottle.forgetDevices(currentUserId());
         }
     }
 

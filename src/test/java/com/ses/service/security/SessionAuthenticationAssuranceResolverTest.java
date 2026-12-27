@@ -47,6 +47,12 @@ class SessionAuthenticationAssuranceResolverTest {
         assertThat(recovery.level()).isEqualTo(Level.LOCAL_RECOVERY_CODE);
         assertThat(recovery.localSecondFactorCompleted()).isTrue();
         assertThat(recovery.totpProvedWithin(Duration.ofMinutes(15), NOW)).isFalse();
+        // #1527: 覚えた端末で省略した session は、第二要素の済んだ login だが、6桁を確かめた session ではない
+        AuthenticationAssurance remembered = resolver.resolve(local,
+                session(evidence(1L, "tenant-a", MfaEvidenceMethod.REMEMBERED_DEVICE)));
+        assertThat(remembered.level()).isEqualTo(Level.LOCAL_REMEMBERED_DEVICE);
+        assertThat(remembered.localSecondFactorCompleted()).isTrue();
+        assertThat(remembered.totpProvedWithin(Duration.ofMinutes(15), NOW)).isFalse();
     }
 
     @Test

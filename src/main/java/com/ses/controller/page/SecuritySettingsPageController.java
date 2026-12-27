@@ -1,5 +1,6 @@
 package com.ses.controller.page;
 
+import com.ses.service.security.RememberedDevicePolicy;
 import com.ses.service.security.SecondFactorAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -7,6 +8,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -19,13 +21,17 @@ import org.springframework.web.server.ResponseStatusException;
 public class SecuritySettingsPageController {
 
     private final ObjectProvider<SecondFactorAccess> secondFactorAccess;
+    private final ObjectProvider<RememberedDevicePolicy> rememberedDevicePolicy;
 
     @GetMapping("/security/settings")
-    public String settings(Authentication authentication, HttpServletRequest request) {
+    public String settings(Authentication authentication, HttpServletRequest request, Model model) {
         SecondFactorAccess access = secondFactorAccess.getIfAvailable();
         if (access == null || !access.mayUseTotp(authentication, request)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
+        // 確認コードの省略を終える方法の案内は、省略を選べる人にだけ出す（#1527）
+        RememberedDevicePolicy policy = rememberedDevicePolicy.getIfAvailable();
+        model.addAttribute("rememberedDeviceAvailable", policy != null && policy.targets(authentication));
         return "security/settings";
     }
 }

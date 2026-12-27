@@ -30,6 +30,17 @@ public interface PersistentSessionService {
     void register(HttpServletRequest request, Authentication authentication, SecondFactorPending pending);
 
     /**
+     * 覚えた端末のlogin（確認コードを省略する。#1527）を、第二要素が済んだloginと同じ行として登録する。利用者の行と端末の版の行のlockの下で、
+     * 端末が取り消されていない・ロールが変わっていない・パスワードの変更を求められていないことをもう一度確かめる（端末は、パスワードの照合の
+     * 前に確かめたもの）。
+     *
+     * @param deviceGeneration 確かめた端末の版
+     * @return 登録したか。falseなら何も登録していない（呼出元が、今までどおり6桁を求める）
+     * @throws StaleLoginCredentialException パスワードの照合の後に、その利用者のパスワードが変わっていた場合
+     */
+    boolean registerRememberedDevice(HttpServletRequest request, Authentication authentication, int deviceGeneration);
+
+    /**
      * 第一要素だけで登録したsession（{@link SecondFactorPending} の印のあるlogin）を、第二要素が済んだsessionにする（利用者行のlockの下）。
      * ここで初めて同時sessionの上限に数え、有効期間を通常の長さにする。
      *

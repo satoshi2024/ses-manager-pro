@@ -15,6 +15,7 @@ import com.ses.entity.SysUser;
 import com.ses.entity.UserExternalIdentity;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserExternalIdentityMapper;
+import com.ses.mapper.UserMfaMapper;
 import com.ses.mapper.UserSessionMapper;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
@@ -107,7 +108,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void register(HttpServletRequest request, Authentication authentication) {
-        insertLogin(request, authentication, null);
+        insertLogin(request, authentication, null, null);
     }
 
     @Override
@@ -116,12 +117,43 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         if (pending == null) {
             throw new IllegalArgumentException("第二要素の前のloginには印が必要です");
         }
-        insertLogin(request, authentication, pending);
+        insertLogin(request, authentication, pending, null);
     }
 
-    private void insertLogin(HttpServletRequest request, Authentication authentication, SecondFactorPending pending) {
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean registerRememberedDevice(HttpServletRequest request, Authentication authentication, int deviceGeneration) {
+        return insertLogin(request, authentication, null, deviceGeneration);
+    }
+
+    /** 端末の版の行。未配線（単体の生成等）なら、覚えた端末のloginを登録しない。 */
+    private UserMfaMapper userMfaMapper;
+
+    @Autowired(required = false)
+    public void setUserMfaMapper(UserMfaMapper userMfaMapper) {
+        this.userMfaMapper = userMfaMapper;
+    }
+
+    /**
+     * 覚えた端末のloginを、今も省略してよいか（利用者の行をlockした後）。端末の版の行もlockし、並んだ取り消しは、この登録の後に進む
+     * （取り消す側は、版を進めてからsessionを失効させるので、この登録も失効する）。
+     */
+    private boolean isStillRemembered(SysUser lockedUser, Authentication authentication, int deviceGeneration) {
+        com.ses.config.LoginUser principal = com.ses.service.security.AuthenticationSubjects.loginUser(authentication);
+        if (userMfaMapper == null || principal == null || lockedUser.getRole() == null
+                || !lockedUser.getRole().equals(principal.getSysUser().getRole())
+                || Integer.valueOf(1).equals(lockedUser.getPasswordChangeRequired())) {
+            return false;
+        }
+        Integer current = userMfaMapper.selectDeviceGenerationForUpdate(tenantId(), lockedUser.getId());
+        return current != null && current == deviceGeneration;
+    }
+
+    /** @return 登録したか（永続sessionが無効な時と、覚えた端末をもう省略してよくない時は、登録しない） */
+    private boolean insertLogin(HttpServletRequest request, Authentication authentication, SecondFactorPending pending,
+                                Integer rememberedGeneration) {
         if (!properties.isEnabled() || authentication == null || !authentication.isAuthenticated()) {
-            return;
+            return false;
         }
         Long userId = SecurityUtils.currentUserId();
         if (userId == null) {
@@ -148,6 +180,9 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
                 && !externalIdentityStillApproved(oidcUser.getExternalIdentityId(), userId)) {
             throw new StaleLoginCredentialException();
         }
+        if (rememberedGeneration != null && !isStillRemembered(lockedUser, authentication, rememberedGeneration)) {
+            return false;
+        }
         HttpSession session = request.getSession(true);
         String sessionHash = sessionHash(session.getId());
         LocalDateTime now = LocalDateTime.now(clock);
@@ -159,7 +194,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
             }
             session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
             session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
-            return;
+            return true;
         }
 
         // 第一要素だけが済んだlogin（第二要素が必須の主体）。期限の短い「第二要素の前」の行にし、同時sessionの上限に数えない
@@ -172,13 +207,14 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
             insertSession(request, userId, sessionHash, now, earlier(idleExpiry, deadline), earlier(maxExpiry, deadline), 1);
             session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
             session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
-            return;
+            return true;
         }
 
         revokeBeyondLimit(userId, now);
         insertSession(request, userId, sessionHash, now, idleExpiry, maxExpiry, 0);
         session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
         session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
+        return true;
     }
 
     /**

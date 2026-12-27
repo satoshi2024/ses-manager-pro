@@ -24,15 +24,17 @@ public record AuthenticationAssurance(Level level, Instant provedAt, boolean bre
         NONE,
         /** 回復コードで確かめた（権限の高い操作には使えない）。 */
         LOCAL_RECOVERY_CODE,
+        /** 覚えた端末で、確認コードを省略した（login と業務には使えるが、権限の高い操作の前には TOTP が要る。#1527）。 */
+        LOCAL_REMEMBERED_DEVICE,
         /** 認証アプリ（TOTP）で確かめた。 */
         LOCAL_TOTP,
         /** IdP が多要素を保証した login。 */
         IDP_MFA
     }
 
-    /** local の第二要素（TOTP か回復コード）が済んでいるか。IdP の保証は数えない。 */
+    /** local の第二要素（TOTP・回復コード・覚えた端末）が済んでいるか。IdP の保証は数えない。 */
     public boolean localSecondFactorCompleted() {
-        return level == Level.LOCAL_TOTP || level == Level.LOCAL_RECOVERY_CODE;
+        return level == Level.LOCAL_TOTP || level == Level.LOCAL_RECOVERY_CODE || level == Level.LOCAL_REMEMBERED_DEVICE;
     }
 
     /** 今の強さを {@code within} 以内に確かめたか（時刻が無い・未来の時刻は数えない）。 */
@@ -41,7 +43,7 @@ public record AuthenticationAssurance(Level level, Instant provedAt, boolean bre
     }
 
     /**
-     * TOTP を {@code within} 以内に確かめたか（回復コードと IdP の保証は数えない）。回復コードから登録し直した認証アプリの制限の間は、
+     * TOTP を {@code within} 以内に確かめたか（回復コード・覚えた端末・IdP の保証は数えない）。回復コードから登録し直した認証アプリの制限の間は、
      * どの使い手も別に確かめなくて済むよう、ここで false にする（ENT-AUTH-E N11）。
      */
     public boolean totpProvedWithin(Duration within, Instant now) {

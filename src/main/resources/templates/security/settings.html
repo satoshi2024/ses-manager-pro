@@ -44,6 +44,7 @@
     <section class="mb-3" aria-labelledby="security-sessions-title">
         <h2 class="h6 fw-bold" id="security-sessions-title" th:text="#{securitySettings.sessions.title}">ログイン中の端末</h2>
         <ul class="list-group mb-2" id="security-sessions"></ul>
+        <p class="small text-muted mb-2" th:if="${rememberedDeviceAvailable}" th:text="#{securitySettings.sessions.rememberNote}">確認コードの省略をやめる時や、端末を無くした時は、次のボタンを押してください。この端末も含めて、次のログインから確認コードが必要になります。</p>
         <button type="button" class="btn btn-outline-danger btn-sm" id="security-sessions-others" th:text="#{securitySettings.sessions.revokeOthers}">この端末以外を全てログアウトする</button>
     </section>
 
@@ -54,6 +55,8 @@
         <!-- 種類ごとの文言（AccountActivityResponse.Kind と1対1） -->
         <ul class="d-none" id="security-activity-labels">
             <li data-kind="SIGNED_IN" th:text="#{securitySettings.activity.signedIn}">ログインしました</li>
+            <li data-kind="SIGNED_IN_REMEMBERED_DEVICE" th:text="#{securitySettings.activity.rememberedSignIn}">覚えた端末でログインしました（確認コードは省略）</li>
+            <li data-kind="DEVICE_REMEMBERED" th:text="#{securitySettings.activity.deviceRemembered}">端末を覚えました（次から確認コードを省略）</li>
             <li data-kind="PASSWORD_CONFIRMED" th:text="#{securitySettings.activity.passwordConfirmed}">パスワードを確認しました（確認コードの入力の前）</li>
             <li data-kind="FAILED" th:text="#{securitySettings.activity.failed}">ログインに失敗しました</li>
             <li data-kind="STOPPED" th:text="#{securitySettings.activity.stopped}">停止中のためログインを断りました</li>

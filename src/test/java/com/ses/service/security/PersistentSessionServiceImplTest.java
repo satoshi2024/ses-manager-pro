@@ -536,6 +536,51 @@ class PersistentSessionServiceImplTest {
         assertTrue(captured.summary().contains("session=hashed-s"));
     }
 
+    /** #1527: 覚えた端末の login は、lock の後の版・ロール・パスワードの変更の要求が合う時だけ、第二要素の済んだ行として登録する。 */
+    @Test
+    void 覚えた端末のloginはlockの後に版とロールが変わっていれば登録しない() {
+        SysUser loaded = new SysUser();
+        loaded.setId(7L);
+        loaded.setUsername("daily-user");
+        loaded.setRole("営業");
+        UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken(
+                new LoginUser(loaded, List.of(), "tenant-a"), null, List.of());
+        SecurityContextHolder.getContext().setAuthentication(login);
+        SysUser current = new SysUser();
+        current.setId(7L);
+        current.setStatus(1);
+        current.setRole("営業");
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(current);
+        assertFalse(service.registerRememberedDevice(new MockHttpServletRequest(), login, 3), "版の行を読む部品が無い");
+
+        com.ses.mapper.UserMfaMapper registrations = org.mockito.Mockito.mock(com.ses.mapper.UserMfaMapper.class);
+        service.setUserMfaMapper(registrations);
+        for (Integer generation : java.util.Arrays.asList(null, 2, 4)) {
+            when(registrations.selectDeviceGenerationForUpdate("tenant-a", 7L)).thenReturn(generation);
+            assertFalse(service.registerRememberedDevice(new MockHttpServletRequest(), login, 3), "版=" + generation);
+        }
+        when(registrations.selectDeviceGenerationForUpdate("tenant-a", 7L)).thenReturn(3);
+        for (String role : java.util.Arrays.asList("管理者", "HR", null)) {
+            current.setRole(role);
+            assertFalse(service.registerRememberedDevice(new MockHttpServletRequest(), login, 3), "ロール=" + role);
+        }
+        current.setRole("営業");
+        current.setPasswordChangeRequired(1);
+        MockHttpServletRequest refused = new MockHttpServletRequest();
+        assertFalse(service.registerRememberedDevice(refused, login, 3), "パスワードの変更を求められている");
+        assertNull(refused.getSession(false));
+        verify(userSessionMapper, never()).insert(any(UserSession.class));
+
+        current.setPasswordChangeRequired(0);
+        when(userSessionMapper.selectActiveByUser(anyString(), eq(7L), any())).thenReturn(List.of());
+        MockHttpServletRequest accepted = new MockHttpServletRequest();
+        assertTrue(service.registerRememberedDevice(accepted, login, 3));
+        ArgumentCaptor<UserSession> inserted = ArgumentCaptor.forClass(UserSession.class);
+        verify(userSessionMapper).insert(inserted.capture());
+        assertEquals(0, inserted.getValue().getSecondFactorPending(), "同時sessionの上限に数える行");
+        assertEquals(Boolean.TRUE, accepted.getSession(false).getAttribute(PersistentSessionService.TRACKED_ATTRIBUTE));
+    }
+
     /** #1527: 登録・第二要素の完了・要求ごとの延長が、同じ決め方（方式とロール）の長さを使う。 */
     @Test
     void 操作しない時間は登録と第二要素の完了と延長で同じ長さになる() {

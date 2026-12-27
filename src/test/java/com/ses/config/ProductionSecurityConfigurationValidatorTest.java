@@ -151,6 +151,36 @@ class ProductionSecurityConfigurationValidatorTest {
         }
     }
 
+    /** #1527: 確認コードを省略する日数が1〜30に無い時と、管理者・知らないロールを書いた時は起動しない。 */
+    @Test
+    void 端末を覚える機能の日数とロールが正しくなければ起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper);
+        RememberedDeviceProperties remembered = new RememberedDeviceProperties();
+        validator.setRememberedDeviceProperties(remembered);
+        assertDoesNotThrow(validator::validate, "既定の値");
+        for (int accepted : new int[]{1, 14, 30}) {
+            remembered.setDays(accepted);
+            assertDoesNotThrow(validator::validate, "日数=" + accepted);
+        }
+        for (int refused : new int[]{-1, 0, 31}) {
+            remembered.setDays(refused);
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, validator::validate, "日数=" + refused);
+            org.assertj.core.api.Assertions.assertThat(thrown).hasMessageContaining("REMEMBERED_DEVICE_DAYS");
+        }
+        remembered.setDays(30);
+        for (java.util.List<String> accepted : java.util.List.of(java.util.List.<String>of(), java.util.List.of("HR"))) {
+            remembered.setRoles(accepted);
+            assertDoesNotThrow(validator::validate, "ロール=" + accepted);
+        }
+        for (String refused : java.util.List.of("管理者", "SALES", "")) {
+            remembered.setRoles(java.util.List.of("営業", refused));
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, validator::validate, "ロール=" + refused);
+            org.assertj.core.api.Assertions.assertThat(thrown).hasMessageContaining("REMEMBERED_DEVICE_ROLES");
+        }
+    }
+
     /** #1527: 一般の利用者の操作しない時間が範囲に無ければ起動しない（短すぎると使えず、長すぎると席を離れた端末が残る）。 */
     @Test
     void 一般の利用者の操作しない時間が範囲に無ければ起動を拒否する() {

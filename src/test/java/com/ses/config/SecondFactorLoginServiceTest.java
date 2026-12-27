@@ -267,6 +267,97 @@ class SecondFactorLoginServiceTest {
         assertThat(session.isInvalid()).isFalse();
     }
 
+    /** #1527: 6桁で login を終えた、対象の人が選んだ時だけ、完了の前に読んだ版と確かめた日時で端末を覚える。 */
+    @Test
+    void 端末を覚えるのは対象の人が6桁でloginを終えた時だけで完了の前の版を使う() {
+        var throttle = mock(com.ses.service.security.LoginThrottle.class);
+        var policy = mock(com.ses.service.security.RememberedDevicePolicy.class);
+        var audit = mock(com.ses.service.AuditLogService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "loginThrottle", throttle);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "auditLogService", audit);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "oidcSecurityProperties", new OidcSecurityProperties());
+        service.setRememberedDevicePolicy(policy);
+        when(policy.targets(any())).thenReturn(true);
+        when(throttle.deviceGeneration(5L)).thenReturn(3);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        pending(NOW.plusSeconds(600));
+        service.complete(request, response, authentication, MfaEvidenceMethod.TOTP, true);
+        InOrder order = inOrder(throttle, persistentSessionService, audit);
+        order.verify(throttle).deviceGeneration(5L);
+        order.verify(persistentSessionService).completeSecondFactor(any(), any());
+        order.verify(audit).record("bg-operator", "AUTH", "/api/security/mfa/verify", 200, "MFA_DEVICE_REMEMBERED", true);
+        order.verify(throttle).rememberDevice(5L, 3, NOW, request, response);
+        verify(throttle, never()).trustDevice(any(), any(), any());
+
+        // 選んでいない・回復コード・対象でない人・制限の間・版が分からない・確かめられない: 今までの cookie だけを出し、login は終える
+        Map<String, Runnable> refused = new LinkedHashMap<>();
+        refused.put("選んでいない", () -> { });
+        refused.put("回復コード", () -> { });
+        refused.put("対象でない人", () -> when(policy.targets(any())).thenReturn(false));
+        refused.put("登録し直した後の制限の間", () -> when(mfaService.restrictedUntil(5L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0)));
+        refused.put("版が分からない", () -> when(throttle.deviceGeneration(5L)).thenReturn(null));
+        refused.put("確かめられない", () -> when(throttle.deviceGeneration(5L)).thenThrow(new IllegalStateException("DB")));
+        for (Map.Entry<String, Runnable> entry : refused.entrySet()) {
+            reset(throttle, policy, audit);
+            when(mfaService.restrictedUntil(5L)).thenReturn(null);
+            when(policy.targets(any())).thenReturn(true);
+            when(throttle.deviceGeneration(5L)).thenReturn(3);
+            entry.getValue().run();
+            newSession();
+            pending(NOW.plusSeconds(600));
+            service.complete(request, response, authentication, entry.getKey().equals("回復コード") ? MfaEvidenceMethod.RECOVERY_CODE
+                    : MfaEvidenceMethod.TOTP, !entry.getKey().equals("選んでいない"));
+            assertThat(evidence()).as(entry.getKey()).isNotNull();
+            verify(throttle, never()).rememberDevice(any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any());
+            verify(throttle).trustDevice(5L, request, response);
+        }
+
+        // 記録を残せない時は、cookie も出さない（login は終える）
+        reset(throttle, audit);
+        when(throttle.deviceGeneration(5L)).thenReturn(3);
+        when(policy.targets(any())).thenReturn(true);
+        when(mfaService.restrictedUntil(5L)).thenReturn(null);
+        doThrow(new IllegalStateException("audit")).when(audit).record(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(),
+                eq("MFA_DEVICE_REMEMBERED"), org.mockito.ArgumentMatchers.anyBoolean());
+        newSession();
+        pending(NOW.plusSeconds(600));
+        service.complete(request, response, authentication, MfaEvidenceMethod.TOTP, true);
+        assertThat(evidence()).isNotNull();
+        verify(throttle, never()).rememberDevice(any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any());
+    }
+
+    /** #1527: 覚えた端末の login は TOTP と偽らず、1つでも欠けた時は何も置かずに false を返す。 */
+    @Test
+    void 覚えた端末のloginは専用の証拠を置き欠けた時は何もしない() {
+        var policy = mock(com.ses.service.security.RememberedDevicePolicy.class);
+        var device = new com.ses.service.security.impl.LoginDeviceCookies.Device(5L, "id", 3, NOW.minusSeconds(3600));
+        assertThat(service.completeRememberedDevice(request, authentication)).as("未配線").isFalse();
+        service.setRememberedDevicePolicy(policy);
+        assertThat(service.completeRememberedDevice(request, authentication)).as("覚えた端末でない").isFalse();
+        when(policy.rememberedDevice(authentication, request)).thenReturn(device);
+        assertThat(service.completeRememberedDevice(request, authentication)).as("登録していない人").isFalse();
+        verify(persistentSessionService, never()).registerRememberedDevice(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+        when(mfaService.isConfigured(5L)).thenReturn(true);
+        assertThat(service.completeRememberedDevice(request, authentication)).as("lock の後に取り消されていた").isFalse();
+        when(persistentSessionService.registerRememberedDevice(request, authentication, 3)).thenThrow(new IllegalStateException("DB"));
+        assertThat(service.completeRememberedDevice(request, authentication)).as("確かめられない").isFalse();
+        reset(persistentSessionService);
+        when(persistentSessionService.registerRememberedDevice(request, authentication, 3)).thenThrow(new StaleLoginCredentialException());
+        assertThatThrownBy(() -> service.completeRememberedDevice(request, authentication))
+                .as("パスワードが変わった login は成立させない").isInstanceOf(StaleLoginCredentialException.class);
+        assertThat(evidence()).isNull();
+        verify(accountLockService, never()).onLoginSuccess(anyString());
+
+        reset(persistentSessionService);
+        when(persistentSessionService.registerRememberedDevice(request, authentication, 3)).thenReturn(true);
+        assertThat(service.completeRememberedDevice(request, authentication)).isTrue();
+        assertThat(evidence()).isEqualTo(new MfaSessionEvidence(5L, "default", MfaEvidenceMethod.REMEMBERED_DEVICE,
+                NOW.minusSeconds(3600)));
+        verify(accountLockService).onLoginSuccess("bg-operator");
+        assertThat(user.getFailedCount()).isZero();
+    }
+
     @Test
     void sessionの無い要求と利用者の分からない主体は成立させない() {
         MockHttpServletRequest withoutSession = new MockHttpServletRequest();

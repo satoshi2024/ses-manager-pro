@@ -169,6 +169,12 @@ class AdminGuideTest {
                 + " 分操作しないと、ログインは切れます（パスワードの方式では、「管理者」でない人は "
                 + sessions.getEmployeeIdleTimeoutMinutes() / 60 + " 時間）。続けて使っていても、ログインから "
                 + sessions.getMaxLifetimeHours() + " 時間で切れます。");
+        // 5.5: 確認コードを省略できる日数・ロールと、見分け方の監査のコード（#1527）
+        com.ses.config.RememberedDeviceProperties remembered = new com.ses.config.RememberedDeviceProperties();
+        assertThat(section(guide, "### 5.5 ", "## 6. "))
+                .contains(String.join("・", remembered.getRoles()) + "は、ログインの時の")
+                .contains("- " + remembered.getDays() + " 日は、最後に確認コードを入れてログインした時から数えます。")
+                .contains("`LOGIN_SUCCESS_REMEMBERED_DEVICE`").contains("`REMEMBERED_DEVICE_ENABLED`");
     }
 
     @Test

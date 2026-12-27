@@ -31,7 +31,7 @@ import java.util.function.Supplier;
 public class SessionIdlePolicy {
 
     /** 長くしてよいロール（ここに無いロールは短いまま。管理者を足さない）。 */
-    static final Set<String> EMPLOYEE_ROLES = Set.of(StatusConstants.ROLE_SALES, StatusConstants.ROLE_HR,
+    public static final Set<String> EMPLOYEE_ROLES = Set.of(StatusConstants.ROLE_SALES, StatusConstants.ROLE_HR,
             StatusConstants.ROLE_MANAGER, "要員");
 
     private final PersistentSessionProperties properties;

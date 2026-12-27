@@ -58,6 +58,7 @@ final class MfaKeyMaterial {
     private static final String TOTP_KEY_LABEL = "ses-manager-pro:mfa:totp-aes-gcm:a1";
     private static final String RECOVERY_KEY_LABEL = "ses-manager-pro:mfa:recovery-code-hmac:1";
     private static final String DEVICE_KEY_LABEL = "ses-manager-pro:account:device-cookie-hmac:1";
+    private static final String DEVICE_FORMAT_2_KEY_LABEL = "ses-manager-pro:account:device-cookie-hmac:2";
     private static final String ACTIVATION_KEY_LABEL = "ses-manager-pro:account:activation-code-hmac:1";
 
     private final MfaSecurityProperties properties;
@@ -139,12 +140,22 @@ final class MfaKeyMaterial {
                 (tenantId + "\n" + normalizedCode).getBytes(StandardCharsets.UTF_8)));
     }
 
-    /** 端末の cookie の署名（tenant と鍵の版を入れる）。 */
+    /** 前の形式（{@code d1}）の端末の cookie の署名（tenant と鍵の版を入れる。形式の版は入っていない）。 */
     byte[] deviceCookieMac(String keyVersion, String tenantId, byte[] payload) {
-        byte[] prefix = (tenantId + "\n" + keyVersion + "\n").getBytes(StandardCharsets.UTF_8);
-        byte[] message = java.util.Arrays.copyOf(prefix, prefix.length + payload.length);
-        System.arraycopy(payload, 0, message, prefix.length, payload.length);
-        return hmac(derive(keyVersion, DEVICE_KEY_LABEL), message);
+        return hmac(derive(keyVersion, DEVICE_KEY_LABEL), join(tenantId + "\n" + keyVersion + "\n", payload));
+    }
+
+    /** 今の形式の端末の cookie の署名（形式の版も入れ、鍵も分ける。前の形式の署名を付け替えて使えない。#1527）。 */
+    byte[] deviceCookieMac(String format, String keyVersion, String tenantId, byte[] payload) {
+        return hmac(derive(keyVersion, DEVICE_FORMAT_2_KEY_LABEL),
+                join(format + "\n" + tenantId + "\n" + keyVersion + "\n", payload));
+    }
+
+    private static byte[] join(String prefix, byte[] payload) {
+        byte[] head = prefix.getBytes(StandardCharsets.UTF_8);
+        byte[] message = java.util.Arrays.copyOf(head, head.length + payload.length);
+        System.arraycopy(payload, 0, message, head.length, payload.length);
+        return message;
     }
 
     /** 設定されている鍵の版（今の版が先頭）。 */

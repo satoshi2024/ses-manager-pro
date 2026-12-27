@@ -60,8 +60,17 @@ public class SessionAuthenticationAssuranceResolver implements AuthenticationAss
         if (evidence == null) {
             return none(breakGlass, bootstrap);
         }
-        return new AuthenticationAssurance(evidence.method() == MfaEvidenceMethod.TOTP ? Level.LOCAL_TOTP
-                : Level.LOCAL_RECOVERY_CODE, evidence.verifiedAt(), breakGlass, bootstrap, evidence.restrictedUntil());
+        return new AuthenticationAssurance(level(evidence.method()), evidence.verifiedAt(), breakGlass, bootstrap,
+                evidence.restrictedUntil());
+    }
+
+    /** 方法を足した時は、ここで強さを決める（決めないと compile できない）。 */
+    private static Level level(MfaEvidenceMethod method) {
+        return switch (method) {
+            case TOTP -> Level.LOCAL_TOTP;
+            case RECOVERY_CODE -> Level.LOCAL_RECOVERY_CODE;
+            case REMEMBERED_DEVICE -> Level.LOCAL_REMEMBERED_DEVICE;
+        };
     }
 
     private static AuthenticationAssurance none(boolean breakGlass, boolean bootstrap) {

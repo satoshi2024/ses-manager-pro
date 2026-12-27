@@ -15,6 +15,8 @@ import java.time.Instant;
  *
  * <ul>
  *   <li>local の session: 15分以内の TOTP の証拠が要る。古ければ {@link StepUpRequiredException}（画面の modal で確かめてやり直す）。</li>
+ *   <li>覚えた端末で確認コードを省略した session: この session の TOTP の証拠を持たないため、必ず {@link StepUpRequiredException}。
+ *       確かめると、その session は TOTP の証拠を持つ（#1527）。</li>
  *   <li>回復コードで入った session: TOTP の証拠を持たないため使えない（認証アプリの登録し直しだけは、回復コードで入ってから15分以内なら
  *       できる。認証アプリを失った人が登録し直すための経路）。</li>
  *   <li>回復コードの session の制限は、登録し直して入り直すと外れる（新しい session は TOTP の証拠を持つ）。そのため、回復コードから
@@ -48,6 +50,11 @@ public class StepUpService {
                 if (!assurance.totpProvedWithin(WINDOW, Instant.now(clock))) {
                     throw new StepUpRequiredException();
                 }
+            }
+            case LOCAL_REMEMBERED_DEVICE -> {
+                // この session ではまだ6桁を確かめていない。断らずに、確認コードの入力を求める（#1527）
+                requireUnrestricted(authentication);
+                throw new StepUpRequiredException();
             }
             case LOCAL_RECOVERY_CODE -> throw BusinessException.of(403, "error.stepUp.recoverySession");
             case NONE -> throw BusinessException.of(403, "error.mfa.reauthenticationRequired");

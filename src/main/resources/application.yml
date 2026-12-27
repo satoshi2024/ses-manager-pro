@@ -372,6 +372,12 @@ app:
     emergency-access:
       expires-at: ${EMERGENCY_ACCESS_EXPIRES_AT:}
       ticket: ${EMERGENCY_ACCESS_TICKET:}
+    # 本人が選んだ端末での、確認コード（6桁）の省略（ログインの方式が LOCAL の時だけ。#1527）。日数は最後に6桁を確かめてから数える（1〜30）。
+    # ロールは営業・HR・マネージャー・要員だけ（管理者は書いても対象にならず、prod は起動を拒否する）。false で全員が毎回6桁に戻る
+    remembered-device:
+      enabled: ${REMEMBERED_DEVICE_ENABLED:true}
+      days: ${REMEMBERED_DEVICE_DAYS:30}
+      roles: ${REMEMBERED_DEVICE_ROLES:営業,HR,マネージャー,要員}
     # 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事）の保存期間（日。90〜3650）
     account-records:
       retention-days: ${ACCOUNT_RECORD_RETENTION_DAYS:400}

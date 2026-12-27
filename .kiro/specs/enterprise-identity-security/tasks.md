@@ -40,6 +40,12 @@
   - **テスト要件**: clean/infected/unavailable/既存file参照。
   - **Demo**: test fixtureが感染表示となり配布不可。
 
+- [x] C1. LOCAL の一般の利用者の login の負担を下げる（#1527）
+  - **Objective**: 管理者の保護を変えずに、一般の利用者の確認コードの入力と、操作しない時間による login のし直しを減らす。
+  - **実装ガイダンス**: requirements.md の R2 の5〜8、design.md の2.1。migration は足さない。
+  - **テスト要件**: 30日・30分・2時間の境目、管理者と緊急の口座の除外、失効と role の変更の並行、権限の高い操作の前の TOTP、旧い cookie の拒否。
+  - **Demo**: 印を付けて6桁で入る→ログアウト→パスワードだけで入る→パスワードの変更で6桁を求められる。
+
 - [ ] M. セキュリティ回帰
   - **Objective**: M. セキュリティ回帰 を完了し、requirementsに定義した利用者効果を検証可能にする。
   - **テスト要件**: 全test、OWASP依存スキャン相当、OIDC/MFA/browser、監査log秘密非出力。
