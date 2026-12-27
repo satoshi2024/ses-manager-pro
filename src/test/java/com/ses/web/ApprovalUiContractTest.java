@@ -208,4 +208,35 @@ class ApprovalUiContractTest {
                 java.nio.file.Path.of("docs/delivery/admin-guide.md"), StandardCharsets.UTF_8);
         assertThat(guide).contains("「稼働中」になります").doesNotContain("「稼動中」");
     }
+
+    /** #1526: 承認画面の変更差分で、契約状態の4つすべてが契約管理と同じ文言keyへ変換される。 */
+    @Test
+    void 承認画面の差分で契約状態の4つすべてが文言keyへ変換される() throws Exception {
+        String js = read("static/js/modules/approval.js");
+        java.util.List<String> keys = java.util.List.of(
+                "contract.status.preparing", "contract.status.active",
+                "contract.status.ended", "contract.status.cancelled");
+        assertThat(js).contains(
+                "'準備中': 'contract.status.preparing'",
+                "'稼動中': 'contract.status.active'",
+                "'終了': 'contract.status.ended'",
+                "'解約': 'contract.status.cancelled'");
+        java.util.Map<String, java.util.Properties> bundles = new java.util.LinkedHashMap<>();
+        for (String bundle : java.util.List.of("messages", "messages_en", "messages_ko", "messages_zh_CN")) {
+            java.util.Properties properties = new java.util.Properties();
+            try (var reader = new java.io.InputStreamReader(
+                    getClass().getResourceAsStream("/" + bundle + ".properties"),
+                    StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            bundles.put(bundle, properties);
+            for (String key : keys) {
+                assertThat(properties.getProperty(key)).as(bundle + ": " + key).isNotBlank();
+            }
+        }
+        for (String key : keys) {
+            assertThat(bundles.get("messages_en").getProperty(key))
+                    .as(key).doesNotMatch(".*[\\u3040-\\u30ff\\u4e00-\\u9fff].*");
+        }
+    }
 }
