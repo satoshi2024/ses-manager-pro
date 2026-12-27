@@ -108,6 +108,7 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
                                 + (f.getConditionFingerprint() == null ? "" : f.getConditionFingerprint()),
                         f -> f, (a, b) -> a));
 
+        boolean adminOrHr = TreatmentAccess.isAdminOrHr();
         List<ContractComplianceDto> result = new ArrayList<>();
         for (Contract c : contracts) {
             // 一覧は「ルール再実行」と同じ全ruleで評価し、保存済み指摘と食い違わせない（#1079）。
@@ -124,6 +125,7 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
                     // 例外承認の有効期限も一覧で確認できるよう補う（#844）。
                     finding.setExceptionExpiresAt(persisted.getExceptionExpiresAt());
                 }
+                ClientNoticeChangeRule.maskForViewer(finding, adminOrHr, messageSource);
             }
             if (findings.isEmpty()) {
                 continue;

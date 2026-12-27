@@ -129,11 +129,14 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         dto.setProjectName(project == null ? null : project.getProjectName());
         dto.setProfile(display);
         dto.setProfileExists(profile != null);
-        dto.setFindings(canViewCompliance(role)
+        boolean adminOrHr = "管理者".equals(role) || "HR".equals(role);
+        List<ComplianceFinding> findings = canViewCompliance(role)
                 ? findingMapper.selectList(new LambdaQueryWrapper<ComplianceFinding>()
                         .eq(ComplianceFinding::getContractId, contractId)
                         .orderByDesc(ComplianceFinding::getDetectedAt))
-                : List.of());
+                : List.of();
+        findings.forEach(f -> com.ses.service.compliance.ClientNoticeChangeRule.maskForViewer(f, adminOrHr));
+        dto.setFindings(findings);
         dto.setWorkplaces(workplaceOptions(contract.getCustomerId(),
                 profile == null ? null : profile.getWorkplaceId()));
         dto.setWorkplaceUnits(workplaceUnitOptions(contract.getCustomerId(),
@@ -146,7 +149,6 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         dto.setOvertimeAgreements(overtimeAgreementOptions());
         // 労使協定の選択肢は管理者・HRだけ。マネージャーには協定の期限だけ、
         // 営業には協定対象か否か（profileのflag）だけを見せる（#1026）。
-        boolean adminOrHr = "管理者".equals(role) || "HR".equals(role);
         dto.setLaborAgreements(adminOrHr
                 ? laborAgreementOptions(profile == null ? null : profile.getLaborAgreementId())
                 : List.of());
@@ -658,6 +660,25 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                         : limitationDateService.automaticExemption(contract, dispatchStart, dispatchEnd,
                                 java.time.LocalDate.now());
         if (automatic != null) {
+            if (automatic.duringDispatch()) {
+                // 派遣の途中で60歳・無期になった場合、対象外になる前の期間に付いていた
+                // 手入力の理由（有期プロジェクト等）と根拠は自動の理由で上書きして消さない（#1518）。
+                // assess は自動判定を先に見るため、画面の判定表示は変わらない。
+                com.ses.service.compliance.LimitationExemptionType submitted =
+                        com.ses.service.compliance.LimitationExemptionType.fromCode(type);
+                if (submitted != null && !submitted.automatic()
+                        && dto.getLimitationExemptionBasis() != null
+                        && !dto.getLimitationExemptionBasis().isBlank()) {
+                    return;
+                }
+                com.ses.service.compliance.LimitationExemptionType existingManual =
+                        manualExemption(existing);
+                if (existingManual != null) {
+                    dto.setLimitationExemptionType(existingManual.name());
+                    dto.setLimitationExemptionBasis(existing.getLimitationExemptionBasis());
+                    return;
+                }
+            }
             // 自動判定を正として保存する（画面の選択と食い違っても根拠のある値を残す）。
             dto.setLimitationExemptionType(automatic.type().name());
             dto.setLimitationExemptionBasis(automatic.basisJa());
@@ -684,6 +705,15 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (dto.getLimitationExemptionBasis() == null || dto.getLimitationExemptionBasis().isBlank()) {
             throw BusinessException.of(400, "contract.compliance.limitationExemption.basisRequired");
         }
+    }
+
+    /** 保存済みの手入力の対象外の理由（根拠があるものだけ）。無期・60歳以上は自動判定のため対象外。 */
+    private static com.ses.service.compliance.LimitationExemptionType manualExemption(
+            ContractComplianceProfile profile) {
+        com.ses.service.compliance.LimitationExemptionType stored = profile == null ? null
+                : com.ses.service.compliance.LimitationExemptionType.fromCode(profile.getLimitationExemptionType());
+        String basis = profile == null ? null : profile.getLimitationExemptionBasis();
+        return stored == null || stored.automatic() || basis == null || basis.isBlank() ? null : stored;
     }
 
     /**

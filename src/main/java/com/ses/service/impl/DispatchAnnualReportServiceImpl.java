@@ -2000,6 +2000,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         .append(c.getLimitationExemptionType()).append('|')
                         .append(c.getContractDate()).append('|')
                         .append(c.getWorkplaceUnitId()).append('|')
+                        .append(c.getOrganizationUnit()).append('|')
                         .append(c.getWorkplaceName()).append('|')
                         .append(c.getCustomerName()).append('|')
                         .append(c.getCustomerAddress()).append('|')

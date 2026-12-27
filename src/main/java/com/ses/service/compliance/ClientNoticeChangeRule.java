@@ -26,6 +26,9 @@ import java.util.stream.Collectors;
 public class ClientNoticeChangeRule extends AbstractComplianceRule {
 
     public static final String CODE = "CLIENT_NOTICE_CHANGE_REQUIRED";
+    public static final String MASKED_MESSAGE_KEY = "compliance.finding.clientNoticeChangeRequired.masked";
+    private static final String MASKED_MESSAGE_FALLBACK =
+            "派遣先へ通知した内容が変わりました。派遣先通知書を作り直して交付してください";
 
     public ClientNoticeChangeRule(SystemConfigService systemConfigService, MessageSource messageSource) {
         super(systemConfigService, messageSource);
@@ -73,5 +76,26 @@ public class ClientNoticeChangeRule extends AbstractComplianceRule {
                         null, change, LocaleContextHolder.getLocale()))
                 .collect(Collectors.joining("、"));
         return List.of(finding(context, CODE, contract.getId(), String.join(",", changes), null, labels));
+    }
+
+    /**
+     * 管理者・HR以外へ返すときは、変更項目（60歳以上の別等）が伝わらないよう fingerprint を外す（#1518）。
+     */
+    public static void maskForViewer(com.ses.entity.ComplianceFinding finding, boolean adminOrHr) {
+        if (!adminOrHr && finding != null && CODE.equals(finding.getCode())) {
+            finding.setConditionFingerprint(null);
+        }
+    }
+
+    /**
+     * 管理者・HR以外へ返すときは、fingerprint と文言から変更項目名を外す（#1518）。
+     */
+    public static void maskForViewer(ComplianceFinding finding, boolean adminOrHr, MessageSource messageSource) {
+        if (!adminOrHr && finding != null && CODE.equals(finding.getCode())) {
+            finding.setConditionFingerprint(null);
+            finding.setMessage(messageSource == null ? MASKED_MESSAGE_FALLBACK
+                    : messageSource.getMessage(MASKED_MESSAGE_KEY, null, MASKED_MESSAGE_FALLBACK,
+                            LocaleContextHolder.getLocale()));
+        }
     }
 }

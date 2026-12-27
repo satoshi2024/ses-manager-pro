@@ -546,6 +546,10 @@ const ContractCompliance = (function () {
             return SES.i18n.t('cpp.finding.code.unknown', 'コンプライアンス指摘');
         }
         const target = findingTargetLabel(finding);
+        if (finding.code === 'CLIENT_NOTICE_CHANGE_REQUIRED' && !target) {
+            return SES.i18n.t('compliance.finding.clientNoticeChangeRequired.masked',
+                '派遣先へ通知した内容が変わりました。派遣先通知書を作り直して交付してください');
+        }
         const label = SES.i18n.t(entry.key, [target], entry.fallback);
         // {0} の無い文言や対象不明のときは末尾の空括弧・プレースホルダーを残さない。
         return label.replace(/\s*[（(]\s*[）)]\s*$/, '').replace(/\{\d+\}/g, '').trim();

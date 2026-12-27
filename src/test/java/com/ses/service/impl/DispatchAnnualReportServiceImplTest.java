@@ -1025,11 +1025,13 @@ class DispatchAnnualReportServiceImplTest {
     @Test
     void 確定済みの報告の数字は組織単位を変えても変わらない() {
         DispatchAnnualReportDtos.Snapshot confirmed = service.confirm(request());
+        assertThat(service.listSnapshots(officeId, 2026).get(0).isSourceChanged()).isFalse();
         String before = jdbcTemplate.queryForObject(
                 "SELECT cells_json FROM t_dispatch_annual_report_snapshot WHERE id=?",
                 String.class, confirmed.getId());
         jdbcTemplate.update("UPDATE m_workplace SET organization_unit=NULL "
                 + "WHERE name LIKE '架空就業事業所%1028'");
+        assertThat(service.listSnapshots(officeId, 2026).get(0).isSourceChanged()).isTrue();
         assertThat(service.summary(officeId, 2026).isConfirmable()).isFalse();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT cells_json FROM t_dispatch_annual_report_snapshot WHERE id=?",
