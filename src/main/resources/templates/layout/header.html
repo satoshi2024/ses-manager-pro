@@ -30,22 +30,22 @@
             </div>
 
             <!-- Global Search Button / Trigger（992px以上は検索欄の形、それ未満は丸いボタン） -->
-            <button sec:authorize="!hasRole('要員')" class="btn btn-outline-secondary btn-sm text-light rounded-pill border-secondary no-print text-nowrap flex-shrink-0 header-search-btn" type="button" id="global-search-btn" data-bs-toggle="modal" data-bs-target="#globalSearchModal" th:title="#{header.globalSearch.title}">
+            <button sec:authorize="!hasRole('要員')" th:if="${globalSearchAvailable}" class="btn btn-outline-secondary btn-sm text-light rounded-pill border-secondary no-print text-nowrap flex-shrink-0 header-search-btn" type="button" id="global-search-btn" data-bs-toggle="modal" data-bs-target="#globalSearchModal" th:title="#{header.globalSearch.title}">
                 <i class="bi bi-search"></i><span class="global-search-label" th:text="#{header.globalSearch.label}">横断検索...</span> <kbd class="bg-dark text-muted border-0 small global-search-kbd" style="font-size: 0.7rem;">Ctrl K</kbd>
             </button>
 
-            <!-- Quick Add Dropdown（768px以上は「＋ 新規作成」、それ未満は「＋」だけ） -->
-            <div class="dropdown" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer') or allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}">
+            <!-- Quick Add Dropdown（768px以上は「＋ 新規作成」、それ未満は「＋」だけ。メニュー可視＋作成権限＋制限セッション範囲内だけを出す） -->
+            <div class="dropdown" th:if="${allowedMenus != null and quickAddMenus != null and ((allowedMenus.contains('engineer') and quickAddMenus.contains('engineer')) or (allowedMenus.contains('project') and quickAddMenus.contains('project')) or (allowedMenus.contains('customer') and quickAddMenus.contains('customer')) or (allowedMenus.contains('proposal') and quickAddMenus.contains('proposal')) or (allowedMenus.contains('contract') and quickAddMenus.contains('contract')))}">
                 <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle text-nowrap flex-shrink-0" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false" th:aria-label="#{common.create}">
                     <i class="bi bi-plus-lg me-1"></i><span class="quick-add-label" th:text="#{common.create}">新規作成</span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="quickAddDropdown">
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('engineer')}"><a class="dropdown-item py-2" href="/engineer/list?action=new"><i class="bi bi-person-plus me-2 text-accent-blue"></i><span th:text="#{quickAdd.engineer}">要員を登録</span></a></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('project')}"><a class="dropdown-item py-2" href="/project/list?action=new"><i class="bi bi-briefcase me-2 text-success"></i><span th:text="#{quickAdd.project}">案件を登録</span></a></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('customer')}"><a class="dropdown-item py-2" href="/customer/list?action=new"><i class="bi bi-building-add me-2 text-info"></i><span th:text="#{quickAdd.customer}">顧客を登録</span></a></li>
-                    <li th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer')) and (allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}"><hr class="dropdown-divider border-dark"></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('proposal')}"><a class="dropdown-item py-2" href="/proposal/kanban?action=new"><i class="bi bi-kanban me-2 text-accent-purple"></i><span th:text="#{quickAdd.proposal}">提案を作成</span></a></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('contract')}"><a class="dropdown-item py-2" href="/contract/list?action=new"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span th:text="#{quickAdd.contract}">契約を作成</span></a></li>
+                    <li th:if="${allowedMenus != null and quickAddMenus != null and allowedMenus.contains('engineer') and quickAddMenus.contains('engineer')}"><a class="dropdown-item py-2" href="/engineer/list?action=new"><i class="bi bi-person-plus me-2 text-accent-blue"></i><span th:text="#{quickAdd.engineer}">要員を登録</span></a></li>
+                    <li th:if="${allowedMenus != null and quickAddMenus != null and allowedMenus.contains('project') and quickAddMenus.contains('project')}"><a class="dropdown-item py-2" href="/project/list?action=new"><i class="bi bi-briefcase me-2 text-success"></i><span th:text="#{quickAdd.project}">案件を登録</span></a></li>
+                    <li th:if="${allowedMenus != null and quickAddMenus != null and allowedMenus.contains('customer') and quickAddMenus.contains('customer')}"><a class="dropdown-item py-2" href="/customer/list?action=new"><i class="bi bi-building-add me-2 text-info"></i><span th:text="#{quickAdd.customer}">顧客を登録</span></a></li>
+                    <li th:if="${allowedMenus != null and quickAddMenus != null and ((allowedMenus.contains('engineer') and quickAddMenus.contains('engineer')) or (allowedMenus.contains('project') and quickAddMenus.contains('project')) or (allowedMenus.contains('customer') and quickAddMenus.contains('customer'))) and ((allowedMenus.contains('proposal') and quickAddMenus.contains('proposal')) or (allowedMenus.contains('contract') and quickAddMenus.contains('contract')))}"><hr class="dropdown-divider border-dark"></li>
+                    <li th:if="${allowedMenus != null and quickAddMenus != null and allowedMenus.contains('proposal') and quickAddMenus.contains('proposal')}"><a class="dropdown-item py-2" href="/proposal/kanban?action=new"><i class="bi bi-kanban me-2 text-accent-purple"></i><span th:text="#{quickAdd.proposal}">提案を作成</span></a></li>
+                    <li th:if="${allowedMenus != null and quickAddMenus != null and allowedMenus.contains('contract') and quickAddMenus.contains('contract')}"><a class="dropdown-item py-2" href="/contract/list?action=new"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span th:text="#{quickAdd.contract}">契約を作成</span></a></li>
                 </ul>
             </div>
 
@@ -65,7 +65,7 @@
                         <!-- JSにより動的生成。ロード中/空/エラー時のメッセージもここに描画 -->
                         <span class="dropdown-item-text text-muted small py-2" th:text="#{common.loading}">読み込み中...</span>
                     </li>
-                    <li><hr class="dropdown-divider border-theme my-0"></li>
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('todo')}"><hr class="dropdown-divider border-theme my-0"></li>
                     <!-- /todo 権限の無いロール（要員等）には403になる導線を出さない（#456） -->
                     <li th:if="${allowedMenus != null and allowedMenus.contains('todo')}"><a class="dropdown-item text-center small text-primary fw-medium py-2" href="/todo" th:text="#{notification.viewAll}">すべての通知を見る</a></li>
                 </ul>
@@ -94,9 +94,9 @@
                         </div>
                     </li>
                     <li><hr class="dropdown-divider border-theme"></li>
-                    <li><a class="dropdown-item py-2" th:href="@{/profile/health}"><i class="bi bi-heart-pulse me-2 text-success"></i><span th:text="#{health.profile.title}">自分の健康</span></a></li>
-                    <li><a class="dropdown-item py-2" th:href="@{/profile/calendar}"><i class="bi bi-calendar-check me-2 text-info"></i><span th:text="#{calendar.title}">カレンダー連携</span></a></li>
-                    <li><a class="dropdown-item py-2" href="#" id="open-password-modal"><i class="bi bi-key me-2 text-warning"></i><span th:text="#{common.password.change}">パスワード変更</span></a></li>
+                    <li th:if="${profileHealthAvailable}"><a class="dropdown-item py-2" th:href="@{/profile/health}"><i class="bi bi-heart-pulse me-2 text-success"></i><span th:text="#{health.profile.title}">自分の健康</span></a></li>
+                    <li th:if="${profileCalendarAvailable}"><a class="dropdown-item py-2" th:href="@{/profile/calendar}"><i class="bi bi-calendar-check me-2 text-info"></i><span th:text="#{calendar.title}">カレンダー連携</span></a></li>
+                    <li th:if="${passwordChangeAvailable}"><a class="dropdown-item py-2" href="#" id="open-password-modal"><i class="bi bi-key me-2 text-warning"></i><span th:text="#{common.password.change}">パスワード変更</span></a></li>
                     <!-- 自分の安全の設定: 認証アプリを使える人（緊急の口座・bootstrap等）だけに出す -->
                     <li th:if="${securitySettingsAvailable}"><a class="dropdown-item py-2" th:href="@{/security/settings}"><i class="bi bi-shield-check me-2 text-success"></i><span th:text="#{securitySettings.title}">自分の安全の設定</span></a></li>
                     <li><hr class="dropdown-divider border-theme"></li>

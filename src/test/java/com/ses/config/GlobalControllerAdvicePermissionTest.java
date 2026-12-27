@@ -99,6 +99,120 @@ class GlobalControllerAdvicePermissionTest {
                 (a, path) -> !"/work-calendar".equals(path)));
     }
 
+    /** #1536 P0-2: bootstrap セッションは user だけを残し、検索・健康・カレンダー・新規作成を隠す（パスワード変更は残す）。 */
+    @Test
+    void bootstrapセッションはuserだけを残し範囲外の導線判定をfalseにする() {
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        when(authorizationService.isAllowed(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        UsernamePasswordAuthenticationToken admin = new UsernamePasswordAuthenticationToken(
+                "admin", null, List.of(new SimpleGrantedAuthority("ROLE_管理者")));
+        List<Menu> menus = List.of(menu("dashboard", "/api/dashboard"),
+                menu("engineer", "/api/engineers"), menu("user", "/api/users"));
+        MenuCacheService menuCache = mock(MenuCacheService.class);
+        when(menuCache.getAllMenus()).thenReturn(menus);
+        when(menuCache.getMenuKeysByRole("管理者")).thenReturn(List.of("dashboard", "engineer", "user"));
+        ObjectProvider<MenuCacheService> menuProvider = com.ses.test.MenuAccessFixtures.providerOf(menuCache);
+        ObjectProvider<AuthorizationService> authorizationProvider =
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider, (a, p) -> true));
+
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest();
+        request.getSession(true).setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
+
+        assertEquals(List.of("user"), advice.allowedMenus(admin, request));
+        assertEquals(java.util.Set.of(), advice.quickAddMenus(admin, request));
+        assertEquals(false, advice.globalSearchAvailable(admin, request));
+        assertEquals(false, advice.profileHealthAvailable(admin, request));
+        assertEquals(false, advice.profileCalendarAvailable(request));
+        assertEquals(true, advice.passwordChangeAvailable(admin, request));
+    }
+
+    /** #1536 P0-2 / P1-1: break-glass の導線とパスワード変更は許可範囲に従い、判定部品不在時は fail-closed。 */
+    @Test
+    void breakGlassセッションは許可範囲と初回パスワード変更要求に従う() {
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        when(authorizationService.isAllowed(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        com.ses.service.security.BreakGlassService breakGlass =
+                mock(com.ses.service.security.BreakGlassService.class);
+        UsernamePasswordAuthenticationToken bg = new UsernamePasswordAuthenticationToken(
+                "BG-01", null, List.of(new SimpleGrantedAuthority("ROLE_管理者")));
+        List<Menu> menus = List.of(menu("engineer", "/api/engineers"), menu("project", "/api/projects"));
+        MenuCacheService menuCache = mock(MenuCacheService.class);
+        when(menuCache.getAllMenus()).thenReturn(menus);
+        when(menuCache.getMenuKeysByRole("管理者")).thenReturn(List.of("engineer", "project"));
+        ObjectProvider<MenuCacheService> menuProvider = com.ses.test.MenuAccessFixtures.providerOf(menuCache);
+        ObjectProvider<AuthorizationService> authorizationProvider =
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider, (a, p) -> true));
+
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest();
+        request.getSession(true).setAttribute(
+                com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE, 10L);
+
+        // BreakGlassService 不在時は fail-closed
+        assertEquals(false, advice.globalSearchAvailable(bg, request));
+        assertEquals(false, advice.profileHealthAvailable(bg, request));
+        assertEquals(false, advice.profileCalendarAvailable(request));
+        assertEquals(false, advice.passwordChangeAvailable(bg, request));
+        assertEquals(java.util.Set.of(), advice.quickAddMenus(bg, request, List.of("engineer")));
+
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                advice, "breakGlassServiceProvider", com.ses.test.MenuAccessFixtures.providerOf(breakGlass));
+        when(breakGlass.allowsInBoundSession(request, bg, "engineer.view")).thenReturn(true);
+        when(breakGlass.allowsInBoundSession(request, bg, "engineer.create")).thenReturn(true);
+        when(breakGlass.allowsInBoundSession(request, bg, "project.view")).thenReturn(true);
+        when(breakGlass.allowsInBoundSession(request, bg, "project.create")).thenReturn(false);
+        when(breakGlass.allowsInBoundSession(request, bg, "search.view")).thenReturn(true);
+        when(breakGlass.allowsInBoundSession(request, bg, "profile.view")).thenReturn(false);
+        when(breakGlass.allowsInBoundSession(request, bg, "profile.update")).thenReturn(false);
+
+        assertEquals(List.of("engineer", "project"), advice.allowedMenus(bg, request));
+        assertEquals(java.util.Set.of("engineer"), advice.quickAddMenus(bg, request));
+        assertEquals(true, advice.globalSearchAvailable(bg, request));
+        assertEquals(false, advice.profileHealthAvailable(bg, request));
+        assertEquals(false, advice.profileCalendarAvailable(request));
+        assertEquals(false, advice.passwordChangeAvailable(bg, request));
+
+        // 初回パスワード変更が必要な間は profile.update 無しでも変更導線を残す
+        request.getSession(false).setAttribute(
+                PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
+        assertEquals(true, advice.passwordChangeAvailable(bg, request));
+
+        // 判定例外時は fail-closed
+        when(breakGlass.allowsInBoundSession(request, bg, "search.view")).thenThrow(new RuntimeException("db error"));
+        assertEquals(false, advice.globalSearchAvailable(bg, request));
+    }
+
+    /** #1536 P1-1: 新規作成は .create 権限とメニューの積集合になり、判定不能時は出さない。 */
+    @Test
+    void quickAddMenusはcreate権限と例外時にfailClosedで絞り込む() {
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        UsernamePasswordAuthenticationToken sales = new UsernamePasswordAuthenticationToken(
+                "sales", null, List.of(new SimpleGrantedAuthority("ROLE_営業")));
+        when(authorizationService.isAllowed(sales, "engineer.create")).thenReturn(true);
+        when(authorizationService.isAllowed(sales, "project.create")).thenReturn(false);
+        when(authorizationService.isAllowed(sales, "customer.create")).thenThrow(new RuntimeException("db down"));
+        ObjectProvider<AuthorizationService> authorizationProvider =
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(null, authorizationProvider, null);
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest();
+
+        assertEquals(java.util.Set.of("engineer"),
+                advice.quickAddMenus(sales, request, List.of("engineer", "project", "customer")));
+
+        // AuthorizationService が取れない場合は出さない
+        GlobalControllerAdvice noAuthAdvice = new GlobalControllerAdvice(null, null, null);
+        assertEquals(java.util.Set.of(),
+                noAuthAdvice.quickAddMenus(sales, request, List.of("engineer", "project")));
+    }
+
     private List<String> allowedMenus(UsernamePasswordAuthenticationToken authentication, String role, List<Menu> menus,
                                       AuthorizationService authorizationService,
                                       java.util.function.BiPredicate<org.springframework.security.core.Authentication,

@@ -159,6 +159,11 @@ public class CustomErrorController implements ErrorController {
             boolean privacyHoldMenuAllowed = advice.privacyHoldMenuAllowed(authentication);
             Object administratorReadiness = advice.administratorReadiness(authentication);
             boolean securitySettingsAvailable = advice.securitySettingsAvailable(authentication, request);
+            boolean globalSearchAvailable = advice.globalSearchAvailable(authentication, request);
+            boolean profileHealthAvailable = advice.profileHealthAvailable(authentication, request);
+            boolean profileCalendarAvailable = advice.profileCalendarAvailable(request);
+            boolean passwordChangeAvailable = advice.passwordChangeAvailable(authentication, request);
+            java.util.Set<String> quickAddMenus = advice.quickAddMenus(authentication, request, allowedMenus);
             String currentRoleName = advice.currentRoleName(authentication);
             String originalUri = requestUri == null || requestUri.isBlank() ? "/" : requestUri;
             model.addAttribute("allowedMenus", allowedMenus);
@@ -167,6 +172,11 @@ public class CustomErrorController implements ErrorController {
             model.addAttribute("administratorReadiness", administratorReadiness);
             model.addAttribute("emergencyAccess", advice.emergencyAccess(request));
             model.addAttribute("securitySettingsAvailable", securitySettingsAvailable);
+            model.addAttribute("globalSearchAvailable", globalSearchAvailable);
+            model.addAttribute("profileHealthAvailable", profileHealthAvailable);
+            model.addAttribute("profileCalendarAvailable", profileCalendarAvailable);
+            model.addAttribute("passwordChangeAvailable", passwordChangeAvailable);
+            model.addAttribute("quickAddMenus", quickAddMenus);
             model.addAttribute("currentRoleName", currentRoleName);
             model.addAttribute("currentRoleCode", advice.currentRoleCode(authentication));
             model.addAttribute("currentDisplayName", advice.currentDisplayName(authentication));

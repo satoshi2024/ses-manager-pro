@@ -90,7 +90,13 @@ class Issue935ErrorPageLayoutTest {
                 .andExpect(model().attribute("allowedMenus", List.of("myDashboard", "my-timesheet")))
                 // 左ナビの現在位置と言語切替は /error ではなく元の画面基準
                 .andExpect(model().attribute("currentNavKey", "/system-config"))
-                .andExpect(model().attribute("langSwitchBase", "/system-config?lang="));
+                .andExpect(model().attribute("langSwitchBase", "/system-config?lang="))
+                // #1536: レイアウト版エラー画面にもヘッダー判定用属性が供給される
+                .andExpect(model().attribute("globalSearchAvailable", true))
+                .andExpect(model().attribute("profileHealthAvailable", true))
+                .andExpect(model().attribute("profileCalendarAvailable", true))
+                .andExpect(model().attribute("passwordChangeAvailable", true))
+                .andExpect(model().attributeExists("quickAddMenus"));
     }
 
     @Test

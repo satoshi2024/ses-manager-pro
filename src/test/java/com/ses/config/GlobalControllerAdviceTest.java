@@ -69,6 +69,14 @@ class GlobalControllerAdviceTest {
         assertEquals("/compliance-gate", advice.currentNavKey(request));
         request.setRequestURI("/compliance");
         assertEquals("/compliance", advice.currentNavKey(request));
+
+        // #1536 P0-1: 発行法人プロフィールはシステム設定とは別の選択キーにする
+        request.setRequestURI("/system-config/issuer-profile");
+        assertEquals("/system-config/issuer-profile", advice.currentNavKey(request));
+        request.setRequestURI("/system-config/issuer-profile/edit");
+        assertEquals("/system-config/issuer-profile", advice.currentNavKey(request));
+        request.setRequestURI("/system-config");
+        assertEquals("/system-config", advice.currentNavKey(request));
     }
 
     // #1280: ヘッダー表示名。CustomErrorController も同じメソッドを呼ぶため、

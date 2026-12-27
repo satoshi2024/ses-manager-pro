@@ -84,18 +84,12 @@
                 </ul>
             </div>
 
-            <!-- よく使う（#899 決定1: 本来の場所にも残して重ねて出す） -->
-            <div sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and (allowedMenus.contains('approval') or allowedMenus.contains('work-record') or allowedMenus.contains('acceptance') or allowedMenus.contains('monthly-closing'))}">
+            <!-- よく使う（#899 決定1: 本来の場所にも残して重ねて出す。#1536: 承認は上段と重複するため外す） -->
+            <div sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and (allowedMenus.contains('work-record') or allowedMenus.contains('acceptance') or allowedMenus.contains('monthly-closing'))}">
                 <div class="mt-3 mb-1 px-3">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.favorites}">よく使う</span>
                 </div>
                 <ul class="nav flex-column gap-1">
-                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and allowedMenus.contains('approval')}">
-                        <a th:href="@{/approval/inbox}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/approval' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                            <i class="bi bi-inbox me-2"></i>
-                            <span th:text="#{menu.approval}">承認ワークフロー</span>
-                        </a>
-                    </li>
                     <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
                         <a th:href="@{/work-record}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-record' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                             <i class="bi bi-clock-history me-2"></i>
@@ -211,7 +205,7 @@
                                 <i class="bi bi-file-earmark-text me-2"></i><span th:text="#{menu.myTreatmentStatements}">待遇明示書・就業条件明示書</span>
                             </a>
                         </li>
-                        <li class="nav-item" sec:authorize="hasRole('要員')">
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${profileHealthAvailable}">
                             <a th:href="@{/profile/health}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/profile/health' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-heart-pulse me-2"></i><span th:text="#{health.profile.title}">自分の健康</span>
                             </a>
@@ -412,7 +406,7 @@
                             </a>
                         </li>
                         <li class="nav-item" sec:authorize="hasRole('管理者')" th:if="${allowedMenus != null and allowedMenus.contains('document-archive')}">
-                            <a th:href="@{/document/disposal}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/document/disposal' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <a th:href="@{/document/disposal}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/document/disposal' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-trash me-2"></i>
                                 <span th:text="#{menu.documentDisposal}">文書の廃棄申請</span>
                             </a>
@@ -515,12 +509,12 @@
                 </div>
             </div>
 
-            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('lifecycle') or allowedMenus.contains('labor-contract-deadlines') or allowedMenus.contains('certification-learning-skill-gap') or allowedMenus.contains('oneOnOneManagement') or allowedMenus.contains('surveyManagement') or allowedMenus.contains('asset-management') or healthMenuAllowed == true)}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-hr" aria-controls="nav-section-hr" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or currentNavKey == '/labor-contract-deadlines' or #strings.startsWith(currentNavKey, '/health') or currentNavKey == '/profile/health' or #strings.startsWith(currentUri, '/asset')}">
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('lifecycle') or allowedMenus.contains('labor-contract-deadlines') or allowedMenus.contains('certification-learning-skill-gap') or allowedMenus.contains('oneOnOneManagement') or allowedMenus.contains('surveyManagement') or allowedMenus.contains('asset-management') or allowedMenus.contains('health-worker') or allowedMenus.contains('health-checkup') or allowedMenus.contains('health-doctor-interview') or allowedMenus.contains('health-stress-check'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-hr" aria-controls="nav-section-hr" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or currentNavKey == '/labor-contract-deadlines' or #strings.startsWith(currentNavKey, '/health') or #strings.startsWith(currentUri, '/asset')}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.hrDevelopment}">人事・育成</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-hr" th:classappend="${(currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or currentNavKey == '/labor-contract-deadlines' or #strings.startsWith(currentNavKey, '/health') or currentNavKey == '/profile/health' or #strings.startsWith(currentUri, '/asset')) ? 'show' : ''}">
+                <div class="collapse" id="nav-section-hr" th:classappend="${(currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or currentNavKey == '/labor-contract-deadlines' or #strings.startsWith(currentNavKey, '/health') or #strings.startsWith(currentUri, '/asset')) ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('lifecycle')}">
                             <a th:href="@{/lifecycle}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/lifecycle' ? 'active bg-tertiary text-white' : 'text-secondary'}">
@@ -574,12 +568,6 @@
                             <a th:href="@{/health/stress-checks}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/health/stress-checks' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-activity me-2"></i>
                                 <span th:text="#{health.tab.stress}">ストレスチェック</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a th:href="@{/profile/health}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/profile/health' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                                <i class="bi bi-heart me-2"></i>
-                                <span th:text="#{health.profile.title}">自分の健康</span>
                             </a>
                         </li>
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('asset-management')}">
@@ -646,11 +634,11 @@
             </div>
 
             <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('user') or allowedMenus.contains('organization') or allowedMenus.contains('portal-admin') or allowedMenus.contains('work-calendar') or allowedMenus.contains('email') or allowedMenus.contains('system-config') or allowedMenus.contains('file-quarantine') or allowedMenus.contains('audit-log') or (allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true))}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-admin" aria-controls="nav-section-admin" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentNavKey == '/privacy/policies' or currentUri == '/system-config/issuer-profile'}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-admin" aria-controls="nav-section-admin" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/system-config/issuer-profile' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentNavKey == '/privacy/policies'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.adminSettings}">管理・設定</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-admin" th:classappend="${(currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentNavKey == '/privacy/policies' or currentUri == '/system-config/issuer-profile') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-admin" th:classappend="${(currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/system-config/issuer-profile' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentNavKey == '/privacy/policies') ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('user')}">
                             <a th:href="@{/user/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/user' ? 'active bg-tertiary text-white' : 'text-secondary'}">
@@ -689,7 +677,7 @@
                             </a>
                         </li>
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
-                            <a th:href="@{/system-config/issuer-profile}" class="nav-link px-3 py-2 rounded-md ps-4" th:classappend="${currentUri == '/system-config/issuer-profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <a th:href="@{/system-config/issuer-profile}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/system-config/issuer-profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-building me-2"></i>
                                 <span th:text="#{menu.issuerProfile}">発行法人プロフィール</span>
                             </a>

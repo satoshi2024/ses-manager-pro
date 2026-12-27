@@ -68,7 +68,7 @@ class SidebarHeaderLayout899Test {
     }
 
     @Test
-    @DisplayName("左ナビ項目は82件（#1091・#1131・面談・雇用契約期限・健康管理・本人の面談予定を追加。自分の健康は要員と社内向けの2件）、「よく使う」は重ね出し12件だけ")
+    @DisplayName("左ナビ項目は81件（#1536 で人事・育成の自分の健康を外し要員向けのみ）、「よく使う」は重ね出し11件だけ")
     void navItemsAreUnchanged71() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         List<NavItem> all = navItems(sidebar);
@@ -77,11 +77,11 @@ class SidebarHeaderLayout899Test {
         List<NavItem> favorites = all.stream()
                 .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
 
-        assertThat(base).hasSize(82);
+        assertThat(base).hasSize(81);
         assertThat(new TreeSet<>(base.stream().map(NavItem::href).toList()))
                 .isEqualTo(new TreeSet<>(EXPECTED_HREFS));
-        // 営業・マネージャー・HR の各4件。管理者・要員には出さない条件が付く
-        assertThat(favorites).hasSize(12);
+        // 営業4件・マネージャー3件（#1536で承認を外す）・HR4件。管理者・要員には出さない条件が付く
+        assertThat(favorites).hasSize(11);
         assertThat(favorites).allSatisfy(i ->
                 assertThat(i.attrs()).contains("!hasRole('管理者')"));
         assertThat(sidebar).contains("menu.section.favorites");
@@ -108,7 +108,7 @@ class SidebarHeaderLayout899Test {
                 "menu.section.billing", "/invoice", "/reconciliation", "/expenses",
                 "/monthly-closing", "/payroll", "/accounting/integration",
                 "menu.section.hrDevelopment", "/lifecycle", "/labor-contract-deadlines", "/certification-learning-skill-gap", "/one-on-ones", "/surveys",
-                "/health", "/health/checkups", "/health/doctor-interviews", "/health/stress-checks", "/profile/health",
+                "/health", "/health/checkups", "/health/doctor-interviews", "/health/stress-checks",
                 "/asset/list",
                 "menu.section.analytics", "/analytics", "/sales-performance",
                 "/management-accounting", "/management-reports", "/compliance",
@@ -254,7 +254,7 @@ class SidebarHeaderLayout899Test {
             Map.entry("/health/stress-checks", "|${allowedMenus != null and allowedMenus.contains('health-stress-check')}"));
 
     @Test
-    @DisplayName("82項目の可視条件（ロール・menu key）が変わっていない")
+    @DisplayName("81項目の可視条件（ロール・menu key）が変わっていない")
     void navItemConditionsAreUnchanged() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         Map<String, String> actual = navItems(sidebar).stream()
@@ -264,27 +264,27 @@ class SidebarHeaderLayout899Test {
                     Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
                     return (sec.find() ? sec.group(1) : "") + "|" + (th.find() ? th.group(1) : "");
                 }, (a, b) -> a + "\n" + b));
-        // 自分の健康は要員向け（hasRole('要員')）と社内向け（条件なし）の2件が同じhrefで並ぶ
+        // #1536: 自分の健康は要員の「自分の情報」のみ残し、制限セッション対応の条件を付ける
         assertThat(actual.remove("/profile/health"))
-                .isEqualTo("hasRole('要員')|\n|");
+                .isEqualTo("hasRole('要員')|${profileHealthAvailable}");
         assertThat(actual).isEqualTo(EXPECTED_CONDITIONS);
     }
 
     @Test
-    @DisplayName("よく使うはロール別4件・優先順位どおりで、本来項目と同じ menu key 条件")
+    @DisplayName("よく使うは営業4件・マネージャー3件・HR4件で優先順位どおり、本来項目と同じ menu key 条件")
     void favoritesFollowRolePriority() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         List<NavItem> favorites = navItems(sidebar).stream()
                 .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
         assertThat(favorites.stream().map(NavItem::href).toList()).containsExactly(
                 "/project/list", "/proposal/kanban", "/ai/matching", "/bp-availability/list",
-                "/approval/inbox", "/work-record", "/acceptance", "/monthly-closing",
+                "/work-record", "/acceptance", "/monthly-closing",
                 "/engineer/list", "/candidate/list", "/work-record", "/lifecycle");
         assertThat(favorites.subList(0, 4)).allSatisfy(i -> assertThat(i.attrs())
                 .contains("hasRole('営業') and !hasRole('管理者')"));
-        assertThat(favorites.subList(4, 8)).allSatisfy(i -> assertThat(i.attrs())
+        assertThat(favorites.subList(4, 7)).allSatisfy(i -> assertThat(i.attrs())
                 .contains("hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')"));
-        assertThat(favorites.subList(8, 12)).allSatisfy(i -> assertThat(i.attrs())
+        assertThat(favorites.subList(7, 11)).allSatisfy(i -> assertThat(i.attrs())
                 .contains("hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')"));
         // 本来項目と同じ th:if（menu key 条件）
         Map<String, String> baseThIf = navItems(sidebar).stream()
