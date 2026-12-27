@@ -827,17 +827,24 @@ function loadReminderTemplates() {
  * 残高はサーバー（エイジングと同じ計算）の値をそのまま出し、画面で計算しない。
  * 合計だけは表示中の残高の足し算（一括の時に出す）。
  */
+let reminderBalanceRequestSeq = 0;
 function loadReminderBalances(invoiceIds) {
+    const wrap = document.getElementById('reminderBalanceWrap');
     const tbody = document.querySelector('#reminderBalanceTable tbody');
     const totalRow = document.getElementById('reminderBalanceTotalRow');
     if (!tbody) return;
+    // 別の請求書で開き直した後に古い応答が届いても、前の残高を出さない。
+    const seq = ++reminderBalanceRequestSeq;
     tbody.innerHTML = '';
+    if (wrap) wrap.style.display = 'none';
     if (totalRow) totalRow.style.display = 'none';
     const ids = (invoiceIds || []).filter(id => id != null);
     if (ids.length === 0) return;
     fetch('/api/invoices/reminder-balances?invoiceIds=' + ids.map(encodeURIComponent).join(','))
         .then(res => res.json()).then(data => {
-            if (data.code !== 200) return;
+            if (seq !== reminderBalanceRequestSeq || data.code !== 200) return;
+            if (!(data.data || []).length) return;
+            if (wrap) wrap.style.display = '';
             let balanceTotal = 0;
             (data.data || []).forEach(r => {
                 balanceTotal += Number(r.balance || 0);
@@ -852,7 +859,7 @@ function loadReminderBalances(invoiceIds) {
                 `;
                 tbody.appendChild(tr);
             });
-            if (totalRow && (data.data || []).length > 1) {
+            if (totalRow && ids.length > 1) {
                 document.getElementById('reminderBalanceTotal').textContent =
                     '￥' + balanceTotal.toLocaleString();
                 totalRow.style.display = '';

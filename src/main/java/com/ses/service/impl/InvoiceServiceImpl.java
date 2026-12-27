@@ -1415,8 +1415,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         boolean organizationScoped = !organizationScopeService.hasFullAccess();
         boolean dataScoped = dataScopeService.isSalesDataScoped();
+        // 組織scopeの全件をSQLのINへ渡さない。対象との積集合だけを渡す
+        // （範囲の判定自体は従来どおりSQL側でも行う）。
         List<Long> allowedInvoiceIds = organizationScoped
-                ? new java.util.ArrayList<>(organizationScopeService.allowedInvoiceIds(LocalDate.now())) : null;
+                ? targets.stream()
+                        .filter(new java.util.HashSet<>(
+                                organizationScopeService.allowedInvoiceIds(LocalDate.now()))::contains)
+                        .toList()
+                : null;
         List<Long> customerIds = dataScoped
                 ? new java.util.ArrayList<>(dataScopeService.allowedCustomerIds()) : null;
         if ((allowedInvoiceIds != null && allowedInvoiceIds.isEmpty())

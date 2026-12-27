@@ -28,7 +28,11 @@ class Issue1512ReminderBalanceUiContractTest {
         assertThat(js).contains("function loadReminderBalances(invoiceIds)",
                 "/api/invoices/reminder-balances?invoiceIds=",
                 "loadReminderBalances([invoiceId])",
-                "loadReminderBalances(selectedInvoiceIds)");
+                "loadReminderBalances(selectedInvoiceIds)",
+                // 開き直し後に古い応答が届いても前の残高を出さない
+                "reminderBalanceRequestSeq",
+                "seq !== reminderBalanceRequestSeq");
+        assertThat(template).contains("id=\"reminderBalanceWrap\"");
     }
 
     @Test
