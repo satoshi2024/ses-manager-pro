@@ -30,6 +30,7 @@ const APPROVAL_DIFF_VALUE_KEYS = {
     CANCELLED: 'approval.diffValue.CANCELLED',
     PENDING: 'approval.diffValue.PENDING',
     WAIVED: 'approval.diffValue.WAIVED',
+    '稼動中': 'contract.status.active',
     'approval.diffValue.bpPortal': 'approval.diffValue.bpPortal'
 };
 

@@ -198,4 +198,14 @@ class ApprovalUiContractTest {
                     .as(key).doesNotMatch(".*[\\u3040-\\u30ff\\u4e00-\\u9fff].*");
         }
     }
+
+    /** #1524: 契約管理の画面名（稼働中）と承認画面・管理者手順書の表記を揃える。 */
+    @Test
+    void 承認画面の差分で稼動中は契約管理と同じ表示名へ変換する() throws Exception {
+        String js = read("static/js/modules/approval.js");
+        assertThat(js).contains("'稼動中': 'contract.status.active'");
+        String guide = java.nio.file.Files.readString(
+                java.nio.file.Path.of("docs/delivery/admin-guide.md"), StandardCharsets.UTF_8);
+        assertThat(guide).contains("「稼働中」になります").doesNotContain("「稼動中」");
+    }
 }
