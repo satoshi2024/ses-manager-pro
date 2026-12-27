@@ -76,6 +76,14 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private Clock clock;
 
+    /** 操作しないで切れるまでの長さ（#1527）。sliceで未配線の場合は、全体の既定のまま。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.SessionIdlePolicy sessionIdlePolicy;
+
+    /** 覚えた端末のlogin（確認コードを省略する。#1527）。sliceで未配線の場合は、今までどおり毎回求める。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SecondFactorLoginService secondFactorLoginService;
+
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
                                         Authentication authentication) throws IOException, ServletException {
@@ -143,6 +151,17 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         // 登録する。失敗回数の消去と、同時sessionの上限への計上は、第二要素が済んだ時に行う（SecondFactorLoginService。ENT-AUTH-D A4）。
         SecondFactorAccess access = secondFactorAccess();
         MfaRequirementPolicy.Requirement requirement = access.requirementFor(authentication);
+        // 初回パスワード変更（配備時の初期admin）。local password loginだけが対象で、MFAがあればMFAを先に完了させる。
+        boolean passwordChangeRequired = authentication instanceof UsernamePasswordAuthenticationToken
+                && isPasswordChangeRequired(authentication);
+        // 本人が覚えさせた端末なら、ここで第二要素まで済んだloginにする。パスワードの変更を求められている人は省略しない（変更を強制されて
+        // いる間の変更には直前の確認が無く、省略すると6桁を一度も入れずに変えられる）。省略できない時は、下で今までどおり6桁を求める
+        boolean rememberedDevice = requirement == MfaRequirementPolicy.Requirement.LOCAL_USER && !breakGlass && !bootstrap
+                && !passwordChangeRequired && authentication instanceof UsernamePasswordAuthenticationToken
+                && secondFactorLoginService != null && secondFactorLoginService.completeRememberedDevice(request, authentication);
+        if (rememberedDevice) {
+            return "/";
+        }
         boolean secondFactorRequired = requirement.required();
         if (secondFactorRequired) {
             Long userId = principalUserId(authentication);
@@ -158,8 +177,14 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending.withSessionHash((String) session.getAttribute(
                     PersistentSessionService.SESSION_HASH_ATTRIBUTE)).withTrustedDevice(
                     com.ses.service.security.LoginThrottle.isTrustedDevice(userId, request)));
+            if (sessionIdlePolicy != null) {
+                sessionIdlePolicy.resetToDefault(session);
+            }
         } else {
             persistentSessionService.register(request, authentication);
+            if (sessionIdlePolicy != null) {
+                sessionIdlePolicy.applyTo(request.getSession(true), authentication);
+            }
             // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）。OIDCのloginは、localの
             // パスワードの失敗回数・停止に触れない（OIDCで入れることは、推測が本人の誤りだった証拠にならない。ENT-AUTH-E B3）
             if (!AuthenticationSubjects.isFederated(authentication)) {
@@ -182,9 +207,6 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         // 遷移先はrequestごとのlocal変数で決める。setDefaultTargetUrl等はこのhandler
         // （singleton）のフィールドを書き換えるため、同時loginで遷移先が混ざる。
         String targetUrl = "/";
-        // 初回パスワード変更（配備時の初期admin）。local password loginだけが対象で、MFAがあればMFAを先に完了させる。
-        boolean passwordChangeRequired = authentication instanceof UsernamePasswordAuthenticationToken
-                && isPasswordChangeRequired(authentication);
         if (passwordChangeRequired) {
             request.getSession(true).setAttribute(
                     PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);

@@ -381,6 +381,7 @@ parameter はありません。
 | `SchedulerEnabled` | `true` | 定期の処理（file の清掃・契約の更新・通知など）。通常の運用（Steady）では既定の `true` のまま。初回の準備（Bootstrap）の間は `false` を明示する（既定のままでは作成・更新を拒む）。DB を戻した直後の確認の間も `false` |
 | `IncludeInitialAdminPassword` | `true` | 移行用の task に初期管理者の password を渡すか |
 | `LoginMode` | 必須 | login の方式。`OIDC`（企業の IdP の single sign-on）か `LOCAL`（全員がパスワードと認証アプリ）。**作った後は変えない** |
+| `RememberedDeviceEnabled` | `true` | `LOCAL` の時だけ働く。管理者以外の利用者が、本人の選んだ端末で確認コードの入力を 30 日の間省略することを認めるか。`false` にすると、既に省略を選んだ端末も含めて、全員が login のたびに確認コードを入れる。後から変えられる（変え方は 7.1） |
 | `OidcIssuerUri` | 空 | `OIDC` の時は必須（`LOCAL` の時は空のまま。下の 6 つも同じ）。IdP の issuer。末尾の `/` の有無まで同じに書く |
 | `OidcAuthorizationUri` | 空 | `OIDC` の時は必須。IdP の authorization_endpoint |
 | `OidcTokenUri` | 空 | `OIDC` の時は必須。IdP の token_endpoint |

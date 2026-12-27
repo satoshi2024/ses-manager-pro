@@ -64,6 +64,7 @@ class PrivilegedSessionPolicyTest {
         Authentication admin = local(1L, "ops-a");
         assertThat(policy.allows(admin, evidence(1L, MfaEvidenceMethod.TOTP, null))).isTrue();
         assertThat(policy.allows(admin, evidence(1L, MfaEvidenceMethod.RECOVERY_CODE, null))).as("回復コード").isFalse();
+        assertThat(policy.allows(admin, evidence(1L, MfaEvidenceMethod.REMEMBERED_DEVICE, null))).as("覚えた端末（#1527）").isFalse();
         assertThat(policy.allows(admin, evidence(1L, MfaEvidenceMethod.TOTP, NOW.plus(Duration.ofHours(3)))))
                 .as("回復コードから登録し直して24時間の間").isFalse();
         assertThat(policy.allows(admin, new MockHttpSession())).as("第二要素の証拠が無い").isFalse();

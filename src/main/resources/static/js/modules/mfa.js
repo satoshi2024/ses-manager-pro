@@ -109,6 +109,8 @@ document.addEventListener('DOMContentLoaded', function () {
         var submit = document.getElementById('mfa-verify-button');
         var useRecovery = document.getElementById('mfa-use-recovery');
         var useApp = document.getElementById('mfa-use-app');
+        // 省略を選べる人の画面にだけ在る
+        var remember = document.getElementById('mfa-remember-device');
         var recovery = false;
 
         function switchTo(recoveryMode) {
@@ -128,7 +130,11 @@ document.addEventListener('DOMContentLoaded', function () {
             message.textContent = '';
             submit.disabled = true;
             var input = recovery ? recoveryCode : appCode;
-            var result = await api.call('POST', '/api/security/mfa/verify', { code: input.value });
+            var body = { code: input.value };
+            if (!recovery && remember && remember.checked) {
+                body.rememberDevice = true;
+            }
+            var result = await api.call('POST', '/api/security/mfa/verify', body);
             submit.disabled = false;
             if (!result.ok) {
                 showMessage(root, result);

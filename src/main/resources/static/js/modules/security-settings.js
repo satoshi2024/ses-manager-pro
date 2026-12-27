@@ -43,7 +43,9 @@ document.addEventListener('DOMContentLoaded', function () {
         restricted.textContent = status.restrictedUntil
             ? (root.dataset.restricted || '').replace('{0}', formatTime(status.restrictedUntil)) : '';
         restricted.classList.toggle('d-none', !status.restrictedUntil);
-        reissue.disabled = !status.configured || status.method !== 'TOTP' || !!status.restrictedUntil;
+        // 覚えた端末で入った人も、押すと確認コードの入力が出て続けられる
+        reissue.disabled = !status.configured || (status.method !== 'TOTP' && status.method !== 'REMEMBERED_DEVICE')
+            || !!status.restrictedUntil;
     }
 
     function formatUserAgent(ua) {
@@ -124,7 +126,6 @@ document.addEventListener('DOMContentLoaded', function () {
             empty.textContent = root.dataset.sessionsEmpty || '';
             sessions.appendChild(empty);
         }
-        others.disabled = list.filter(function (session) { return !session.current; }).length === 0;
     }
 
     async function loadActivity() {
@@ -195,7 +196,9 @@ document.addEventListener('DOMContentLoaded', function () {
     others.addEventListener('click', async function () {
         if (window.confirm(root.dataset.confirmOthers || '')) {
             others.disabled = true;
+            // 他にログイン中の端末が無くても押せる。無くした端末の確認コードの省略を、本人が終えられるようにするため（#1527）
             await finishRevoke(await api.call('POST', '/api/security/sessions/revoke-others', {}));
+            others.disabled = false;
         }
     });
 

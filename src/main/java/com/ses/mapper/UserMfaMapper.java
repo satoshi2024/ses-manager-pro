@@ -25,6 +25,14 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
             + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0")
     Integer selectDeviceGeneration(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
+    /**
+     * 端末の cookie の版を、行を lock して読む（登録済みの人だけ。無ければ null）。並んだ取り消し（版を進める）は、呼出元の transaction が
+     * 終わるまで待つので、取り消しの後の session の失効が、ここで登録した session を必ず見る（#1527）。
+     */
+    @Select("SELECT device_generation FROM t_user_mfa WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
+            + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0 FOR UPDATE")
+    Integer selectDeviceGenerationForUpdate(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
     /** 端末の cookie を全て効かなくする。 */
     @Update("UPDATE t_user_mfa SET device_generation = device_generation + 1, updated_at = CURRENT_TIMESTAMP "
             + "WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND deleted_flag = 0")

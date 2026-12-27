@@ -23,6 +23,11 @@
 3. THE session SHALL 一覧、現在以外の強制失効、全session失効、idle/max lifetime、同時session上限を持つ。
 4. WHEN user無効化/role変更/tenant停止/MFA reset時、THE システム SHALL 対象sessionを失効する。
 
+5. WHERE login の方式が `LOCAL` の時、THE 一般の利用者（営業・HR・マネージャー・要員） SHALL 本人が選んだ端末で、最後に TOTP を確かめた login から30日の間、確認コードの入力を省略できる。パスワードは毎回求める。管理者・緊急の口座・bootstrap は対象にしない（#1527）。
+6. THE 省略した session SHALL TOTP の証拠を持たず、権限の高い操作の前に必ず TOTP を求める。
+7. WHEN パスワード・認証アプリ・role・有効/無効の変更、または本人による端末の失効の時、THE システム SHALL 全ての端末の省略を終える。
+8. WHERE login の方式が `LOCAL` の時、THE 一般の利用者の idle lifetime SHALL 2時間とする。管理者・緊急の口座・`OIDC` の利用者は30分、max lifetime は全員12時間とする（#1527）。
+
 ## R3. 権限モデル
 
 1. THE 固定role SHALL 後方互換を維持しつつpermission groupへ段階移行する。

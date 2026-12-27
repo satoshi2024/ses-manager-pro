@@ -20,6 +20,15 @@
 - OIDC logoutはRP initiated logout対応可否をproviderごとに設定。
 - SAMLは別configuration class/feature flagで依存を隔離する。
 
+### 2.1 覚えた端末（LOCAL の一般の利用者だけ。#1527）
+
+- 端末の証拠は、署名付きの `SES_DEVICE` cookie（形式 `d2`: 本人・`t_user_mfa.device_generation`・発行時刻・6桁を確かめた時刻・乱数）。DB に端末の行は持たない。旧い形式 `d1` と、省略を選ばずに配った cookie は、回数制限の優遇にだけ使う。
+- 対象と期限は `RememberedDevicePolicy` が決める（方式・role・6桁を確かめた時刻から30日）。1つでも確かめられなければ、今までどおり6桁を求める。
+- 省略した login は、永続 session を登録する transaction の中で利用者と `t_user_mfa` の行を lock し、role と端末の版を確かめ直す。並んだ失効・role の変更に勝たない。
+- 証拠は `MfaEvidenceMethod.REMEMBERED_DEVICE`（保証は `LOCAL_REMEMBERED_DEVICE`）。`StepUpService.requireRecentTotp` は必ず TOTP を求める。確かめても、端末の30日の起点は動かさない。
+- パスワードの変更を求められている人・回復コードで入った人・回復コードから登録し直した後の制限の間は、省略しない。
+- `SessionIdlePolicy` が、方式と role から idle lifetime（30分か2時間）を決める。
+
 ## 3. Permission
 
 - action key例: `invoice.view`, `invoice.update`, `invoice.void`, `invoice.export`, `contract.cost.view`。

@@ -61,6 +61,7 @@ Metadata:
           default: login の方式（Oidc で始まる項目は OIDC の時だけ）
         Parameters:
           - LoginMode
+          - RememberedDeviceEnabled
           - OidcIssuerUri
           - OidcAuthorizationUri
           - OidcTokenUri
@@ -139,6 +140,8 @@ Metadata:
         default: app の数（0 は停止、1 は稼働）
       LoginMode:
         default: login の方式（OIDC は企業の IdP、LOCAL はパスワードと認証アプリ）
+      RememberedDeviceEnabled:
+        default: 本人が選んだ端末で確認コードの省略を認めるか（LOCAL の時だけ働く）
 
 Parameters:
   # ---- 先に作った stack ----
@@ -310,6 +313,14 @@ Parameters:
       - OIDC
       - LOCAL
     Description: login の方式。OIDC は企業の IdP の single sign-on（下の Oidc で始まる項目と、10-data の oidc の secret が要る）。LOCAL は全員がパスワードと認証アプリで login する（IdP を使わない。Oidc で始まる項目は空のまま）。作った後は変えません。
+
+  RememberedDeviceEnabled:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: LoginMode が LOCAL の時だけ働く。営業・HR・マネージャー・要員が、本人の選んだ端末で確認コードの入力を 30 日の間省略することを認めるか。false にすると、既に省略を選んだ端末も含めて、全員が login のたびに確認コードを入れる。後から変えられる。
 
   # ---- OIDC（LoginMode が OIDC の時だけ。LOCAL の時は空のまま） ----
   OidcIssuerUri:
@@ -891,6 +902,7 @@ Conditions:
   Running: !Equals [!Ref DesiredCount, '1']
   # login の方式。LOCAL の時は、IdP の項目と client の secret を app に渡さない（渡すと app が起動しない）
   LoginByOidc: !Equals [!Ref LoginMode, OIDC]
+  RefuseRememberedDevice: !Equals [!Ref RememberedDeviceEnabled, 'false']
   HasAcceptedMfaAmr: !And
     - !Condition LoginByOidc
     - !Not [!Equals [!Ref OidcAcceptedMfaAmr, '']]
@@ -1810,6 +1822,12 @@ Resources:
             # ログインの方式（OIDC_ENABLED・LOCAL_LOGIN_ENABLED は app がこの値から導く。渡すと起動しない）
             - Name: LOGIN_MODE
               Value: !Ref LoginMode
+            # 本人が選んだ端末での確認コードの省略を会社が認めない時だけ渡す（app の既定は認める。LOCAL の時だけ働く）
+            - !If
+              - RefuseRememberedDevice
+              - Name: REMEMBERED_DEVICE_ENABLED
+                Value: 'false'
+              - !Ref AWS::NoValue
             - Name: OIDC_TENANT_ID
               Value: !FindInMap [Deployment, Fixed, TenantId]
             # ---- login の方式の設定（OIDC の時だけ。LOCAL の時は 1 つも渡さない） ----

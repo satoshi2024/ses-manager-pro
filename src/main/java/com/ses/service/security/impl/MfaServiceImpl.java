@@ -135,6 +135,7 @@ public class MfaServiceImpl implements MfaService {
     /** 今の登録に記録する由来。登録し直しは、この session で確かめた方法（分からなければ制限のある回復コードとして扱う）。 */
     private static MfaEnrollmentOrigin origin(UserMfa mfa, MfaChangeContext context) {
         if (isConfigured(mfa)) {
+            // 覚えた端末のsessionは、登録し直しの前に6桁を求めるため通常は来ない。来ても、制限のある側にする
             return context.provedBy() == MfaEvidenceMethod.TOTP ? MfaEnrollmentOrigin.TOTP : MfaEnrollmentOrigin.RECOVERY_CODE;
         }
         return MfaEnrollmentOrigin.ADMIN_RESET.name().equals(mfa.getEnrollmentOrigin())

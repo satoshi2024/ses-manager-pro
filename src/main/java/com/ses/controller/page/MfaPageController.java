@@ -3,6 +3,7 @@ package com.ses.controller.page;
 import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.RememberedDevicePolicy;
 import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +25,8 @@ public class MfaPageController {
 
     private final ObjectProvider<Clock> clock;
     private final ObjectProvider<SecondFactorAccess> secondFactorAccess;
+    private final ObjectProvider<RememberedDevicePolicy> rememberedDevicePolicy;
+    private final ObjectProvider<MfaService> mfaService;
 
     @GetMapping("/mfa/setup")
     public String setup(Authentication authentication, HttpServletRequest request, Model model) {
@@ -36,8 +39,21 @@ public class MfaPageController {
     }
 
     @GetMapping("/mfa/challenge")
-    public String challenge() {
+    public String challenge(Authentication authentication, HttpServletRequest request, Model model) {
+        model.addAttribute("rememberDays", rememberDays(authentication, request));
         return "mfa/challenge";
+    }
+
+    /** 「この端末では省略する」を出す時の日数（選べない人・login の途中でない session・確かめられない時は null で、出さない。#1527）。 */
+    private Integer rememberDays(Authentication authentication, HttpServletRequest request) {
+        RememberedDevicePolicy policy = rememberedDevicePolicy.getIfAvailable();
+        MfaService mfa = mfaService.getIfAvailable();
+        Long userId = AuthenticationSubjects.userId(authentication);
+        if (policy == null || mfa == null || SecondFactorPending.of(request.getSession(false), userId) == null
+                || !policy.targets(authentication) || mfa.restrictedUntil(userId) != null) {
+            return null;
+        }
+        return policy.days();
     }
 
     /**

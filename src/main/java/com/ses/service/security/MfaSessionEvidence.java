@@ -15,7 +15,7 @@ import java.time.Instant;
  * @param userId     確かめた本人
  * @param tenantId   確かめた本人の tenant
  * @param method     確かめた方法
- * @param verifiedAt 確かめた時刻
+ * @param verifiedAt 確かめた時刻（覚えた端末では、その端末で最後に6桁を確かめた時刻）
  * @param restrictedUntil この登録を権限の高い操作の確認に使えるようになる時刻（制限が無ければ null。{@link MfaService#restrictedUntil}）
  */
 public record MfaSessionEvidence(Long userId, String tenantId, MfaEvidenceMethod method, Instant verifiedAt,

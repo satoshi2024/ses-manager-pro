@@ -120,8 +120,12 @@ public class PwaRestoreAuthorizationService {
         }
         com.ses.service.security.AuthenticationAssurance.Level level =
                 ASSURANCE.resolve(authentication, session).level();
-        if (level == com.ses.service.security.AuthenticationAssurance.Level.LOCAL_RECOVERY_CODE) return false;
-        return !requireTotp || level == com.ses.service.security.AuthenticationAssurance.Level.LOCAL_TOTP;
+        return switch (level) {
+            case LOCAL_RECOVERY_CODE -> false;
+            // 覚えた端末の要員も、復元の時にパスワードを確かめ直せば戻せる（#1527）
+            case LOCAL_TOTP, LOCAL_REMEMBERED_DEVICE -> true;
+            case NONE, IDP_MFA -> !requireTotp;
+        };
     }
 
     /** 認証の強さの唯一の判定（状態を持たない）。 */

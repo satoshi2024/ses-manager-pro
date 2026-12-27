@@ -43,6 +43,15 @@
         return await stepUp() ? call(method, url, body) : null;
     }
 
+    // 覚えた端末で入った session（確認コードを省略した login）にだけ、認証アプリを使えない時の出口を出す（#1527）。確かめられない時は出さない。
+    async function offerSignOutAll(section) {
+        section.classList.add('d-none');
+        var status = await call('GET', '/api/security/mfa/status');
+        if (status.ok && status.data && status.data.method === 'REMEMBERED_DEVICE') {
+            section.classList.remove('d-none');
+        }
+    }
+
     function stepUp() {
         var dialog = document.getElementById('step-up-dialog');
         if (!dialog || typeof dialog.showModal !== 'function') {
@@ -53,12 +62,14 @@
         var message = document.getElementById('step-up-message');
         var submit = document.getElementById('step-up-submit');
         var cancel = document.getElementById('step-up-cancel');
+        var signOutAll = document.getElementById('step-up-sign-out-all');
         input.value = '';
         message.textContent = '';
         return new Promise(function (resolve) {
             function finish(confirmed) {
                 form.removeEventListener('submit', onSubmit);
                 cancel.removeEventListener('click', onCancel);
+                signOutAll.removeEventListener('click', onSignOutAll);
                 dialog.removeEventListener('cancel', onCancel);
                 input.value = '';
                 dialog.close();
@@ -80,10 +91,26 @@
                 event.preventDefault();
                 finish(false);
             }
+            // 全ての端末の省略を終えて login へ戻る。次の login は確認コードの画面を通り、回復コードを使える
+            async function onSignOutAll() {
+                if (!window.confirm(form.dataset.msgSignOutAll || '')) {
+                    return;
+                }
+                signOutAll.disabled = true;
+                var result = await call('POST', '/api/security/sessions/revoke-all', {});
+                signOutAll.disabled = false;
+                if (result.ok) {
+                    window.location.href = '/login';
+                    return;
+                }
+                message.textContent = result.message || form.dataset.msgNetwork || '';
+            }
             form.addEventListener('submit', onSubmit);
+            signOutAll.addEventListener('click', onSignOutAll);
             cancel.addEventListener('click', onCancel);
             dialog.addEventListener('cancel', onCancel);
             dialog.showModal();
+            offerSignOutAll(document.getElementById('step-up-no-authenticator'));
             input.focus();
         });
     }

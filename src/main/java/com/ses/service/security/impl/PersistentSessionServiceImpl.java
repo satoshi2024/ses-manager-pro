@@ -15,10 +15,12 @@ import com.ses.entity.SysUser;
 import com.ses.entity.UserExternalIdentity;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserExternalIdentityMapper;
+import com.ses.mapper.UserMfaMapper;
 import com.ses.mapper.UserSessionMapper;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
 import com.ses.service.security.SecondFactorPending;
+import com.ses.service.security.SessionIdlePolicy;
 import com.ses.service.security.StaleLoginCredentialException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -61,6 +63,18 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         }
     }
 
+    /** idle の長さを方式とロールから決める（#1527）。無い所（単体の生成等）では、全員 {@code idle-timeout-minutes}。 */
+    private SessionIdlePolicy idlePolicy;
+
+    @Autowired(required = false)
+    public void setIdlePolicy(SessionIdlePolicy idlePolicy) {
+        this.idlePolicy = idlePolicy;
+    }
+
+    private int idleMinutes(Authentication authentication) {
+        return idlePolicy == null ? Math.max(1, properties.getIdleTimeoutMinutes()) : idlePolicy.minutesFor(authentication);
+    }
+
     /** backup の書込み静止の gate（RB-QUIESCE U-14）。無い context（slice の試験等）では従来どおり毎回 touch する。 */
     private BackupWriteGate backupWriteGate;
     private BackupQuiesceProperties backupQuiesceProperties = new BackupQuiesceProperties();
@@ -94,7 +108,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void register(HttpServletRequest request, Authentication authentication) {
-        insertLogin(request, authentication, null);
+        insertLogin(request, authentication, null, null);
     }
 
     @Override
@@ -103,12 +117,43 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         if (pending == null) {
             throw new IllegalArgumentException("第二要素の前のloginには印が必要です");
         }
-        insertLogin(request, authentication, pending);
+        insertLogin(request, authentication, pending, null);
     }
 
-    private void insertLogin(HttpServletRequest request, Authentication authentication, SecondFactorPending pending) {
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean registerRememberedDevice(HttpServletRequest request, Authentication authentication, int deviceGeneration) {
+        return insertLogin(request, authentication, null, deviceGeneration);
+    }
+
+    /** 端末の版の行。未配線（単体の生成等）なら、覚えた端末のloginを登録しない。 */
+    private UserMfaMapper userMfaMapper;
+
+    @Autowired(required = false)
+    public void setUserMfaMapper(UserMfaMapper userMfaMapper) {
+        this.userMfaMapper = userMfaMapper;
+    }
+
+    /**
+     * 覚えた端末のloginを、今も省略してよいか（利用者の行をlockした後）。端末の版の行もlockし、並んだ取り消しは、この登録の後に進む
+     * （取り消す側は、版を進めてからsessionを失効させるので、この登録も失効する）。
+     */
+    private boolean isStillRemembered(SysUser lockedUser, Authentication authentication, int deviceGeneration) {
+        com.ses.config.LoginUser principal = com.ses.service.security.AuthenticationSubjects.loginUser(authentication);
+        if (userMfaMapper == null || principal == null || lockedUser.getRole() == null
+                || !lockedUser.getRole().equals(principal.getSysUser().getRole())
+                || Integer.valueOf(1).equals(lockedUser.getPasswordChangeRequired())) {
+            return false;
+        }
+        Integer current = userMfaMapper.selectDeviceGenerationForUpdate(tenantId(), lockedUser.getId());
+        return current != null && current == deviceGeneration;
+    }
+
+    /** @return 登録したか（永続sessionが無効な時と、覚えた端末をもう省略してよくない時は、登録しない） */
+    private boolean insertLogin(HttpServletRequest request, Authentication authentication, SecondFactorPending pending,
+                                Integer rememberedGeneration) {
         if (!properties.isEnabled() || authentication == null || !authentication.isAuthenticated()) {
-            return;
+            return false;
         }
         Long userId = SecurityUtils.currentUserId();
         if (userId == null) {
@@ -135,6 +180,9 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
                 && !externalIdentityStillApproved(oidcUser.getExternalIdentityId(), userId)) {
             throw new StaleLoginCredentialException();
         }
+        if (rememberedGeneration != null && !isStillRemembered(lockedUser, authentication, rememberedGeneration)) {
+            return false;
+        }
         HttpSession session = request.getSession(true);
         String sessionHash = sessionHash(session.getId());
         LocalDateTime now = LocalDateTime.now(clock);
@@ -146,26 +194,27 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
             }
             session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
             session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
-            return;
+            return true;
         }
 
         // 第一要素だけが済んだlogin（第二要素が必須の主体）。期限の短い「第二要素の前」の行にし、同時sessionの上限に数えない
         // （数えると、パスワードだけを知る者が本人の正規のsessionを押し出せる。ENT-AUTH-D A4）。
         LocalDateTime maxExpiry = now.plusHours(Math.max(1, properties.getMaxLifetimeHours()));
-        LocalDateTime idleExpiry = now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes()));
+        LocalDateTime idleExpiry = now.plusMinutes(idleMinutes(authentication));
         if (pending != null) {
             limitPendingLogins(userId, now);
             LocalDateTime deadline = LocalDateTime.ofInstant(pending.deadline(), clock.getZone());
             insertSession(request, userId, sessionHash, now, earlier(idleExpiry, deadline), earlier(maxExpiry, deadline), 1);
             session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
             session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
-            return;
+            return true;
         }
 
         revokeBeyondLimit(userId, now);
         insertSession(request, userId, sessionHash, now, idleExpiry, maxExpiry, 0);
         session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
         session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
+        return true;
     }
 
     /**
@@ -206,7 +255,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         revokeBeyondLimit(userId, now);
         // パスワードの変更・無効化・失効は同じ利用者行のlockの下で第二要素の前の行も失効させるので、ここで1行にならなければ成立させない
         int activated = userSessionMapper.completeSecondFactor(row.getId(), userId, now,
-                now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes())),
+                now.plusMinutes(idleMinutes(authentication)),
                 now.plusHours(Math.max(1, properties.getMaxLifetimeHours())));
         if (activated != 1) {
             throw new StaleLoginCredentialException();
@@ -290,7 +339,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
                 || entity.getExpiresAt() == null || !entity.getExpiresAt().isAfter(now)) {
             return false;
         }
-        int idleMinutes = Math.max(1, properties.getIdleTimeoutMinutes());
+        int idleMinutes = idleMinutes(authentication);
         LocalDateTime carriedIdleDeadline = carriedIdleDeadline(session, idleMinutes);
         boolean quiesced = backupWriteGate != null && backupWriteGate.writesBlockedForCurrentThread();
         LocalDateTime idleReference = quiesced ? quiescedIdleReference(now) : now;

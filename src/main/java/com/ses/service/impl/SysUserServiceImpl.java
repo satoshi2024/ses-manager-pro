@@ -229,6 +229,8 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             invalidateScope();
             // 前の role の時に発行した設定コードで、新しい role の口座を設定させない
             revokeActivations(id, current, "ROLE_CHANGED");
+            // 前の role の時に覚えた端末で、新しい role の口座の確認コードを省略させない（#1527。送信元は忘れない）
+            forgetDevices(id);
         }
         // role変更（入れ子の割当置換を含む）・username変更の後の状態で起動時条件を判定し、割るならtransactionごと拒否する。
         verifyAdministratorContinuity(continuity);
@@ -319,6 +321,13 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         com.ses.service.security.LoginThrottle throttle = loginThrottle == null ? null : loginThrottle.getIfAvailable();
         if (throttle != null) {
             throttle.forgetTrust(userId);
+        }
+    }
+
+    private void forgetDevices(Long userId) {
+        com.ses.service.security.LoginThrottle throttle = loginThrottle == null ? null : loginThrottle.getIfAvailable();
+        if (throttle != null) {
+            throttle.forgetDevices(userId);
         }
     }
 

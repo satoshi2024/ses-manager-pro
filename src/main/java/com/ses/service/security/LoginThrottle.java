@@ -247,6 +247,19 @@ public class LoginThrottle {
         }
     }
 
+    /** 今の端末の cookie の版（分からなければ null）。省略を選んだ人の、第二要素の完了の前に読む。 */
+    public Integer deviceGeneration(Long userId) {
+        return deviceCookies == null ? null : deviceCookies.currentGeneration(userId);
+    }
+
+    /** 本人が確認コードの省略を選んだ browser へ cookie を出す（{@code generation} は {@link #deviceGeneration} で先に読んだ版）。 */
+    public void rememberDevice(Long userId, int generation, java.time.Instant provedAt, HttpServletRequest request,
+                               HttpServletResponse response) {
+        if (deviceCookies != null) {
+            deviceCookies.issueRemembered(userId, generation, provedAt, request, response);
+        }
+    }
+
     /**
      * 本人がこの要求の送信元から、以前にログインに成功しているか（両方の要素を済ませた browser の login も同じ）。送信元が分からない要求は
      * 「知らない」。緊急の口座と初期管理者は、どの送信元からの誤りも数える（以前は一般の利用者として login していても。E3 P3-6）。

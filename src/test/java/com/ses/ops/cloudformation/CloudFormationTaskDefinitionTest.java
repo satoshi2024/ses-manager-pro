@@ -333,6 +333,19 @@ class CloudFormationTaskDefinitionTest {
         }
     }
 
+    /** #1527: 覚えた端末の省略は app の既定で認め（何も渡さない）、会社が認めない時は parameter だけで止められる（どの段階でも false が渡る）。 */
+    @Test
+    void 確認コードの省略を認めるかはparameterで決める() throws IOException {
+        for (Map<String, String> given : List.of(bootstrap(), steady(), local(bootstrap()), local(steady()))) {
+            assertThat(environments(taskDefinition(CfnFixtures.app(given), "AppTaskDefinition"))).doesNotContainKey("REMEMBERED_DEVICE_ENABLED");
+            Map<String, String> refused = new LinkedHashMap<>(given);
+            refused.put("RememberedDeviceEnabled", "false");
+            CfnStack stack = CfnFixtures.app(refused);
+            assertThat(stack.ruleViolations()).isEmpty();
+            assertThat(environment(taskDefinition(stack, "AppTaskDefinition"), "REMEMBERED_DEVICE_ENABLED")).isEqualTo("false");
+        }
+    }
+
     /** 段階・scheduler・任意の設定の差は、決めた環境変数だけに出る。他は雛形のまま。 */
     @Test
     void 段階や任意の設定の差は決めた設定だけに出る() throws IOException {

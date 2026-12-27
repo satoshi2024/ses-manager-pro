@@ -572,6 +572,12 @@ class PwaRestoreAuthorizationServiceTest {
                 new com.ses.service.security.MfaSessionEvidence(7L, "tenant-a",
                         com.ses.service.security.MfaEvidenceMethod.TOTP, NOW));
         assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, totp, true)).isTrue();
+        MockHttpSession remembered = new MockHttpSession();
+        remembered.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(7L, "tenant-a",
+                        com.ses.service.security.MfaEvidenceMethod.REMEMBERED_DEVICE, NOW));
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, remembered, true))
+                .as("覚えた端末の要員（#1527）").isTrue();
         assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, session, true))
                 .as("第二要素の証拠の無い session").isFalse();
         assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, session, false)).isTrue();

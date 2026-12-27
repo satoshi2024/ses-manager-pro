@@ -581,6 +581,78 @@ class SecondFactorStorageMySqlTest {
         assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isNull();
     }
 
+    /**
+     * #1527: 覚えた端末の login と、並んだ取り消し・ロールの変更。取り消しが先なら login は確認コードへ戻り、login が先なら取り消しの後の失効が
+     * その session を見る。
+     */
+    @Test
+    void 覚えた端末のloginは並んだ取り消しとロールの変更のcommitを待って省略をやめる() throws Exception {
+        for (boolean roleChange : new boolean[]{true, false}) {
+            SysUser user = insertUser();
+            mfaService.enable(user.getId(), currentCode(mfaService.setup(user.getId()).secret()), change(user));
+            int generation = loginThrottle.deviceGeneration(user.getId());
+            LoginUser principal = LoginUser.forPasswordLogin(user, List.of(new SimpleGrantedAuthority("ROLE_営業")), "default");
+            List<Object> results = whileHolding(() -> {
+                if (roleChange) {
+                    jdbc.update("UPDATE sys_user SET role = 'HR' WHERE id = ?", user.getId());
+                }
+                loginThrottle.forgetDevices(user.getId());
+            }, roleChange ? "sys_user" : "t_user_mfa", () -> remembered(principal, generation));
+            assertThat(results).as("ロールの変更=%s", roleChange).containsExactly(false);
+            assertThat(activeSessions(user)).isZero();
+            // 対照: 今の版とロールなら登録し、上限に数える
+            SysUser current = sysUserMapper.selectById(user.getId());
+            LoginUser again = LoginUser.forPasswordLogin(current, List.of(new SimpleGrantedAuthority("ROLE_営業")), "default");
+            assertThat(remembered(again, loginThrottle.deviceGeneration(user.getId()))).isTrue();
+            assertThat(activeSessions(user)).isEqualTo(1);
+        }
+
+        SysUser user = insertUser();
+        mfaService.enable(user.getId(), currentCode(mfaService.setup(user.getId()).secret()), change(user));
+        int generation = loginThrottle.deviceGeneration(user.getId());
+        LoginUser principal = LoginUser.forPasswordLogin(user, List.of(new SimpleGrantedAuthority("ROLE_営業")), "default");
+        whileHolding(() -> assertThat(remembered(principal, generation)).isTrue(), "t_user_mfa", () -> {
+            loginThrottle.forgetDevices(user.getId());
+            persistentSessionService.revokeAllForUser(user.getId(), "USER_REVOKED_ALL");
+            return true;
+        });
+        assertThat(activeSessions(user)).as("login が先なら、取り消しの後の失効がその session を見る").isZero();
+        assertThat(remembered(principal, generation)).isFalse();
+    }
+
+    private boolean remembered(LoginUser principal, int generation) {
+        return withRequest(principal, new MockHttpSession(null, "ent-auth-sf-" + UUID.randomUUID()), request ->
+                persistentSessionService.registerRememberedDevice(request, SecurityContextHolder.getContext().getAuthentication(),
+                        generation));
+    }
+
+    /** {@code holder} の transaction を commit の前で止め、{@code waiter} が {@code table} の行の lock を待つのを見てから commit する。 */
+    private List<Object> whileHolding(Runnable holder, String table, Callable<Object> waiter) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        AtomicLong connection = new AtomicLong();
+        TransactionTemplate readCommitted = new TransactionTemplate(transactionManager);
+        readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        try {
+            Future<?> first = executor.submit(() -> readCommitted.executeWithoutResult(status -> {
+                connection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                holder.run();
+                held.countDown();
+                await(commit);
+            }));
+            assertThat(held.await(30, TimeUnit.SECONDS)).isTrue();
+            Future<Object> second = executor.submit(waiter);
+            awaitRowWait(connection.get(), second, table);
+            commit.countDown();
+            first.get(30, TimeUnit.SECONDS);
+            return List.of(second.get(30, TimeUnit.SECONDS));
+        } finally {
+            commit.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     // ---------------------------------------------------------------- ENT-AUTH-E3
 
     /**
@@ -770,16 +842,20 @@ class SecondFactorStorageMySqlTest {
 
     /** 完了が、変更の transaction が持つ利用者行の lock を待つまで待つ。 */
     private void awaitUserRowWait(long blockerConnection, Future<?> waiter) {
+        awaitRowWait(blockerConnection, waiter, "sys_user");
+    }
+
+    private void awaitRowWait(long blockerConnection, Future<?> waiter, String table) {
         List<InnoDbRecordLockWaits.WaitEdge> edges = List.of();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (edges.isEmpty() && System.nanoTime() < deadline) {
             assertThat(waiter.isDone()).as("完了は変更の commit の前に終わらない").isFalse();
-            edges = InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, blockerConnection, "sys_user", null);
+            edges = InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, blockerConnection, table, null);
             if (edges.isEmpty()) {
                 java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
             }
         }
-        assertThat(edges).as("完了が利用者行の lock を待つ").isNotEmpty();
+        assertThat(edges).as("%s の行の lock を待つ", table).isNotEmpty();
     }
 
     private Map<String, Object> mfaRow(SysUser user) {

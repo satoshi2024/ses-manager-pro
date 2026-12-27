@@ -6,6 +6,7 @@ import com.ses.config.MfaEnforcementFilter;
 import com.ses.config.OidcLoginUser;
 import com.ses.config.SecondFactorLoginService;
 import com.ses.dto.security.MfaCodeRequest;
+import com.ses.dto.security.MfaVerifyRequest;
 import com.ses.dto.security.MfaEnrollmentResponse;
 import com.ses.dto.security.MfaResetRequest;
 import com.ses.dto.security.MfaSetupResponse;
@@ -153,7 +154,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
 
-        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaVerifyRequest("000000", null), current(), request, response));
 
         // 照合の前に払う（並行する要求が、数える前に照合へ進まない。ENT-AUTH-D2 B4）
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(mfaAttemptService, mfaService);
@@ -171,9 +172,9 @@ class SecuritySessionApiControllerTest {
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
         when(mfaService.authenticate(1L, "ABCD-EFGH-IJKL-MNOP")).thenReturn(MfaVerification.REJECTED);
 
-        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaVerifyRequest("000000", null), current(), request, response));
         assertThrows(BusinessException.class,
-                () -> controller.verify(new MfaCodeRequest("ABCD-EFGH-IJKL-MNOP"), current(), request, response));
+                () -> controller.verify(new MfaVerifyRequest("ABCD-EFGH-IJKL-MNOP", null), current(), request, response));
 
         verify(auditLogService).record("admin", "AUTH", "/api/security/mfa/verify", 401,
                 "BREAK_GLASS_MFA_CONFIRMATION_CODE_FAILED", false);
@@ -189,7 +190,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.verifyTotp(1L, "ABCD-EFGH-IJKL-MNOP")).thenReturn(false);
 
         assertThrows(BusinessException.class,
-                () -> controller.verify(new MfaCodeRequest("ABCD-EFGH-IJKL-MNOP"), current(), request, response));
+                () -> controller.verify(new MfaVerifyRequest("ABCD-EFGH-IJKL-MNOP", null), current(), request, response));
 
         verify(mfaService, never()).authenticate(any(), any());
         verify(auditLogService).record("admin", "AUTH", "/api/security/mfa/verify", 401,
@@ -210,7 +211,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
         when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(lockedUntil, false));
 
-        assertThatThrownBy(() -> controller.verify(new MfaCodeRequest("000000"), current(), request, response))
+        assertThatThrownBy(() -> controller.verify(new MfaVerifyRequest("000000", null), current(), request, response))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.invalidCode");
 
         verify(mfaAttemptService).recordFailure(1L, request);
@@ -252,7 +253,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
         when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(lockedUntil, false));
 
-        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaVerifyRequest("000000", null), current(), request, response));
 
         verify(securityNotifier).secondFactorLocked(1L, lockedUntil);
         assertThat(registry.counter("ses.auth.locks", "kind", "second_factor").count()).isEqualTo(1);
@@ -266,7 +267,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
         when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(until, true));
 
-        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaVerifyRequest("000000", null), current(), request, response));
 
         verify(securityNotifier).secondFactorStopped(1L, until);
         verify(securityNotifier, never()).secondFactorLocked(any(), any());
@@ -283,7 +284,7 @@ class SecuritySessionApiControllerTest {
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyBoolean());
 
         assertThrows(IllegalStateException.class,
-                () -> controller.verify(new MfaCodeRequest("123456"), current(), request, response));
+                () -> controller.verify(new MfaVerifyRequest("123456", null), current(), request, response));
 
         assertThat(request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
         verify(mfaAttemptService, never()).recordSuccess(1L, request);
@@ -296,7 +297,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.authenticate(1L, "123456")).thenReturn(MfaVerification.TOTP);
         String before = request.getSession().getId();
 
-        controller.verify(new MfaCodeRequest("123456"), current(), request, response);
+        controller.verify(new MfaVerifyRequest("123456", null), current(), request, response);
 
         assertThat(request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE))
                 .isEqualTo(new MfaSessionEvidence(1L, "default", MfaEvidenceMethod.TOTP, NOW));
@@ -309,7 +310,7 @@ class SecuritySessionApiControllerTest {
         when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.authenticate(1L, "ABCD-EFGH-IJKL-MNOP")).thenReturn(MfaVerification.RECOVERY_CODE);
 
-        controller.verify(new MfaCodeRequest("ABCD-EFGH-IJKL-MNOP"), current(), request, response);
+        controller.verify(new MfaVerifyRequest("ABCD-EFGH-IJKL-MNOP", null), current(), request, response);
 
         assertThat(evidence().method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
         assertThat(registry.counter("ses.auth.recovery.code.used").count()).isEqualTo(1);
@@ -457,15 +458,65 @@ class SecuritySessionApiControllerTest {
         verify(mfaService, never()).overview(any());
     }
 
+    /** #1527: 覚えた端末の session は、登録し直し・回復コードの作り直し・自分の登録の解除の前に6桁を求め、確かめると続けられる。 */
+    @Test
+    void 覚えた端末のsessionは重要な変更の前に確認コードを求め確かめると続けられる() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.isConfigured(1L)).thenReturn(true);
+        putEvidence(1L, MfaEvidenceMethod.REMEMBERED_DEVICE, NOW);
+        assertThrows(StepUpRequiredException.class, () -> controller.setup(current(), request));
+        assertThrows(StepUpRequiredException.class, () -> controller.reissueRecoveryCodes(current(), request));
+        assertThrows(StepUpRequiredException.class, () -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request));
+        verify(mfaService, never()).setup(1L);
+        verify(mfaService, never()).reissueRecoveryCodes(any(), any());
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any(), any());
+
+        when(mfaService.verifyTotp(1L, "123456")).thenReturn(true);
+        controller.stepUp(new MfaCodeRequest("123456"), current(), request, response);
+        assertThat(evidence().method()).isEqualTo(MfaEvidenceMethod.TOTP);
+        controller.setup(current(), request);
+        controller.reset(1L, new MfaResetRequest("紛失"), current(), request);
+        verify(mfaService).setup(1L);
+        verify(administratorMfaResetService).reset(1L, "admin", 1L, "紛失", null);
+    }
+
+    /** #1527: 端末の版を進めてから session を失効させ、その間に終わった login の cookie も効かなくする。 */
+    @Test
+    void sessionの失効は端末の取り消しで前後を挟む() {
+        com.ses.service.security.LoginThrottle throttle = org.mockito.Mockito.mock(com.ses.service.security.LoginThrottle.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "loginThrottle", throttle);
+        request.getSession(true).setAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE, "row-hash");
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(throttle, persistentSessionService);
+
+        controller.revoke(9L, current(), request);
+        order.verify(throttle).forgetDevices(1L);
+        order.verify(persistentSessionService).revoke(9L, 1L, "row-hash", "USER_REVOKED");
+        order.verify(throttle).forgetDevices(1L);
+
+        controller.revokeOthers(current(), request);
+        order.verify(throttle).forgetTrust(1L);
+        order.verify(persistentSessionService).revokeOthers(1L, "row-hash", "USER_REVOKED_OTHERS");
+        order.verify(throttle).forgetDevices(1L);
+
+        controller.revokeAll(current(), request);
+        order.verify(throttle).forgetTrust(1L);
+        order.verify(persistentSessionService).revokeAllForUser(1L, "USER_REVOKED_ALL");
+        order.verify(throttle).forgetDevices(1L);
+    }
+
     /** P3-8: 確認コードは文字列表現（log・例外の文言）に出さず、長い値は照合の前に拒む。 */
     @Test
     void 確認コードは文字列表現に出さず64文字までだけを受ける() {
         assertThat(new MfaCodeRequest("123456").toString()).doesNotContain("123456");
+        assertThat(new MfaVerifyRequest("123456", true).toString()).doesNotContain("123456");
         try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
             assertThat(validator.validate(new MfaCodeRequest("1".repeat(64)))).isEmpty();
             assertThat(validator.validate(new MfaCodeRequest("1".repeat(65)))).hasSize(1);
             assertThat(validator.validate(new MfaCodeRequest(" "))).hasSize(1);
+            assertThat(validator.validate(new MfaVerifyRequest("1".repeat(64), true))).isEmpty();
+            assertThat(validator.validate(new MfaVerifyRequest("1".repeat(65), true))).hasSize(1);
+            assertThat(validator.validate(new MfaVerifyRequest(" ", null))).hasSize(1);
         }
     }
 

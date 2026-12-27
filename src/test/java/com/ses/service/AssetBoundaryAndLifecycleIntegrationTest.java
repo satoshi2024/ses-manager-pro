@@ -53,9 +53,13 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
     private List<Long> salesManagerScopeFixtureAssetIds = List.of();
     private List<Long> salesManagerScopeFixtureUserIds = List.of();
     private List<Long> salesManagerScopeFixtureDocumentIds = List.of();
+    private com.ses.testsupport.AddedRowsCleaner committedAssignments;
 
     @BeforeEach
     void bindTenantContext() {
+        // テストTXの外でcommitする試験（席数の並行割当など）の割当が共有H2に残ると、表の作り直しで同じ番号を振り直された
+        // 別の試験の要員に「返却・解放していない物」として付き、その要員の退社ゲートが不合格になる。
+        committedAssignments = new com.ses.testsupport.AddedRowsCleaner(jdbcTemplate, "t_license_assignment");
         AccountingTenantContextHolder.setTenantId("default");
         Long organizationId = ensureLegalEntityFixture(organizationUnitMapper);
         SysUser user = SysUser.builder().tenantId("default")
@@ -81,6 +85,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
 
     @AfterEach
     void clearTenantContext() {
+        committedAssignments.clean();
         AccountingTenantContextHolder.clear();
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
@@ -100,6 +105,9 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
             assertThat(documentMapper.selectBatchIds(salesManagerScopeFixtureDocumentIds)).isEmpty();
         }
     }
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Autowired
     private AssetService assetService;

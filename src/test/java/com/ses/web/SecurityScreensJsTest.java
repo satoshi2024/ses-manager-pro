@@ -37,7 +37,7 @@ class SecurityScreensJsTest {
                     if (!elements[id]) {
                         const listeners = {};
                         elements[id] = { id: id, value: '', textContent: '', disabled: false, checked: false, children: [],
-                            dataset: { msgNetwork: 'NETWORK', done: 'COPIED' }, open: false,
+                            dataset: { msgNetwork: 'NETWORK', msgSignOutAll: 'SIGN OUT ALL?', done: 'COPIED' }, open: false,
                             classes: new Set(['d-none']),
                             addEventListener: (type, fn) => { listeners[type] = fn; },
                             removeEventListener: (type) => { delete listeners[type]; },
@@ -82,11 +82,13 @@ class SecurityScreensJsTest {
                     same(api.groupByFour('ABCDE'), 'ABCD E', 'groupByFour short');
 
                     // 1. 確かめてからやり直す（誤った code では閉じない）
-                    responses = [required, { code: 401, message: 'wrong' }, { code: 200, data: true }, { code: 200, data: 'DONE' }];
+                    const byCode = { code: 200, data: { method: 'TOTP' } };
+                    responses = [required, byCode, { code: 401, message: 'wrong' }, { code: 200, data: true }, { code: 200, data: 'DONE' }];
                     const retried = api.callWithStepUp('POST', '/api/security/mfa/setup', { a: 1 });
                     await tick(); await tick();
                     const dialog = el('step-up-dialog');
                     same(dialog.open, true, 'dialog open');
+                    same(el('step-up-no-authenticator').classes.has('d-none'), true, 'no way out for a code sign-in');
                     el('step-up-code').value = '000000';
                     el('step-up-form').emit('submit');
                     await tick(); await tick();
@@ -99,19 +101,45 @@ class SecurityScreensJsTest {
                     same(result.data, 'DONE', 'retried result');
                     same(el('step-up-code').value, '', 'code cleared');
                     same(calls.map((c) => c.init.method + ' ' + c.url), ['POST /api/security/mfa/setup',
-                        'POST /api/security/step-up', 'POST /api/security/step-up', 'POST /api/security/mfa/setup'], 'calls');
-                    same(JSON.parse(calls[2].init.body), { code: '123456' }, 'step-up body');
+                        'GET /api/security/mfa/status', 'POST /api/security/step-up', 'POST /api/security/step-up', 'POST /api/security/mfa/setup'], 'calls');
+                    same(JSON.parse(calls[3].init.body), { code: '123456' }, 'step-up body');
                     same(calls[0].init.headers['X-XSRF-TOKEN'], 'token+1', 'csrf header');
                     same(calls[0].init.cache, 'no-store', 'no-store');
 
                     // 2. 取り消したら送らない
                     calls.length = 0;
-                    responses = [required];
+                    responses = [required, 'DOWN'];
                     const cancelled = api.callWithStepUp('POST', '/api/security/mfa/recovery-codes', {});
                     await tick(); await tick();
                     el('step-up-cancel').emit('click');
                     same(await cancelled, null, 'cancelled');
-                    same(calls.length, 1, 'no retry after cancel');
+                    same(calls.map((c) => c.init.method), ['POST', 'GET'], 'no retry after cancel');
+                    same(el('step-up-no-authenticator').classes.has('d-none'), true, 'no way out when unknown');
+
+                    // 2b. 覚えた端末で入った session（#1527）は、全ての端末の省略を終えて login へ戻り、回復コードを使える
+                    calls.length = 0;
+                    const remembered = { code: 200, data: { method: 'REMEMBERED_DEVICE' } };
+                    responses = [required, remembered];
+                    api.callWithStepUp('POST', '/api/security/mfa/setup', {});
+                    await tick(); await tick(); await tick();
+                    same(el('step-up-no-authenticator').classes.has('d-none'), false, 'way out for a remembered device');
+                    const asked = [];
+                    window.confirm = (text) => { asked.push(text); return false; };
+                    el('step-up-sign-out-all').emit('click');
+                    await tick();
+                    same([asked, calls.length], [['SIGN OUT ALL?'], 2], 'nothing is sent without the confirmation');
+                    window.confirm = () => true;
+                    responses = [{ code: 500, message: 'failed' }, { code: 200, data: true }];
+                    el('step-up-sign-out-all').emit('click');
+                    await tick(); await tick(); await tick();
+                    same([el('step-up-message').textContent, window.location.href, el('step-up-sign-out-all').disabled],
+                        ['failed', '', false], 'a failure stays on the screen');
+                    el('step-up-sign-out-all').emit('click');
+                    await tick(); await tick(); await tick();
+                    same(window.location.href, '/login', 'back to the sign-in screen');
+                    same(calls[3].init.method + ' ' + calls[3].url, 'POST /api/security/sessions/revoke-all', 'signs out everywhere');
+                    window.location.href = '';
+                    el('step-up-cancel').emit('click');
 
                     // 3. 対照: 直前の確認が要らない応答はそのまま返し、通信できない時は code 0
                     responses = [{ code: 403, message: 'denied', data: null }, 'DOWN'];

@@ -8,10 +8,12 @@ import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.RememberedDevicePolicy;
 import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.StaleLoginCredentialException;
+import com.ses.service.security.impl.LoginDeviceCookies;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -87,11 +89,96 @@ public class SecondFactorLoginService {
         this.oidcSecurityProperties = oidcSecurityProperties;
     }
 
+    /** 操作しないで切れるまでの長さ（#1527）。未配線の場合（単体の生成）は、全体の既定のまま。 */
+    private com.ses.service.security.SessionIdlePolicy sessionIdlePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessionIdlePolicy(com.ses.service.security.SessionIdlePolicy sessionIdlePolicy) {
+        this.sessionIdlePolicy = sessionIdlePolicy;
+    }
+
+    /** 確認コードの省略を、誰に・どの端末に許すか（#1527）。未配線の場合（単体の生成）は、誰にも許さない。 */
+    private RememberedDevicePolicy rememberedDevicePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRememberedDevicePolicy(RememberedDevicePolicy rememberedDevicePolicy) {
+        this.rememberedDevicePolicy = rememberedDevicePolicy;
+    }
+
+    /**
+     * 覚えた端末の login を、確認コードを省略して成立させる（#1527。パスワードの照合に成功した後だけ呼ぶ）。
+     *
+     * <p>証拠は {@link MfaEvidenceMethod#REMEMBERED_DEVICE} で、TOTP とは偽らない。1つでも欠けた時・確かめられない時は何もせずに
+     * false を返し、呼出元が今までどおり6桁を求める。</p>
+     *
+     * @return 成立させたか
+     * @throws StaleLoginCredentialException パスワードの照合の後に、パスワードが変わっていた場合
+     */
+    public boolean completeRememberedDevice(HttpServletRequest request, Authentication authentication) {
+        LoginUser principal = AuthenticationSubjects.loginUser(authentication);
+        MfaSessionEvidence evidence = principal == null ? null : registerRememberedDevice(request, authentication, principal);
+        if (evidence == null) {
+            return false;
+        }
+        HttpSession session = request.getSession(true);
+        session.setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE, evidence);
+        if (sessionIdlePolicy != null) {
+            sessionIdlePolicy.applyTo(session, authentication);
+        }
+        accountLockService.onLoginSuccess(authentication.getName());
+        principal.getSysUser().setFailedCount(0);
+        principal.getSysUser().setLockedUntil(null);
+        if (loginThrottle != null) {
+            rememberQuietly(() -> loginThrottle.rememberSource(evidence.userId(), request));
+        }
+        if (auditLogService != null) {
+            auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS_REMEMBERED_DEVICE", true);
+        }
+        return true;
+    }
+
+    /** 覚えた端末なら永続 session を登録し、置く証拠を返す（省略できない時は null で、何も登録していない）。 */
+    private MfaSessionEvidence registerRememberedDevice(HttpServletRequest request, Authentication authentication,
+                                                        LoginUser principal) {
+        try {
+            Long userId = principal.getSysUser().getId();
+            LoginDeviceCookies.Device device = rememberedDevicePolicy == null ? null
+                    : rememberedDevicePolicy.rememberedDevice(authentication, request);
+            if (device == null || !mfaService.isConfigured(userId)) {
+                return null;
+            }
+            MfaSessionEvidence evidence = new MfaSessionEvidence(userId, principal.getTenantId(),
+                    MfaEvidenceMethod.REMEMBERED_DEVICE, device.rememberedAt(), restrictedUntil(userId));
+            return persistentSessionService.registerRememberedDevice(request, authentication, device.generation())
+                    ? evidence : null;
+        } catch (StaleLoginCredentialException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("[login] 覚えた端末を確かめられないため、確認コードを求めます", e);
+            return null;
+        }
+    }
+
+    private Instant restrictedUntil(Long userId) {
+        LocalDateTime until = mfaService.restrictedUntil(userId);
+        return until == null ? null : until.atZone(clock.getZone()).toInstant();
+    }
+
     /**
      * @throws BusinessException 401 第一要素の login が既に使えない（失効・期限切れ・本人でない）場合
      */
     public void complete(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
                          MfaEvidenceMethod method) {
+        complete(request, response, authentication, method, false);
+    }
+
+    /**
+     * @param rememberDevice 本人が、この端末での確認コードの省略を選んだか（#1527）。login の途中で、対象の人が6桁で確かめた時だけ受ける。
+     *                       それ以外では無視し、login は普通に終える
+     * @throws BusinessException 401 第一要素の login が既に使えない（失効・期限切れ・本人でない）場合
+     */
+    public void complete(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
+                         MfaEvidenceMethod method, boolean rememberDevice) {
         LoginUser principal = AuthenticationSubjects.loginUser(authentication);
         HttpSession session = request.getSession(false);
         if (principal == null || session == null) {
@@ -104,7 +191,7 @@ public class SecondFactorLoginService {
             throw loginExpired(response);
         }
         try {
-            completeLogin(request, response, authentication, principal, session, method, attempt);
+            completeLogin(request, response, authentication, principal, session, method, attempt, rememberDevice);
         } catch (SecondFactorAlreadyCompletedException e) {
             throw BusinessException.of(409, "error.mfa.alreadyCompleted");
         } catch (SupersededLoginException e) {
@@ -124,7 +211,8 @@ public class SecondFactorLoginService {
     }
 
     private void completeLogin(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
-                               LoginUser principal, HttpSession session, MfaEvidenceMethod method, Attempt attempt) {
+                               LoginUser principal, HttpSession session, MfaEvidenceMethod method, Attempt attempt,
+                               boolean rememberDevice) {
         Long userId = principal.getSysUser().getId();
         SecondFactorPending pending = attempt.pending();
         MfaSessionEvidence existing = attempt.evidence();
@@ -133,15 +221,17 @@ public class SecondFactorLoginService {
                 || pending != null && pending.isExpired(now)) {
             throw new StaleLoginCredentialException();
         }
+        // 端末の版は、行を済ませる前に読む。並んだ取り消し（版を進める・行を失効させる）の後に、新しい版の cookie を出さない（#1527）
+        Integer rememberedGeneration = pending != null && rememberDevice && method == MfaEvidenceMethod.TOTP
+                ? rememberableGeneration(authentication, userId) : null;
         if (pending != null) {
             persistentSessionService.completeSecondFactor(authentication, attempt.sessionHash());
             accountLockService.onLoginSuccess(authentication.getName());
             principal.getSysUser().setFailedCount(0);
             principal.getSysUser().setLockedUntil(null);
         }
-        LocalDateTime restrictedUntil = mfaService.restrictedUntil(userId);
         MfaSessionEvidence evidence = nextEvidence(existing, new MfaSessionEvidence(userId, principal.getTenantId(), method, now,
-                restrictedUntil == null ? null : restrictedUntil.atZone(clock.getZone()).toInstant()));
+                restrictedUntil(userId)));
         if (attempt.isSuperseded(session, principal)) {
             throw new SupersededLoginException();
         }
@@ -157,6 +247,9 @@ public class SecondFactorLoginService {
             session.removeAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE);
             if (pending != null) {
                 session.removeAttribute(SecondFactorPending.SESSION_ATTRIBUTE);
+                if (sessionIdlePolicy != null) {
+                    sessionIdlePolicy.applyTo(session, authentication);
+                }
             }
         }
         if (pending != null && loginThrottle != null && !AuthenticationSubjects.isFederated(authentication)) {
@@ -170,13 +263,37 @@ public class SecondFactorLoginService {
         if (pending != null && loginThrottle != null && oidcSecurityProperties != null
                 && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, authentication.getName())) {
             rememberQuietly(() -> loginThrottle.rememberSource(userId, request));
-            rememberQuietly(() -> loginThrottle.trustDevice(userId, request, response));
+            if (rememberedGeneration == null) {
+                rememberQuietly(() -> loginThrottle.trustDevice(userId, request, response));
+            } else {
+                rememberQuietly(() -> rememberDevice(authentication, userId, rememberedGeneration, now, request, response));
+            }
         }
         // 緊急の口座と bootstrap は専用の必須監査（BREAK_GLASS_*・BOOTSTRAP_*）で残すため、一般の主体だけを login の成功として残す
         if (pending != null && auditLogService != null && !ProductionBootstrapMode.isBootstrapSession(session)
                 && session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null) {
             auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS", true);
         }
+    }
+
+    /** 省略を選んでよい人なら今の端末の版（選べない人・回復コードから登録し直した後の制限の間・確かめられない時は null）。 */
+    private Integer rememberableGeneration(Authentication authentication, Long userId) {
+        try {
+            return rememberedDevicePolicy != null && loginThrottle != null && rememberedDevicePolicy.targets(authentication)
+                    && mfaService.restrictedUntil(userId) == null ? loginThrottle.deviceGeneration(userId) : null;
+        } catch (RuntimeException e) {
+            log.warn("[login] 端末を覚えてよいかを確かめられません: exceptionClass={}", e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private void rememberDevice(Authentication authentication, Long userId, int generation, Instant provedAt,
+                                HttpServletRequest request, HttpServletResponse response) {
+        // 覚えた記録（本人の「最近のログイン」にも出る）を残せない時（書込みの静止中・insert の失敗は例外になる）は、cookie も出さない
+        if (auditLogService != null) {
+            auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/verify", 200, "MFA_DEVICE_REMEMBERED", true);
+        }
+        loginThrottle.rememberDevice(userId, generation, provedAt, request, response);
     }
 
     /** 送信元と端末の記録は優遇だけなので、書けなくても login を取り消さない（停止・解除と並ぶと行の競合で失敗し得る。ENT-AUTH-E4 P3-1）。 */

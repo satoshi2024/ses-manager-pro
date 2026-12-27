@@ -30,6 +30,8 @@ public class AccountActivityService {
     /** 監査の code → 画面の種類。緊急の口座と bootstrap の login は、第二要素の検証の監査を「ログイン」とする。 */
     static final Map<String, Kind> KINDS = Map.ofEntries(
             Map.entry("LOGIN_SUCCESS", Kind.SIGNED_IN),
+            Map.entry("LOGIN_SUCCESS_REMEMBERED_DEVICE", Kind.SIGNED_IN_REMEMBERED_DEVICE),
+            Map.entry("MFA_DEVICE_REMEMBERED", Kind.DEVICE_REMEMBERED),
             Map.entry("BREAK_GLASS_MFA_VERIFIED", Kind.SIGNED_IN),
             Map.entry("BOOTSTRAP_MFA_VERIFIED", Kind.SIGNED_IN),
             Map.entry("LOGIN_FIRST_FACTOR", Kind.PASSWORD_CONFIRMED),
