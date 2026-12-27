@@ -405,6 +405,47 @@ class LocalEmployeeLoginProductionIntegrationTest {
         assertThat(auditCodes(SALES)).doesNotContain("MFA_DEVICE_REMEMBERED");
     }
 
+    /** スマートフォンを無くした人は、覚えた端末の省略を本人が終えれば、回復コードで入って認証アプリを登録し直せる（管理者の手当ては要らない）。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"全ての端末のログアウト", "他の端末のログアウトの後にログアウト"})
+    void 覚えた端末でも省略を終えれば回復コードで認証アプリを登録し直せる(String way) throws Exception {
+        String secret = enroll(SALES);
+        List<String> codes = new ArrayList<>();
+        json(response(json(post("/api/security/mfa/recovery-codes"), "{}"), signIn(SALES, secret))).get("data").get("recoveryCodes")
+                .forEach(code -> codes.add(code.asText()));
+        Cookie device = remember(SALES, secret);
+        CLOCK.advance(Duration.ofDays(1));
+        MockHttpSession session = login(SALES, "/", device);
+
+        // 覚えた端末のままでは、登録し直しの前の6桁に回復コードは使えない。その画面に、省略を終える出口がある
+        assertThat(response(json(post("/api/security/mfa/setup"), "{}"), session).getHeader("X-SES-Error-Code"))
+                .isEqualTo("STEP_UP_REQUIRED");
+        assertThat(response(json(post("/api/security/step-up"), "{\"code\":\"" + codes.get(0) + "\"}"), session).getStatus())
+                .isNotEqualTo(200);
+        assertThat(page("/security/settings", session)).contains("id=\"step-up-no-authenticator\"", "全ての端末からログアウトする",
+                "回復コードを使ってください");
+
+        // どちらの出口も、認証アプリを使わずに押せる
+        if (way.startsWith("全て")) {
+            assertThat(response(json(post("/api/security/sessions/revoke-all"), "{}"), session).getStatus()).isEqualTo(200);
+            assertThat(session.isInvalid()).isTrue();
+        } else {
+            assertThat(response(json(post("/api/security/sessions/revoke-others"), "{}"), session).getStatus()).isEqualTo(200);
+            assertThat(response(post("/logout").with(csrf()), session).getStatus()).isEqualTo(302);
+        }
+
+        MockHttpSession recovered = login(SALES, "/mfa/challenge", device);
+        verify(recovered, codes.get(0), null);
+        assertThat(evidence(recovered).method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
+        MockHttpServletResponse setup = response(json(post("/api/security/mfa/setup"), "{}"), recovered);
+        assertThat(setup.getStatus()).as(setup.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
+        String renewed = json(setup).get("data").get("secret").asText();
+        assertThat(renewed).isNotEqualTo(secret);
+        MockHttpServletResponse enabled = response(json(post("/api/security/mfa/enable"),
+                "{\"code\":\"" + nextCode(renewed) + "\"}"), recovered);
+        assertThat(enabled.getStatus()).as(enabled.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
+    }
+
     /** 機能・日数・ロールの設定は、既に配った cookie にも次の login から効く。 */
     @Test
     void 機能を止めると覚えた端末でも6桁に戻る() throws Exception {

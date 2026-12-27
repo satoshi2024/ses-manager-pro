@@ -194,6 +194,21 @@ class LocalLoginModeFirstSetupBrowserTest {
                     + "AND application_code = 'LOGIN_SUCCESS_REMEMBERED_DEVICE'", Integer.class, USERNAME), "省略した login の監査");
             Files.write(evidence.resolve("04-remembered-sign-in.png"), browser.screenshot());
 
+            // #1527: スマートフォンを無くした時は、重要な変更の前の確認の画面から省略を終えて、回復コードの入口へ戻れる
+            assertTrue(browser.waitForStrict("window.SesSecurity !== undefined && document.getElementById('step-up-dialog') !== null",
+                    Duration.ofSeconds(30)), "確認の画面の部品");
+            browser.evaluateStrict("(function(){window.confirm=function(){return true;};window.SesSecurity.stepUp();return true;})()");
+            assertTrue(browser.waitForStrict("document.getElementById('step-up-sign-out-all').getClientRects().length > 0",
+                    Duration.ofSeconds(30)), "覚えた端末では出口が見える");
+            Files.write(evidence.resolve("05-step-up-way-out.png"), browser.screenshot());
+            browser.evaluateStrict("document.getElementById('step-up-sign-out-all').click(); true");
+            assertTrue(browser.waitFor("window.location.pathname === '/login' && document.readyState === 'complete'"
+                    + " && document.querySelector('#username') !== null", Duration.ofSeconds(30)), "全ての端末からログアウトして login の画面へ戻る");
+            browser.evaluateStrict("(function(){document.querySelector('#username').value='" + USERNAME + "';"
+                    + "document.querySelector('#password').value='" + PASSWORD + "';document.querySelector('form').submit();return true;})()");
+            assertTrue(browser.waitFor("window.location.pathname === '/mfa/challenge' && document.readyState === 'complete'"
+                    + " && document.getElementById('mfa-use-recovery') !== null", Duration.ofSeconds(30)), "次の login は回復コードの入口がある画面を通る");
+
             assertTrue(browser.networkRequests().stream().noneMatch(event -> event.path("params").path("request").path("url")
                     .asText("").contains(code)), "コードはどの要求の URL にも出ない");
             List<JsonNode> errors = browser.consoleEvents().stream()
