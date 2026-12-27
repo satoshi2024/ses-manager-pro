@@ -83,7 +83,7 @@ class UploadReferencesTest {
         assertThat(known).as("論理削除された行の名前も「行はある」に数える").contains("p34-photo-deleted.png", "p34-meta-deleted.pdf",
                 "p34/doc-deleted", "p34-resume-rejected.pdf", "p34-resume-deleted.pdf", "p34-project-deleted.eml", "p34-bp-deleted.eml",
                 "p34-sheet-deleted.pdf",
-                "p34/agreement-deleted", "p34/client-info-deleted", "p34/material-deleted");
+                "p34/agreement-deleted", "p34/wage-check-deleted", "p34/client-info-deleted", "p34/material-deleted");
     }
 
     /** provider が増えた時に、この一覧と SQL を見直させる。 */
@@ -157,13 +157,16 @@ class UploadReferencesTest {
             jdbc.update("INSERT INTO m_labor_agreement (id, tenant_id, valid_from, valid_to, counterparty_type, agreement_file_name, deleted_flag) "
                             + "VALUES (?, ?, DATE '2026-04-01', DATE '2027-03-31', 'MAJORITY_UNION', ?, ?)",
                     BASE + index, TENANT, "p34/agreement" + suffix, index);
+            jdbc.update("INSERT INTO t_labor_agreement_wage_check (id, tenant_id, labor_agreement_id, fiscal_year, confirmed_date, result, file_name, deleted_flag) "
+                            + "VALUES (?, ?, ?, 2027, DATE '2027-03-01', 'EQUAL_OR_ABOVE', ?, ?)",
+                    BASE + index, TENANT, BASE + index, "p34/wage-check" + suffix, index);
             jdbc.update("INSERT INTO t_client_treatment_info (id, tenant_id, contract_id, treatment_scheme, received_date, file_name, deleted_flag) "
                             + "VALUES (?, ?, ?, 'CLIENT_EQUAL_BALANCED', DATE '2026-04-01', ?, ?)",
                     BASE + index, TENANT, BASE, "p34/client-info" + suffix, index);
             jdbc.update("INSERT INTO t_treatment_explanation_history (id, tenant_id, engineer_id, requested_date, material_file_name, deleted_flag) "
                     + "VALUES (?, ?, ?, DATE '2026-04-01', ?, ?)", BASE + index, TENANT, BASE, "p34/material" + suffix, index);
         }
-        return Set.of("p34/agreement-live", "agreement-live", "p34/client-info-live", "client-info-live", "p34/material-live", "material-live",
+        return Set.of("p34/agreement-live", "agreement-live", "p34/wage-check-live", "wage-check-live", "p34/client-info-live", "client-info-live", "p34/material-live", "material-live",
                 "p34-photo.png", "p34-sheet.pdf", "p34-project.eml", "p34-resume.pdf", "p34-bp.eml", "p34-meta.pdf", "p34-meta-quarantined.pdf",
                 "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-package.json");
     }

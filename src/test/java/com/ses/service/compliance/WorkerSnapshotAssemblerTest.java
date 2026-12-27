@@ -43,7 +43,7 @@ class WorkerSnapshotAssemblerTest {
 
     private WorkerSnapshotAssembler.Assessment assess(LocalDate birthDate) {
         return WorkerSnapshotAssembler.assess(engineer(birthDate), fixedTerm(),
-                new ContractComplianceProfile(), DISPATCH_START, "試験株式会社");
+                new ContractComplianceProfile(), DISPATCH_START, DISPATCH_START, "試験株式会社");
     }
 
     @Test
@@ -83,7 +83,7 @@ class WorkerSnapshotAssemblerTest {
         profile.setHealthInsuranceMissingReason("加入手続中");
         profile.setHealthInsuranceExpectedDate(LocalDate.of(2026, 5, 1));
         var assessment = WorkerSnapshotAssembler.assess(engineer(LocalDate.of(1990, 4, 1)),
-                fixedTerm(), profile, DISPATCH_START, "試験株式会社");
+                fixedTerm(), profile, DISPATCH_START, DISPATCH_START, "試験株式会社");
         assertThat(assessment.complete()).isTrue();
         var candidate = assessment.candidate();
         assertThat(candidate.getWorkerName()).isEqualTo("試験 太郎");
@@ -103,7 +103,7 @@ class WorkerSnapshotAssemblerTest {
         employment.setEmploymentTermType(EngineerDispatchEmployment.TERM_INDEFINITE);
         employment.setEmploymentEndDate(LocalDate.of(2027, 3, 31));
         var assessment = WorkerSnapshotAssembler.assess(engineer(LocalDate.of(1990, 4, 1)),
-                employment, new ContractComplianceProfile(), DISPATCH_START, "試験株式会社");
+                employment, new ContractComplianceProfile(), DISPATCH_START, DISPATCH_START, "試験株式会社");
         assertThat(assessment.complete()).isTrue();
         assertThat(assessment.candidate().getIndefiniteWorkerFlag()).isEqualTo(1);
         assertThat(assessment.candidate().getEmploymentTo()).isNull();
@@ -114,7 +114,7 @@ class WorkerSnapshotAssemblerTest {
         Engineer engineer = engineer(null);
         engineer.setGender(null);
         var assessment = WorkerSnapshotAssembler.assess(engineer, null,
-                new ContractComplianceProfile(), DISPATCH_START, "試験株式会社");
+                new ContractComplianceProfile(), DISPATCH_START, DISPATCH_START, "試験株式会社");
         assertThat(assessment.complete()).isFalse();
         assertThat(assessment.missingLabelsJa())
                 .contains("雇用条件（無期・有期の別、雇用契約期間）", "生年月日", "性別");
@@ -127,7 +127,7 @@ class WorkerSnapshotAssemblerTest {
         EngineerDispatchEmployment employment = fixedTerm();
         employment.setEmploymentEndDate(null);
         var assessment = WorkerSnapshotAssembler.assess(engineer(LocalDate.of(1990, 4, 1)),
-                employment, new ContractComplianceProfile(), DISPATCH_START, "試験株式会社");
+                employment, new ContractComplianceProfile(), DISPATCH_START, DISPATCH_START, "試験株式会社");
         assertThat(assessment.missingLabelsJa()).contains("雇用契約期間（終了日）");
     }
 
@@ -161,5 +161,32 @@ class WorkerSnapshotAssemblerTest {
         second.setEmploymentTo(LocalDate.of(2028, 3, 31));
         assertThat(WorkerSnapshotAssembler.contentHash(first))
                 .isNotEqualTo(WorkerSnapshotAssembler.contentHash(second));
+    }
+
+    @Test
+    void 派遣の途中で60歳になると60歳以上の別だけが変わり年齢区分は開始日のまま() {
+        // 60歳の誕生日は派遣開始後の2026-07-01
+        Engineer engineer = engineer(LocalDate.of(1966, 7, 1));
+        var before = WorkerSnapshotAssembler.assess(engineer, fixedTerm(), new ContractComplianceProfile(),
+                DISPATCH_START, LocalDate.of(2026, 6, 30), "試験株式会社").candidate();
+        var after = WorkerSnapshotAssembler.assess(engineer, fixedTerm(), new ContractComplianceProfile(),
+                DISPATCH_START, LocalDate.of(2026, 7, 1), "試験株式会社").candidate();
+        assertThat(before.getAgeOver60Flag()).isEqualTo(0);
+        assertThat(after.getAgeOver60Flag()).isEqualTo(1);
+        assertThat(after.getAgeBand()).isEqualTo(before.getAgeBand());
+        assertThat(after.getAgeAtReferenceDate()).isEqualTo(DISPATCH_START);
+        assertThat(WorkerSnapshotAssembler.clientNoticeChanges(before, after))
+                .containsExactly(WorkerSnapshotAssembler.CHANGE_AGE_OVER_60);
+    }
+
+    @Test
+    void 内容が同じなら日が変わっても候補は同じで変更通知も要らない() {
+        Engineer engineer = engineer(LocalDate.of(1990, 4, 1));
+        var first = WorkerSnapshotAssembler.assess(engineer, fixedTerm(), new ContractComplianceProfile(),
+                DISPATCH_START, LocalDate.of(2026, 6, 1), "試験株式会社").candidate();
+        var later = WorkerSnapshotAssembler.assess(engineer, fixedTerm(), new ContractComplianceProfile(),
+                DISPATCH_START, LocalDate.of(2026, 9, 1), "試験株式会社").candidate();
+        assertThat(later).usingRecursiveComparison().isEqualTo(first);
+        assertThat(WorkerSnapshotAssembler.clientNoticeChanges(first, later)).isEmpty();
     }
 }

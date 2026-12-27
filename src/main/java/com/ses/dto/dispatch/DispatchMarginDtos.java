@@ -171,13 +171,31 @@ public final class DispatchMarginDtos {
         private String otherNote;
     }
 
-    /** 公開記録の入力。 */
+    /** 公開の記録の入力（#1523）。 */
     @Data
     public static class PublicationRequest {
+        /** COMPANY_SITE / JINZAI_SERVICE_SITE / OTHER。 */
+        @NotNull(message = "dispatchMargin.validation.placeTypeRequired")
+        @Pattern(regexp = "COMPANY_SITE|JINZAI_SERVICE_SITE|OTHER",
+                message = "dispatchMargin.validation.placeTypeRequired")
+        private String placeType;
+        @NotNull(message = "dispatchMargin.validation.publishedDateRequired")
         private LocalDate publishedDate;
         @Size(max = 1000, message = "dispatchMargin.validation.urlTooLong")
         private String publishedUrl;
+        /** 確定snapshotの版。画面を開いた後に誰かが公開の記録を変えていたら断る。 */
+        @NotNull(message = "dispatchMargin.validation.versionRequired")
         private Integer version;
+    }
+
+    /** 公開の記録1件の表示用（#1523）。 */
+    @Data
+    public static class PublicationDto {
+        private Long id;
+        private String placeType;
+        private LocalDate publishedDate;
+        private String publishedUrl;
+        private String publishedByName;
     }
 
     /** 確定snapshotの表示用（変更・出し直しの知らせを含む）。 */
@@ -209,9 +227,8 @@ public final class DispatchMarginDtos {
         private String otherNote;
         private String confirmedByName;
         private String confirmedAt;
-        private LocalDate publishedDate;
-        private String publishedUrl;
-        private String publishedByName;
+        /** 公開の記録（公開した日の順）。 */
+        private List<PublicationDto> publications;
         private Integer version;
         /** 確定後に元の数字が変わっているか。 */
         private boolean sourceChanged;

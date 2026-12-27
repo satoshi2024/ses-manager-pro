@@ -190,6 +190,7 @@ public interface DocumentService {
     /**
      * 退職日（resignedAt）を入れた・直した・消したときに、労働条件通知書の
      * 保存期限を計算し直す（#1258）。在職中は期限を空に戻す。
+     * 雇入れ時・派遣時の待遇明示書と待遇の説明資料も同じく退職の日から計算する（#1520。今の期限より早くはしない）。
      */
     default void refreshLaborNoticeRetention(Long engineerId, java.time.LocalDate resignedAt) {
     }

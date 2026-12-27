@@ -1336,7 +1336,8 @@ public class ComplianceDocumentGenerator {
     /**
      * 抵触日の行（#1025）。対象外なら日付の代わりに「期間制限の対象外（理由）」と根拠を出す。
      * 対象外の判定は snapshot の理由コードだけを見る（生成時に LimitationDateService の判定を固定した値）。
-     * worker snapshot の無期・60歳以上は生成日の雇用条件で、判定の基準日（派遣開始日）と違うため使わない。
+     * 判定の基準日は worker snapshot の無期・60歳以上と同じ生成日（派遣期間の外なら端の日）なので、
+     * 「無期雇用」と抵触日が同じ帳票に並ばない（#1518）。
      */
     private List<Row> limitationRows(ContractComplianceSnapshot s, boolean detailed) {
         LimitationExemptionType type = LimitationExemptionType.fromCode(s.getLimitationExemptionType());

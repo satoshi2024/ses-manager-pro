@@ -10,7 +10,7 @@ public enum LimitationExemptionType {
 
     /** 無期雇用（#1021 の雇用条件から自動）。 */
     INDEFINITE_EMPLOYMENT("無期雇用", true),
-    /** 60歳以上（生年月日と派遣開始日から自動）。 */
+    /** 60歳以上（生年月日と判定の基準日から自動。#1518）。 */
     AGE_60_OR_OVER("60歳以上", true),
     /** 期限の決まったプロジェクト。 */
     FIXED_TERM_PROJECT("期限の決まったプロジェクト", false),

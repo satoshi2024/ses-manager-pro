@@ -56,17 +56,21 @@ public class ComplianceWorkerSnapshotWriter {
     }
 
     /**
-     * 雇用条件を選ぶ基準日。今の雇用条件を印字するため基準は asOf（生成日）で、
+     * 雇用条件と60歳以上の別（#1518）を決める基準日。今の雇用条件を印字するため基準は asOf（生成日）で、
      * 派遣期間の外なら開始日か終了日へ寄せる。派遣開始日が無ければ null。
      */
     public static LocalDate employmentReferenceDate(Contract contract, ContractComplianceProfile profile,
                                                     LocalDate asOf) {
-        LocalDate start = dispatchStart(contract, profile);
+        LocalDate end = profile != null && profile.getDispatchPeriodEnd() != null
+                ? profile.getDispatchPeriodEnd() : (contract == null ? null : contract.getEndDate());
+        return clampToDispatch(dispatchStart(contract, profile), end, asOf);
+    }
+
+    /** asOf が派遣期間の外なら開始日か終了日へ寄せる。派遣開始日が無ければ null。 */
+    public static LocalDate clampToDispatch(LocalDate start, LocalDate end, LocalDate asOf) {
         if (start == null || asOf == null || asOf.isBefore(start)) {
             return start;
         }
-        LocalDate end = profile != null && profile.getDispatchPeriodEnd() != null
-                ? profile.getDispatchPeriodEnd() : contract.getEndDate();
         return end != null && !end.isBefore(start) && asOf.isAfter(end) ? end : asOf;
     }
 
@@ -91,7 +95,8 @@ public class ComplianceWorkerSnapshotWriter {
                     employmentReferenceDate(contract, profile, asOf));
         }
         WorkerSnapshotAssembler.Assessment assessment =
-                WorkerSnapshotAssembler.assess(engineer, employment, profile, start, employerName);
+                WorkerSnapshotAssembler.assess(engineer, employment, profile, start,
+                        employmentReferenceDate(contract, profile, asOf), employerName);
         if (employerName != null && !employerName.isBlank()) {
             return assessment;
         }

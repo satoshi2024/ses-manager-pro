@@ -102,6 +102,10 @@ public class DocumentServiceImpl implements DocumentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
 
+    /** 退職の日から保存期間を数える待遇の書類（#1520）。 */
+    private static final Set<String> RESIGNATION_BASED_TREATMENT_TYPES =
+            Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT", "TREATMENT_EXPLANATION_MATERIAL");
+
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
     private final DocumentLinkMapper documentLinkMapper;
@@ -972,6 +976,17 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
     }
 
+    /**
+     * 待遇の書類の保存期限をそろえる（#1520）。起算日が決まらない間は空に戻し、決まったら設定する。
+     * 今の期限より早くはしない。legal hold 中でも期限はそろえる（廃棄は hold が止める）。
+     */
+    private void applyTreatmentRetention(Document doc, LocalDate retentionUntil) {
+        if (retentionUntil == null || doc.getRetentionUntil() == null
+                || doc.getRetentionUntil().isBefore(retentionUntil)) {
+            documentEligibilityService.resetRetentionUntil(doc, retentionUntil);
+        }
+    }
+
     private void confirmIfDraftLocked(Document doc) {
         Long documentId = doc.getId();
         if ("DRAFT".equals(doc.getStatus())) {
@@ -1450,12 +1465,27 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         LocalDate retentionUntil = resignedAt == null ? null : resignedAt.plusYears(5);
         for (DocumentLink link : links) {
             Document doc = documentMapper.selectById(link.getDocumentId());
+            if (doc != null && RESIGNATION_BASED_TREATMENT_TYPES.contains(doc.getDocumentType())) {
+                // 雇入れ時・派遣時の待遇明示書と待遇の説明資料も退職の日から数える（#1520）。
+                if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
+                    applyTreatmentRetention(doc, resignedAt == null ? null
+                            : retentionUntilFrom(doc.getDocumentType(), resignedAt));
+                }
+                continue;
+            }
             if (doc == null || !"LABOR_CONDITION_NOTICE".equals(doc.getDocumentType())) {
                 continue;
             }
             // 保存期限の書込みは窓口（DocumentEligibilityService）を通す（文書行lock・version CAS）。
             documentEligibilityService.resetRetentionUntil(doc, retentionUntil);
         }
+    }
+
+    /** 種別の保存年数を {@code startDate} へ足す。年数が無い種別は null（期限を決めない）。 */
+    private LocalDate retentionUntilFrom(String documentType, LocalDate startDate) {
+        DocumentType docType = documentTypeMapper.selectActiveByCode(documentType);
+        return docType == null || docType.getRetentionYears() == null
+                ? null : startDate.plusYears(docType.getRetentionYears());
     }
 
     LocalDate computeRetentionUntil(Document doc) {
@@ -1470,7 +1500,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             // 署名済PDF・合意締結証明書（SIGNED_AT）も取引日（署名日として登録される）から起算する。
             startDate = doc.getTransactionDate();
         } else if ("RESIGNATION_DATE".equals(rule)) {
-            // 労働条件通知書（#1258）: 起算は退職の日。在職中は期限が空のままで、
+            // 労働条件通知書（#1258）と待遇明示書2種・待遇の説明資料（#1520）: 起算は退職の日。在職中は期限が空のままで、
             // 今の作りどおり廃棄の申請が拒まれる。
             // linkはlocking readで読む（#1471。登録直後はsnapshotで見えない）。
             Long engineerId = linkedTargetIdForUpdate(doc.getId(), "ENGINEER");

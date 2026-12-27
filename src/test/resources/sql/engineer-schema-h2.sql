@@ -4446,6 +4446,7 @@ CREATE TABLE IF NOT EXISTS m_labor_agreement (
   notified_date             DATE,
   notification_method       VARCHAR(500),
   general_wage_fiscal_year  INT,
+  concluded_wage_fiscal_year INT,
   document_id               BIGINT,
   agreement_file_name       VARCHAR(255),
   status                    VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
@@ -4457,6 +4458,23 @@ CREATE TABLE IF NOT EXISTS m_labor_agreement (
   CONSTRAINT chk_labor_agreement_counterparty
     CHECK (counterparty_type IN ('MAJORITY_UNION', 'MAJORITY_REPRESENTATIVE')),
   CONSTRAINT chk_labor_agreement_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
+);
+
+-- V278（#1519）: 労使協定の一般賃金の年度ごとの確認
+CREATE TABLE IF NOT EXISTS t_labor_agreement_wage_check (
+  id                  BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id           VARCHAR(100) NOT NULL DEFAULT 'default',
+  labor_agreement_id  BIGINT NOT NULL,
+  fiscal_year         INT NOT NULL,
+  confirmed_date      DATE NOT NULL,
+  confirmed_by        BIGINT,
+  result              VARCHAR(20) NOT NULL,
+  document_id         BIGINT,
+  file_name           VARCHAR(255),
+  created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag        TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_labor_agreement_wage_check_result CHECK (result IN ('EQUAL_OR_ABOVE', 'BELOW'))
 );
 CREATE TABLE IF NOT EXISTS t_client_treatment_info (
   id               BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -4573,6 +4591,24 @@ CREATE TABLE IF NOT EXISTS t_dispatch_margin_snapshot (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_margin_snapshot_version
   ON t_dispatch_margin_snapshot(tenant_id, dispatch_office_id, fiscal_year, version_no);
+-- V280（#1523）: 公開の記録
+CREATE TABLE IF NOT EXISTS t_dispatch_margin_publication (
+  id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id         VARCHAR(100) NOT NULL DEFAULT 'default',
+  snapshot_id       BIGINT NOT NULL,
+  place_type        VARCHAR(30) NOT NULL,
+  published_date    DATE,
+  published_url     VARCHAR(1000),
+  published_by      BIGINT,
+  published_by_name VARCHAR(200),
+  created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag      TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT fk_dispatch_margin_publication_snapshot
+    FOREIGN KEY (snapshot_id) REFERENCES t_dispatch_margin_snapshot(id),
+  CONSTRAINT chk_dispatch_margin_publication_place
+    CHECK (place_type IN ('COMPANY_SITE', 'JINZAI_SERVICE_SITE', 'OTHER', 'UNSPECIFIED'))
+);
 
 -- V250（#1028）: 事業報告書の業務分類・欄並び・下書き・確定snapshot・提出記録
 CREATE TABLE IF NOT EXISTS m_dispatch_business_classification (

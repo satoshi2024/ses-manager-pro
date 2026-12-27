@@ -85,6 +85,9 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.TreatmentExplanationHistoryMapper treatmentExplanationHistoryMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementWageCheckMapper laborAgreementWageCheckMapper;
+
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);
     }
@@ -442,11 +445,16 @@ public class FileScopeValidationService {
         throw BusinessException.of(403, "error.file.unknownReference");
     }
 
-    /** 協定書・派遣先情報・説明資料の保存名か（#1026）。mapper不在時はfalseで文書側の規則に委ねる。 */
+    /** 協定書・一般賃金の確認書（#1519）・派遣先情報・説明資料の保存名か（#1026）。mapper不在時はfalseで文書側の規則に委ねる。 */
     private boolean isTreatmentLedgerFile(String storedName) {
         if (laborAgreementMapper != null && laborAgreementMapper.selectCount(
                 new QueryWrapper<com.ses.entity.LaborAgreement>()
                         .eq("agreement_file_name", storedName)) > 0) {
+            return true;
+        }
+        if (laborAgreementWageCheckMapper != null && laborAgreementWageCheckMapper.selectCount(
+                new QueryWrapper<com.ses.entity.LaborAgreementWageCheck>()
+                        .eq("file_name", storedName)) > 0) {
             return true;
         }
         if (clientTreatmentInfoMapper != null && clientTreatmentInfoMapper.selectCount(

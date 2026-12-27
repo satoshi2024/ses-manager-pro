@@ -361,4 +361,50 @@ class LaborComplianceServiceImplTest {
         assertThat(risks.get(0).getFindings().get(0).getStatus()).isEqualTo("OPEN");
         assertThat(risks.get(0).getFindings().get(0).getMessage()).isNotBlank();
     }
+
+    @Test
+    void findCurrentRisks_派遣先変更通知の項目名は管理者とHR以外へ伏せる() {
+        Contract c = contract(1L, "派遣");
+        c.setContractNo("C-001");
+        c.setEngineerId(10L);
+        c.setProjectId(20L);
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(c));
+        when(bpPaymentMapper.selectMaxLayerOrderGroupedByContract()).thenReturn(List.of());
+        when(engineerMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(projectMapper.selectBatchIds(any())).thenReturn(List.of());
+
+        ComplianceRuleEngine engine = org.mockito.Mockito.mock(ComplianceRuleEngine.class);
+        when(engine.evaluate(c)).thenAnswer(inv -> List.of(new ComplianceFinding(
+                ClientNoticeChangeRule.CODE, "warning",
+                "派遣先へ通知した内容が変わりました（60歳以上の別）。派遣先通知書を作り直して交付してください",
+                1L, "AGE_OVER_60", null)));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "complianceRuleEngine", engine);
+
+        com.ses.entity.ComplianceFinding persisted = new com.ses.entity.ComplianceFinding();
+        persisted.setContractId(1L);
+        persisted.setCode(ClientNoticeChangeRule.CODE);
+        persisted.setConditionFingerprint("AGE_OVER_60");
+        persisted.setStatus("OPEN");
+        when(complianceFindingMapper.selectList(any())).thenReturn(List.of(persisted));
+
+        try {
+            com.ses.test.TenantTestSecurity.bindAs("default", "マネージャー");
+            ComplianceFinding managerFinding = service.findCurrentRisks().get(0).getFindings().get(0);
+            assertThat(managerFinding.getStatus()).isEqualTo("OPEN");
+            assertThat(managerFinding.getConditionFingerprint()).isNull();
+            assertThat(managerFinding.getMessage())
+                    .isEqualTo("派遣先へ通知した内容が変わりました。派遣先通知書を作り直して交付してください")
+                    .doesNotContain("60歳", "AGE_OVER_60");
+
+            for (String role : List.of("管理者", "HR")) {
+                com.ses.test.TenantTestSecurity.bindAs("default", role);
+                ComplianceFinding fullFinding = service.findCurrentRisks().get(0).getFindings().get(0);
+                assertThat(fullFinding.getStatus()).isEqualTo("OPEN");
+                assertThat(fullFinding.getConditionFingerprint()).isEqualTo("AGE_OVER_60");
+                assertThat(fullFinding.getMessage()).contains("60歳以上の別");
+            }
+        } finally {
+            com.ses.test.TenantTestSecurity.clear();
+        }
+    }
 }

@@ -65,12 +65,17 @@ public class ComplianceRuleEngine {
     /** 労使協定・派遣先待遇情報（#1026）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementWageCheckMapper laborAgreementWageCheckMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ClientTreatmentInfoMapper clientTreatmentInfoMapper;
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LimitationDateService limitationDateService;
+    /** 交付済み通知書の内容（CLIENT_NOTICE_CHANGE_REQUIRED 用、#1518）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ContractComplianceWorkerSnapshotMapper workerSnapshotMapper;
 
     public ComplianceRuleEngine(ContractMapper contractMapper, BpPaymentMapper bpPaymentMapper,
                                 ContractComplianceProfileMapper profileMapper,
@@ -238,12 +243,21 @@ public class ComplianceRuleEngine {
         if (profile != null && profile.getLaborAgreementId() != null && laborAgreementMapper != null) {
             laborAgreement = laborAgreementMapper.selectById(profile.getLaborAgreementId());
         }
+        java.util.List<com.ses.entity.LaborAgreementWageCheck> wageChecks =
+                laborAgreement == null || laborAgreementWageCheckMapper == null ? List.of()
+                        : laborAgreementWageCheckMapper.selectList(
+                                new LambdaQueryWrapper<com.ses.entity.LaborAgreementWageCheck>()
+                                        .eq(com.ses.entity.LaborAgreementWageCheck::getLaborAgreementId,
+                                                laborAgreement.getId()));
         java.util.List<com.ses.entity.ClientTreatmentInfo> clientTreatmentInfos =
                 clientTreatmentInfoMapper == null ? List.of()
                         : clientTreatmentInfoMapper.selectList(
                                 new LambdaQueryWrapper<com.ses.entity.ClientTreatmentInfo>()
                                         .eq(com.ses.entity.ClientTreatmentInfo::getContractId,
                                                 contract.getId()));
+        Long deliveredNoticeWorkerId = workerSnapshotMapper == null ? null
+                : ClientNoticeChangeRule.latestNotice(deliveries)
+                        .map(DocumentDelivery::getWorkerSnapshotId).orElse(null);
         return ComplianceRuleContext.builder()
                 .maxLayer(maxLayer != null ? maxLayer : 0)
                 .profile(profile)
@@ -254,9 +268,12 @@ public class ComplianceRuleEngine {
                 .engineer(engineer)
                 .dispatchEmployments(dispatchEmployments)
                 .laborAgreement(laborAgreement)
+                .laborAgreementWageChecks(wageChecks)
                 .clientTreatmentInfos(clientTreatmentInfos)
                 .limitationAssessment(limitationDateService == null ? null
                         : limitationDateService.assess(contract, profile))
+                .deliveredNoticeWorker(deliveredNoticeWorkerId == null ? null
+                        : workerSnapshotMapper.selectById(deliveredNoticeWorkerId))
                 .build();
     }
 
@@ -277,6 +294,7 @@ public class ComplianceRuleEngine {
                 new MissingInstructionRouteRule(systemConfigService, messageSource),
                 new WorkOutsidePeriodRule(systemConfigService, messageSource),
                 new DeliveryDeadlineRule(systemConfigService, messageSource),
-                new TreatmentComplianceRule(systemConfigService, messageSource));
+                new TreatmentComplianceRule(systemConfigService, messageSource),
+                new ClientNoticeChangeRule(systemConfigService, messageSource));
     }
 }

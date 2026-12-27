@@ -95,4 +95,29 @@ class DispatchAnnualReportCalculatorTest {
         assertThat(DispatchAnnualReportCalculator.relatedRatioPercent(
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)).isNull();
     }
+
+    @Test
+    void 期間の通算は空白を足さず重なりを1回だけ数える() {
+        assertThat(oneYear("2026-04-01", "2027-03-31")).isTrue();
+        assertThat(oneYear("2026-04-01", "2027-03-30")).isFalse();
+        // 7か月＋2か月の空白＋4か月は11か月、5か月なら12か月
+        assertThat(oneYear("2026-05-01", "2026-11-30", "2027-02-01", "2027-05-31")).isFalse();
+        assertThat(oneYear("2026-05-01", "2026-11-30", "2027-02-01", "2027-06-30")).isTrue();
+        // 2月をはさみ日数が365日に足りなくても、暦で12か月なら1年
+        assertThat(oneYear("2026-01-01", "2026-07-31", "2026-10-01", "2027-02-28")).isTrue();
+        // 重なりは二重に数えない。続いている期間は1つにまとめる
+        assertThat(oneYear("2026-04-01", "2026-11-30", "2026-06-01", "2027-02-28")).isFalse();
+        assertThat(oneYear("2026-04-01", "2026-09-15", "2026-09-16", "2027-03-31")).isTrue();
+        // 長い期間の中に入る短い期間があっても、終わりは短くならない
+        assertThat(oneYear("2026-04-01", "2027-03-31", "2026-05-01", "2026-05-31")).isTrue();
+        assertThat(oneYear()).isFalse();
+    }
+
+    private static boolean oneYear(String... dates) {
+        List<LocalDate[]> periods = new java.util.ArrayList<>();
+        for (int i = 0; i < dates.length; i += 2) {
+            periods.add(new LocalDate[] {LocalDate.parse(dates[i]), LocalDate.parse(dates[i + 1])});
+        }
+        return DispatchAnnualReportCalculator.totalsOneYear(periods);
+    }
 }

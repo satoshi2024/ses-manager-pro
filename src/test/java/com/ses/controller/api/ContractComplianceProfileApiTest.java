@@ -828,6 +828,124 @@ class ContractComplianceProfileApiTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 派遣の途中で60歳になった契約を保存しても手入力の対象外の理由と根拠が消えない_1518() throws Exception {
+        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate start = today.minusMonths(2);
+        java.time.LocalDate end = today.plusMonths(4);
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("UPDATE t_contract SET start_date=?, end_date=? WHERE id=?", start, end, contractId);
+        jdbcTemplate.update("UPDATE t_engineer SET birth_date=? "
+                        + "WHERE id=(SELECT engineer_id FROM t_contract WHERE id=?)",
+                today.minusYears(60).minusDays(10), contractId);
+        jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
+                        + "(engineer_id, employment_term_type, employment_start_date, employment_end_date, valid_from, valid_to) "
+                        + "VALUES ((SELECT engineer_id FROM t_contract WHERE id=?), 'FIXED_TERM', ?, ?, ?, ?)",
+                contractId, start, end, start, end);
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile "
+                        + "SET limitation_exemption_type='FIXED_TERM_PROJECT', "
+                        + "limitation_exemption_basis='有期プロジェクトの根拠' "
+                        + "WHERE contract_id=?",
+                contractId);
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.limitationAssessment.exempt").value(true))
+                .andExpect(jsonPath("$.data.limitationAssessment.exemptionAutomatic").value(true))
+                .andExpect(jsonPath("$.data.limitationAssessment.exemptionType").value("AGE_60_OR_OVER"))
+                .andExpect(jsonPath("$.data.limitationAssessment.exemptDuringDispatch").value(true));
+
+        // 画面は自動判定の理由と根拠をそのまま送り返す。手入力の理由と根拠は上書きしない。
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("limitationExemptionType", "AGE_60_OR_OVER");
+        payload.put("limitationExemptionBasis", "生年月日（派遣の途中で60歳以上）");
+        payload.put("workDescription", "更新後業務");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.limitationAssessment.exemptionType").value("AGE_60_OR_OVER"));
+
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("FIXED_TERM_PROJECT", row.get("limitation_exemption_type"));
+        assertEquals("有期プロジェクトの根拠", row.get("limitation_exemption_basis"));
+
+        // 別の手入力の理由を選んで根拠を空にした場合は400で拒み、保存値は変えない。
+        payload.put("version", 1);
+        payload.put("limitationExemptionType", "LOW_FREQUENCY_WORK");
+        payload.put("limitationExemptionBasis", "");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+        Map<String, Object> afterInvalid = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("FIXED_TERM_PROJECT", afterInvalid.get("limitation_exemption_type"));
+        assertEquals("有期プロジェクトの根拠", afterInvalid.get("limitation_exemption_basis"));
+
+        // 別の手入力の理由を根拠付きで送れば更新できる。
+        payload.put("limitationExemptionBasis", "月8日勤務");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+        Map<String, Object> afterManual = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("LOW_FREQUENCY_WORK", afterManual.get("limitation_exemption_type"));
+        assertEquals("月8日勤務", afterManual.get("limitation_exemption_basis"));
+
+        // 「対象外ではない」（空）で保存したときは手入力の理由を消し、自動判定の理由になる。
+        payload.put("version", 2);
+        payload.put("limitationExemptionType", null);
+        payload.put("limitationExemptionBasis", null);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+        Map<String, Object> afterClear = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("AGE_60_OR_OVER", afterClear.get("limitation_exemption_type"));
+        assertEquals("生年月日（派遣の途中で60歳以上）", afterClear.get("limitation_exemption_basis"));
+    }
+
+    @Test
+    void 派遣先変更通知の指摘は管理者とHR以外へ項目名を伏せて返す_1518() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("INSERT INTO t_compliance_finding "
+                        + "(tenant_id, contract_id, code, severity, status, condition_fingerprint) "
+                        + "VALUES ('default', ?, 'CLIENT_NOTICE_CHANGE_REQUIRED', 'WARNING', 'OPEN', 'AGE_OVER_60')",
+                contractId);
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .authentication(com.ses.test.TenantTestSecurity.authentication(
+                                        1L, "admin", "default", "管理者"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.findings[0].code").value("CLIENT_NOTICE_CHANGE_REQUIRED"))
+                .andExpect(jsonPath("$.data.findings[0].conditionFingerprint").value("AGE_OVER_60"));
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .authentication(com.ses.test.TenantTestSecurity.authentication(
+                                        2L, "manager", "default", "マネージャー"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.findings[0].code").value("CLIENT_NOTICE_CHANGE_REQUIRED"))
+                .andExpect(jsonPath("$.data.findings[0].conditionFingerprint").value(org.hamcrest.Matchers.nullValue()));
+    }
+
     private com.ses.service.compliance.ComplianceSnapshotWriter.PrintedValues printed(long contractId) {
         return snapshotWriter.resolvePrintedValues(contractMapper.selectById(contractId),
                 profileMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<

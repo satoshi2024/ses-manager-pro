@@ -126,7 +126,8 @@ public class NotificationGenerateService {
     }
 
     /**
-     * 労使協定の有効期間が終わる90・60・30日前にHRへ通知する（#1026）。
+     * 労使協定の有効期間が終わる90・60・30日前と、一般賃金の年度が変わる4月1日の
+     * 90・60・30日前にHRへ通知する（#1026、#1519）。
      * 重複防止は協定・段階・末日を含むdedupe keyで行う。
      */
     public void laborAgreementExpiry() {
@@ -137,6 +138,12 @@ public class NotificationGenerateService {
             laborAgreementService.notifyExpiringAgreements(LocalDate.now());
         } catch (Exception e) {
             log.warn("労使協定の期限通知の生成に失敗しました: {}", e.getMessage());
+        }
+        // 次の4月1日をまたぐ協定の一般賃金の確認（#1519）。片方の失敗でもう片方を止めない。
+        try {
+            laborAgreementService.notifyWageYearChecks(LocalDate.now());
+        } catch (Exception e) {
+            log.warn("労使協定の一般賃金の確認の通知の生成に失敗しました: {}", e.getMessage());
         }
     }
 

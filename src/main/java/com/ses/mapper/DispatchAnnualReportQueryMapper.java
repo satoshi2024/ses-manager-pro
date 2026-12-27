@@ -38,6 +38,8 @@ public interface DispatchAnnualReportQueryMapper {
         private Long workplaceId;
         private String workplaceName;
         private Long workplaceUnitId;
+        /** 組織単位の名前（組織単位の登録、無ければ就業事業所の旧い列）。 */
+        private String organizationUnit;
         private String classificationCode;
         private String limitationExemptionType;
         private Integer agreementTargetFlag;
@@ -52,6 +54,7 @@ public interface DispatchAnnualReportQueryMapper {
             + "e.birth_date, c.customer_id, cu.company_name AS customer_name, cu.address AS customer_address, "
             + "cu.related_dispatch_client_flag AS related_flag, c.start_date, c.end_date, c.contract_date, "
             + "p.workplace_id, w.name AS workplace_name, p.workplace_unit_id, "
+            + "COALESCE(wu.name, w.organization_unit) AS organization_unit, "
             + "p.business_classification_code AS classification_code, p.limitation_exemption_type, "
             + "p.agreement_target_flag, p.health_insurance_status, p.pension_insurance_status, "
             + "p.employment_insurance_status "
@@ -61,6 +64,7 @@ public interface DispatchAnnualReportQueryMapper {
             + "LEFT JOIN t_engineer e ON e.id = c.engineer_id AND e.tenant_id = #{tenantId} "
             + "LEFT JOIN m_customer cu ON cu.id = c.customer_id "
             + "LEFT JOIN m_workplace w ON w.id = p.workplace_id AND w.tenant_id = #{tenantId} "
+            + "LEFT JOIN m_workplace_unit wu ON wu.id = p.workplace_unit_id AND wu.tenant_id = #{tenantId} "
             + "WHERE c.tenant_id = #{tenantId} AND c.contract_type = '派遣' AND c.deleted_flag = 0 ";
 
     /** 対象事業所の派遣契約（全部。期間の絞り込みは集計側で行う）。 */

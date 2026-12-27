@@ -123,7 +123,8 @@ public class LimitationDateCalculator {
         return contract.end() == null || !contract.end().isBefore(contract.start());
     }
 
-    private boolean samePersonalScope(ChainContract target, ChainContract candidate) {
+    /** 個人単位で同じ組織単位の契約か。事業報告の「同じ職場」でも使う（#1521）。 */
+    public static boolean samePersonalScope(ChainContract target, ChainContract candidate) {
         if (target.engineerId() != null && candidate.engineerId() != null
                 && !target.engineerId().equals(candidate.engineerId())) {
             return false;
@@ -187,6 +188,12 @@ public class LimitationDateCalculator {
         if (!current.isEmpty()) {
             chains.add(current);
         }
+        // 1契約が対象外の期間で分かれているとき（#1518）は、対象の区間そのものを含むつながりを先に選ぶ。
+        for (List<ChainContract> chain : chains) {
+            if (target.contractId() != null && chain.contains(target)) {
+                return chain;
+            }
+        }
         for (List<ChainContract> chain : chains) {
             if (target.contractId() != null
                     && chain.stream().anyMatch(c -> target.contractId().equals(c.contractId()))) {
@@ -214,7 +221,7 @@ public class LimitationDateCalculator {
         }
         ChainContract origin = chain.get(0);
         return new ChainResult(origin.start().plusMonths(limitMonths), origin.contractId(), origin.start(),
-                chain.stream().map(ChainContract::contractId).toList(), List.copyOf(chain));
+                chain.stream().map(ChainContract::contractId).distinct().toList(), List.copyOf(chain));
     }
 
     private int configInt(String key, int defaultValue) {

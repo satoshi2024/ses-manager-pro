@@ -26,6 +26,7 @@ public class TreatmentComplianceRule extends AbstractComplianceRule {
 
     public static final String CODE_AGREEMENT_EXPIRED = "LABOR_AGREEMENT_EXPIRED";
     public static final String CODE_WAGE_YEAR_STALE = "LABOR_AGREEMENT_WAGE_YEAR_STALE";
+    public static final String CODE_WAGE_BELOW = "LABOR_AGREEMENT_WAGE_BELOW";
     public static final String CODE_CLIENT_INFO_MISSING = "CLIENT_TREATMENT_INFO_MISSING";
     public static final String CODE_STATEMENT_MISSING = "DISPATCH_TREATMENT_STATEMENT_MISSING";
 
@@ -58,11 +59,8 @@ public class TreatmentComplianceRule extends AbstractComplianceRule {
                 findings.add(finding(context, CODE_AGREEMENT_EXPIRED, contract.getId(),
                         "AGREEMENT:" + profile.getLaborAgreementId(),
                         agreement == null ? null : agreement.getValidTo()));
-            } else if (agreement.getGeneralWageFiscalYear() != null
-                    && agreement.getGeneralWageFiscalYear() < TreatmentAccess.currentFiscalYear(today)) {
-                findings.add(finding(context, CODE_WAGE_YEAR_STALE, contract.getId(),
-                        "AGREEMENT:" + agreement.getId() + ":" + agreement.getGeneralWageFiscalYear(),
-                        agreement.getValidTo(), agreement.getGeneralWageFiscalYear()));
+            } else {
+                addWageYearFinding(findings, contract, context, agreement, today);
             }
         }
 
@@ -84,5 +82,35 @@ public class TreatmentComplianceRule extends AbstractComplianceRule {
             }
         }
         return findings;
+    }
+
+    /**
+     * 一般賃金の年度の指摘（#1519）。協定の年度の欄ではなく年度ごとの確認の記録で決める。
+     * 今の年度が未確認（確認書が無い場合を含む）なら確認を、下回ると記録されていれば締結し直しを促す。
+     * 次の年度を下回ると分かったときは、4月1日を待たずに出す。期限は適用の前日の3月31日。
+     */
+    private void addWageYearFinding(List<ComplianceFinding> findings, Contract contract,
+                                    ComplianceRuleContext context, LaborAgreement agreement, LocalDate today) {
+        int currentYear = TreatmentAccess.currentFiscalYear(today);
+        LaborAgreementWageYear.Status current = LaborAgreementWageYear.statusOf(
+                agreement, context.laborAgreementWageChecks(), currentYear);
+        LocalDate nextApril1 = LaborAgreementWageYear.nextApril1(today);
+        if (current == LaborAgreementWageYear.Status.BELOW) {
+            findings.add(finding(context, CODE_WAGE_BELOW, contract.getId(),
+                    "AGREEMENT:" + agreement.getId() + ":" + currentYear,
+                    LocalDate.of(currentYear, 3, 31), String.valueOf(currentYear)));
+        } else if (current != LaborAgreementWageYear.Status.CONFIRMED) {
+            findings.add(finding(context, CODE_WAGE_YEAR_STALE, contract.getId(),
+                    "AGREEMENT:" + agreement.getId() + ":" + currentYear,
+                    LocalDate.of(currentYear, 4, 1), String.valueOf(currentYear)));
+        }
+        if (current != LaborAgreementWageYear.Status.BELOW
+                && LaborAgreementWageYear.spansNextApril1(agreement, today)
+                && LaborAgreementWageYear.statusOf(agreement, context.laborAgreementWageChecks(),
+                        nextApril1.getYear()) == LaborAgreementWageYear.Status.BELOW) {
+            findings.add(finding(context, CODE_WAGE_BELOW, contract.getId(),
+                    "AGREEMENT:" + agreement.getId() + ":" + nextApril1.getYear(),
+                    nextApril1.minusDays(1), String.valueOf(nextApril1.getYear())));
+        }
     }
 }

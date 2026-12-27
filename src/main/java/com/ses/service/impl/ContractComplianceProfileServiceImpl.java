@@ -129,11 +129,14 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         dto.setProjectName(project == null ? null : project.getProjectName());
         dto.setProfile(display);
         dto.setProfileExists(profile != null);
-        dto.setFindings(canViewCompliance(role)
+        boolean adminOrHr = "管理者".equals(role) || "HR".equals(role);
+        List<ComplianceFinding> findings = canViewCompliance(role)
                 ? findingMapper.selectList(new LambdaQueryWrapper<ComplianceFinding>()
                         .eq(ComplianceFinding::getContractId, contractId)
                         .orderByDesc(ComplianceFinding::getDetectedAt))
-                : List.of());
+                : List.of();
+        findings.forEach(f -> com.ses.service.compliance.ClientNoticeChangeRule.maskForViewer(f, adminOrHr));
+        dto.setFindings(findings);
         dto.setWorkplaces(workplaceOptions(contract.getCustomerId(),
                 profile == null ? null : profile.getWorkplaceId()));
         dto.setWorkplaceUnits(workplaceUnitOptions(contract.getCustomerId(),
@@ -146,7 +149,6 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         dto.setOvertimeAgreements(overtimeAgreementOptions());
         // 労使協定の選択肢は管理者・HRだけ。マネージャーには協定の期限だけ、
         // 営業には協定対象か否か（profileのflag）だけを見せる（#1026）。
-        boolean adminOrHr = "管理者".equals(role) || "HR".equals(role);
         dto.setLaborAgreements(adminOrHr
                 ? laborAgreementOptions(profile == null ? null : profile.getLaborAgreementId())
                 : List.of());
@@ -630,6 +632,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
             assessment.setExemptionType(null);
             assessment.setExemptionLabel(null);
             assessment.setExemptionBasis(null);
+            // 対象外になった日は60歳の誕生日を示すことがある（#1518）。
+            assessment.setExemptFrom(null);
+            assessment.setExemptDuringDispatch(false);
             assessment.setWorkplaceCountedContractIds(List.of());
             assessment.setOrganizationCountedContractIds(List.of());
         }
@@ -648,15 +653,42 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         String type = dto.getLimitationExemptionType();
         java.time.LocalDate dispatchStart = dto.getDispatchPeriodStart() != null
                 ? dto.getDispatchPeriodStart() : contract.getStartDate();
-        com.ses.service.compliance.LimitationExemptionType automatic =
+        java.time.LocalDate dispatchEnd = dto.getDispatchPeriodEnd() != null
+                ? dto.getDispatchPeriodEnd() : contract.getEndDate();
+        com.ses.service.compliance.LimitationExemptionPeriods.AutomaticExemption automatic =
                 limitationDateService == null ? null
-                        : limitationDateService.automaticExemption(contract, dispatchStart);
+                        : limitationDateService.automaticExemption(contract, dispatchStart, dispatchEnd,
+                                java.time.LocalDate.now());
         if (automatic != null) {
+            if (automatic.duringDispatch()) {
+                // 派遣の途中で60歳・無期になった場合、画面が自動判定の理由をそのまま送り返したときだけ
+                // 対象外になる前の期間に付いていた手入力の理由（有期プロジェクト等）と根拠を残す（#1518）。
+                // 「対象外ではない」（空）で保存したときは手入力の理由を消し、別の手入力の理由では根拠を求める。
+                if (type != null && !type.isBlank()) {
+                    com.ses.service.compliance.LimitationExemptionType submitted =
+                            com.ses.service.compliance.LimitationExemptionType.fromCode(type);
+                    if (submitted == null) {
+                        throw BusinessException.of(400, "contract.compliance.limitationExemption.reselectRequired");
+                    }
+                    if (!submitted.automatic()) {
+                        if (dto.getLimitationExemptionBasis() == null
+                                || dto.getLimitationExemptionBasis().isBlank()) {
+                            throw BusinessException.of(400, "contract.compliance.limitationExemption.basisRequired");
+                        }
+                        return;
+                    }
+                    com.ses.service.compliance.LimitationExemptionType existingManual =
+                            manualExemption(existing);
+                    if (existingManual != null) {
+                        dto.setLimitationExemptionType(existingManual.name());
+                        dto.setLimitationExemptionBasis(existing.getLimitationExemptionBasis());
+                        return;
+                    }
+                }
+            }
             // 自動判定を正として保存する（画面の選択と食い違っても根拠のある値を残す）。
-            dto.setLimitationExemptionType(automatic.name());
-            dto.setLimitationExemptionBasis(
-                    automatic == com.ses.service.compliance.LimitationExemptionType.INDEFINITE_EMPLOYMENT
-                            ? "雇用条件の登録（無期）" : "生年月日と派遣開始日（60歳以上）");
+            dto.setLimitationExemptionType(automatic.type().name());
+            dto.setLimitationExemptionBasis(automatic.basisJa());
             return;
         }
         com.ses.service.compliance.LimitationExemptionType stored = existing == null ? null
@@ -680,6 +712,15 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (dto.getLimitationExemptionBasis() == null || dto.getLimitationExemptionBasis().isBlank()) {
             throw BusinessException.of(400, "contract.compliance.limitationExemption.basisRequired");
         }
+    }
+
+    /** 保存済みの手入力の対象外の理由（根拠があるものだけ）。無期・60歳以上は自動判定のため対象外。 */
+    private static com.ses.service.compliance.LimitationExemptionType manualExemption(
+            ContractComplianceProfile profile) {
+        com.ses.service.compliance.LimitationExemptionType stored = profile == null ? null
+                : com.ses.service.compliance.LimitationExemptionType.fromCode(profile.getLimitationExemptionType());
+        String basis = profile == null ? null : profile.getLimitationExemptionBasis();
+        return stored == null || stored.automatic() || basis == null || basis.isBlank() ? null : stored;
     }
 
     /**

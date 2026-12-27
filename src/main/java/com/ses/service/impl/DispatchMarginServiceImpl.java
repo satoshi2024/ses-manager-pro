@@ -8,6 +8,7 @@ import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.dispatch.DispatchMarginDtos;
 import com.ses.entity.Contract;
+import com.ses.entity.DispatchMarginPublication;
 import com.ses.entity.DispatchMarginSnapshot;
 import com.ses.entity.DispatchOffice;
 import com.ses.entity.DispatchWageMonthly;
@@ -15,6 +16,7 @@ import com.ses.entity.Engineer;
 import com.ses.entity.LaborAgreement;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.DispatchAnnualReportQueryMapper;
+import com.ses.mapper.DispatchMarginPublicationMapper;
 import com.ses.mapper.DispatchMarginQueryMapper;
 import com.ses.mapper.DispatchMarginSnapshotMapper;
 import com.ses.mapper.DispatchOfficeMapper;
@@ -98,6 +100,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
 
     private final DispatchWageMonthlyMapper wageMapper;
     private final DispatchMarginSnapshotMapper snapshotMapper;
+    private final DispatchMarginPublicationMapper publicationMapper;
     private final DispatchMarginQueryMapper queryMapper;
     private final DispatchAnnualReportQueryMapper contractQueryMapper;
     private final DispatchOfficeMapper officeMapper;
@@ -199,9 +202,11 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         // 見本（#1109）。見出しは日本語で、先頭に要員の名前の列を置く（確認用。空欄でもよい）。
         // 2行目は書き方の例で、要員・要員ID・契約IDは実際の値に置き換える。
         // 賞与は支払った月に入れ、派遣の分だけを入れる（自動で按分しない）。
+        // 有給休暇は賃金と時間の両方を入れる。通勤手当はすべて賃金に含める（#1522）。見出しは変えない。
         // BOM付きUTF-8にして、Excelで開いても日本語の見出しが化けないようにする。
         return "\uFEFF要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考\n"
-                + "見本 太郎,1,,2026-04,300000,160,見本（この行は消して入力してください。賞与は支払月・派遣の分だけ）\n";
+                + "見本 太郎,1,,2026-04,300000,160,見本（この行は消して入力してください。賞与は支払月・派遣の分だけ。"
+                + "有給休暇は賃金と時間の両方を入れる。通勤手当はすべて含める）\n";
     }
 
     @Override
@@ -939,25 +944,95 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public DispatchMarginDtos.SnapshotDto recordPublication(Long snapshotId,
+    public DispatchMarginDtos.SnapshotDto addPublication(Long snapshotId,
+                                                         DispatchMarginDtos.PublicationRequest request) {
+        assertAdminOrHr();
+        lockSnapshotVersion(snapshotId, request.getVersion());
+        DispatchMarginPublication publication = new DispatchMarginPublication();
+        publication.setTenantId(tenantId());
+        publication.setSnapshotId(snapshotId);
+        applyPublication(publication, request);
+        publicationMapper.insert(publication);
+        return toSnapshotDto(requireSnapshot(snapshotId), null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchMarginDtos.SnapshotDto updatePublication(Long snapshotId, Long publicationId,
                                                             DispatchMarginDtos.PublicationRequest request) {
         assertAdminOrHr();
+        lockSnapshotVersion(snapshotId, request.getVersion());
+        DispatchMarginPublication publication = requirePublication(snapshotId, publicationId);
+        applyPublication(publication, request);
+        publicationMapper.updateById(publication);
+        return toSnapshotDto(requireSnapshot(snapshotId), null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchMarginDtos.SnapshotDto deletePublication(Long snapshotId, Long publicationId,
+                                                            Integer version) {
+        assertAdminOrHr();
+        lockSnapshotVersion(snapshotId, version);
+        publicationMapper.deleteById(requirePublication(snapshotId, publicationId).getId());
+        return toSnapshotDto(requireSnapshot(snapshotId), null);
+    }
+
+    /**
+     * 公開の記録を変える前に確定snapshotの版を1つ進める。画面を開いた後に誰かが
+     * 公開の記録を足した・直した・消したときは、後の人を409で断る（#1523）。
+     */
+    private void lockSnapshotVersion(Long snapshotId, Integer version) {
         DispatchMarginSnapshot snapshot = requireSnapshot(snapshotId);
-        if (request.getVersion() != null && !request.getVersion().equals(snapshot.getVersion())) {
+        if (!java.util.Objects.equals(version, snapshot.getVersion())
+                || snapshotMapper.updateById(snapshot) == 0) {
             throw BusinessException.of(409, "dispatchMargin.error.versionConflict");
         }
+    }
+
+    private DispatchMarginPublication requirePublication(Long snapshotId, Long publicationId) {
+        DispatchMarginPublication publication = publicationMapper.selectOne(
+                new LambdaQueryWrapper<DispatchMarginPublication>()
+                        .eq(DispatchMarginPublication::getTenantId, tenantId())
+                        .eq(DispatchMarginPublication::getSnapshotId, snapshotId)
+                        .eq(DispatchMarginPublication::getId, publicationId));
+        if (publication == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return publication;
+    }
+
+    private void applyPublication(DispatchMarginPublication publication,
+                                  DispatchMarginDtos.PublicationRequest request) {
         String url = trimToNull(request.getPublishedUrl());
         if (url != null && !url.startsWith("http://") && !url.startsWith("https://")) {
             throw BusinessException.of(400, "dispatchMargin.error.urlFormat");
         }
-        snapshot.setPublishedDate(request.getPublishedDate());
-        snapshot.setPublishedUrl(url);
-        snapshot.setPublishedBy(SecurityUtils.currentUserId());
-        snapshot.setPublishedByName(currentUserDisplayName());
-        if (snapshotMapper.updateById(snapshot) == 0) {
-            throw BusinessException.of(409, "dispatchMargin.error.versionConflict");
-        }
-        return toSnapshotDto(snapshotMapper.selectById(snapshotId), null);
+        publication.setPlaceType(request.getPlaceType());
+        publication.setPublishedDate(request.getPublishedDate());
+        publication.setPublishedUrl(url);
+        publication.setPublishedBy(SecurityUtils.currentUserId());
+        publication.setPublishedByName(currentUserDisplayName());
+    }
+
+    /** 確定snapshotの公開の記録（公開した日の順。日付の無い移行行は最後）。 */
+    private List<DispatchMarginDtos.PublicationDto> publicationsOf(Long snapshotId) {
+        return publicationMapper.selectList(new LambdaQueryWrapper<DispatchMarginPublication>()
+                        .eq(DispatchMarginPublication::getTenantId, tenantId())
+                        .eq(DispatchMarginPublication::getSnapshotId, snapshotId)
+                        .orderByAsc(DispatchMarginPublication::getId))
+                .stream()
+                .sorted(java.util.Comparator.comparing(DispatchMarginPublication::getPublishedDate,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .map(publication -> {
+                    DispatchMarginDtos.PublicationDto dto = new DispatchMarginDtos.PublicationDto();
+                    dto.setId(publication.getId());
+                    dto.setPlaceType(publication.getPlaceType());
+                    dto.setPublishedDate(publication.getPublishedDate());
+                    dto.setPublishedUrl(publication.getPublishedUrl());
+                    dto.setPublishedByName(publication.getPublishedByName());
+                    return dto;
+                }).toList();
     }
 
     @Override
@@ -1002,9 +1077,7 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
         dto.setConfirmedByName(snapshot.getConfirmedByName());
         dto.setConfirmedAt(snapshot.getConfirmedAt() == null ? null
                 : snapshot.getConfirmedAt().format(CONFIRMED_AT_FORMAT));
-        dto.setPublishedDate(snapshot.getPublishedDate());
-        dto.setPublishedUrl(snapshot.getPublishedUrl());
-        dto.setPublishedByName(snapshot.getPublishedByName());
+        dto.setPublications(publicationsOf(snapshot.getId()));
         dto.setVersion(snapshot.getVersion());
         // 確定後に実績や賃金が変わったら知らせる。公開した版の数字は変えない。
         dto.setSourceChanged(agg != null && !snapshot.getSourceHash().equals(sourceHash(agg)));

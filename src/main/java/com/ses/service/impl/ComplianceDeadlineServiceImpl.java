@@ -82,6 +82,7 @@ public class ComplianceDeadlineServiceImpl implements ComplianceDeadlineService 
             "DEADLINE_DISPATCH_NOTICE", "compliance.deadline.label.deadlineDispatchNotice",
             "LABOR_AGREEMENT_EXPIRED", "compliance.deadline.label.laborAgreementExpired",
             "LABOR_AGREEMENT_WAGE_YEAR_STALE", "compliance.deadline.label.laborAgreementWageYearStale",
+            "LABOR_AGREEMENT_WAGE_BELOW", "compliance.deadline.label.laborAgreementWageBelow",
             "CLIENT_TREATMENT_INFO_MISSING", "compliance.deadline.label.clientTreatmentInfoMissing",
             "DISPATCH_TREATMENT_STATEMENT_MISSING", "compliance.deadline.label.dispatchTreatmentStatementMissing");
 

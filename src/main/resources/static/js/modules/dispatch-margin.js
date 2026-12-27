@@ -432,10 +432,20 @@ const DispatchMargin = (function () {
             if (snapshot.republishNeeded) {
                 notices += '<div class="text-warning small">' + esc(t('dispatchMargin.snapshot.republish')) + '</div>';
             }
-            const published = snapshot.publishedDate
-                ? esc(snapshot.publishedDate) + (snapshot.publishedUrl
-                    ? ' <a href="' + esc(snapshot.publishedUrl) + '" target="_blank" rel="noopener">' + esc(snapshot.publishedUrl) + '</a>' : '')
-                : '-';
+            // 公開の記録は場所ごとに1行ずつ出す（#1523）。
+            const published = (snapshot.publications || []).map(function (publication) {
+                const target = snapshot.id + ',' + publication.id;
+                return '<div class="mb-2">'
+                    + '<span class="fw-semibold">' + esc(t('dispatchMargin.publication.place.' + publication.placeType)) + '</span> '
+                    + '<span class="text-nowrap">' + esc(publication.publishedDate || '-') + '</span>'
+                    + (publication.publishedUrl
+                        ? '<br><a class="text-break" href="' + esc(publication.publishedUrl) + '" target="_blank" rel="noopener">' + esc(publication.publishedUrl) + '</a>' : '')
+                    + (publication.publishedByName ? '<br>' + esc(publication.publishedByName) : '')
+                    + '<div class="d-flex gap-1 mt-1">'
+                    + '<button type="button" class="btn btn-sm btn-outline-primary" aria-label="' + esc(t('common.btn.edit')) + '" onclick="DispatchMargin.editPublication(' + target + ')"><i class="bi bi-pencil"></i></button>'
+                    + '<button type="button" class="btn btn-sm btn-outline-danger" aria-label="' + esc(t('common.btn.delete')) + '" onclick="DispatchMargin.deletePublication(' + target + ')"><i class="bi bi-trash"></i></button>'
+                    + '</div></div>';
+            }).join('') || '-';
             const base = '/api/dispatch-management/margin/snapshots/' + snapshot.id + '/export?format=';
             tbody.append('<tr>'
                 + '<td class="px-3 py-3">' + esc(snapshot.officeName) + notices + '</td>'
@@ -457,26 +467,46 @@ const DispatchMargin = (function () {
         });
     }
 
+    function findSnapshot(id) {
+        return currentSnapshots.find(function (s) { return s.id === id; });
+    }
+
     function openPublication(id) {
-        const snapshot = currentSnapshots.find(function (s) { return s.id === id; });
+        const snapshot = findSnapshot(id);
         if (!snapshot) return;
-        $('#dm-publication-id').val(snapshot.id);
+        $('#dm-publication-form')[0].reset();
+        $('#dm-publication-snapshot-id').val(snapshot.id);
+        $('#dm-publication-id').val('');
         $('#dm-publication-version').val(snapshot.version);
-        $('#dm-published-date').val(snapshot.publishedDate || '');
-        $('#dm-published-url').val(snapshot.publishedUrl || '');
         publicationModal && publicationModal.show();
     }
 
+    function editPublication(snapshotId, publicationId) {
+        const snapshot = findSnapshot(snapshotId);
+        const publication = snapshot && snapshot.publications.find(function (p) { return p.id === publicationId; });
+        if (!publication) return;
+        openPublication(snapshotId);
+        $('#dm-publication-id').val(publication.id);
+        // 種類の記録が無い移行行は未選択のままにし、選んでもらう。
+        $('#dm-publication-place').val(publication.placeType === 'UNSPECIFIED' ? '' : publication.placeType);
+        $('#dm-published-date').val(publication.publishedDate || '');
+        $('#dm-published-url').val(publication.publishedUrl || '');
+    }
+
     function savePublication() {
-        const id = $('#dm-publication-id').val();
+        const form = $('#dm-publication-form')[0];
+        if (!form.reportValidity()) return;
+        const publicationId = $('#dm-publication-id').val();
         const data = {
+            placeType: $('#dm-publication-place').val() || null,
             publishedDate: $('#dm-published-date').val() || null,
             publishedUrl: $('#dm-published-url').val() || null,
             version: Number($('#dm-publication-version').val())
         };
         $.ajax({
-            url: '/api/dispatch-management/margin/snapshots/' + id + '/publication',
-            method: 'PUT',
+            url: '/api/dispatch-management/margin/snapshots/' + $('#dm-publication-snapshot-id').val()
+                + '/publications' + (publicationId ? '/' + publicationId : ''),
+            method: publicationId ? 'PUT' : 'POST',
             contentType: 'application/json',
             data: JSON.stringify(data),
             success: function (res) {
@@ -488,7 +518,46 @@ const DispatchMargin = (function () {
                     Toast.error(res.message || t('common.msg.saveFail'));
                 }
             },
-            error: function (err) { Toast.error(errorMessage(err)); }
+            error: function (err) {
+                Toast.error(errorMessage(err));
+                if (err && err.status === 409) {
+                    publicationModal && publicationModal.hide();
+                    loadSnapshots();
+                }
+            }
+        });
+    }
+
+    function deletePublication(snapshotId, publicationId) {
+        const snapshot = findSnapshot(snapshotId);
+        if (!snapshot) return;
+        Swal.fire({
+            title: t('common.deleteConfirmTitle'),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: t('common.btn.delete'),
+            cancelButtonText: t('common.btn.cancel')
+        }).then(function (result) {
+            if (!result.isConfirmed) return;
+            $.ajax({
+                url: '/api/dispatch-management/margin/snapshots/' + snapshotId + '/publications/' + publicationId
+                    + '?version=' + snapshot.version,
+                method: 'DELETE',
+                success: function (res) {
+                    if (res.code === 200) {
+                        Toast.success(t('dispatchMargin.msg.deleted'));
+                        loadSnapshots();
+                    } else {
+                        Toast.error(res.message || t('common.msg.deleteFail'));
+                    }
+                },
+                error: function (err) {
+                    Toast.error(errorMessage(err));
+                    if (err && err.status === 409) {
+                        loadSnapshots();
+                    }
+                }
+            });
         });
     }
 
@@ -504,6 +573,8 @@ const DispatchMargin = (function () {
         calculate: calculate,
         confirm: confirm,
         openPublication: openPublication,
+        editPublication: editPublication,
+        deletePublication: deletePublication,
         savePublication: savePublication
     };
 })();

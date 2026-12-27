@@ -5,6 +5,8 @@ import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -148,6 +150,47 @@ public final class DispatchAnnualReportCalculator {
         }
         return amount.multiply(BigDecimal.ONE.add(nz(taxRatePercent).movePointLeft(2)))
                 .setScale(0, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 期間（開始日・終了日。終了日も含む）を足して1年以上か（#1521）。
+     * 重なる期間・続いている期間は1つにまとめ、空白は足さない。
+     * 月数は暦で数える。離れた期間を足すときだけ、月に満たない日数を合わせて30日で1か月とする。
+     */
+    public static boolean totalsOneYear(List<LocalDate[]> periods) {
+        List<LocalDate[]> sorted = periods.stream()
+                .filter(p -> p[0] != null && p[1] != null && !p[1].isBefore(p[0]))
+                .sorted(Comparator.comparing(p -> p[0]))
+                .toList();
+        long months = 0;
+        long days = 0;
+        boolean separated = false;
+        LocalDate start = null;
+        LocalDate next = null;
+        for (LocalDate[] period : sorted) {
+            if (next != null && !period[0].isAfter(next)) {
+                next = max(next, period[1].plusDays(1));
+                continue;
+            }
+            if (start != null) {
+                separated = true;
+                long whole = ChronoUnit.MONTHS.between(start, next);
+                months += whole;
+                days += ChronoUnit.DAYS.between(start.plusMonths(whole), next);
+            }
+            start = period[0];
+            next = period[1].plusDays(1);
+        }
+        if (start != null) {
+            long whole = ChronoUnit.MONTHS.between(start, next);
+            months += whole;
+            days += ChronoUnit.DAYS.between(start.plusMonths(whole), next);
+        }
+        return months + (separated ? days / 30 : 0) >= 12;
+    }
+
+    private static LocalDate max(LocalDate a, LocalDate b) {
+        return a.isAfter(b) ? a : b;
     }
 
     private static BigDecimal nz(BigDecimal value) {

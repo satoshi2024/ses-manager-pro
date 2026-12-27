@@ -33,6 +33,7 @@ import java.util.stream.Collectors;
  * 個人単位は同じ要員×同じ就業事業所×同じ組織単位、事業所単位は派遣先の通知
  * （t_workplace_limitation_notice）の最新が正で、無ければ全要員の派遣からの参考値。
  * 対象外（無期・60歳以上は #1021 の値から自動、他は根拠必須）もここで決める。
+ * 無期・60歳以上は今日（派遣期間の外なら端の日）で判定し、派遣の途中で変わればその日から対象外にする（#1518）。
  * 指摘（MissingLimitationDateRule）・契約詳細・帳票生成停止・保存時警告が同じ判定を使う。
  */
 @Service
@@ -73,7 +74,9 @@ public class LimitationDateService {
         }
 
         Long workplaceId = profile == null ? null : profile.getWorkplaceId();
-        List<LimitationDateCalculator.ChainContract> chainContracts = loadChainContracts(contract, profile);
+        List<ChainSource> chainSources = loadChainContracts(contract, profile);
+        List<LimitationDateCalculator.ChainContract> chainContracts =
+                chainSources.stream().map(ChainSource::chain).toList();
         LimitationDateCalculator.ChainContract target = chainContracts.stream()
                 .filter(c -> contract.getId() != null && contract.getId().equals(c.contractId()))
                 .findFirst()
@@ -94,8 +97,17 @@ public class LimitationDateService {
             dto.setWorkplaceNoticeReceivedDate(notice.getNoticeReceivedDate());
             dto.setWorkplaceNoticeExtension(Integer.valueOf(1).equals(notice.getExtensionFlag()));
         } else {
+            // 本人は今、期間制限の対象なので、今日を含む区間を起点を探す対象にする。
+            LocalDate judgeDate = ComplianceWorkerSnapshotWriter.clampToDispatch(
+                    dispatchStart, dispatchEnd, LocalDate.now());
+            List<LimitationDateCalculator.ChainContract> countable = withoutExemptPeriods(chainSources);
+            LimitationDateCalculator.ChainContract workplaceTarget = countable.stream()
+                    .filter(c -> contract.getId() != null && contract.getId().equals(c.contractId()))
+                    .filter(c -> judgeDate != null && !judgeDate.isBefore(c.start())
+                            && (c.end() == null || !judgeDate.isAfter(c.end())))
+                    .findFirst().orElse(target);
             LimitationDateCalculator.ChainResult reference =
-                    calculator.workplaceReferenceChain(target, chainContracts);
+                    calculator.workplaceReferenceChain(workplaceTarget, countable);
             dto.setWorkplaceDate(reference.date());
             dto.setWorkplaceSource(reference.date() == null ? SOURCE_NONE : SOURCE_REFERENCE);
             dto.setWorkplaceReference(reference.date() != null);
@@ -144,65 +156,103 @@ public class LimitationDateService {
     }
 
     /**
-     * 対象外の自動判定（無期・60歳以上）。該当しなければnull。
+     * 対象外の自動判定（無期・60歳以上）。基準日は asOf（派遣期間の外なら端の日）で、
+     * 帳票の無期・有期と60歳以上の別を選ぶ基準日と同じ（#1518）。該当しなければnull。
      * 雇用条件・生年月日が未登録なら推測せず、対象外にしない。
      */
-    public LimitationExemptionType automaticExemption(Contract contract, LocalDate dispatchStart) {
+    public LimitationExemptionPeriods.AutomaticExemption automaticExemption(
+            Contract contract, LocalDate dispatchStart, LocalDate dispatchEnd, LocalDate asOf) {
         if (contract == null || contract.getEngineerId() == null || dispatchStart == null) {
             return null;
         }
         List<EngineerDispatchEmployment> rows = dispatchEmploymentMapper.selectList(
                 new LambdaQueryWrapper<EngineerDispatchEmployment>()
                         .eq(EngineerDispatchEmployment::getEngineerId, contract.getEngineerId()));
-        EngineerDispatchEmployment employment = WorkerSnapshotAssembler.selectValidAt(rows, dispatchStart);
-        if (employment != null
-                && EngineerDispatchEmployment.TERM_INDEFINITE.equals(employment.getEmploymentTermType())) {
-            return LimitationExemptionType.INDEFINITE_EMPLOYMENT;
-        }
         Engineer engineer = engineerMapper.selectById(contract.getEngineerId());
-        if (engineer != null && engineer.getBirthDate() != null
-                && WorkerSnapshotAssembler.ageAt(engineer.getBirthDate(), dispatchStart) >= 60) {
-            return LimitationExemptionType.AGE_60_OR_OVER;
-        }
-        return null;
+        return LimitationExemptionPeriods.automaticAt(rows,
+                engineer == null ? null : engineer.getBirthDate(), dispatchStart, dispatchEnd,
+                ComplianceWorkerSnapshotWriter.clampToDispatch(dispatchStart, dispatchEnd, asOf));
     }
 
     private void applyExemption(LimitationAssessmentDto dto, Contract contract,
                                 ContractComplianceProfile profile, LocalDate dispatchStart) {
-        LimitationExemptionType automatic = automaticExemption(contract, dispatchStart);
+        LimitationExemptionPeriods.AutomaticExemption automatic = automaticExemption(
+                contract, dispatchStart, dto.getDispatchEndDate(), LocalDate.now());
         if (automatic != null) {
             dto.setExempt(true);
             dto.setExemptionAutomatic(true);
-            dto.setExemptionType(automatic.name());
-            dto.setExemptionLabel(automatic.labelJa());
-            dto.setExemptionBasis(automatic == LimitationExemptionType.INDEFINITE_EMPLOYMENT
-                    ? "雇用条件の登録（無期）" : "生年月日と派遣開始日（60歳以上）");
+            dto.setExemptionType(automatic.type().name());
+            dto.setExemptionLabel(automatic.type().labelJa());
+            dto.setExemptionBasis(automatic.basisJa());
+            dto.setExemptFrom(automatic.from());
+            dto.setExemptDuringDispatch(automatic.duringDispatch());
             return;
         }
         if (profile == null) {
             return;
         }
-        LimitationExemptionType manual = LimitationExemptionType.fromCode(profile.getLimitationExemptionType());
-        // 無期・60歳以上は自動判定だけを正とする。手入力だけでは対象外にしない。
-        if (manual == null || manual.automatic()) {
-            return;
-        }
-        String basis = profile.getLimitationExemptionBasis();
-        if (basis == null || basis.isBlank()) {
+        LimitationExemptionType manual = manualExemption(profile);
+        if (manual == null) {
             return;
         }
         dto.setExempt(true);
         dto.setExemptionAutomatic(false);
         dto.setExemptionType(manual.name());
         dto.setExemptionLabel(manual.labelJa());
-        dto.setExemptionBasis(basis);
+        dto.setExemptionBasis(profile.getLimitationExemptionBasis());
+    }
+
+    /** 根拠のある手入力の対象外。無期・60歳以上は自動判定だけを正とし、手入力だけでは対象外にしない。 */
+    private static LimitationExemptionType manualExemption(ContractComplianceProfile profile) {
+        LimitationExemptionType manual = profile == null ? null
+                : LimitationExemptionType.fromCode(profile.getLimitationExemptionType());
+        String basis = profile == null ? null : profile.getLimitationExemptionBasis();
+        return manual == null || manual.automatic() || basis == null || basis.isBlank() ? null : manual;
+    }
+
+    /**
+     * 事業所単位の参考値で数える派遣（#1518）。対象外の人の派遣は除き、
+     * 途中で対象外になった人は対象外になる前の日までにする。1契約が複数の区間に分かれることもある。
+     */
+    private List<LimitationDateCalculator.ChainContract> withoutExemptPeriods(
+            List<ChainSource> sources) {
+        Set<Long> engineerIds = sources.stream().map(s -> s.chain().engineerId())
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, List<EngineerDispatchEmployment>> employments = engineerIds.isEmpty() ? Map.of()
+                : dispatchEmploymentMapper.selectList(new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .in(EngineerDispatchEmployment::getEngineerId, engineerIds)).stream()
+                .collect(Collectors.groupingBy(EngineerDispatchEmployment::getEngineerId));
+        Map<Long, LocalDate> birthDates = engineerIds.isEmpty() ? Map.of()
+                : engineerMapper.selectBatchIds(engineerIds).stream()
+                .filter(e -> e.getBirthDate() != null)
+                .collect(Collectors.toMap(Engineer::getId, Engineer::getBirthDate, (a, b) -> a));
+        List<LimitationDateCalculator.ChainContract> result = new ArrayList<>();
+        for (ChainSource source : sources) {
+            LimitationDateCalculator.ChainContract c = source.chain();
+            if (source.manuallyExempt()) {
+                continue;
+            }
+            for (LimitationExemptionPeriods.Segment segment : LimitationExemptionPeriods.segments(
+                    employments.get(c.engineerId()), birthDates.get(c.engineerId()), c.start(), c.end())) {
+                if (segment.type() == null) {
+                    result.add(new LimitationDateCalculator.ChainContract(c.contractId(), c.engineerId(),
+                            c.contractType(), c.status(), segment.from(), segment.to(), c.customerId(),
+                            c.workplaceId(), c.workplaceUnitId(), c.organizationUnit()));
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 数える候補の契約と、手入力の理由で契約全体が対象外か。 */
+    private record ChainSource(LimitationDateCalculator.ChainContract chain, boolean manuallyExempt) {
     }
 
     /**
      * 数える候補の契約を集める。個人単位用に同じ要員の契約、事業所単位の参考値用に
      * 同じ就業事業所のprofileを持つ契約（全要員）を合わせる。
      */
-    private List<LimitationDateCalculator.ChainContract> loadChainContracts(
+    private List<ChainSource> loadChainContracts(
             Contract contract, ContractComplianceProfile profile) {
         Map<Long, Contract> contractsById = new LinkedHashMap<>();
         if (contract.getId() != null) {
@@ -260,14 +310,14 @@ public class LimitationDateService {
                 : workplaceUnitMapper.selectBatchIds(unitIds).stream()
                 .collect(Collectors.toMap(WorkplaceUnit::getId, u -> u, (a, b) -> a));
 
-        List<LimitationDateCalculator.ChainContract> result = new ArrayList<>();
+        List<ChainSource> result = new ArrayList<>();
         for (Contract c : contractsById.values()) {
             ContractComplianceProfile p = profilesByContract.get(c.getId());
             Workplace workplace = p == null || p.getWorkplaceId() == null
                     ? null : workplaces.get(p.getWorkplaceId());
             WorkplaceUnit unit = p == null || p.getWorkplaceUnitId() == null
                     ? null : units.get(p.getWorkplaceUnitId());
-            result.add(toChainContract(c, p, workplace, unit));
+            result.add(new ChainSource(toChainContract(c, p, workplace, unit), manualExemption(p) != null));
         }
         return result;
     }

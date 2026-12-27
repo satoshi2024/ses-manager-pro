@@ -284,6 +284,9 @@ class ComposedMessageKeyCoverageTest {
         registry.put("dispatch-records.js|dispatchRecord.measure.", Entry.domain(
                 Set.of("DIRECT_HIRE_REQUEST", "NEW_DISPATCH_DESTINATION", "INDEFINITE_EMPLOYMENT_SOURCE",
                         "CONTINUED_EMPLOYMENT_TRAINING", "PLANNED_INTRODUCTION_DISPATCH", "OTHER_MEASURE"), "t_employment_stability_history.measure_type の CHECK（V244）"));
+        registry.put("dispatch-margin.js|dispatchMargin.publication.place.", Entry.domain(
+                Set.of("COMPANY_SITE", "JINZAI_SERVICE_SITE", "OTHER", "UNSPECIFIED"),
+                "DispatchMarginPublication.PLACE_*（UNSPECIFIEDはV280で移した行だけ）"));
         registry.put("dispatch-margin.js|dispatchMargin.wage.source.", Entry.domain(Set.of("CSV", "MANUAL", "FREEE"),
                 "DispatchWageMonthly の SOURCE_*"));
         registry.put("dispatch-report.js|dispatchReport.manual.", Entry.domain(Set.of("allWorkers", "contractingSales", "overseasWorkers",
@@ -591,6 +594,9 @@ class ComposedMessageKeyCoverageTest {
                         "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE"),
                 "contract-compliance.js の itemFallbacks（#1080。未知のコードはコードそのものへfallbackする）",
                 "itemFallbacks[itemCode] || itemCode"));
+        registry.put("contract-compliance.js|compliance.finding.clientNoticeChange.", Entry.domainWith(
+                Set.of("EMPLOYMENT_TERM", "AGE_OVER_60"),
+                "WorkerSnapshotAssembler.clientNoticeChanges", "changeFallbacks[itemCode] || itemCode"));
         registry.put("contract-compliance.js|cpp.limitation.exemptionLabel.", Entry.domain(
                 Set.of("INDEFINITE_EMPLOYMENT", "AGE_60_OR_OVER", "FIXED_TERM_PROJECT",
                         "LOW_FREQUENCY_WORK", "CHILDCARE_CARE_LEAVE_SUBSTITUTE"),

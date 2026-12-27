@@ -58,4 +58,19 @@ public class LaborAgreementApiController {
                                                             @RequestParam("file") MultipartFile file) {
         return ApiResult.success(laborAgreementService.uploadAgreementFile(id, file));
     }
+
+    /** 一般賃金の年度ごとの確認の記録（#1519）。確認書PDFは任意（付くまで確認済みにならない）。 */
+    @PostMapping("/{id}/wage-checks")
+    public ApiResult<LaborAgreementDto> recordWageCheck(
+            @PathVariable Long id,
+            @RequestParam("fiscalYear") Integer fiscalYear,
+            @RequestParam("confirmedDate")
+            @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate confirmedDate,
+            @RequestParam("result") String result,
+            @RequestParam(value = "file", required = false) MultipartFile file) {
+        return ApiResult.success(
+                laborAgreementService.recordWageCheck(id, fiscalYear, confirmedDate, result, file));
+    }
 }

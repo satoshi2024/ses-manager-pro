@@ -176,7 +176,7 @@ final class UploadsVerification {
         boolean recorded = reference.kind() != Kind.DOCUMENT && documents.contains(name);
         switch (reference.kind()) {
             case STORED -> stored.add(name);
-            case DOCUMENT, LABOR_AGREEMENT, CLIENT_TREATMENT, TREATMENT_MATERIAL -> documents.add(name);
+            case DOCUMENT, LABOR_AGREEMENT, LABOR_AGREEMENT_WAGE_CHECK, CLIENT_TREATMENT, TREATMENT_MATERIAL -> documents.add(name);
             case CONTRACT, CONTRACT_SIGNED, CONTRACT_CERTIFICATE -> contracts.add(String.valueOf(contractPath(name)));
             default -> {
                 // 業務の表。孤児の清掃と同じく、file 名として守る
@@ -205,7 +205,7 @@ final class UploadsVerification {
         try {
             return switch (reference.kind()) {
                 case STORED -> storedProblem(name, "PUBLISHED".equals(reference.state()));
-                case DOCUMENT, LABOR_AGREEMENT, CLIENT_TREATMENT, TREATMENT_MATERIAL -> documentProblem(reference, name);
+                case DOCUMENT, LABOR_AGREEMENT, LABOR_AGREEMENT_WAGE_CHECK, CLIENT_TREATMENT, TREATMENT_MATERIAL -> documentProblem(reference, name);
                 case CONTRACT, CONTRACT_SIGNED, CONTRACT_CERTIFICATE -> {
                     String path = contractPath(name);
                     yield path == null ? Problem.NAME : contentProblem(resolve(path), reference);

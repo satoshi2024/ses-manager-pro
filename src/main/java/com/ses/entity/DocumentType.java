@@ -29,7 +29,7 @@ public class DocumentType extends BaseEntity {
 
     /**
      * 起算日ルール。
-     * TRANSACTION_DATE / SIGNED_AT / CLOSED_AT / DISPATCH_END
+     * TRANSACTION_DATE / SIGNED_AT / CLOSED_AT / DISPATCH_END / RESIGNATION_DATE
      */
     private String retentionStartRule;
 

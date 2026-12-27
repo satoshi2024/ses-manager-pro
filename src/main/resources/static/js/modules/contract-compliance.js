@@ -159,7 +159,7 @@ const ContractCompliance = (function () {
                 // 自動判定の根拠はサーバの日本語文ではなく理由から画面の言語で出す（#1235）。
                 // 保存時はサーバが自動判定の根拠で上書きするため、表示文を送り返しても問題ない。
                 $('#cpp-limitationExemptionBasis').val(
-                    automaticExemptionBasis(assessment.exemptionType) || assessment.exemptionBasis);
+                    automaticExemptionBasis(assessment) || assessment.exemptionBasis);
             }
         }
         renderLimitationAssessment();
@@ -482,10 +482,12 @@ const ContractCompliance = (function () {
         DEADLINE_DISPATCH_NOTICE: { key: 'cpp.finding.code.deadlineDispatchNotice', fallback: '派遣先通知書の交付期限までに交付記録がありません' },
         RISK_WORK_OUTSIDE_PERIOD: { key: 'cpp.finding.code.riskWorkOutsidePeriod', fallback: '契約期間外の稼働記録があります' },
         LABOR_AGREEMENT_EXPIRED: { key: 'compliance.finding.laborAgreementExpired', fallback: '使う労使協定の有効期間が終わっています' },
-        LABOR_AGREEMENT_WAGE_YEAR_STALE: { key: 'compliance.finding.laborAgreementWageYearStale', fallback: '労使協定の一般賃金の年度が前年度以前です' },
+        LABOR_AGREEMENT_WAGE_YEAR_STALE: { key: 'compliance.finding.laborAgreementWageYearStale', fallback: '労使協定の一般賃金の確認が済んでいません（{0}年度）' },
+        LABOR_AGREEMENT_WAGE_BELOW: { key: 'compliance.finding.laborAgreementWageBelow', fallback: '労使協定の賃金が一般賃金を下回ると記録されています（{0}年度）。協定の締結し直しが必要です' },
         CLIENT_TREATMENT_INFO_MISSING: { key: 'compliance.finding.clientTreatmentInfoMissing', fallback: '派遣先待遇情報がまだありません' },
         DISPATCH_TREATMENT_STATEMENT_MISSING: { key: 'compliance.finding.dispatchTreatmentStatementMissing', fallback: '派遣時の待遇明示書がまだ交付されていません' },
         MISSING_WORKER_EMPLOYMENT: { key: 'compliance.finding.missingWorkerEmployment', fallback: '派遣労働者の雇用条件が未登録です（不足項目: {0}）' },
+        CLIENT_NOTICE_CHANGE_REQUIRED: { key: 'compliance.finding.clientNoticeChangeRequired', fallback: '派遣先へ通知した内容が変わりました（{0}）。派遣先通知書を作り直して交付してください' },
         BP_WORKER_DISPATCH: { key: 'compliance.finding.bpWorkerDispatch', fallback: '派遣できるのは自社で雇用している人だけです（BP所属の要員は派遣できません）' }
     };
 
@@ -523,6 +525,18 @@ const ContractCompliance = (function () {
                     itemFallbacks[itemCode] || itemCode);
             }).join('、');
         }
+        // 一般賃金の指摘（#1519）は fingerprint の末尾の年度を出す。
+        if (finding.code === 'LABOR_AGREEMENT_WAGE_YEAR_STALE' || finding.code === 'LABOR_AGREEMENT_WAGE_BELOW') {
+            return fingerprint.split(':')[2] || '';
+        }
+        // 変更通知が要る項目（#1518）も fingerprint の項目コードから名前へ直す。
+        if (finding.code === 'CLIENT_NOTICE_CHANGE_REQUIRED' && fingerprint) {
+            const changeFallbacks = { EMPLOYMENT_TERM: '無期・有期の別', AGE_OVER_60: '60歳以上の別' };
+            return fingerprint.split(',').filter(Boolean).map(function (itemCode) {
+                return SES.i18n.t('compliance.finding.clientNoticeChange.' + itemCode,
+                    changeFallbacks[itemCode] || itemCode);
+            }).join('、');
+        }
         return '';
     }
 
@@ -532,6 +546,10 @@ const ContractCompliance = (function () {
             return SES.i18n.t('cpp.finding.code.unknown', 'コンプライアンス指摘');
         }
         const target = findingTargetLabel(finding);
+        if (finding.code === 'CLIENT_NOTICE_CHANGE_REQUIRED' && !target) {
+            return SES.i18n.t('compliance.finding.clientNoticeChangeRequired.masked',
+                '派遣先へ通知した内容が変わりました。派遣先通知書を作り直して交付してください');
+        }
         const label = SES.i18n.t(entry.key, [target], entry.fallback);
         // {0} の無い文言や対象不明のときは末尾の空括弧・プレースホルダーを残さない。
         return label.replace(/\s*[（(]\s*[）)]\s*$/, '').replace(/\{\d+\}/g, '').trim();
@@ -604,12 +622,18 @@ const ContractCompliance = (function () {
     }
 
     // 自動判定（無期・60歳以上）の根拠文（画面の言語。#1235）。
-    function automaticExemptionBasis(type) {
+    function automaticExemptionBasis(assessment) {
+        const type = assessment.exemptionType;
+        const during = assessment.exemptDuringDispatch;
         if (type === 'INDEFINITE_EMPLOYMENT') {
-            return SES.i18n.t('cpp.limitation.exemptionBasis.indefinite', '雇用条件の登録（無期）');
+            return during
+                ? SES.i18n.t('cpp.limitation.exemptionBasis.indefiniteDuring', '雇用条件の登録（派遣の途中で無期）')
+                : SES.i18n.t('cpp.limitation.exemptionBasis.indefinite', '雇用条件の登録（無期）');
         }
         if (type === 'AGE_60_OR_OVER') {
-            return SES.i18n.t('cpp.limitation.exemptionBasis.age60', '生年月日と派遣開始日（60歳以上）');
+            return during
+                ? SES.i18n.t('cpp.limitation.exemptionBasis.age60During', '生年月日（派遣の途中で60歳以上）')
+                : SES.i18n.t('cpp.limitation.exemptionBasis.age60', '生年月日と派遣開始日（60歳以上）');
         }
         return null;
     }
@@ -629,7 +653,7 @@ const ContractCompliance = (function () {
             // 理由・根拠はサーバの日本語文ではなく理由コードから画面の言語で出す（#1235）。
             // 手入力の根拠（自動判定でないもの）は利用者の入力なので原文のまま出す。
             const reason = exemptionLabel(a.exemptionType) || a.exemptionLabel || a.exemptionType || '';
-            const basis = (a.exemptionAutomatic && automaticExemptionBasis(a.exemptionType))
+            const basis = (a.exemptionAutomatic && automaticExemptionBasis(a))
                 || a.exemptionBasis;
             lines.push(reason
                 ? SES.i18n.t('cpp.limitation.exempt', [reason],
@@ -638,6 +662,10 @@ const ContractCompliance = (function () {
             if (basis) {
                 lines.push(SES.i18n.t('cpp.limitation.exemptionBasisLine', [basis],
                     '根拠: ' + basis));
+            }
+            if (a.exemptDuringDispatch && a.exemptFrom) {
+                lines.push(SES.i18n.t('cpp.limitation.exemptFrom', [a.exemptFrom],
+                    '対象外になった日: ' + a.exemptFrom));
             }
             box.html(lines.map(function (line) {
                 return '<div>' + SES.escapeHtml(line) + '</div>';

@@ -26,6 +26,19 @@ public interface LaborAgreementService {
     LaborAgreementDto uploadAgreementFile(Long id, MultipartFile file);
 
     /**
+     * 一般賃金の年度ごとの確認を記録する（#1519）。追記だけで、同じ年度は新しい記録を使う。
+     * 確認書PDFは後から付けてもよいが、付くまでその年度は確認済みにならない。
+     */
+    LaborAgreementDto recordWageCheck(Long id, Integer fiscalYear, LocalDate confirmedDate, String result,
+                                      MultipartFile file);
+
+    /**
+     * 次の4月1日をまたぐ協定で次の年度の一般賃金の確認が済んでいなければ、
+     * 4月1日の90・60・30日前にHRへ通知する（#1519。重複なし）。戻り値は送った通知の件数。
+     */
+    int notifyWageYearChecks(LocalDate today);
+
+    /**
      * 終わる90・60・30日前の協定をHRへ通知する（重複なし）。
      * 通知生成の入口から日次で呼ぶ。戻り値は送った通知の件数。
      */
