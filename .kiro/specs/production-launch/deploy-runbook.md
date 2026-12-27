@@ -64,7 +64,7 @@
   - 苦情の処理日: `V254__complaint_processed_on.sql`（#1102）。
   - 均等・均衡待遇: `V246__labor_agreement_treatment_statements.sql`（労使協定台帳 `m_labor_agreement`、派遣先待遇情報 `t_client_treatment_info`、待遇の説明記録 `t_treatment_explanation_history`（追記専用。更新・削除を拒む trigger 2件）の新設。profile/snapshot/雇用条件/交付記録への列追加と、明示書2種・労使協定書・派遣先待遇情報・待遇説明資料の文書種別（保存3年は初期値）と catalog 行の追加。待遇方式の旧自由入力文字は変更しない。#1026）。
   - 一般賃金の年度の確認: `V278__labor_agreement_wage_check.sql`（`m_labor_agreement.concluded_wage_fiscal_year` の追加と既存行の埋め戻し、確認記録 `t_labor_agreement_wage_check` の新設。#1519）。
-  - 待遇の書類の保存の起算: `V279__treatment_document_retention_start.sql`（明示書2種・待遇説明資料の起算を退職日・派遣の終わりへ変え、登録済みの文書の保存期限を直す。在職中・派遣中は空に戻し、終わっているものは終わりの日＋3年と今の期限の遅い方。廃棄済み・取消済みは変えない。#1520）。
+  - 待遇の書類の保存の起算: `V279__treatment_document_retention_start.sql`（明示書2種・待遇説明資料の保存を退職日から5年へ変え、登録済みの文書の保存期限を直す。在職中は空に戻し、退職済みは退職日＋5年と今の期限の遅い方。廃棄済み・取消済みは変えない。#1520）。
   - マージン率等の公開の記録: `V280__dispatch_margin_publication.sql`（公開の記録 `t_dispatch_margin_publication` の新設と、`t_dispatch_margin_snapshot` の既存の公開日・URLの移行。種類は推測せず「種類の記録なし」とする。元の列は残すがアプリは使わない。#1523）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 

@@ -54,18 +54,18 @@ class FlywayV280DispatchComplianceFollowupMySqlTest {
             statement.executeUpdate(wageCheck("EQUAL_OR_ABOVE"));
             assertThrows(SQLException.class, () -> statement.executeUpdate(wageCheck("UNKNOWN")));
 
-            // V279: 起算の規則
-            assertEquals(List.of("DISPATCH_END", "RESIGNATION_DATE", "RESIGNATION_DATE"), query(statement,
-                    "SELECT retention_start_rule FROM m_document_type WHERE code IN "
+            // V279: 起算の規則と年数
+            assertEquals(List.of("RESIGNATION_DATE:5", "RESIGNATION_DATE:5", "RESIGNATION_DATE:5"), query(statement,
+                    "SELECT CONCAT(retention_start_rule, ':', retention_years) FROM m_document_type WHERE code IN "
                             + "('DISPATCH_TREATMENT_STATEMENT', 'HIRING_TREATMENT_STATEMENT', "
                             + "'TREATMENT_EXPLANATION_MATERIAL') ORDER BY code"));
             assertEquals(List.of(
                     "990280:null",          // 在職中の雇入れ時明示書
-                    "990281:2028-03-31",    // 退職日 2025-03-31 の3年後
+                    "990281:2030-03-31",    // 退職日 2025-03-31 の5年後
                     "990282:2035-01-01",    // 今の期限のほうが遅い
                     "990283:2029-06-01",    // 廃棄済みは変えない
-                    "990284:null",          // 派遣中の派遣時明示書
-                    "990285:2028-06-30",    // 派遣の終わり 2025-06-30 の3年後
+                    "990284:null",          // 在職中の派遣時明示書
+                    "990285:2030-03-31",    // 派遣時明示書も退職日 2025-03-31 の5年後
                     "990286:2029-06-01"),   // 別の種別は変えない
                     query(statement, "SELECT CONCAT(id, ':', COALESCE(retention_until, 'null')) "
                             + "FROM t_document WHERE id BETWEEN 990280 AND 990286 ORDER BY id"));
@@ -110,37 +110,22 @@ class FlywayV280DispatchComplianceFollowupMySqlTest {
                 + "(id, tenant_id, full_name, employment_type, status, resigned_at) VALUES "
                 + "(990280, 'default', '架空要員V280在職', '正社員', 'Bench', NULL), "
                 + "(990281, 'default', '架空要員V280退職', '正社員', 'Bench', '2025-03-31')");
-        statement.executeUpdate("INSERT INTO m_customer (id, company_name) VALUES (990280, '架空顧客V280')");
-        statement.executeUpdate("INSERT INTO t_project (id, project_name, customer_id) "
-                + "VALUES (990280, '架空案件V280', 990280)");
-        statement.executeUpdate("INSERT INTO t_contract "
-                + "(id, tenant_id, engineer_id, project_id, customer_id, contract_type, start_date, end_date, status, "
-                + "selling_price, cost_price) VALUES "
-                + "(990280, 'default', 990280, 990280, 990280, '派遣', '2025-04-01', '2099-03-31', '稼動中', 100, 50), "
-                + "(990281, 'default', 990281, 990280, 990280, '派遣', '2024-07-01', '2025-06-30', '終了', 100, 50)");
-        document(statement, 990280, "HIRING_TREATMENT_STATEMENT", "CONFIRMED", "2029-06-01", 990280, null);
-        document(statement, 990281, "TREATMENT_EXPLANATION_MATERIAL", "CONFIRMED", "2027-06-01", 990281, null);
-        document(statement, 990282, "HIRING_TREATMENT_STATEMENT", "AMENDED", "2035-01-01", 990281, null);
-        document(statement, 990283, "HIRING_TREATMENT_STATEMENT", "DISPOSED", "2029-06-01", 990280, null);
-        document(statement, 990284, "DISPATCH_TREATMENT_STATEMENT", "CONFIRMED", "2029-06-01", 990280, 990280L);
-        document(statement, 990285, "DISPATCH_TREATMENT_STATEMENT", "CONFIRMED", "2027-06-01", 990281, 990281L);
-        document(statement, 990286, "LABOR_AGREEMENT", "CONFIRMED", "2029-06-01", 990280, null);
+        document(statement, 990280, "HIRING_TREATMENT_STATEMENT", "CONFIRMED", "2029-06-01", 990280);
+        document(statement, 990281, "TREATMENT_EXPLANATION_MATERIAL", "CONFIRMED", "2027-06-01", 990281);
+        document(statement, 990282, "HIRING_TREATMENT_STATEMENT", "AMENDED", "2035-01-01", 990281);
+        document(statement, 990283, "HIRING_TREATMENT_STATEMENT", "DISPOSED", "2029-06-01", 990280);
+        document(statement, 990284, "DISPATCH_TREATMENT_STATEMENT", "CONFIRMED", "2029-06-01", 990280);
+        document(statement, 990285, "DISPATCH_TREATMENT_STATEMENT", "CONFIRMED", "2027-06-01", 990281);
+        document(statement, 990286, "LABOR_AGREEMENT", "CONFIRMED", "2029-06-01", 990280);
     }
 
     private static void document(Statement statement, long id, String type, String status, String until,
-                                 long engineerId, Long contractId) throws SQLException {
+                                 long engineerId) throws SQLException {
         statement.executeUpdate("INSERT INTO t_document "
                 + "(id, document_no, document_type, direction, status, retention_until) VALUES "
                 + "(" + id + ", 'V280-" + id + "', '" + type + "', 'ISSUED', '" + status + "', '" + until + "')");
         statement.executeUpdate("INSERT INTO t_document_link (document_id, target_type, target_id) "
                 + "VALUES (" + id + ", 'ENGINEER', " + engineerId + ")");
-        if (contractId != null) {
-            statement.executeUpdate("INSERT INTO t_document_version "
-                    + "(document_id, version_no, storage_key, original_name, sha256, source_type, "
-                    + "business_key, version_discriminator) VALUES (" + id + ", 1, 'v280-" + id
-                    + "', 'v280.pdf', '" + "0".repeat(64) + "', 'COMPLIANCE_DELIVERY_RENDITION', "
-                    + "'COMPLIANCE:" + contractId + ":DISPATCH_TREATMENT_STATEMENT:v1', 'v1')");
-        }
     }
 
     private static void insertSnapshots(Statement statement) throws SQLException {

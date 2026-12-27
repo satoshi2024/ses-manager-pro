@@ -87,7 +87,7 @@ public class TreatmentComplianceRule extends AbstractComplianceRule {
     /**
      * 一般賃金の年度の指摘（#1519）。協定の年度の欄ではなく年度ごとの確認の記録で決める。
      * 今の年度が未確認（確認書が無い場合を含む）なら確認を、下回ると記録されていれば締結し直しを促す。
-     * 次の年度を下回ると分かったときは、4月1日を待たずに出す。
+     * 次の年度を下回ると分かったときは、4月1日を待たずに出す。期限は適用の前日の3月31日。
      */
     private void addWageYearFinding(List<ComplianceFinding> findings, Contract contract,
                                     ComplianceRuleContext context, LaborAgreement agreement, LocalDate today) {
@@ -110,7 +110,7 @@ public class TreatmentComplianceRule extends AbstractComplianceRule {
                         nextApril1.getYear()) == LaborAgreementWageYear.Status.BELOW) {
             findings.add(finding(context, CODE_WAGE_BELOW, contract.getId(),
                     "AGREEMENT:" + agreement.getId() + ":" + nextApril1.getYear(),
-                    nextApril1, String.valueOf(nextApril1.getYear())));
+                    nextApril1.minusDays(1), String.valueOf(nextApril1.getYear())));
         }
     }
 }

@@ -102,11 +102,9 @@ public class DocumentServiceImpl implements DocumentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
 
-    private static final String DISPATCH_TREATMENT_STATEMENT = "DISPATCH_TREATMENT_STATEMENT";
-
     /** 退職の日から保存期間を数える待遇の書類（#1520）。 */
     private static final Set<String> RESIGNATION_BASED_TREATMENT_TYPES =
-            Set.of("HIRING_TREATMENT_STATEMENT", "TREATMENT_EXPLANATION_MATERIAL");
+            Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT", "TREATMENT_EXPLANATION_MATERIAL");
 
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
@@ -976,35 +974,6 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 confirmIfDraftLocked(doc);
             }
         }
-        refreshDispatchTreatmentRetention(tenantId, contractId);
-    }
-
-    /**
-     * 派遣時の待遇明示書の保存期限を、契約の今の終了日に合わせる（#1520）。
-     * 派遣中（終了日が今日以後・未登録）へ戻った契約は期限を空に戻し、終わった契約は終了日から計算する。
-     * 計算した期限が今の期限より早いときは今の期限を残す。
-     */
-    private void refreshDispatchTreatmentRetention(String tenantId, Long contractId) {
-        String keyPrefix = "COMPLIANCE:" + contractId + ":" + DISPATCH_TREATMENT_STATEMENT + ":";
-        java.util.Set<Long> documentIds = new java.util.TreeSet<>();
-        for (DocumentVersion version : documentVersionMapper.selectList(new LambdaQueryWrapper<DocumentVersion>()
-                .eq(DocumentVersion::getTenantId, tenantId)
-                .eq(DocumentVersion::getSourceType, "COMPLIANCE_DELIVERY_RENDITION")
-                .in(DocumentVersion::getBusinessKey,
-                        keyPrefix + "FULL", keyPrefix + "MASK", keyPrefix + "LIMITED"))) {
-            documentIds.add(version.getDocumentId());
-        }
-        for (Long documentId : documentIds) {
-            Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
-                    .eq(Document::getId, documentId)
-                    .eq(Document::getTenantId, tenantId)
-                    .eq(Document::getDocumentType, DISPATCH_TREATMENT_STATEMENT)
-                    .in(Document::getStatus, "CONFIRMED", "AMENDED")
-                    .last("FOR UPDATE"));
-            if (doc != null) {
-                applyTreatmentRetention(doc, computeRetentionUntil(doc));
-            }
-        }
     }
 
     /**
@@ -1497,7 +1466,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         for (DocumentLink link : links) {
             Document doc = documentMapper.selectById(link.getDocumentId());
             if (doc != null && RESIGNATION_BASED_TREATMENT_TYPES.contains(doc.getDocumentType())) {
-                // 雇入れ時の待遇明示書・待遇の説明資料も退職の日から数える（#1520）。
+                // 雇入れ時・派遣時の待遇明示書と待遇の説明資料も退職の日から数える（#1520）。
                 if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
                     applyTreatmentRetention(doc, resignedAt == null ? null
                             : retentionUntilFrom(doc.getDocumentType(), resignedAt));
@@ -1519,27 +1488,6 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 ? null : startDate.plusYears(docType.getRetentionYears());
     }
 
-    /**
-     * 派遣時の待遇明示書の起算日（#1520）。契約の終了日を返し、派遣中（終了日が今日以後・未登録）は null。
-     * 契約は版の業務キーからたどる（文書のリンクは本人の要員だけを指すため）。
-     */
-    private LocalDate dispatchTreatmentEndDate(Document doc) {
-        String key = documentVersionMapper.findComplianceRenditionBusinessKeyForUpdate(
-                doc.getTenantId(), doc.getId());
-        String[] parts = key == null ? new String[0] : key.split(":");
-        if (parts.length != 4 || !"COMPLIANCE".equals(parts[0])
-                || !DISPATCH_TREATMENT_STATEMENT.equals(parts[2]) || contractMapper == null) {
-            return null;
-        }
-        com.ses.entity.Contract contract = contractMapper.selectById(Long.valueOf(parts[1]));
-        if (contract == null || doc.getTenantId() == null
-                || !doc.getTenantId().equals(contract.getTenantId())
-                || contract.getEndDate() == null || !contract.getEndDate().isBefore(LocalDate.now())) {
-            return null;
-        }
-        return contract.getEndDate();
-    }
-
     LocalDate computeRetentionUntil(Document doc) {
         DocumentType docType = documentTypeMapper.selectActiveByCode(doc.getDocumentType());
         if (docType == null || docType.getRetentionYears() == null) {
@@ -1552,7 +1500,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             // 署名済PDF・合意締結証明書（SIGNED_AT）も取引日（署名日として登録される）から起算する。
             startDate = doc.getTransactionDate();
         } else if ("RESIGNATION_DATE".equals(rule)) {
-            // 労働条件通知書（#1258）と雇入れ時の待遇明示書・説明資料（#1520）: 起算は退職の日。在職中は期限が空のままで、
+            // 労働条件通知書（#1258）と待遇明示書2種・待遇の説明資料（#1520）: 起算は退職の日。在職中は期限が空のままで、
             // 今の作りどおり廃棄の申請が拒まれる。
             // linkはlocking readで読む（#1471。登録直後はsnapshotで見えない）。
             Long engineerId = linkedTargetIdForUpdate(doc.getId(), "ENGINEER");
@@ -1563,9 +1511,6 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     startDate = engineer.getResignedAt();
                 }
             }
-        } else if (DISPATCH_TREATMENT_STATEMENT.equals(doc.getDocumentType())
-                && "DISPATCH_END".equals(rule)) {
-            startDate = dispatchTreatmentEndDate(doc);
         } else if ("CLOSED_AT".equals(rule) || "DISPATCH_END".equals(rule)) {
             // 契約書（CLOSED_AT・#1470）と派遣の法定帳票（DISPATCH_END）は
             // リンク先契約の終了日から起算する。終了日が未登録の契約は未確定のまま

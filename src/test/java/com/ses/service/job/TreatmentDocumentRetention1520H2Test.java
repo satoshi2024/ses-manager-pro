@@ -24,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * #1520: 待遇の書類の保存期間を退職・派遣の終わりから数える。起算日が決まるまで期限は空で、
- * 作ってから3年たっても廃棄の候補に出ない。
+ * #1520: 待遇の書類の保存期間を退職の日から5年とする。起算日が決まるまで期限は空で、
+ * 作ってから5年たっても派遣が終わっても廃棄の候補に出ない。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -53,9 +53,9 @@ class TreatmentDocumentRetention1520H2Test {
     }
 
     @Test
-    void 在職中は作ってから3年たっても候補に出ず退職日から3年の期限が入る() {
+    void 在職中は作ってから5年たっても候補に出ず退職日から5年の期限が入る() {
         long engineerId = insertEngineer();
-        LocalDate created = today.minusYears(4);
+        LocalDate created = today.minusYears(6);
         long hiring = insertDocument(HIRING, "DRAFT", created, engineerId);
         long material = insertDocument(MATERIAL, "DRAFT", created, engineerId);
         long agreement = insertDocument("LABOR_AGREEMENT", "DRAFT", created, engineerId);
@@ -75,8 +75,8 @@ class TreatmentDocumentRetention1520H2Test {
 
         LocalDate resignedAt = today.minusMonths(1);
         documentService.refreshLaborNoticeRetention(engineerId, resignedAt);
-        assertEquals(resignedAt.plusYears(3), retentionUntil(hiring));
-        assertEquals(resignedAt.plusYears(3), retentionUntil(material));
+        assertEquals(resignedAt.plusYears(5), retentionUntil(hiring));
+        assertEquals(resignedAt.plusYears(5), retentionUntil(material));
 
         // 復職したら空に戻す。
         documentService.refreshLaborNoticeRetention(engineerId, null);
@@ -87,18 +87,18 @@ class TreatmentDocumentRetention1520H2Test {
     @Test
     void 退職済みで期限が空の書類はjobが補い今より早い期限にはしない() {
         long engineerId = insertEngineer();
-        LocalDate resignedAt = today.minusYears(4);
+        LocalDate resignedAt = today.minusYears(6);
         jdbc.update("UPDATE t_engineer SET resigned_at = ? WHERE id = ?",
                 java.sql.Date.valueOf(resignedAt), engineerId);
-        long expired = insertDocument(HIRING, "CONFIRMED", today.minusYears(5), engineerId);
-        long later = insertDocument(MATERIAL, "CONFIRMED", today.minusYears(5), engineerId);
+        long expired = insertDocument(HIRING, "CONFIRMED", today.minusYears(7), engineerId);
+        long later = insertDocument(MATERIAL, "CONFIRMED", today.minusYears(7), engineerId);
         LocalDate keep = today.plusYears(1);
         setRetention(later, keep);
-        long disposed = insertDocument(HIRING, "DISPOSED", today.minusYears(5), engineerId);
+        long disposed = insertDocument(HIRING, "DISPOSED", today.minusYears(7), engineerId);
 
         runJob();
 
-        assertEquals(resignedAt.plusYears(3), retentionUntil(expired));
+        assertEquals(resignedAt.plusYears(5), retentionUntil(expired));
         assertEquals(1, disposalRequests(expired), "期限を過ぎたので候補に出る");
         assertEquals(keep, retentionUntil(later));
         documentService.refreshLaborNoticeRetention(engineerId, resignedAt);
@@ -107,40 +107,31 @@ class TreatmentDocumentRetention1520H2Test {
     }
 
     @Test
-    void 派遣時の明示書は派遣中は空で終わると終了日から3年になり延長に追随する() {
+    void 派遣時の明示書は派遣が終わっても在職中は空で退職日から5年になる() {
         long engineerId = insertEngineer();
-        long contractId = insertContract(engineerId, today.plusMonths(3));
-        long document = insertDocument(DISPATCH, "DRAFT", today.minusYears(4), engineerId);
-        insertRendition(document, contractId, "FULL");
+        long contractId = insertContract(engineerId, today.minusYears(6));
+        long document = insertDocument(DISPATCH, "DRAFT", today.minusYears(7), engineerId);
 
         runJob();
         assertEquals("CONFIRMED", status(document));
-        assertNull(retentionUntil(document), "終了予定日が決まっていても派遣中は空");
+        assertNull(retentionUntil(document), "派遣が終わって5年を過ぎても在職中は空");
         assertEquals(0, disposalRequests(document));
-
-        LocalDate ended = today.minusDays(1);
-        endContract(contractId, ended);
-        runJob();
-        assertEquals(ended.plusYears(3), retentionUntil(document));
-
-        // 終わった契約を延ばして派遣中へ戻すと空に戻る。
-        endContract(contractId, today);
         documentService.extendContractDocumentRetention(tenant, contractId);
-        assertNull(retentionUntil(document), "終了日の当日までは派遣中");
+        assertNull(retentionUntil(document), "契約の終了日の変更では動かない");
 
-        endContract(contractId, today.minusMonths(6));
-        documentService.extendContractDocumentRetention(tenant, contractId);
-        assertEquals(today.minusMonths(6).plusYears(3), retentionUntil(document));
-        endContract(contractId, today.minusMonths(2));
-        documentService.extendContractDocumentRetention(tenant, contractId);
-        assertEquals(today.minusMonths(2).plusYears(3), retentionUntil(document), "後ろへ動く");
-        endContract(contractId, today.minusMonths(8));
-        documentService.extendContractDocumentRetention(tenant, contractId);
-        assertEquals(today.minusMonths(2).plusYears(3), retentionUntil(document), "早くはしない");
+        LocalDate resignedAt = today.minusMonths(2);
+        documentService.refreshLaborNoticeRetention(engineerId, resignedAt);
+        assertEquals(resignedAt.plusYears(5), retentionUntil(document));
+        documentService.refreshLaborNoticeRetention(engineerId, resignedAt.minusMonths(6));
+        assertEquals(resignedAt.plusYears(5), retentionUntil(document), "早くはしない");
 
-        // 本人の退職では動かない（起算は派遣の終わり）。
+        // 復職したら空に戻し、もう一度退職したらその日から数える。
         documentService.refreshLaborNoticeRetention(engineerId, null);
-        assertEquals(today.minusMonths(2).plusYears(3), retentionUntil(document));
+        assertNull(retentionUntil(document));
+        jdbc.update("UPDATE t_engineer SET resigned_at = ? WHERE id = ?",
+                java.sql.Date.valueOf(today.minusDays(1)), engineerId);
+        runJob();
+        assertEquals(today.minusDays(1).plusYears(5), retentionUntil(document));
     }
 
     /** SchedulerLock（lockAtLeastFor 1分）で2回目が飛ばされないよう、proxyの中身を呼ぶ。 */
@@ -167,9 +158,9 @@ class TreatmentDocumentRetention1520H2Test {
                 "SELECT MAX(id) FROM t_project WHERE customer_id = ?", Long.class, customerId);
         jdbc.update("INSERT INTO t_contract (tenant_id, legal_entity_id, engineer_id, project_id, customer_id, "
                         + "contract_type, start_date, end_date, status, selling_price, cost_price) "
-                        + "VALUES (?, 1, ?, ?, ?, '派遣', ?, ?, '稼動中', 100, 50)",
+                        + "VALUES (?, 1, ?, ?, ?, '派遣', ?, ?, '終了', 100, 50)",
                 tenant, engineerId, projectId, customerId,
-                java.sql.Date.valueOf(today.minusYears(4)), java.sql.Date.valueOf(endDate));
+                java.sql.Date.valueOf(today.minusYears(7)), java.sql.Date.valueOf(endDate));
         return jdbc.queryForObject("SELECT MAX(id) FROM t_contract WHERE tenant_id = ?", Long.class, tenant);
     }
 
@@ -189,19 +180,6 @@ class TreatmentDocumentRetention1520H2Test {
         jdbc.update("INSERT INTO t_document_link (tenant_id, document_id, target_type, target_id) "
                 + "VALUES (?, ?, 'ENGINEER', ?)", tenant, document.getId(), engineerId);
         return document.getId();
-    }
-
-    private void insertRendition(long documentId, long contractId, String level) {
-        jdbc.update("INSERT INTO t_document_version (tenant_id, document_id, version_no, storage_key, "
-                        + "original_name, sha256, source_type, business_key, version_discriminator, created_by) "
-                        + "VALUES (?, ?, 1, ?, 'x.pdf', ?, 'COMPLIANCE_DELIVERY_RENDITION', ?, 'v1', 1)",
-                tenant, documentId, "test/" + documentId, "0".repeat(64),
-                "COMPLIANCE:" + contractId + ":" + DISPATCH + ":" + level);
-    }
-
-    private void endContract(long contractId, LocalDate endDate) {
-        jdbc.update("UPDATE t_contract SET end_date = ? WHERE id = ?",
-                java.sql.Date.valueOf(endDate), contractId);
     }
 
     private void setRetention(long documentId, LocalDate date) {

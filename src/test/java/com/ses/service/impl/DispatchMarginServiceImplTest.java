@@ -324,7 +324,7 @@ class DispatchMarginServiceImplTest {
         // #1522: 有給休暇は賃金と時間の両方を入れることを備考に書く。見出しと列の数は変えない。
         String[] templateLines = template.split("\n");
         assertThat(templateLines).hasSize(2);
-        assertThat(templateLines[1]).contains("有給休暇は賃金と時間の両方", "通勤手当");
+        assertThat(templateLines[1]).contains("有給休暇は賃金と時間の両方", "通勤手当はすべて含める");
         assertThat(templateLines[1].split(",", -1)).hasSize(templateLines[0].split(",", -1).length);
         // #1109追加コメント: ダウンロードされるCSVの先頭3バイトがUTF-8 BOM（EF BB BF）であること。
         // BOMが無いとExcelで備考の日本語が化け、保存時にShift_JIS化して取込側の現象につながる。

@@ -85,12 +85,13 @@ class FlywayV246LaborAgreementTreatmentMySqlTest {
             assertEquals(List.of("1"), query(statement,
                     "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
                             + "AND TABLE_NAME = 't_document_delivery' AND COLUMN_NAME = 'engineer_id'"));
-            // 文書種別5種（保存3年）と catalog 行
-            assertEquals(List.of("5"), query(statement,
-                    "SELECT COUNT(*) FROM m_document_type WHERE code IN "
+            // 文書種別5種（協定書・派遣先情報は3年。明示書2種と説明資料は V279 で5年。#1520）と catalog 行
+            assertEquals(List.of("CLIENT_TREATMENT_INFO:3", "DISPATCH_TREATMENT_STATEMENT:5",
+                    "HIRING_TREATMENT_STATEMENT:5", "LABOR_AGREEMENT:3", "TREATMENT_EXPLANATION_MATERIAL:5"),
+                    query(statement, "SELECT CONCAT(code, ':', retention_years) FROM m_document_type WHERE code IN "
                             + "('HIRING_TREATMENT_STATEMENT', 'DISPATCH_TREATMENT_STATEMENT', "
                             + "'LABOR_AGREEMENT', 'CLIENT_TREATMENT_INFO', "
-                            + "'TREATMENT_EXPLANATION_MATERIAL') AND retention_years = 3"));
+                            + "'TREATMENT_EXPLANATION_MATERIAL') ORDER BY code"));
             assertEquals(List.of("5"), query(statement,
                     "SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id IN "
                             + "('DOCUMENT:HIRING_TREATMENT_STATEMENT', "

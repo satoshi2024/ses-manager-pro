@@ -42,7 +42,7 @@
 - 派遣時の待遇明示書 `DISPATCH_TREATMENT_STATEMENT`: 方式、協定対象か否か、説明を求めることができる旨と申出先。均等・均衡方式では賃金の決定、休暇、昇給・退職手当・賞与の有無も明示する。派遣開始日を迎えても未交付なら指摘。
 - 待遇の説明の記録 `t_treatment_explanation_history`: 求められた日・説明した日・説明した人・内容・資料。追記専用で、訂正は訂正理由付きの新しい行。
 - 権限: 管理者・HRのみ。マネージャーは方式と協定期限だけ、営業は協定対象か否かだけ。本人の明示書は本人だけが取得できる。
-- 未確定（確認点）: 明示書2種・派遣先待遇情報・説明資料の保存年数は資料で確かめられなかったため初期値3年とした（起算は雇入れ時明示書・説明資料が退職日、派遣時明示書が派遣の終わり。#1520）。2026-10-01より前から派遣している人への新しい明示の時期、会社の方式決定、令和9年度一般賃金への見直しは未確定。
+- 未確定（確認点）: 派遣先待遇情報の保存年数は資料で確かめられなかったため初期値3年とした（明示書2種と説明資料は退職日から5年に決めた。#1520）。2026-10-01より前から派遣している人への新しい明示の時期、会社の方式決定、令和9年度一般賃金への見直しは未確定。
 
 ## 2. 既存資産・確定フィールドの凡例
 
@@ -448,7 +448,7 @@ F1-MAP-01は96 stable IDすべてを専用typed columnまたは指定historyへ�
 |---|---|---|---|---|
 | GATE-T066-FIELD-SEMANTICS | 派遣料金の意味・表示可否、2種抵触日の法的表示条件、複数就業場所・直接雇用紛争防止・紹介予定派遣の条件解釈 | T066法務受入責任者が技術mappingを確認し、tenant画面でfreezeしたreview policyを満たす実在external Reviewを本番gateで記録する。`COMPLIANCE_RESPONSIBLE` runtime assignmentは承認actorを提供するが、法的field semanticsのownerではない | F1の保存形状は維持したまま、T062/T064/B1の算定・表示・交付をfail-closed | **OPEN（T066 / 本番gate）** |
 | COMPLIANCE_RESPONSIBLE runtime role | `COMPLIANCE_RESPONSIBLE` のrole code、承認可能操作、`未確認/要確認/確認済`、監査項目、runtime指名・交代、未指名時fail-closed | 管理者がruntimeでassignmentを作成・終了する。自然人の氏名/user IDをT060の成果物へ事前固定しない | `ACTIVE`化、M PASS、本番確認済化 | **T060定義済み／M・本番assignment gate** |
-| GATE-T060-2026-10 | 2026-10-01施行分の待遇明示・説明を求めることができる旨の文言と対象（#1026で実装）、明示書等の保存年数（初期値3年）、既派遣者への明示時期 | 社労士・労働局への確認と会社の方式決定。`COMPLIANCE_RESPONSIBLE` roleのruntime approval | 明示書template version、保存期間、既派遣者への交付 | **実装済み（#1026）／保存年数と既派遣者の扱いは確認待ち** |
+| GATE-T060-2026-10 | 2026-10-01施行分の待遇明示・説明を求めることができる旨の文言と対象（#1026で実装）、明示書等の保存年数（退職日から5年。#1520）、既派遣者への明示時期 | 社労士・労働局への確認と会社の方式決定。`COMPLIANCE_RESPONSIBLE` roleのruntime approval | 明示書template version、保存期間、既派遣者への交付 | **実装済み（#1026）／保存年数は#1520で決定、既派遣者の扱いは確認待ち** |
 | GATE-T066-RETENTION | 個別契約書・就業条件明示書・派遣先通知書のarchive category/保存起算点。台帳の保存期限の計算は#1023で実装済み（3.4.1）で、日の数え方は社労士・労働局の確認待ち | T066法務受入責任者が技術mappingを確認し、管理者/法務がrole assignment経由で保持category、tax category、legal holdを確認。freeze済みpolicyを満たす実在external Reviewを本番gateで記録する | B1 retention/deletion。T066 PASSまでfail-closed | **OPEN（T066 / 本番gate）** |
 | GATE-T060-COOLING | クーリング期間の日数、組織単位変更を同一実体とみなす確認基準 | `COMPLIANCE_RESPONSIBLE` roleが `m_system_config` 値と運用基準を承認 | T062/T065の抵触日算定 | **OPEN（T062/T065具体化gate）** |
 | GATE-T060-EXTERNAL | tenant画面で動的設定・freezeしたrequirement group/type/minimumを満たす実在external reviewerによる照合 | 発注者がT066 M / 本番release gateとして管理。具体type/組合せ/人数をcode既定にしない | 本番法定帳票交付、S10最終PASS | **RELEASE GATE（T060起草は非block）** |

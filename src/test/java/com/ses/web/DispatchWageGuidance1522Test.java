@@ -17,11 +17,11 @@ class DispatchWageGuidance1522Test {
     @Test
     void 案内は4言語で有給休暇の賃金と時間と通勤手当に触れる() throws Exception {
         Map<String, String[]> words = Map.of(
-                "messages.properties", new String[] {"有給休暇の賃金とその時間の両方", "通勤手当", "社労士", "労働局"},
+                "messages.properties", new String[] {"有給休暇の賃金とその時間の両方", "通勤手当", "すべて含めて"},
                 "messages_en.properties", new String[] {"both the paid leave wages and the paid leave hours",
-                        "commuting allowance", "sharoshi", "Labor Bureau"},
-                "messages_zh_CN.properties", new String[] {"带薪休假的工资和对应的时间", "通勤津贴", "劳务士", "劳动局"},
-                "messages_ko.properties", new String[] {"유급휴가 임금과 그 시간을 모두", "통근수당", "노무사", "노동국"});
+                        "Include the full commuting allowance"},
+                "messages_zh_CN.properties", new String[] {"带薪休假的工资和对应的时间", "通勤津贴", "请全部包含"},
+                "messages_ko.properties", new String[] {"유급휴가 임금과 그 시간을 모두", "통근수당", "전액 포함"});
         for (Map.Entry<String, String[]> entry : words.entrySet()) {
             Properties bundle = new Properties();
             try (Reader reader = Files.newBufferedReader(

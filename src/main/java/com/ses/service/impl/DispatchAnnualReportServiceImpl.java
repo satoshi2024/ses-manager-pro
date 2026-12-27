@@ -107,6 +107,9 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     static final int REPORT_DEADLINE_OVERDUE_NOTICE_DAYS = 30;
 
     private static final String CONFIG_TAX_RATE = "dispatch.margin.fee-tax-rate-percent";
+    /** 締結し直さずに使っている協定は、一般賃金の確認書も報告書へ添付する（#1519）。 */
+    private static final String WAGE_CONFIRMATION_ATTACH =
+            "一般賃金と同等以上と確かめて協定をそのまま使っている場合は、その確認書も添付してください";
     private static final DateTimeFormatter CONFIRMED_AT_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -729,7 +732,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         summary.setNoResultLabel(agg.noResult() ? "労働者派遣事業の実績無" : null);
         summary.setAgreementValidOnJune1(agg.agreementValidOnJune1());
         summary.setAgreementAttachmentNote(agg.agreementValidOnJune1()
-                ? "6月1日の時点で有効な労使協定があります。写しを添付してください"
+                ? "6月1日の時点で有効な労使協定があります。写しを添付してください。" + WAGE_CONFIRMATION_ATTACH
                 : "6月1日の時点で有効な労使協定はありません");
         summary.setFaces(buildFaces(agg));
         summary.setMissing(agg.missing());
@@ -823,7 +826,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 null, List.of());
         addCell(table, "1.agreement", "労使協定の写しの添付",
                 agg.agreementValidOnJune1()
-                        ? "6月1日の時点で有効な労使協定の写しを添付してください"
+                        ? "6月1日の時点で有効な労使協定の写しを添付してください。" + WAGE_CONFIRMATION_ATTACH
                         : "6月1日の時点で有効な労使協定はありません", null, List.of());
         if (agg.noResult()) {
             addCell(table, "1.noResult", "実績", "労働者派遣事業の実績無", null, List.of());

@@ -269,12 +269,16 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
                 continue;
             }
             String officeName = officeNameOf(agreement);
+            // 下回る協定は、新しい一般賃金が適用される4月1日の前日（3月31日）までに締結し直す。
+            boolean below = status == LaborAgreementWageYear.Status.BELOW;
+            LocalDate dueDate = below ? april1.minusDays(1) : april1;
             String key = "notification.msg.LABOR_AGREEMENT_WAGE_CHECK"
-                    + (status == LaborAgreementWageYear.Status.BELOW ? ".below" : "")
+                    + (below ? ".below" : "")
                     + (officeName == null ? "" : ".withOffice");
             String message = "[\"" + key + "\", "
                     + (officeName == null ? "" : "\"" + escapeJson(officeName) + "\", ")
-                    + "\"" + nextYear + "\", \"" + april1 + "\", \"" + days + "\"]";
+                    + "\"" + nextYear + "\", \"" + dueDate + "\", \""
+                    + ChronoUnit.DAYS.between(base, dueDate) + "\"]";
             String dedupeKey = "LABOR_AGREEMENT_WAGE_CHECK:" + agreement.getId() + ":" + stage
                     + ":" + nextYear;
             for (SysUser user : recipients) {

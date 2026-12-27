@@ -382,6 +382,20 @@ class TreatmentCompliance1026ApiTest {
         laborAgreementService.notifyWageYearChecks(april1.minusDays(60));
         laborAgreementService.notifyWageYearChecks(april1.minusDays(30));
         assertThat(wageNotificationKeys(hrId, confirmed)).hasSize(1);
+
+        // 未確認の通知は適用の4月1日、下回る協定の通知は締結し直しの期限の3月31日を書く。
+        assertThat(wageNotificationMessage(hrId, spanning)).contains("\"2027-04-01\", \"30\"");
+        long below = createAgreement(LocalDate.of(2026, 4, 1), LocalDate.of(2028, 3, 29));
+        recordWageCheck(below, 2027, "BELOW", false, 1, "管理者").andExpect(status().isOk());
+        laborAgreementService.notifyWageYearChecks(april1.minusDays(30));
+        assertThat(wageNotificationMessage(hrId, below))
+                .contains("LABOR_AGREEMENT_WAGE_CHECK.below", "\"2027-03-31\", \"29\"");
+    }
+
+    private String wageNotificationMessage(Long hrId, long agreementId) {
+        return jdbcTemplate.queryForObject("SELECT message FROM t_notification WHERE recipient_user_id=? "
+                        + "AND type='LABOR_AGREEMENT_WAGE_CHECK' AND dedupe_key LIKE ? ORDER BY id DESC LIMIT 1",
+                String.class, hrId, "%:" + agreementId + ":%");
     }
 
     @Test
@@ -426,6 +440,11 @@ class TreatmentCompliance1026ApiTest {
         // 次の年度を下回ると分かったら、4月1日を待たずに締結し直しを促す。
         recordWageCheck(agreementId, fiscalYear + 1, "BELOW", false, 1, "管理者").andExpect(status().isOk());
         assertThat(wageFindings(contractId)).containsExactly("LABOR_AGREEMENT_WAGE_BELOW");
+        // 期限は新しい一般賃金が適用される前日の3月31日。
+        assertThat(complianceRuleEngine.evaluate(contractMapper.selectById(contractId)).stream()
+                .filter(finding -> "LABOR_AGREEMENT_WAGE_BELOW".equals(finding.getCode()))
+                .map(com.ses.dto.compliance.ComplianceFinding::getDueDate).toList())
+                .containsExactly(LocalDate.of(fiscalYear + 1, 3, 31));
     }
 
     private List<String> wageFindings(long contractId) {
