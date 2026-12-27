@@ -100,30 +100,19 @@ class NotificationServiceImplTest {
                 result.stream().map(NotificationDto::getLinkUrl).toList());
     }
 
-    /** #1517: 文書詳細リンク（/document/detail/{id}）は文書自体の閲覧可否も確認し、同一IDの判定は繰り返さない。 */
+    /** #1517 / #1525 review 低1: 文書詳細リンク（/document/detail/{id}）はページ内でまとめて1回だけ判定する。 */
     @Test
     @SuppressWarnings("unchecked")
-    void 文書詳細リンクは閲覧できない文書では消し同一文書IDの判定は1回にする() {
+    void 文書詳細リンクは閲覧できない文書では消しページ内でまとめて1回判定する() {
         var menus = mock(com.ses.service.security.MenuAccessService.class);
         var documentService = mock(com.ses.service.DocumentService.class);
-        var documentMapper = mock(com.ses.mapper.DocumentMapper.class);
         var docServiceProvider = mock(org.springframework.beans.factory.ObjectProvider.class);
-        var docMapperProvider = mock(org.springframework.beans.factory.ObjectProvider.class);
         when(docServiceProvider.getIfAvailable()).thenReturn(documentService);
-        when(docMapperProvider.getIfAvailable()).thenReturn(documentMapper);
         org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "menuAccessService", menus);
         org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "documentServiceProvider", docServiceProvider);
-        org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "documentMapperProvider", docMapperProvider);
         when(menus.canCurrentUserOpenPath(any())).thenReturn(true);
-
-        com.ses.entity.Document allowedDoc = new com.ses.entity.Document();
-        allowedDoc.setId(10L);
-        com.ses.entity.Document forbiddenDoc = new com.ses.entity.Document();
-        forbiddenDoc.setId(20L);
-        when(documentMapper.selectOne(any())).thenReturn(allowedDoc, forbiddenDoc, null);
-        doNothing().when(documentService).assertDocumentAccessAllowed(allowedDoc);
-        doThrow(com.ses.common.exception.BusinessException.of(403, "error.forbidden"))
-                .when(documentService).assertDocumentAccessAllowed(forbiddenDoc);
+        when(documentService.findAccessibleDocumentIds(java.util.Set.of(10L, 20L, 30L)))
+                .thenReturn(java.util.Set.of(10L));
 
         List<NotificationDto> stored = java.util.stream.Stream.of(
                         "/document/detail/10", "/document/detail/20", "/document/detail/20", "/document/detail/30")
@@ -139,7 +128,7 @@ class NotificationServiceImplTest {
 
         assertEquals(java.util.Arrays.asList("/document/detail/10", null, null, null),
                 result.stream().map(NotificationDto::getLinkUrl).toList());
-        verify(documentMapper, times(3)).selectOne(any());
+        verify(documentService, times(1)).findAccessibleDocumentIds(java.util.Set.of(10L, 20L, 30L));
     }
 
     @Test

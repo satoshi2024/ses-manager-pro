@@ -246,6 +246,14 @@ public interface DocumentService {
     void assertDocumentAccessAllowed(com.ses.entity.Document document);
 
     /**
+     * 指定した文書IDのうち、現在の利用者が閲覧できる文書IDをまとめて返す（#1525 review 低1）。
+     * 通知一覧でリンクの件数に比例して SQL が増えないよう一括で判定する。
+     */
+    default java.util.Set<Long> findAccessibleDocumentIds(java.util.Collection<Long> documentIds) {
+        return java.util.Set.of();
+    }
+
+    /**
      * 最新または指定版のファイルをダウンロード用ストリームとして開く。
      *
      * @param documentId 文書ID
