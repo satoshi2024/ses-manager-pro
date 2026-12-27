@@ -151,12 +151,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function buildUnattributedRow(row) {
         // 未帰属(担当営業なし)行: 担当要員数・成約数・成約率・インセンティブは対象外(—)。
-        // 契約一覧(担当営業未設定で絞り込み)へのリンクを張り、R1の編集UIで帰属を解消できるようにする。
+        // 契約一覧を開ける利用者にだけ、担当営業未設定で絞り込んだリンクを出す（#1516）。
         const tr = document.createElement('tr');
         tr.className = 'table-active fst-italic';
+        const linkHtml = SES.menu.can('contract')
+            ? ` <a href="/contract/list?salesUserId=none" class="ms-2 small">${escapeHtml(msgUnattributedLink)}</a>`
+            : '';
         tr.innerHTML = `
-            <td class="px-3 fw-bold">${escapeHtml(msgUnattributed)}
-                <a href="/contract/list?salesUserId=none" class="ms-2 small">${escapeHtml(msgUnattributedLink)}</a></td>
+            <td class="px-3 fw-bold">${escapeHtml(msgUnattributed)}${linkHtml}</td>
             <td class="text-end">—</td>
             <td class="text-end">—</td>
             <td class="text-end">—</td>

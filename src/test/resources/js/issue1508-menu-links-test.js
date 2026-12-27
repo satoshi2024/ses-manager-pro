@@ -153,4 +153,35 @@ for (const [module, url, menu] of guarded) {
   assert(source.includes(`SES.menu.can('${menu}')`), `${module}: ${url} の前に ${menu} を確かめる`);
 }
 
+// #1516: 営業成績の「未帰属」行にある契約一覧リンクは contract メニューを持つ時だけ出す。
+const salesPerfSource = read('sales-performance.js');
+assert(salesPerfSource.includes("SES.menu.can('contract')"),
+  'sales-performance.js: 契約一覧リンクの前に contract を確かめる');
+function renderSalesPerfUnattributed(allowed) {
+  let ready;
+  const body = { innerHTML: '', appendChild(el) { this.innerHTML += el.innerHTML; } };
+  const month = { value: '2026-12', addEventListener() {} };
+  const jq = { ajax: o => {
+    if (o.url === '/api/sales-performance' && o.success) {
+      o.success({ code: 200, data: [{ unattributed: true, activeContractCount: 2, totalSalesAmount: 1000, totalProfitAmount: 200, totalCommissionAmount: 0 }] });
+    }
+  } };
+  const box = {
+    console, $: jq, jQuery: jq, msgRuleNote: '', msgNoData: 'no', msgUnattributed: '未帰属', msgUnattributedLink: '契約一覧で設定',
+    SES: { menu: menuFor(allowed), i18n: { t: k => k }, listState: { page: () => 1 }, pagination: { render() {} } },
+    document: {
+      addEventListener(ev, fn) { if (ev === 'DOMContentLoaded') ready = fn; },
+      getElementById: id => id === 'monthFilter' ? month : id === 'performanceTableBody' ? body : { textContent: '', innerHTML: '' },
+      createElement: () => ({ className: '', innerHTML: '' })
+    }
+  };
+  vm.runInNewContext(salesPerfSource, box);
+  ready();
+  return body.innerHTML;
+}
+assert(renderSalesPerfUnattributed('sales-performance,contract').includes('href="/contract/list?salesUserId=none"'));
+const salesPerfNoContract = renderSalesPerfUnattributed('sales-performance');
+assert(!salesPerfNoContract.includes('href="/contract/list?salesUserId=none"'), salesPerfNoContract);
+assert(salesPerfNoContract.includes('未帰属') && salesPerfNoContract.includes('¥1,000'), salesPerfNoContract);
+
 console.log('issue1508 ok');
