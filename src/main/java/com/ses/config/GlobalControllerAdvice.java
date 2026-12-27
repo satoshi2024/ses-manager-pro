@@ -268,15 +268,8 @@ public class GlobalControllerAdvice {
 
     /** #1536: ヘッダー「＋ 新規作成」で作成できる項目（メニュー可視・.create 許可・制限セッション範囲内の積集合）。 */
     @ModelAttribute("quickAddMenus")
-    public java.util.Set<String> quickAddMenus(Authentication authentication, HttpServletRequest request) {
-        return quickAddMenus(authentication, request, allowedMenus(authentication, request));
-    }
-
-    /**
-     * 既に解決済みの {@code allowedMenus} を使って「＋ 新規作成」で出せる項目を返す
-     * （{@code CustomErrorController} が同じ判定を二重に行わないために切り出した）。
-     */
     public java.util.Set<String> quickAddMenus(Authentication authentication, HttpServletRequest request,
+                                               @ModelAttribute(name = "allowedMenus", binding = false)
                                                List<String> allowedMenus) {
         if (authentication == null || isBootstrapSession(request)
                 || allowedMenus == null || allowedMenus.isEmpty()) {
@@ -288,20 +281,22 @@ public class GlobalControllerAdvice {
             return Collections.emptySet();
         }
         java.util.Set<String> allowed = new java.util.LinkedHashSet<>();
-        for (String resource : QUICK_ADD_RESOURCES) {
-            if (!allowedMenus.contains(resource)) {
-                continue;
-            }
-            String createAction = resource + ".create";
-            try {
+        try {
+            // 接続プールの枯渇等で最初の 1 件が失敗したら打ち切り、全項目分の接続待ちを重ねない（#1244）
+            for (String resource : QUICK_ADD_RESOURCES) {
+                if (!allowedMenus.contains(resource)) {
+                    continue;
+                }
+                String createAction = resource + ".create";
                 if (authorizationService.isAllowed(authentication, createAction)
                         && allowsInBreakGlassIfBound(request, authentication, createAction)) {
                     allowed.add(resource);
                 }
-            } catch (RuntimeException e) {
-                log.warn("新規作成の権限判定に失敗したため項目を出しません: action={}, exceptionClass={}",
-                        createAction, e.getClass().getSimpleName());
             }
+        } catch (RuntimeException e) {
+            log.warn("新規作成の権限判定に失敗したため項目を出しません: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return Collections.emptySet();
         }
         return Collections.unmodifiableSet(allowed);
     }
@@ -505,24 +500,6 @@ public class GlobalControllerAdvice {
         } catch (Exception e) {
             log.warn("メニュー権限の取得に失敗しました（role={}）", role, e);
             return Collections.emptyList();
-        }
-    }
-
-    /** 健康管理の導線を出すか（サイドバー用。割当てのある人だけ）。 */
-    @ModelAttribute("healthMenuAllowed")
-    public boolean healthMenuAllowed(Authentication authentication) {
-        com.ses.service.security.AuthorizationService authorizationService =
-                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
-        if (authorizationService == null || authentication == null) {
-            return false;
-        }
-        try {
-            return authorizationService.isAllowed(authentication, "health-worker.view")
-                    || authorizationService.isAllowed(authentication, "health-check.view")
-                    || authorizationService.isAllowed(authentication, "doctor-interview.view")
-                    || authorizationService.isAllowed(authentication, "stress-check.view");
-        } catch (RuntimeException e) {
-            return false;
         }
     }
 

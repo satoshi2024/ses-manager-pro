@@ -122,8 +122,9 @@ class GlobalControllerAdvicePermissionTest {
                 new org.springframework.mock.web.MockHttpServletRequest();
         request.getSession(true).setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
 
-        assertEquals(List.of("user"), advice.allowedMenus(admin, request));
-        assertEquals(java.util.Set.of(), advice.quickAddMenus(admin, request));
+        List<String> bootstrapMenus = advice.allowedMenus(admin, request);
+        assertEquals(List.of("user"), bootstrapMenus);
+        assertEquals(java.util.Set.of(), advice.quickAddMenus(admin, request, bootstrapMenus));
         assertEquals(false, advice.globalSearchAvailable(admin, request));
         assertEquals(false, advice.profileHealthAvailable(admin, request));
         assertEquals(false, advice.profileCalendarAvailable(request));
@@ -172,8 +173,9 @@ class GlobalControllerAdvicePermissionTest {
         when(breakGlass.allowsInBoundSession(request, bg, "profile.view")).thenReturn(false);
         when(breakGlass.allowsInBoundSession(request, bg, "profile.update")).thenReturn(false);
 
-        assertEquals(List.of("engineer", "project"), advice.allowedMenus(bg, request));
-        assertEquals(java.util.Set.of("engineer"), advice.quickAddMenus(bg, request));
+        List<String> bgMenus = advice.allowedMenus(bg, request);
+        assertEquals(List.of("engineer", "project"), bgMenus);
+        assertEquals(java.util.Set.of("engineer"), advice.quickAddMenus(bg, request, bgMenus));
         assertEquals(true, advice.globalSearchAvailable(bg, request));
         assertEquals(false, advice.profileHealthAvailable(bg, request));
         assertEquals(false, advice.profileCalendarAvailable(request));
@@ -189,7 +191,7 @@ class GlobalControllerAdvicePermissionTest {
         assertEquals(false, advice.globalSearchAvailable(bg, request));
     }
 
-    /** #1536 P1-1: 新規作成は .create 権限とメニューの積集合になり、判定不能時は出さない。 */
+    /** #1536 P1-1: 新規作成は .create 権限とメニューの積集合になり、例外時は最初の 1 件で打ち切り空集合を返す。 */
     @Test
     void quickAddMenusはcreate権限と例外時にfailClosedで絞り込む() {
         AuthorizationService authorizationService = mock(AuthorizationService.class);
@@ -197,7 +199,6 @@ class GlobalControllerAdvicePermissionTest {
                 "sales", null, List.of(new SimpleGrantedAuthority("ROLE_営業")));
         when(authorizationService.isAllowed(sales, "engineer.create")).thenReturn(true);
         when(authorizationService.isAllowed(sales, "project.create")).thenReturn(false);
-        when(authorizationService.isAllowed(sales, "customer.create")).thenThrow(new RuntimeException("db down"));
         ObjectProvider<AuthorizationService> authorizationProvider =
                 com.ses.test.MenuAccessFixtures.providerOf(authorizationService);
         GlobalControllerAdvice advice = new GlobalControllerAdvice(null, authorizationProvider, null);
@@ -205,7 +206,15 @@ class GlobalControllerAdvicePermissionTest {
                 new org.springframework.mock.web.MockHttpServletRequest();
 
         assertEquals(java.util.Set.of("engineer"),
+                advice.quickAddMenus(sales, request, List.of("engineer", "project")));
+
+        // 途中の例外では残りの判定を重ねず即座に空集合を返す（DB 障害時の接続待ち多重化を防止）
+        when(authorizationService.isAllowed(sales, "engineer.create")).thenReturn(true);
+        when(authorizationService.isAllowed(sales, "project.create")).thenThrow(new RuntimeException("db down"));
+        assertEquals(java.util.Set.of(),
                 advice.quickAddMenus(sales, request, List.of("engineer", "project", "customer")));
+        org.mockito.Mockito.verify(authorizationService, org.mockito.Mockito.never())
+                .isAllowed(sales, "customer.create");
 
         // AuthorizationService が取れない場合は出さない
         GlobalControllerAdvice noAuthAdvice = new GlobalControllerAdvice(null, null, null);

@@ -277,7 +277,32 @@ class Issue1536NavigationRenderingTest {
         assertThat(errorResult.getModelAndView().getViewName()).isEqualTo("error-layout");
         assertQuickAddOnlyProjectAndCustomer(errorResult.getResponse().getContentAsString());
 
+        // クエリパラメータ allowedMenus が付いても binding = false により上書きされず、
+        // allowedMenus の計算も 1 リクエストにつき 1 回だけで済むこと
+        when(menuCacheService.getMenuKeysByRole("営業")).thenReturn(List.of("dashboard"));
+        String tamperedHtml = mockMvc.perform(get("/dashboard")
+                        .param("allowedMenus", "engineer", "project")
+                        .with(sales))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(tamperedHtml).doesNotContain("id=\"quickAddDropdown\"");
+
+        // break-glass では allowedMenus の二重計算が無く、menu ごとの incident 参照が増えないこと
+        org.mockito.Mockito.clearInvocations(incidentMapper);
+        when(incidentMapper.selectByIdAndTenant("default", 10L))
+                .thenReturn(activeIncident(10L, "engineer.view,engineer.create,search.view"));
+        mockMvc.perform(get("/engineer/list")
+                        .session(breakGlassSession(10L)).with(userAuth(1L, "BG-01", "管理者")))
+                .andExpect(status().isOk());
+        // validateBoundSession 1 + allowedMenus 14（20 件 − 要員専用 2 件 − 健康 4 件）
+        // + search.view 1 + profile.view 1 + profile.update 1 = 18 回（engineer.create は上の stub で拒否）。
+        // allowedMenus を二重計算していた場合は 32 回になる。
+        org.mockito.Mockito.verify(incidentMapper, org.mockito.Mockito.times(18))
+                .selectByIdAndTenant("default", 10L);
+
         // 全 5 件の .create を拒否したときはボタン自体が出ない
+        when(menuCacheService.getMenuKeysByRole("営業"))
+                .thenReturn(List.of("dashboard", "engineer", "project", "customer", "proposal", "contract"));
         when(authorizationService.isAllowed(any(), anyString())).thenAnswer(invocation -> {
             String action = invocation.getArgument(1, String.class);
             return !action.endsWith(".create");
