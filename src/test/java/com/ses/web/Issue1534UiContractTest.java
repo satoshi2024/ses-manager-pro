@@ -25,6 +25,7 @@ class Issue1534UiContractTest {
                 .contains("$('#detailRetentionUntil').text(retentionUntilText(doc));")
                 .contains("document.detail.retentionPendingResignation")
                 .contains("document.detail.retentionPendingContractEnd")
+                .contains("document.detail.retentionPendingDispatchEnd")
                 .contains("doc.status === 'DISPOSED' || !doc.retentionUntil || doc.retentionUntil > today");
 
         // Node.js があれば実際の関数を実行して全組み合わせを確かめる
@@ -41,6 +42,7 @@ class Issue1534UiContractTest {
                       const map = {
                         'document.detail.retentionPendingResignation': '退職日から {0} 年（退職日が入ると自動で決まります）',
                         'document.detail.retentionPendingContractEnd': '契約終了日から {0} 年（契約終了日が入ると自動で決まります）',
+                        'document.detail.retentionPendingDispatchEnd': '派遣の終了日から {0} 年（派遣が終わった後に、もう一度交付または確定して保管すると決まります。派遣元管理台帳は、継続する派遣や教育訓練・相談の記録がある場合の労働契約の終了も待ちます）',
                         'document.detail.retentionUndecided': '未確定 (確定後に自動算出)'
                       };
                       let m = map[key] || key;
@@ -57,8 +59,10 @@ class Issue1534UiContractTest {
                   [{ status: 'CONFIRMED', retentionStartRule: 'RESIGNATION_DATE', retentionYears: 5, retentionUntil: '2031-03-31' }, '2031-03-31'],
                   [{ status: 'CONFIRMED', retentionStartRule: 'CLOSED_AT', retentionYears: 10 }, '契約終了日から 10 年（契約終了日が入ると自動で決まります）'],
                   [{ status: 'DRAFT', retentionStartRule: 'CLOSED_AT', retentionYears: 10 }, '未確定 (確定後に自動算出)'],
-                  [{ status: 'CONFIRMED', retentionStartRule: 'DISPATCH_END', retentionYears: 3 }, '契約終了日から 3 年（契約終了日が入ると自動で決まります）'],
+                  [{ status: 'CONFIRMED', retentionStartRule: 'DISPATCH_END', retentionYears: 3 }, '派遣の終了日から 3 年（派遣が終わった後に、もう一度交付または確定して保管すると決まります。派遣元管理台帳は、継続する派遣や教育訓練・相談の記録がある場合の労働契約の終了も待ちます）'],
+                  [{ status: 'AMENDED', retentionStartRule: 'DISPATCH_END', retentionYears: 3 }, '派遣の終了日から 3 年（派遣が終わった後に、もう一度交付または確定して保管すると決まります。派遣元管理台帳は、継続する派遣や教育訓練・相談の記録がある場合の労働契約の終了も待ちます）'],
                   [{ status: 'DRAFT', retentionStartRule: 'DISPATCH_END', retentionYears: 3 }, '未確定 (確定後に自動算出)'],
+                  [{ status: 'CONFIRMED', retentionStartRule: 'DISPATCH_END', retentionYears: 3, retentionUntil: '2030-03-31' }, '2030-03-31'],
                   [{ status: 'CONFIRMED', retentionStartRule: 'TRANSACTION_DATE', retentionYears: 7 }, '未確定 (確定後に自動算出)'],
                   [{ status: 'DRAFT', retentionStartRule: 'TRANSACTION_DATE', retentionYears: 7 }, '未確定 (確定後に自動算出)']
                 ];

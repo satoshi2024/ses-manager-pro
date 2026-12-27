@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest
 @ActiveProfiles("test")
-@Sql(scripts = {"/sql/permission-group-seed-h2.sql", "/sql/schema-health-h2.sql"})
+@Sql(scripts = "/sql/permission-group-seed-h2.sql")
 @Transactional
 class HealthIssue1534H2Test {
 
@@ -84,6 +84,48 @@ class HealthIssue1534H2Test {
                 + "(code, name, direction, retention_years, retention_start_rule, legal_hold_supported) "
                 + "SELECT 'HEALTH_POLICY', '健康情報の取扱規程', 'INTERNAL', 5, 'TRANSACTION_DATE', 1 "
                 + "WHERE NOT EXISTS (SELECT 1 FROM m_document_type WHERE code = 'HEALTH_POLICY')");
+
+        // schema-health-h2.sql は CREATE TABLE を含むため @Sql で実行すると H2 が自動 commit し、
+        // 他テストの前提（URINE など）を壊す。必要な6項目だけをトランザクション内で投入する。
+        seedCheckupItemsFromSchemaH2();
+    }
+
+    private void seedCheckupItemsFromSchemaH2() {
+        java.util.Set<String> targetCodes = java.util.Set.of(
+                "CHEST_XRAY", "ANEMIA", "LIVER", "LIPID", "GLUCOSE", "ECG");
+        java.util.regex.Pattern rowPattern = java.util.regex.Pattern.compile(
+                "UNION ALL SELECT '([A-Z_]+)', '([^']+)', (\\d+), NULL, (\\d+), '([^']+)', NULL, NULL, (\\d+)");
+        String sql;
+        try {
+            sql = java.nio.file.Files.readString(
+                    java.nio.file.Path.of("src/test/resources/sql/schema-health-h2.sql"),
+                    StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("schema-health-h2.sql を読めません", e);
+        }
+        int inserted = 0;
+        java.util.regex.Matcher matcher = rowPattern.matcher(sql);
+        while (matcher.find()) {
+            String code = matcher.group(1);
+            if (!targetCodes.contains(code)) {
+                continue;
+            }
+            jdbc.update("INSERT INTO m_health_checkup_item "
+                            + "(tenant_id, item_code, item_name, omittable_flag, omit_min_age, omit_max_age, "
+                            + "omit_always_ages, valid_from, valid_to, sort_order) "
+                            + "SELECT 'default', ?, ?, ?, NULL, ?, ?, NULL, NULL, ? "
+                            + "WHERE NOT EXISTS (SELECT 1 FROM m_health_checkup_item "
+                            + "WHERE tenant_id = 'default' AND item_code = ?)",
+                    code,
+                    matcher.group(2),
+                    Integer.parseInt(matcher.group(3)),
+                    Integer.parseInt(matcher.group(4)),
+                    matcher.group(5),
+                    Integer.parseInt(matcher.group(6)),
+                    code);
+            inserted++;
+        }
+        assertEquals(targetCodes.size(), inserted, "schema-health-h2.sql から対象6項目を読めること");
     }
 
     @AfterEach

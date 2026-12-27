@@ -251,8 +251,11 @@ function retentionUntilText(doc) {
         if (doc.retentionStartRule === 'RESIGNATION_DATE') {
             return SES.i18n.t('document.detail.retentionPendingResignation', [doc.retentionYears]);
         }
-        if (doc.retentionStartRule === 'CLOSED_AT' || doc.retentionStartRule === 'DISPATCH_END') {
+        if (doc.retentionStartRule === 'CLOSED_AT') {
             return SES.i18n.t('document.detail.retentionPendingContractEnd', [doc.retentionYears]);
+        }
+        if (doc.retentionStartRule === 'DISPATCH_END') {
+            return SES.i18n.t('document.detail.retentionPendingDispatchEnd', [doc.retentionYears]);
         }
     }
     return SES.i18n.t('document.detail.retentionUndecided', '未確定 (確定後に自動算出)');
