@@ -242,6 +242,25 @@ function sourceTypeLabel(sourceType) {
     }
 }
 
+function retentionUntilText(doc) {
+    if (doc.retentionUntil) {
+        return doc.retentionUntil;
+    }
+    const confirmed = doc.status === 'CONFIRMED' || doc.status === 'AMENDED';
+    if (confirmed && doc.retentionYears != null) {
+        if (doc.retentionStartRule === 'RESIGNATION_DATE') {
+            return SES.i18n.t('document.detail.retentionPendingResignation', [doc.retentionYears]);
+        }
+        if (doc.retentionStartRule === 'CLOSED_AT') {
+            return SES.i18n.t('document.detail.retentionPendingContractEnd', [doc.retentionYears]);
+        }
+        if (doc.retentionStartRule === 'DISPATCH_END') {
+            return SES.i18n.t('document.detail.retentionPendingDispatchEnd', [doc.retentionYears]);
+        }
+    }
+    return SES.i18n.t('document.detail.retentionUndecided', '未確定 (確定後に自動算出)');
+}
+
 function renderDetail(doc) {
     $('#docTitleHeader').text(doc.title || SES.i18n.t('document.detail.title', '文書詳細'));
     $('#detailDocId').text(doc.id);
@@ -252,7 +271,7 @@ function renderDetail(doc) {
     $('#detailTransactionDate').text(doc.transactionDate || '-');
     $('#detailAmount').text(doc.amount ? '¥' + Number(doc.amount).toLocaleString() : '-');
     $('#detailStatus').html(getStatusBadge(doc.status));
-    $('#detailRetentionUntil').text(doc.retentionUntil || SES.i18n.t('document.detail.retentionUndecided', '未確定 (確定後に自動算出)'));
+    $('#detailRetentionUntil').text(retentionUntilText(doc));
     $('#detailLegalHold').html(doc.legalHoldFlag === 1 ? '<span class="badge bg-warning text-dark"><i class="bi bi-shield-lock me-1"></i>' + escapeHtml(SES.i18n.t('document.detail.holdActive', 'Hold中')) + '</span>' : '<span class="badge bg-light text-dark">' + escapeHtml(SES.i18n.t('document.detail.holdNone', 'なし')) + '</span>');
 
     // ボタンの状態制御。操作できない人には出さない（#1507。サーバー側でも拒否する）

@@ -33,10 +33,27 @@
         $.get('/api/profile/health').done(function (res) {
             if (res.code !== 200) { Toast.error(res.message); showLoadFailed(); return; }
             var data = res.data;
+            var policy = data.effectivePolicy;
+            var policyCard = policy
+                ? card(t('health.policy.title'),
+                    '<dl class="row g-2 mb-0 small">'
+                    + '<dt class="col-12 col-sm-4 text-muted">' + esc(t('health.field.version')) + '</dt>'
+                    + '<dd class="col-12 col-sm-8 mb-0 text-break">' + esc(policy.versionLabel) + '</dd>'
+                    + '<dt class="col-12 col-sm-4 text-muted">' + esc(t('health.field.effectiveFrom')) + '</dt>'
+                    + '<dd class="col-12 col-sm-8 mb-0">' + esc(policy.effectiveFrom || '-') + '</dd>'
+                    + '<dt class="col-12 col-sm-4 text-muted">' + esc(t('health.field.notifiedOn')) + '</dt>'
+                    + '<dd class="col-12 col-sm-8 mb-0">' + esc(policy.notifiedOn) + '</dd>'
+                    + '</dl>'
+                    + (policy.hasDocument
+                        ? '<div class="mt-2"><a href="/api/profile/health/policy/download" target="_blank" rel="noopener">'
+                            + esc(t('health.document.open')) + '</a></div>'
+                        : ''))
+                : '';
             // 集団分析の閲覧者に指名された人・健康情報の担当者は、対象者として
             // 登録されていなくても開ける結果への入口が要る（#1429）。
+            // 有効な取扱い方針は全員が対象のため、未登録の人にも出す（#1534 KA-23b）。
             if (!data.worker && !(data.groupAnalyses || []).length) {
-                $('#profileHealthMain').html(card(t('health.profile.title'),
+                $('#profileHealthMain').html(policyCard + card(t('health.profile.title'),
                     '<p class="text-muted mb-0">' + esc(t('health.profile.notRegistered')) + '</p>'));
                 return;
             }
@@ -79,10 +96,10 @@
                     table([t('health.field.workplace'), t('health.field.fiscalYear'), t('health.field.groupName'), t('health.field.expiresOn'), ''], groupRows))
                 : '';
             if (!data.worker) {
-                $('#profileHealthMain').html(groupCard);
+                $('#profileHealthMain').html(policyCard + groupCard);
                 return;
             }
-            $('#profileHealthMain').html(groupCard
+            $('#profileHealthMain').html(policyCard + groupCard
                 + card(t('health.tab.checkups'), table([t('health.field.type'), t('health.field.status'), t('health.field.dueDate'), t('health.field.takenDate'), ''], checkupRows))
                 + card(t('health.tab.interviews'),
                     table([t('health.field.type'), t('health.field.status'), t('health.field.month'), t('health.field.excessMinutes'), t('health.field.scheduledAt'), t('health.field.implementedDate'), ''], interviewRows)

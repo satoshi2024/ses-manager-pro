@@ -79,6 +79,10 @@ public class NotificationGenerateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** 勤怠のHR法人scope判定（#1534 RT-1508-02 客先工数差異の宛先解決）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.attendance.AttendanceScopeResolver attendanceScopeResolver;
+
     /** 事業報告書など年3報告の期限通知（#1028）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DispatchAnnualReportService dispatchAnnualReportService;
@@ -192,15 +196,14 @@ public class NotificationGenerateService {
             if (pending == null || pending.getItems() == null || pending.getItems().isEmpty()) {
                 return;
             }
-            List<SysUser> recipients = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
-                    .in(SysUser::getRole, "管理者", "HR")
-                    .eq(SysUser::getTenantId, tenantId)
-                    .eq(SysUser::getStatus, 1));
+            com.ses.service.attendance.AttendanceAdminHrRecipients adminHrRecipients =
+                    com.ses.service.attendance.AttendanceAdminHrRecipients.load(
+                            sysUserMapper, attendanceScopeResolver, tenantId, target);
             for (var item : pending.getItems()) {
                 String dedupeKey = "ATT_DISCREPANCY:" + item.getEngineerId() + ":" + target;
                 String message = "[\"notification.msg.ATT_DISCREPANCY\", \"" + item.getEngineerName() + "\", \""
                         + target + "\", \"" + item.getDiffMinutes() + "\"]";
-                for (SysUser user : recipients) {
+                for (SysUser user : adminHrRecipients.forLegalEntity(item.getLegalEntityId())) {
                     notificationService.publishToUser(user.getId(), "ATT_DISCREPANCY",
                             "客先工数差異の確認依頼", message, NotificationLinks.attendance(target.toString(), item.getEngineerId()),
                             dedupeKey, "work-record");

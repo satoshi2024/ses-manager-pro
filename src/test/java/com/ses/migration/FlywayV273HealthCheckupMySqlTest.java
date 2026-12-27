@@ -41,6 +41,8 @@ class FlywayV273HealthCheckupMySqlTest {
     void 特定業務健診は同一年度に2件登録でき既存JOINテンプレートへ必須タスクは足されない() throws Exception {
         flyway().target("272").load().migrate();
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO m_permission_group (group_key, group_name, tenant_id) "
+                    + "VALUES ('v281-other-tenant', '別tenant', 'other-v281')");
             // V273適用前からある既存のJOINテンプレート
             statement.executeUpdate("INSERT INTO m_lifecycle_template "
                     + "(id, template_type, name, version_no, status, valid_from) VALUES "
@@ -86,6 +88,15 @@ class FlywayV273HealthCheckupMySqlTest {
                     "INSERT INTO t_health_checkup "
                             + "(tenant_id, worker_id, checkup_type, fiscal_year, status) VALUES "
                             + "('default', 990273, 'PERIODIC', 2026, 'UNBOOKED')"));
+
+            // V281（#1534）: 全 tenant の CHEST_XRAY が '20,25,30,35' に更新され、他6項目は '35' のまま
+            assertEquals(List.of("default:20,25,30,35", "other-v281:20,25,30,35"), query(statement,
+                    "SELECT CONCAT(tenant_id, ':', omit_always_ages) FROM m_health_checkup_item "
+                            + "WHERE item_code = 'CHEST_XRAY' ORDER BY tenant_id"));
+            assertEquals(List.of("ANEMIA:35", "CREATININE:35", "ECG:35", "GLUCOSE:35", "LIPID:35", "LIVER:35"),
+                    query(statement, "SELECT CONCAT(item_code, ':', omit_always_ages) FROM m_health_checkup_item "
+                            + "WHERE tenant_id = 'default' AND item_code IN "
+                            + "('ANEMIA', 'LIVER', 'LIPID', 'GLUCOSE', 'ECG', 'CREATININE') ORDER BY item_code"));
         }
     }
 

@@ -111,6 +111,9 @@ class NotificationGenerateServiceTest {
     @Mock
     private com.ses.service.attendance.AttendanceDiscrepancyService attendanceDiscrepancyService;
 
+    @Mock
+    private com.ses.service.attendance.AttendanceScopeResolver attendanceScopeResolver;
+
     @InjectMocks
     private NotificationGenerateService notificationGenerateService;
 
@@ -121,6 +124,8 @@ class NotificationGenerateServiceTest {
         // 組織scope判定（#1216）が効くよう明示的に注入する（nullだと全員宛てになる）。
         org.springframework.test.util.ReflectionTestUtils.setField(
                 notificationGenerateService, "organizationScopeService", organizationScopeService);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                notificationGenerateService, "attendanceScopeResolver", attendanceScopeResolver);
         // 既存testが通知基盤の追加分で壊れないよう、新規通知は空を既定にする
         org.mockito.Mockito.lenient().when(salesOrderMapper.selectList(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(java.util.Collections.emptyList());
@@ -894,6 +899,60 @@ class NotificationGenerateServiceTest {
                 captor.getValue().getParamNameValuePairs().values().stream()
                         .anyMatch(v -> v != null && "100".equals(v.toString())),
                 "会計履歴の組織100でマネージャー所属を解決するはず");
+    }
+
+    @Test
+    void attendanceDiscrepancyWarning_HRは所属法人の勤怠のみ届き管理者は全件届く() {
+        YearMonth target = YearMonth.now().minusMonths(1);
+        var itemA = com.ses.dto.attendance.discrepancy.AttendanceDiscrepancyDto.Item.builder()
+                .engineerId(101L).engineerName("要員A").legalEntityId(10L).diffMinutes(90).overThreshold(true).build();
+        var itemB = com.ses.dto.attendance.discrepancy.AttendanceDiscrepancyDto.Item.builder()
+                .engineerId(102L).engineerName("要員B").legalEntityId(20L).diffMinutes(120).overThreshold(true).build();
+        var itemNoLe = com.ses.dto.attendance.discrepancy.AttendanceDiscrepancyDto.Item.builder()
+                .engineerId(103L).engineerName("要員C").legalEntityId(null).diffMinutes(60).overThreshold(true).build();
+        var pending = com.ses.dto.attendance.discrepancy.AttendanceDiscrepancyDto.empty(target.toString(), 60);
+        pending.setItems(List.of(itemA, itemB, itemNoLe));
+        when(attendanceDiscrepancyService.pendingWarnings(target.toString())).thenReturn(pending);
+
+        when(sysUserMapper.selectList(any())).thenReturn(List.of(
+                user(1L, "管理者"),
+                user(2L, "HR"), // 法人10のみ
+                user(3L, "HR"), // 法人20のみ
+                user(4L, "HR")  // 所属なし
+        ));
+        when(attendanceScopeResolver.allowedHrLegalEntityIds(2L, target.atEndOfMonth()))
+                .thenReturn(java.util.Set.of(10L));
+        when(attendanceScopeResolver.allowedHrLegalEntityIds(3L, target.atEndOfMonth()))
+                .thenReturn(java.util.Set.of(20L));
+        when(attendanceScopeResolver.allowedHrLegalEntityIds(4L, target.atEndOfMonth()))
+                .thenReturn(java.util.Set.of());
+
+        notificationGenerateService.attendanceDiscrepancyWarning();
+
+        // 管理者は3件すべて
+        verify(notificationService, times(3)).publishToUser(
+                eq(1L), eq("ATT_DISCREPANCY"), any(), any(), any(), any(), eq("work-record"));
+        // HR(2)は法人10の要員Aだけ
+        verify(notificationService, times(1)).publishToUser(
+                eq(2L), eq("ATT_DISCREPANCY"), any(), contains("要員A"),
+                eq(NotificationLinks.attendance(target.toString(), 101L)),
+                eq("ATT_DISCREPANCY:101:" + target), eq("work-record"));
+        verify(notificationService, times(1)).publishToUser(
+                eq(2L), eq("ATT_DISCREPANCY"), any(), any(), any(), any(), eq("work-record"));
+        // HR(3)は法人20の要員Bだけ
+        verify(notificationService, times(1)).publishToUser(
+                eq(3L), eq("ATT_DISCREPANCY"), any(), contains("要員B"),
+                eq(NotificationLinks.attendance(target.toString(), 102L)),
+                eq("ATT_DISCREPANCY:102:" + target), eq("work-record"));
+        verify(notificationService, times(1)).publishToUser(
+                eq(3L), eq("ATT_DISCREPANCY"), any(), any(), any(), any(), eq("work-record"));
+        // 所属なしHR(4)は0件
+        verify(notificationService, never()).publishToUser(
+                eq(4L), eq("ATT_DISCREPANCY"), any(), any(), any(), any(), any());
+        // 要員3件でも HR×月 1 回しか調べない
+        verify(attendanceScopeResolver, times(1)).allowedHrLegalEntityIds(2L, target.atEndOfMonth());
+        verify(attendanceScopeResolver, times(1)).allowedHrLegalEntityIds(3L, target.atEndOfMonth());
+        verify(attendanceScopeResolver, times(1)).allowedHrLegalEntityIds(4L, target.atEndOfMonth());
     }
 
 }

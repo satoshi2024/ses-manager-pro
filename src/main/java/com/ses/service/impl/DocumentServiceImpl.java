@@ -1825,6 +1825,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .direction(doc.getDirection())
                 .status(doc.getStatus())
                 .retentionUntil(doc.getRetentionUntil())
+                .retentionStartRule(type == null ? null : type.getRetentionStartRule())
+                .retentionYears(type == null ? null : type.getRetentionYears())
                 .legalHoldFlag(doc.getLegalHoldFlag())
                 .version(doc.getVersion())
                 .createdAt(doc.getCreatedAt())

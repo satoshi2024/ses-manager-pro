@@ -1633,4 +1633,28 @@ class DocumentServiceImplTest {
         assertTrue(captor.getValue().getSqlSegment().contains("FOR UPDATE"),
                 "confirmはRRの古いsnapshotを避けるためFOR UPDATEで読むこと");
     }
+
+    @Test
+    void getDocumentDetail_起算ルールと保存年数を返す() {
+        Document doc = new Document();
+        doc.setId(42L);
+        doc.setTenantId("default");
+        doc.setDocumentType("LABOR_CONDITION_NOTICE");
+        doc.setStatus("CONFIRMED");
+        doc.setRetentionUntil(null);
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+        DocumentType type = new DocumentType();
+        type.setCode("LABOR_CONDITION_NOTICE");
+        type.setName("労働条件通知書");
+        type.setRetentionStartRule("RESIGNATION_DATE");
+        type.setRetentionYears(5);
+        when(documentTypeMapper.selectOne(any())).thenReturn(type);
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 42L)).thenReturn(List.of());
+        when(documentLinkMapper.selectList(any())).thenReturn(List.of());
+
+        var detail = sut.getDocumentDetail(42L);
+        assertEquals("RESIGNATION_DATE", detail.getRetentionStartRule());
+        assertEquals(5, detail.getRetentionYears());
+        assertNull(detail.getRetentionUntil());
+    }
 }
