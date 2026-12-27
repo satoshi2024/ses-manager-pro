@@ -456,6 +456,38 @@ public class InvoiceServiceImplTest {
     }
 
     @Test
+    void testReminderBalances_範囲を残高SQLへ渡し残高0も返す() {
+        // #1512: 督促画面の請求額・入金済み・残高。範囲外はSQLで落とし、
+        // 入金済み（残高0）も送る前に分かるよう返す。
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedInvoiceIds(any())).thenReturn(java.util.Set.of(11L, 12L));
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        when(dataScopeService.allowedCustomerIds()).thenReturn(java.util.Set.of(7L));
+        com.ses.dto.invoice.InvoiceBalanceDto partial = new com.ses.dto.invoice.InvoiceBalanceDto();
+        partial.setInvoiceId(11L);
+        partial.setTotal(new BigDecimal("100000"));
+        partial.setPaidTotal(new BigDecimal("40000"));
+        partial.setBalance(new BigDecimal("60000"));
+        com.ses.dto.invoice.InvoiceBalanceDto paid = new com.ses.dto.invoice.InvoiceBalanceDto();
+        paid.setInvoiceId(12L);
+        paid.setTotal(new BigDecimal("50000"));
+        paid.setPaidTotal(new BigDecimal("50000"));
+        paid.setBalance(BigDecimal.ZERO);
+        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any()))
+                .thenReturn(java.util.List.of(partial, paid));
+
+        var rows = invoiceService.reminderBalances(java.util.List.of(11L, 12L, 99L, 11L));
+
+        assertEquals(2, rows.size());
+        assertEquals(0, BigDecimal.ZERO.compareTo(rows.get(1).getBalance()));
+        verify(invoiceMapper).selectReminderBalances(eq("default"),
+                eq(java.util.List.of(11L, 12L, 99L)),
+                org.mockito.ArgumentMatchers.argThat(ids -> ids != null
+                        && new java.util.HashSet<>(ids).equals(java.util.Set.of(11L, 12L))),
+                eq(java.util.List.of(7L)));
+    }
+
+    @Test
     void testAddPayment_マネージャーは請求対象月の組織scope外を拒否する() {
         Invoice invoice = new Invoice();
         invoice.setId(55L);

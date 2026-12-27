@@ -766,6 +766,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     }
 
     @Override
+    public java.util.List<com.ses.dto.compliance.ProcurementComplianceFinding> bpCompliancePrecheck(
+            Contract contract) {
+        return bpComplianceErrors(contract);
+    }
+
+    @Override
     public boolean isBpAffiliationMissing(Contract contract) {
         return bpComplianceErrors(contract).stream()
                 .anyMatch(f -> MISSING_BP_AFFILIATION.equals(f.getCode()));
