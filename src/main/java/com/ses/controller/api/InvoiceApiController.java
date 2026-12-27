@@ -244,7 +244,8 @@ public class InvoiceApiController {
      */
     @GetMapping("/reminder-balances")
     public ApiResult<?> reminderBalances(@RequestParam List<Long> invoiceIds) {
-        if (invoiceIds == null || invoiceIds.isEmpty() || invoiceIds.size() > 1000) {
+        if (invoiceIds == null || invoiceIds.isEmpty() || invoiceIds.size() > 1000
+                || invoiceIds.stream().allMatch(java.util.Objects::isNull)) {
             throw com.ses.common.exception.BusinessException.of(400, "error.common.invalidParameter");
         }
         return ApiResult.success(invoiceService.reminderBalances(invoiceIds));

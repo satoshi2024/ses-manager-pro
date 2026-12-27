@@ -847,7 +847,8 @@ function loadReminderBalances(invoiceIds) {
             if (wrap) wrap.style.display = '';
             let balanceTotal = 0;
             (data.data || []).forEach(r => {
-                balanceTotal += Number(r.balance || 0);
+                // 未収残高の合計なので、負の残高（過入金・返還超過）で相殺しない。
+                balanceTotal += Math.max(Number(r.balance || 0), 0);
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(r.invoiceNo || '')}</td>

@@ -234,8 +234,11 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
 
     /**
      * 督促画面用（#1512）。選んだ請求書の請求額・入金済み・残高を返す。
-     * 残高の計算はエイジング（selectOutstandingBalancesScoped）と同一で、
      * 入金済み等で残高0の請求書も落とさず返す（送る前に分かるように）。
+     * 請求額は返還を差し引いた実効請求額で、画面上で
+     * 「請求額 − 入金済み = 残高」が追えるようにする（#1512 review 中2）。
+     * 全額返還済・入金行0件の旧入金済は残高0、過入金・返還超過でも
+     * 残高は負にせず0下限にする（一括督促の残高合計を相殺させない）。
      * tenant・組織scope（invoiceIds）・担当scope（customerIds）は呼び出し側で絞る。
      */
     @Select("""
@@ -248,9 +251,20 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             c.company_name_kana AS customerNameKana,
             i.billing_month AS billingMonth,
             i.status        AS status,
-            i.total         AS total,
-            COALESCE(p.paid_total, 0)                 AS paidTotal,
-            i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) AS balance,
+            GREATEST(i.total + COALESCE(r.returned_total, 0), 0) AS total,
+            GREATEST(i.total + COALESCE(r.returned_total, 0), 0)
+              - CASE
+                  WHEN i.status = '返還済' THEN 0
+                  WHEN i.status = '入金済' AND p.paid_total IS NULL THEN 0
+                  ELSE GREATEST(i.total + COALESCE(r.returned_total, 0)
+                                - COALESCE(p.paid_total, 0), 0)
+                END AS paidTotal,
+            CASE
+              WHEN i.status = '返還済' THEN 0
+              WHEN i.status = '入金済' AND p.paid_total IS NULL THEN 0
+              ELSE GREATEST(i.total + COALESCE(r.returned_total, 0)
+                            - COALESCE(p.paid_total, 0), 0)
+            END AS balance,
             i.due_date      AS dueDate
         FROM t_invoice i
         INNER JOIN m_customer c ON i.customer_id = c.id

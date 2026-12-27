@@ -1415,14 +1415,34 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         boolean organizationScoped = !organizationScopeService.hasFullAccess();
         boolean dataScoped = dataScopeService.isSalesDataScoped();
+        // 組織scopeの基準日は一覧・詳細・督促（assertInvoiceVisible）とそろえ、
+        // 対象請求書の billing_month の月初日で判定する（#1512 review 中1）。
+        // 現在日固定だと、異動先組織の過去月請求書が漏れ、異動前組織の
+        // 過去月請求書の残高表が欠落する。billing_month が空の請求書だけ現在日。
         // 組織scopeの全件をSQLのINへ渡さない。対象との積集合だけを渡す
         // （範囲の判定自体は従来どおりSQL側でも行う）。
-        List<Long> allowedInvoiceIds = organizationScoped
-                ? targets.stream()
-                        .filter(new java.util.HashSet<>(
-                                organizationScopeService.allowedInvoiceIds(LocalDate.now()))::contains)
-                        .toList()
-                : null;
+        List<Long> allowedInvoiceIds = null;
+        if (organizationScoped) {
+            java.util.Map<Long, String> billingMonthById = new java.util.HashMap<>();
+            List<Invoice> targetInvoices = baseMapper.selectBatchIds(targets);
+            if (targetInvoices != null) {
+                for (Invoice invoice : targetInvoices) {
+                    billingMonthById.put(invoice.getId(), invoice.getBillingMonth());
+                }
+            }
+            java.util.Map<LocalDate, java.util.Set<Long>> allowedByAsOf = new java.util.HashMap<>();
+            allowedInvoiceIds = targets.stream()
+                    .filter(id -> {
+                        String month = billingMonthById.get(id);
+                        LocalDate asOf = month == null || month.isBlank()
+                                ? LocalDate.now()
+                                : com.ses.common.util.DateUtils.parseYearMonth(month).atDay(1);
+                        return allowedByAsOf
+                                .computeIfAbsent(asOf, organizationScopeService::allowedInvoiceIds)
+                                .contains(id);
+                    })
+                    .toList();
+        }
         List<Long> customerIds = dataScoped
                 ? new java.util.ArrayList<>(dataScopeService.allowedCustomerIds()) : null;
         if ((allowedInvoiceIds != null && allowedInvoiceIds.isEmpty())
