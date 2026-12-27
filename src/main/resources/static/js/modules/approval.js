@@ -30,7 +30,11 @@ const APPROVAL_DIFF_VALUE_KEYS = {
     CANCELLED: 'approval.diffValue.CANCELLED',
     PENDING: 'approval.diffValue.PENDING',
     WAIVED: 'approval.diffValue.WAIVED',
+    // #1524/#1526: 契約状態の4値は契約管理画面と同じ文言keyで表示言語へ揃える。
+    '準備中': 'contract.status.preparing',
     '稼動中': 'contract.status.active',
+    '終了': 'contract.status.ended',
+    '解約': 'contract.status.cancelled',
     'approval.diffValue.bpPortal': 'approval.diffValue.bpPortal'
 };
 

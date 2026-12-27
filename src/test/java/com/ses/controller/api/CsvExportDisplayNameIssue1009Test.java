@@ -138,6 +138,52 @@ class CsvExportDisplayNameIssue1009Test {
                 .doesNotContain(",true", ",false");
     }
 
+    /** #1526: 承認差分のCSVで、契約状態の4つすべてが4言語の表示名（日本語は「稼働中」）で出る。 */
+    @Test
+    void approvalDiffCsvLocalizesAllContractStatusesInAllFourLocales() {
+        ApprovalViewService viewService = mock(ApprovalViewService.class);
+        ApprovalRequestView view = new ApprovalRequestView(1L, "AR-1", "CONTRACT", "CONTRACT", 2L, 1L,
+                10L, 1L, BigDecimal.TEN, "in_review", 1, null, null, "/contract/list?id=2",
+                List.of(new ApprovalDiffItem("status", "契約状態", "準備中", "稼動中", true, false),
+                        new ApprovalDiffItem("status", "契約状態", "終了", "解約", true, false)),
+                List.of(), Map.of(), true, true, true, false, false, "契約", "CT-1", "申請 太郎", List.of("承認 花子"), true);
+        when(viewService.detail(any(), any(), any(), any())).thenReturn(view);
+
+        // messageSource未配線のsliceでも「稼動中」は契約管理の表示名「稼働中」になる。
+        ApprovalApiController unwired = new ApprovalApiController(
+                mock(ApprovalEngineService.class), viewService);
+        String fallbackCsv = new String(unwired.export(1L, mock(Authentication.class)).getBody(),
+                StandardCharsets.UTF_8);
+        assertThat(fallbackCsv).contains("準備中,稼働中", "終了,解約").doesNotContain("稼動中");
+
+        ApprovalApiController controller = new ApprovalApiController(
+                mock(ApprovalEngineService.class), viewService);
+        inject(controller);
+
+        LocaleContextHolder.setLocale(Locale.JAPANESE);
+        String ja = new String(controller.export(1L, mock(Authentication.class)).getBody(),
+                StandardCharsets.UTF_8);
+        assertThat(ja).contains("準備中,稼働中", "終了,解約").doesNotContain("稼動中");
+
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        String en = new String(controller.export(1L, mock(Authentication.class)).getBody(),
+                StandardCharsets.UTF_8);
+        assertThat(en).contains("Preparing,Active", "Ended,Cancelled")
+                .doesNotContain("準備中", "稼動中", "稼働中", "終了", "解約");
+
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+        String zh = new String(controller.export(1L, mock(Authentication.class)).getBody(),
+                StandardCharsets.UTF_8);
+        assertThat(zh).contains("准备中,履行中", "已结束,已解约")
+                .doesNotContain("準備中", "稼動中", "稼働中", "終了", "解約");
+
+        LocaleContextHolder.setLocale(Locale.KOREAN);
+        String ko = new String(controller.export(1L, mock(Authentication.class)).getBody(),
+                StandardCharsets.UTF_8);
+        assertThat(ko).contains("준비 중,가동 중", "종료,해지")
+                .doesNotContain("準備中", "稼動中", "稼働中", "終了", "解約");
+    }
+
     @Test
     void customerContactCsvUsesScreenLabels() {
         CustomerContactService service = mock(CustomerContactService.class);

@@ -145,6 +145,11 @@ public class ApprovalApiController {
             case "CANCELLED" -> message("approval.diffValue.CANCELLED", "取消");
             case "PENDING" -> message("approval.diffValue.PENDING", "承認待ち");
             case "WAIVED" -> message("approval.diffValue.WAIVED", "免除");
+            // #1524/#1526: 契約状態の4値も詳細画面（approval.js）と契約管理画面の表示名へ揃える。
+            case "準備中" -> message("contract.status.preparing", "準備中");
+            case "稼動中" -> message("contract.status.active", "稼働中");
+            case "終了" -> message("contract.status.ended", "終了");
+            case "解約" -> message("contract.status.cancelled", "解約");
             default -> value;
         };
     }
