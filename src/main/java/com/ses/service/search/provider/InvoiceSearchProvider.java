@@ -14,7 +14,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -30,6 +34,9 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
 
     @Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
+    @Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @Override
     public String getType() {
@@ -84,8 +91,43 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
 
         wrapper.orderByDesc(Invoice::getUpdatedAt);
 
-        Page<Invoice> page = invoiceMapper.selectPage(new Page<>(1, maxResults), wrapper);
-        return page.getRecords().stream().map(inv -> GlobalSearchResultDTO.builder()
+        // 組織範囲（#1542）: 顧客単位の絞り込みだけでは、同じ顧客の別部の請求書が
+        // 番号・対象月・状態まで出てしまう。詳細と同じく請求月の月初日時点の
+        // 組織scopeで請求書ごとに判定する。未配線はfail-closedで0件。
+        if (organizationScopeService == null) {
+            return List.of();
+        }
+        List<Invoice> visible = new ArrayList<>();
+        if (organizationScopeService.hasFullAccess()) {
+            visible.addAll(invoiceMapper.selectPage(new Page<>(1, maxResults), wrapper).getRecords());
+        } else {
+            Map<LocalDate, Set<Long>> allowedByAsOf = new HashMap<>();
+            int pageSize = Math.max(maxResults * 5, 50);
+            int scanned = 0;
+            for (long current = 1; visible.size() < maxResults && scanned < 2000; current++) {
+                Page<Invoice> page = invoiceMapper.selectPage(new Page<>(current, pageSize), wrapper);
+                if (page.getRecords().isEmpty()) {
+                    break;
+                }
+                for (Invoice inv : page.getRecords()) {
+                    scanned++;
+                    LocalDate asOf = inv.getBillingMonth() == null || inv.getBillingMonth().isBlank()
+                            ? LocalDate.now()
+                            : com.ses.common.util.DateUtils.parseYearMonth(inv.getBillingMonth()).atDay(1);
+                    if (allowedByAsOf.computeIfAbsent(asOf, organizationScopeService::allowedInvoiceIds)
+                            .contains(inv.getId())) {
+                        visible.add(inv);
+                        if (visible.size() >= maxResults) {
+                            break;
+                        }
+                    }
+                }
+                if (page.getRecords().size() < pageSize) {
+                    break;
+                }
+            }
+        }
+        return visible.stream().map(inv -> GlobalSearchResultDTO.builder()
                 .type(getType())
                 .id(inv.getId())
                 .title(inv.getInvoiceNo())

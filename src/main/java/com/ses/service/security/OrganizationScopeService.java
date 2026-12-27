@@ -125,6 +125,23 @@ public interface OrganizationScopeService {
     /** 組織所属から導出した請求書ID。請求書に紐づく契約要員を基準にする。 */
     Set<Long> allowedInvoiceIds(LocalDate asOf);
 
+    /**
+     * 請求書1件の組織scope判定（詳細・送付などID直指定の入口で共通）。
+     * 基準日は請求書の {@code billing_month} の月初日（空なら現在日）で、
+     * 一覧（月指定時）・詳細・督促残高と同じ。範囲外は詳細と同じ404にする。
+     */
+    default void assertInvoiceInOrganizationScope(Long invoiceId, String billingMonth) {
+        if (hasFullAccess()) {
+            return;
+        }
+        LocalDate asOf = billingMonth == null || billingMonth.isBlank()
+                ? LocalDate.now()
+                : com.ses.common.util.DateUtils.parseYearMonth(billingMonth).atDay(1);
+        if (invoiceId == null || !allowedInvoiceIds(asOf).contains(invoiceId)) {
+            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        }
+    }
+
     /** 組織所属契約から導出した顧客ID。顧客自体に組織列がないためSQLで関係を辿る。 */
     Set<Long> allowedCustomerIds(LocalDate asOf);
 

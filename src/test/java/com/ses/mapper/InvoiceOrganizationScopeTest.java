@@ -321,6 +321,11 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
         org.springframework.test.util.ReflectionTestUtils.setField(provider, "invoiceMapper", invoiceMapper);
         org.springframework.test.util.ReflectionTestUtils.setField(provider, "dataScopeService", dataScope);
         org.springframework.test.util.ReflectionTestUtils.setField(provider, "legalEntityContextService", legalEntity);
+        var organizationScope = org.mockito.Mockito.mock(
+                com.ses.service.security.OrganizationScopeService.class);
+        org.mockito.Mockito.when(organizationScope.hasFullAccess()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                provider, "organizationScopeService", organizationScope);
 
         var hitsFor1 = provider.search("SRCH-", 20);
         assertEquals(List.of(9401L), hitsFor1.stream().map(r -> r.getId()).toList());

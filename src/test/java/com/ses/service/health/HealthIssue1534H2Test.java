@@ -79,15 +79,40 @@ class HealthIssue1534H2Test {
         wp.setConfirmedHeadcount(60);
         workplace = healthService.saveWorkplace(wp);
 
-        // H2 seed に無い健康系文書種別を補う（他の health H2 テストと同じ）
-        jdbc.update("INSERT INTO m_document_type "
-                + "(code, name, direction, retention_years, retention_start_rule, legal_hold_supported) "
-                + "SELECT 'HEALTH_POLICY', '健康情報の取扱規程', 'INTERNAL', 5, 'TRANSACTION_DATE', 1 "
-                + "WHERE NOT EXISTS (SELECT 1 FROM m_document_type WHERE code = 'HEALTH_POLICY')");
+        ensureHealthPolicyDocumentType();
 
         // schema-health-h2.sql は CREATE TABLE を含むため @Sql で実行すると H2 が自動 commit し、
         // 他テストの前提（URINE など）を壊す。必要な6項目だけをトランザクション内で投入する。
         seedCheckupItemsFromSchemaH2();
+    }
+
+    /**
+     * HEALTH_POLICY の文書種別行を有効な状態で用意する（#1543）。
+     * 共有H2では他テストの残した行が deleted_flag=1 や direction違いのまま
+     * 残ることがあり、WHERE NOT EXISTS だけの投入ではその行を拾って
+     * selectActiveByCode が空になり、実行順で savePolicy が落ちていた。
+     * 既存行は正規化し、無ければ投入する。
+     */
+    private void ensureHealthPolicyDocumentType() {
+        jdbc.update("INSERT INTO m_document_type "
+                + "(code, name, direction, retention_years, retention_start_rule, legal_hold_supported) "
+                + "SELECT 'HEALTH_POLICY', '健康情報の取扱規程', 'INTERNAL', 5, 'TRANSACTION_DATE', 1 "
+                + "WHERE NOT EXISTS (SELECT 1 FROM m_document_type WHERE code = 'HEALTH_POLICY')");
+        jdbc.update("UPDATE m_document_type SET name = '健康情報の取扱規程', direction = 'INTERNAL', "
+                + "retention_years = 5, retention_start_rule = 'TRANSACTION_DATE', "
+                + "legal_hold_supported = 1, deleted_flag = 0 WHERE code = 'HEALTH_POLICY'");
+    }
+
+    @Test
+    void 文書種別行が論理削除や方向違いで残っていても方針を保存できる() {
+        // #1543 の再現: 他テストが残した無効な行を模してから前提を用意し直す。
+        jdbc.update("UPDATE m_document_type SET deleted_flag = 1, direction = 'OUTGOING' "
+                + "WHERE code = 'HEALTH_POLICY'");
+        ensureHealthPolicyDocumentType();
+        HealthPolicy saved = savePolicy("v1543", LocalDate.now().minusDays(10),
+                LocalDate.now().minusDays(10), null, true);
+        assertNotNull(saved.getId());
+        assertNotNull(saved.getDocumentId());
     }
 
     private void seedCheckupItemsFromSchemaH2() {

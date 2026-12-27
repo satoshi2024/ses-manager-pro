@@ -376,10 +376,7 @@ public class InvoiceApiController {
         if (invoice == null) {
             throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
-        java.util.Set<Long> allowed = effectiveInvoiceIds(invoice.getBillingMonth());
-        if (allowed != null && !allowed.contains(id)) {
-            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
-        }
+        organizationScopeService.assertInvoiceInOrganizationScope(id, invoice.getBillingMonth());
         if (dataScopeService.isSalesDataScoped()) {
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
         }
