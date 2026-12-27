@@ -289,9 +289,9 @@ public class SecondFactorLoginService {
 
     private void rememberDevice(Authentication authentication, Long userId, int generation, Instant provedAt,
                                 HttpServletRequest request, HttpServletResponse response) {
-        // 覚えた記録（本人の「最近のログイン」にも出る）を残せない時は、cookie も出さない
+        // 覚えた記録（本人の「最近のログイン」にも出る）を残せない時（書込みの静止中・insert の失敗は例外になる）は、cookie も出さない
         if (auditLogService != null) {
-            auditLogService.record(authentication.getName(), "AUTH", "/api/security/mfa/verify", 200, "MFA_DEVICE_REMEMBERED", true);
+            auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/verify", 200, "MFA_DEVICE_REMEMBERED", true);
         }
         loginThrottle.rememberDevice(userId, generation, provedAt, request, response);
     }

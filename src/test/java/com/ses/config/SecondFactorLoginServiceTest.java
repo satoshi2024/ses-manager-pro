@@ -286,7 +286,7 @@ class SecondFactorLoginServiceTest {
         InOrder order = inOrder(throttle, persistentSessionService, audit);
         order.verify(throttle).deviceGeneration(5L);
         order.verify(persistentSessionService).completeSecondFactor(any(), any());
-        order.verify(audit).record("bg-operator", "AUTH", "/api/security/mfa/verify", 200, "MFA_DEVICE_REMEMBERED", true);
+        order.verify(audit).recordRequired("bg-operator", "AUTH", "/api/security/mfa/verify", 200, "MFA_DEVICE_REMEMBERED", true);
         order.verify(throttle).rememberDevice(5L, 3, NOW, request, response);
         verify(throttle, never()).trustDevice(any(), any(), any());
 
@@ -318,13 +318,45 @@ class SecondFactorLoginServiceTest {
         when(throttle.deviceGeneration(5L)).thenReturn(3);
         when(policy.targets(any())).thenReturn(true);
         when(mfaService.restrictedUntil(5L)).thenReturn(null);
-        doThrow(new IllegalStateException("audit")).when(audit).record(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(),
+        doThrow(new IllegalStateException("audit")).when(audit).recordRequired(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(),
                 eq("MFA_DEVICE_REMEMBERED"), org.mockito.ArgumentMatchers.anyBoolean());
         newSession();
         pending(NOW.plusSeconds(600));
         service.complete(request, response, authentication, MfaEvidenceMethod.TOTP, true);
         assertThat(evidence()).isNotNull();
         verify(throttle, never()).rememberDevice(any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any());
+    }
+
+    /** #1527: 実物の監査で、insert の失敗と backup の書込み静止のどちらでも、記録の無い端末を覚えない（login は終える）。 */
+    @Test
+    void 監査を書けない時は端末を覚えずloginだけを終える() {
+        var policy = mock(com.ses.service.security.RememberedDevicePolicy.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "oidcSecurityProperties", new OidcSecurityProperties());
+        service.setRememberedDevicePolicy(policy);
+        when(policy.targets(any())).thenReturn(true);
+        for (boolean quiesced : new boolean[] {false, true}) {
+            var throttle = mock(com.ses.service.security.LoginThrottle.class);
+            var mapper = mock(com.ses.mapper.AuditLogMapper.class);
+            var gate = mock(com.ses.backup.quiesce.BackupWriteGate.class);
+            var audit = new com.ses.service.impl.AuditLogServiceImpl(mapper);
+            audit.setBackupWriteGate(gate);
+            if (quiesced) {
+                when(gate.writesBlockedForCurrentThread()).thenReturn(true);
+            } else {
+                when(mapper.insert(any(com.ses.entity.AuditLog.class))).thenThrow(new IllegalStateException("DB"));
+            }
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "loginThrottle", throttle);
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "auditLogService", audit);
+            when(throttle.deviceGeneration(5L)).thenReturn(3);
+            newSession();
+            pending(NOW.plusSeconds(600));
+
+            service.complete(request, new MockHttpServletResponse(), authentication, MfaEvidenceMethod.TOTP, true);
+
+            assertThat(evidence()).as("静止中=%s", quiesced).isNotNull();
+            verify(throttle).deviceGeneration(5L);
+            verify(throttle, never()).rememberDevice(any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any());
+        }
     }
 
     /** #1527: 覚えた端末の login は TOTP と偽らず、1つでも欠けた時は何も置かずに false を返す。 */

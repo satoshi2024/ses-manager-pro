@@ -158,7 +158,7 @@ class CloudFormationRulesTest {
             "ClamavPrivateMirror|https://Mirror.CLAMAV.net", "ClamavMaxSignatureAgeHours|0", "ClamavMaxSignatureAgeHours|169",
             "PrivacyTrustAnchorFile|/app/config/trust.json", "PrivacyTrustAnchorFile|/app/privacy-trust/../config/x", "PrivacyTrustMaxDocumentAge|30",
             "QuiesceDisabledTicket|chg-1", "TaskSize|Small", "AlbScheme|public", "ForwardedHeaderRuleAction|ALLOW", "FreeeRedirectUri|http://ses.example.com/f",
-            "LoginMode|''", "LoginMode|oidc", "LoginMode|SAML", "EmergencyAccessTicket|ab", "EmergencyAccessTicket|CHG 1234", "EmergencyAccessTicket|CHG-1234?",
+            "LoginMode|''", "LoginMode|oidc", "LoginMode|SAML", "RememberedDeviceEnabled|''", "RememberedDeviceEnabled|no", "EmergencyAccessTicket|ab", "EmergencyAccessTicket|CHG 1234", "EmergencyAccessTicket|CHG-1234?",
             "EmergencyAccessTicket|abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde", "EmergencyAccessExpiresAt|2026-12-01T18:00:00Z",
             "EmergencyAccessExpiresAt|2026-12-01T18:00:00+00:00", "EmergencyAccessExpiresAt|2026-12-01 18:00:00+09:00", "EmergencyAccessExpiresAt|2026-12-01T18+09:00",
             "EmergencyAccessExpiresAt|2026-12-01T18:00:00.1234567890+09:00", "EmergencyAccessExpiresAt|tomorrow"})

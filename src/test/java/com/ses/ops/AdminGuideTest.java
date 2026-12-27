@@ -174,7 +174,7 @@ class AdminGuideTest {
         assertThat(section(guide, "### 5.5 ", "## 6. "))
                 .contains(String.join("・", remembered.getRoles()) + "は、ログインの時の")
                 .contains("- " + remembered.getDays() + " 日は、最後に確認コードを入れてログインした時から数えます。")
-                .contains("`LOGIN_SUCCESS_REMEMBERED_DEVICE`").contains("`REMEMBERED_DEVICE_ENABLED`");
+                .contains("`LOGIN_SUCCESS_REMEMBERED_DEVICE`").contains("`RememberedDeviceEnabled` を `false`");
     }
 
     @Test
