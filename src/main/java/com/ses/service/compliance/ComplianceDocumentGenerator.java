@@ -237,7 +237,7 @@ public class ComplianceDocumentGenerator {
             com.lowagie.text.Font normalFont = new com.lowagie.text.Font(baseFont, 9, com.lowagie.text.Font.NORMAL);
 
             Locale locale = pdfLocale(content);
-            com.lowagie.text.Paragraph title = new com.lowagie.text.Paragraph(
+            com.lowagie.text.Paragraph title = com.ses.common.util.PdfFontUtils.paragraph(
                     safePdfText(msg(messageSource, content.titleKey(), content.titleKey(), locale), baseFont), titleFont);
             title.setAlignment(com.lowagie.text.Element.ALIGN_CENTER);
             title.setSpacingAfter(16);
@@ -253,7 +253,7 @@ public class ComplianceDocumentGenerator {
                         document.newPage();
                     }
                 }
-                com.lowagie.text.Paragraph header = new com.lowagie.text.Paragraph(
+                com.lowagie.text.Paragraph header = com.ses.common.util.PdfFontUtils.paragraph(
                         safePdfText(msg(messageSource, section.titleKey(), section.titleKey(), locale), baseFont), headerFont);
                 header.setSpacingBefore(10);
                 header.setSpacingAfter(4);
@@ -270,12 +270,12 @@ public class ComplianceDocumentGenerator {
                                 : msg(messageSource, row.labelKey(), row.labelKey(), locale);
                         String value = row.value() == null ? "" : row.value();
                         com.lowagie.text.pdf.PdfPCell labelCell = new com.lowagie.text.pdf.PdfPCell(
-                                new com.lowagie.text.Paragraph(safePdfText(label, baseFont), normalFont));
+                                com.ses.common.util.PdfFontUtils.paragraph(safePdfText(label, baseFont), normalFont));
                         labelCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
                         labelCell.setPadding(4);
                         table.addCell(labelCell);
                         com.lowagie.text.pdf.PdfPCell valueCell = new com.lowagie.text.pdf.PdfPCell(
-                                new com.lowagie.text.Paragraph(safePdfText(value, baseFont), normalFont));
+                                com.ses.common.util.PdfFontUtils.paragraph(safePdfText(value, baseFont), normalFont));
                         valueCell.setPadding(4);
                         table.addCell(valueCell);
                     }
@@ -291,7 +291,7 @@ public class ComplianceDocumentGenerator {
                     table.setHeaderRows(1);
                     for (String column : section.columns()) {
                         com.lowagie.text.pdf.PdfPCell headerCell = new com.lowagie.text.pdf.PdfPCell(
-                                new com.lowagie.text.Paragraph(
+                                com.ses.common.util.PdfFontUtils.paragraph(
                                         safePdfText(msg(messageSource, column, column, locale), baseFont), normalFont));
                         headerCell.setBackgroundColor(new java.awt.Color(240, 240, 240));
                         headerCell.setPadding(4);
@@ -302,7 +302,7 @@ public class ComplianceDocumentGenerator {
                             String value = i < tableRow.size() && tableRow.get(i) != null
                                     ? tableRow.get(i) : "";
                             com.lowagie.text.pdf.PdfPCell cell = new com.lowagie.text.pdf.PdfPCell(
-                                    new com.lowagie.text.Paragraph(safePdfText(value, baseFont), normalFont));
+                                    com.ses.common.util.PdfFontUtils.paragraph(safePdfText(value, baseFont), normalFont));
                             cell.setPadding(4);
                             table.addCell(cell);
                         }
@@ -369,7 +369,7 @@ public class ComplianceDocumentGenerator {
                 continue;
             }
             if (Character.isSurrogate((char) (cp <= 0xFFFF ? cp : 0)) && cp <= 0xFFFF
-                    || !baseFont.charExists(cp)) {
+                    || !com.ses.common.util.PdfFontUtils.isGlyphSupported(baseFont, cp)) {
                 unsupported.add(new String(Character.toChars(cp)));
                 if (unsupported.size() >= MAX_REPORTED_UNSUPPORTED_CHARS) {
                     return;
@@ -393,7 +393,7 @@ public class ComplianceDocumentGenerator {
             } else if (shouldIgnoreForGlyphCheck(cp)) {
                 out.appendCodePoint(cp);
             } else if (cp <= 0xFFFF && Character.isSurrogate((char) cp)
-                    || !baseFont.charExists(cp)) {
+                    || !com.ses.common.util.PdfFontUtils.isGlyphSupported(baseFont, cp)) {
                 out.append(MISSING_GLYPH_REPLACEMENT);
                 changed = true;
             } else {

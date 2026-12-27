@@ -14,6 +14,7 @@ import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.constant.SkillSheetConstants;
+import com.ses.common.util.PdfFontUtils;
 import com.ses.dto.engineer.EngineerSkillDetailDto;
 import com.ses.dto.skillsheet.CareerPhases;
 import com.ses.dto.skillsheet.SkillSheetCareerDto;
@@ -132,7 +133,7 @@ public class SkillSheetGenerator {
             // 職務要約
             if (StringUtils.hasText(dto.getCareerSummary())) {
                 addSectionTitle(document, writer, "■ 職務要約", headerFont);
-                Paragraph summary = new Paragraph(dto.getCareerSummary(), normalFont);
+                Paragraph summary = PdfFontUtils.paragraph(dto.getCareerSummary(), normalFont);
                 summary.setSpacingAfter(10);
                 document.add(summary);
             }
@@ -161,7 +162,7 @@ public class SkillSheetGenerator {
 
             // 保有資格
             addSectionTitle(document, writer, "■ 保有資格", headerFont);
-            Paragraph certifications = new Paragraph(certificationText(dto), normalFont);
+            Paragraph certifications = PdfFontUtils.paragraph(certificationText(dto), normalFont);
             certifications.setSpacingAfter(10);
             document.add(certifications);
 
@@ -199,7 +200,7 @@ public class SkillSheetGenerator {
             // 自己PR
             if (StringUtils.hasText(dto.getSelfPr())) {
                 addSectionTitle(document, writer, "■ 自己PR", headerFont);
-                Paragraph selfPr = new Paragraph(dto.getSelfPr(), normalFont);
+                Paragraph selfPr = PdfFontUtils.paragraph(dto.getSelfPr(), normalFont);
                 selfPr.setSpacingAfter(10);
                 document.add(selfPr);
             }
@@ -677,7 +678,7 @@ public class SkillSheetGenerator {
     }
 
     private void addCell(PdfPTable table, String text, Font font, boolean isHeader, int align) {
-        PdfPCell cell = new PdfPCell(new Phrase(text != null ? text : "", font));
+        PdfPCell cell = new PdfPCell(PdfFontUtils.phrase(text != null ? text : "", font));
         cell.setPadding(4);
         cell.setHorizontalAlignment(align);
         if (isHeader) {
@@ -710,10 +711,9 @@ public class SkillSheetGenerator {
             cb.setFontAndSize(base, 9);
             cb.setColorFill(Color.DARK_GRAY);
             if (StringUtils.hasText(displayName)) {
-                cb.beginText();
-                cb.setTextMatrix(PDF_MARGIN, 20);
-                cb.showText(displayName);
-                cb.endText();
+                com.lowagie.text.pdf.ColumnText.showTextAligned(cb, Element.ALIGN_LEFT,
+                        PdfFontUtils.phrase(displayName, new Font(base, 9, Font.NORMAL, Color.DARK_GRAY)),
+                        PDF_MARGIN, 20, 0);
             }
             String footer = writer.getPageNumber() + " / ";
             float footerWidth = base.getWidthPoint(footer, 9);

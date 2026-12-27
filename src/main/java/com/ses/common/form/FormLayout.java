@@ -22,6 +22,7 @@ import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.PdfWriter;
+import com.ses.common.util.PdfFontUtils;
 import com.ses.dto.form.AddresseeSnapshot;
 import com.ses.dto.form.IssuerSnapshot;
 import org.springframework.util.StringUtils;
@@ -169,9 +170,14 @@ public final class FormLayout {
         return chunk;
     }
 
-    /** 禁則付き Paragraph。 */
+    /** 禁則付き Phrase（欠字がある時だけ代替フォントへ切り替える。#1515）。 */
+    public static Phrase phrase(String text, Font font) {
+        return PdfFontUtils.phrase(nz(text), font, JAPANESE_KINSOKU);
+    }
+
+    /** 禁則付き Paragraph（欠字がある時だけ代替フォントへ切り替える。#1515）。 */
     public static Paragraph paragraph(String text, Font font) {
-        return new Paragraph(chunk(text, font));
+        return PdfFontUtils.paragraph(nz(text), font, JAPANESE_KINSOKU);
     }
 
     /** 空行スペーサ（既定leading 13.5ptは大きすぎるため6ptに詰める）。 */
@@ -310,7 +316,7 @@ public final class FormLayout {
             if (i > 0) {
                 issuerPara.add("\n");
             }
-            issuerPara.add(chunk(issuerLines.get(i),
+            issuerPara.add(phrase(issuerLines.get(i),
                     i == 0 ? boldFont(base) : normalFont(base)));
         }
         Image seal = imageOrNull(header.sealPng(), 48, 48);
@@ -368,7 +374,7 @@ public final class FormLayout {
         }
         Font amountFont = new Font(base, fontSize, Font.BOLD);
         Phrase amountPhrase = new Phrase();
-        amountPhrase.add(chunk(nz(header.amountLabel()) + "  ", amountFont));
+        amountPhrase.add(phrase(nz(header.amountLabel()) + "  ", amountFont));
         Chunk amountChunk = new Chunk(amountText, amountFont);
         amountChunk.setSplitCharacter(NEVER_SPLIT);
         amountPhrase.add(amountChunk);
@@ -402,7 +408,7 @@ public final class FormLayout {
         table.setWidths(widths);
         table.setHeaderRows(1);
         for (String h : headers) {
-            PdfPCell cell = new PdfPCell(new Phrase(chunk(nz(h), headerFont)));
+            PdfPCell cell = new PdfPCell(phrase(nz(h), headerFont));
             cell.setBackgroundColor(new Color(52, 58, 64));
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
             cell.setPadding(6);
@@ -413,7 +419,7 @@ public final class FormLayout {
 
     /** 明細セル（左寄せ）。 */
     public static PdfPCell textCell(String text, Font font) {
-        PdfPCell cell = new PdfPCell(new Phrase(chunk(nz(text), font)));
+        PdfPCell cell = new PdfPCell(phrase(nz(text), font));
         cell.setPadding(4);
         return cell;
     }
@@ -615,7 +621,7 @@ public final class FormLayout {
                             reader.getCropBox(pageNo), reader.getPageRotation(pageNo));
                     if (pageNo == 1) {
                         ColumnText.showTextAligned(canvas, Element.ALIGN_RIGHT,
-                                new Phrase(chunk(text, new Font(base, 10))),
+                                phrase(text, new Font(base, 10)),
                                 display.getWidth() - 42, display.getHeight() - 30, 0);
                     }
                 }
