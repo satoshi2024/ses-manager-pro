@@ -1197,6 +1197,7 @@ CREATE TABLE IF NOT EXISTS m_labor_agreement (
   notified_date             DATE,
   notification_method       VARCHAR(500),
   general_wage_fiscal_year  INT,
+  concluded_wage_fiscal_year INT,
   document_id               BIGINT,
   agreement_file_name       VARCHAR(255),
   status                    VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
@@ -1208,6 +1209,23 @@ CREATE TABLE IF NOT EXISTS m_labor_agreement (
   CONSTRAINT chk_labor_agreement_counterparty
     CHECK (counterparty_type IN ('MAJORITY_UNION', 'MAJORITY_REPRESENTATIVE')),
   CONSTRAINT chk_labor_agreement_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
+);
+
+-- V278（#1519）: 労使協定の一般賃金の年度ごとの確認
+CREATE TABLE IF NOT EXISTS t_labor_agreement_wage_check (
+  id                  BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id           VARCHAR(100) NOT NULL DEFAULT 'default',
+  labor_agreement_id  BIGINT NOT NULL,
+  fiscal_year         INT NOT NULL,
+  confirmed_date      DATE NOT NULL,
+  confirmed_by        BIGINT,
+  result              VARCHAR(20) NOT NULL,
+  document_id         BIGINT,
+  file_name           VARCHAR(255),
+  created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag        TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_labor_agreement_wage_check_result CHECK (result IN ('EQUAL_OR_ABOVE', 'BELOW'))
 );
 CREATE TABLE IF NOT EXISTS t_client_treatment_info (
   id               BIGINT AUTO_INCREMENT PRIMARY KEY,

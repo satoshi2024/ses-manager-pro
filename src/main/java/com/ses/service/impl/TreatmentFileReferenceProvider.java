@@ -26,6 +26,7 @@ public class TreatmentFileReferenceProvider implements FileReferenceProvider {
     private final LaborAgreementMapper laborAgreementMapper;
     private final ClientTreatmentInfoMapper clientTreatmentInfoMapper;
     private final TreatmentExplanationHistoryMapper treatmentExplanationHistoryMapper;
+    private final com.ses.mapper.LaborAgreementWageCheckMapper laborAgreementWageCheckMapper;
 
     @Override
     public Set<String> referencedFileNames() {
@@ -43,6 +44,12 @@ public class TreatmentFileReferenceProvider implements FileReferenceProvider {
                                 .select(TreatmentExplanationHistory::getMaterialFileName)
                                 .isNotNull(TreatmentExplanationHistory::getMaterialFileName))
                 .forEach(h -> add(refs, h.getMaterialFileName()));
+        // 一般賃金の確認書（#1519）。
+        laborAgreementWageCheckMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.LaborAgreementWageCheck>()
+                                .select(com.ses.entity.LaborAgreementWageCheck::getFileName)
+                                .isNotNull(com.ses.entity.LaborAgreementWageCheck::getFileName))
+                .forEach(c -> add(refs, c.getFileName()));
         return refs;
     }
 

@@ -42,6 +42,7 @@ class LaborAgreementExpiryNotificationTest {
     @Mock private com.ses.mapper.ContractComplianceProfileMapper profileMapper;
     @Mock private com.ses.mapper.ContractComplianceSnapshotMapper snapshotMapper;
     @Mock private com.ses.mapper.EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
+    @Mock private com.ses.mapper.LaborAgreementWageCheckMapper wageCheckMapper;
 
     @InjectMocks
     private LaborAgreementServiceImpl service;

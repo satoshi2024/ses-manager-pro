@@ -341,11 +341,7 @@ function renderLaborAgreements(list) {
         const counterparty = agreement.counterpartyType === 'MAJORITY_UNION'
             ? SES.i18n.t('laborAgreement.counterparty.majorityUnion')
             : SES.i18n.t('laborAgreement.counterparty.majorityRepresentative');
-        const wageYear = agreement.generalWageFiscalYear != null
-            ? SES.escapeHtml(String(agreement.generalWageFiscalYear))
-                + (agreement.generalWageYearStale
-                    ? '<div class="text-warning small">' + SES.i18n.t('laborAgreement.hint.wageYearStale') + '</div>' : '')
-            : '-';
+        const wageYear = laborAgreementWageYearCell(agreement);
         // #1094: 保存名が空の既存行でも文書が登録されていれば開けるようにする。
         const fileCell = agreement.documentId
             ? '<button class="btn btn-sm btn-outline-secondary" onclick="downloadLaborAgreementFile(' + agreement.id + ')">'
@@ -374,6 +370,7 @@ function renderLaborAgreements(list) {
             + '<td class="py-3 text-nowrap">' + statusBadge + '</td>'
             + '<td class="px-4 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
             + '<button class="btn btn-sm btn-outline-secondary" title="' + SES.i18n.t('common.edit') + '" aria-label="' + SES.i18n.t('common.edit') + '" onclick="editLaborAgreement(' + agreement.id + ')"><i class="bi bi-pencil" aria-hidden="true"></i></button>'
+            + '<button class="btn btn-sm btn-outline-secondary" title="' + SES.i18n.t('laborAgreement.wageCheck.btn.record') + '" aria-label="' + SES.i18n.t('laborAgreement.wageCheck.btn.record') + '" onclick="showLaborAgreementWageCheckModal(' + agreement.id + ')"><i class="bi bi-clipboard-check" aria-hidden="true"></i></button>'
             + '<label class="btn btn-sm btn-outline-secondary mb-0" title="' + SES.i18n.t('laborAgreement.btn.uploadFile') + '">'
             + '<i class="bi bi-upload" aria-hidden="true"></i>'
             + '<input type="file" accept="application/pdf" class="d-none" onchange="uploadLaborAgreementFile(' + agreement.id + ', this)"></label>'
@@ -381,6 +378,94 @@ function renderLaborAgreements(list) {
             + '</div></td></tr>';
         tbody.append(tr);
     });
+}
+
+/** 一般賃金の年度の欄。締結したときの年度、年度ごとの確認の記録、足りない確認を出す（#1519）。 */
+function laborAgreementWageYearCell(agreement) {
+    let html = agreement.generalWageFiscalYear != null
+        ? SES.escapeHtml(String(agreement.generalWageFiscalYear)) : '-';
+    const shownYears = {};
+    (agreement.wageChecks || []).forEach(function (check) {
+        // 新しい順に並ぶ。同じ年度は一番新しい記録だけを使う。
+        if (shownYears[check.fiscalYear]) return;
+        shownYears[check.fiscalYear] = true;
+        const below = check.result === 'BELOW';
+        html += '<div class="small">' + SES.escapeHtml(SES.i18n.t('laborAgreement.wageCheck.year', [check.fiscalYear], '{0}年度'))
+            + ' <span class="' + (below ? 'text-danger' : 'text-success') + '">'
+            + SES.i18n.t(below ? 'laborAgreement.wageCheck.result.below' : 'laborAgreement.wageCheck.result.equalOrAbove') + '</span> '
+            + SES.escapeHtml(check.confirmedDate || '')
+            + (check.confirmedByName ? ' ' + SES.escapeHtml(check.confirmedByName) : '')
+            + (check.documentId
+                ? ' <button class="btn btn-sm btn-link p-0" title="' + SES.i18n.t('laborAgreement.wageCheck.field.file') + '" aria-label="' + SES.i18n.t('laborAgreement.wageCheck.field.file') + '" onclick="downloadLaborAgreementWageCheckFile(' + Number(check.documentId) + ')"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i></button>'
+                : (below ? '' : '<div class="text-warning">' + SES.i18n.t('laborAgreement.wageCheck.fileMissing') + '</div>'))
+            + '</div>';
+    });
+    if (agreement.currentWageStatus === 'BELOW' || agreement.nextWageStatus === 'BELOW') {
+        html += '<div class="text-danger small text-wrap">' + SES.i18n.t('laborAgreement.wageCheck.renewRequired') + '</div>';
+    } else if (agreement.generalWageYearStale) {
+        html += '<div class="text-warning small text-wrap">' + SES.i18n.t('laborAgreement.hint.wageYearStale') + '</div>';
+    } else if (agreement.nextWageFiscalYear != null && agreement.nextWageStatus !== 'CONFIRMED') {
+        html += '<div class="text-muted small text-wrap">'
+            + SES.escapeHtml(SES.i18n.t('laborAgreement.wageCheck.nextUnconfirmed', [agreement.nextWageFiscalYear], '{0}年度の一般賃金の確認が済んでいません（4月1日から適用）')) + '</div>';
+    }
+    return html;
+}
+
+function showLaborAgreementWageCheckModal(id) {
+    const agreement = currentLaborAgreements.find(function (a) { return a.id === id; });
+    if (!agreement) return;
+    $('#labor-agreement-wage-check-form')[0].reset();
+    $('#labor-agreement-wage-check-id').val(agreement.id);
+    // 今の年度が未確認ならその年度、済んでいれば次の年度を初めに入れる。
+    const now = new Date();
+    const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0')
+        + '-' + String(now.getDate()).padStart(2, '0');
+    const currentYear = Number(today.substring(0, 4)) - (Number(today.substring(5, 7)) >= 4 ? 0 : 1);
+    $('#labor-agreement-wage-check-year').val(
+        !agreement.generalWageYearStale && agreement.nextWageFiscalYear != null
+            ? agreement.nextWageFiscalYear : currentYear);
+    $('#labor-agreement-wage-check-date').val(today);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('laborAgreementWageCheckModal')).show();
+}
+
+function saveLaborAgreementWageCheck() {
+    const form = $('#labor-agreement-wage-check-form')[0];
+    if (!form.checkValidity()) {
+        form.reportValidity();
+        return;
+    }
+    const id = $('#labor-agreement-wage-check-id').val();
+    const formData = new FormData();
+    formData.append('fiscalYear', $('#labor-agreement-wage-check-year').val());
+    formData.append('confirmedDate', $('#labor-agreement-wage-check-date').val());
+    formData.append('result', $('#labor-agreement-wage-check-result').val());
+    const file = $('#labor-agreement-wage-check-file')[0].files[0];
+    if (file) {
+        formData.append('file', file);
+    }
+    SES.once('dispatch-management.saveLaborAgreementWageCheck', () => $.ajax({
+        url: '/api/dispatch-management/labor-agreements/' + id + '/wage-checks',
+        method: 'POST',
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('laborAgreement.wageCheck.msg.saved'));
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('laborAgreementWageCheckModal')).hide();
+                loadLaborAgreements();
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
+            }
+        },
+        error: function (err) {
+            Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.saveFail'));
+        }
+    }));
+}
+
+function downloadLaborAgreementWageCheckFile(documentId) {
+    window.open('/api/documents/' + documentId + '/versions/1/download', '_blank');
 }
 
 function showLaborAgreementModal() {

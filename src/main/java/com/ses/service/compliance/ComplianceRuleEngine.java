@@ -65,6 +65,8 @@ public class ComplianceRuleEngine {
     /** 労使協定・派遣先待遇情報（#1026）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LaborAgreementMapper laborAgreementMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LaborAgreementWageCheckMapper laborAgreementWageCheckMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ClientTreatmentInfoMapper clientTreatmentInfoMapper;
@@ -241,6 +243,12 @@ public class ComplianceRuleEngine {
         if (profile != null && profile.getLaborAgreementId() != null && laborAgreementMapper != null) {
             laborAgreement = laborAgreementMapper.selectById(profile.getLaborAgreementId());
         }
+        java.util.List<com.ses.entity.LaborAgreementWageCheck> wageChecks =
+                laborAgreement == null || laborAgreementWageCheckMapper == null ? List.of()
+                        : laborAgreementWageCheckMapper.selectList(
+                                new LambdaQueryWrapper<com.ses.entity.LaborAgreementWageCheck>()
+                                        .eq(com.ses.entity.LaborAgreementWageCheck::getLaborAgreementId,
+                                                laborAgreement.getId()));
         java.util.List<com.ses.entity.ClientTreatmentInfo> clientTreatmentInfos =
                 clientTreatmentInfoMapper == null ? List.of()
                         : clientTreatmentInfoMapper.selectList(
@@ -260,6 +268,7 @@ public class ComplianceRuleEngine {
                 .engineer(engineer)
                 .dispatchEmployments(dispatchEmployments)
                 .laborAgreement(laborAgreement)
+                .laborAgreementWageChecks(wageChecks)
                 .clientTreatmentInfos(clientTreatmentInfos)
                 .limitationAssessment(limitationDateService == null ? null
                         : limitationDateService.assess(contract, profile))

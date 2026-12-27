@@ -709,6 +709,52 @@
         </div>
     </div>
 
+    <!-- 一般賃金の年度ごとの確認のモーダル（#1519） -->
+    <div class="modal fade" id="laborAgreementWageCheckModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content bg-card border-theme shadow-lg">
+                <div class="modal-header border-theme bg-tertiary">
+                    <h5 class="modal-title fw-bold" th:text="#{laborAgreement.wageCheck.modal.title}">一般賃金の確認の記録</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted" th:text="#{laborAgreement.wageCheck.help}">協定の賃金が、その年度の一般賃金と同等以上かを確かめて記録します。</p>
+                    <form id="labor-agreement-wage-check-form">
+                        <input type="hidden" id="labor-agreement-wage-check-id">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-wage-check-year" th:text="#{laborAgreement.wageCheck.field.fiscalYear}">一般賃金の年度</label>
+                                <input type="number" class="form-control border-theme" id="labor-agreement-wage-check-year" min="2000" max="2100" step="1" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="labor-agreement-wage-check-date" th:text="#{laborAgreement.wageCheck.field.confirmedDate}">確認した日</label>
+                                <input type="date" class="form-control border-theme" id="labor-agreement-wage-check-date" required>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="labor-agreement-wage-check-result" th:text="#{laborAgreement.wageCheck.field.result}">結果</label>
+                            <select class="form-select border-theme" id="labor-agreement-wage-check-result" required>
+                                <option value="" th:text="#{laborAgreement.field.notSet}">未設定</option>
+                                <option value="EQUAL_OR_ABOVE" th:text="#{laborAgreement.wageCheck.result.equalOrAbove}">同等以上</option>
+                                <option value="BELOW" th:text="#{laborAgreement.wageCheck.result.below}">下回る</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="labor-agreement-wage-check-file" th:text="#{laborAgreement.wageCheck.field.file}">確認書（PDF）</label>
+                            <input type="file" class="form-control border-theme" id="labor-agreement-wage-check-file" accept="application/pdf">
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-theme bg-tertiary">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveLaborAgreementWageCheck()">
+                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.btn.save}">保存</th:block>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- 賃金月次の追加・編集モーダル（#1027。layout:fragment="content" の中に入れる。外だと画面に取り込まれない #1061） -->
     <div class="modal fade" id="dispatchMarginWageModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-scrollable">

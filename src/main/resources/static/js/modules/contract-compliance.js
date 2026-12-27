@@ -482,7 +482,8 @@ const ContractCompliance = (function () {
         DEADLINE_DISPATCH_NOTICE: { key: 'cpp.finding.code.deadlineDispatchNotice', fallback: '派遣先通知書の交付期限までに交付記録がありません' },
         RISK_WORK_OUTSIDE_PERIOD: { key: 'cpp.finding.code.riskWorkOutsidePeriod', fallback: '契約期間外の稼働記録があります' },
         LABOR_AGREEMENT_EXPIRED: { key: 'compliance.finding.laborAgreementExpired', fallback: '使う労使協定の有効期間が終わっています' },
-        LABOR_AGREEMENT_WAGE_YEAR_STALE: { key: 'compliance.finding.laborAgreementWageYearStale', fallback: '労使協定の一般賃金の年度が前年度以前です' },
+        LABOR_AGREEMENT_WAGE_YEAR_STALE: { key: 'compliance.finding.laborAgreementWageYearStale', fallback: '労使協定の一般賃金の確認が済んでいません（{0}年度）' },
+        LABOR_AGREEMENT_WAGE_BELOW: { key: 'compliance.finding.laborAgreementWageBelow', fallback: '労使協定の賃金が一般賃金を下回ると記録されています（{0}年度）。協定の締結し直しが必要です' },
         CLIENT_TREATMENT_INFO_MISSING: { key: 'compliance.finding.clientTreatmentInfoMissing', fallback: '派遣先待遇情報がまだありません' },
         DISPATCH_TREATMENT_STATEMENT_MISSING: { key: 'compliance.finding.dispatchTreatmentStatementMissing', fallback: '派遣時の待遇明示書がまだ交付されていません' },
         MISSING_WORKER_EMPLOYMENT: { key: 'compliance.finding.missingWorkerEmployment', fallback: '派遣労働者の雇用条件が未登録です（不足項目: {0}）' },
@@ -523,6 +524,10 @@ const ContractCompliance = (function () {
                 return SES.i18n.t('compliance.finding.missingWorkerItem.' + itemCode,
                     itemFallbacks[itemCode] || itemCode);
             }).join('、');
+        }
+        // 一般賃金の指摘（#1519）は fingerprint の末尾の年度を出す。
+        if (finding.code === 'LABOR_AGREEMENT_WAGE_YEAR_STALE' || finding.code === 'LABOR_AGREEMENT_WAGE_BELOW') {
+            return fingerprint.split(':')[2] || '';
         }
         // 変更通知が要る項目（#1518）も fingerprint の項目コードから名前へ直す。
         if (finding.code === 'CLIENT_NOTICE_CHANGE_REQUIRED' && fingerprint) {

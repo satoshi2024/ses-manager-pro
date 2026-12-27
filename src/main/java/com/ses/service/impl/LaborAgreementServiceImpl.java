@@ -4,24 +4,29 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.constant.NotificationLinks;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
 import com.ses.dto.dispatch.LaborAgreementDto;
 import com.ses.dto.dispatch.LaborAgreementSaveRequest;
+import com.ses.dto.dispatch.LaborAgreementWageCheckDto;
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.ContractComplianceSnapshot;
 import com.ses.entity.DispatchOffice;
 import com.ses.entity.EngineerDispatchEmployment;
 import com.ses.entity.LaborAgreement;
+import com.ses.entity.LaborAgreementWageCheck;
 import com.ses.entity.SysUser;
 import com.ses.mapper.ContractComplianceProfileMapper;
 import com.ses.mapper.ContractComplianceSnapshotMapper;
 import com.ses.mapper.DispatchOfficeMapper;
 import com.ses.mapper.EngineerDispatchEmploymentMapper;
 import com.ses.mapper.LaborAgreementMapper;
+import com.ses.mapper.LaborAgreementWageCheckMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.DocumentService;
 import com.ses.service.LaborAgreementService;
 import com.ses.service.NotificationService;
 import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.compliance.LaborAgreementWageYear;
 import com.ses.service.compliance.TreatmentAccess;
 import com.ses.service.compliance.TreatmentDocumentRegistrar;
 import lombok.RequiredArgsConstructor;
@@ -42,7 +47,8 @@ import java.util.stream.Collectors;
  *
  * <p>権限: 管理者とHRだけが読み書きできる（menu・action権限の層と重ねて
  * serviceでもroleを確かめる）。有効期間の終わりから3年は削除できない。
- * 使った一般賃金の年度が今の年度より前なら注意を出す（金額の自動比較はしない）。
+ * 一般賃金は年度ごとの確認の記録で管理し、今の年度の確認が済んでいなければ注意を出す
+ * （#1519。金額の自動比較はしない）。
  * 終わる90・60・30日前にHRへ通知し、dedupe keyで同じ段階の再通知を防ぐ。</p>
  */
 @Service
@@ -62,6 +68,7 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
     private final ContractComplianceProfileMapper profileMapper;
     private final ContractComplianceSnapshotMapper snapshotMapper;
     private final EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
+    private final LaborAgreementWageCheckMapper wageCheckMapper;
 
     @Override
     public List<LaborAgreementDto> listAgreements() {
@@ -76,7 +83,10 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
                                 .eq(DispatchOffice::getTenantId, tenantId()))
                 .stream().collect(Collectors.toMap(DispatchOffice::getId, DispatchOffice::getName, (a, b) -> a));
         LocalDate today = LocalDate.now();
-        return agreements.stream().map(a -> toDto(a, officeNames, today)).toList();
+        List<LaborAgreementWageCheck> checks = agreements.isEmpty() ? List.of()
+                : wageChecksOf(agreements.stream().map(LaborAgreement::getId).toList());
+        Map<Long, String> confirmers = confirmerNames(checks);
+        return agreements.stream().map(a -> toDto(a, officeNames, today, checks, confirmers)).toList();
     }
 
     @Override
@@ -95,9 +105,11 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         agreement.setTenantId(tenantId());
         applyRequest(agreement, request);
         assertNoDuplicateAgreement(agreement, null);
+        // #1519: 締結したときの年度は登録時に固定する（編集では進めない）。
+        agreement.setConcludedWageFiscalYear(agreement.getGeneralWageFiscalYear());
         agreement.setVersion(0);
         laborAgreementMapper.insert(agreement);
-        return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
+        return toDto(laborAgreementMapper.selectById(agreement.getId()));
     }
 
     @Override
@@ -121,7 +133,9 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         // 末日を早めると3年の保存（30条の4）を外せるため、協定書の登録後や使った後は拒む。
         if (previousValidTo != null && request.getValidTo() != null
                 && request.getValidTo().isBefore(previousValidTo)
-                && (agreement.getDocumentId() != null || isUsed(agreement.getId()))) {
+                && (agreement.getDocumentId() != null || isUsed(agreement.getId())
+                || wageChecksOf(List.of(agreement.getId())).stream()
+                        .anyMatch(check -> check.getDocumentId() != null))) {
             throw BusinessException.of(400, "laborAgreement.error.validToShortened");
         }
         Long previousOfficeId = agreement.getDispatchOfficeId();
@@ -143,7 +157,14 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
                 && agreement.getValidTo() != null && agreement.getValidTo().isAfter(previousValidTo)) {
             documentService.extendRetention(agreement.getDocumentId(), agreement.getValidTo());
         }
-        return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
+        // 年度ごとの確認書も協定書と同じ保存期限にそろえる（#1519）。
+        if (previousValidTo != null && agreement.getValidTo() != null
+                && agreement.getValidTo().isAfter(previousValidTo)) {
+            wageChecksOf(List.of(agreement.getId())).stream()
+                    .map(LaborAgreementWageCheck::getDocumentId).filter(java.util.Objects::nonNull)
+                    .forEach(documentId -> documentService.extendRetention(documentId, agreement.getValidTo()));
+        }
+        return toDto(laborAgreementMapper.selectById(agreement.getId()));
     }
 
     @Override
@@ -156,6 +177,9 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             throw BusinessException.of(400, "laborAgreement.error.retentionNotExpired");
         }
         laborAgreementMapper.deleteById(agreement.getId());
+        wageCheckMapper.delete(new LambdaQueryWrapper<LaborAgreementWageCheck>()
+                .eq(LaborAgreementWageCheck::getTenantId, tenantId())
+                .eq(LaborAgreementWageCheck::getLaborAgreementId, agreement.getId()));
     }
 
     @Override
@@ -173,7 +197,94 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         if (laborAgreementMapper.updateById(agreement) == 0) {
             throw BusinessException.of(409, "laborAgreement.error.versionConflict");
         }
-        return toDto(laborAgreementMapper.selectById(agreement.getId()), null, LocalDate.now());
+        return toDto(laborAgreementMapper.selectById(agreement.getId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LaborAgreementDto recordWageCheck(Long id, Integer fiscalYear, LocalDate confirmedDate,
+                                             String result, MultipartFile file) {
+        TreatmentAccess.assertAdminOrHr();
+        LaborAgreement agreement = requireAgreement(id);
+        // 有効期間にかからない年度の確認は、その協定の確認にならない。
+        if (fiscalYear == null || agreement.getValidFrom() == null || agreement.getValidTo() == null
+                || fiscalYear < TreatmentAccess.currentFiscalYear(agreement.getValidFrom())
+                || fiscalYear > TreatmentAccess.currentFiscalYear(agreement.getValidTo())) {
+            throw BusinessException.of(400, "laborAgreement.wageCheck.error.invalidFiscalYear");
+        }
+        if (confirmedDate == null || confirmedDate.isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "laborAgreement.wageCheck.error.invalidConfirmedDate");
+        }
+        if (!LaborAgreementWageCheck.RESULT_EQUAL_OR_ABOVE.equals(result)
+                && !LaborAgreementWageCheck.RESULT_BELOW.equals(result)) {
+            throw BusinessException.of(400, "laborAgreement.wageCheck.error.invalidResult");
+        }
+        LaborAgreementWageCheck check = new LaborAgreementWageCheck();
+        check.setTenantId(tenantId());
+        check.setLaborAgreementId(agreement.getId());
+        check.setFiscalYear(fiscalYear);
+        check.setConfirmedDate(confirmedDate);
+        check.setConfirmedBy(SecurityUtils.currentUserId());
+        check.setResult(result);
+        if (file != null && !file.isEmpty()) {
+            // 協定書と同じ種別・同じ起算（有効期間の末日）で入れ、保存期限をそろえる。
+            TreatmentDocumentRegistrar.Registered registered = documentRegistrar.register(
+                    "LABOR_AGREEMENT", "INTERNAL", "一般賃金の確認書（" + fiscalYear + "年度）",
+                    agreement.getValidTo(), null, null, file);
+            check.setDocumentId(registered.documentId());
+            check.setFileName(registered.fileName());
+        }
+        wageCheckMapper.insert(check);
+        return toDto(agreement);
+    }
+
+    @Override
+    public int notifyWageYearChecks(LocalDate today) {
+        LocalDate base = today == null ? LocalDate.now() : today;
+        LocalDate april1 = LaborAgreementWageYear.nextApril1(base);
+        long days = ChronoUnit.DAYS.between(base, april1);
+        Integer stage = noticeStage(days);
+        if (stage == null) {
+            return 0;
+        }
+        int nextYear = april1.getYear();
+        List<LaborAgreement> agreements = laborAgreementMapper.selectList(
+                        new LambdaQueryWrapper<LaborAgreement>()
+                                .eq(LaborAgreement::getTenantId, tenantId())
+                                .eq(LaborAgreement::getStatus, LaborAgreement.STATUS_ACTIVE)
+                                .lt(LaborAgreement::getValidFrom, april1)
+                                .ge(LaborAgreement::getValidTo, april1)).stream()
+                .filter(a -> LaborAgreementWageYear.spansNextApril1(a, base)).toList();
+        if (agreements.isEmpty()) {
+            return 0;
+        }
+        List<LaborAgreementWageCheck> checks =
+                wageChecksOf(agreements.stream().map(LaborAgreement::getId).toList());
+        List<SysUser> recipients = activeHrUsers();
+        int sent = 0;
+        for (LaborAgreement agreement : agreements) {
+            LaborAgreementWageYear.Status status =
+                    LaborAgreementWageYear.statusOf(agreement, checks, nextYear);
+            if (status == LaborAgreementWageYear.Status.CONFIRMED) {
+                continue;
+            }
+            String officeName = officeNameOf(agreement);
+            String key = "notification.msg.LABOR_AGREEMENT_WAGE_CHECK"
+                    + (status == LaborAgreementWageYear.Status.BELOW ? ".below" : "")
+                    + (officeName == null ? "" : ".withOffice");
+            String message = "[\"" + key + "\", "
+                    + (officeName == null ? "" : "\"" + escapeJson(officeName) + "\", ")
+                    + "\"" + nextYear + "\", \"" + april1 + "\", \"" + days + "\"]";
+            String dedupeKey = "LABOR_AGREEMENT_WAGE_CHECK:" + agreement.getId() + ":" + stage
+                    + ":" + nextYear;
+            for (SysUser user : recipients) {
+                notificationService.publishToUser(user.getId(), "LABOR_AGREEMENT_WAGE_CHECK",
+                        "労使協定の一般賃金の確認が必要です", message,
+                        NotificationLinks.DISPATCH_MANAGEMENT, dedupeKey, "dispatch-management");
+                sent++;
+            }
+        }
+        return sent;
     }
 
     @Override
@@ -188,18 +299,11 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         if (agreements.isEmpty()) {
             return 0;
         }
-        List<SysUser> recipients = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
-                .eq(SysUser::getTenantId, tenantId())
-                .eq(SysUser::getRole, StatusConstants.ROLE_HR)
-                .eq(SysUser::getStatus, 1));
+        List<SysUser> recipients = activeHrUsers();
         int sent = 0;
         for (LaborAgreement agreement : agreements) {
             long days = ChronoUnit.DAYS.between(base, agreement.getValidTo());
-            // 段階をまたいだ日（通知生成が止まっていた等）でも、最も近い段階で1回だけ知らせる。
-            Integer stage = EXPIRY_NOTICE_DAYS.stream()
-                    .filter(d -> days <= d)
-                    .min(Integer::compareTo)
-                    .orElse(null);
+            Integer stage = noticeStage(days);
             if (stage == null) {
                 continue;
             }
@@ -223,6 +327,33 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             }
         }
         return sent;
+    }
+
+    private List<SysUser> activeHrUsers() {
+        return sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getTenantId, tenantId())
+                .eq(SysUser::getRole, StatusConstants.ROLE_HR)
+                .eq(SysUser::getStatus, 1));
+    }
+
+    /** 段階をまたいだ日（通知生成が止まっていた等）でも、最も近い段階で1回だけ知らせる。段階の前はnull。 */
+    private static Integer noticeStage(long days) {
+        return EXPIRY_NOTICE_DAYS.stream().filter(d -> days <= d).min(Integer::compareTo).orElse(null);
+    }
+
+    private List<LaborAgreementWageCheck> wageChecksOf(List<Long> agreementIds) {
+        return wageCheckMapper.selectList(new LambdaQueryWrapper<LaborAgreementWageCheck>()
+                .eq(LaborAgreementWageCheck::getTenantId, tenantId())
+                .in(LaborAgreementWageCheck::getLaborAgreementId, agreementIds)
+                .orderByDesc(LaborAgreementWageCheck::getId));
+    }
+
+    private Map<Long, String> confirmerNames(List<LaborAgreementWageCheck> checks) {
+        List<Long> userIds = checks.stream().map(LaborAgreementWageCheck::getConfirmedBy)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        return userIds.isEmpty() ? Map.of()
+                : sysUserMapper.selectBatchIds(userIds).stream().filter(u -> u.getRealName() != null)
+                .collect(Collectors.toMap(SysUser::getId, SysUser::getRealName, (a, b) -> a));
     }
 
     /** 協定に付いた事業所名（#1216）。未設定・解決不可はnull。 */
@@ -337,7 +468,13 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         return agreement;
     }
 
-    private LaborAgreementDto toDto(LaborAgreement agreement, Map<Long, String> officeNames, LocalDate today) {
+    private LaborAgreementDto toDto(LaborAgreement agreement) {
+        List<LaborAgreementWageCheck> checks = wageChecksOf(List.of(agreement.getId()));
+        return toDto(agreement, null, LocalDate.now(), checks, confirmerNames(checks));
+    }
+
+    private LaborAgreementDto toDto(LaborAgreement agreement, Map<Long, String> officeNames, LocalDate today,
+                                    List<LaborAgreementWageCheck> checks, Map<Long, String> confirmers) {
         LaborAgreementDto dto = new LaborAgreementDto();
         BeanUtils.copyProperties(agreement, dto);
         if (agreement.getDispatchOfficeId() != null) {
@@ -350,10 +487,31 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
         }
         dto.setDaysToExpiry(agreement.getValidTo() == null ? null
                 : ChronoUnit.DAYS.between(today, agreement.getValidTo()));
-        dto.setGeneralWageYearStale(agreement.getGeneralWageFiscalYear() != null
-                && agreement.getGeneralWageFiscalYear() < TreatmentAccess.currentFiscalYear(today));
+        if (agreement.getValidFrom() != null && !agreement.getValidFrom().isAfter(today)
+                && agreement.getValidTo() != null && !agreement.getValidTo().isBefore(today)) {
+            LaborAgreementWageYear.Status current = LaborAgreementWageYear.statusOf(
+                    agreement, checks, TreatmentAccess.currentFiscalYear(today));
+            dto.setCurrentWageStatus(current.name());
+            dto.setGeneralWageYearStale(current != LaborAgreementWageYear.Status.CONFIRMED);
+        }
+        if (LaborAgreementWageYear.spansNextApril1(agreement, today)) {
+            int nextYear = LaborAgreementWageYear.nextApril1(today).getYear();
+            dto.setNextWageFiscalYear(nextYear);
+            dto.setNextWageStatus(LaborAgreementWageYear.statusOf(agreement, checks, nextYear).name());
+        }
+        dto.setWageChecks(checks.stream()
+                .filter(check -> agreement.getId().equals(check.getLaborAgreementId()))
+                .map(check -> toWageCheckDto(check, confirmers)).toList());
         dto.setDeletable(isDeletable(agreement, today));
         dto.setComplete(agreement.isComplete());
+        return dto;
+    }
+
+    private static LaborAgreementWageCheckDto toWageCheckDto(LaborAgreementWageCheck check,
+                                                             Map<Long, String> confirmers) {
+        LaborAgreementWageCheckDto dto = new LaborAgreementWageCheckDto();
+        BeanUtils.copyProperties(check, dto);
+        dto.setConfirmedByName(check.getConfirmedBy() == null ? null : confirmers.get(check.getConfirmedBy()));
         return dto;
     }
 

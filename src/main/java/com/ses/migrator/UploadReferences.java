@@ -37,8 +37,9 @@ final class UploadReferences {
         RESUME("t_resume_ingestion", "stored_file_name", "NULL, NULL, NULL", "deleted_flag = 0 AND status <> '却下'"),
         AVAILABILITY("t_bp_availability_ingestion", "stored_file_name", "NULL, NULL, NULL", "file_ext <> 'PASTE' AND deleted_flag = 0"),
         PRIVACY_PACKAGE("t_privacy_export_package", "stored_name", "NULL, size_bytes, content_sha256", "status <> 'PURGED'"),
-        /** 待遇の台帳の file（労使協定書・派遣先待遇情報・待遇説明資料）。保存名は文書の版の key で、実体は文書の置き場所にある。 */
+        /** 待遇の台帳の file（労使協定書・一般賃金の確認書・派遣先待遇情報・待遇説明資料）。保存名は文書の版の key で、実体は文書の置き場所にある。 */
         LABOR_AGREEMENT("m_labor_agreement", "agreement_file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
+        LABOR_AGREEMENT_WAGE_CHECK("t_labor_agreement_wage_check", "file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
         CLIENT_TREATMENT("t_client_treatment_info", "file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
         TREATMENT_MATERIAL("t_treatment_explanation_history", "material_file_name", "NULL, NULL, NULL", "deleted_flag = 0");
 
@@ -66,7 +67,8 @@ final class UploadReferences {
 
         /** 保存名が文書の key か（{@code documents/} の下に置かれる）。 */
         boolean documentKey() {
-            return this == DOCUMENT || this == LABOR_AGREEMENT || this == CLIENT_TREATMENT || this == TREATMENT_MATERIAL;
+            return this == DOCUMENT || this == LABOR_AGREEMENT || this == LABOR_AGREEMENT_WAGE_CHECK
+                    || this == CLIENT_TREATMENT || this == TREATMENT_MATERIAL;
         }
 
         String table() {

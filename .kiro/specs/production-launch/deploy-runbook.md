@@ -63,6 +63,7 @@
   - 本人の明示書画面menu: `V253__my_treatment_statements_menu.sql`（#1091）。
   - 苦情の処理日: `V254__complaint_processed_on.sql`（#1102）。
   - 均等・均衡待遇: `V246__labor_agreement_treatment_statements.sql`（労使協定台帳 `m_labor_agreement`、派遣先待遇情報 `t_client_treatment_info`、待遇の説明記録 `t_treatment_explanation_history`（追記専用。更新・削除を拒む trigger 2件）の新設。profile/snapshot/雇用条件/交付記録への列追加と、明示書2種・労使協定書・派遣先待遇情報・待遇説明資料の文書種別（保存3年は初期値）と catalog 行の追加。待遇方式の旧自由入力文字は変更しない。#1026）。
+  - 一般賃金の年度の確認: `V278__labor_agreement_wage_check.sql`（`m_labor_agreement.concluded_wage_fiscal_year` の追加と既存行の埋め戻し、確認記録 `t_labor_agreement_wage_check` の新設。#1519）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
 ## 0. 全体の流れ

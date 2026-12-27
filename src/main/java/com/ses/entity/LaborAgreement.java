@@ -72,6 +72,13 @@ public class LaborAgreement extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer generalWageFiscalYear;
 
+    /**
+     * 締結したときの一般賃金の年度（#1519）。登録時に固定し、編集では進めない。
+     * その後の年度は {@link LaborAgreementWageCheck} の記録で確認済みにする。
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer concludedWageFiscalYear;
+
     /** 協定書PDFの文書台帳ID。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long documentId;

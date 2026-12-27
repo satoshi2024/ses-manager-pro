@@ -31,6 +31,9 @@ public class ComplianceRuleContext {
     private final List<EngineerDispatchEmployment> dispatchEmployments;
     /** 契約が選択した労使協定（#1026）。 */
     private final LaborAgreement laborAgreement;
+
+    /** 使う労使協定の一般賃金の年度ごとの確認（#1519）。 */
+    private final List<com.ses.entity.LaborAgreementWageCheck> laborAgreementWageChecks;
     /** 派遣先からの待遇情報（#1026）。 */
     private final List<ClientTreatmentInfo> clientTreatmentInfos;
     /** 抵触日の判定（#1025）。未注入の経路ではnull。 */
@@ -49,6 +52,7 @@ public class ComplianceRuleContext {
         this.engineer = builder.engineer;
         this.dispatchEmployments = builder.dispatchEmployments;
         this.laborAgreement = builder.laborAgreement;
+        this.laborAgreementWageChecks = List.copyOf(builder.laborAgreementWageChecks);
         this.clientTreatmentInfos = builder.clientTreatmentInfos;
         this.limitationAssessment = builder.limitationAssessment;
         this.deliveredNoticeWorker = builder.deliveredNoticeWorker;
@@ -90,6 +94,10 @@ public class ComplianceRuleContext {
         return laborAgreement;
     }
 
+    public List<com.ses.entity.LaborAgreementWageCheck> laborAgreementWageChecks() {
+        return laborAgreementWageChecks;
+    }
+
     public List<ClientTreatmentInfo> clientTreatmentInfos() {
         return clientTreatmentInfos;
     }
@@ -116,6 +124,7 @@ public class ComplianceRuleContext {
         private Engineer engineer;
         private List<EngineerDispatchEmployment> dispatchEmployments = List.of();
         private LaborAgreement laborAgreement;
+        private List<com.ses.entity.LaborAgreementWageCheck> laborAgreementWageChecks = List.of();
         private List<ClientTreatmentInfo> clientTreatmentInfos = List.of();
         private com.ses.dto.compliance.LimitationAssessmentDto limitationAssessment;
         private com.ses.entity.ContractComplianceWorkerSnapshot deliveredNoticeWorker;
@@ -163,6 +172,13 @@ public class ComplianceRuleContext {
 
         public Builder dispatchEmployments(List<EngineerDispatchEmployment> dispatchEmployments) {
             this.dispatchEmployments = dispatchEmployments == null ? List.of() : dispatchEmployments;
+            return this;
+        }
+
+        public Builder laborAgreementWageChecks(
+                List<com.ses.entity.LaborAgreementWageCheck> laborAgreementWageChecks) {
+            this.laborAgreementWageChecks =
+                    laborAgreementWageChecks == null ? List.of() : laborAgreementWageChecks;
             return this;
         }
 
