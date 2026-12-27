@@ -686,56 +686,26 @@ function confirmContractOverlap(id) {
 // 確認不能）は true（申請へ進む）。サーバ側でも同じ検査で止まるため、
 // ここで止められなくても必須明示事項が欠けたまま稼働開始はできない。
 function preCheckBpCompliance(id) {
-    return $.get('/api/contracts/' + id).then(function (res) {
-        const c = res && res.data;
-        if (!c || c.engineerId == null) return true;
-        // サーバ側と同じく、所属の判定日は現在と契約開始日の遅い方にする。
-        const today = new Date();
-        const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0')
-            + '-' + String(today.getDate()).padStart(2, '0');
-        const asOf = c.startDate && c.startDate > todayStr ? c.startDate : todayStr;
-        return $.get('/api/bp-affiliations/engineer/' + c.engineerId + '/active?targetDate=' + asOf).then(function (affRes) {
-            const affiliation = affRes && affRes.data;
-            if (!affiliation || affiliation.bpCompanyId == null) {
-                // 所属の無いBP要員は検査できないため、素通りさせず理由を見せる（#984）
-                return $.get('/api/engineers/' + c.engineerId).then(function (engRes) {
-                    const engineer = engRes && engRes.data;
-                    if (!engineer || engineer.employmentType !== 'BP') return true;
-                    return Swal.fire({
-                        icon: 'warning',
-                        title: SES.i18n.t('contract.bpCompliance.section'),
-                        text: SES.i18n.t('error.contract.bpCompliance.finding.MISSING_BP_AFFILIATION'),
-                        confirmButtonText: SES.i18n.t('common.confirm')
-                    }).then(function () { return false; });
-                });
-            }
-            return $.ajax({
-                url: '/api/bp-companies/' + affiliation.bpCompanyId + '/compliance-check',
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify(c)
-            }).then(function (checkRes) {
-                const findings = ((checkRes && checkRes.data) || []).filter(function (f) {
-                    if (!f || String(f.severity).toUpperCase() !== 'ERROR') return false;
-                    // 原価を見られない利用者には原価が返らないため、その不足は誤検知になる。
-                    if (f.code === 'MISSING_REMUNERATION' && c.canViewCost !== true) return false;
-                    return true;
-                });
-                if (findings.length === 0) return true;
-                const items = findings.map(function (f) {
-                    const labelKey = 'error.contract.bpCompliance.finding.' + f.code;
-                    const label = SES.i18n.t(labelKey);
-                    return '<li>' + SES.escapeHtml(label !== labelKey ? label : (f.message || f.code)) + '</li>';
-                }).join('');
-                return Swal.fire({
-                    icon: 'warning',
-                    title: SES.i18n.t('contract.bpCompliance.section'),
-                    html: '<p>' + SES.escapeHtml(SES.i18n.t('contract.bpCompliance.missingBeforeActivation'))
-                        + '</p><ul class="text-start">' + items + '</ul>',
-                    confirmButtonText: SES.i18n.t('common.confirm')
-                }).then(function () { return false; });
-            });
+    // #1532: BP会社権限のAPIを画面から直接呼ばない（HRで403の知らせが出て
+    // 事前確認も働かなかった）。契約の閲覧範囲で確認できる事前確認APIを使う。
+    // 確認不能（通信エラー等）の時は先へ進む。サーバー側の検査は別にある。
+    return $.get('/api/contracts/' + id + '/bp-compliance-precheck').then(function (res) {
+        const findings = ((res && res.data) || []).filter(function (f) {
+            return f && String(f.severity).toUpperCase() === 'ERROR';
         });
+        if (findings.length === 0) return true;
+        const items = findings.map(function (f) {
+            const labelKey = 'error.contract.bpCompliance.finding.' + f.code;
+            const label = SES.i18n.t(labelKey);
+            return '<li>' + SES.escapeHtml(label !== labelKey ? label : (f.message || f.code)) + '</li>';
+        }).join('');
+        return Swal.fire({
+            icon: 'warning',
+            title: SES.i18n.t('contract.bpCompliance.section'),
+            html: '<p>' + SES.escapeHtml(SES.i18n.t('contract.bpCompliance.missingBeforeActivation'))
+                + '</p><ul class="text-start">' + items + '</ul>',
+            confirmButtonText: SES.i18n.t('common.confirm')
+        }).then(function () { return false; });
     }).catch(function () { return true; });
 }
 

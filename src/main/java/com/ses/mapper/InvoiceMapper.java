@@ -232,6 +232,66 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             @Param("invoiceIds") List<Long> invoiceIds,
             @Param("customerIds") List<Long> customerIds);
 
+    /**
+     * 督促画面用（#1512）。選んだ請求書の請求額・入金済み・残高を返す。
+     * 残高の計算はエイジング（selectOutstandingBalancesScoped）と同一で、
+     * 入金済み等で残高0の請求書も落とさず返す（送る前に分かるように）。
+     * tenant・組織scope（invoiceIds）・担当scope（customerIds）は呼び出し側で絞る。
+     */
+    @Select("""
+        <script>
+        SELECT
+            i.id            AS invoiceId,
+            i.invoice_no    AS invoiceNo,
+            i.customer_id   AS customerId,
+            c.company_name  AS customerName,
+            c.company_name_kana AS customerNameKana,
+            i.billing_month AS billingMonth,
+            i.status        AS status,
+            i.total         AS total,
+            COALESCE(p.paid_total, 0)                 AS paidTotal,
+            i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) AS balance,
+            i.due_date      AS dueDate
+        FROM t_invoice i
+        INNER JOIN m_customer c ON i.customer_id = c.id
+          AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
+          AND c.deleted_flag = 0
+        LEFT JOIN (
+            SELECT invoice_id, SUM(amount + fee) AS paid_total
+            FROM t_invoice_payment
+            GROUP BY invoice_id
+        ) p ON p.invoice_id = i.id
+        LEFT JOIN (
+            SELECT original_invoice_id, SUM(total) AS returned_total
+            FROM t_invoice
+            WHERE invoice_type = 'RETURN' AND deleted_flag = 0
+              AND original_invoice_id IS NOT NULL
+            GROUP BY original_invoice_id
+        ) r ON r.original_invoice_id = i.id
+        WHERE i.deleted_flag = 0
+          AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
+          AND i.id IN <foreach collection="targetInvoiceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+          <if test="invoiceIds != null">
+            <choose>
+              <when test="invoiceIds.size() == 0">AND 1 = 0</when>
+              <otherwise>AND i.id IN <foreach collection="invoiceIds" item="id" open="(" separator="," close=")">#{id}</foreach></otherwise>
+            </choose>
+          </if>
+          <if test="customerIds != null">
+            <choose>
+              <when test="customerIds.size() == 0">AND 1 = 0</when>
+              <otherwise>AND i.customer_id IN <foreach collection="customerIds" item="id" open="(" separator="," close=")">#{id}</foreach></otherwise>
+            </choose>
+          </if>
+        ORDER BY i.due_date, i.id
+        </script>
+    """)
+    List<InvoiceBalanceDto> selectReminderBalances(
+            @Param("tenantId") String tenantId,
+            @Param("targetInvoiceIds") List<Long> targetInvoiceIds,
+            @Param("invoiceIds") List<Long> invoiceIds,
+            @Param("customerIds") List<Long> customerIds);
+
     @Select("""
         SELECT
             w.id AS workRecordId,

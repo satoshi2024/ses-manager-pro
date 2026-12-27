@@ -372,6 +372,32 @@ class DispatchAnnualReportServiceImplTest {
     }
 
     @Test
+    void 組織単位をhashへ足す前の確定版は版を上げただけでは知らせが出ない() throws Exception {
+        // #1531: #1521 で組織単位をhashへ足したため、旧計算式で確定した版が
+        // 上げた直後に「変わっています」になっていた。旧hashを再現して確かめる。
+        DispatchAnnualReportDtos.SaveRequest req = request();
+        service.confirm(req);
+        Object impl = org.springframework.test.util.AopTestUtils.getTargetObject(service);
+        var aggregate = impl.getClass().getDeclaredMethod("aggregate",
+                Long.class, int.class, Map.class, List.class);
+        aggregate.setAccessible(true);
+        Object agg = aggregate.invoke(impl, officeId, 2026, req.getManual(), req.getAdjustments());
+        var sourceHash = java.util.Arrays.stream(impl.getClass().getDeclaredMethods())
+                .filter(m -> m.getName().equals("sourceHash")).findFirst().orElseThrow();
+        sourceHash.setAccessible(true);
+        String legacyHash = (String) sourceHash.invoke(impl, agg, false);
+        jdbcTemplate.update("UPDATE t_dispatch_annual_report_snapshot SET source_hash=? "
+                + "WHERE dispatch_office_id=? AND fiscal_year=2026", legacyHash, officeId);
+
+        assertThat(service.listSnapshots(officeId, 2026).get(0).isSourceChanged()).isFalse();
+
+        // 元の記録が実際に変われば、旧版でも知らせは出る。
+        jdbcTemplate.update("UPDATE t_work_record SET actual_hours=160 "
+                + "WHERE contract_id=? AND work_month='2026-05'", contractA);
+        assertThat(service.listSnapshots(officeId, 2026).get(0).isSourceChanged()).isTrue();
+    }
+
+    @Test
     void 実績が無い年度でも零と実績無で確定できる() {
         long emptyOffice = insertOffice("架空空事業所1028", 3);
         DispatchAnnualReportDtos.SaveRequest request = new DispatchAnnualReportDtos.SaveRequest();

@@ -143,6 +143,21 @@ public class ContractApiController {
                 authorizationService.isAllowed(authentication, "contract.cost.view")));
     }
 
+    /**
+     * 稼働開始前の発注コンプライアンス事前確認（#1532）。
+     * 以前は画面がBP会社権限のAPIを直接呼んでいたため、HRでは403の知らせが出て
+     * 事前確認も働かなかった。契約の閲覧範囲で確認できる口に寄せる。
+     */
+    @GetMapping("/{id}/bp-compliance-precheck")
+    public ApiResult<java.util.List<com.ses.dto.compliance.ProcurementComplianceFinding>>
+            bpCompliancePrecheck(@PathVariable Long id) {
+        assertContractVisible(id);
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        var entity = contractMapper.selectByIdForTenant(id, tenantId);
+        if (entity == null) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        return ApiResult.success(contractService.bpCompliancePrecheck(entity));
+    }
+
     private ContractDetailDto toDetailDto(Contract c, String tenantId, boolean canViewCost) {
         ContractDetailDto dto = new ContractDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(c, dto);

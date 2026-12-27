@@ -248,6 +248,28 @@
                     </ul>
                     <div class="tab-content" id="reminderTabsContent">
                         <div class="tab-pane fade show active" id="send-reminder" role="tabpanel" aria-labelledby="send-reminder-tab">
+                            <!-- #1512: 送る前に請求の額・入金済み・残高を見られるようにする -->
+                            <div class="table-responsive mb-3">
+                                <table class="table table-sm table-bordered mb-0" id="reminderBalanceTable">
+                                    <thead>
+                                        <tr>
+                                            <th th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
+                                            <th th:text="#{invoice.table.customerName}">顧客名</th>
+                                            <th th:text="#{invoice.table.dueDate}">支払期限</th>
+                                            <th class="text-end" th:text="#{invoice.table.total}">合計</th>
+                                            <th class="text-end" th:text="#{invoice.reminder.paidTotal}">入金済み</th>
+                                            <th class="text-end" th:text="#{invoice.payment.balance}">残高</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody></tbody>
+                                    <tfoot id="reminderBalanceTotalRow" style="display:none">
+                                        <tr>
+                                            <th colspan="5" class="text-end" th:text="#{invoice.reminder.balanceTotal}">残高合計</th>
+                                            <th class="text-end" id="reminderBalanceTotal"></th>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
                             <label class="form-label" th:text="#{invoice.reminder.selectTemplate}" for="reminderTemplate">テンプレートを選択</label>
                             <select id="reminderTemplate" class="form-select"></select>
                             <!-- 一括督促は顧客ごとに宛先が決まるため、単一の送信先担当者は選ばせない（#1217） -->
