@@ -110,6 +110,7 @@ public class InvoiceServiceImplTest {
         ReflectionTestUtils.setField(invoiceService, "baseMapper", invoiceMapper);
         lenient().when(organizationScopeService.hasFullAccess()).thenReturn(true);
         lenient().when(legalEntityContextService.requireCurrentLegalEntityId()).thenReturn(1L);
+        lenient().when(legalEntityContextService.resolveLegalEntityIdForRead()).thenReturn(1L);
         lenient().when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.now());
         // 督促雛形は種別「請求督促」が既定（#1217）。種別違いの検査は個別テストで上書きする。
         com.ses.entity.EmailTemplate reminderTemplate = new com.ses.entity.EmailTemplate();
@@ -423,7 +424,7 @@ public class InvoiceServiceImplTest {
         sent.setStatus("送付済");
         sent.setDueDate(LocalDate.now().minusDays(45)); // 31-60日
         sent.setBalance(new BigDecimal("30000"));
-        when(invoiceMapper.selectOutstandingBalancesForTenant("default"))
+        when(invoiceMapper.selectOutstandingBalancesForTenant("default", 1L))
                 .thenReturn(java.util.List.of(unsent, sent));
 
         com.ses.dto.invoice.AgingReportDto report = invoiceService.aging(LocalDate.now());
@@ -445,14 +446,14 @@ public class InvoiceServiceImplTest {
         balance.setStatus("送付済");
         balance.setBalance(new BigDecimal("30000"));
         balance.setDueDate(asOf.minusDays(1));
-        when(invoiceMapper.selectOutstandingBalancesScoped(any(), any(), any())).thenReturn(java.util.List.of(balance));
+        when(invoiceMapper.selectOutstandingBalancesScoped(any(), any(), any(), any())).thenReturn(java.util.List.of(balance));
 
         com.ses.dto.invoice.AgingReportDto report = invoiceService.aging(asOf);
 
         assertEquals(0, new BigDecimal("30000").compareTo(report.getTotal().getD1to30()));
         verify(invoiceMapper).selectOutstandingBalancesScoped(
-                eq("default"), isNull(), eq(java.util.List.of(7L)));
-        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any());
+                eq("default"), eq(1L), isNull(), eq(java.util.List.of(7L)));
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
     }
 
     @Test
@@ -485,14 +486,14 @@ public class InvoiceServiceImplTest {
         paid.setTotal(new BigDecimal("50000"));
         paid.setPaidTotal(new BigDecimal("50000"));
         paid.setBalance(BigDecimal.ZERO);
-        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any()))
+        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any(), any()))
                 .thenReturn(java.util.List.of(partial, paid));
 
         var rows = invoiceService.reminderBalances(java.util.List.of(11L, 12L, 99L, 11L));
 
         assertEquals(2, rows.size());
         assertEquals(0, BigDecimal.ZERO.compareTo(rows.get(1).getBalance()));
-        verify(invoiceMapper).selectReminderBalances(eq("default"),
+        verify(invoiceMapper).selectReminderBalances(eq("default"), eq(1L),
                 eq(java.util.List.of(11L, 12L, 99L)),
                 org.mockito.ArgumentMatchers.argThat(ids -> ids != null
                         && new java.util.HashSet<>(ids).equals(java.util.Set.of(11L, 12L))),
@@ -524,16 +525,138 @@ public class InvoiceServiceImplTest {
         when(organizationScopeService.allowedInvoiceIds(LocalDate.now()))
                 .thenReturn(java.util.Set.of(23L));
         when(dataScopeService.isSalesDataScoped()).thenReturn(false);
-        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any()))
+        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any(), any()))
                 .thenReturn(java.util.List.of());
 
         invoiceService.reminderBalances(java.util.List.of(21L, 22L, 23L));
 
-        verify(invoiceMapper).selectReminderBalances(eq("default"),
+        verify(invoiceMapper).selectReminderBalances(eq("default"), eq(1L),
                 eq(java.util.List.of(21L, 22L, 23L)),
                 org.mockito.ArgumentMatchers.argThat(ids -> ids != null
                         && new java.util.HashSet<>(ids).equals(java.util.Set.of(21L, 23L))),
                 isNull());
+    }
+
+    @Test
+    void testListPayments_他法人の請求書は詳細と同じく拒否する() {
+        // #1537: 入金一覧だけ他法人の入金記録・残高が見えていた。
+        Invoice invoice = new Invoice();
+        invoice.setId(55L);
+        invoice.setCustomerId(7L);
+        invoice.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(55L)).thenReturn(invoice);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        // 現在法人は1（setUpの既定）。assertCurrentが詳細と同じく403にする。
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> invoiceService.listPayments(55L));
+        verify(invoicePaymentMapper, never()).selectList(any());
+    }
+
+    @Test
+    void testPageForList_一覧クエリに法人条件を付ける() {
+        // #1537: 一覧も詳細と同じ法人範囲。請求書・顧客の両法人・未削除・tenant条件が入る。
+        var source = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice>(1, 20, 0);
+        source.setRecords(java.util.List.of());
+        when(invoiceMapper.selectPage(any(), any())).thenReturn(source);
+        var query = new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice>();
+
+        invoiceService.pageForList(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20), query);
+
+        String sql = query.getSqlSegment();
+        assertTrue(sql.contains("legal_entity_id"), "一覧クエリに法人条件: " + sql);
+        assertTrue(sql.contains("EXISTS (SELECT 1 FROM m_customer c WHERE c.id = t_invoice.customer_id"),
+                "一覧クエリに顧客法人EXISTS条件: " + sql);
+        assertTrue(sql.contains("c.deleted_flag = 0") && sql.contains("c.tenant_id =")
+                && sql.contains("c.legal_entity_id ="),
+                "顧客の未削除・tenant・法人一致条件: " + sql);
+    }
+
+    @Test
+    void testListReminders_他法人の請求書は詳細と同じく拒否する() {
+        // #1537 review 高3-1: 督促履歴も他法人の宛先・件名・請求番号を漏らさない。
+        Invoice invoice = new Invoice();
+        invoice.setId(56L);
+        invoice.setCustomerId(7L);
+        invoice.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(56L)).thenReturn(invoice);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> invoiceService.listReminders(56L));
+        verify(mailDeliveryMapper, never()).selectList(any());
+    }
+
+    @Test
+    void testAssertAccessibleLegalEntity_存在しない場合は404他法人は403() {
+        when(invoiceMapper.selectById(999L)).thenReturn(null);
+        BusinessException notFound = assertThrows(BusinessException.class,
+                () -> invoiceService.assertAccessibleLegalEntity(999L));
+        assertEquals(404, notFound.getCode());
+
+        Invoice other = new Invoice();
+        other.setId(57L);
+        other.setCustomerId(7L);
+        other.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(57L)).thenReturn(other);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        BusinessException forbidden = assertThrows(BusinessException.class,
+                () -> invoiceService.assertAccessibleLegalEntity(57L));
+        assertEquals(403, forbidden.getCode());
+    }
+
+    @Test
+    void testSendReminders_他法人請求書の失敗結果に請求番号を含めない() {
+        // #1537 review 高3-4: 法人検証前にinvoiceNoを代入すると失敗応答で番号が漏れる。
+        Invoice other = new Invoice();
+        other.setId(58L);
+        other.setInvoiceNo("INV-SECRET-2");
+        other.setCustomerId(7L);
+        other.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(58L)).thenReturn(other);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        var results = invoiceService.sendReminders(java.util.List.of(58L), 7L, LocalDate.now());
+
+        assertEquals(1, results.size());
+        assertEquals("FAILED", results.get(0).getStatus());
+        assertNull(results.get(0).getInvoiceNo(), "他法人の請求番号を返さない");
+        verify(mailService, never()).sendWithTemplate(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void testReminderBalances_法人未確定時は対象請求書の読込前に403で止める() {
+        // #1537 review 低1: selectBatchIdsより先に法人判定する。
+        when(legalEntityContextService.resolveLegalEntityIdForRead())
+                .thenThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.reminderBalances(java.util.List.of(11L)));
+        assertEquals(403, ex.getCode());
+        verify(invoiceMapper, never()).selectBatchIds(any());
+        verify(invoiceMapper, never()).selectReminderBalances(any(), any(), any(), any(), any());
     }
 
     @Test

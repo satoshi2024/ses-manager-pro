@@ -383,6 +383,7 @@ public class InvoiceApiController {
         if (dataScopeService.isSalesDataScoped()) {
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
         }
+        invoiceService.assertAccessibleLegalEntity(id);
     }
 
     private LocalDate asOfForMonth(String month) {

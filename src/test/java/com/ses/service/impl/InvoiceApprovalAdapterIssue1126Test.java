@@ -67,4 +67,24 @@ class InvoiceApprovalAdapterIssue1126Test {
         verify(dispatcher, never()).dispatch(org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong());
     }
+
+    @Test
+    void 申請snapshot作成時も他法人の請求書を拒否する() {
+        // #1537 review 高3-3: 承認申請の応答に他法人の金額・番号が載るのを防ぐ。
+        InvoiceMapper mapper = mock(InvoiceMapper.class);
+        InvoiceService service = mock(InvoiceService.class);
+        Invoice invoice = new Invoice();
+        invoice.setId(15L);
+        invoice.setLegalEntityId(2L);
+        when(mapper.selectById(15L)).thenReturn(invoice);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(service).assertAccessibleLegalEntity(15L);
+        InvoiceApprovalAdapter adapter = new InvoiceApprovalAdapter(mapper, service, objectMapper,
+                mock(ApprovalOrganizationResolver.class));
+
+        com.ses.common.exception.BusinessException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> adapter.snapshot(15L, Map.of("operation", "send", "status", "送付済")));
+        org.junit.jupiter.api.Assertions.assertEquals(403, ex.getCode());
+    }
 }

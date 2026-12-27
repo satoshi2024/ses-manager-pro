@@ -40,7 +40,10 @@ public class InvoiceApprovalAdapter implements ApprovalTargetAdapter {
     @Override public String requestType() { return "invoice.send"; }
     @Override public Set<String> supportedRequestTypes() { return Set.of("invoice.send", "invoice.void", "invoice.status"); }
     @Override public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
-        Invoice i = require(targetId); String op = String.valueOf(command.getOrDefault("operation", "send"));
+        Invoice i = require(targetId);
+        // 他法人請求書の承認申請作成（金額・番号の漏洩含む）を止める（#1537）。
+        service.assertAccessibleLegalEntity(i.getId());
+        String op = String.valueOf(command.getOrDefault("operation", "send"));
         // 取消（void）は論理削除で、変更後の状態を持たない。statusの既定値「送付済」を
         // そのまま差分へ出すと送付の申請に見えるため、操作で切り替える（#616）。
         boolean voiding = "void".equals(op);

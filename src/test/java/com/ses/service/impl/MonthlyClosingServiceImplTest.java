@@ -44,6 +44,7 @@ class MonthlyClosingServiceImplTest {
     @Mock private com.ses.service.MenuCacheService menuCacheService;
     @Mock private org.springframework.beans.factory.ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
     @Mock private com.ses.service.MonthlyAccountingSnapshotService monthlyAccountingSnapshotService;
+    @Mock private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
     @InjectMocks
     private MonthlyClosingServiceImpl service;
@@ -53,6 +54,9 @@ class MonthlyClosingServiceImplTest {
         AccountingTenantContextHolder.setTenantId("default");
         org.springframework.test.util.ReflectionTestUtils.setField(
                 service, "monthlyAccountingSnapshotService", monthlyAccountingSnapshotService);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "legalEntityContextService", legalEntityContextService);
+        lenient().when(legalEntityContextService.resolveLegalEntityIdForRead()).thenReturn(1L);
     }
 
     @AfterEach
@@ -85,7 +89,7 @@ class MonthlyClosingServiceImplTest {
                 .thenReturn(Collections.emptyList());
         lenient().when(bpPaymentMapper.selectListWithDetailsForTenant(anyString(), any(), eq("default")))
                 .thenReturn(Collections.emptyList());
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default")))
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any()))
                 .thenReturn(Collections.emptyList());
         lenient().when(monthlyClosingMapper.ensureRow(eq("default"), anyString())).thenReturn(1);
         lenient().when(monthlyClosingMapper.selectForUpdate(eq("default"), anyString()))
@@ -125,7 +129,7 @@ class MonthlyClosingServiceImplTest {
         InvoiceBalanceDto notDue = new InvoiceBalanceDto();
         notDue.setDueDate(LocalDate.now().plusDays(5));
         notDue.setStatus("送付済");
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default")))
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any()))
                 .thenReturn(List.of(overdue, notDue));
         lenient().when(monthlyClosingMapper.selectByTenantAndMonth(eq("default"), anyString()))
                 .thenReturn(null);
@@ -142,6 +146,7 @@ class MonthlyClosingServiceImplTest {
         assertEquals(1, s.getOverdueCount(), "期限内は除外され超過のみ計上");
         assertFalse(s.isReadyToClose());
         assertFalse(s.isClosed());
+        verify(invoiceMapper).selectOutstandingBalancesForTenant("default", 1L);
     }
 
     @Test
@@ -150,12 +155,13 @@ class MonthlyClosingServiceImplTest {
         InvoiceBalanceDto overdue = new InvoiceBalanceDto();
         overdue.setDueDate(LocalDate.now().minusDays(1));
         overdue.setStatus("送付済");
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default")))
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any()))
                 .thenReturn(List.of(overdue));
 
         MonthlyClosingSummaryDto s = service.summary("2026-06");
         assertTrue(s.isReadyToClose(), "(e)期限超過は締めを妨げない");
         assertEquals(1, s.getOverdueCount());
+        verify(invoiceMapper).selectOutstandingBalancesForTenant("default", 1L);
     }
 
     @Test
@@ -364,5 +370,55 @@ class MonthlyClosingServiceImplTest {
         lenient().when(monthlyClosingMapper.selectClosedMonths("default")).thenReturn(List.of("2026-04"));
         BusinessException ex = assertThrows(BusinessException.class, () -> service.validateConfirmClosing("2026-06"));
         assertEquals("error.closing.previousOpen", ex.getMessageKey());
+    }
+
+    @Test
+    void 法人未確定の管理者や組織未所属HRでも月次締め画面を開け期限超過だけ空になる() {
+        // #1537 review 高1: 2法人管理者・組織未所属HRを画面ごと403にしない。
+        stubEmptyAll();
+        doThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"))
+                .when(legalEntityContextService).resolveLegalEntityIdForRead();
+        MonthlyClosingSummaryDto multiLegal = service.summary("2026-06");
+        assertEquals(0, multiLegal.getOverdueCount());
+        assertTrue(multiLegal.getOverdueInvoices().isEmpty());
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
+
+        doThrow(BusinessException.of(403, "error.legalEntity.notAssigned"))
+                .when(legalEntityContextService).resolveLegalEntityIdForRead();
+        MonthlyClosingSummaryDto unassignedHr = service.summary("2026-06");
+        assertEquals(0, unassignedHr.getOverdueCount());
+        assertTrue(unassignedHr.getOverdueInvoices().isEmpty());
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
+    }
+
+    @Test
+    void 締め確定は法人未確定でも期限超過を取得せず実行できる() {
+        // #1537 review 高1: applyViewerScope=false は(a)-(d)のみで判定するため法人未確定で止めない。
+        stubEmptyAll();
+        lenient().doThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"))
+                .when(legalEntityContextService).resolveLegalEntityIdForRead();
+        lenient().when(sysUserMapper.selectById(any())).thenReturn(new com.ses.entity.SysUser());
+
+        assertDoesNotThrow(() -> service.confirmClosing("2026-06", 7L, "管理者"));
+
+        verify(legalEntityContextService, never()).resolveLegalEntityIdForRead();
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
+        verify(monthlyClosingMapper).confirmCas(eq("default"), eq("2026-06"), eq(7L), any(), eq(0));
+    }
+
+    @Test
+    void 法人サービス未配線はfailClosedで空にしtenant不一致は握り潰さない() {
+        stubEmptyAll();
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "legalEntityContextService", null);
+        MonthlyClosingSummaryDto unwired = service.summary("2026-06");
+        assertEquals(0, unwired.getOverdueCount());
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
+
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "legalEntityContextService", legalEntityContextService);
+        when(legalEntityContextService.resolveLegalEntityIdForRead())
+                .thenThrow(BusinessException.of(403, "TENANT_CONTEXT_MISMATCH"));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.summary("2026-06"));
+        assertEquals("TENANT_CONTEXT_MISMATCH", ex.getMessageKey());
     }
 }

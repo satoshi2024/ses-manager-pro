@@ -65,6 +65,10 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** 未回収残高の法人範囲（請求書詳細と同じ。#1537）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     /** 原価閲覧（#626）。工数未入力の明細は勤怠グリッドと同じDTOで原価・支払額を持つ。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.AuthorizationService authorizationService;
@@ -232,11 +236,15 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         }
 
         // (e) 期限超過請求（残高付き）: 未回収残高一覧のうち due_date<today
+        // 締め可否判定（applyViewerScope=false）では (a)-(d) のみを使用し、
+        // 期限超過一覧は参照しないため取得自体を省く（法人未確定で締め確定・解除を止めない。#1537）。
         LocalDate today = LocalDate.now();
         List<InvoiceBalanceDto> overdue = new ArrayList<>();
-        for (InvoiceBalanceDto b : outstandingBalances(tenantId, allowedContractIds, scopeAsOf)) {
-            if (com.ses.service.InvoiceService.isOverdue(b.getStatus(), b.getDueDate(), today)) {
-                overdue.add(b);
+        if (applyViewerScope) {
+            for (InvoiceBalanceDto b : outstandingBalances(tenantId, allowedContractIds, scopeAsOf)) {
+                if (com.ses.service.InvoiceService.isOverdue(b.getStatus(), b.getDueDate(), today)) {
+                    overdue.add(b);
+                }
             }
         }
         dto.setOverdueInvoices(overdue);
@@ -427,20 +435,37 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     /**
      * 未回収残高。scope中は組織scopeでは請求書ID、営業DataScopeだけの場合は担当顧客で
      * SQL側を絞る（請求書一覧と同じ条件）。
+     * 月次締めは tenant 単位のため、法人未割当・複数法人で一意に決まらない利用者や
+     * LegalEntityContextService 未配線時は画面・承認申請ごと 403 にせず
+     * 期限超過欄のみ fail-closed で空にする（#1537）。
      */
     private List<InvoiceBalanceDto> outstandingBalances(String tenantId,
                                                         java.util.Set<Long> allowedContractIds,
                                                         java.time.LocalDate asOf) {
+        if (legalEntityContextService == null) {
+            return List.of();
+        }
+        Long legalEntityId;
+        try {
+            legalEntityId = legalEntityContextService.resolveLegalEntityIdForRead();
+        } catch (BusinessException e) {
+            if ("LEGAL_ENTITY_CONTEXT_REQUIRED".equals(e.getMessageKey())
+                    || "error.legalEntity.notAssigned".equals(e.getMessageKey())) {
+                log.debug("月次締めの未回収残高は法人を一意に確定できないため空で返します: key={}", e.getMessageKey());
+                return List.of();
+            }
+            throw e;
+        }
         if (allowedContractIds == null) {
-            return invoiceMapper.selectOutstandingBalancesForTenant(tenantId);
+            return invoiceMapper.selectOutstandingBalancesForTenant(tenantId, legalEntityId);
         }
         if (com.ses.service.security.EffectiveScopeIds.isOrganizationScoped(organizationScopeService)) {
-            return invoiceMapper.selectOutstandingBalancesScoped(tenantId,
+            return invoiceMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId,
                     new ArrayList<>(organizationScopeService.allowedInvoiceIds(asOf)), null);
         }
         java.util.Set<Long> customerIds = dataScopeService == null ? java.util.Set.of()
                 : dataScopeService.allowedCustomerIds(asOf);
-        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, null,
+        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId, null,
                 customerIds == null ? List.of() : new ArrayList<>(customerIds));
     }
 

@@ -175,7 +175,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
     @Select("SELECT MAX(invoice_no) FROM t_invoice WHERE invoice_no LIKE CONCAT(#{prefix}, '%')")
     String selectMaxInvoiceNoIncludingDeleted(@Param("prefix") String prefix);
 
-    /** エイジング用の組織scope/DataScopeをDB側で適用した残高一覧。 */
+    /** エイジング用の法人・組織scope/DataScopeをDB側で適用した残高一覧（#1537）。 */
     @Select("""
         <script>
         SELECT
@@ -212,6 +212,10 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND i.status &lt;&gt; '返還済'
           AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
           AND i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) &gt; 0
+          <if test="legalEntityId != null">
+            AND i.legal_entity_id = #{legalEntityId}
+            AND c.legal_entity_id = #{legalEntityId}
+          </if>
           <if test="invoiceIds != null">
             <choose>
               <when test="invoiceIds.size() == 0">AND 1 = 0</when>
@@ -229,6 +233,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
     """)
     List<InvoiceBalanceDto> selectOutstandingBalancesScoped(
             @Param("tenantId") String tenantId,
+            @Param("legalEntityId") Long legalEntityId,
             @Param("invoiceIds") List<Long> invoiceIds,
             @Param("customerIds") List<Long> customerIds);
 
@@ -239,7 +244,9 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
      * 「請求額 − 入金済み = 残高」が追えるようにする（#1512 review 中2）。
      * 全額返還済・入金行0件の旧入金済は残高0、過入金・返還超過でも
      * 残高は負にせず0下限にする（一括督促の残高合計を相殺させない）。
-     * tenant・組織scope（invoiceIds）・担当scope（customerIds）は呼び出し側で絞る。
+     * tenant・法人（legalEntityId。詳細と同じ範囲。#1537）・組織scope（invoiceIds）・
+     * 担当scope（customerIds）は呼び出し側で絞る。legalEntityId が null なのは
+     * 明示tenantだけの定時・内部batch文脈だけ。
      */
     @Select("""
         <script>
@@ -285,6 +292,10 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         WHERE i.deleted_flag = 0
           AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
           AND i.id IN <foreach collection="targetInvoiceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+          <if test="legalEntityId != null">
+            AND i.legal_entity_id = #{legalEntityId}
+            AND c.legal_entity_id = #{legalEntityId}
+          </if>
           <if test="invoiceIds != null">
             <choose>
               <when test="invoiceIds.size() == 0">AND 1 = 0</when>
@@ -302,6 +313,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
     """)
     List<InvoiceBalanceDto> selectReminderBalances(
             @Param("tenantId") String tenantId,
+            @Param("legalEntityId") Long legalEntityId,
             @Param("targetInvoiceIds") List<Long> targetInvoiceIds,
             @Param("invoiceIds") List<Long> invoiceIds,
             @Param("customerIds") List<Long> customerIds);
@@ -672,8 +684,10 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
     }
 
-    /** 月次締めの未回収請求も現在tenantの顧客ownershipだけを集計する。 */
+    /** 月次締めの未回収請求も現在tenantの顧客ownershipだけを集計する。
+     *  legalEntityId が非nullなら詳細と同じ法人範囲に絞る（#1537）。 */
     @Select("""
+        <script>
         SELECT
             i.id AS invoiceId,
             i.invoice_no AS invoiceNo,
@@ -704,20 +718,20 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         ) r ON r.original_invoice_id = i.id
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
-          AND i.status <> '入金済'
-          AND i.status <> '返還済'
-          AND (i.invoice_type IS NULL OR i.invoice_type <> 'RETURN')
+          AND i.status &lt;&gt; '入金済'
+          AND i.status &lt;&gt; '返還済'
+          AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
           AND i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) > 0
+          <if test="legalEntityId != null">
+            AND i.legal_entity_id = #{legalEntityId}
+            AND c.legal_entity_id = #{legalEntityId}
+          </if>
         ORDER BY i.customer_id, i.due_date
+        </script>
         """)
-    List<InvoiceBalanceDto> selectOutstandingBalancesForTenant(@Param("tenantId") String tenantId);
-
-    /** 互換経路。実SQLは必ず明示tenant付きクエリへ委譲する。 */
-    @Deprecated
-    default List<InvoiceBalanceDto> selectOutstandingBalances() {
-        return selectOutstandingBalancesForTenant(
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
-    }
+    List<InvoiceBalanceDto> selectOutstandingBalancesForTenant(
+            @Param("tenantId") String tenantId,
+            @Param("legalEntityId") Long legalEntityId);
 
     /**
      * 請求生成時に検収済acceptance行をFOR UPDATEでロックする（R09-P2-03 / design §5.3）。

@@ -4,11 +4,13 @@ import com.ses.common.util.LikeEscape;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ses.common.exception.BusinessException;
 import com.ses.dto.search.GlobalSearchResultDTO;
 import com.ses.entity.Invoice;
 import com.ses.mapper.InvoiceMapper;
 import com.ses.service.search.GlobalSearchProvider;
 import com.ses.service.security.DataScopeService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Component
 public class InvoiceSearchProvider implements GlobalSearchProvider {
 
@@ -24,6 +27,9 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
 
     @Autowired
     private DataScopeService dataScopeService;
+
+    @Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
     @Override
     public String getType() {
@@ -37,6 +43,23 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
 
     @Override
     public List<GlobalSearchResultDTO> search(String query, int maxResults) {
+        // 請求書詳細と同じ法人範囲（#1537）。未配線はfail-closed、法人未確定は
+        // 横断検索全体を壊さず・WARNスタックトレースを出さずに0件で返す。
+        if (legalEntityContextService == null) {
+            return List.of();
+        }
+        Long legalEntityId;
+        try {
+            legalEntityId = legalEntityContextService.resolveLegalEntityIdForRead();
+        } catch (BusinessException e) {
+            if ("LEGAL_ENTITY_CONTEXT_REQUIRED".equals(e.getMessageKey())
+                    || "error.legalEntity.notAssigned".equals(e.getMessageKey())) {
+                log.debug("請求書の横断検索は法人を一意に確定できないため空で返します: key={}", e.getMessageKey());
+                return List.of();
+            }
+            throw e;
+        }
+
         if (dataScopeService.isScoped()) {
             Set<Long> allowedCustomerIds = dataScopeService.allowedCustomerIds();
             if (allowedCustomerIds == null || allowedCustomerIds.isEmpty()) {
@@ -46,6 +69,14 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
 
         LambdaQueryWrapper<Invoice> wrapper = new LambdaQueryWrapper<>();
         wrapper.like(Invoice::getInvoiceNo, LikeEscape.escape(query));
+        // 他法人の請求番号・状態、および顧客法人と不一致・論理削除済・他tenant顧客の行を返さない。
+        if (legalEntityId != null) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+            wrapper.eq(Invoice::getLegalEntityId, legalEntityId);
+            wrapper.apply("EXISTS (SELECT 1 FROM m_customer c WHERE c.id = t_invoice.customer_id "
+                            + "AND c.deleted_flag = 0 AND c.tenant_id = {0} AND c.legal_entity_id = {1})",
+                    tenantId, legalEntityId);
+        }
 
         if (dataScopeService.isScoped()) {
             wrapper.in(Invoice::getCustomerId, dataScopeService.allowedCustomerIds());

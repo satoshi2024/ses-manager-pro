@@ -58,7 +58,7 @@ class ScopeCostBoundaryReviewTest {
         lenient().when(workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(any(), any()))
                 .thenReturn(List.of());
         lenient().when(invoiceMapper.selectUnbilledWorkRecordsAll(any(), any())).thenReturn(List.of());
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(any())).thenReturn(List.of());
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of());
         @SuppressWarnings("unchecked")
         ObjectProvider<com.ses.service.MenuCacheService> menuProvider = mock(ObjectProvider.class);
         MonthlyClosingServiceImpl service = new MonthlyClosingServiceImpl(workRecordMapper, invoiceMapper,
@@ -66,6 +66,9 @@ class ScopeCostBoundaryReviewTest {
                 mock(com.ses.mapper.SysUserMapper.class),
                 mock(com.ses.service.compliance.LaborComplianceService.class), menuProvider);
         ReflectionTestUtils.setField(service, "authorizationService", authorizationService);
+        var legalEntity = mock(com.ses.service.security.LegalEntityContextService.class);
+        lenient().when(legalEntity.resolveLegalEntityIdForRead()).thenReturn(1L);
+        ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntity);
         return service;
     }
 

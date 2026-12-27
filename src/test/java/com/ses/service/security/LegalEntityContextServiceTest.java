@@ -303,6 +303,48 @@ class LegalEntityContextServiceTest {
         assertEquals("LEGAL_ENTITY_MISMATCH", ex.getMessage());
     }
 
+    @Test
+    void 読取法人は定時文脈でnull認証利用者は一意法人曖昧なら拒否する() {
+        // #1537: 一覧・集計の法人絞り。定時レポートはtenant全体（null）、
+        // ログイン利用者は詳細と同じ一意法人、2法人で曖昧な管理者は403。
+        SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.setTenantId("tenant-a");
+        LegalEntityContextService batch = new LegalEntityContextService(clock,
+                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class),
+                new OidcSecurityProperties());
+        org.junit.jupiter.api.Assertions.assertNull(batch.resolveLegalEntityIdForRead());
+
+        AttendanceScopeMapper mapper = mock(AttendanceScopeMapper.class);
+        AccountingTimezoneResolver timezoneResolver = mock(AccountingTimezoneResolver.class);
+        when(timezoneResolver.resolve("tenant-a")).thenReturn(ZoneId.of("Asia/Tokyo"));
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L));
+        authenticate("tenant-a", "管理者", 1L);
+        LegalEntityContextService service = new LegalEntityContextService(clock, mapper,
+                timezoneResolver, new OidcSecurityProperties());
+        assertEquals(42L, service.resolveLegalEntityIdForRead());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L, 43L));
+        BusinessException ex = assertThrows(BusinessException.class,
+                service::resolveLegalEntityIdForRead);
+        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
+    }
+
+    @Test
+    void 単一法人判定は1種類のときだけtrueを返す() {
+        AttendanceScopeMapper mapper = mock(AttendanceScopeMapper.class);
+        LegalEntityContextService service = new LegalEntityContextService(clock, mapper,
+                mock(AccountingTimezoneResolver.class), new OidcSecurityProperties());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L, 42L));
+        org.junit.jupiter.api.Assertions.assertTrue(service.isSingleLegalEntityTenant());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of());
+        org.junit.jupiter.api.Assertions.assertFalse(service.isSingleLegalEntityTenant());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L, 43L));
+        org.junit.jupiter.api.Assertions.assertFalse(service.isSingleLegalEntityTenant());
+    }
+
     private void authenticate(String tenantId, String role, Long userId) {
         SysUser user = new SysUser();
         user.setId(userId);
