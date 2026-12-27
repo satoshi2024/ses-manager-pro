@@ -202,6 +202,15 @@ public interface DocumentService {
     }
 
     /**
+     * 差し替え時に保全等の理由で廃棄を見送った健康文書へ、元の記録との対応印を付ける（#1513）。
+     * 保全解除後に元の記録を廃棄する時や、廃棄候補一覧から後から片付ける時に追跡できるようにする。
+     */
+    default void markHealthDocumentSuperseded(String tenantId, Long documentId,
+                                              String expectedDocumentType,
+                                              String targetType, Long targetId) {
+    }
+
+    /**
      * 登録済み文書を取り消す（DRAFT・CONFIRMED・AMENDED → CANCELLED）。
      *
      * <p>台帳登録は業務transactionの外で独立にcommitされるため、登録後の

@@ -1094,9 +1094,33 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         log.info("[文書台帳] 健康文書廃棄完了: documentId={} type={}", doc.getId(), expectedDocumentType);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markHealthDocumentSuperseded(String tenantId, Long documentId,
+                                             String expectedDocumentType,
+                                             String targetType, Long targetId) {
+        if (documentId == null || targetId == null
+                || expectedDocumentType == null || !HEALTH_ONLY_TYPES.contains(expectedDocumentType)
+                || targetType == null || !HEALTH_REPLACED_LINK_TYPES.contains(targetType)) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
+        Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId)
+                .last("FOR UPDATE"));
+        if (doc == null || !expectedDocumentType.equals(doc.getDocumentType())) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        documentLinkCommandService.link(doc.getTenantId(), doc.getId(), targetType, targetId);
+    }
+
     private static final Set<String> HEALTH_ONLY_TYPES = Set.of(
             "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
             "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
+
+    private static final Set<String> HEALTH_REPLACED_LINK_TYPES = Set.of(
+            "HEALTH_POLICY_REPLACED", "HEALTH_CHECKUP_REPLACED", "HEALTH_DOCTOR_REPORT_REPLACED",
+            "HEALTH_STRESS_RULE_REPLACED", "HEALTH_STRESS_GROUP_REPLACED");
 
     @Override
     public InputStream download(Long documentId, Integer versionNo) {

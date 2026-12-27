@@ -151,11 +151,23 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
     private static final String ENGINEER_HEALTH_CHECKUP_SUBMISSIONS =
             "SELECT c.submitted_document_id FROM t_health_checkup c WHERE c.submitted_document_id IS NOT NULL "
                     + "AND c.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId)";
+    /** 保全中に差し替えられ廃棄を見送った健康診断個人票（#1513）。 */
+    private static final String ENGINEER_HEALTH_REPLACED_CHECKUPS =
+            "SELECT l.document_id FROM t_document_link l WHERE l.tenant_id = :tenantId "
+                    + "AND l.target_type = 'HEALTH_CHECKUP_REPLACED' AND l.target_id IN ("
+                    + "SELECT c.id FROM t_health_checkup c WHERE c.worker_id IN ("
+                    + "SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId))";
 
     /** link を持たない面接指導の報告書（要員の健康対象者経由。#1483）。 */
     private static final String ENGINEER_DOCTOR_INTERVIEWS =
             "SELECT i.document_id FROM t_doctor_interview i WHERE i.document_id IS NOT NULL "
                     + "AND i.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId)";
+    /** 保全中に差し替えられ廃棄を見送った面接指導報告書（#1513）。 */
+    private static final String ENGINEER_HEALTH_REPLACED_INTERVIEWS =
+            "SELECT l.document_id FROM t_document_link l WHERE l.tenant_id = :tenantId "
+                    + "AND l.target_type = 'HEALTH_DOCTOR_REPORT_REPLACED' AND l.target_id IN ("
+                    + "SELECT i.id FROM t_doctor_interview i WHERE i.worker_id IN ("
+                    + "SELECT h.id FROM t_health_worker h WHERE h.engineer_id = :subjectId))";
 
     /** 社内利用者（SYS_USER）の健康文書（健康対象者経由。#1483）。 */
     private static final String SYS_USER_HEALTH_CHECKUPS =
@@ -167,6 +179,17 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
     private static final String SYS_USER_DOCTOR_INTERVIEWS =
             "SELECT i.document_id FROM t_doctor_interview i WHERE i.document_id IS NOT NULL "
                     + "AND i.worker_id IN (SELECT h.id FROM t_health_worker h WHERE h.user_id = :subjectId)";
+    /** 保全中に差し替えられ廃棄を見送った社内利用者の健康文書（#1513）。 */
+    private static final String SYS_USER_HEALTH_REPLACED_CHECKUPS =
+            "SELECT l.document_id FROM t_document_link l WHERE l.tenant_id = :tenantId "
+                    + "AND l.target_type = 'HEALTH_CHECKUP_REPLACED' AND l.target_id IN ("
+                    + "SELECT c.id FROM t_health_checkup c WHERE c.worker_id IN ("
+                    + "SELECT h.id FROM t_health_worker h WHERE h.user_id = :subjectId))";
+    private static final String SYS_USER_HEALTH_REPLACED_INTERVIEWS =
+            "SELECT l.document_id FROM t_document_link l WHERE l.tenant_id = :tenantId "
+                    + "AND l.target_type = 'HEALTH_DOCTOR_REPORT_REPLACED' AND l.target_id IN ("
+                    + "SELECT i.id FROM t_doctor_interview i WHERE i.worker_id IN ("
+                    + "SELECT h.id FROM t_health_worker h WHERE h.user_id = :subjectId))";
 
     private static final String CANDIDATE_LINKED_DOCUMENTS = "SELECT l.document_id FROM t_document_link l "
             + "WHERE l.tenant_id = :tenantId AND l.target_type = 'RESUME_INGESTION' AND l.target_id IN "
@@ -252,12 +275,15 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
                 documentFilter = "tenant_id = :tenantId AND (id IN (" + ENGINEER_LINKED_DOCUMENTS + ") OR id IN ("
                         + ENGINEER_PRIVATE_NOTES + ") OR id IN (" + ENGINEER_DIGITAL_INVOICES + ") OR id IN ("
                         + ENGINEER_HEALTH_CHECKUPS + ") OR id IN (" + ENGINEER_HEALTH_CHECKUP_SUBMISSIONS
-                        + ") OR id IN (" + ENGINEER_DOCTOR_INTERVIEWS + "))";
+                        + ") OR id IN (" + ENGINEER_HEALTH_REPLACED_CHECKUPS + ") OR id IN ("
+                        + ENGINEER_DOCTOR_INTERVIEWS + ") OR id IN (" + ENGINEER_HEALTH_REPLACED_INTERVIEWS + "))";
                 versionFilter = "tenant_id = :tenantId AND (document_id IN (" + ENGINEER_LINKED_DOCUMENTS
                         + ") OR document_id IN (" + ENGINEER_PRIVATE_NOTES + ") OR document_id IN ("
                         + ENGINEER_DIGITAL_INVOICES + ") OR document_id IN (" + ENGINEER_HEALTH_CHECKUPS
                         + ") OR document_id IN (" + ENGINEER_HEALTH_CHECKUP_SUBMISSIONS + ") OR document_id IN ("
-                        + ENGINEER_DOCTOR_INTERVIEWS + "))";
+                        + ENGINEER_HEALTH_REPLACED_CHECKUPS + ") OR document_id IN ("
+                        + ENGINEER_DOCTOR_INTERVIEWS + ") OR document_id IN ("
+                        + ENGINEER_HEALTH_REPLACED_INTERVIEWS + "))";
             }
             case CANDIDATE -> {
                 documentFilter = "tenant_id = :tenantId AND id IN (" + CANDIDATE_LINKED_DOCUMENTS + ")";
@@ -265,10 +291,13 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             }
             case SYS_USER -> {
                 documentFilter = "tenant_id = :tenantId AND (id IN (" + SYS_USER_HEALTH_CHECKUPS + ") OR id IN ("
-                        + SYS_USER_HEALTH_CHECKUP_SUBMISSIONS + ") OR id IN (" + SYS_USER_DOCTOR_INTERVIEWS + "))";
+                        + SYS_USER_HEALTH_CHECKUP_SUBMISSIONS + ") OR id IN (" + SYS_USER_HEALTH_REPLACED_CHECKUPS
+                        + ") OR id IN (" + SYS_USER_DOCTOR_INTERVIEWS + ") OR id IN ("
+                        + SYS_USER_HEALTH_REPLACED_INTERVIEWS + "))";
                 versionFilter = "tenant_id = :tenantId AND (document_id IN (" + SYS_USER_HEALTH_CHECKUPS
                         + ") OR document_id IN (" + SYS_USER_HEALTH_CHECKUP_SUBMISSIONS + ") OR document_id IN ("
-                        + SYS_USER_DOCTOR_INTERVIEWS + "))";
+                        + SYS_USER_HEALTH_REPLACED_CHECKUPS + ") OR document_id IN (" + SYS_USER_DOCTOR_INTERVIEWS
+                        + ") OR document_id IN (" + SYS_USER_HEALTH_REPLACED_INTERVIEWS + "))";
             }
             default -> {
                 return List.of();
