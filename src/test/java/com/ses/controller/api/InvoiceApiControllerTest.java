@@ -171,6 +171,9 @@ class InvoiceApiControllerTest {
         when(organizationScopeService.hasFullAccess()).thenReturn(false);
         when(organizationScopeService.allowedInvoiceIds(java.time.LocalDate.of(2026, 1, 1)))
                 .thenReturn(java.util.Set.of(101L));
+        // default 実装の実判定を通す（mock の素通りで範囲内扱いにしない）。
+        org.mockito.Mockito.doCallRealMethod().when(organizationScopeService)
+                .assertInvoiceInOrganizationScope(anyLong(), any());
         when(dataScopeService.isScoped()).thenReturn(true);
         when(invoiceService.detail(101L)).thenReturn(new InvoiceDetailDto());
 
@@ -207,6 +210,10 @@ class InvoiceApiControllerTest {
         when(organizationScopeService.hasFullAccess()).thenReturn(false);
         when(organizationScopeService.allowedInvoiceIds(any(java.time.LocalDate.class)))
                 .thenReturn(java.util.Set.of(7L));
+        // assertInvoiceInOrganizationScope は interface の default 実装のため、
+        // mock のままだと何もせず素通りする。実判定を走らせて範囲外404を確認する。
+        org.mockito.Mockito.doCallRealMethod().when(organizationScopeService)
+                .assertInvoiceInOrganizationScope(anyLong(), any());
 
         mockMvc.perform(get("/api/invoices/99/pdf"))
                 .andExpect(status().isNotFound());
