@@ -82,7 +82,7 @@
     </div>
 
     <!-- Password Change Modal -->
-    <div class="modal fade" id="passwordChangeModal" tabindex="-1" aria-hidden="true">
+    <div th:if="${passwordChangeAvailable}" class="modal fade" id="passwordChangeModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-secondary text-white border-dark">
                 <div class="modal-header border-dark">
@@ -112,14 +112,14 @@
     </div>
 
     <!-- 横断検索 (Command Palette) モーダル -->
-    <div sec:authorize="!hasRole('要員')" class="modal fade" id="globalSearchModal" tabindex="-1" aria-labelledby="globalSearchModalLabel" aria-hidden="true">
+    <div sec:authorize="!hasRole('要員')" th:if="${globalSearchAvailable}" class="modal fade" id="globalSearchModal" tabindex="-1" aria-labelledby="globalSearchModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-secondary text-white border-dark">
                 <div class="modal-header border-dark py-2">
                     <label for="global-search-input" id="globalSearchModalLabel" class="visually-hidden" th:text="#{header.globalSearch.title}">横断検索</label>
                     <div class="input-group">
                         <span class="input-group-text bg-dark text-muted border-secondary"><i class="bi bi-search"></i></span>
-                        <input type="text" class="form-control bg-dark text-white border-secondary" id="global-search-input" th:placeholder="#{header.globalSearch.placeholder}" placeholder="要員、顧客、案件、契約、請求、提案、見積を検索... (2文字以上)" autocomplete="off">
+                        <input type="text" class="form-control bg-dark text-white border-secondary" id="global-search-input" th:placeholder="#{header.globalSearch.placeholder}" placeholder="要員、顧客、案件、契約、請求、提案、見積、BP会社・外部要員を検索... (2文字以上)" autocomplete="off">
                     </div>
                     <button type="button" class="btn-close btn-close-white ms-2" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>

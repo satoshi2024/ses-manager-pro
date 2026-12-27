@@ -95,6 +95,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/organization", "/organization"),
             new NavRoute("/management-accounting", "/management-accounting"),
             new NavRoute("/user", "/user"),
+            new NavRoute("/system-config/issuer-profile", "/system-config/issuer-profile"),
             new NavRoute("/system-config", "/system-config"),
             new NavRoute("/audit-log", "/audit-log"),
             new NavRoute("/privacy/holds", "/privacy/holds"),
@@ -108,6 +109,10 @@ public class GlobalControllerAdvice {
 
     /** NF07 保全 hold の画面の action（privacy-admin・role-admin の管理者だけが許可される）。 */
     private static final String PRIVACY_HOLD_VIEW_ACTION = "privacy.hold.view";
+
+    /** ヘッダー「＋ 新規作成」の項目（メニューキーと .create action の resource 名が一致する）。 */
+    private static final List<String> QUICK_ADD_RESOURCES =
+            List.of("engineer", "project", "customer", "proposal", "contract");
 
     private final ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
     private final ObjectProvider<com.ses.service.security.AuthorizationService> authorizationServiceProvider;
@@ -212,7 +217,118 @@ public class GlobalControllerAdvice {
         List<String> menuKeys = resolveAllowedMenus(authentication);
         com.ses.config.feature.FeatureSwitches switches = featureSwitches();
         List<String> visible = switches == null ? menuKeys : switches.visibleMenuKeys(menuKeys);
-        return filterBreakGlassMenus(authentication, request, visible);
+        return filterBreakGlassMenus(authentication, request, filterBootstrapMenus(request, visible));
+    }
+
+    /**
+     * #1536: 本番初回 bootstrap session では BootstrapSessionFilter が通すユーザー管理だけを残し、
+     * 押すと 403 になるメニューと「＋ 新規作成」を出さない。
+     */
+    private List<String> filterBootstrapMenus(HttpServletRequest request, List<String> menuKeys) {
+        if (!isBootstrapSession(request)) {
+            return menuKeys;
+        }
+        return menuKeys.stream().filter("user"::equals).toList();
+    }
+
+    /** #1536: 横断検索を出してよいか（bootstrap は常に不可、break-glass は search.view が許される時だけ）。 */
+    @ModelAttribute("globalSearchAvailable")
+    public boolean globalSearchAvailable(Authentication authentication, HttpServletRequest request) {
+        return !isBootstrapSession(request) && allowsInBreakGlassIfBound(request, authentication, "search.view");
+    }
+
+    /** #1536: 「自分の健康」を出してよいか（bootstrap は不可、break-glass は profile.view が許される時だけ）。 */
+    @ModelAttribute("profileHealthAvailable")
+    public boolean profileHealthAvailable(Authentication authentication, HttpServletRequest request) {
+        return !isBootstrapSession(request) && allowsInBreakGlassIfBound(request, authentication, "profile.view");
+    }
+
+    /** #1536: 「カレンダー連携」を出してよいか（/profile/calendar は action key が無く制限セッションでは常に 403）。 */
+    @ModelAttribute("profileCalendarAvailable")
+    public boolean profileCalendarAvailable(HttpServletRequest request) {
+        return !isBootstrapSession(request) && !isBreakGlassSession(request);
+    }
+
+    /**
+     * #1536: 「パスワード変更」を出してよいか。
+     * bootstrap では常に到達でき、break-glass では初回変更が必要なときか profile.update が許されるときだけ通る。
+     */
+    @ModelAttribute("passwordChangeAvailable")
+    public boolean passwordChangeAvailable(Authentication authentication, HttpServletRequest request) {
+        if (isBootstrapSession(request) || !isBreakGlassSession(request)) {
+            return true;
+        }
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        if (authentication != null && session != null
+                && PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)) {
+            return true;
+        }
+        return allowsInBreakGlassIfBound(request, authentication, "profile.update");
+    }
+
+    /** #1536: ヘッダー「＋ 新規作成」で作成できる項目（メニュー可視・.create 許可・制限セッション範囲内の積集合）。 */
+    @ModelAttribute("quickAddMenus")
+    public java.util.Set<String> quickAddMenus(Authentication authentication, HttpServletRequest request,
+                                               @ModelAttribute(name = "allowedMenus", binding = false)
+                                               List<String> allowedMenus) {
+        if (authentication == null || isBootstrapSession(request)
+                || allowedMenus == null || allowedMenus.isEmpty()) {
+            return Collections.emptySet();
+        }
+        com.ses.service.security.AuthorizationService authorizationService =
+                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
+        if (authorizationService == null) {
+            return Collections.emptySet();
+        }
+        java.util.Set<String> allowed = new java.util.LinkedHashSet<>();
+        try {
+            // 接続プールの枯渇等で最初の 1 件が失敗したら打ち切り、全項目分の接続待ちを重ねない（#1244）
+            for (String resource : QUICK_ADD_RESOURCES) {
+                if (!allowedMenus.contains(resource)) {
+                    continue;
+                }
+                String createAction = resource + ".create";
+                if (authorizationService.isAllowed(authentication, createAction)
+                        && allowsInBreakGlassIfBound(request, authentication, createAction)) {
+                    allowed.add(resource);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("新規作成の権限判定に失敗したため項目を出しません: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return Collections.emptySet();
+        }
+        return Collections.unmodifiableSet(allowed);
+    }
+
+    private boolean allowsInBreakGlassIfBound(HttpServletRequest request, Authentication authentication, String action) {
+        if (!isBreakGlassSession(request)) {
+            return true;
+        }
+        com.ses.service.security.BreakGlassService breakGlass = breakGlassServiceProvider == null
+                ? null : breakGlassServiceProvider.getIfAvailable();
+        if (breakGlass == null) {
+            return false;
+        }
+        try {
+            return breakGlass.allowsInBoundSession(request, authentication, action);
+        } catch (RuntimeException e) {
+            log.warn("緊急の口座の導線判定に失敗したため導線を出しません: action={}, exceptionClass={}",
+                    action, e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static boolean isBootstrapSession(HttpServletRequest request) {
+        jakarta.servlet.http.HttpSession session = request == null ? null : request.getSession(false);
+        return session != null
+                && session.getAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE) != null;
+    }
+
+    private static boolean isBreakGlassSession(HttpServletRequest request) {
+        jakarta.servlet.http.HttpSession session = request == null ? null : request.getSession(false);
+        return session != null
+                && session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) != null;
     }
 
     /**
@@ -221,9 +337,7 @@ public class GlobalControllerAdvice {
      */
     private List<String> filterBreakGlassMenus(Authentication authentication, HttpServletRequest request,
                                                List<String> menuKeys) {
-        jakarta.servlet.http.HttpSession session = request == null ? null : request.getSession(false);
-        if (session == null
-                || session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null) {
+        if (!isBreakGlassSession(request)) {
             return menuKeys;
         }
         com.ses.service.security.BreakGlassService breakGlass = breakGlassServiceProvider == null
@@ -386,24 +500,6 @@ public class GlobalControllerAdvice {
         } catch (Exception e) {
             log.warn("メニュー権限の取得に失敗しました（role={}）", role, e);
             return Collections.emptyList();
-        }
-    }
-
-    /** 健康管理の導線を出すか（サイドバー用。割当てのある人だけ）。 */
-    @ModelAttribute("healthMenuAllowed")
-    public boolean healthMenuAllowed(Authentication authentication) {
-        com.ses.service.security.AuthorizationService authorizationService =
-                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
-        if (authorizationService == null || authentication == null) {
-            return false;
-        }
-        try {
-            return authorizationService.isAllowed(authentication, "health-worker.view")
-                    || authorizationService.isAllowed(authentication, "health-check.view")
-                    || authorizationService.isAllowed(authentication, "doctor-interview.view")
-                    || authorizationService.isAllowed(authentication, "stress-check.view");
-        } catch (RuntimeException e) {
-            return false;
         }
     }
 
