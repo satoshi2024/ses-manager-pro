@@ -101,6 +101,43 @@ class HealthRulesTest {
     }
 
     @Test
+    void 胸部エックス線は20_25_30_35歳と40歳以上で省略できない() {
+        HealthCheckupItemDef chest = new HealthCheckupItemDef();
+        chest.setOmittableFlag(1);
+        chest.setOmitMaxAge(39);
+        chest.setOmitAlwaysAges("20,25,30,35");
+        LocalDate taken = LocalDate.of(2026, 6, 1);
+
+        // 省略できない年齢（20・25・30・35・40歳）
+        for (int age : List.of(20, 25, 30, 35, 40)) {
+            assertFalse(HealthRules.canOmitByDoctor(chest, taken.minusYears(age), taken),
+                    age + "歳は省略不可");
+            // 誕生日の前日は1歳若いため省略できる
+            assertTrue(HealthRules.canOmitByDoctor(chest, taken.minusYears(age).plusDays(1), taken),
+                    age + "歳の誕生日の前日は省略可");
+        }
+        // 省略できる年齢（19・21・24・26・29・31・34・36・39歳）
+        for (int age : List.of(19, 21, 24, 26, 29, 31, 34, 36, 39)) {
+            assertTrue(HealthRules.canOmitByDoctor(chest, taken.minusYears(age), taken),
+                    age + "歳は省略可");
+        }
+
+        // 貧血等の5項目は '35' のままで、20・25・30歳は省略でき、35歳・40歳以上は断る
+        HealthCheckupItemDef other = new HealthCheckupItemDef();
+        other.setOmittableFlag(1);
+        other.setOmitMaxAge(39);
+        other.setOmitAlwaysAges("35");
+        for (int age : List.of(20, 25, 30, 34, 36, 39)) {
+            assertTrue(HealthRules.canOmitByDoctor(other, taken.minusYears(age), taken),
+                    "他項目で" + age + "歳は省略可");
+        }
+        for (int age : List.of(35, 40)) {
+            assertFalse(HealthRules.canOmitByDoctor(other, taken.minusYears(age), taken),
+                    "他項目で" + age + "歳は省略不可");
+        }
+    }
+
+    @Test
     void 期限は前回から1年_特定業務6か月_意見3か月() {
         assertEquals(LocalDate.of(2027, 2, 28), HealthRules.dueDate(LocalDate.of(2026, 2, 28), false));
         assertEquals(LocalDate.of(2026, 8, 28), HealthRules.dueDate(LocalDate.of(2026, 2, 28), true));

@@ -33,6 +33,10 @@ public class DocumentDetailDTO {
     private String direction;
     private String status;
     private LocalDate retentionUntil;
+    /** 保存期間の起算ルール（m_document_type.retention_start_rule。確定済みで期限が空のときの案内表示用。#1534）。 */
+    private String retentionStartRule;
+    /** 保存年数（m_document_type.retention_years。確定済みで期限が空のときの案内表示用。#1534）。 */
+    private Integer retentionYears;
     private Integer legalHoldFlag;
     /** サーバーの今日。廃棄申請可否の表示判定用（端末時計に依存しない。#1470）。 */
     private LocalDate serverToday;

@@ -128,11 +128,20 @@ public final class HealthDtos {
                                    String implementerQualification, LocalDate submittedDate) {
     }
 
+    /**
+     * 本人の画面に出す、いま有効な健康情報の取扱い方針（#1534 KA-23b）。
+     * 登録した人の名前・古い版・適用前の版は返さない。
+     */
+    public record EffectivePolicyView(String versionLabel, LocalDate effectiveFrom,
+                                      LocalDate notifiedOn, boolean hasDocument) {
+    }
+
     /** 本人の画面。自分の分だけ。 */
     public record ProfileHealthView(HealthWorker worker, List<CheckupView> checkups,
                                     List<InterviewView> interviews, List<StressTargetView> stressTargets,
                                     List<HealthAccessLog> accessLogs,
-                                    List<GroupAnalysisAccessView> groupAnalyses) {
+                                    List<GroupAnalysisAccessView> groupAnalyses,
+                                    EffectivePolicyView effectivePolicy) {
     }
 
     public record StressTargetView(StressCheckTarget target, Integer fiscalYear,

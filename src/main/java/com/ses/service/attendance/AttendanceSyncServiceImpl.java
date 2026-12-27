@@ -180,6 +180,7 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
             ZoneId zone = tenantZone();
             Map<Long, Map<LocalDate, EmployeeAttendance>> internalByEngineer = new HashMap<>();
             Map<Long, String> nextCursorByLegalEntity = new HashMap<>(cursorByLegalEntity);
+            AttendanceAdminHrRecipients adminHrRecipients = null;
             for (ExternalAttendanceRecord record : records) {
                 if (record.getWorkDate() == null || !YearMonth.from(record.getWorkDate()).equals(target)) {
                     continue;
@@ -206,11 +207,21 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                     continue;
                 }
                 try {
-                    if (isClosedOrApproved(record) && isSnapshotOfInternal(record, target, internalByEngineer)) {
+                    AttendanceMonth monthRow = findAttendanceMonth(record, target);
+                    boolean closedOrApproved = monthRow != null
+                            && (APPROVED.equals(monthRow.getStatus()) || CLOSED.equals(monthRow.getStatus()));
+                    if (closedOrApproved && isSnapshotOfInternal(record, target, internalByEngineer)) {
                         // 更新日時の無い外部（freee）は月の全件を返すため、送信済みの値と同じなら外部更新ではない
                         result.setMatchedCount(value(result.getMatchedCount()) + 1);
-                    } else if (isClosedOrApproved(record)) {
-                        rejectExternalUpdate(record, target);
+                    } else if (closedOrApproved) {
+                        if (adminHrRecipients == null) {
+                            adminHrRecipients = AttendanceAdminHrRecipients.load(
+                                    sysUserMapper,
+                                    attendanceScopeResolver,
+                                    com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(),
+                                    target);
+                        }
+                        rejectExternalUpdate(record, target, monthRow.getLegalEntityId(), adminHrRecipients);
                         result.setRejectedCount(value(result.getRejectedCount()) + 1);
                     } else {
                         // R5-P2-02: 外部レコードを本システムの日次と照合（read-only。DB登録はしない）
@@ -589,18 +600,17 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         }
     }
 
-    private boolean isClosedOrApproved(ExternalAttendanceRecord record) {
+    private AttendanceMonth findAttendanceMonth(ExternalAttendanceRecord record, YearMonth target) {
         if (record.getEngineerId() == null) {
             resolveEngineer(record);
         }
         if (record.getEngineerId() == null || record.getWorkDate() == null) {
-            return false;
+            return null;
         }
-        AttendanceMonth monthRow = attendanceMonthMapper.selectOne(new LambdaQueryWrapper<AttendanceMonth>()
+        return attendanceMonthMapper.selectOne(new LambdaQueryWrapper<AttendanceMonth>()
                 .eq(AttendanceMonth::getEngineerId, record.getEngineerId())
-                .eq(AttendanceMonth::getWorkMonth, YearMonth.from(record.getWorkDate()).atDay(1))
+                .eq(AttendanceMonth::getWorkMonth, target.atDay(1))
                 .last("LIMIT 1"));
-        return monthRow != null && (APPROVED.equals(monthRow.getStatus()) || CLOSED.equals(monthRow.getStatus()));
     }
 
     private void resolveEngineer(ExternalAttendanceRecord record) {
@@ -619,7 +629,9 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
      * 締め済み・承認済み月への外部更新を拒否し、finding（t_overtime_followup）をUPSERTして
      * HR/管理者へ通知する。「黙って上書きも、黙って無視もしない」（design §5.4 / R1.3）。
      */
-    private void rejectExternalUpdate(ExternalAttendanceRecord record, YearMonth target) {
+    private void rejectExternalUpdate(ExternalAttendanceRecord record, YearMonth target,
+                                      Long monthLegalEntityId,
+                                      AttendanceAdminHrRecipients adminHrRecipients) {
         Long engineerId = record.getEngineerId();
         OvertimeFollowup existing = overtimeFollowupMapper.selectOne(new LambdaQueryWrapper<OvertimeFollowup>()
                 .eq(OvertimeFollowup::getEngineerId, engineerId)
@@ -639,17 +651,15 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                 // UNIQUE(engineer_id, period_month, warning_code)競合は冪等として無視
             }
         }
-        notifyRejection(engineerId, target);
+        notifyRejection(engineerId, target, monthLegalEntityId, adminHrRecipients);
     }
 
-    private void notifyRejection(Long engineerId, YearMonth target) {
+    private void notifyRejection(Long engineerId, YearMonth target, Long monthLegalEntityId,
+                                 AttendanceAdminHrRecipients adminHrRecipients) {
         String dedupeKey = "ATT_SYNC_REJECTED:" + engineerId + ":" + target;
-        List<SysUser> recipients = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
-                .in(SysUser::getRole, "管理者", "HR")
-                .eq(SysUser::getStatus, 1));
         String message = "[\"notification.msg.ATT_SYNC_REJECTED\", \"" + engineerId + "\", \""
                 + target + "\"]";
-        for (SysUser user : recipients) {
+        for (SysUser user : adminHrRecipients.forLegalEntity(monthLegalEntityId)) {
             notificationService.publishToUser(user.getId(), "ATT_SYNC_REJECTED",
                     "外部勤怠更新の拒否", message, com.ses.common.constant.NotificationLinks.attendance(target.toString(), engineerId),
                     dedupeKey, "work-record");

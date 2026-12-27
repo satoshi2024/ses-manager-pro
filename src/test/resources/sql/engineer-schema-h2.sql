@@ -5326,7 +5326,7 @@ CROSS JOIN (
          NULL AS valid_from, NULL AS valid_to, 10 AS sort_order
   UNION ALL SELECT 'SYMPTOMS', '自覚症状及び他覚症状の有無の検査', 0, NULL, NULL, NULL, NULL, NULL, 20
   UNION ALL SELECT 'BODY', '身長、体重、腹囲、視力及び聴力の検査', 1, NULL, NULL, NULL, NULL, NULL, 30
-  UNION ALL SELECT 'CHEST_XRAY', '胸部エックス線検査', 1, NULL, 39, '35', NULL, NULL, 40
+  UNION ALL SELECT 'CHEST_XRAY', '胸部エックス線検査', 1, NULL, 39, '20,25,30,35', NULL, NULL, 40
   UNION ALL SELECT 'SPUTUM', '喀痰検査', 1, NULL, NULL, NULL, NULL, '2027-03-31', 50
   UNION ALL SELECT 'BLOOD_PRESSURE', '血圧の測定', 0, NULL, NULL, NULL, NULL, NULL, 60
   UNION ALL SELECT 'ANEMIA', '貧血検査（血色素量及び赤血球数）', 1, NULL, 39, '35', NULL, NULL, 70

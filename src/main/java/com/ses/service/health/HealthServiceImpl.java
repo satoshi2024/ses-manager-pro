@@ -3325,10 +3325,11 @@ public class HealthServiceImpl {
 
     public HealthDtos.ProfileHealthView profileHealth() {
         List<HealthDtos.GroupAnalysisAccessView> groupAnalyses = accessibleGroupAnalyses();
+        HealthDtos.EffectivePolicyView policyView = toEffectivePolicyView(effectivePolicy());
         HealthWorker own = ownWorker();
         if (own == null) {
             return new HealthDtos.ProfileHealthView(null, List.of(), List.of(), List.of(), List.of(),
-                    groupAnalyses);
+                    groupAnalyses, policyView);
         }
         List<HealthDtos.CheckupView> checkups = checkupMapper.selectList(
                         new LambdaQueryWrapper<HealthCheckup>()
@@ -3361,7 +3362,28 @@ public class HealthServiceImpl {
                 .eq(HealthAccessLog::getTenantId, tenantId())
                 .eq(HealthAccessLog::getWorkerId, own.getId())
                 .orderByDesc(HealthAccessLog::getId).last("LIMIT 100"));
-        return new HealthDtos.ProfileHealthView(own, checkups, interviews, stress, logs, groupAnalyses);
+        return new HealthDtos.ProfileHealthView(own, checkups, interviews, stress, logs, groupAnalyses,
+                policyView);
+    }
+
+    private static HealthDtos.EffectivePolicyView toEffectivePolicyView(HealthPolicy policy) {
+        if (policy == null) {
+            return null;
+        }
+        return new HealthDtos.EffectivePolicyView(
+                policy.getVersionLabel(),
+                policy.getEffectiveFrom(),
+                policy.getNotifiedOn(),
+                policy.getDocumentId() != null);
+    }
+
+    /** いま有効な取扱い方針の文書だけを開く（本人向け。番号は受け取らない。#1534 KA-23b）。 */
+    public InputStream openOwnEffectivePolicyDocument() {
+        HealthPolicy policy = effectivePolicy();
+        if (policy == null || policy.getDocumentId() == null) {
+            throw notFound();
+        }
+        return openHealthDocument(policy.getDocumentId(), null, "POLICY");
     }
 
     /** 本人の個人票だけ。他の人の id では404。 */

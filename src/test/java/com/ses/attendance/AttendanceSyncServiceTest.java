@@ -573,4 +573,39 @@ class AttendanceSyncServiceTest {
         }
         assertFalse(attendanceSyncService.mockBlockedInProduction());
     }
+
+    @Test
+    void pullの拒否通知は管理者と同一法人のHRだけに届き所属なしや別法人や別tenantには届かない() {
+        long otherEngineerId = insertEngineerOtherLegalEntity();
+        long otherOrgId = otherOrgIdOf(otherEngineerId);
+        jdbcTemplate.update("INSERT INTO sys_user (id, tenant_id, username, password, real_name, role, status) VALUES "
+                + "(93401, 'default', 'sync-admin', 'x', '管理者', '管理者', 1), "
+                + "(93402, 'default', 'sync-hr-a', 'x', 'HR-A', 'HR', 1), "
+                + "(93403, 'default', 'sync-hr-b', 'x', 'HR-B', 'HR', 1), "
+                + "(93404, 'default', 'sync-hr-none', 'x', 'HR-なし', 'HR', 1), "
+                + "(93405, 'other-tenant', 'sync-hr-other-t', 'x', 'HR-別tenant', 'HR', 1)");
+        jdbcTemplate.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) VALUES "
+                + "(93402, ?, 1, '2026-01-01', 0), "
+                + "(93403, ?, 1, '2026-01-01', 0), "
+                + "(93405, ?, 1, '2026-01-01', 0)", organizationId, otherOrgId, organizationId);
+
+        insertMonth("締め済", "2026-08");
+        mockAttendanceProvider.seedExternalRecord(ExternalAttendanceRecord.builder()
+                .sourceExternalId("ext-notify-a-1")
+                .engineerId(engineerId)
+                .workDate(LocalDate.of(2026, 8, 3))
+                .updatedAt("2026-08-11T01:00:00Z")
+                .build());
+
+        authenticate(93401L, "管理者");
+        AttendanceSyncResultDto result = attendanceSyncService.syncPull("2026-08");
+        assertEquals(1, result.getRejectedCount());
+
+        List<Long> recipients = jdbcTemplate.queryForList(
+                "SELECT recipient_user_id FROM t_notification WHERE type = 'ATT_SYNC_REJECTED' "
+                        + "AND link_url = ? AND recipient_user_id IN (93401, 93402, 93403, 93404, 93405) "
+                        + "ORDER BY recipient_user_id",
+                Long.class, com.ses.common.constant.NotificationLinks.attendance("2026-08", engineerId));
+        assertEquals(List.of(93401L, 93402L), recipients);
+    }
 }

@@ -179,6 +179,64 @@ class OvertimeComplianceWiringTest {
                 OvertimeComplianceServiceImpl.agreementYearStart(YearMonth.of(2026, 4), YearMonth.of(2027, 5)));
     }
 
+    @Test
+    void 判定不能の通知は管理者と同一法人のHRだけに届き別法人や別tenantのHRには届かない() {
+        long adminId = insertUser("otw-admin", "管理者", "default");
+        long hrSameId = insertUser("otw-hr-same", "HR", "default");
+        long hrOtherLeId = insertUser("otw-hr-other-le", "HR", "default");
+        long hrNoOrgId = insertUser("otw-hr-no-org", "HR", "default");
+        long hrOtherTenantId = insertUser("otw-hr-other-t", "HR", "other-tenant");
+
+        jdbcTemplate.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", hrSameId, organizationId);
+        jdbcTemplate.update("INSERT INTO m_organization_unit (tenant_id, legal_entity_id, code, name, type, valid_from, status) "
+                + "VALUES (1, 70002, 'otw-le2-" + System.nanoTime() + "', 'LE2', '部門', '2026-01-01', '有効')");
+        long otherOrgId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_organization_unit WHERE legal_entity_id = 70002 ORDER BY id DESC LIMIT 1", Long.class);
+        jdbcTemplate.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", hrOtherLeId, otherOrgId);
+        // 別tenantのHRにも同じ法人組織を紐付けても tenant で除外される
+        jdbcTemplate.update("INSERT INTO t_user_organization (user_id, organization_id, primary_flag, valid_from, deleted_flag) "
+                + "VALUES (?, ?, 1, '2026-01-01', 0)", hrOtherTenantId, organizationId);
+
+        insertMonth(TARGET, MONTH_LIMIT + 1, 0);
+        // @Async 経路だと未 commit の試験用利用者が別スレッドから見えないため、
+        // 実体 bean の同期呼び出しで宛先解決と tenant/法人 scope を同じ transaction 内で確かめる。
+        OvertimeComplianceServiceImpl target =
+                org.springframework.test.util.AopTestUtils.getTargetObject(overtimeComplianceService);
+        OvertimeComplianceFinding indeterminate = new OvertimeComplianceFinding(
+                OvertimeRule.AGREEMENT_MISSING,
+                com.ses.dto.attendance.overtime.OvertimeComplianceSeverity.INDETERMINATE,
+                legalEntityId, TARGET, null, null, null);
+        target.notifyFindingsAsync("default", engineerId, TARGET, List.of(indeterminate));
+
+        verify(notificationService, org.mockito.Mockito.times(1)).publishToUser(
+                ArgumentMatchers.eq(adminId), ArgumentMatchers.eq("OVERTIME_COMPLIANCE"),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.eq("work-record"));
+        verify(notificationService, org.mockito.Mockito.times(1)).publishToUser(
+                ArgumentMatchers.eq(hrSameId), ArgumentMatchers.eq("OVERTIME_COMPLIANCE"),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.eq("work-record"));
+        org.mockito.Mockito.verify(notificationService, org.mockito.Mockito.never()).publishToUser(
+                ArgumentMatchers.eq(hrOtherLeId), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        org.mockito.Mockito.verify(notificationService, org.mockito.Mockito.never()).publishToUser(
+                ArgumentMatchers.eq(hrNoOrgId), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+        org.mockito.Mockito.verify(notificationService, org.mockito.Mockito.never()).publishToUser(
+                ArgumentMatchers.eq(hrOtherTenantId), ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+    }
+
+    private long insertUser(String prefix, String role, String tenantId) {
+        String name = prefix + "-" + System.nanoTime();
+        jdbcTemplate.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, deleted_flag) "
+                        + "VALUES (?, ?, 'test-only', ?, ?, 1, 0)",
+                tenantId, name, name, role);
+        return jdbcTemplate.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, name);
+    }
+
     private void insertAgreement(boolean special) {
         overtimeAgreementMapper.insert(OvertimeAgreement.builder()
                 .legalEntityId(legalEntityId)

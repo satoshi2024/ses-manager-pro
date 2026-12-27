@@ -22,6 +22,8 @@ import com.ses.mapper.UserOrganizationMapper;
 import com.ses.mapper.EngineerAccountLinkMapper;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.attendance.AttendanceAdminHrRecipients;
+import com.ses.service.attendance.AttendanceScopeResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -64,6 +66,7 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
     private final UserOrganizationMapper userOrganizationMapper;
     private final SysUserMapper sysUserMapper;
     private final NotificationService notificationService;
+    private final AttendanceScopeResolver attendanceScopeResolver;
     private final ObjectProvider<OvertimeComplianceService> selfProvider;
 
     @Override
@@ -155,8 +158,22 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
         if (findings == null || findings.isEmpty()) {
             return;
         }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        AttendanceMonth monthRow = attendanceMonthMapper.selectOne(new LambdaQueryWrapper<AttendanceMonth>()
+                .eq(AttendanceMonth::getEngineerId, engineerId)
+                .eq(AttendanceMonth::getWorkMonth, targetMonth.atDay(1))
+                .last("LIMIT 1"));
+        Long legalEntityId = monthRow == null ? null : monthRow.getLegalEntityId();
+        AttendanceAdminHrRecipients[] adminHrCache = new AttendanceAdminHrRecipients[1];
         for (OvertimeComplianceFinding finding : findings) {
-            Set<Long> recipients = resolveRecipients(engineerId, targetMonth, finding);
+            Set<Long> recipients = resolveRecipients(engineerId, targetMonth, finding, legalEntityId,
+                    () -> {
+                        if (adminHrCache[0] == null) {
+                            adminHrCache[0] = AttendanceAdminHrRecipients.load(
+                                    sysUserMapper, attendanceScopeResolver, tenantId, targetMonth);
+                        }
+                        return adminHrCache[0];
+                    });
             String warningCode = warningCode(finding);
             String dedupeKey = "OVERTIME_COMPLIANCE:" + engineerId + ":" + targetMonth + ":" + warningCode;
             // #751: 内部コード（rule名・actual=/limit=）を本文へ出さず、ruleごとの文言keyで保存し
@@ -166,8 +183,7 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
             for (Long userId : recipients) {
                 // #1225: 要員本人は雇用勤怠の管理画面（menu=work-record）を開けないため、
                 // 本人のマイ勤怠へ寄せる。上長・HR・管理者は従来どおり管理画面へ。
-                SysUser recipient = sysUserMapper.selectByIdAndTenant(userId,
-                        AccountingTenantContextHolder.requireTenantContext());
+                SysUser recipient = sysUserMapper.selectByIdAndTenant(userId, tenantId);
                 boolean self = recipient != null && "要員".equals(recipient.getRole());
                 notificationService.publishToUser(userId, "OVERTIME_COMPLIANCE",
                         "時間外コンプライアンス", message,
@@ -180,7 +196,9 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
     }
 
     private Set<Long> resolveRecipients(Long engineerId, YearMonth targetMonth,
-                                        OvertimeComplianceFinding finding) {
+                                        OvertimeComplianceFinding finding,
+                                        Long legalEntityId,
+                                        java.util.function.Supplier<AttendanceAdminHrRecipients> adminHrSupplier) {
         Set<Long> recipients = new LinkedHashSet<>();
         EngineerAccountLink link = engineerAccountLinkMapper.selectByEngineerIdAndTenant(
                 engineerId, AccountingTenantContextHolder.requireTenantContext());
@@ -198,12 +216,9 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
                 recipients.add(managerId);
             }
         }
-        // 複数月平均超過 / 判定不能 / 本人宛先が無い超過 → HR・管理者へ（運用フォールバック含む）
+        // 複数月平均超過 / 判定不能 / 本人宛先が無い超過 → 管理者と、その月を開けるHRへ
         if (rule5 || indeterminate || (violation && recipients.isEmpty())) {
-            for (SysUser hr : sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
-                    .in(SysUser::getRole, "管理者", "HR")
-                    .eq(SysUser::getTenantId, AccountingTenantContextHolder.requireTenantContext())
-                    .eq(SysUser::getStatus, 1))) {
+            for (SysUser hr : adminHrSupplier.get().forLegalEntity(legalEntityId)) {
                 recipients.add(hr.getId());
             }
         }

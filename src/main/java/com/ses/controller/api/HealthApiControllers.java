@@ -643,6 +643,11 @@ public final class HealthApiControllers {
             return ApiResult.success(health.profileHealth());
         }
 
+        @GetMapping("/policy/download")
+        public ResponseEntity<InputStreamResource> downloadPolicy() {
+            return pdf(health.openOwnEffectivePolicyDocument(), "health-policy.pdf");
+        }
+
         @GetMapping("/checkups/{id}/document/download")
         public ResponseEntity<InputStreamResource> downloadOwn(@PathVariable Long id) {
             return pdf(health.openOwnCheckupDocument(id), "health-checkup.pdf");
