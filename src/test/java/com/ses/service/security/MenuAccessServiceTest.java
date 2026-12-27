@@ -106,6 +106,19 @@ class MenuAccessServiceTest {
     }
 
     @Test
+    void 別の詳細URLでも同じactionの権限判定は1回だけ行う() {
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
+        menus(menu("approval", "/approval", "/api/approvals"));
+        when(menuCache.getMenuKeysByRole("営業")).thenReturn(List.of("approval"));
+        when(authorization.isAllowed(sales, "approval.view")).thenReturn(true);
+        MenuAccessService service = service(ANY_ROLE);
+        assertThat(service.canOpenPath(sales, "/approval/requests/1")).isTrue();
+        assertThat(service.canOpenPath(sales, "/approval/requests/2")).isTrue();
+        assertThat(service.canOpenPath(sales, "/approval/requests/3")).isTrue();
+        verify(authorization, times(1)).isAllowed(sales, "approval.view");
+    }
+
+    @Test
     void 設定画面の開けないメニューはロールの制限で決まりcompliance_gateは例外にする() {
         menus(menu("invoice", "/invoice", "/api/invoices"),
                 menu("work-calendar", "/work-calendar", "/api/work-calendars"),

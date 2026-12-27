@@ -85,12 +85,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
             documentServiceProvider;
-    /** 退社・復職の完了を健康台帳の退職日へ反映する（#1500）。任意注入で既存単体テストとの互換を保つ。 */
     /** 退社の前に残っている先の面談を知らせる（#1510）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.InterviewScheduleMapper>
             interviewScheduleMapperProvider;
-
+    /** 退社・復職の完了を健康台帳の退職日へ反映する（#1500）。任意注入で既存単体テストとの互換を保つ。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.HealthWorkerMapper>
             healthWorkerMapperProvider;

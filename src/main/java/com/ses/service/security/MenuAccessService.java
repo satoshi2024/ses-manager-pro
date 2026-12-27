@@ -175,7 +175,8 @@ public class MenuAccessService {
     private boolean actionAllowed(Authentication authentication, String action) {
         AuthorizationService authorizationService = authorizationServiceProvider.getIfAvailable();
         return action != null && authorizationService != null
-                && authorizationService.isAllowed(authentication, action);
+                && cached("action:" + role(authentication) + ":" + authentication.getName() + ":" + action,
+                        () -> authorizationService.isAllowed(authentication, action));
     }
 
     private boolean roleAllowed(Authentication authentication, String path) {
