@@ -250,7 +250,7 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
         insertReminderInvoice(9105L, "RB-OTHER-TENANT", 98L, "送付済", 70000);
         insertReminderInvoice(9106L, "RB-OUT-OF-SCOPE", 99L, "送付済", 80000);
 
-        var rows = invoiceMapper.selectReminderBalances("default",
+        var rows = invoiceMapper.selectReminderBalances("default", null,
                 List.of(9101L, 9102L, 9103L, 9104L, 9105L, 9106L, 9203L),
                 List.of(9101L, 9102L, 9103L, 9104L, 9105L),
                 List.of(99L));
@@ -266,6 +266,42 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
         assertAmount(byId.get(9103L), 0, 0, 0);
         // 部分返還は実効請求額を表示し、請求額−入金済み=残高が追える
         assertAmount(byId.get(9104L), 80000, 30000, 50000);
+    }
+
+    @Test
+    void 残高SQLは他法人の請求書を返さない() {
+        // #1537: 法人が2種類ある時、一覧・エイジング・督促だけ他法人の
+        // 請求額・残高が見え、詳細だけ403になっていた。残高SQLは
+        // 請求書・顧客の両方が対象法人と一致する行だけを返す。
+        jdbcTemplate.update("UPDATE m_customer SET legal_entity_id = 1 WHERE id = 99");
+        jdbcTemplate.update("INSERT INTO m_customer (id, company_name, tenant_id, legal_entity_id, deleted_flag) "
+                + "VALUES (97, 'legal2-customer', 'default', 2, 0)");
+        insertLegalInvoice(9301L, "LEGAL-1", 99L, 1L);
+        insertLegalInvoice(9302L, "LEGAL-2", 97L, 2L);
+        // 請求書法人と顧客法人が食い違う行は詳細と同じくどちらにも出さない
+        insertLegalInvoice(9303L, "LEGAL-MISMATCH", 99L, 2L);
+
+        var reminderForLegal2 = invoiceMapper.selectReminderBalances("default", 2L,
+                List.of(9301L, 9302L, 9303L), null, null);
+        assertEquals(List.of(9302L),
+                reminderForLegal2.stream().map(r -> r.getInvoiceId()).toList(),
+                "督促残高は自法人だけ");
+        var agingForLegal1 = invoiceMapper.selectOutstandingBalancesForTenant("default", 1L);
+        assertTrue(agingForLegal1.stream().anyMatch(r -> r.getInvoiceId() == 9301L));
+        assertTrue(agingForLegal1.stream().noneMatch(r -> r.getInvoiceId() == 9302L
+                || r.getInvoiceId() == 9303L), "エイジングは他法人・法人不一致を返さない");
+        var scopedForLegal2 = invoiceMapper.selectOutstandingBalancesScoped(
+                "default", 2L, List.of(9301L, 9302L, 9303L), null);
+        assertEquals(List.of(9302L),
+                scopedForLegal2.stream().map(r -> r.getInvoiceId()).toList(),
+                "組織scope付き残高も自法人だけ");
+    }
+
+    private void insertLegalInvoice(long id, String invoiceNo, long customerId, long legalEntityId) {
+        jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, legal_entity_id, "
+                        + "billing_month, subtotal, tax, total, status, due_date, deleted_flag) "
+                        + "VALUES (?, ?, ?, ?, '2026-07', 100000, 0, 100000, '送付済', '2026-08-31', 0)",
+                id, invoiceNo, customerId, legalEntityId);
     }
 
     private void assertAmount(com.ses.dto.invoice.InvoiceBalanceDto row,

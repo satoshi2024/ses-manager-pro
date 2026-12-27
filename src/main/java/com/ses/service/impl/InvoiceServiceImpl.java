@@ -1095,7 +1095,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || (invoice.getTotal() != null && invoice.getTotal().signum() < 0)) {
             throw BusinessException.of(409, "error.invoice.returnPaymentNotAllowed");
         }
-        if ("入金済".equals(invoice.getStatus()) && listPayments(invoiceId).isEmpty()) {
+        if ("入金済".equals(invoice.getStatus()) && listPaymentsInternal(invoiceId).isEmpty()) {
             throw BusinessException.of("error.invoice.legacyPaidData");
         }
         if (request.getAmount() == null || request.getAmount().signum() <= 0) {
@@ -1144,7 +1144,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if ("返還済".equals(invoice.getStatus())) {
             throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
         }
-        if ("入金済".equals(invoice.getStatus()) && listPayments(invoiceId).isEmpty()) {
+        if ("入金済".equals(invoice.getStatus()) && listPaymentsInternal(invoiceId).isEmpty()) {
             throw BusinessException.of("error.invoice.legacyPaidData");
         }
         InvoicePayment payment = invoicePaymentMapper.selectById(paymentId);
@@ -1221,8 +1221,22 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return new java.util.ArrayList<>(warnings);
     }
 
+    /**
+     * 入金一覧（公開経路）。詳細・PDFと同じ法人範囲で判定する（#1537）。
+     * 組織・担当scopeはControllerのassertInvoiceVisibleが担う。
+     */
     @Override
     public List<InvoicePaymentResponse> listPayments(Long invoiceId) {
+        Invoice invoice = invoiceId == null ? null : baseMapper.selectById(invoiceId);
+        if (invoice == null) {
+            throw BusinessException.of(404, "error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(invoice);
+        return listPaymentsInternal(invoiceId);
+    }
+
+    /** 法人判定済みの内部経路（入金登録・削除・状態再計算など）専用。 */
+    private List<InvoicePaymentResponse> listPaymentsInternal(Long invoiceId) {
         List<InvoicePayment> payments = invoicePaymentMapper.selectList(new QueryWrapper<InvoicePayment>()
                 .eq("invoice_id", invoiceId)
                 .orderByAsc("paid_date", "id"));
@@ -1246,7 +1260,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     private BigDecimal sumPaid(Long invoiceId) {
         BigDecimal total = BigDecimal.ZERO;
-        for (InvoicePaymentResponse p : listPayments(invoiceId)) {
+        for (InvoicePaymentResponse p : listPaymentsInternal(invoiceId)) {
             total = total.add(p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO)
                          .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
         }
@@ -1263,7 +1277,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      * addPayment / deletePayment の双方から呼ぶ。返還済（全額返還）は対象外。
      */
     private void recalcPaymentStatus(Invoice invoice) {
-        List<InvoicePaymentResponse> payments = listPayments(invoice.getId());
+        List<InvoicePaymentResponse> payments = listPaymentsInternal(invoice.getId());
 
         // 入金0件へ戻るときの行き先は現在のstatus（一部入金等）ではなく送付の事実で決める（#622）。
         // sent_at導入前の送付済行はここで送付済として刻み直し、以後も事実を失わない。
@@ -1449,16 +1463,18 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || (customerIds != null && customerIds.isEmpty())) {
             return List.of();
         }
-        return baseMapper.selectReminderBalances(tenantId, targets, allowedInvoiceIds, customerIds);
+        return baseMapper.selectReminderBalances(tenantId, legalEntityIdForRead(), targets,
+                allowedInvoiceIds, customerIds);
     }
 
     /** エイジングのscopeは行取得後ではなく残高SQLのWHEREへ適用する。tenantは必ず明示する。 */
     private List<InvoiceBalanceDto> selectOutstandingBalances(LocalDate asOf) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long legalEntityId = legalEntityIdForRead();
         boolean organizationScoped = !organizationScopeService.hasFullAccess();
         boolean dataScoped = dataScopeService.isSalesDataScoped();
         if (!organizationScoped && !dataScoped) {
-            return baseMapper.selectOutstandingBalancesForTenant(tenantId);
+            return baseMapper.selectOutstandingBalancesForTenant(tenantId, legalEntityId);
         }
 
         List<Long> invoiceIds = organizationScoped
@@ -1468,7 +1484,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if ((invoiceIds != null && invoiceIds.isEmpty()) || (customerIds != null && customerIds.isEmpty())) {
             return java.util.Collections.emptyList();
         }
-        return baseMapper.selectOutstandingBalancesScoped(tenantId, invoiceIds, customerIds);
+        return baseMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId, invoiceIds, customerIds);
     }
 
     /**
@@ -1701,7 +1717,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
         checkClosing(invoice.getBillingMonth());
-        List<InvoicePaymentResponse> payments = listPayments(id);
+        List<InvoicePaymentResponse> payments = listPaymentsInternal(id);
         // 入金行あり、または status=入金済（入金行0件のlegacy完済含む）のどちらでも取消を拒否する。
         if (!payments.isEmpty() || "入金済".equals(invoice.getStatus())) {
             throw BusinessException.of("error.invoice.cancelPaidInvoice");
@@ -1781,7 +1797,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
         checkClosing(invoice.getBillingMonth());
-        if (!"未送付".equals(invoice.getStatus()) || !listPayments(invoiceId).isEmpty()) {
+        if (!"未送付".equals(invoice.getStatus()) || !listPaymentsInternal(invoiceId).isEmpty()) {
             throw BusinessException.of(409, "error.invoice.notEditable");
         }
         return invoice;
@@ -2078,7 +2094,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         BigDecimal returned = returnedTotal(original.getId());
         BigDecimal effective = (original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO)
                 .add(returned);
-        PaymentStatusState state = resolvePaymentState(listPayments(original.getId()), effective,
+        PaymentStatusState state = resolvePaymentState(listPaymentsInternal(original.getId()), effective,
                 "送付済", returned.signum() != 0);
         this.update(new UpdateWrapper<Invoice>()
                 .eq("id", original.getId())
@@ -2422,6 +2438,12 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     public com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> pageForList(
             com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> page,
             com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice> query) {
+        // 一覧も詳細と同じ法人範囲に絞る（#1537）。法人が一意に決まらない
+        // 利用者は詳細と同じく403。定時・内部batch文脈だけtenant全体。
+        Long legalEntityId = legalEntityIdForRead();
+        if (legalEntityId != null) {
+            query.eq("legal_entity_id", legalEntityId);
+        }
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> source = this.page(page, query);
         java.util.Set<Long> customerIds = source.getRecords().stream()
                 .map(Invoice::getCustomerId).filter(java.util.Objects::nonNull)
@@ -2583,6 +2605,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (dataScopeService.isSalesDataScoped()) {
             dataScopeService.assertAllowedCustomer(customerId);
         }
+    }
+
+    /** 一覧・集計で絞る法人。未配線・曖昧は詳細と同じくfail-closed。 */
+    private Long legalEntityIdForRead() {
+        if (legalEntityContextService == null) {
+            throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+        }
+        return legalEntityContextService.resolveLegalEntityIdForRead();
     }
 
     /** 請求書の全更新経路を、保存済み顧客法人と現在の権威法人へ再束縛する。 */

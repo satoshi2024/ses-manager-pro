@@ -146,6 +146,20 @@ public class LegalEntityContextService {
         }
     }
 
+    /**
+     * 一覧・集計など複数行を読む経路で絞る法人を返す（#1537）。
+     * ログイン中の利用者は詳細（assertCurrent）と同じく一意の法人に束縛し、
+     * 法人が2種類以上あって一意に決まらない場合は403で止める。
+     * 明示tenantだけの定時・内部batch文脈には利用者の法人が無いため null
+     * （tenant全体）を返し、定期レポート等の従来の母集団を変えない。
+     */
+    public Long resolveLegalEntityIdForRead() {
+        if (isBatchTenantContext()) {
+            return null;
+        }
+        return requireCurrentLegalEntityId();
+    }
+
     public void assertCurrent(Long legalEntityId) {
         if (isBatchTenantContext()) {
             // #1007: 夜間定時処理（TenantAwareBatchRunner）にはログイン中の利用者が居らず、

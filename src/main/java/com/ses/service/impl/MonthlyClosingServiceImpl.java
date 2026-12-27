@@ -65,6 +65,10 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** 未回収残高の法人範囲（請求書詳細と同じ。#1537）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     /** 原価閲覧（#626）。工数未入力の明細は勤怠グリッドと同じDTOで原価・支払額を持つ。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.AuthorizationService authorizationService;
@@ -431,16 +435,19 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     private List<InvoiceBalanceDto> outstandingBalances(String tenantId,
                                                         java.util.Set<Long> allowedContractIds,
                                                         java.time.LocalDate asOf) {
+        // 法人範囲は請求書詳細と同じ（#1537）。定時・内部batch文脈だけtenant全体。
+        Long legalEntityId = legalEntityContextService == null ? null
+                : legalEntityContextService.resolveLegalEntityIdForRead();
         if (allowedContractIds == null) {
-            return invoiceMapper.selectOutstandingBalancesForTenant(tenantId);
+            return invoiceMapper.selectOutstandingBalancesForTenant(tenantId, legalEntityId);
         }
         if (com.ses.service.security.EffectiveScopeIds.isOrganizationScoped(organizationScopeService)) {
-            return invoiceMapper.selectOutstandingBalancesScoped(tenantId,
+            return invoiceMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId,
                     new ArrayList<>(organizationScopeService.allowedInvoiceIds(asOf)), null);
         }
         java.util.Set<Long> customerIds = dataScopeService == null ? java.util.Set.of()
                 : dataScopeService.allowedCustomerIds(asOf);
-        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, null,
+        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId, null,
                 customerIds == null ? List.of() : new ArrayList<>(customerIds));
     }
 

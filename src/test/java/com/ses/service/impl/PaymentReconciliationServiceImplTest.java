@@ -14,6 +14,7 @@ import com.ses.mapper.InvoiceMapper;
 import com.ses.service.billing.BankDepositSource;
 import com.ses.service.InvoiceService;
 import com.ses.service.billing.PaymentReconciliationService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -65,9 +66,15 @@ class PaymentReconciliationServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
         // fetchAndReconcile内の自動消込はSpringプロキシ経由(@Transactional有効化)で自身のapply()を呼ぶため、
         // ApplicationContext#getBean が自分自身を返すようにする（既存のFreeeIntegrationServiceImpl#refresh呼び出しと同じ手法）。
         lenient().when(applicationContext.getBean(PaymentReconciliationService.class)).thenReturn(service);
+    }
+
+    @AfterEach
+    void clearTenant() {
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     private BankDepositDto depositDto(String freeeId, LocalDate date, BigDecimal amount, String payerName) {
@@ -111,7 +118,7 @@ class PaymentReconciliationServiceImplTest {
 
         BankDeposit unresolved = depositEntity(1L, depositDate, new BigDecimal("550000"), "サンプル商事株式会社", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(55L, "INV-202607-0003", 9L, "サンプル商事", new BigDecimal("550000"), LocalDate.of(2026, 8, 31))
         ));
 
@@ -164,7 +171,7 @@ class PaymentReconciliationServiceImplTest {
 
         BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("100000"), "サンプル商事株式会社", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(1L, "INV-1", 9L, "サンプル商事", new BigDecimal("100000"), date),
                 invoiceBalance(2L, "INV-2", 9L, "サンプル商事", new BigDecimal("100000"), date)
         ));
@@ -183,7 +190,7 @@ class PaymentReconciliationServiceImplTest {
         LocalDate date = LocalDate.of(2026, 7, 20);
         BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("300000"), "フリコミ ホゲカブ", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(1L, "INV-1", 1L, "全然違う株式会社", new BigDecimal("300000"), LocalDate.of(2020, 1, 1))
         ));
 
@@ -202,7 +209,7 @@ class PaymentReconciliationServiceImplTest {
         LocalDate date = LocalDate.of(2026, 7, 20);
         BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("600000"), "サンプル商事株式会社", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(1L, "INV-1", 1L, "サンプル商事", new BigDecimal("550000"), date)
         ));
 
@@ -219,7 +226,7 @@ class PaymentReconciliationServiceImplTest {
         LocalDate date = LocalDate.of(2026, 7, 20);
         BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("777"), "不明", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(1L, "INV-1", 1L, "全く関係ない会社", new BigDecimal("999999"), LocalDate.of(2020, 1, 1))
         ));
 
@@ -321,7 +328,7 @@ class PaymentReconciliationServiceImplTest {
 
         BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("550000"), "組織外商事株式会社", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(55L, "INV-202607-0003", 9L, "組織外商事", new BigDecimal("550000"), date)
         ));
         when(bankDepositMapper.selectOne(any())).thenReturn(unresolved);
@@ -420,7 +427,7 @@ class PaymentReconciliationServiceImplTest {
     void listPending_期日近傍だけの請求書しかなければ保留になる() {
         BankDeposit unresolved = depositEntity(1L, LocalDate.of(2026, 7, 20), new BigDecimal("401500"), "架空青葉商事カ）", "未消込");
         when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
                 invoiceBalance(1L, "INV-1", 1L, "全く関係ない会社", new BigDecimal("999999"), LocalDate.of(2026, 7, 25))
         ));
 
@@ -435,7 +442,7 @@ class PaymentReconciliationServiceImplTest {
         InvoiceBalanceDto inv = invoiceBalance(7L, "INV-7", 3L, "サンプル商事", new BigDecimal("120000"), LocalDate.of(2026, 8, 31));
         inv.setBillingMonth("2026-07");
         inv.setStatus("一部入金");
-        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(inv));
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(inv));
 
         var options = service.listInvoiceOptions();
 

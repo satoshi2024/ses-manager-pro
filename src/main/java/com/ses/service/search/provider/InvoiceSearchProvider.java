@@ -25,6 +25,9 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
     @Autowired
     private DataScopeService dataScopeService;
 
+    @Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     @Override
     public String getType() {
         return "INVOICE";
@@ -46,6 +49,12 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
 
         LambdaQueryWrapper<Invoice> wrapper = new LambdaQueryWrapper<>();
         wrapper.like(Invoice::getInvoiceNo, LikeEscape.escape(query));
+        // 請求書詳細と同じ法人範囲（#1537）。他法人の請求番号・状態を返さない。
+        Long legalEntityId = legalEntityContextService == null ? null
+                : legalEntityContextService.resolveLegalEntityIdForRead();
+        if (legalEntityId != null) {
+            wrapper.eq(Invoice::getLegalEntityId, legalEntityId);
+        }
 
         if (dataScopeService.isScoped()) {
             wrapper.in(Invoice::getCustomerId, dataScopeService.allowedCustomerIds());

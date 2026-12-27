@@ -34,7 +34,7 @@ import java.util.Objects;
 
 /**
  * 入金消込の半自動化（FR-09）実装。
- * 突合候補は永続化せず、都度 {@link InvoiceMapper#selectOutstandingBalances()} を基に算出する
+ * 突合候補は永続化せず、都度 {@link InvoiceMapper#selectOutstandingBalancesForTenant} を基に算出する
  * （請求書残高は他の入金・締め処理で変動しうるため、保存済みの分類は陳腐化しやすい）。
  */
 @Slf4j
@@ -70,6 +70,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** 消込候補の法人範囲（請求書詳細と同じ。#1537）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     private boolean viewerScoped() {
         return com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService);
     }
@@ -80,18 +84,21 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
      * 請求番号・顧客名・残高付きで返る（#638）。
      */
     private List<InvoiceBalanceDto> outstandingBalances() {
-        if (!viewerScoped()) {
-            return invoiceMapper.selectOutstandingBalances();
-        }
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        // 法人範囲は請求書詳細と同じ（#1537）。定時・内部batch文脈だけtenant全体。
+        Long legalEntityId = legalEntityContextService == null ? null
+                : legalEntityContextService.resolveLegalEntityIdForRead();
+        if (!viewerScoped()) {
+            return invoiceMapper.selectOutstandingBalancesForTenant(tenantId, legalEntityId);
+        }
         java.time.LocalDate asOf = LocalDate.now();
         if (com.ses.service.security.EffectiveScopeIds.isOrganizationScoped(organizationScopeService)) {
-            return invoiceMapper.selectOutstandingBalancesScoped(tenantId,
+            return invoiceMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId,
                     new ArrayList<>(organizationScopeService.allowedInvoiceIds(asOf)), null);
         }
         java.util.Set<Long> customerIds = dataScopeService == null ? java.util.Set.of()
                 : dataScopeService.allowedCustomerIds(asOf);
-        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, null,
+        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, legalEntityId, null,
                 customerIds == null ? List.of() : new ArrayList<>(customerIds));
     }
 

@@ -85,7 +85,7 @@ class MonthlyClosingServiceImplTest {
                 .thenReturn(Collections.emptyList());
         lenient().when(bpPaymentMapper.selectListWithDetailsForTenant(anyString(), any(), eq("default")))
                 .thenReturn(Collections.emptyList());
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default")))
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any()))
                 .thenReturn(Collections.emptyList());
         lenient().when(monthlyClosingMapper.ensureRow(eq("default"), anyString())).thenReturn(1);
         lenient().when(monthlyClosingMapper.selectForUpdate(eq("default"), anyString()))
@@ -125,7 +125,7 @@ class MonthlyClosingServiceImplTest {
         InvoiceBalanceDto notDue = new InvoiceBalanceDto();
         notDue.setDueDate(LocalDate.now().plusDays(5));
         notDue.setStatus("送付済");
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default")))
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any()))
                 .thenReturn(List.of(overdue, notDue));
         lenient().when(monthlyClosingMapper.selectByTenantAndMonth(eq("default"), anyString()))
                 .thenReturn(null);
@@ -150,7 +150,7 @@ class MonthlyClosingServiceImplTest {
         InvoiceBalanceDto overdue = new InvoiceBalanceDto();
         overdue.setDueDate(LocalDate.now().minusDays(1));
         overdue.setStatus("送付済");
-        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default")))
+        lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any()))
                 .thenReturn(List.of(overdue));
 
         MonthlyClosingSummaryDto s = service.summary("2026-06");

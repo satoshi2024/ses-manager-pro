@@ -280,7 +280,7 @@ class ScopeAndCostLeakRegressionTest {
         when(invoiceMapper.selectUnbilledWorkRecordsAllScoped(any(), any(), any())).thenReturn(List.of());
         when(bpPaymentMapper.selectListWithDetailsScoped(any(), any(), any(), isNull(), isNull(), any()))
                 .thenReturn(List.of());
-        when(invoiceMapper.selectOutstandingBalancesScoped(any(), any(), isNull())).thenReturn(List.of());
+        when(invoiceMapper.selectOutstandingBalancesScoped(any(), any(), any(), isNull())).thenReturn(List.of());
 
         var summary = service.summary("2026-12");
 
@@ -290,7 +290,7 @@ class ScopeAndCostLeakRegressionTest {
         verify(workRecordMapper, never()).selectUnconfirmedDetailByWorkMonthForTenant(any(), any());
         verify(invoiceMapper, never()).selectUnbilledWorkRecordsAll(any(), any());
         verify(bpPaymentMapper, never()).selectListWithDetailsForTenant(any(), any(), any());
-        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any());
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
     }
 
     @Test
@@ -310,11 +310,11 @@ class ScopeAndCostLeakRegressionTest {
         deposit.setPayerName("他部門の顧客");
         deposit.setStatus("未消込");
         when(depositMapper.selectList(any())).thenReturn(List.of(deposit));
-        when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), any(), isNull())).thenReturn(List.of());
+        when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), any(), any(), isNull())).thenReturn(List.of());
 
         assertTrue(service.listPending().isEmpty());
         assertTrue(service.listInvoiceOptions().isEmpty());
-        verify(invoiceMapper, never()).selectOutstandingBalances();
+        verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any(), any());
     }
 
     @Test
