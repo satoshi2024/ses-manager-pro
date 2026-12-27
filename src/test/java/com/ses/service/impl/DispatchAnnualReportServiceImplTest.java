@@ -779,8 +779,9 @@ class DispatchAnnualReportServiceImplTest {
 
     private long insertWorkplace(long customerId, String name) {
         jdbcTemplate.update("INSERT INTO m_workplace "
-                        + "(tenant_id, customer_id, name, valid_from, status, version, deleted_flag) "
-                        + "VALUES ('default', ?, ?, '2020-01-01', 'ACTIVE', 0, 0)",
+                        + "(tenant_id, customer_id, name, organization_unit, valid_from, status, "
+                        + "version, deleted_flag) "
+                        + "VALUES ('default', ?, ?, '架空開発課1028', '2020-01-01', 'ACTIVE', 0, 0)",
                 customerId, name);
         return jdbcTemplate.queryForObject(
                 "SELECT id FROM m_workplace WHERE name=?", Long.class, name);
@@ -894,5 +895,149 @@ class DispatchAnnualReportServiceImplTest {
                     "解約".equals(status) ? "2026-04-30" : "2027-12-31", contract);
         }
         assertThat(service.summary(officeId, 2026).getFaces()).isEqualTo(before);
+    }
+
+    // ---------------------------------------------------------------- #1521 同じ職場
+
+    @Test
+    void 同じ事業所でも別の課への派遣は通算しない() {
+        long workplace = insertWorkplace(customerX, "架空就業事業所1521甲");
+        long unitA = insertUnit(workplace, "架空A課1521");
+        long unitB = insertUnit(workplace, "架空B課1521");
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-04-01", "2026-11-30", unitA),
+                new Period("2026-12-01", "2027-07-31", unitB))).isZero();
+        // 同じ課なら通算する
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-04-01", "2026-11-30", unitA),
+                new Period("2026-12-01", "2027-07-31", unitA))).isEqualTo(1);
+    }
+
+    @Test
+    void 空白の期間は通算に足さない() {
+        long workplace = insertWorkplace(customerX, "架空就業事業所1521乙");
+        long unit = insertUnit(workplace, "架空A課1521");
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-05-01", "2026-11-30", unit),
+                new Period("2027-02-01", "2027-05-31", unit))).isZero();
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-05-01", "2026-11-30", unit),
+                new Period("2027-02-01", "2027-06-30", unit))).isEqualTo(1);
+        // 空白が3か月を超えても、前の期間は捨てない（初期値）
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-01-01", "2026-07-31", unit),
+                new Period("2027-01-01", "2027-05-31", unit))).isEqualTo(1);
+    }
+
+    @Test
+    void ちょうど1年は数え重なる契約は二重に数えない() {
+        long workplace = insertWorkplace(customerX, "架空就業事業所1521丙");
+        long unit = insertUnit(workplace, "架空A課1521");
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-04-01", "2027-03-31", unit))).isEqualTo(1);
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-08-01", "2027-03-31", unit),
+                new Period("2026-10-01", "2027-05-31", unit))).isZero();
+    }
+
+    @Test
+    void 組織単位の未登録の契約は同じ事業所の中で名前を比べる() {
+        // 旧い列の名前（架空開発課1028）と組織単位の名前が同じなら同じ職場
+        long workplace = insertWorkplace(customerX, "架空就業事業所1521丁");
+        long sameName = insertUnit(workplace, "架空開発課1028");
+        long otherName = insertUnit(workplace, "架空A課1521");
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-04-01", "2026-11-30", null),
+                new Period("2026-12-01", "2027-07-31", sameName))).isEqualTo(1);
+        assertThat(prospectIncrease(workplace,
+                new Period("2026-04-01", "2026-11-30", null),
+                new Period("2026-12-01", "2027-07-31", otherName))).isZero();
+    }
+
+    @Test
+    void 組織単位が分からず判定できない人は不足の一覧に出る() {
+        long workplace = insertWorkplace(customerX, "架空就業事業所1521戊");
+        jdbcTemplate.update("UPDATE m_workplace SET organization_unit=NULL WHERE id=?", workplace);
+        long unit = insertUnit(workplace, "架空A課1521");
+        long unknown = insertIndefinite("架空要員1521不明");
+        long unknownContract = insertContract(unknown, customerX, workplace, "10",
+                "2026-04-01", "2027-06-30");
+        // 片方だけ分からない人も、足すと1年に届くなら判定できない
+        long partly = insertIndefinite("架空要員1521一部不明");
+        long partlyUnknown = insertContract(partly, customerX, workplace, "10",
+                "2026-04-01", "2026-11-30");
+        setUnit(insertContract(partly, customerX, workplace, "10", "2026-12-01", "2027-07-31"), unit);
+        // 分からない契約を足しても1年に届かない人・ほかの契約だけで1年に届く人は判定できる
+        long shortTerm = insertIndefinite("架空要員1521短期");
+        insertContract(shortTerm, customerX, workplace, "10", "2026-12-01", "2027-05-31");
+        long known = insertIndefinite("架空要員1521判定済み");
+        insertContract(known, customerX, workplace, "10", "2025-10-01", "2026-03-31");
+        setUnit(insertContract(known, customerX, workplace, "10", "2026-04-01", "2027-03-31"), unit);
+
+        DispatchAnnualReportDtos.Summary summary = service.summary(officeId, 2026);
+        assertThat(summary.isConfirmable()).isFalse();
+        assertThat(summary.getMissing())
+                .filteredOn(m -> "MISSING_WORKPLACE_UNIT".equals(m.getKind()))
+                .extracting(DispatchAnnualReportDtos.Missing::getEngineerId,
+                        DispatchAnnualReportDtos.Missing::getContractId)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple(unknown, unknownContract),
+                        org.assertj.core.groups.Tuple.tuple(partly, partlyUnknown));
+        // 判定できない人は人数に入れず、黙って1年以上にもしない（元のAと、判定済みの1人）
+        assertThat(cell(summary, "2.1.indefinite.over1yProspect")).isEqualTo("2");
+    }
+
+    @Test
+    void 確定済みの報告の数字は組織単位を変えても変わらない() {
+        DispatchAnnualReportDtos.Snapshot confirmed = service.confirm(request());
+        String before = jdbcTemplate.queryForObject(
+                "SELECT cells_json FROM t_dispatch_annual_report_snapshot WHERE id=?",
+                String.class, confirmed.getId());
+        jdbcTemplate.update("UPDATE m_workplace SET organization_unit=NULL "
+                + "WHERE name LIKE '架空就業事業所%1028'");
+        assertThat(service.summary(officeId, 2026).isConfirmable()).isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT cells_json FROM t_dispatch_annual_report_snapshot WHERE id=?",
+                String.class, confirmed.getId())).isEqualTo(before);
+    }
+
+    private record Period(String start, String end, Long unitId) {
+    }
+
+    /** 無期の人を1人足し、「同じ職場に1年以上派遣見込み」が何人増えたかを返す。 */
+    private int prospectIncrease(long workplaceId, Period... periods) {
+        int before = Integer.parseInt(
+                cell(service.summary(officeId, 2026), "2.1.indefinite.over1yProspect"));
+        long engineer = insertIndefinite("架空要員1521-" + UUID.randomUUID());
+        for (Period period : periods) {
+            long contract = insertContract(engineer, customerX, workplaceId, "10",
+                    period.start(), period.end());
+            if (period.unitId() != null) {
+                setUnit(contract, period.unitId());
+            }
+        }
+        DispatchAnnualReportDtos.Summary after = service.summary(officeId, 2026);
+        assertThat(after.getMissing()).noneMatch(m -> "MISSING_WORKPLACE_UNIT".equals(m.getKind()));
+        return Integer.parseInt(cell(after, "2.1.indefinite.over1yProspect")) - before;
+    }
+
+    private long insertIndefinite(String name) {
+        long engineer = insertEngineer(name);
+        insertEmployment(engineer, "INDEFINITE", "2024-04-01", null, "2024-04-01", null, 1);
+        return engineer;
+    }
+
+    private long insertUnit(long workplaceId, String name) {
+        jdbcTemplate.update("INSERT INTO m_workplace_unit "
+                + "(tenant_id, workplace_id, name, valid_from, status, version, deleted_flag) "
+                + "VALUES ('default', ?, ?, '2020-01-01', 'ACTIVE', 0, 0)", workplaceId, name);
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace_unit WHERE workplace_id=? AND name=?",
+                Long.class, workplaceId, name);
+    }
+
+    private void setUnit(long contractId, long unitId) {
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET workplace_unit_id=? "
+                + "WHERE contract_id=?", unitId, contractId);
     }
 }
