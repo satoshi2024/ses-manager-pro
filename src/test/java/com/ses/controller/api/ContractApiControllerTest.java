@@ -452,6 +452,48 @@ class ContractApiControllerTest {
     }
 
     @Test
+    void bpCompliancePrecheck_HRでも403にならずERRORだけ返る() throws Exception {
+        // #1532/#1512 review 低1: BP会社権限ではなく契約閲覧範囲で確認できる。
+        com.ses.entity.SysUser hr = new com.ses.entity.SysUser();
+        hr.setId(2L);
+        hr.setUsername("hr-test");
+        hr.setPassword("password");
+        hr.setRole("HR");
+        hr.setStatus(1);
+        hr.setTenantId("tenant-a");
+        com.ses.config.LoginUser principal = new com.ses.config.LoginUser(hr,
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_HR")));
+        SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
+        securityContext.setAuthentication(new UsernamePasswordAuthenticationToken(principal, null,
+                principal.getAuthorities()));
+        TestSecurityContextHolder.setContext(securityContext);
+        var finding = new com.ses.dto.compliance.ProcurementComplianceFinding();
+        finding.setCode("BP_ORDER_MISSING");
+        finding.setSeverity("ERROR");
+        when(contractService.bpCompliancePrecheck(any())).thenReturn(List.of(finding));
+
+        mockMvc.perform(get("/api/contracts/10/bp-compliance-precheck"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].severity").value("ERROR"))
+                .andExpect(jsonPath("$.data[0].code").value("BP_ORDER_MISSING"));
+    }
+
+    @Test
+    void bpCompliancePrecheck_閲覧範囲外と他tenantは404() throws Exception {
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedContractIds(any(LocalDate.class)))
+                .thenReturn(java.util.Set.of(10L));
+        mockMvc.perform(get("/api/contracts/99/bp-compliance-precheck"))
+                .andExpect(status().isNotFound());
+
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        when(contractMapper.selectByIdForTenant(eq(98L), eq("tenant-a"))).thenReturn(null);
+        mockMvc.perform(get("/api/contracts/98/bp-compliance-precheck"))
+                .andExpect(status().isNotFound());
+        verify(contractService, never()).bpCompliancePrecheck(any());
+    }
+
+    @Test
     void 期間が逆転した契約一覧取得は400になる() throws Exception {
         mockMvc.perform(get("/api/contracts")
                         .param("periodFrom", "2027-03-01")

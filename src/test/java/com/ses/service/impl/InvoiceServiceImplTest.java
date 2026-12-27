@@ -456,6 +456,87 @@ public class InvoiceServiceImplTest {
     }
 
     @Test
+    void testReminderBalances_範囲を残高SQLへ渡し残高0も返す() {
+        // #1512: 督促画面の請求額・入金済み・残高。範囲外はSQLで落とし、
+        // 入金済み（残高0）も送る前に分かるよう返す。
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        // 組織scopeの基準日は請求月（2026-07）の月初日。一覧・詳細・督促と同一。
+        Invoice inv11 = new Invoice();
+        inv11.setId(11L);
+        inv11.setBillingMonth("2026-07");
+        Invoice inv12 = new Invoice();
+        inv12.setId(12L);
+        inv12.setBillingMonth("2026-07");
+        Invoice inv99 = new Invoice();
+        inv99.setId(99L);
+        inv99.setBillingMonth("2026-07");
+        when(invoiceMapper.selectBatchIds(any())).thenReturn(java.util.List.of(inv11, inv12, inv99));
+        when(organizationScopeService.allowedInvoiceIds(LocalDate.of(2026, 7, 1)))
+                .thenReturn(java.util.Set.of(11L, 12L));
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        when(dataScopeService.allowedCustomerIds()).thenReturn(java.util.Set.of(7L));
+        com.ses.dto.invoice.InvoiceBalanceDto partial = new com.ses.dto.invoice.InvoiceBalanceDto();
+        partial.setInvoiceId(11L);
+        partial.setTotal(new BigDecimal("100000"));
+        partial.setPaidTotal(new BigDecimal("40000"));
+        partial.setBalance(new BigDecimal("60000"));
+        com.ses.dto.invoice.InvoiceBalanceDto paid = new com.ses.dto.invoice.InvoiceBalanceDto();
+        paid.setInvoiceId(12L);
+        paid.setTotal(new BigDecimal("50000"));
+        paid.setPaidTotal(new BigDecimal("50000"));
+        paid.setBalance(BigDecimal.ZERO);
+        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any()))
+                .thenReturn(java.util.List.of(partial, paid));
+
+        var rows = invoiceService.reminderBalances(java.util.List.of(11L, 12L, 99L, 11L));
+
+        assertEquals(2, rows.size());
+        assertEquals(0, BigDecimal.ZERO.compareTo(rows.get(1).getBalance()));
+        verify(invoiceMapper).selectReminderBalances(eq("default"),
+                eq(java.util.List.of(11L, 12L, 99L)),
+                org.mockito.ArgumentMatchers.argThat(ids -> ids != null
+                        && new java.util.HashSet<>(ids).equals(java.util.Set.of(11L, 12L))),
+                eq(java.util.List.of(7L)));
+        verify(organizationScopeService).allowedInvoiceIds(LocalDate.of(2026, 7, 1));
+        verify(organizationScopeService, never()).allowedInvoiceIds(LocalDate.now());
+    }
+
+    @Test
+    void testReminderBalances_請求月ごとに組織scope基準日を変える() {
+        // #1512 review 中1: 異動前組織の過去月請求書は当時の基準日で可視、
+        // 異動先組織の過去月請求書は当時担当外なら返さない。
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        Invoice past = new Invoice();
+        past.setId(21L);
+        past.setBillingMonth("2026-01");
+        Invoice current = new Invoice();
+        current.setId(22L);
+        current.setBillingMonth("2026-07");
+        Invoice blankMonth = new Invoice();
+        blankMonth.setId(23L);
+        blankMonth.setBillingMonth(null);
+        when(invoiceMapper.selectBatchIds(any()))
+                .thenReturn(java.util.List.of(past, current, blankMonth));
+        when(organizationScopeService.allowedInvoiceIds(LocalDate.of(2026, 1, 1)))
+                .thenReturn(java.util.Set.of(21L));
+        when(organizationScopeService.allowedInvoiceIds(LocalDate.of(2026, 7, 1)))
+                .thenReturn(java.util.Set.of());
+        when(organizationScopeService.allowedInvoiceIds(LocalDate.now()))
+                .thenReturn(java.util.Set.of(23L));
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        when(invoiceMapper.selectReminderBalances(any(), any(), any(), any()))
+                .thenReturn(java.util.List.of());
+
+        invoiceService.reminderBalances(java.util.List.of(21L, 22L, 23L));
+
+        verify(invoiceMapper).selectReminderBalances(eq("default"),
+                eq(java.util.List.of(21L, 22L, 23L)),
+                org.mockito.ArgumentMatchers.argThat(ids -> ids != null
+                        && new java.util.HashSet<>(ids).equals(java.util.Set.of(21L, 23L))),
+                isNull());
+    }
+
+    @Test
     void testAddPayment_マネージャーは請求対象月の組織scope外を拒否する() {
         Invoice invoice = new Invoice();
         invoice.setId(55L);

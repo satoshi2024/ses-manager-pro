@@ -29,6 +29,13 @@ public interface ContractService extends IService<Contract> {
     boolean isBpAffiliationMissing(Contract contract);
 
     /**
+     * 稼働開始前の発注コンプライアンス事前確認（#1532）。
+     * BP会社画面の権限が無い役割（HR等）でも契約画面から確認できるよう、
+     * サーバー側の稼働開始検査と同じ ERROR 一覧を返す。状態は変えない。
+     */
+    java.util.List<com.ses.dto.compliance.ProcurementComplianceFinding> bpCompliancePrecheck(Contract contract);
+
+    /**
      * 業務ルール付き更新（検証＋要員連動＋労務コンプライアンスチェック）。
      * 画面 DTO 経由でない呼び出し向け。ALWAYS 列は {@link com.ses.dto.contract.ContractSaveDto#SAVE_PAYLOAD_ALWAYS_FIELDS}
      * を「出現済み」とみなす（DTO に無い positionId / renewalDecision は old から補完）。

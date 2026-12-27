@@ -295,4 +295,32 @@ class InvoiceApiControllerTest {
                 .andExpect(status().isOk());
         verify(invoiceService).createReturnInvoice(eq(1L), any());
     }
+
+    @Test
+    @WithMockUser
+    void reminderBalances_対象IDをserviceへ渡して残高を返す() throws Exception {
+        com.ses.dto.invoice.InvoiceBalanceDto row = new com.ses.dto.invoice.InvoiceBalanceDto();
+        row.setInvoiceId(1L);
+        row.setBalance(new java.math.BigDecimal("60000"));
+        when(invoiceService.reminderBalances(java.util.List.of(1L, 2L)))
+                .thenReturn(java.util.List.of(row));
+
+        mockMvc.perform(get("/api/invoices/reminder-balances").param("invoiceIds", "1,2"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.data[0].balance").value(60000));
+    }
+
+    @Test
+    @WithMockUser
+    void reminderBalances_空と1000件超は400() throws Exception {
+        mockMvc.perform(get("/api/invoices/reminder-balances").param("invoiceIds", ""))
+                .andExpect(status().isBadRequest());
+        String tooMany = java.util.stream.LongStream.rangeClosed(1, 1001)
+                .mapToObj(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(","));
+        mockMvc.perform(get("/api/invoices/reminder-balances").param("invoiceIds", tooMany))
+                .andExpect(status().isBadRequest());
+        verify(invoiceService, never()).reminderBalances(any());
+    }
 }

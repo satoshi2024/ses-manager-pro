@@ -238,6 +238,19 @@ public class InvoiceApiController {
                 .body(bytes);
     }
 
+    /**
+     * 督促画面で送る前に見る請求額・入金済み・残高（#1512）。
+     * 範囲外の請求書は返さない（額も漏らさない）。
+     */
+    @GetMapping("/reminder-balances")
+    public ApiResult<?> reminderBalances(@RequestParam List<Long> invoiceIds) {
+        if (invoiceIds == null || invoiceIds.isEmpty() || invoiceIds.size() > 1000
+                || invoiceIds.stream().allMatch(java.util.Objects::isNull)) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.common.invalidParameter");
+        }
+        return ApiResult.success(invoiceService.reminderBalances(invoiceIds));
+    }
+
     /** 督促に使える雛形だけを返す（#1217。要員提案メール等を督促画面に並べない）。 */
     @GetMapping("/reminder-templates")
     public ApiResult<?> reminderTemplates() {

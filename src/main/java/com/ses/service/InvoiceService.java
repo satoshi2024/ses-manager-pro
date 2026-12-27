@@ -62,6 +62,12 @@ public interface InvoiceService extends IService<Invoice> {
     AgingReportDto aging(LocalDate asOf);
     /** エイジング表の1セル（顧客×区分×基準日）を構成する請求書明細を返す（R3R-22）。 */
     List<com.ses.dto.invoice.InvoiceBalanceDto> agingDetail(Long customerId, String bucket, LocalDate asOf);
+    /**
+     * 督促画面で送る前に見る請求額・入金済み・残高（#1512）。
+     * 範囲（tenant・組織・担当）は請求書一覧・エイジングと同じで、範囲外は返さない。
+     * 残高0（入金済み等）も返す。
+     */
+    List<com.ses.dto.invoice.InvoiceBalanceDto> reminderBalances(List<Long> invoiceIds);
     /** 期限超過請求書への督促メールを送信する。 */
     MailDispatchResult sendReminder(Long invoiceId, Long templateId);
     /** 有効な顧客担当者を明示して督促メールを送信する。 */

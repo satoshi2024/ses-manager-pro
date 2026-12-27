@@ -822,6 +822,52 @@ function loadReminderTemplates() {
     });
 }
 
+/**
+ * 督促の対象請求書の請求額・入金済み・残高を表に出す（#1512）。
+ * 残高はサーバー（エイジングと同じ計算）の値をそのまま出し、画面で計算しない。
+ * 合計だけは表示中の残高の足し算（一括の時に出す）。
+ */
+let reminderBalanceRequestSeq = 0;
+function loadReminderBalances(invoiceIds) {
+    const wrap = document.getElementById('reminderBalanceWrap');
+    const tbody = document.querySelector('#reminderBalanceTable tbody');
+    const totalRow = document.getElementById('reminderBalanceTotalRow');
+    if (!tbody) return;
+    // 別の請求書で開き直した後に古い応答が届いても、前の残高を出さない。
+    const seq = ++reminderBalanceRequestSeq;
+    tbody.innerHTML = '';
+    if (wrap) wrap.style.display = 'none';
+    if (totalRow) totalRow.style.display = 'none';
+    const ids = (invoiceIds || []).filter(id => id != null);
+    if (ids.length === 0) return;
+    fetch('/api/invoices/reminder-balances?invoiceIds=' + ids.map(encodeURIComponent).join(','))
+        .then(res => res.json()).then(data => {
+            if (seq !== reminderBalanceRequestSeq || data.code !== 200) return;
+            if (!(data.data || []).length) return;
+            if (wrap) wrap.style.display = '';
+            let balanceTotal = 0;
+            (data.data || []).forEach(r => {
+                // 未収残高の合計なので、負の残高（過入金・返還超過）で相殺しない。
+                balanceTotal += Math.max(Number(r.balance || 0), 0);
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="text-nowrap font-monospace">${SES.escapeHtml(r.invoiceNo || '')}</td>
+                    <td>${SES.escapeHtml(r.customerName || '-')}</td>
+                    <td class="text-nowrap">${SES.escapeHtml(r.dueDate || '-')}</td>
+                    <td class="text-end text-nowrap">￥${Number(r.total || 0).toLocaleString()}</td>
+                    <td class="text-end text-nowrap">￥${Number(r.paidTotal || 0).toLocaleString()}</td>
+                    <td class="text-end text-nowrap fw-bold">￥${Number(r.balance || 0).toLocaleString()}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+            if (totalRow && ids.length > 1) {
+                document.getElementById('reminderBalanceTotal').textContent =
+                    '￥' + balanceTotal.toLocaleString();
+                totalRow.style.display = '';
+            }
+        }).catch(() => { /* 残高が取れなくても督促自体は続けられる */ });
+}
+
 function openReminderModal(invoiceId, invoiceNo) {
     currentReminderInvoiceId = invoiceId;
     isBulkReminder = false;
@@ -829,6 +875,7 @@ function openReminderModal(invoiceId, invoiceNo) {
     document.getElementById('history-reminder-li').style.display = 'block';
 
     loadReminderTemplates();
+    loadReminderBalances([invoiceId]);
     const recipientBlock = document.getElementById('reminderRecipientBlock');
     if (recipientBlock) recipientBlock.style.display = 'block';
     const bulkNote = document.getElementById('reminderBulkRecipientNote');
@@ -994,6 +1041,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (bulkNote) bulkNote.style.display = 'block';
 
             loadReminderTemplates();
+            loadReminderBalances(selectedInvoiceIds);
 
             const sendTab = document.getElementById('send-reminder-tab');
             if(sendTab) new bootstrap.Tab(sendTab).show();

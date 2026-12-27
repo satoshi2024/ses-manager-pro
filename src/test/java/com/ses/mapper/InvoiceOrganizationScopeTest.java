@@ -231,6 +231,73 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
                 List.of(100L), List.of(), null));
     }
 
+    @Test
+    void 督促残高SQLは返還と旧入金済の境界でも負残高や満額残高を返さない() {
+        // #1512 review 中2・低1: selectReminderBalances を実SQLで実行する。
+        // 9101 部分入金 / 9102 入金行0件の旧入金済 / 9103 入金あり全額返還済 /
+        // 9104 部分返還 / 9105 他tenant顧客 / 9106 scope外
+        insertReminderInvoice(9101L, "RB-PARTIAL", 99L, "一部入金", 100000);
+        insertPayment(9101L, 40000);
+        insertReminderInvoice(9102L, "RB-LEGACY-PAID", 99L, "入金済", 50000);
+        insertReminderInvoice(9103L, "RB-RETURNED", 99L, "返還済", 100000);
+        insertPayment(9103L, 100000);
+        insertReturnInvoice(9203L, 9103L, -100000);
+        insertReminderInvoice(9104L, "RB-PART-RETURN", 99L, "一部返還", 100000);
+        insertPayment(9104L, 30000);
+        insertReturnInvoice(9204L, 9104L, -20000);
+        jdbcTemplate.update("INSERT INTO m_customer (id, company_name, tenant_id, deleted_flag) "
+                + "VALUES (98, 'other-tenant-customer', 'other', 0)");
+        insertReminderInvoice(9105L, "RB-OTHER-TENANT", 98L, "送付済", 70000);
+        insertReminderInvoice(9106L, "RB-OUT-OF-SCOPE", 99L, "送付済", 80000);
+
+        var rows = invoiceMapper.selectReminderBalances("default",
+                List.of(9101L, 9102L, 9103L, 9104L, 9105L, 9106L, 9203L),
+                List.of(9101L, 9102L, 9103L, 9104L, 9105L),
+                List.of(99L));
+        var byId = new java.util.HashMap<Long, com.ses.dto.invoice.InvoiceBalanceDto>();
+        rows.forEach(r -> byId.put(r.getInvoiceId(), r));
+
+        // 他tenant・scope外・RETURN行自体は返らない
+        assertEquals(java.util.Set.of(9101L, 9102L, 9103L, 9104L), byId.keySet());
+        assertAmount(byId.get(9101L), 100000, 40000, 60000);
+        // 旧入金済は満額残高にせず、入金済み=実効請求額・残高0
+        assertAmount(byId.get(9102L), 50000, 50000, 0);
+        // 全額返還済は負残高にせず残高0（合計を相殺しない）
+        assertAmount(byId.get(9103L), 0, 0, 0);
+        // 部分返還は実効請求額を表示し、請求額−入金済み=残高が追える
+        assertAmount(byId.get(9104L), 80000, 30000, 50000);
+    }
+
+    private void assertAmount(com.ses.dto.invoice.InvoiceBalanceDto row,
+                              long total, long paidTotal, long balance) {
+        assertEquals(0, java.math.BigDecimal.valueOf(total).compareTo(row.getTotal()),
+                "total invoiceId=" + row.getInvoiceId());
+        assertEquals(0, java.math.BigDecimal.valueOf(paidTotal).compareTo(row.getPaidTotal()),
+                "paidTotal invoiceId=" + row.getInvoiceId());
+        assertEquals(0, java.math.BigDecimal.valueOf(balance).compareTo(row.getBalance()),
+                "balance invoiceId=" + row.getInvoiceId());
+    }
+
+    private void insertReminderInvoice(long id, String invoiceNo, long customerId,
+                                       String status, long total) {
+        jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, billing_month, "
+                        + "subtotal, tax, total, status, deleted_flag) "
+                        + "VALUES (?, ?, ?, '2026-07', ?, 0, ?, ?, 0)",
+                id, invoiceNo, customerId, total, total, status);
+    }
+
+    private void insertPayment(long invoiceId, long amount) {
+        jdbcTemplate.update("INSERT INTO t_invoice_payment (invoice_id, paid_date, amount, fee) "
+                + "VALUES (?, '2026-07-20', ?, 0)", invoiceId, amount);
+    }
+
+    private void insertReturnInvoice(long id, long originalInvoiceId, long total) {
+        jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, billing_month, "
+                        + "subtotal, tax, total, status, invoice_type, original_invoice_id, deleted_flag) "
+                        + "VALUES (?, ?, 99, '2026-07', ?, 0, ?, '返還済', 'RETURN', ?, 0)",
+                id, "RB-RETURN-" + id, total, total, originalInvoiceId);
+    }
+
     private void insertEngineer(long id, long organizationId) {
         jdbcTemplate.update("INSERT INTO t_engineer (id, full_name, employment_type, organization_id, tenant_id, deleted_flag) VALUES (?, ?, '正社員', ?, 'default', 0)",
                 id, "scope-engineer-" + id, organizationId);
