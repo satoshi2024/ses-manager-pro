@@ -99,21 +99,32 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
         }
         List<Invoice> visible = new ArrayList<>();
         if (organizationScopeService.hasFullAccess()) {
-            visible.addAll(invoiceMapper.selectPage(new Page<>(1, maxResults), wrapper).getRecords());
+            visible.addAll(invoiceMapper.selectPage(new Page<>(1, maxResults, false), wrapper).getRecords());
         } else {
             Map<LocalDate, Set<Long>> allowedByAsOf = new HashMap<>();
             int pageSize = Math.max(maxResults * 5, 50);
             int scanned = 0;
             for (long current = 1; visible.size() < maxResults && scanned < 2000; current++) {
-                Page<Invoice> page = invoiceMapper.selectPage(new Page<>(current, pageSize), wrapper);
+                Page<Invoice> page = invoiceMapper.selectPage(new Page<>(current, pageSize, false), wrapper);
                 if (page.getRecords().isEmpty()) {
                     break;
                 }
                 for (Invoice inv : page.getRecords()) {
+                    if (scanned >= 2000) {
+                        break;
+                    }
                     scanned++;
-                    LocalDate asOf = inv.getBillingMonth() == null || inv.getBillingMonth().isBlank()
-                            ? LocalDate.now()
-                            : com.ses.common.util.DateUtils.parseYearMonth(inv.getBillingMonth()).atDay(1);
+                    LocalDate asOf;
+                    try {
+                        asOf = inv.getBillingMonth() == null || inv.getBillingMonth().isBlank()
+                                ? LocalDate.now()
+                                : com.ses.common.util.DateUtils.parseYearMonth(inv.getBillingMonth()).atDay(1);
+                    } catch (BusinessException e) {
+                        // 請求月が壊れた旧データ1行で請求書検索全体を0件にしない。
+                        // 基準日を決められない行は範囲判定できないため出さない（fail-closed）。
+                        log.debug("請求月が不正な請求書を横断検索から除外します: invoiceId={}", inv.getId());
+                        continue;
+                    }
                     if (allowedByAsOf.computeIfAbsent(asOf, organizationScopeService::allowedInvoiceIds)
                             .contains(inv.getId())) {
                         visible.add(inv);

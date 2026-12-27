@@ -79,6 +79,21 @@ class InvoiceSearchProviderTest {
     }
 
     @Test
+    void 請求月が壊れた行があっても他の請求書は検索結果に出る() {
+        when(dataScopeService.isScoped()).thenReturn(false);
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedInvoiceIds(LocalDate.of(2026, 8, 1)))
+                .thenReturn(Set.of(1L));
+        Page<Invoice> page = new Page<>(1, 50);
+        page.setRecords(List.of(invoice(9L, "2026-13"), invoice(1L, "2026-08")));
+        when(invoiceMapper.selectPage(any(), any())).thenReturn(page);
+
+        List<GlobalSearchResultDTO> results = provider.search("INV-2026", 10);
+
+        assertEquals(List.of(1L), results.stream().map(GlobalSearchResultDTO::getId).toList());
+    }
+
+    @Test
     void 組織scope未配線ならfailClosedで空を返す() {
         ReflectionTestUtils.setField(provider, "organizationScopeService", null);
 
