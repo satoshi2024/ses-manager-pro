@@ -897,6 +897,41 @@ class DispatchAnnualReportServiceImplTest {
         assertThat(service.summary(officeId, 2026).getFaces()).isEqualTo(before);
     }
 
+    // ---------------------------------------------------------------- #1523 情報提供の方法
+
+    @Test
+    void 情報提供の方法は最新の公開の記録のどれかにURLがあればインターネット() {
+        // 公開の記録が無ければ空のまま
+        long snapshot = insertMarginSnapshot(1);
+        assertThat(cell(service.summary(officeId, 2026), "5.10.method")).isEmpty();
+        // 2か所のうち1か所だけURLがある
+        insertPublication(snapshot, "OTHER", "2027-04-15", null);
+        insertPublication(snapshot, "JINZAI_SERVICE_SITE", "2027-04-20", "https://example.invalid/m");
+        assertThat(cell(service.summary(officeId, 2026), "5.10.method")).isEqualTo("インターネット");
+        // 新しい版はまだ公開していないので、公開済みの前の版で答える
+        long newer = insertMarginSnapshot(2);
+        assertThat(cell(service.summary(officeId, 2026), "5.10.method")).isEqualTo("インターネット");
+        // 新しい版をURL無しで公開したら、その版で答える
+        insertPublication(newer, "OTHER", "2027-05-10", null);
+        assertThat(cell(service.summary(officeId, 2026), "5.10.method")).isEqualTo("その他");
+    }
+
+    private long insertMarginSnapshot(int versionNo) {
+        jdbcTemplate.update("INSERT INTO t_dispatch_margin_snapshot "
+                + "(tenant_id, dispatch_office_id, office_name, fiscal_year, period_start_month, "
+                + "period_end_month, version_no, worker_count_as_of, worker_count_basis, source_hash, "
+                + "confirmed_at) VALUES ('default', ?, '架空事業所1523', 2026, '2026-04', '2027-03', ?, "
+                + "'2027-03-31', 'LATEST', 'h', '2027-04-01 00:00:00')", officeId, versionNo);
+        return jdbcTemplate.queryForObject("SELECT id FROM t_dispatch_margin_snapshot "
+                + "WHERE dispatch_office_id=? AND version_no=?", Long.class, officeId, versionNo);
+    }
+
+    private void insertPublication(long snapshotId, String placeType, String date, String url) {
+        jdbcTemplate.update("INSERT INTO t_dispatch_margin_publication "
+                + "(tenant_id, snapshot_id, place_type, published_date, published_url) "
+                + "VALUES ('default', ?, ?, ?, ?)", snapshotId, placeType, date, url);
+    }
+
     // ---------------------------------------------------------------- #1521 同じ職場
 
     @Test

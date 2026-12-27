@@ -1342,6 +1342,24 @@ CREATE TABLE IF NOT EXISTS t_dispatch_margin_snapshot (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_margin_snapshot_version
   ON t_dispatch_margin_snapshot(tenant_id, dispatch_office_id, fiscal_year, version_no);
+-- V280（#1523）: 公開の記録
+CREATE TABLE IF NOT EXISTS t_dispatch_margin_publication (
+  id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id         VARCHAR(100) NOT NULL DEFAULT 'default',
+  snapshot_id       BIGINT NOT NULL,
+  place_type        VARCHAR(30) NOT NULL,
+  published_date    DATE,
+  published_url     VARCHAR(1000),
+  published_by      BIGINT,
+  published_by_name VARCHAR(200),
+  created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag      TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT fk_dispatch_margin_publication_snapshot
+    FOREIGN KEY (snapshot_id) REFERENCES t_dispatch_margin_snapshot(id),
+  CONSTRAINT chk_dispatch_margin_publication_place
+    CHECK (place_type IN ('COMPANY_SITE', 'JINZAI_SERVICE_SITE', 'OTHER', 'UNSPECIFIED'))
+);
 -- V250（#1028）: 事業報告書の業務分類・欄並び・下書き・確定snapshot・提出記録
 CREATE TABLE IF NOT EXISTS m_dispatch_business_classification (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,

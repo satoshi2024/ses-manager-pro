@@ -99,10 +99,24 @@ public class DispatchMarginApiController {
         return ApiResult.success(dispatchMarginService.listSnapshots(officeId, fiscalYear));
     }
 
-    @PutMapping("/snapshots/{id}/publication")
-    public ApiResult<DispatchMarginDtos.SnapshotDto> recordPublication(
+    /** 公開の記録を足す・直す・消す（#1523）。versionは確定snapshotの版。 */
+    @PostMapping("/snapshots/{id}/publications")
+    public ApiResult<DispatchMarginDtos.SnapshotDto> addPublication(
             @PathVariable Long id, @Valid @RequestBody DispatchMarginDtos.PublicationRequest request) {
-        return ApiResult.success(dispatchMarginService.recordPublication(id, request));
+        return ApiResult.success(dispatchMarginService.addPublication(id, request));
+    }
+
+    @PutMapping("/snapshots/{id}/publications/{publicationId}")
+    public ApiResult<DispatchMarginDtos.SnapshotDto> updatePublication(
+            @PathVariable Long id, @PathVariable Long publicationId,
+            @Valid @RequestBody DispatchMarginDtos.PublicationRequest request) {
+        return ApiResult.success(dispatchMarginService.updatePublication(id, publicationId, request));
+    }
+
+    @DeleteMapping("/snapshots/{id}/publications/{publicationId}")
+    public ApiResult<DispatchMarginDtos.SnapshotDto> deletePublication(
+            @PathVariable Long id, @PathVariable Long publicationId, @RequestParam Integer version) {
+        return ApiResult.success(dispatchMarginService.deletePublication(id, publicationId, version));
     }
 
     /** 貼り付けHTML断片・PDF・CSVの出力。個人名・派遣先名・個人の賃金は含まない。 */

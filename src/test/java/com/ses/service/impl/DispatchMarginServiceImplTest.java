@@ -199,16 +199,15 @@ class DispatchMarginServiceImplTest {
         assertThat(csv).doesNotContain("架空要員", "架空派遣先");
         assertThat(exportService.pdf(snapshot)).startsWith(new byte[]{'%', 'P', 'D', 'F'});
 
-        // 公開日・URL・公開者を記録できる。
-        DispatchMarginDtos.PublicationRequest publication = new DispatchMarginDtos.PublicationRequest();
-        publication.setPublishedDate(LocalDate.of(2027, 4, 15));
-        publication.setPublishedUrl("https://example.invalid/margin");
-        publication.setVersion(v1.getVersion());
-        DispatchMarginDtos.SnapshotDto published =
-                dispatchMarginService.recordPublication(v1.getId(), publication);
-        assertThat(published.getPublishedDate()).isEqualTo(LocalDate.of(2027, 4, 15));
-        assertThat(published.getPublishedUrl()).isEqualTo("https://example.invalid/margin");
-        assertThat(published.getPublishedByName()).isNotBlank();
+        // 公開の記録（場所・公開日・URL・記録した人）を付けられる。
+        DispatchMarginDtos.SnapshotDto published = dispatchMarginService.addPublication(v1.getId(),
+                publication("COMPANY_SITE", "2027-04-15", "https://example.invalid/margin", v1.getVersion()));
+        assertThat(published.getPublications()).singleElement().satisfies(p -> {
+            assertThat(p.getPlaceType()).isEqualTo("COMPANY_SITE");
+            assertThat(p.getPublishedDate()).isEqualTo(LocalDate.of(2027, 4, 15));
+            assertThat(p.getPublishedUrl()).isEqualTo("https://example.invalid/margin");
+            assertThat(p.getPublishedByName()).isNotBlank();
+        });
 
         // 確定後に実績を変えると知らせが出て、旧版の数字は変わらない。
         jdbcTemplate.update("UPDATE t_work_record SET billing_amount=4000000 "
@@ -425,6 +424,96 @@ class DispatchMarginServiceImplTest {
         assertThat(uris).noneMatch(uri -> uri.contains("777777") || uri.contains("2340000"));
     }
 
+    // ---------------------------------------------------------------- #1523 公開の記録
+
+    @Test
+    void 会社のサイトと人材サービス総合サイトの両方の記録が残り片方だけ直せる() {
+        DispatchMarginDtos.SnapshotDto snapshot = dispatchMarginService.confirm(confirmRequest());
+        assertThat(snapshot.getPublications()).isEmpty();
+        snapshot = dispatchMarginService.addPublication(snapshot.getId(), publication("COMPANY_SITE",
+                "2027-04-15", "https://example.invalid/company", snapshot.getVersion()));
+        snapshot = dispatchMarginService.addPublication(snapshot.getId(), publication("JINZAI_SERVICE_SITE",
+                "2027-04-20", "https://example.invalid/jinzai", snapshot.getVersion()));
+        assertThat(snapshot.getPublications())
+                .extracting(DispatchMarginDtos.PublicationDto::getPlaceType,
+                        p -> p.getPublishedDate().toString(), DispatchMarginDtos.PublicationDto::getPublishedUrl)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("COMPANY_SITE", "2027-04-15", "https://example.invalid/company"),
+                        org.assertj.core.groups.Tuple.tuple("JINZAI_SERVICE_SITE", "2027-04-20", "https://example.invalid/jinzai"));
+
+        // 片方だけ直す（URLも消せる）。もう片方は変わらない。
+        DispatchMarginDtos.PublicationDto company = snapshot.getPublications().get(0);
+        DispatchMarginDtos.PublicationDto jinzai = snapshot.getPublications().get(1);
+        snapshot = dispatchMarginService.updatePublication(snapshot.getId(), jinzai.getId(),
+                publication("JINZAI_SERVICE_SITE", "2027-04-21", " ", snapshot.getVersion()));
+        assertThat(snapshot.getPublications().get(0)).isEqualTo(company);
+        assertThat(snapshot.getPublications().get(1).getPublishedDate()).isEqualTo(LocalDate.of(2027, 4, 21));
+        assertThat(snapshot.getPublications().get(1).getPublishedUrl()).isNull();
+
+        // 片方だけ消す。
+        snapshot = dispatchMarginService.deletePublication(snapshot.getId(), jinzai.getId(), snapshot.getVersion());
+        assertThat(snapshot.getPublications()).containsExactly(company);
+        assertThat(dispatchMarginService.listSnapshots(officeId, 2026)).singleElement()
+                .satisfies(dto -> assertThat(dto.getPublications()).containsExactly(company));
+    }
+
+    @Test
+    void 公開の記録を同時に触ると後の人は409になる() {
+        DispatchMarginDtos.SnapshotDto opened = dispatchMarginService.confirm(confirmRequest());
+        DispatchMarginDtos.SnapshotDto first = dispatchMarginService.addPublication(opened.getId(),
+                publication("COMPANY_SITE", "2027-04-15", null, opened.getVersion()));
+        long publicationId = first.getPublications().get(0).getId();
+        // 同じ画面を先に開いていた人が、足す・直す・消す。どれも断り、記録は変わらない。
+        DispatchMarginDtos.PublicationRequest stale =
+                publication("OTHER", "2027-05-01", null, opened.getVersion());
+        for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call
+                : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> dispatchMarginService.addPublication(opened.getId(), stale),
+                () -> dispatchMarginService.updatePublication(opened.getId(), publicationId, stale),
+                () -> dispatchMarginService.deletePublication(opened.getId(), publicationId, opened.getVersion()),
+                () -> dispatchMarginService.deletePublication(opened.getId(), publicationId, null))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+                assertThat(e.getCode()).isEqualTo(409);
+                assertThat(e.getMessageKey()).isEqualTo("dispatchMargin.error.versionConflict");
+            });
+        }
+        assertThat(dispatchMarginService.listSnapshots(officeId, 2026)).singleElement()
+                .satisfies(dto -> assertThat(dto.getPublications()).isEqualTo(first.getPublications()));
+    }
+
+    @Test
+    void httpとhttps以外のURLと別の版の公開の記録は断る() {
+        DispatchMarginDtos.SnapshotDto v1 = dispatchMarginService.confirm(confirmRequest());
+        for (String url : List.of("javascript:alert(1)", "ftp://example.invalid/x", "example.invalid")) {
+            assertThatThrownBy(() -> dispatchMarginService.addPublication(v1.getId(),
+                    publication("OTHER", "2027-04-15", url, currentVersion(v1.getId()))))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getMessageKey()).isEqualTo("dispatchMargin.error.urlFormat"));
+        }
+        DispatchMarginDtos.SnapshotDto withRecord = dispatchMarginService.addPublication(v1.getId(),
+                publication("OTHER", "2027-04-15", "http://example.invalid/x", currentVersion(v1.getId())));
+        long publicationId = withRecord.getPublications().get(0).getId();
+        DispatchMarginDtos.SnapshotDto v2 = dispatchMarginService.confirm(confirmRequest());
+        assertThatThrownBy(() -> dispatchMarginService.deletePublication(
+                v2.getId(), publicationId, v2.getVersion()))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(404));
+    }
+
+    private int currentVersion(long snapshotId) {
+        return dispatchMarginService.requireSnapshot(snapshotId).getVersion();
+    }
+
+    private DispatchMarginDtos.PublicationRequest publication(String placeType, String date,
+                                                              String url, Integer version) {
+        DispatchMarginDtos.PublicationRequest request = new DispatchMarginDtos.PublicationRequest();
+        request.setPlaceType(placeType);
+        request.setPublishedDate(LocalDate.parse(date));
+        request.setPublishedUrl(url);
+        request.setVersion(version);
+        return request;
+    }
+
     @Test
     void マネージャーと営業は403() {
         for (String role : List.of("マネージャー", "営業", "要員")) {
@@ -438,6 +527,17 @@ class DispatchMarginServiceImplTest {
             assertThatThrownBy(() -> dispatchMarginService.confirm(confirmRequest()))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getCode()).isEqualTo(403));
+            // #1523: 公開の記録を足す・直す・消すのも管理者とHRだけ
+            DispatchMarginDtos.PublicationRequest publication =
+                    publication("OTHER", "2027-04-15", null, 0);
+            for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call
+                    : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                    () -> dispatchMarginService.addPublication(1L, publication),
+                    () -> dispatchMarginService.updatePublication(1L, 1L, publication),
+                    () -> dispatchMarginService.deletePublication(1L, 1L, 0))) {
+                assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+            }
         }
     }
 

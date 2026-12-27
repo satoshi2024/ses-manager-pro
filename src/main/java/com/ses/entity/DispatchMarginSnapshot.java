@@ -15,7 +15,8 @@ import java.time.LocalDateTime;
 /**
  * マージン率等の情報提供の確定snapshot（#1027、派遣法23条5項）。
  * 数字・説明文・元データhash・版を固定し、公開した版は書き換えない。
- * 直すときは新しい版を作る。公開日・URL・公開者だけ後から記録できる。
+ * 直すときは新しい版を作る。公開の記録は {@link DispatchMarginPublication} に分けて持つ（#1523。
+ * この表の published_* の列はV280で移した後は使わない）。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -74,15 +75,8 @@ public class DispatchMarginSnapshot extends BaseEntity {
     private Long confirmedBy;
     private String confirmedByName;
     private LocalDateTime confirmedAt;
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private LocalDate publishedDate;
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String publishedUrl;
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private Long publishedBy;
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String publishedByName;
 
+    /** 楽観ロック版。公開の記録（{@link DispatchMarginPublication}）を足す・直す・消すと進む。 */
     @Version
     private Integer version;
 }

@@ -819,11 +819,22 @@
                 </div>
                 <div class="modal-body p-4">
                     <form id="dm-publication-form">
+                        <input type="hidden" id="dm-publication-snapshot-id">
                         <input type="hidden" id="dm-publication-id">
                         <input type="hidden" id="dm-publication-version">
+                        <p class="text-muted small" th:text="#{dispatchMargin.publication.help}">公開した場所ごとに1件ずつ記録します。</p>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" for="dm-published-date" th:text="#{dispatchMargin.field.publishedDate}">公開した日</label>
-                            <input type="date" class="form-control border-theme" id="dm-published-date">
+                            <label class="form-label text-muted small" for="dm-publication-place"><th:block th:text="#{dispatchMargin.field.placeType}">場所の種類</th:block> <span class="text-danger">*</span></label>
+                            <select class="form-select border-theme" id="dm-publication-place" required>
+                                <option value="" th:text="#{common.select}">選択してください</option>
+                                <option value="COMPANY_SITE" th:text="#{dispatchMargin.publication.place.COMPANY_SITE}">会社のサイト</option>
+                                <option value="JINZAI_SERVICE_SITE" th:text="#{dispatchMargin.publication.place.JINZAI_SERVICE_SITE}">人材サービス総合サイト</option>
+                                <option value="OTHER" th:text="#{dispatchMargin.publication.place.OTHER}">その他</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" for="dm-published-date"><th:block th:text="#{dispatchMargin.field.publishedDate}">公開した日</th:block> <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control border-theme" id="dm-published-date" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" for="dm-published-url" th:text="#{dispatchMargin.field.publishedUrl}">公開した場所のURL</label>

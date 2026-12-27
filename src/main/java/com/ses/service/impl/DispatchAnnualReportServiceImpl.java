@@ -15,6 +15,7 @@ import com.ses.entity.Customer;
 import com.ses.entity.DispatchAnnualReportDraft;
 import com.ses.entity.DispatchAnnualReportSnapshot;
 import com.ses.entity.DispatchBusinessClassification;
+import com.ses.entity.DispatchMarginPublication;
 import com.ses.entity.DispatchMarginSnapshot;
 import com.ses.entity.DispatchOffice;
 import com.ses.entity.DispatchReportFieldLayout;
@@ -31,6 +32,7 @@ import com.ses.mapper.DispatchAnnualReportQueryMapper.WageRow;
 import com.ses.mapper.DispatchAnnualReportQueryMapper.WorkRecordRow;
 import com.ses.mapper.DispatchAnnualReportSnapshotMapper;
 import com.ses.mapper.DispatchBusinessClassificationMapper;
+import com.ses.mapper.DispatchMarginPublicationMapper;
 import com.ses.mapper.DispatchMarginSnapshotMapper;
 import com.ses.mapper.DispatchOfficeMapper;
 import com.ses.mapper.DispatchReportFieldLayoutMapper;
@@ -138,6 +140,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     private final CustomerMapper customerMapper;
     private final LaborAgreementMapper laborAgreementMapper;
     private final DispatchMarginSnapshotMapper marginSnapshotMapper;
+    private final DispatchMarginPublicationMapper marginPublicationMapper;
     private final SysUserMapper sysUserMapper;
     private final ComplianceTenantResolver tenantResolver;
     private final SystemConfigService systemConfigService;
@@ -577,20 +580,30 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         return m;
     }
 
+    /**
+     * 情報提供の方法。公開した日のある記録を持つ最新の版を見て、その版にURLのある記録が
+     * 1件でもあればインターネット、無ければその他（#1523）。
+     */
     private java.util.Optional<String> informationMethodFromMargin(Long officeId, int fiscalYear) {
         List<DispatchMarginSnapshot> snapshots = marginSnapshotMapper.selectList(
                 new LambdaQueryWrapper<DispatchMarginSnapshot>()
                         .eq(DispatchMarginSnapshot::getTenantId, tenantId())
                         .eq(DispatchMarginSnapshot::getDispatchOfficeId, officeId)
                         .eq(DispatchMarginSnapshot::getFiscalYear, fiscalYear)
-                        .isNotNull(DispatchMarginSnapshot::getPublishedDate)
                         .orderByDesc(DispatchMarginSnapshot::getVersionNo));
-        if (snapshots.isEmpty()) {
-            return java.util.Optional.empty();
-        }
-        return java.util.Optional.of(
-                StringUtils.hasText(snapshots.get(0).getPublishedUrl())
+        for (DispatchMarginSnapshot snapshot : snapshots) {
+            List<DispatchMarginPublication> publications = marginPublicationMapper.selectList(
+                    new LambdaQueryWrapper<DispatchMarginPublication>()
+                            .eq(DispatchMarginPublication::getTenantId, tenantId())
+                            .eq(DispatchMarginPublication::getSnapshotId, snapshot.getId())
+                            .isNotNull(DispatchMarginPublication::getPublishedDate));
+            if (!publications.isEmpty()) {
+                return java.util.Optional.of(publications.stream()
+                        .anyMatch(p -> StringUtils.hasText(p.getPublishedUrl()))
                         ? "インターネット" : "その他");
+            }
+        }
+        return java.util.Optional.empty();
     }
 
     // ---------------------------------------------------------------- 関係派遣先

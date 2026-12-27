@@ -39,9 +39,17 @@ public interface DispatchMarginService {
     /** 確定snapshotの一覧（確定後の変更・出し直しの知らせ付き）。 */
     List<DispatchMarginDtos.SnapshotDto> listSnapshots(Long officeId, Integer fiscalYear);
 
-    /** 公開日・URL・公開者を記録する。 */
-    DispatchMarginDtos.SnapshotDto recordPublication(Long snapshotId,
+    /** 公開の記録を足す（#1523）。1つの確定snapshotに何件でも付けられる。 */
+    DispatchMarginDtos.SnapshotDto addPublication(Long snapshotId,
+                                                  DispatchMarginDtos.PublicationRequest request);
+
+    /** 公開の記録を1件直す。ほかの記録は変えない。 */
+    DispatchMarginDtos.SnapshotDto updatePublication(Long snapshotId, Long publicationId,
                                                      DispatchMarginDtos.PublicationRequest request);
+
+    /** 公開の記録を1件消す（論理削除）。versionは確定snapshotの版。 */
+    DispatchMarginDtos.SnapshotDto deletePublication(Long snapshotId, Long publicationId,
+                                                     Integer version);
 
     /** 出力用に確定snapshotを取る（個人名・派遣先名・個人の賃金は含まない）。 */
     DispatchMarginSnapshot requireSnapshot(Long snapshotId);

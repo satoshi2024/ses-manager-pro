@@ -97,4 +97,25 @@ class DispatchInputValidationTest {
         request.setSubmittedDate(LocalDate.now());
         assertThat(messages(request)).isEmpty();
     }
+
+    @Test
+    void 公開の記録は場所と公開日と版が無いと入力エラーになる() {
+        DispatchMarginDtos.PublicationRequest request = new DispatchMarginDtos.PublicationRequest();
+        assertThat(messages(request)).containsExactlyInAnyOrder(
+                "dispatchMargin.validation.placeTypeRequired",
+                "dispatchMargin.validation.publishedDateRequired",
+                "dispatchMargin.validation.versionRequired");
+        request.setPublishedDate(LocalDate.of(2027, 4, 15));
+        request.setVersion(0);
+        // 移行した記録の「種類の記録なし」は、入力では選べない
+        for (String placeType : new String[]{"UNSPECIFIED", "", "BLOG"}) {
+            request.setPlaceType(placeType);
+            assertThat(messages(request))
+                    .containsExactly("dispatchMargin.validation.placeTypeRequired");
+        }
+        request.setPlaceType("JINZAI_SERVICE_SITE");
+        assertThat(messages(request)).isEmpty();
+        request.setPublishedUrl("https://example.invalid/" + "a".repeat(1000));
+        assertThat(messages(request)).containsExactly("dispatchMargin.validation.urlTooLong");
+    }
 }
