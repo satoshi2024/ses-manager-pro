@@ -1402,6 +1402,30 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return out;
     }
 
+    @Override
+    public List<InvoiceBalanceDto> reminderBalances(List<Long> invoiceIds) {
+        if (invoiceIds == null || invoiceIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> targets = invoiceIds.stream()
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (targets.isEmpty()) {
+            return List.of();
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        boolean organizationScoped = !organizationScopeService.hasFullAccess();
+        boolean dataScoped = dataScopeService.isSalesDataScoped();
+        List<Long> allowedInvoiceIds = organizationScoped
+                ? new java.util.ArrayList<>(organizationScopeService.allowedInvoiceIds(LocalDate.now())) : null;
+        List<Long> customerIds = dataScoped
+                ? new java.util.ArrayList<>(dataScopeService.allowedCustomerIds()) : null;
+        if ((allowedInvoiceIds != null && allowedInvoiceIds.isEmpty())
+                || (customerIds != null && customerIds.isEmpty())) {
+            return List.of();
+        }
+        return baseMapper.selectReminderBalances(tenantId, targets, allowedInvoiceIds, customerIds);
+    }
+
     /** エイジングのscopeは行取得後ではなく残高SQLのWHEREへ適用する。tenantは必ず明示する。 */
     private List<InvoiceBalanceDto> selectOutstandingBalances(LocalDate asOf) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
