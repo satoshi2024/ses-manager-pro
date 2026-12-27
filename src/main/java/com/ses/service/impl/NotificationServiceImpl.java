@@ -42,6 +42,14 @@ public class NotificationServiceImpl implements NotificationService {
     /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.MenuAccessService menuAccessService;
+    /** 文書詳細リンクの閲覧可否判定（#1517）。循環回避・slice互換のため遅延・任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.DocumentMapper> documentMapperProvider;
+
+    private static final java.util.regex.Pattern DOCUMENT_DETAIL_LINK =
+            java.util.regex.Pattern.compile("^/document/detail/(\\d+)(?:[?#].*)?$");
 
     private final UserOrganizationMapper userOrganizationMapper;
     private final SysUserMapper sysUserMapper;
@@ -55,7 +63,8 @@ public class NotificationServiceImpl implements NotificationService {
                 ? notificationMapper.selectPageForUserByTenant(tenantId, userId, null, null, 10, 0)
                 : notificationMapper.selectPageForUserScopedByTenant(tenantId, userId, null, null, 10, 0,
                 organizationScopeService.hasFullAccess(), organizations);
-        list.forEach(this::translateDto);
+        java.util.Map<Long, Boolean> documentAccessCache = new java.util.HashMap<>();
+        list.forEach(dto -> translateDto(dto, documentAccessCache));
         hideUnreachableSecuritySettings(list);
         return list;
     }
@@ -76,7 +85,8 @@ public class NotificationServiceImpl implements NotificationService {
                 ? notificationMapper.selectPageForUserByTenant(tenantId, userId, type, unreadOnly, (int) size, offset)
                 : notificationMapper.selectPageForUserScopedByTenant(tenantId, userId, type, unreadOnly, (int) size, offset,
                 organizationScopeService.hasFullAccess(), ids);
-        records.forEach(this::translateDto);
+        java.util.Map<Long, Boolean> documentAccessCache = new java.util.HashMap<>();
+        records.forEach(dto -> translateDto(dto, documentAccessCache));
         hideUnreachableSecuritySettings(records);
         long total = ids == null
                 ? notificationMapper.countPageForUserByTenant(tenantId, userId, type, unreadOnly)
@@ -91,7 +101,7 @@ public class NotificationServiceImpl implements NotificationService {
     private static final java.time.format.DateTimeFormatter NOTIFICATION_DATE_FORMAT =
             java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm");
 
-    private void translateDto(NotificationDto dto) {
+    private void translateDto(NotificationDto dto, java.util.Map<Long, Boolean> documentAccessCache) {
         // #318: dateはどの経路でも埋められておらず常にnullだった。created_atから表示文字列を作る。
         if (dto.getDate() == null && dto.getCreatedAt() != null) {
             dto.setDate(dto.getCreatedAt().format(NOTIFICATION_DATE_FORMAT));
@@ -106,7 +116,7 @@ public class NotificationServiceImpl implements NotificationService {
             dto.setLinkUrl(com.ses.common.constant.NotificationLinks.USER_LIST);
         }
         rewriteLinkForRecipient(dto);
-        dropLinkRecipientCannotOpen(dto);
+        dropLinkRecipientCannotOpen(dto, documentAccessCache);
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
         // 題名も本文と同じく表示時に訳す（#1215。key形式の題名・旧い派遣お知らせの英語題名）。
@@ -202,13 +212,51 @@ public class NotificationServiceImpl implements NotificationService {
     /**
      * 発行後にメニューを外された等で、閲覧者がもう開けない画面へのリンクは出さない（#1508）。通知自体は残す。
      * {@code /}・{@code /my/**}・{@code /profile/**} など、メニューの無い共通の画面はそのまま通る。
+     * 文書詳細リンク（{@code /document/detail/{id}}）は、閲覧者がその文書を開けるかも確かめる（#1517）。
      */
-    private void dropLinkRecipientCannotOpen(NotificationDto dto) {
+    private void dropLinkRecipientCannotOpen(NotificationDto dto,
+                                             java.util.Map<Long, Boolean> documentAccessCache) {
         String link = dto.getLinkUrl();
-        if (menuAccessService != null && link != null && link.startsWith("/")
-                && !menuAccessService.canCurrentUserOpenPath(link)) {
-            dto.setLinkUrl(null);
+        if (link == null || !link.startsWith("/")) {
+            return;
         }
+        if (menuAccessService != null && !menuAccessService.canCurrentUserOpenPath(link)) {
+            dto.setLinkUrl(null);
+            return;
+        }
+        java.util.regex.Matcher documentDetail = DOCUMENT_DETAIL_LINK.matcher(link);
+        if (documentDetail.matches()) {
+            Long documentId = Long.valueOf(documentDetail.group(1));
+            if (!canCurrentUserOpenDocument(documentId, documentAccessCache)) {
+                dto.setLinkUrl(null);
+            }
+        }
+    }
+
+    private boolean canCurrentUserOpenDocument(Long documentId,
+                                               java.util.Map<Long, Boolean> documentAccessCache) {
+        com.ses.service.DocumentService documentService =
+                documentServiceProvider == null ? null : documentServiceProvider.getIfAvailable();
+        com.ses.mapper.DocumentMapper documentMapper =
+                documentMapperProvider == null ? null : documentMapperProvider.getIfAvailable();
+        if (documentService == null || documentMapper == null) {
+            return true;
+        }
+        return documentAccessCache.computeIfAbsent(documentId, id -> {
+            try {
+                com.ses.entity.Document doc = documentMapper.selectOne(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.Document>()
+                                .eq(com.ses.entity.Document::getId, id)
+                                .eq(com.ses.entity.Document::getTenantId, explicitTenantId()));
+                if (doc == null) {
+                    return false;
+                }
+                documentService.assertDocumentAccessAllowed(doc);
+                return true;
+            } catch (com.ses.common.exception.BusinessException e) {
+                return false;
+            }
+        });
     }
 
     /** 承認結果通知の本文（key形式JSONの4要素目=申請種別）から本人の画面を決める。 */
