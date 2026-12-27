@@ -2066,7 +2066,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         // LinkedDocumentAccess の対象文書はページ全体で1回だけまとめて判定する（#1525 review 低1）。
         Set<Long> visibleLinkedDocIds = hasLinkedAccessTarget
-                ? linkedDocumentAccess.visibleDocumentIds(tenantId) : Set.of();
+                ? linkedDocumentAccess.visibleDocumentIds(tenantId, linkDocIds) : Set.of();
         for (Document doc : linkCheckedDocs) {
             if ("ACCEPTANCE".equals(doc.getDocumentType())) {
                 try {

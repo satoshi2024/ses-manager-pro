@@ -149,7 +149,18 @@ public class LinkedDocumentAccess {
 
     /** 範囲の制限がある利用者が、この規則で見てよい文書のID。 */
     public Set<Long> visibleDocumentIds(String tenantId) {
+        return visibleDocumentIds(tenantId, null);
+    }
+
+    /**
+     * 範囲の制限がある利用者が、この規則で見てよい文書のID。{@code onlyDocumentIds} を渡すと、その文書の link だけを
+     * 読む（通知ベルのように一部の文書だけを判定したい時、tenant 全体の業務文書を読まない。#1525 review 中1）。
+     */
+    public Set<Long> visibleDocumentIds(String tenantId, java.util.Collection<Long> onlyDocumentIds) {
         Set<Long> documentIds = new HashSet<>();
+        if (onlyDocumentIds != null && onlyDocumentIds.isEmpty()) {
+            return documentIds;
+        }
         for (Rule rule : Rule.values()) {
             if (!canOpenScreen(rule)) {
                 continue;
@@ -157,7 +168,8 @@ public class LinkedDocumentAccess {
             List<DocumentLink> links = documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
                     .select(DocumentLink::getDocumentId, DocumentLink::getTargetId)
                     .eq(DocumentLink::getTenantId, tenantId)
-                    .eq(DocumentLink::getTargetType, rule.targetType));
+                    .eq(DocumentLink::getTargetType, rule.targetType)
+                    .in(onlyDocumentIds != null, DocumentLink::getDocumentId, onlyDocumentIds));
             if (links == null || links.isEmpty()) {
                 continue;
             }
