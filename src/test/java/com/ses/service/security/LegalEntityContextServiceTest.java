@@ -329,6 +329,22 @@ class LegalEntityContextServiceTest {
         assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
     }
 
+    @Test
+    void 単一法人判定は1種類のときだけtrueを返す() {
+        AttendanceScopeMapper mapper = mock(AttendanceScopeMapper.class);
+        LegalEntityContextService service = new LegalEntityContextService(clock, mapper,
+                mock(AccountingTimezoneResolver.class), new OidcSecurityProperties());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L, 42L));
+        org.junit.jupiter.api.Assertions.assertTrue(service.isSingleLegalEntityTenant());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of());
+        org.junit.jupiter.api.Assertions.assertFalse(service.isSingleLegalEntityTenant());
+
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L, 43L));
+        org.junit.jupiter.api.Assertions.assertFalse(service.isSingleLegalEntityTenant());
+    }
+
     private void authenticate(String tenantId, String role, Long userId) {
         SysUser user = new SysUser();
         user.setId(userId);

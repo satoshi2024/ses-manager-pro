@@ -297,6 +297,46 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
                 "組織scope付き残高も自法人だけ");
     }
 
+    @Test
+    void 横断検索は他法人と顧客法人不一致と削除済と他tenant顧客を返さない() {
+        // #1537 review 中1・低3・低4: InvoiceSearchProvider の実SQL境界と法人未確定時の空返却。
+        jdbcTemplate.update("UPDATE m_customer SET legal_entity_id = 1 WHERE id = 99");
+        jdbcTemplate.update("INSERT INTO m_customer (id, company_name, tenant_id, legal_entity_id, deleted_flag) "
+                + "VALUES (94, 'legal2-customer', 'default', 2, 0)");
+        jdbcTemplate.update("INSERT INTO m_customer (id, company_name, tenant_id, legal_entity_id, deleted_flag) "
+                + "VALUES (96, 'deleted-customer', 'default', 1, 1)");
+        jdbcTemplate.update("INSERT INTO m_customer (id, company_name, tenant_id, legal_entity_id, deleted_flag) "
+                + "VALUES (95, 'other-tenant-customer', 'other-tenant', 1, 0)");
+        insertLegalInvoice(9401L, "SRCH-LEGAL-1", 99L, 1L);
+        insertLegalInvoice(9402L, "SRCH-LEGAL-2", 94L, 2L);
+        insertLegalInvoice(9403L, "SRCH-MISMATCH", 99L, 2L);
+        insertLegalInvoice(9404L, "SRCH-DELETED-CUST", 96L, 1L);
+        insertLegalInvoice(9405L, "SRCH-OTHER-TENANT", 95L, 1L);
+
+        var provider = new com.ses.service.search.provider.InvoiceSearchProvider();
+        var dataScope = org.mockito.Mockito.mock(com.ses.service.security.DataScopeService.class);
+        var legalEntity = org.mockito.Mockito.mock(com.ses.service.security.LegalEntityContextService.class);
+        org.mockito.Mockito.when(dataScope.isScoped()).thenReturn(false);
+        org.mockito.Mockito.when(legalEntity.resolveLegalEntityIdForRead()).thenReturn(1L);
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "invoiceMapper", invoiceMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "dataScopeService", dataScope);
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "legalEntityContextService", legalEntity);
+
+        var hitsFor1 = provider.search("SRCH-", 20);
+        assertEquals(List.of(9401L), hitsFor1.stream().map(r -> r.getId()).toList());
+
+        org.mockito.Mockito.when(legalEntity.resolveLegalEntityIdForRead()).thenReturn(2L);
+        var hitsFor2 = provider.search("SRCH-", 20);
+        assertEquals(List.of(9402L), hitsFor2.stream().map(r -> r.getId()).toList());
+
+        org.mockito.Mockito.when(legalEntity.resolveLegalEntityIdForRead())
+                .thenThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"));
+        assertTrue(provider.search("SRCH-", 20).isEmpty(), "法人未確定時は例外を投げず0件にする");
+
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "legalEntityContextService", null);
+        assertTrue(provider.search("SRCH-", 20).isEmpty(), "未配線時はfail-closedで0件にする");
+    }
+
     private void insertLegalInvoice(long id, String invoiceNo, long customerId, long legalEntityId) {
         jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, legal_entity_id, "
                         + "billing_month, subtotal, tax, total, status, due_date, deleted_flag) "

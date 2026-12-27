@@ -274,13 +274,16 @@ class ScopeAndCostLeakRegressionTest {
                 mock(com.ses.mapper.SysUserMapper.class),
                 mock(com.ses.service.compliance.LaborComplianceService.class), menuProvider);
         injectScope(service, scopedManager(Set.of(10L), Set.of(11L), Set.of(20L)));
+        var legalEntity = mock(com.ses.service.security.LegalEntityContextService.class);
+        when(legalEntity.resolveLegalEntityIdForRead()).thenReturn(1L);
+        ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntity);
         when(workRecordMapper.selectMonthlyGridScoped(any(), any(), any(), eq(true), any(), any(), any(), any()))
                 .thenReturn(List.of());
         when(workRecordMapper.selectUnconfirmedDetailByWorkMonthScoped(any(), any(), any())).thenReturn(List.of());
         when(invoiceMapper.selectUnbilledWorkRecordsAllScoped(any(), any(), any())).thenReturn(List.of());
         when(bpPaymentMapper.selectListWithDetailsScoped(any(), any(), any(), isNull(), isNull(), any()))
                 .thenReturn(List.of());
-        when(invoiceMapper.selectOutstandingBalancesScoped(any(), any(), any(), isNull())).thenReturn(List.of());
+        when(invoiceMapper.selectOutstandingBalancesScoped(any(), eq(1L), any(), isNull())).thenReturn(List.of());
 
         var summary = service.summary("2026-12");
 
@@ -304,13 +307,16 @@ class ScopeAndCostLeakRegressionTest {
                 mock(org.springframework.context.ApplicationContext.class), sync,
                 mock(com.ses.service.AuditLogService.class));
         injectScope(service, scopedManager(Set.of(), Set.of(), Set.of()));
+        var legalEntity = mock(com.ses.service.security.LegalEntityContextService.class);
+        when(legalEntity.resolveLegalEntityIdForRead()).thenReturn(1L);
+        ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntity);
         BankDeposit deposit = new BankDeposit();
         deposit.setId(1L);
         deposit.setAmount(new BigDecimal("100000"));
         deposit.setPayerName("他部門の顧客");
         deposit.setStatus("未消込");
         when(depositMapper.selectList(any())).thenReturn(List.of(deposit));
-        when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), any(), any(), isNull())).thenReturn(List.of());
+        when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), eq(1L), any(), isNull())).thenReturn(List.of());
 
         assertTrue(service.listPending().isEmpty());
         assertTrue(service.listInvoiceOptions().isEmpty());

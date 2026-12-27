@@ -1427,6 +1427,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             return List.of();
         }
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long legalEntityId = legalEntityIdForRead();
         boolean organizationScoped = !organizationScopeService.hasFullAccess();
         boolean dataScoped = dataScopeService.isSalesDataScoped();
         // 組織scopeの基準日は一覧・詳細・督促（assertInvoiceVisible）とそろえ、
@@ -1463,7 +1464,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || (customerIds != null && customerIds.isEmpty())) {
             return List.of();
         }
-        return baseMapper.selectReminderBalances(tenantId, legalEntityIdForRead(), targets,
+        return baseMapper.selectReminderBalances(tenantId, legalEntityId, targets,
                 allowedInvoiceIds, customerIds);
     }
 
@@ -1512,6 +1513,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     @Override
     public java.util.List<com.ses.entity.MailDelivery> listReminders(Long invoiceId) {
+        Invoice invoice = invoiceId == null ? null : baseMapper.selectById(invoiceId);
+        if (invoice == null) {
+            throw BusinessException.of(404, "error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(invoice);
         return mailDeliveryMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.MailDelivery>().eq("invoice_id", invoiceId).orderByDesc("id"));
     }
 
@@ -2440,9 +2446,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice> query) {
         // 一覧も詳細と同じ法人範囲に絞る（#1537）。法人が一意に決まらない
         // 利用者は詳細と同じく403。定時・内部batch文脈だけtenant全体。
+        // 顧客法人との一致・未削除・tenant一致も残高SQLと揃える。
         Long legalEntityId = legalEntityIdForRead();
         if (legalEntityId != null) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
             query.eq("legal_entity_id", legalEntityId);
+            query.apply("EXISTS (SELECT 1 FROM m_customer c WHERE c.id = t_invoice.customer_id "
+                            + "AND c.deleted_flag = 0 AND c.tenant_id = {0} AND c.legal_entity_id = {1})",
+                    tenantId, legalEntityId);
         }
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> source = this.page(page, query);
         java.util.Set<Long> customerIds = source.getRecords().stream()
@@ -2607,6 +2618,15 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
     }
 
+    @Override
+    public void assertAccessibleLegalEntity(Long invoiceId) {
+        Invoice invoice = invoiceId == null ? null : baseMapper.selectById(invoiceId);
+        if (invoice == null) {
+            throw BusinessException.of(404, "error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(invoice);
+    }
+
     /** 一覧・集計で絞る法人。未配線・曖昧は詳細と同じくfail-closed。 */
     private Long legalEntityIdForRead() {
         if (legalEntityContextService == null) {
@@ -2718,9 +2738,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 return new com.ses.dto.mail.BulkReminderRowResult(
                         id, null, "FAILED", "error.invoice.notFound", null);
             }
-            invoiceNo = invoice.getInvoiceNo();
             assertInvoiceLegalEntity(invoice);
             assertSalesDataScopeCustomer(invoice.getCustomerId());
+            invoiceNo = invoice.getInvoiceNo();
             if ("入金済".equals(invoice.getStatus())) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
                         id, invoiceNo, "SKIPPED", "error.invoice.reminderAlreadyPaid", null);

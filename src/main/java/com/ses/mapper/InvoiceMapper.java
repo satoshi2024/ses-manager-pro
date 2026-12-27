@@ -245,7 +245,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
      * 全額返還済・入金行0件の旧入金済は残高0、過入金・返還超過でも
      * 残高は負にせず0下限にする（一括督促の残高合計を相殺させない）。
      * tenant・法人（legalEntityId。詳細と同じ範囲。#1537）・組織scope（invoiceIds）・
-     * 担当scope（customerIds）は呼び出し側で絞る。legalEntityId が null ののは
+     * 担当scope（customerIds）は呼び出し側で絞る。legalEntityId が null なのは
      * 明示tenantだけの定時・内部batch文脈だけ。
      */
     @Select("""

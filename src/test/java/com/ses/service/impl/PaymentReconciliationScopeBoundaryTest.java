@@ -48,6 +48,8 @@ class PaymentReconciliationScopeBoundaryTest {
     private final InvoiceService invoiceService = mock(InvoiceService.class);
     private final DataScopeService dataScopeService = mock(DataScopeService.class);
     private final OrganizationScopeService organizationScopeService = mock(OrganizationScopeService.class);
+    private final com.ses.service.security.LegalEntityContextService legalEntityContextService =
+            mock(com.ses.service.security.LegalEntityContextService.class);
 
     private PaymentReconciliationServiceImpl service;
 
@@ -61,11 +63,14 @@ class PaymentReconciliationScopeBoundaryTest {
                 mock(com.ses.service.AuditLogService.class));
         ReflectionTestUtils.setField(service, "dataScopeService", dataScopeService);
         ReflectionTestUtils.setField(service, "organizationScopeService", organizationScopeService);
+        ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntityContextService);
+        lenient().when(legalEntityContextService.resolveLegalEntityIdForRead()).thenReturn(1L);
+        lenient().when(legalEntityContextService.isSingleLegalEntityTenant()).thenReturn(true);
         lenient().when(dataScopeService.isScoped()).thenReturn(true);
         lenient().when(organizationScopeService.hasFullAccess()).thenReturn(false);
         lenient().when(organizationScopeService.allowedInvoiceIds(any(LocalDate.class)))
                 .thenReturn(Set.of(20L));
-        lenient().when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), any(), any(), isNull()))
+        lenient().when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), eq(1L), any(), isNull()))
                 .thenReturn(List.of(inScopeInvoice()));
     }
 
@@ -138,7 +143,7 @@ class PaymentReconciliationScopeBoundaryTest {
 
     @Test
     void 空scopeでは入金が見えずfetchの件数も0() {
-        when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), any(), any(), isNull()))
+        when(invoiceMapper.selectOutstandingBalancesScoped(eq("default"), eq(1L), any(), isNull()))
                 .thenReturn(List.of());
         when(depositMapper.selectList(any()))
                 .thenReturn(List.of(deposit(3L, "範囲内商事株式会社", "100000")));
@@ -174,7 +179,7 @@ class PaymentReconciliationScopeBoundaryTest {
     void 管理者は金額だけ一致する入金も従来どおり見る() {
         when(dataScopeService.isScoped()).thenReturn(false);
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
-        when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), any())).thenReturn(List.of(inScopeInvoice()));
+        when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), eq(1L))).thenReturn(List.of(inScopeInvoice()));
         when(depositMapper.selectList(any()))
                 .thenReturn(List.of(deposit(1L, "他部門の顧客株式会社", "100000")));
 

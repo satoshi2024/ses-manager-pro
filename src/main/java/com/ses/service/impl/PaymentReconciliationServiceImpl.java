@@ -79,15 +79,37 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     }
 
     /**
-     * 消込候補・選択肢の請求書母集団。請求書一覧と同じ条件（組織scopeは請求書ID、
-     * 営業DataScopeは担当顧客）でSQL側を絞る。絞らないと、詳細が404になる範囲外の請求書が
-     * 請求番号・顧客名・残高付きで返る（#638）。
+     * 消込候補・選択肢の法人を解決する（#1537）。
+     * 未配線時は tenant 全体へ倒さず fail-closed（403）にする。
      */
-    private List<InvoiceBalanceDto> outstandingBalances() {
-        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
-        // 法人範囲は請求書詳細と同じ（#1537）。定時・内部batch文脈だけtenant全体。
-        Long legalEntityId = legalEntityContextService == null ? null
-                : legalEntityContextService.resolveLegalEntityIdForRead();
+    private Long resolveLegalEntityId() {
+        if (legalEntityContextService == null) {
+            throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+        }
+        return legalEntityContextService.resolveLegalEntityIdForRead();
+    }
+
+    /**
+     * 銀行入金明細（法人列を持たない共有テーブル）を強い一致（金額＋名義）で絞るべきか（#638 / #1537）。
+     * scope限定時、または複数法人環境のログイン利用者（法人指定あり）は他法人入金の閲覧・消込を遮断する。
+     */
+    private boolean depositRestricted(Long legalEntityId) {
+        if (viewerScoped()) {
+            return true;
+        }
+        if (legalEntityId == null) {
+            return false; // 明示tenantだけの定時・内部batch文脈
+        }
+        return legalEntityContextService == null
+                || !legalEntityContextService.isSingleLegalEntityTenant();
+    }
+
+    /**
+     * 消込候補・選択肢の請求書母集団。請求書一覧と同じ条件（法人・組織scopeは請求書ID、
+     * 営業DataScopeは担当顧客）でSQL側を絞る。絞らないと、詳細が404/403になる範囲外の請求書が
+     * 請求番号・顧客名・残高付きで返る（#638 / #1537）。
+     */
+    private List<InvoiceBalanceDto> outstandingBalances(String tenantId, Long legalEntityId) {
         if (!viewerScoped()) {
             return invoiceMapper.selectOutstandingBalancesForTenant(tenantId, legalEntityId);
         }
@@ -109,6 +131,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         if (resolvedFrom.isAfter(resolvedTo)) {
             throw BusinessException.of(400, "error.reconciliation.invalidPeriod");
         }
+        // 外部取得・DB書込の前にtenant・法人境界を確認する（2法人管理者は403。#1537）。
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long legalEntityId = resolveLegalEntityId();
+        boolean restricted = depositRestricted(legalEntityId);
 
         List<BankDepositDto> fetched = bankDepositSource.fetch(resolvedFrom, resolvedTo);
 
@@ -122,11 +148,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         List<BankDeposit> unresolved = bankDepositMapper.selectList(
                 new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
 
-        boolean scoped = viewerScoped();
-        // 自動消込の前（残高がまだ残っている時点）の範囲内請求書。scope中の取得・新規件数は
-        // この母集団と強く一致する分だけを数え、全社の取得件数を返さない（#638）。
-        List<InvoiceBalanceDto> balances = scoped || !unresolved.isEmpty()
-                ? outstandingBalances() : List.of();
+        // 自動消込の前（残高がまだ残っている時点）の範囲内請求書。scope中または複数法人環境では
+        // この母集団と強く一致する分だけを数え、他部門・他法人の取得件数を返さない（#638 / #1537）。
+        List<InvoiceBalanceDto> balances = restricted || !unresolved.isEmpty()
+                ? outstandingBalances(tenantId, legalEntityId) : List.of();
         int autoMatchedCount = 0;
         for (BankDeposit deposit : unresolved) {
             List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
@@ -136,7 +161,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             }
         }
 
-        if (!scoped) {
+        if (!restricted) {
             long pendingCount = bankDepositMapper.selectCount(
                     new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
             return new ReconciliationFetchResultDto(
@@ -212,6 +237,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
 
     @Override
     public List<PendingDepositDto> listPending() {
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long legalEntityId = resolveLegalEntityId();
+        boolean restricted = depositRestricted(legalEntityId);
+
         List<BankDeposit> unresolved = bankDepositMapper.selectList(
                 new LambdaQueryWrapper<BankDeposit>()
                         .eq(BankDeposit::getStatus, "未消込")
@@ -220,14 +249,14 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             return List.of();
         }
 
-        List<InvoiceBalanceDto> balances = outstandingBalances();
+        List<InvoiceBalanceDto> balances = outstandingBalances(tenantId, legalEntityId);
         List<PendingDepositDto> out = new ArrayList<>();
         for (BankDeposit deposit : unresolved) {
             List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
             List<ReconciliationCandidateDto> top = candidates.stream().limit(MAX_CANDIDATES).toList();
-            // 入金行そのものは組織を持たない。scope中は範囲内の請求書と強く一致する入金だけを見せ、
-            // 金額が同じだけの他部門の振込名義・金額を返さない（#638。それ以外は全社権限の利用者が処理する）。
-            if (viewerScoped() && candidates.stream().noneMatch(
+            // 入金行そのものは組織・法人を持たない。scope中または複数法人環境では範囲内の請求書と
+            // 強く一致する入金だけを見せ、金額が同じだけの他部門・他法人の振込名義・金額を返さない（#638 / #1537）。
+            if (restricted && candidates.stream().noneMatch(
                     PaymentReconciliationServiceImpl::isStrongMatch)) {
                 continue;
             }
@@ -246,9 +275,11 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
 
     @Override
     public List<ReconciliationInvoiceOptionDto> listInvoiceOptions() {
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long legalEntityId = resolveLegalEntityId();
         // selectOutstandingBalancesはtenant内・入金済除外・残高>0に限定済み（#422）。
         // 全請求書一覧（件数上限付き）を選択肢に流用しない。
-        return outstandingBalances().stream()
+        return outstandingBalances(tenantId, legalEntityId).stream()
                 .map(inv -> new ReconciliationInvoiceOptionDto(
                         inv.getInvoiceId(), inv.getInvoiceNo(), inv.getCustomerName(),
                         inv.getBillingMonth(), inv.getStatus(), inv.getBalance(), inv.getDueDate()))
@@ -261,6 +292,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         if (invoiceId == null) {
             throw BusinessException.of(400, "error.reconciliation.invoiceRequired");
         }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long legalEntityId = resolveLegalEntityId();
+        boolean restricted = depositRestricted(legalEntityId);
+
         BankDeposit deposit = bankDepositMapper.selectOne(
                 new QueryWrapper<BankDeposit>().eq("id", depositId).last("FOR UPDATE"));
         if (deposit == null) {
@@ -269,11 +304,11 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         if ("消込済".equals(deposit.getStatus())) {
             throw BusinessException.of(409, "error.reconciliation.alreadyReconciled");
         }
-        if (viewerScoped()) {
-            // 請求書側のscope検査（addPayment）だけでは、範囲外の入金行を範囲内の請求書へ
+        if (restricted) {
+            // 請求書側のscope/法人検査（addPayment）だけでは、範囲外・他法人の入金行を範囲内・自法人の請求書へ
             // 消込できてしまう。行ロックを取ったこのトランザクションの中で、入金が対象の
-            // 範囲内請求書と強く一致することを証明できない限り、存在しない入金として拒否する（#638）。
-            boolean proven = outstandingBalances().stream()
+            // 範囲内請求書と強く一致することを証明できない限り、存在しない入金として拒否する（#638 / #1537）。
+            boolean proven = outstandingBalances(tenantId, legalEntityId).stream()
                     .filter(inv -> invoiceId.equals(inv.getInvoiceId()))
                     .anyMatch(inv -> isStrongMatch(score(deposit, inv)));
             if (!proven) {

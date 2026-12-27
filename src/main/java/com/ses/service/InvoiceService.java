@@ -19,6 +19,8 @@ public interface InvoiceService extends IService<Invoice> {
     void changeBpPaymentStatus(Long id, String status, LocalDate paidDate);
     void voidInvoice(Long id);
     InvoiceDetailDto detail(Long id);
+    /** 請求書が現在利用者の法人に属することを検証する（顧客法人との一致含む。#1537）。 */
+    void assertAccessibleLegalEntity(Long invoiceId);
 
     // ===== #824 明細・件名・返還 =====
     /** 手入力行（立替・調整）を追加し税率別集計を再計算する。未送付・無入金のみ。 */

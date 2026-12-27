@@ -223,6 +223,32 @@ class InvoiceApiControllerTest {
 
     @Test
     @WithMockUser
+    void recipientCandidatesとremindersとstatusとvoidは法人外を403で拒否する() throws Exception {
+        // #1537 review 高3: 督促宛先候補・督促履歴・承認申請もassertInvoiceVisibleで法人を検証する。
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(invoiceService).assertAccessibleLegalEntity(2L);
+
+        mockMvc.perform(get("/api/invoices/2/recipient-candidates"))
+                .andExpect(status().isForbidden());
+        verify(customerContactService, never()).recipientCandidates(anyLong(), any());
+
+        mockMvc.perform(get("/api/invoices/2/reminders"))
+                .andExpect(status().isForbidden());
+        verify(invoiceService, never()).listReminders(2L);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/invoices/2/status")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"送付済\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/invoices/2/void")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(status().isForbidden());
+        verify(approvalTargetAdapterRegistry, never()).request(any(), any(), eq(2L), any());
+    }
+
+    @Test
+    @WithMockUser
     void voidInvoice_Error() throws Exception {
         org.mockito.Mockito.doThrow(new com.ses.common.exception.BusinessException("error.invoice.cancelPaidInvoice。先に入金を取り消してください"))
                 .when(invoiceService).voidInvoice(1L);

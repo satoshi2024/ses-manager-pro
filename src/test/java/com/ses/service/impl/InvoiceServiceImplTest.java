@@ -560,7 +560,7 @@ public class InvoiceServiceImplTest {
 
     @Test
     void testPageForList_一覧クエリに法人条件を付ける() {
-        // #1537: 一覧も詳細と同じ法人範囲。クエリへ legal_entity_id 条件が入る。
+        // #1537: 一覧も詳細と同じ法人範囲。請求書・顧客の両法人・未削除・tenant条件が入る。
         var source = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice>(1, 20, 0);
         source.setRecords(java.util.List.of());
         when(invoiceMapper.selectPage(any(), any())).thenReturn(source);
@@ -569,8 +569,94 @@ public class InvoiceServiceImplTest {
         invoiceService.pageForList(
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20), query);
 
-        assertTrue(query.getSqlSegment().contains("legal_entity_id"),
-                "一覧クエリに法人条件: " + query.getSqlSegment());
+        String sql = query.getSqlSegment();
+        assertTrue(sql.contains("legal_entity_id"), "一覧クエリに法人条件: " + sql);
+        assertTrue(sql.contains("EXISTS (SELECT 1 FROM m_customer c WHERE c.id = t_invoice.customer_id"),
+                "一覧クエリに顧客法人EXISTS条件: " + sql);
+        assertTrue(sql.contains("c.deleted_flag = 0") && sql.contains("c.tenant_id =")
+                && sql.contains("c.legal_entity_id ="),
+                "顧客の未削除・tenant・法人一致条件: " + sql);
+    }
+
+    @Test
+    void testListReminders_他法人の請求書は詳細と同じく拒否する() {
+        // #1537 review 高3-1: 督促履歴も他法人の宛先・件名・請求番号を漏らさない。
+        Invoice invoice = new Invoice();
+        invoice.setId(56L);
+        invoice.setCustomerId(7L);
+        invoice.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(56L)).thenReturn(invoice);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> invoiceService.listReminders(56L));
+        verify(mailDeliveryMapper, never()).selectList(any());
+    }
+
+    @Test
+    void testAssertAccessibleLegalEntity_存在しない場合は404他法人は403() {
+        when(invoiceMapper.selectById(999L)).thenReturn(null);
+        BusinessException notFound = assertThrows(BusinessException.class,
+                () -> invoiceService.assertAccessibleLegalEntity(999L));
+        assertEquals(404, notFound.getCode());
+
+        Invoice other = new Invoice();
+        other.setId(57L);
+        other.setCustomerId(7L);
+        other.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(57L)).thenReturn(other);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        BusinessException forbidden = assertThrows(BusinessException.class,
+                () -> invoiceService.assertAccessibleLegalEntity(57L));
+        assertEquals(403, forbidden.getCode());
+    }
+
+    @Test
+    void testSendReminders_他法人請求書の失敗結果に請求番号を含めない() {
+        // #1537 review 高3-4: 法人検証前にinvoiceNoを代入すると失敗応答で番号が漏れる。
+        Invoice other = new Invoice();
+        other.setId(58L);
+        other.setInvoiceNo("INV-SECRET-2");
+        other.setCustomerId(7L);
+        other.setLegalEntityId(2L);
+        when(invoiceMapper.selectById(58L)).thenReturn(other);
+        Customer customer = new Customer();
+        customer.setId(7L);
+        customer.setLegalEntityId(2L);
+        when(customerMapper.selectById(7L)).thenReturn(customer);
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(2L);
+
+        var results = invoiceService.sendReminders(java.util.List.of(58L), 7L, LocalDate.now());
+
+        assertEquals(1, results.size());
+        assertEquals("FAILED", results.get(0).getStatus());
+        assertNull(results.get(0).getInvoiceNo(), "他法人の請求番号を返さない");
+        verify(mailService, never()).sendWithTemplate(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void testReminderBalances_法人未確定時は対象請求書の読込前に403で止める() {
+        // #1537 review 低1: selectBatchIdsより先に法人判定する。
+        when(legalEntityContextService.resolveLegalEntityIdForRead())
+                .thenThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.reminderBalances(java.util.List.of(11L)));
+        assertEquals(403, ex.getCode());
+        verify(invoiceMapper, never()).selectBatchIds(any());
+        verify(invoiceMapper, never()).selectReminderBalances(any(), any(), any(), any(), any());
     }
 
     @Test

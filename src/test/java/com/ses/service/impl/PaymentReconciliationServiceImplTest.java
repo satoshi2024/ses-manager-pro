@@ -61,6 +61,9 @@ class PaymentReconciliationServiceImplTest {
     @Mock
     private com.ses.service.AuditLogService auditLogService;
 
+    @Mock
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     @InjectMocks
     private PaymentReconciliationServiceImpl service;
 
@@ -69,7 +72,11 @@ class PaymentReconciliationServiceImplTest {
         com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
         // fetchAndReconcile内の自動消込はSpringプロキシ経由(@Transactional有効化)で自身のapply()を呼ぶため、
         // ApplicationContext#getBean が自分自身を返すようにする（既存のFreeeIntegrationServiceImpl#refresh呼び出しと同じ手法）。
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "legalEntityContextService", legalEntityContextService);
         lenient().when(applicationContext.getBean(PaymentReconciliationService.class)).thenReturn(service);
+        lenient().when(legalEntityContextService.resolveLegalEntityIdForRead()).thenReturn(1L);
+        lenient().when(legalEntityContextService.isSingleLegalEntityTenant()).thenReturn(true);
     }
 
     @AfterEach
@@ -451,5 +458,46 @@ class PaymentReconciliationServiceImplTest {
         assertEquals("サンプル商事", options.get(0).customerName());
         assertEquals(new BigDecimal("120000"), options.get(0).balance());
         assertEquals("2026-07", options.get(0).billingMonth());
+        verify(invoiceMapper).selectOutstandingBalancesForTenant("default", 1L);
+    }
+
+    @Test
+    void 複数法人環境ではscope無効の利用者でも強一致しない入金を隠して消込を拒否する() {
+        // #1537 review 中2: 法人列のないt_bank_depositから他法人の振込名義・金額を漏らさない。
+        when(legalEntityContextService.isSingleLegalEntityTenant()).thenReturn(false);
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit otherLegalSameAmount = depositEntity(1L, date, new BigDecimal("100000"), "他法人顧客株式会社", "未消込");
+        BankDeposit ownLegalStrongMatch = depositEntity(2L, date, new BigDecimal("100000"), "サンプル商事株式会社", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(otherLegalSameAmount, ownLegalStrongMatch));
+        when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), eq(1L))).thenReturn(List.of(
+                invoiceBalance(55L, "INV-55", 9L, "サンプル商事", new BigDecimal("100000"), date)));
+
+        List<PendingDepositDto> pending = service.listPending();
+        assertEquals(1, pending.size());
+        assertEquals(2L, pending.get(0).getDepositId());
+        verify(invoiceMapper).selectOutstandingBalancesForTenant("default", 1L);
+
+        when(bankDepositMapper.selectOne(any())).thenReturn(otherLegalSameAmount);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.apply(1L, 55L));
+        assertEquals(404, ex.getCode());
+        assertEquals("error.reconciliation.depositNotFound", ex.getMessageKey());
+        verify(invoiceService, never()).addPayment(any(), any());
+    }
+
+    @Test
+    void 法人サービス未配線や2法人管理者のfetchは外部取得前に403で止める() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        when(legalEntityContextService.resolveLegalEntityIdForRead())
+                .thenThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"));
+
+        BusinessException ambiguous = assertThrows(BusinessException.class,
+                () -> service.fetchAndReconcile(date.minusDays(1), date));
+        assertEquals(403, ambiguous.getCode());
+        verify(bankDepositSource, never()).fetch(any(), any());
+
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "legalEntityContextService", null);
+        BusinessException unwired = assertThrows(BusinessException.class, () -> service.listInvoiceOptions());
+        assertEquals(403, unwired.getCode());
+        assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", unwired.getMessageKey());
     }
 }

@@ -160,6 +160,22 @@ public class LegalEntityContextService {
         return requireCurrentLegalEntityId();
     }
 
+    /**
+     * 現在環境が単一法人だけか（法人列を持たない共有テーブルの境界判定用。#1537）。
+     * 組織マスタの法人IDが1種類だけと確認できた場合のみ true。
+     * 0件・2件以上・未配線は false（安全側）を返す。
+     */
+    public boolean isSingleLegalEntityTenant() {
+        if (attendanceScopeMapper == null) {
+            return false;
+        }
+        List<Long> ids = attendanceScopeMapper.selectAllLegalEntityIds();
+        if (ids == null) {
+            return false;
+        }
+        return ids.stream().filter(Objects::nonNull).distinct().count() == 1;
+    }
+
     public void assertCurrent(Long legalEntityId) {
         if (isBatchTenantContext()) {
             // #1007: 夜間定時処理（TenantAwareBatchRunner）にはログイン中の利用者が居らず、

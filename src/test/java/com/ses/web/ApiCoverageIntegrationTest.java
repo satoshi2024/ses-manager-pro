@@ -126,6 +126,7 @@ class ApiCoverageIntegrationTest extends BaseIntegrationTest {
 
     @Test
     @WithMockUser(username = "admin", roles = "管理者")
+    @com.ses.test.EnableDefaultTenantTestContext
     void testInvoiceApi() throws Exception {
         mockMvc.perform(get("/api/invoices?page=1&size=10&invoiceNo=INV&customerId=1"))
                 .andExpect(status().isOk());
