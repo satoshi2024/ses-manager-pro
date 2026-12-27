@@ -322,6 +322,11 @@ class DispatchMarginServiceImplTest {
         // #1109: 見本は日本語の見出し＋要員の名前の列。旧い英語見出しも引き続き読める（上の各試験）。
         String template = dispatchMarginService.wageCsvTemplate();
         assertThat(template).startsWith("\uFEFF要員,要員ID,契約ID（任意）,対象月,賃金の総額（円）,対象の労働時間（時間）,備考");
+        // #1522: 有給休暇は賃金と時間の両方を入れることを備考に書く。見出しと列の数は変えない。
+        String[] templateLines = template.split("\n");
+        assertThat(templateLines).hasSize(2);
+        assertThat(templateLines[1]).contains("有給休暇は賃金と時間の両方", "通勤手当");
+        assertThat(templateLines[1].split(",", -1)).hasSize(templateLines[0].split(",", -1).length);
         // #1109追加コメント: ダウンロードされるCSVの先頭3バイトがUTF-8 BOM（EF BB BF）であること。
         // BOMが無いとExcelで備考の日本語が化け、保存時にShift_JIS化して取込側の現象につながる。
         byte[] templateBytes = template.getBytes(StandardCharsets.UTF_8);

@@ -785,7 +785,8 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" for="dm-wage-hours"><th:block th:text="#{dispatchMargin.wage.col.hours}">対象の労働時間</th:block> <span class="text-danger">*</span></label>
-                                <input type="number" class="form-control border-theme" id="dm-wage-hours" min="0" step="0.01" required>
+                                <input type="number" class="form-control border-theme" id="dm-wage-hours" min="0" step="0.01" aria-describedby="dm-wage-hours-help" required>
+                                <div class="form-text" id="dm-wage-hours-help" th:text="#{dispatchMargin.wage.hoursHelp}">有給休暇の時間を含む</div>
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label text-muted small" for="dm-wage-amount"><th:block th:text="#{dispatchMargin.wage.col.amount}">賃金の総額（円）</th:block> <span class="text-danger">*</span></label>
