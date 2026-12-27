@@ -915,7 +915,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             documentService.confirmWithRetentionUntil(maskDoc.getId(), retentionUntil);
             documentService.confirmWithRetentionUntil(limitedDoc.getId(), retentionUntil);
         } else if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
-            // 明示書は確定して保存期間（初期値3年）を付ける（#1026）。
+            // 明示書は確定する。保存期間（初期値3年）は派遣の終わりから数え、派遣中は期限を空にする（#1520）。
             documentService.confirmIfDraft(fullDoc.getId());
             documentService.confirmIfDraft(maskDoc.getId());
             documentService.confirmIfDraft(limitedDoc.getId());

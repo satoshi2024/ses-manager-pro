@@ -163,6 +163,7 @@ public interface DocumentService {
     /**
      * 契約の終了日が変わったときに、契約に紐付く契約書（CONTRACT）の保存期限を
      * 終了日＋保存年数へ延ばす（延ばす方向だけ。#1470、PR #1486 review 中1）。
+     * 派遣時の待遇明示書は、派遣中へ戻れば期限を空に戻し、終わっていれば終了日から延ばす（#1520）。
      */
     default void extendContractDocumentRetention(String tenantId, Long contractId) {
     }
@@ -190,6 +191,7 @@ public interface DocumentService {
     /**
      * 退職日（resignedAt）を入れた・直した・消したときに、労働条件通知書の
      * 保存期限を計算し直す（#1258）。在職中は期限を空に戻す。
+     * 雇入れ時の待遇明示書と待遇の説明資料も同じく退職の日から計算する（#1520。今の期限より早くはしない）。
      */
     default void refreshLaborNoticeRetention(Long engineerId, java.time.LocalDate resignedAt) {
     }

@@ -37,6 +37,16 @@ public interface DocumentVersionMapper extends BaseMapper<DocumentVersion> {
                                                     @Param("documentId") Long documentId);
 
     /**
+     * 契約ごとに作る法定帳票の業務キー（{@code COMPLIANCE:{契約ID}:{文書種別}:{版の区分}}）を current read で読む（#1520）。
+     * 派遣時の待遇明示書は本人の文書として要員へだけ紐付くため、契約はこのキーからたどる。
+     */
+    @Select("SELECT business_key FROM t_document_version WHERE tenant_id = #{tenantId} "
+            + "AND document_id = #{documentId} AND source_type = 'COMPLIANCE_DELIVERY_RENDITION' "
+            + "AND deleted_flag = 0 ORDER BY version_no DESC LIMIT 1 FOR UPDATE")
+    String findComplianceRenditionBusinessKeyForUpdate(@Param("tenantId") String tenantId,
+                                                       @Param("documentId") Long documentId);
+
+    /**
      * 最新版を current read（FOR UPDATE）で読む。呼出元の外枠transaction（REPEATABLE READ snapshot）の開始後に
      * 別transactionでcommitされた版（NOT_SUPPORTED + REQUIRES_NEWで登録した生成文書）も見えるようにする（#550）。
      */

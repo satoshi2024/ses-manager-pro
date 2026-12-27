@@ -921,7 +921,7 @@ class TreatmentCompliance1026ApiTest {
         assertThat(new String(pdf, 0, 4, java.nio.charset.StandardCharsets.US_ASCII))
                 .isEqualTo("%PDF");
 
-        // 文書台帳一覧に日本語名で出て、種類で絞れ、保存期間が付く。
+        // 文書台帳一覧に日本語名で出て、種類で絞れる。在職中は保存期限が空（#1520）。
         mockMvc.perform(get("/api/documents")
                         .param("documentType", "HIRING_TREATMENT_STATEMENT"))
                 .andExpect(status().isOk())
@@ -929,7 +929,8 @@ class TreatmentCompliance1026ApiTest {
                         .value("HIRING_TREATMENT_STATEMENT"))
                 .andExpect(jsonPath("$.data.records[0].documentTypeName")
                         .value("雇入れ時の待遇明示書"))
-                .andExpect(jsonPath("$.data.records[0].retentionUntil").exists());
+                .andExpect(jsonPath("$.data.records[0].status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.records[0].retentionUntil").isEmpty());
     }
 
     @Test
