@@ -875,6 +875,49 @@ class ContractComplianceProfileApiTest {
                 contractId);
         assertEquals("FIXED_TERM_PROJECT", row.get("limitation_exemption_type"));
         assertEquals("有期プロジェクトの根拠", row.get("limitation_exemption_basis"));
+
+        // 別の手入力の理由を選んで根拠を空にした場合は400で拒み、保存値は変えない。
+        payload.put("version", 1);
+        payload.put("limitationExemptionType", "LOW_FREQUENCY_WORK");
+        payload.put("limitationExemptionBasis", "");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+        Map<String, Object> afterInvalid = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("FIXED_TERM_PROJECT", afterInvalid.get("limitation_exemption_type"));
+        assertEquals("有期プロジェクトの根拠", afterInvalid.get("limitation_exemption_basis"));
+
+        // 別の手入力の理由を根拠付きで送れば更新できる。
+        payload.put("limitationExemptionBasis", "月8日勤務");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+        Map<String, Object> afterManual = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("LOW_FREQUENCY_WORK", afterManual.get("limitation_exemption_type"));
+        assertEquals("月8日勤務", afterManual.get("limitation_exemption_basis"));
+
+        // 「対象外ではない」（空）で保存したときは手入力の理由を消し、自動判定の理由になる。
+        payload.put("version", 2);
+        payload.put("limitationExemptionType", null);
+        payload.put("limitationExemptionBasis", null);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+        Map<String, Object> afterClear = jdbcTemplate.queryForMap(
+                "SELECT limitation_exemption_type, limitation_exemption_basis "
+                        + "FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("AGE_60_OR_OVER", afterClear.get("limitation_exemption_type"));
+        assertEquals("生年月日（派遣の途中で60歳以上）", afterClear.get("limitation_exemption_basis"));
     }
 
     @Test

@@ -661,22 +661,29 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                                 java.time.LocalDate.now());
         if (automatic != null) {
             if (automatic.duringDispatch()) {
-                // 派遣の途中で60歳・無期になった場合、対象外になる前の期間に付いていた
-                // 手入力の理由（有期プロジェクト等）と根拠は自動の理由で上書きして消さない（#1518）。
-                // assess は自動判定を先に見るため、画面の判定表示は変わらない。
-                com.ses.service.compliance.LimitationExemptionType submitted =
-                        com.ses.service.compliance.LimitationExemptionType.fromCode(type);
-                if (submitted != null && !submitted.automatic()
-                        && dto.getLimitationExemptionBasis() != null
-                        && !dto.getLimitationExemptionBasis().isBlank()) {
-                    return;
-                }
-                com.ses.service.compliance.LimitationExemptionType existingManual =
-                        manualExemption(existing);
-                if (existingManual != null) {
-                    dto.setLimitationExemptionType(existingManual.name());
-                    dto.setLimitationExemptionBasis(existing.getLimitationExemptionBasis());
-                    return;
+                // 派遣の途中で60歳・無期になった場合、画面が自動判定の理由をそのまま送り返したときだけ
+                // 対象外になる前の期間に付いていた手入力の理由（有期プロジェクト等）と根拠を残す（#1518）。
+                // 「対象外ではない」（空）で保存したときは手入力の理由を消し、別の手入力の理由では根拠を求める。
+                if (type != null && !type.isBlank()) {
+                    com.ses.service.compliance.LimitationExemptionType submitted =
+                            com.ses.service.compliance.LimitationExemptionType.fromCode(type);
+                    if (submitted == null) {
+                        throw BusinessException.of(400, "contract.compliance.limitationExemption.reselectRequired");
+                    }
+                    if (!submitted.automatic()) {
+                        if (dto.getLimitationExemptionBasis() == null
+                                || dto.getLimitationExemptionBasis().isBlank()) {
+                            throw BusinessException.of(400, "contract.compliance.limitationExemption.basisRequired");
+                        }
+                        return;
+                    }
+                    com.ses.service.compliance.LimitationExemptionType existingManual =
+                            manualExemption(existing);
+                    if (existingManual != null) {
+                        dto.setLimitationExemptionType(existingManual.name());
+                        dto.setLimitationExemptionBasis(existing.getLimitationExemptionBasis());
+                        return;
+                    }
                 }
             }
             // 自動判定を正として保存する（画面の選択と食い違っても根拠のある値を残す）。
