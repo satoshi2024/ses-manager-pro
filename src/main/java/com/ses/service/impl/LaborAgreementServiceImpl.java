@@ -99,6 +99,11 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             dispatchOfficeMapper.lockById(tenantId(), request.getDispatchOfficeId());
         }
         validate(request);
+        // 登録時に有効期間の開始日が属する年度より先の年度を入れると、翌年度の確認が不要になるため止める（#1519）。
+        if (request.getGeneralWageFiscalYear() != null && request.getValidFrom() != null
+                && request.getGeneralWageFiscalYear() > TreatmentAccess.currentFiscalYear(request.getValidFrom())) {
+            throw BusinessException.of(400, "laborAgreement.error.futureFiscalYear");
+        }
         // #1095: 中身の無い協定を登録させない（消すにも3年かかるため入口で止める）。
         requireComplete(request);
         LaborAgreement agreement = new LaborAgreement();
@@ -177,9 +182,8 @@ public class LaborAgreementServiceImpl implements LaborAgreementService {
             throw BusinessException.of(400, "laborAgreement.error.retentionNotExpired");
         }
         laborAgreementMapper.deleteById(agreement.getId());
-        wageCheckMapper.delete(new LambdaQueryWrapper<LaborAgreementWageCheck>()
-                .eq(LaborAgreementWageCheck::getTenantId, tenantId())
-                .eq(LaborAgreementWageCheck::getLaborAgreementId, agreement.getId()));
+        // t_labor_agreement_wage_check は追記専用のため削除しない。親の協定を論理削除すれば一覧・点検・通知の対象から外れ、
+        // 確認書PDFの保存期限は文書台帳（t_document）と TreatmentFileReferenceProvider で管理される（#1519）。
     }
 
     @Override

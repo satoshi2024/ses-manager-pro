@@ -45,9 +45,11 @@ import com.ses.service.DispatchAnnualReportService;
 import com.ses.service.NotificationService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.compliance.ComplianceWorkerSnapshotWriter;
 import com.ses.service.compliance.InsuranceSubmissionStatus;
-import com.ses.service.compliance.LimitationExemptionType;
 import com.ses.service.compliance.LimitationDateCalculator;
+import com.ses.service.compliance.LimitationExemptionPeriods;
+import com.ses.service.compliance.LimitationExemptionType;
 import com.ses.service.dispatch.DispatchAnnualReportCalculator;
 import com.ses.service.dispatch.DispatchAnnualReportExcelService;
 import com.ses.service.dispatch.DispatchFiscalYear;
@@ -466,13 +468,15 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         // 組織単位が分からず「同じ職場に1年以上派遣見込み」を判定できない人（#1521）
         contracts.stream().filter(c -> activeOn(c, periodEnd))
                 .map(ContractRow::getEngineerId).distinct()
-                .filter(id -> workplaceProspect(contracts, employments, periodEnd, id)
-                        == WorkplaceProspect.UNDECIDED)
                 .forEach(id -> {
+                    WorkplaceProspectResult result = evaluateWorkplaceProspect(
+                            contracts, employments, periodEnd, id);
+                    if (result.prospect() != WorkplaceProspect.UNDECIDED) {
+                        return;
+                    }
+                    Set<Long> undecidedIds = new LinkedHashSet<>(result.undecidedContractIds());
                     List<ContractRow> unknown = contracts.stream()
-                            .filter(c -> c.getEngineerId().equals(id) && c.getWorkplaceId() != null
-                                    && c.getWorkplaceUnitId() == null
-                                    && !StringUtils.hasText(c.getOrganizationUnit()))
+                            .filter(c -> undecidedIds.contains(c.getContractId()))
                             .toList();
                     Missing m = new Missing("MISSING_WORKPLACE_UNIT",
                             "組織単位が無く、同じ職場に1年以上派遣見込みかを判定できない人",
@@ -1516,10 +1520,13 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                 {"LOW_FREQUENCY_WORK", "法第40条の2第1項第3号ロ（日数限定業務）"},
                 {"CHILDCARE_CARE_LEAVE_SUBSTITUTE",
                         "法第40条の2第1項第4号・第5号（育児休業等・介護休業取得者の代替）"}};
+        Map<Long, String> exemptionByWorker = new LinkedHashMap<>();
+        workerContract.forEach((engineerId, contract) ->
+                exemptionByWorker.put(engineerId, exemptionTypeOnJune1(agg, contract)));
         for (String[] reason : reasons) {
-            List<Long> reasonWorkers = workerContract.entrySet().stream()
-                    .filter(e -> reason[0].equals(e.getValue().getLimitationExemptionType()))
-                    .map(Map.Entry::getKey).toList();
+            List<Long> reasonWorkers = workerContract.keySet().stream()
+                    .filter(id -> reason[0].equals(exemptionByWorker.get(id)))
+                    .toList();
             addCountCell(face8, "8.1.exemption." + reason[0] + ".total",
                     "1 ④期間制限の対象外となる労働者派遣に係る派遣労働者の実人数 "
                             + reason[1] + " 計", reasonWorkers, agg);
@@ -1532,6 +1539,27 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                     reasonWorkers.stream().filter(id -> EngineerDispatchEmployment
                             .TERM_FIXED_TERM.equals(termAt(agg, id, agg.june1()))).toList(), agg);
         }
+    }
+
+    /**
+     * 6月1日時点の期間制限の対象外の理由（#1518）。
+     * 無期・60歳以上は派遣情報を保存した時点の値ではなく、6月1日の雇用条件・生年月日から自動で判定する。
+     * 自動の理由が無いときだけ、保存済みの手入力の理由（有期プロジェクト等）を使う。
+     */
+    private String exemptionTypeOnJune1(Aggregation agg, ContractRow contract) {
+        LocalDate start = contract.getStartDate();
+        LocalDate end = contract.getEndDate();
+        LimitationExemptionPeriods.AutomaticExemption automatic = start == null ? null
+                : LimitationExemptionPeriods.automaticAt(
+                        agg.employments().get(contract.getEngineerId()),
+                        contract.getBirthDate(), start, end,
+                        ComplianceWorkerSnapshotWriter.clampToDispatch(start, end, agg.june1()));
+        if (automatic != null) {
+            return automatic.type().name();
+        }
+        LimitationExemptionType manual =
+                LimitationExemptionType.fromCode(contract.getLimitationExemptionType());
+        return manual != null && !manual.automatic() ? manual.name() : null;
     }
 
     private void face9(Aggregation agg, FaceTable table) {
@@ -2320,23 +2348,26 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
     /** 「同じ職場に1年以上派遣見込み」の判定結果（#1521）。 */
     private enum WorkplaceProspect { YES, NO, UNDECIDED }
 
+    private record WorkplaceProspectResult(WorkplaceProspect prospect, List<Long> undecidedContractIds) {
+    }
+
     private boolean sameWorkplaceProspect(Aggregation agg, Long engineerId) {
-        return workplaceProspect(agg.contracts(), agg.employments(), agg.periodEnd(), engineerId)
-                == WorkplaceProspect.YES;
+        return evaluateWorkplaceProspect(agg.contracts(), agg.employments(), agg.periodEnd(), engineerId)
+                .prospect() == WorkplaceProspect.YES;
     }
 
     /**
-     * 同じ職場に1年以上派遣見込みか。雇用契約期間が通算1年以上で、同じ職場（就業事業所と
-     * 組織単位の組）への派遣契約の期間を足して1年以上の人。重なる期間は1回だけ数え、
+     * 同じ職場に1年以上派遣見込みか。雇用契約期間が通算1年以上で、年度末に派遣中の職場
+     * （就業事業所と組織単位の組）への派遣契約の期間を足して1年以上の人。重なる期間は1回だけ数え、
      * 派遣していない期間は足さない。空白が3か月を超えても前の期間は捨てない（初期値。#1521）。
      * 組織単位の分からない契約の扱いしだいで結果が変わる人は、判定できないものとして返す。
      */
-    private WorkplaceProspect workplaceProspect(
+    private WorkplaceProspectResult evaluateWorkplaceProspect(
             List<ContractRow> contracts, Map<Long, List<EngineerDispatchEmployment>> employments,
             LocalDate periodEnd, Long engineerId) {
         EngineerDispatchEmployment employment = employmentAt(employments, engineerId, periodEnd);
         if (employment == null) {
-            return WorkplaceProspect.NO;
+            return new WorkplaceProspectResult(WorkplaceProspect.NO, List.of());
         }
         boolean employmentProspect =
                 EngineerDispatchEmployment.TERM_INDEFINITE.equals(employment.getEmploymentTermType())
@@ -2345,7 +2376,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         && coversOneYear(employment.getContinuousEmploymentStartDate(),
                         employment.getEmploymentEndDate()));
         if (!employmentProspect) {
-            return WorkplaceProspect.NO;
+            return new WorkplaceProspectResult(WorkplaceProspect.NO, List.of());
         }
         List<LimitationDateCalculator.ChainContract> chain = contracts.stream()
                 .filter(c -> c.getEngineerId().equals(engineerId) && c.getWorkplaceId() != null)
@@ -2356,22 +2387,56 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         c.getOrganizationUnit()))
                 .filter(LimitationDateCalculator::isCountable)
                 .toList();
-        boolean undecided = false;
-        for (LimitationDateCalculator.ChainContract target : chain) {
-            List<LimitationDateCalculator.ChainContract> same = chain.stream()
-                    .filter(c -> c == target || LimitationDateCalculator.samePersonalScope(target, c))
-                    .toList();
+        List<LimitationDateCalculator.ChainContract> targets = chain.stream()
+                .filter(c -> !c.start().isAfter(periodEnd) && !c.end().isBefore(periodEnd))
+                .toList();
+        Set<Long> undecidedContractIds = new LinkedHashSet<>();
+        for (LimitationDateCalculator.ChainContract target : targets) {
+            List<LimitationDateCalculator.ChainContract> same = sameScopeContracts(chain, target);
             if (!unitUnknown(target) && totalsOneYear(same)) {
-                return WorkplaceProspect.YES;
+                return new WorkplaceProspectResult(WorkplaceProspect.YES, List.of());
             }
             // 同じ事業所の、組織単位の分からない契約も同じ職場だったとしたら1年に届くか。
-            List<LimitationDateCalculator.ChainContract> possible = chain.stream()
-                    .filter(c -> same.contains(c)
-                            || (unitUnknown(c) && c.workplaceId().equals(target.workplaceId())))
+            List<LimitationDateCalculator.ChainContract> unknownAtWorkplace = chain.stream()
+                    .filter(c -> unitUnknown(c) && c.workplaceId().equals(target.workplaceId()))
                     .toList();
-            undecided |= possible.stream().anyMatch(this::unitUnknown) && totalsOneYear(possible);
+            if (unknownAtWorkplace.isEmpty()) {
+                continue;
+            }
+            boolean targetUndecided;
+            if (!unitUnknown(target)) {
+                List<LimitationDateCalculator.ChainContract> possible = chain.stream()
+                        .filter(c -> same.contains(c) || unknownAtWorkplace.contains(c))
+                        .toList();
+                targetUndecided = totalsOneYear(possible);
+            } else {
+                targetUndecided = totalsOneYear(unknownAtWorkplace)
+                        || chain.stream()
+                        .filter(c -> !unitUnknown(c) && c.workplaceId().equals(target.workplaceId()))
+                        .anyMatch(known -> {
+                            List<LimitationDateCalculator.ChainContract> knownSame =
+                                    sameScopeContracts(chain, known);
+                            List<LimitationDateCalculator.ChainContract> possible = chain.stream()
+                                    .filter(c -> knownSame.contains(c) || unknownAtWorkplace.contains(c))
+                                    .toList();
+                            return totalsOneYear(possible);
+                        });
+            }
+            if (targetUndecided) {
+                unknownAtWorkplace.forEach(c -> undecidedContractIds.add(c.contractId()));
+            }
         }
-        return undecided ? WorkplaceProspect.UNDECIDED : WorkplaceProspect.NO;
+        return !undecidedContractIds.isEmpty()
+                ? new WorkplaceProspectResult(WorkplaceProspect.UNDECIDED, List.copyOf(undecidedContractIds))
+                : new WorkplaceProspectResult(WorkplaceProspect.NO, List.of());
+    }
+
+    private List<LimitationDateCalculator.ChainContract> sameScopeContracts(
+            List<LimitationDateCalculator.ChainContract> chain,
+            LimitationDateCalculator.ChainContract base) {
+        return chain.stream()
+                .filter(c -> c == base || LimitationDateCalculator.samePersonalScope(base, c))
+                .toList();
     }
 
     private boolean unitUnknown(LimitationDateCalculator.ChainContract contract) {

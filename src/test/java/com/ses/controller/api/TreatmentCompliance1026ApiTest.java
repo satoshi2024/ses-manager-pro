@@ -107,6 +107,8 @@ class TreatmentCompliance1026ApiTest {
     @Autowired
     private com.ses.mapper.TreatmentExplanationHistoryMapper explanationHistoryMapper;
     @Autowired
+    private com.ses.mapper.LaborAgreementWageCheckMapper wageCheckMapper;
+    @Autowired
     private com.ses.mapper.ContractMapper contractMapper;
     @Autowired
     private com.ses.service.impl.TreatmentFileReferenceProvider treatmentFileReferenceProvider;
@@ -184,7 +186,7 @@ class TreatmentCompliance1026ApiTest {
         body.put("concludedDate", validFrom.toString());
         body.put("notifiedDate", validFrom.toString());
         body.put("notificationMethod", "社内掲示");
-        body.put("generalWageFiscalYear", validFrom.getYear());
+        body.put("generalWageFiscalYear", com.ses.service.compliance.TreatmentAccess.currentFiscalYear(validFrom));
         body.put("status", "ACTIVE");
         MvcResult result = mockMvc.perform(post("/api/dispatch-management/labor-agreements")
                         .with(asUser(1, "管理者")).with(csrf())
@@ -431,6 +433,10 @@ class TreatmentCompliance1026ApiTest {
 
         recordWageCheck(agreementId, fiscalYear, "BELOW", true, 1, "管理者").andExpect(status().isOk());
         assertThat(wageFindings(contractId)).containsExactly("LABOR_AGREEMENT_WAGE_BELOW");
+        assertThat(complianceRuleEngine.evaluate(contractMapper.selectById(contractId)).stream()
+                .filter(finding -> "LABOR_AGREEMENT_WAGE_BELOW".equals(finding.getCode()))
+                .map(com.ses.dto.compliance.ComplianceFinding::getDueDate).toList())
+                .containsExactly(LocalDate.of(fiscalYear, 3, 31));
 
         recordWageCheck(agreementId, fiscalYear, "EQUAL_OR_ABOVE", true, 1, "管理者")
                 .andExpect(status().isOk())
@@ -720,7 +726,7 @@ class TreatmentCompliance1026ApiTest {
         body.put("concludedDate", validFrom.toString());
         body.put("notifiedDate", validFrom.toString());
         body.put("notificationMethod", "社内掲示");
-        body.put("generalWageFiscalYear", validFrom.getYear());
+        body.put("generalWageFiscalYear", com.ses.service.compliance.TreatmentAccess.currentFiscalYear(validFrom));
         body.put("status", "ACTIVE");
         body.put("version", jdbcTemplate.queryForObject(
                 "SELECT version FROM m_labor_agreement WHERE id=?", Integer.class, agreementId));
@@ -1083,5 +1089,74 @@ class TreatmentCompliance1026ApiTest {
                 mappingId, mappingHash, policyHash,
                 UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(), "seed-approval-1026-" + UUID.randomUUID());
+    }
+
+    @Test
+    void 登録時の一般賃金の年度は開始日が属する年度より先を拒み確認記録は追記専用で協定削除後も残る() throws Exception {
+        // 開始日が2026-04-01（2026年度）に2027年度を入れると400
+        mockMvc.perform(post("/api/dispatch-management/labor-agreements")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(agreementPayload(
+                                LocalDate.of(2026, 4, 1), LocalDate.of(2028, 3, 31), 2027))))
+                .andExpect(status().isBadRequest());
+        // 開始日が2027-01-15（2026年度）に2027年度を入れると400、2026年度なら200
+        mockMvc.perform(post("/api/dispatch-management/labor-agreements")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(agreementPayload(
+                                LocalDate.of(2027, 1, 15), LocalDate.of(2028, 3, 31), 2027))))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/dispatch-management/labor-agreements")
+                        .with(asUser(1, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(agreementPayload(
+                                LocalDate.of(2027, 1, 15), LocalDate.of(2028, 3, 31), 2026))))
+                .andExpect(status().isOk());
+
+        // 有効期間終了から3年以上経過した協定で確認記録を追記専用で確認し、協定削除後も記録が残ることを確認する
+        LocalDate today = LocalDate.now();
+        LocalDate oldFrom = today.minusYears(5);
+        LocalDate oldTo = today.minusYears(3).minusDays(1);
+        long expiredId = createAgreement(oldFrom, oldTo);
+        int oldFiscalYear = com.ses.service.compliance.TreatmentAccess.currentFiscalYear(oldFrom);
+        recordWageCheck(expiredId, oldFiscalYear, "EQUAL_OR_ABOVE", false, 1, "管理者")
+                .andExpect(status().isOk());
+        Long checkId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_labor_agreement_wage_check WHERE labor_agreement_id=?",
+                Long.class, expiredId);
+        com.ses.entity.LaborAgreementWageCheck entity = new com.ses.entity.LaborAgreementWageCheck();
+        entity.setId(checkId);
+        entity.setResult("BELOW");
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> wageCheckMapper.deleteById(checkId));
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> wageCheckMapper.updateById(entity));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/dispatch-management/labor-agreements/" + expiredId)
+                        .with(asUser(1, "管理者")).with(csrf()))
+                .andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT deleted_flag FROM m_labor_agreement WHERE id=?", Integer.class, expiredId))
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT deleted_flag FROM t_labor_agreement_wage_check WHERE id=?", Integer.class, checkId))
+                .isZero();
+    }
+
+    private Map<String, Object> agreementPayload(LocalDate validFrom, LocalDate validTo, int generalWageFiscalYear) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("targetScope", "派遣労働者全員");
+        body.put("validFrom", validFrom.toString());
+        body.put("validTo", validTo.toString());
+        body.put("counterpartyType", "MAJORITY_REPRESENTATIVE");
+        body.put("counterpartyName", "代表者 山田");
+        body.put("concludedDate", validFrom.toString());
+        body.put("notifiedDate", validFrom.toString());
+        body.put("notificationMethod", "社内掲示");
+        body.put("generalWageFiscalYear", generalWageFiscalYear);
+        body.put("status", "ACTIVE");
+        return body;
     }
 }

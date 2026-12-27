@@ -1075,4 +1075,108 @@ class DispatchAnnualReportServiceImplTest {
         jdbcTemplate.update("UPDATE t_contract_compliance_profile SET workplace_unit_id=? "
                 + "WHERE contract_id=?", unitId, contractId);
     }
+
+    @Test
+    void 派遣の途中で60歳になった人が派遣情報を保存し直していなくても事業報告の高齢者に入る() {
+        long workplace = insertWorkplace(customerX, "架空就業事業所1518高齢者");
+        // 途中で60歳になった有期の人（limitation_exemption_type は NULL のまま保存し直していない）
+        long turnedSixty = insertEngineer("架空要員1518途中60歳");
+        jdbcTemplate.update("UPDATE t_engineer SET birth_date='1967-05-01' WHERE id=?", turnedSixty);
+        insertEmployment(turnedSixty, "FIXED_TERM", "2027-01-01", "2027-12-31", "2027-01-01", "2027-12-31", 1);
+        insertContract(turnedSixty, customerX, workplace, "10", "2027-01-01", "2027-12-31");
+
+        // 6月1日時点で59歳の有期の人（古い手入力値 AGE_60_OR_OVER が残っていても対象外に入れない）
+        long underSixty = insertEngineer("架空要員1518未到達");
+        jdbcTemplate.update("UPDATE t_engineer SET birth_date='1967-07-01' WHERE id=?", underSixty);
+        insertEmployment(underSixty, "FIXED_TERM", "2027-01-01", "2027-12-31", "2027-01-01", "2027-12-31", 1);
+        long underSixtyContract = insertContract(underSixty, customerX, workplace, "10", "2027-01-01", "2027-12-31");
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET limitation_exemption_type='AGE_60_OR_OVER' "
+                + "WHERE contract_id=?", underSixtyContract);
+
+        // 60歳未満で手入力の理由（有期プロジェクト）がある有期の人
+        long manual = insertEngineer("架空要員1518手入力理由");
+        jdbcTemplate.update("UPDATE t_engineer SET birth_date='1990-01-01' WHERE id=?", manual);
+        insertEmployment(manual, "FIXED_TERM", "2027-01-01", "2027-12-31", "2027-01-01", "2027-12-31", 1);
+        long manualContract = insertContract(manual, customerX, workplace, "10", "2027-01-01", "2027-12-31");
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile "
+                + "SET limitation_exemption_type='FIXED_TERM_PROJECT', limitation_exemption_basis='有期プロジェクト' "
+                + "WHERE contract_id=?", manualContract);
+
+        // 60歳以上で無期雇用の人（無期雇用が優先されるため高齢者には入れない）
+        long indefiniteSixty = insertIndefinite("架空要員1518無期60歳");
+        jdbcTemplate.update("UPDATE t_engineer SET birth_date='1967-05-01' WHERE id=?", indefiniteSixty);
+        insertContract(indefiniteSixty, customerX, workplace, "10", "2027-01-01", "2027-12-31");
+
+        DispatchAnnualReportDtos.Summary summary = service.summary(officeId, 2026);
+        assertThat(cell(summary, "8.1.exemption.AGE_60_OR_OVER.total")).isEqualTo("1");
+        assertThat(cell(summary, "8.1.exemption.AGE_60_OR_OVER.fixed")).isEqualTo("1");
+        assertThat(cell(summary, "8.1.exemption.AGE_60_OR_OVER.indefinite")).isEqualTo("0");
+        assertThat(cell(summary, "8.1.exemption.FIXED_TERM_PROJECT.total")).isEqualTo("1");
+        assertThat(cell(summary, "8.1.exemption.FIXED_TERM_PROJECT.fixed")).isEqualTo("1");
+    }
+
+    @Test
+    void 終わった過去の就業先の組織単位が無くても今の就業先で判定でき不足にも混ぜない() {
+        long oldNoUnitWorkplace = insertWorkplace(customerX, "架空旧就業先1521無単位");
+        jdbcTemplate.update("UPDATE m_workplace SET organization_unit=NULL WHERE id=?", oldNoUnitWorkplace);
+        long oldWithUnitWorkplace = insertWorkplace(customerX, "架空旧就業先1521有単位");
+        long oldUnit = insertUnit(oldWithUnitWorkplace, "架空旧課1521");
+        long currentWorkplace = insertWorkplace(customerY, "架空現就業先1521有単位");
+        long currentUnit = insertUnit(currentWorkplace, "架空現課1521");
+        long currentNoUnitWorkplace = insertWorkplace(customerY, "架空現就業先1521無単位");
+        jdbcTemplate.update("UPDATE m_workplace SET organization_unit=NULL WHERE id=?", currentNoUnitWorkplace);
+        long currentMixedWorkplace = insertWorkplace(customerY, "架空現就業先1521混在");
+        jdbcTemplate.update("UPDATE m_workplace SET organization_unit=NULL WHERE id=?", currentMixedWorkplace);
+        long currentMixedUnit = insertUnit(currentMixedWorkplace, "架空混在課1521");
+
+        int baseProspect = Integer.parseInt(
+                cell(summaryWithManual(), "2.1.indefinite.over1yProspect"));
+
+        // 1) 旧就業先（組織単位なし）が終わっており、今の就業先（組織単位あり）は6か月 → 不足なし・確定可・人数は増えない
+        long case1 = insertIndefinite("架空要員1521旧無単位");
+        insertContract(case1, customerX, oldNoUnitWorkplace, "10", "2021-04-01", "2022-09-30");
+        long case1Current = insertContract(case1, customerY, currentWorkplace, "10", "2026-12-01", "2027-05-31");
+        setUnit(case1Current, currentUnit);
+        fillZeroMonths(case1, case1Current, "2026-12", "2027-03");
+
+        DispatchAnnualReportDtos.Summary afterCase1 = service.summary(officeId, 2026);
+        assertThat(afterCase1.getMissing()).noneMatch(m -> "MISSING_WORKPLACE_UNIT".equals(m.getKind()));
+        assertThat(afterCase1.isConfirmable()).isTrue();
+        assertThat(Integer.parseInt(cell(afterCase1, "2.1.indefinite.over1yProspect"))).isEqualTo(baseProspect);
+
+        // 2) 旧就業先（組織単位あり・1年以上）が終わっていても、今の就業先が6か月なら人数は増えない
+        long case2 = insertIndefinite("架空要員1521旧有単位");
+        long case2Old = insertContract(case2, customerX, oldWithUnitWorkplace, "10", "2021-04-01", "2022-09-30");
+        setUnit(case2Old, oldUnit);
+        long case2Current = insertContract(case2, customerY, currentWorkplace, "10", "2026-12-01", "2027-05-31");
+        setUnit(case2Current, currentUnit);
+
+        assertThat(Integer.parseInt(cell(service.summary(officeId, 2026), "2.1.indefinite.over1yProspect")))
+                .isEqualTo(baseProspect);
+
+        // 3) 旧就業先も今の就業先も組織単位が無いとき、不足には今の契約だけを出す
+        long case3 = insertIndefinite("架空要員1521両方無単位");
+        long case3Old = insertContract(case3, customerX, oldNoUnitWorkplace, "10", "2021-04-01", "2022-09-30");
+        long case3Current = insertContract(case3, customerY, currentNoUnitWorkplace, "10", "2026-04-01", "2027-06-30");
+
+        // 4) 今の就業先の前の契約には組織単位があり、年度末に派遣中の契約に組織単位が無いときも今の契約を出す
+        long case4 = insertIndefinite("架空要員1521現契約無単位");
+        long case4Earlier = insertContract(case4, customerY, currentMixedWorkplace, "10", "2026-04-01", "2026-11-30");
+        setUnit(case4Earlier, currentMixedUnit);
+        long case4Current = insertContract(case4, customerY, currentMixedWorkplace, "10", "2026-12-01", "2027-07-31");
+
+        DispatchAnnualReportDtos.Summary summary = service.summary(officeId, 2026);
+        List<DispatchAnnualReportDtos.Missing> unitMissing = summary.getMissing().stream()
+                .filter(m -> "MISSING_WORKPLACE_UNIT".equals(m.getKind()))
+                .toList();
+        assertThat(unitMissing)
+                .extracting(DispatchAnnualReportDtos.Missing::getEngineerId,
+                        DispatchAnnualReportDtos.Missing::getContractId)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple(case3, case3Current),
+                        org.assertj.core.groups.Tuple.tuple(case4, case4Current));
+        assertThat(unitMissing.stream().filter(m -> Long.valueOf(case3).equals(m.getEngineerId()))
+                .findFirst().orElseThrow().getDetail())
+                .doesNotContain("契約ID " + case3Old);
+    }
 }

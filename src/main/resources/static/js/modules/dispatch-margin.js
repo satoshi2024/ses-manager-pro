@@ -518,7 +518,13 @@ const DispatchMargin = (function () {
                     Toast.error(res.message || t('common.msg.saveFail'));
                 }
             },
-            error: function (err) { Toast.error(errorMessage(err)); }
+            error: function (err) {
+                Toast.error(errorMessage(err));
+                if (err && err.status === 409) {
+                    publicationModal && publicationModal.hide();
+                    loadSnapshots();
+                }
+            }
         });
     }
 
@@ -545,7 +551,12 @@ const DispatchMargin = (function () {
                         Toast.error(res.message || t('common.msg.deleteFail'));
                     }
                 },
-                error: function (err) { Toast.error(errorMessage(err)); }
+                error: function (err) {
+                    Toast.error(errorMessage(err));
+                    if (err && err.status === 409) {
+                        loadSnapshots();
+                    }
+                }
             });
         });
     }

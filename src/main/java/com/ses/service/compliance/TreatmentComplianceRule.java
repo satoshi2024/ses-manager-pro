@@ -98,7 +98,7 @@ public class TreatmentComplianceRule extends AbstractComplianceRule {
         if (current == LaborAgreementWageYear.Status.BELOW) {
             findings.add(finding(context, CODE_WAGE_BELOW, contract.getId(),
                     "AGREEMENT:" + agreement.getId() + ":" + currentYear,
-                    LocalDate.of(currentYear, 4, 1), String.valueOf(currentYear)));
+                    LocalDate.of(currentYear, 3, 31), String.valueOf(currentYear)));
         } else if (current != LaborAgreementWageYear.Status.CONFIRMED) {
             findings.add(finding(context, CODE_WAGE_YEAR_STALE, contract.getId(),
                     "AGREEMENT:" + agreement.getId() + ":" + currentYear,
