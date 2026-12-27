@@ -1859,7 +1859,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         snapshot.setManualJson(writeJson(agg.manual()));
         snapshot.setAdjustmentJson(writeJson(agg.adjustments()));
         snapshot.setLayoutJson(writeJson(layoutRows(agg.formYear())));
-        snapshot.setSourceHash(sourceHash(agg));
+        snapshot.setSourceHash(sourceHash(agg, true));
         snapshot.setConfirmedBy(SecurityUtils.currentUserId());
         snapshot.setConfirmedByName(SecurityUtils.currentUsername());
         snapshot.setConfirmedAt(LocalDateTime.now(clock));
@@ -1978,7 +1978,12 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         dto.setConfirmedAt(snapshot.getConfirmedAt() == null ? null
                 : snapshot.getConfirmedAt().format(CONFIRMED_AT_FORMAT));
         // 確定後に元の記録が変わったら知らせる。確定した数字は変えない。
-        dto.setSourceChanged(agg != null && !snapshot.getSourceHash().equals(sourceHash(agg)));
+        // #1531: #1521 で組織単位をhashへ足す前の確定版は旧計算式で保存されている。
+        // 版を上げただけで「変わっています」と出さないよう、旧計算式でも照合する。
+        // 旧版は組織単位の変更だけは検知できない（確定時に記録していないため）。
+        dto.setSourceChanged(agg != null
+                && !snapshot.getSourceHash().equals(sourceHash(agg, true))
+                && !snapshot.getSourceHash().equals(sourceHash(agg, false)));
         dto.setFaces(excelService.readFaces(snapshot.getCellsJson()));
         return dto;
     }
@@ -1987,7 +1992,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
      * 元データのhash。契約・雇用条件・実績・賃金・記録・関係派遣先の時間・手入力・手修正が
      * 変われば変わる。集計で新しい項目を読むときは、ここにも足す。
      */
-    private String sourceHash(Aggregation agg) {
+    private String sourceHash(Aggregation agg, boolean includeOrganizationUnit) {
         StringBuilder sb = new StringBuilder();
         sb.append(agg.office().getId()).append('|').append(agg.fiscalYear()).append('|')
                 .append(agg.formYear()).append('|').append(plain(taxRatePercent())).append('\n');
@@ -2000,7 +2005,7 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
                         .append(c.getLimitationExemptionType()).append('|')
                         .append(c.getContractDate()).append('|')
                         .append(c.getWorkplaceUnitId()).append('|')
-                        .append(c.getOrganizationUnit()).append('|')
+                        .append(includeOrganizationUnit ? c.getOrganizationUnit() + "|" : "")
                         .append(c.getWorkplaceName()).append('|')
                         .append(c.getCustomerName()).append('|')
                         .append(c.getCustomerAddress()).append('|')
