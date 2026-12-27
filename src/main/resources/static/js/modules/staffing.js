@@ -290,6 +290,7 @@ window.SES_staffing = (function () {
     let boardProjectId = null;
     let boardColumns = [];   // [{positionId, positionNo, roleName, requiredCount, filledCount, status, allocations:[card]}]
     let boardEngineerNameById = {};
+    let boardAllocatable = false;   // 配置のボタンとドラッグを出してよいか（#1505）
 
     function initProjectBoard(projectId) {
         boardProjectId = projectId;
@@ -315,6 +316,10 @@ window.SES_staffing = (function () {
     }
 
     function renderBoard(data) {
+        // 押すと404になる操作を出さないため、サーバーの判定に合わせてボタンを出し分ける（#1505）
+        const operable = data.operable === true;
+        boardAllocatable = data.allocatable === true;
+        $('#position-board-add').toggleClass('d-none', !operable);
         boardColumns = (data.columns || []).map(function (col) {
             return {
                 positionId: col.position.id,
@@ -349,9 +354,9 @@ window.SES_staffing = (function () {
                 '    <span class="badge bg-info text-dark">' + t('staffing.board.filledCount', '充足') + ' ' + (col.filledCount || 0) + '/' + (col.requiredCount || 0) + '</span>' +
                 '  </div>' +
                 '  <div class="d-flex gap-1">' +
-                '    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" data-action="add-allocation" data-position-id="' + col.positionId + '" title="' + t('staffing.timeline.add', '配置追加') + '"><i class="bi bi-person-plus"></i></button>' +
-                '    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" data-action="edit-position" data-position-id="' + col.positionId + '" title="' + t('staffing.board.positionEdit', '編集') + '"><i class="bi bi-pencil"></i></button>' +
-                '    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" data-action="delete-position" data-position-id="' + col.positionId + '" title="' + t('staffing.board.positionDelete', '削除') + '"><i class="bi bi-trash"></i></button>' +
+                (boardAllocatable ? '    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" data-action="add-allocation" data-position-id="' + col.positionId + '" title="' + t('staffing.timeline.add', '配置追加') + '"><i class="bi bi-person-plus"></i></button>' : '') +
+                (operable ? '    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" data-action="edit-position" data-position-id="' + col.positionId + '" title="' + t('staffing.board.positionEdit', '編集') + '"><i class="bi bi-pencil"></i></button>' +
+                '    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" data-action="delete-position" data-position-id="' + col.positionId + '" title="' + t('staffing.board.positionDelete', '削除') + '"><i class="bi bi-trash"></i></button>' : '') +
                 '  </div>' +
                 '</div>';
             const $body = $('<div>').addClass('card-body p-2 staff-drop-column').attr('data-position-id', col.positionId).css('min-height', '90px');
@@ -371,23 +376,38 @@ window.SES_staffing = (function () {
         bindCardDrag();
     }
 
-    /** 配置カード要素（actualはドラッグ不可）。 */
+    /** 範囲外の要員の配置カード。期間だけを出し、操作はできない（#1505）。 */
+    function outOfScopeCardElement(alloc) {
+        return $('<div>')
+            .addClass('staff-alloc-card border rounded p-2 mb-1 small bg-dark bg-opacity-50')
+            .attr('draggable', 'false')
+            .append(
+                '<div class="text-muted fw-bold">' + SES.escapeHtml(t('staffing.board.outOfScopeEngineer', '他組織の要員')) + '</div>' +
+                '<div class="text-muted">' + SES.escapeHtml(alloc.startDate || '—') + ' 〜 ' + SES.escapeHtml(alloc.endDate || t('staffing.board.openEnd', '未定')) + '</div>'
+            );
+    }
+
+    /** 配置カード要素（actualと、配置を変更できない案件ではドラッグ不可）。 */
     function cardElement(alloc) {
+        if (alloc.outOfScope) {
+            return outOfScopeCardElement(alloc);
+        }
         const isActual = alloc.sourceContractId != null;
+        const editable = boardAllocatable && !isActual;
         const isDraft = alloc.status === STATUS_DRAFT;
         const statusClass = isActual ? 'bg-success' : (isDraft ? 'bg-warning text-dark' : 'bg-primary');
         const statusLabel = isActual ? t('staffing.timeline.actual', '実績') : (isDraft ? t('staffing.timeline.draft', '下書き') : t('staffing.timeline.plan', '計画'));
         const approval = approvalBadge(alloc);
-        const btnApproval = btnRequestApproval(alloc, 'staff-alloc-request-approval');
-        const btnEdit = isActual ? '' :
+        const btnApproval = editable ? btnRequestApproval(alloc, 'staff-alloc-request-approval') : '';
+        const btnEdit = !editable ? '' :
             '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 staff-alloc-edit" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.edit', '編集') + '"><i class="bi bi-pencil"></i></button>';
-        const btnConfirm = isActual || !isDraft ? '' :
+        const btnConfirm = !editable || !isDraft ? '' :
             '<button type="button" class="btn btn-sm btn-outline-success py-0 px-1 staff-alloc-confirm" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.confirm', '確定') + '"><i class="bi bi-check-lg"></i></button>';
-        const btnDiscard = isActual ? '' :
+        const btnDiscard = !editable ? '' :
             '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 staff-alloc-discard" data-alloc-id="' + alloc.id + '" title="' + t('staffing.timeline.discard', '破棄') + '"><i class="bi bi-x-lg"></i></button>';
         return $('<div>')
             .addClass('staff-alloc-card border rounded p-2 mb-1 small bg-dark bg-opacity-50')
-            .attr('draggable', isActual ? 'false' : 'true')
+            .attr('draggable', editable ? 'true' : 'false')
             .attr('data-alloc-id', alloc.id)
             .attr('data-engineer-id', alloc.engineerId)
             .attr('data-position-id', alloc.positionId != null ? alloc.positionId : '')

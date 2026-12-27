@@ -43,7 +43,7 @@
     <!-- Additional CSS from specific pages -->
     <th:block layout:fragment="page-css"></th:block>
 </head>
-<body>
+<body th:attr="data-allowed-menus=${allowedMenus == null ? '' : #strings.listJoin(allowedMenus, ',')}">
     
     <!-- Toast Notification Container（#903: ヘッダーの操作を隠さないよう、top は common.css で
          ヘッダー高さ＋8px に置く。z-index 1060 はモーダル 1055 より上なので、モーダル表示中でも見える） -->

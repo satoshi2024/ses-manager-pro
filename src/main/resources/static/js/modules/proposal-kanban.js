@@ -348,7 +348,7 @@ function loadSelectOptions() {
             if (current) select.val(current);
         }
     });
-    $.get('/api/projects/options', function(res) {
+    $.get('/api/projects/options?scope=viewable', function(res) {
         if(res.code === 200 && res.data) {
             const select = $('#prop-projectId');
             const current = select.val();
@@ -394,6 +394,29 @@ function renderKanbanBoard(data) {
     updateBadgeCounts();
 }
 
+/** 成約後の案内。契約の画面を開けない人には、移動を勧めず作成したことだけを伝える（#1508）。 */
+function showWonDialog() {
+    if (!SES.menu.can('contract')) {
+        return Swal.fire({
+            title: SES.i18n.t('js.kanban.won.title'),
+            text: SES.i18n.t('js.kanban.won.created'),
+            icon: 'success'
+        });
+    }
+    return Swal.fire({
+        title: SES.i18n.t('js.kanban.won.title'),
+        text: SES.i18n.t('js.kanban.won.text'),
+        icon: 'success',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('js.kanban.won.confirm'),
+        cancelButtonText: SES.i18n.t('js.kanban.won.cancel')
+    }).then((result) => {
+        if (result.isConfirmed) {
+            window.location.href = '/contract/list';
+        }
+    });
+}
+
 function createKanbanCard(item) {
     const scoreColor = item.aiMatchScore >= 80 ? 'text-success' : (item.aiMatchScore >= 60 ? 'text-warning' : 'text-danger');
     const scoreIcon = 'bi-robot';
@@ -415,7 +438,7 @@ function createKanbanCard(item) {
             ${item.nextInterviewAt ? `<div class="kanban-card-subtitle mb-2 small text-info">
                 <i class="bi bi-calendar-event me-1"></i>${SES.escapeHtml(SES.i18n.t('interview.next', '次の面談'))}: ${SES.escapeHtml(String(item.nextInterviewAt).replace('T', ' ').substring(0, 16))}
             </div>` : ''}
-            <div class="mb-2"><a class="small" href="/interview/list?subjectType=PROPOSAL&subjectId=${item.id}" onclick="event.stopPropagation()">${SES.escapeHtml(SES.i18n.t('interview.register', '面談を登録'))}</a></div>
+            ${SES.menu.can('interview') ? `<div class="mb-2"><a class="small" href="/interview/list?subjectType=PROPOSAL&subjectId=${item.id}" onclick="event.stopPropagation()">${SES.escapeHtml(SES.i18n.t('interview.register', '面談を登録'))}</a></div>` : ''}
             
             <div class="kanban-card-meta">
                 <span class="kanban-card-price">¥${item.proposedUnitPrice != null ? item.proposedUnitPrice.toLocaleString() : '---'}</span>
@@ -433,10 +456,10 @@ function createKanbanCard(item) {
                         onclick="event.stopPropagation(); openSkillSheetModal(${item.id})">
                     <i class="bi bi-file-earmark-person"></i>
                 </button>
-                <button class="btn btn-sm btn-link text-warning p-0 ms-2 tap-target-32" title="${SES.i18n.t('quotation.btn.new', '見積作成')}"
+                ${SES.menu.can('quotation') ? `<button class="btn btn-sm btn-link text-warning p-0 ms-2 tap-target-32" title="${SES.i18n.t('quotation.btn.new', '見積作成')}"
                         onclick="event.stopPropagation(); location.href='/quotation?fromProposal=${item.id}'">
                     <i class="bi bi-file-earmark-ruled"></i>
-                </button>
+                </button>` : ''}
             </div>
         </div>
     `;
@@ -534,18 +557,7 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
                 if (isWon) {
                     // 契約ドラフトはサーバー側(成約と同一トランザクション)で自動生成済み。
                     // クライアントからの契約作成は行わず、確認導線のみ提示する。
-                    futureChecked.then(() => Swal.fire({
-                        title: SES.i18n.t('js.kanban.won.title'),
-                        text: SES.i18n.t('js.kanban.won.text'),
-                        icon: 'success',
-                        showCancelButton: true,
-                        confirmButtonText: SES.i18n.t('js.kanban.won.confirm'),
-                        cancelButtonText: SES.i18n.t('js.kanban.won.cancel')
-                    })).then((result) => {
-                        if (result.isConfirmed) {
-                            window.location.href = '/contract/list';
-                        }
-                    });
+                    futureChecked.then(showWonDialog);
                 } else {
                     Toast.success(SES.i18n.t('js.kanban.status.update').replace('{0}', SES.i18n.e('proposalStatus', newStatus)));
                 }
@@ -765,18 +777,7 @@ function changeProposalStatusFromModal(statusChange, method) {
                     ? SES.interview.confirmCancelFuture('PROPOSAL', statusChange.proposalId) : Promise.resolve();
                 if (statusChange.to === '成約') {
                     // 契約ドラフトはサーバー側で自動生成済み。ドラッグ時と同じ確認導線を出す。
-                    futureChecked.then(() => Swal.fire({
-                        title: SES.i18n.t('js.kanban.won.title'),
-                        text: SES.i18n.t('js.kanban.won.text'),
-                        icon: 'success',
-                        showCancelButton: true,
-                        confirmButtonText: SES.i18n.t('js.kanban.won.confirm'),
-                        cancelButtonText: SES.i18n.t('js.kanban.won.cancel')
-                    })).then((result) => {
-                        if (result.isConfirmed) {
-                            window.location.href = '/contract/list';
-                        }
-                    });
+                    futureChecked.then(showWonDialog);
                 }
             } else {
                 Toast.error(res.message || SES.i18n.t('js.kanban.error.update'));

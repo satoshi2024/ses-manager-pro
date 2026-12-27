@@ -61,6 +61,9 @@ class ProposalApiControllerTest {
     @MockitoBean
     private com.ses.service.FileStorageService fileStorageService;
 
+    @MockitoBean
+    private com.ses.service.security.ProjectAccessService projectAccessService;
+
     @BeforeEach
     void allowFullOrganizationScope() {
         when(organizationScopeService.hasFullAccess()).thenReturn(true);

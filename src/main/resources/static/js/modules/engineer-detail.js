@@ -1119,7 +1119,7 @@ function loadEngineerLifecycleCases(engineerId) {
                                 <span class="small font-monospace">${SES.escapeHtml(c.caseNo)}</span>
                                 <div class="text-muted" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('engineer.lifecycle.anchorDate'))}: ${SES.escapeHtml(c.anchorDate || '-')}</div>
                             </div>
-                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2 text-nowrap flex-shrink-0 ms-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>
+                            ${SES.menu.can('lifecycle') ? `<a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2 text-nowrap flex-shrink-0 ms-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>` : ''}
                         </li>
                     `;
                 });

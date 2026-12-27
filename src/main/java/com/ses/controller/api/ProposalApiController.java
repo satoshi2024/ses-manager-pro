@@ -42,6 +42,7 @@ public class ProposalApiController {
     private final com.ses.service.security.DataScopeService dataScopeService;
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final com.ses.service.security.CrmScopeService crmScopeService;
+    private final com.ses.service.security.ProjectAccessService projectAccessService;
 
     /** 主担当表示用（#210）。未配線の場合は旧列のまま使う。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -130,10 +131,10 @@ public class ProposalApiController {
     @PostMapping
     public ApiResult<Boolean> save(@Valid @RequestBody Proposal proposal) {
         com.ses.common.util.EntityProtectUtil.protectForCreate(proposal);
-        // 参照する要員・案件が担当スコープ内であることを検証する（担当外ID参照の登録IDOR防止 / R3R-32）。
+        // 要員は担当スコープ内、案件は見てよい案件（社内で共有。#1505）であることを検証する（登録IDOR防止 / R3R-32）。
         if (dataScopeService.isScoped()) {
             if (proposal.getEngineerId() != null) dataScopeService.assertAllowedEngineer(proposal.getEngineerId());
-            if (proposal.getProjectId() != null) dataScopeService.assertAllowedProject(proposal.getProjectId());
+            if (proposal.getProjectId() != null) projectAccessService.assertViewable(proposal.getProjectId());
         }
         validateSourceOpportunity(proposal);
         return ApiResult.success(proposalService.save(proposal));
@@ -149,7 +150,7 @@ public class ProposalApiController {
         }
         if (dataScopeService.isScoped()) {
             if (proposal.getEngineerId() != null) dataScopeService.assertAllowedEngineer(proposal.getEngineerId());
-            if (proposal.getProjectId() != null) dataScopeService.assertAllowedProject(proposal.getProjectId());
+            if (proposal.getProjectId() != null) projectAccessService.assertViewable(proposal.getProjectId());
         }
         validateSourceOpportunity(proposal);
         com.ses.common.util.EntityProtectUtil.protectForUpdate(proposal);
@@ -234,19 +235,13 @@ public class ProposalApiController {
             @RequestParam(required = false) Long customerId,
             @RequestParam(required = false) Long excludeId) {
         
-        Long targetCustomerId = customerId;
-        if (targetCustomerId == null && projectId != null) {
-            Project project = projectService.getById(projectId);
-            if (project != null) {
-                targetCustomerId = project.getCustomerId();
-            }
+        if (customerId != null) {
+            return ApiResult.success(proposalService.findActiveDuplicates(engineerId, customerId, excludeId));
         }
-        
-        if (targetCustomerId == null) {
+        if (projectId == null) {
             return ApiResult.success(java.util.Collections.emptyList());
         }
-
-        return ApiResult.success(proposalService.findActiveDuplicates(engineerId, targetCustomerId, excludeId));
+        return ApiResult.success(proposalService.findActiveDuplicatesForProject(engineerId, projectId, excludeId));
     }
 
     /** 提案メール変数の解決に使う任意依存（#1172）。未配線sliceでは該当変数が空になり、送信前に止まる。 */

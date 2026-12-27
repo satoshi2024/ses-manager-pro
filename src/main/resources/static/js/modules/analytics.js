@@ -258,8 +258,8 @@ function renderBenchTable(list) {
                 <td class="py-3 text-muted small text-nowrap">${salesStr}</td>
                 <td class="px-4 py-3 text-end text-nowrap">
                     <div class="btn-group btn-group-sm" role="group">
-                        <a href="/engineer/detail?id=${engineerId}" class="btn btn-outline-secondary border-secondary text-nowrap"><i class="bi bi-eye me-1"></i>${SES.i18n.t('common.btn.detail')}</a>
-                        <a href="/ai/matching?engineerId=${engineerId}" class="btn btn-outline-info text-info border-info text-nowrap"><i class="bi bi-robot me-1"></i>${SES.i18n.t('analytics.btn.matching')}</a>
+                        ${SES.menu.can('engineer') ? `<a href="/engineer/detail?id=${engineerId}" class="btn btn-outline-secondary border-secondary text-nowrap"><i class="bi bi-eye me-1"></i>${SES.i18n.t('common.btn.detail')}</a>` : ''}
+                        ${SES.menu.can('ai') ? `<a href="/ai/matching?engineerId=${engineerId}" class="btn btn-outline-info text-info border-info text-nowrap"><i class="bi bi-robot me-1"></i>${SES.i18n.t('analytics.btn.matching')}</a>` : ''}
                     </div>
                 </td>
             </tr>

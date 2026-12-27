@@ -87,7 +87,9 @@ public interface InterviewService {
     }
 
     record ParticipantDto(Long id, String participantType, Long participantId, String displayName,
-                          String email, boolean external) {
+                          String email, boolean external,
+                          /** 退社済みで、面談の日が退職日より後のときの退職日（#1510）。それ以外はnull。 */
+                          LocalDate resignedAt) {
     }
 
     record InterviewDto(Long id, String subjectType, Long subjectId, String kind, Integer roundNo,
@@ -96,7 +98,9 @@ public interface InterviewService {
                         String meetingUrl, String status, Long organizerUserId, String internalMemo,
                         String resultMemo, String calendarUid, Integer calendarSequence, Integer version,
                         List<ParticipantDto> participants, List<String> warnings,
-                        Long lastMailDeliveryId, String lastMailStatus, String subjectName, String organizerName) {
+                        Long lastMailDeliveryId, String lastMailStatus, String subjectName, String organizerName,
+                        /** 対象の要員が退社済みで、面談の日が退職日より後のときの退職日（#1510）。それ以外はnull。 */
+                        LocalDate subjectResignedAt) {
     }
 
     record SubjectOption(Long id, String name) {

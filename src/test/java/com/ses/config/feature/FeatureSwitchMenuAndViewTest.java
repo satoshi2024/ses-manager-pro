@@ -90,7 +90,8 @@ class FeatureSwitchMenuAndViewTest {
                 "hr", null, List.of(new SimpleGrantedAuthority("ROLE_HR")));
         when(authorizationService.isAllowed(hr, "lifecycle.view")).thenReturn(true);
         when(authorizationService.isAllowed(hr, "invoice.view")).thenReturn(true);
-        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider));
 
         ReflectionTestUtils.setField(advice, "featureSwitchesProvider", provider(enabledOnly(Feature.NF03)));
         assertThat(advice.allowedMenus(hr, new org.springframework.mock.web.MockHttpServletRequest())).containsExactly("invoice");
@@ -108,7 +109,7 @@ class FeatureSwitchMenuAndViewTest {
         assertThat(childOff.disabledFeatures()).containsExactly("nf03-certification-pii");
         assertThat(childOff.allowedMenus(admin(), new org.springframework.mock.web.MockHttpServletRequest())).containsExactlyElementsOf(ALL_MENU_KEYS);
 
-        GlobalControllerAdvice withoutSwitches = new GlobalControllerAdvice(null, null);
+        GlobalControllerAdvice withoutSwitches = new GlobalControllerAdvice(null, null, null);
         assertThat(withoutSwitches.disabledFeatures()).isEmpty();
         ReflectionTestUtils.setField(withoutSwitches, "featureSwitchesProvider", provider(null));
         assertThat(withoutSwitches.disabledFeatures()).isEmpty();
@@ -128,7 +129,8 @@ class FeatureSwitchMenuAndViewTest {
         when(authorizationProvider.getIfAvailable()).thenReturn(authorizationService);
         UsernamePasswordAuthenticationToken privacyAdmin = admin();
         when(authorizationService.isAllowed(privacyAdmin, "privacy.hold.view")).thenReturn(true);
-        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider));
 
         ReflectionTestUtils.setField(advice, "featureSwitchesProvider", provider(enabledOnly(Feature.NF10)));
         assertThat(advice.privacyHoldMenuAllowed(privacyAdmin)).isFalse();
@@ -177,8 +179,13 @@ class FeatureSwitchMenuAndViewTest {
         ObjectProvider<AuthorizationService> authorizationProvider = mock(ObjectProvider.class);
         MenuCacheService menuCache = mock(MenuCacheService.class);
         when(menuProvider.getIfAvailable()).thenReturn(menuCache);
-        when(menuCache.getAllMenuKeys()).thenReturn(ALL_MENU_KEYS);
-        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider);
+        when(menuCache.getAllMenus()).thenReturn(ALL_MENU_KEYS.stream().map(key -> menu(key, "/api/dashboard")).toList());
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        when(authorizationService.isAllowed(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+        when(authorizationProvider.getIfAvailable()).thenReturn(authorizationService);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider));
         ReflectionTestUtils.setField(advice, "featureSwitchesProvider", provider(switches));
         return advice;
     }
@@ -192,6 +199,7 @@ class FeatureSwitchMenuAndViewTest {
         Menu menu = new Menu();
         menu.setMenuKey(key);
         menu.setApiPrefix(apiPrefix);
+        menu.setPathPrefix("/" + key);
         return menu;
     }
 }

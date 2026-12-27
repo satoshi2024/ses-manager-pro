@@ -74,7 +74,7 @@
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('resumeIngestion.js.action.review', 'レビュー'))}</a>` : ''}
                         ${row.status === '失敗' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('mailIngestion.manualEntry', '手入力で登録'))}</a>` : ''}
                         ${(row.status === '失敗' || (row.status === '抽出中' && isStaleParsing(row))) ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">${SES.escapeHtml(t('resumeIngestion.reparse', '再解析'))}</button>` : ''}
-                        ${row.status === '確定済' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(t('resumeIngestion.js.action.engineerDetail', '要員詳細'))}</a>` : ''}
+                        ${row.status === '確定済' && row.convertedEngineerId && SES.menu.can('engineer') ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(t('resumeIngestion.js.action.engineerDetail', '要員詳細'))}</a>` : ''}
                     </div>
 </td>
                 </tr>
@@ -844,8 +844,14 @@
                             headers: SES.csrf.header(),
                             success: function (res) {
                                 if (res.code === 200) {
-                                    Toast.success(t('resumeIngestion.js.confirmed', '確定しました。要員画面へ移動します。'));
-                                    setTimeout(() => location.href = '/engineer/detail?id=' + encodeURIComponent(res.data), 2000);
+                                    // 行き先を開けない人は移動させず、今の画面を読み直す（#1508）
+                                    if (SES.menu.can('engineer')) {
+                                        Toast.success(t('resumeIngestion.js.confirmed', '確定しました。要員画面へ移動します。'));
+                                        setTimeout(() => location.href = '/engineer/detail?id=' + encodeURIComponent(res.data), 2000);
+                                    } else {
+                                        Toast.success(t('resumeIngestion.js.confirmedOnly', '確定しました。'));
+                                        setTimeout(() => location.reload(), 2000);
+                                    }
                                 } else {
                                     Toast.error(res.message || t('resumeIngestion.js.confirmFailed', '確定に失敗しました。'));
                                 }

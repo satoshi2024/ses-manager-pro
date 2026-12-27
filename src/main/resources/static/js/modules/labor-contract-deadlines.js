@@ -65,11 +65,12 @@
             const cooling = item.coolingNeedsConfirmation
                 ? '<span class="badge bg-warning text-dark">'
                     + esc(t('laborDeadline.coolingNeedsConfirmation', '確認が必要')) + '</span>' : '-';
-            const person = item.candidateId
-                ? '<a href="/candidate/detail?id=' + item.candidateId + '">'
-                    + esc(item.candidateName || '-') + '</a>'
-                : '<a href="/engineer/detail?id=' + item.engineerId + '">'
-                    + esc(item.engineerName) + '</a>';
+            // 行き先の画面を開けない閲覧者には、氏名だけを出す（#1508）
+            const personName = esc((item.candidateId ? item.candidateName : item.engineerName) || '-');
+            const personUrl = item.candidateId
+                ? (SES.menu.can('candidate') ? '/candidate/detail?id=' + item.candidateId : null)
+                : (SES.menu.can('engineer') ? '/engineer/detail?id=' + item.engineerId : null);
+            const person = personUrl ? '<a href="' + personUrl + '">' + personName + '</a>' : personName;
             let row = '<tr' + (item.overdue ? ' class="labor-deadline-overdue"' : '') + '>'
                 + '<td class="px-3 py-2 small">' + person + overdue + '</td>'
                 + '<td class="py-2 small">' + esc(item.contractEndDate || '-') + '</td>'

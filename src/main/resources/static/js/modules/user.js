@@ -423,17 +423,21 @@ function loadMenus() {
 
 function loadRoleMenus() {
     const role = $('#permissionRole').val();
-    $.ajax({
-        url: '/api/role-menus',
-        method: 'GET',
-        data: { role: role },
-        success: function(res) {
-            if (res.code === 200) {
-                renderRoleMenuCheckboxes(res.data || []);
-            } else {
-                Toast.error(SES.i18n.t('user.msg.permissionFetchFail'));
-            }
+    const isCurrent = () => $('#permissionRole').val() === role;
+    // 付けても開けないメニュー（#1509）が分からないまま選ばせないよう、両方そろってから描画する
+    $.when(
+        $.ajax({ url: '/api/role-menus', method: 'GET', data: { role: role } }),
+        $.ajax({ url: '/api/role-menus/unopenable', method: 'GET', data: { role: role } })
+    ).done(function(menus, unopenable) {
+        // 取得中にロールを切り替えた場合、前のロールの結果で描画しない
+        if (!isCurrent()) return;
+        if (menus[0].code === 200 && unopenable[0].code === 200) {
+            renderRoleMenuCheckboxes(menus[0].data || [], unopenable[0].data || []);
+        } else {
+            Toast.error(SES.i18n.t('user.msg.permissionFetchFail'));
         }
+    }).fail(function() {
+        if (isCurrent()) Toast.error(SES.i18n.t('user.msg.permissionFetchFail'));
     });
 }
 
@@ -495,7 +499,7 @@ function roleMenuLabel(menu) {
     return key ? SES.i18n.t(key, fallback) : fallback;
 }
 
-function renderRoleMenuCheckboxes(allowedKeys) {
+function renderRoleMenuCheckboxes(allowedKeys, unopenableKeys = []) {
     const container = $('#role-menu-checkboxes');
     container.empty();
 
@@ -503,11 +507,20 @@ function renderRoleMenuCheckboxes(allowedKeys) {
         .filter(menu => SCREENLESS_MENU_KEYS.includes(menu.menuKey) && allowedKeys.includes(menu.menuKey))
         .map(menu => menu.id);
     allMenus.filter(menu => !SCREENLESS_MENU_KEYS.includes(menu.menuKey)).forEach(menu => {
-        const checked = allowedKeys.includes(menu.menuKey) ? 'checked' : '';
+        const granted = allowedKeys.includes(menu.menuKey);
+        const checked = granted ? 'checked' : '';
+        // このロールでは画面を開けないメニューは新しく付けさせない。すでに付いている行は自動で消さず、
+        // 管理者が外せるようにだけしておく（外して保存すると、次からは選べない）。
+        const unopenable = unopenableKeys.includes(menu.menuKey);
+        const disabled = unopenable && !granted ? 'disabled' : '';
+        const reasonId = `menu-reason-${menu.id}`;
+        const reason = unopenable
+            ? `<div class="form-text text-muted mt-0" id="${reasonId}">${SES.escapeHtml(SES.i18n.t('user.permission.menuUnopenable'))}</div>` : '';
         container.append(`
             <div class="form-check form-switch">
-                <input class="form-check-input role-menu-checkbox" type="checkbox" role="switch" id="menu-${menu.id}" value="${menu.id}" ${checked}>
+                <input class="form-check-input role-menu-checkbox" type="checkbox" role="switch" id="menu-${menu.id}" value="${menu.id}" ${checked} ${disabled}${unopenable ? ` data-unopenable="true" aria-describedby="${reasonId}"` : ''}>
                 <label class="form-check-label text-light" for="menu-${menu.id}">${SES.escapeHtml(roleMenuLabel(menu))}</label>
+                ${reason}
             </div>
         `);
     });

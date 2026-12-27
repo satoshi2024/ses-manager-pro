@@ -44,7 +44,7 @@
                             <tr><th class="text-muted" th:text="#{candidate.source}">情報源</th><td id="info-source">-</td></tr>
                             <tr><th class="text-muted" th:text="#{candidate.nextActionDate}">次アクション予定日</th><td id="info-nextActionDate">-</td></tr>
                             <tr><th class="text-muted" th:text="#{interview.next}">次の面談</th><td><span id="info-nextInterview">-</span>
-                                <a id="link-register-interview" class="ms-2" href="/interview/list" th:text="#{interview.register}">面談を登録</a></td></tr>
+                                <a id="link-register-interview" th:if="${allowedMenus != null and allowedMenus.contains('interview')}" class="ms-2" href="/interview/list" th:text="#{interview.register}">面談を登録</a></td></tr>
                             <tr id="row-convertedEngineer" class="d-none"><th class="text-muted" th:text="#{candidate.convertedEngineerId}">変換済みエンジニアID</th><td id="info-convertedEngineerId">-</td></tr>
                         </tbody>
                     </table>

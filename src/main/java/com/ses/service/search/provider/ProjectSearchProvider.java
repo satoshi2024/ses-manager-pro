@@ -5,13 +5,11 @@ import com.ses.entity.Project;
 import com.ses.mapper.ProjectMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.search.GlobalSearchProvider;
-import com.ses.service.security.DataScopeService;
-import com.ses.service.security.TenantOwnershipResolver;
+import com.ses.service.security.ProjectAccessService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -24,10 +22,7 @@ public class ProjectSearchProvider implements GlobalSearchProvider {
     private ProjectMapper projectMapper;
 
     @Autowired
-    private DataScopeService dataScopeService;
-
-    @Autowired
-    private TenantOwnershipResolver tenantOwnershipResolver;
+    private ProjectAccessService projectAccessService;
 
     @Override
     public String getType() {
@@ -43,20 +38,10 @@ public class ProjectSearchProvider implements GlobalSearchProvider {
     public List<GlobalSearchResultDTO> search(String query, int maxResults) {
         // tenant欠落は fail-closed（暗黙defaultへ落とさない）。
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        // fullAccessでも組織scopeのみbypass。tenant ownershipは常に交差する。
-        Set<Long> ownedIds = new HashSet<>(tenantOwnershipResolver.resolveProjectIds(tenantId));
+        // 一覧と同じ「見てよい案件」に限る。tenant ownershipは常に交差する（#1505）。
+        Set<Long> ownedIds = projectAccessService.viewableOwnedProjectIds();
         if (ownedIds.isEmpty()) {
             return List.of();
-        }
-        if (dataScopeService.isScoped()) {
-            Set<Long> allowedIds = dataScopeService.allowedProjectIds();
-            if (allowedIds == null || allowedIds.isEmpty()) {
-                return List.of();
-            }
-            ownedIds.retainAll(allowedIds);
-            if (ownedIds.isEmpty()) {
-                return List.of();
-            }
         }
 
         // tenant-aware mapperのみ使用。NULL customer tenant / mismatch は SQL 側で除外済み。

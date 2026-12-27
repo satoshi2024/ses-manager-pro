@@ -55,11 +55,11 @@ class LegacyAiEndpointBoundaryContextTest {
         LegacyAiEndpointBoundary boundary = boundary();
 
         CopilotExecutionContext utc = context("2026-03-01T00:00:00Z", "UTC");
-        when(contextFactory.createForLegacyAi()).thenReturn(utc);
+        when(contextFactory.createForLegacyAi(org.mockito.ArgumentMatchers.any())).thenReturn(utc);
         assertEquals(engineer, boundary.assertEngineer(1L));
 
         CopilotExecutionContext losAngeles = context("2026-03-01T07:59:59Z", "America/Los_Angeles");
-        when(contextFactory.createForLegacyAi()).thenReturn(losAngeles);
+        when(contextFactory.createForLegacyAi(org.mockito.ArgumentMatchers.any())).thenReturn(losAngeles);
         assertThrows(com.ses.common.exception.BusinessException.class,
                 () -> boundary.assertEngineer(1L),
                 "同じInstantでもtenant zoneの業務日付を使い、境界前のscopeを再利用しない");
@@ -138,7 +138,7 @@ class LegacyAiEndpointBoundaryContextTest {
     void 法人backfill未完了は404に隠蔽せず503で返す() {
         // #836/#1184 factory のシステム側503をboundaryが404に隠蔽しないことを固定する。
         // （法人未設定行そのものはlegacy入口では候補から外れるだけで503にしない。）
-        when(contextFactory.createForLegacyAi()).thenThrow(
+        when(contextFactory.createForLegacyAi(org.mockito.ArgumentMatchers.any())).thenThrow(
                 BusinessException.of(503, "error.legalEntity.backfillIncomplete"));
         BusinessException ex = assertThrows(BusinessException.class, boundary()::createContext);
         assertEquals(503, ex.getCode());
@@ -166,7 +166,7 @@ class LegacyAiEndpointBoundaryContextTest {
 
     @Test
     void システム側503はそのまま返しscope403だけ404に寄せる() {
-        when(contextFactory.createForLegacyAi()).thenThrow(
+        when(contextFactory.createForLegacyAi(org.mockito.ArgumentMatchers.any())).thenThrow(
                 BusinessException.of(503, "error.legalEntity.readinessUnavailable"));
         BusinessException unavailable = assertThrows(BusinessException.class,
                 boundary()::createContext);
@@ -175,7 +175,7 @@ class LegacyAiEndpointBoundaryContextTest {
 
         // 対象の存在を伏せるscope・法人contextの403は従来どおり404。
         org.mockito.Mockito.doThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"))
-                .when(contextFactory).createForLegacyAi();
+                .when(contextFactory).createForLegacyAi(org.mockito.ArgumentMatchers.any());
         BusinessException denied = assertThrows(BusinessException.class,
                 boundary()::createContext);
         assertEquals(404, denied.getCode());

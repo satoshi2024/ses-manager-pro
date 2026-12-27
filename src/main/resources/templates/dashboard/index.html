@@ -43,7 +43,7 @@
                     <p class="text-muted small mb-0" id="kpi-utilization-mom-label" th:text="#{dashboard.kpi.mom}">前月比</p>
                 </div>
                 <div class="card-footer bg-secondary border-dark py-2 px-4 text-center">
-                    <a href="/engineer/list" class="text-accent-blue text-decoration-none small fw-bold"><span th:text="#{dashboard.kpi.view_details}">詳細を見る</span> <i class="bi bi-chevron-right ms-1"></i></a>
+                    <a th:if="${allowedMenus != null and allowedMenus.contains('engineer')}" href="/engineer/list" class="text-accent-blue text-decoration-none small fw-bold"><span th:text="#{dashboard.kpi.view_details}">詳細を見る</span> <i class="bi bi-chevron-right ms-1"></i></a>
                 </div>
             </div>
         </div>
@@ -63,7 +63,7 @@
                     <p class="text-muted small mb-0" th:text="#{dashboard.kpi.sales_focus_recommended}">営業リソースの集中投下を推奨</p>
                 </div>
                 <div class="card-footer bg-secondary border-dark py-2 px-4 text-center">
-                    <a href="/engineer/list?status=Bench" class="text-accent-blue text-decoration-none small fw-bold"><span th:text="#{dashboard.kpi.view_list}">リストを見る</span> <i class="bi bi-chevron-right ms-1"></i></a>
+                    <a th:if="${allowedMenus != null and allowedMenus.contains('engineer')}" href="/engineer/list?status=Bench" class="text-accent-blue text-decoration-none small fw-bold"><span th:text="#{dashboard.kpi.view_list}">リストを見る</span> <i class="bi bi-chevron-right ms-1"></i></a>
                 </div>
             </div>
         </div>
@@ -85,7 +85,7 @@
                     <p class="text-muted small mb-0" th:text="#{dashboard.kpi.simple_sum}">稼働中契約からの単純合算</p>
                 </div>
                 <div class="card-footer bg-secondary border-dark py-2 px-4 text-center">
-                    <a href="/contract/list" class="text-accent-blue text-decoration-none small fw-bold"><span th:text="#{dashboard.kpi.view_contracts}">契約一覧を見る</span> <i class="bi bi-chevron-right ms-1"></i></a>
+                    <a th:if="${allowedMenus != null and allowedMenus.contains('contract')}" href="/contract/list" class="text-accent-blue text-decoration-none small fw-bold"><span th:text="#{dashboard.kpi.view_contracts}">契約一覧を見る</span> <i class="bi bi-chevron-right ms-1"></i></a>
                 </div>
             </div>
         </div>
@@ -241,7 +241,7 @@
                     <h6 class="mb-0 text-white fw-bold">
                         <i class="bi bi-person-dash-fill me-2 text-accent-yellow"></i><span th:text="#{dashboard.utilizationForecast.rolloffTitle}">ロールオフ予定要員</span>
                     </h6>
-                    <a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-secondary text-muted hover-text-white border-dark">
+                    <a th:if="${allowedMenus != null and allowedMenus.contains('contract')}" href="/contract/renewal-calendar" class="btn btn-sm btn-outline-secondary text-muted hover-text-white border-dark">
                         <i class="bi bi-calendar-check me-1"></i><span th:text="#{dashboard.utilizationForecast.renewalCalendar}">更新カレンダー</span>
                     </a>
                 </div>
@@ -282,7 +282,7 @@
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header bg-transparent border-dark px-4 py-3 d-flex justify-content-between align-items-center">
                     <h6 class="mb-0 text-white fw-bold"><i class="bi bi-exclamation-triangle-fill me-2 text-accent-yellow"></i><span th:text="#{dashboard.list.retiring_soon}">退場予定リスト（30日以内）</span></h6>
-                    <a id="retiring-view-all" href="/contract/list?status=稼動中" class="btn btn-sm btn-outline-secondary text-nowrap" th:text="#{dashboard.list.view_all}">すべて見る</a>
+                    <a id="retiring-view-all" th:if="${allowedMenus != null and allowedMenus.contains('contract')}" href="/contract/list?status=稼動中" class="btn btn-sm btn-outline-secondary text-nowrap" th:text="#{dashboard.list.view_all}">すべて見る</a>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">

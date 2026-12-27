@@ -393,6 +393,17 @@ class ApprovalViewServiceImplTest {
     }
 
     @Test
+    void 閲覧者が開けない対象の画面はtargetUrlを返さない() throws Exception {
+        var menus = org.mockito.Mockito.mock(com.ses.service.security.MenuAccessService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "menuAccessService", menus);
+        when(requestMapper.selectByIdAndTenant(1L, "default")).thenReturn(targetRequest("QUOTATION", 42L, "{}"));
+        assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl()).isNull();
+
+        when(menus.canCurrentUserOpenPath("/quotation?openId=42")).thenReturn(true);
+        assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl()).isEqualTo("/quotation?openId=42");
+    }
+
+    @Test
     void targetUrlはpayloadの不正な値をURLへ入れない() throws Exception {
         // payloadは汎用申請API経由では申請者が書けるため、形式が合わない値は使わない。
         when(requestMapper.selectByIdAndTenant(1L, "default"))

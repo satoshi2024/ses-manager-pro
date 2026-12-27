@@ -305,7 +305,52 @@ class LifecycleTaskGenerationIntegrationTest {
         assertEquals(anchorDate, resigned.getResignedAt(), "resigned_atに退社基準日（anchorDate）が入るはず");
     }
 
+    @Test
+    void 退職日より後の面談が残っていれば件数を知らせるが退社は完了でき面談の状態は変わらない() {
+        // #1510: 知らせるだけで、ゲートの不合格にも完了の拒否にもしない。
+        LocalDate anchorDate = LocalDate.now().plusDays(3);
+        LifecycleCaseDto resignation = caseService.createCase(admin.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(engineer.getId()).lifecycleType("RESIGNATION").templateId(resignationTemplate().getId())
+                .anchorDate(anchorDate).title("#1510退社").build());
+        for (LifecycleTask task : taskMapper.selectByCaseId(resignation.getId())) {
+            taskService.completeTask(task.getId(), admin.getId(), null);
+        }
+        assertEquals(0L, caseService.evaluateResignationGate(resignation.getId(), admin).getRemainingInterviewCount());
+
+        long beforeResignation = interviewWithEngineer(anchorDate.atTime(18, 0));
+        long afterResignation = interviewWithEngineer(anchorDate.plusDays(1).atTime(10, 0));
+        // 面談の画面の範囲に関わらず、案件を開ける人には件数を返す。
+        for (SysUser viewer : List.of(admin, hr)) {
+            var gate = caseService.evaluateResignationGate(resignation.getId(), viewer);
+            assertEquals(1L, gate.getRemainingInterviewCount());
+            assertEquals(anchorDate, gate.getResignationDate());
+            assertEquals(true, gate.isPassed(), "面談が残っていてもゲートは通過のまま");
+        }
+
+        caseService.completeCase(resignation.getId(), admin.getId());
+
+        assertEquals(anchorDate, engineerMapper.selectById(engineer.getId()).getResignedAt());
+        for (long id : List.of(beforeResignation, afterResignation)) {
+            assertEquals("CONFIRMED", jdbc.queryForObject(
+                    "SELECT status FROM t_interview_schedule WHERE id = ?", String.class, id));
+        }
+    }
+
     // ===== fixture =====
+
+    /** この要員が参加者に入る確定済みの面談。 */
+    private long interviewWithEngineer(java.time.LocalDateTime start) {
+        String uid = "issue1510-" + System.nanoTime();
+        jdbc.update("INSERT INTO t_interview_schedule (tenant_id, subject_type, subject_id, kind, round_no, start_at, end_at, "
+                + "location_type, status, calendar_uid, calendar_sequence, version, deleted_flag) "
+                + "VALUES (?, 'PROPOSAL', 0, 'CLIENT_MEETING', 1, ?, ?, 'ONSITE', 'CONFIRMED', ?, 0, 0, 0)",
+                TENANT, start, start.plusHours(1), uid);
+        Long id = jdbc.queryForObject("SELECT id FROM t_interview_schedule WHERE calendar_uid = ?", Long.class, uid);
+        jdbc.update("INSERT INTO t_interview_participant (tenant_id, schedule_id, participant_type, participant_id, "
+                + "display_name, external_flag, deleted_flag) VALUES (?, ?, 'ENGINEER', ?, '要員', 0, 0)",
+                TENANT, id, engineer.getId());
+        return id;
+    }
 
     /** 先行依存の無い3タスク＋起票時に補う労働条件通知書課題（#1353）の入社案件を作り、ID昇順のタスクを返す。 */
     private List<LifecycleTask> createJoinCaseTasks() {

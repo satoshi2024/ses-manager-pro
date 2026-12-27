@@ -28,7 +28,9 @@ public final class HealthDtos {
 
     public record WorkerView(HealthWorker worker, String checkupEligibility, String checkupReason,
                              boolean checkupRecommended, String stressEligibility, String stressReason,
-                             boolean stressRecommended, String specificEligibility, String specificReason) {
+                             boolean stressRecommended, String specificEligibility, String specificReason,
+                             /** 休職中か（#1511）。理由は返さない。対象・対象外の判定には影響しない。 */
+                             boolean onLeave) {
     }
 
     public record FoundationView(List<WorkplaceView> workplaces, List<HealthPolicy> policies,
@@ -101,6 +103,8 @@ public final class HealthDtos {
     public record StressRoundView(StressCheckRound round, String workplaceName, String obligation,
                                   boolean reportRequired, List<String> missingSteps,
                                   List<StressCheckTarget> targets, Map<Long, String> workerNames,
+                                  /** 休職中の対象者（workerId。#1511）。理由は返さない。 */
+                                  List<Long> onLeaveWorkerIds,
                                   List<StressCheckGroupAnalysis> groupAnalyses,
                                   List<GroupViewerView> groupViewers,
                                   List<Long> openableGroupAnalysisIds) {

@@ -1,5 +1,5 @@
 const CRM_OPPORTUNITY_STAGES = ['見込', '要件確認', '提案準備', '見積提出', '交渉', '受注', '失注'];
-$(function () { loadAssignees(); loadCustomerOptions(); loadOpportunities(); initOpportunityDragDrop(); $('#opportunityModal .modal-footer').prepend(`<button type="button" id="opportunity-create-proposal" class="btn btn-outline-info me-auto" onclick="openOpportunityProposal()">${SES.i18n.t('crm.opportunity.createProposal')}</button>`); $('#opportunityModal').on('hidden.bs.modal', function () { window._editingOpportunityId = null; }); });
+$(function () { loadAssignees(); loadCustomerOptions(); loadOpportunities(); initOpportunityDragDrop(); if (SES.menu.can('proposal')) $('#opportunityModal .modal-footer').prepend(`<button type="button" id="opportunity-create-proposal" class="btn btn-outline-info me-auto" onclick="openOpportunityProposal()">${SES.i18n.t('crm.opportunity.createProposal')}</button>`); $('#opportunityModal').on('hidden.bs.modal', function () { window._editingOpportunityId = null; }); });
 
 function loadCustomerOptions() {
     $.get('/api/customers/options', function(res) {

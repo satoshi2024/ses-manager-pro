@@ -2768,6 +2768,16 @@ SES.csrf = {
     }
 };
 
+// ================== 画面を開けるか（#1508） ==================
+// layout/base.html の <body data-allowed-menus> に、サーバーが左ナビと同じ判定で求めたメニューが入る。
+// リンクや画面移動の前に確かめ、開けない画面へは案内しない。表示のための判定で、403の検査はサーバーが行う。
+SES.menu = {
+    can: function(menuKey) {
+        const allowed = document.body && document.body.dataset ? document.body.dataset.allowedMenus : null;
+        return !!menuKey && !!allowed && allowed.split(',').includes(menuKey);
+    }
+};
+
 // GET /api/** の失敗で読み込み表示が残らないよう観測する（#1232）
 SES.listLoadError.installFetchWatcher();
 

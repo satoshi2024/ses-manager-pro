@@ -192,7 +192,7 @@
                     <td>${row.availableFrom || '-'}</td>
                     <td><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span></td>
                     <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${row.status === '要員化済' && row.promotedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.promotedEngineerId)}" class="btn btn-sm btn-outline-secondary">${SES.escapeHtml(t('bpAvailability.action.engineerDetail', '要員詳細'))}</a>` : ''}<button class="btn btn-sm btn-outline-info" onclick="editBpa(${row.id})">${SES.escapeHtml(t('common.edit', '編集'))}</button>
+<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${row.status === '要員化済' && row.promotedEngineerId && SES.menu.can('engineer') ? `<a href="/engineer/detail?id=${encodeURIComponent(row.promotedEngineerId)}" class="btn btn-sm btn-outline-secondary">${SES.escapeHtml(t('bpAvailability.action.engineerDetail', '要員詳細'))}</a>` : ''}<button class="btn btn-sm btn-outline-info" onclick="editBpa(${row.id})">${SES.escapeHtml(t('common.edit', '編集'))}</button>
                         ${row.status === '未確認' ? `<button class="btn btn-sm btn-outline-danger" data-review="reject" data-id="${row.id}" data-name="${SES.escapeHtml(row.initialName || '-')}">${SES.escapeHtml(t('bpAvailability.action.reject', '却下'))}</button><button class="btn btn-sm btn-outline-success" data-review="approve" data-id="${row.id}" data-name="${SES.escapeHtml(row.initialName || '-')}">${SES.escapeHtml(t('bpAvailability.action.approve', '承認'))}</button>` : ''}
                         ${row.status === '提案可能' ? `<button class="btn btn-sm btn-outline-success" onclick="promoteBpa(${row.id})">${SES.escapeHtml(t('bpAvailability.action.promote', '要員化'))}</button>` : ''}
                     </div>
@@ -411,10 +411,17 @@
                     headers: SES.csrf.header(),
                     success: function (res) {
                         if (res.code === 200) {
-                            Swal.fire(t('bpAvailability.msg.promotedTitle', '要員化完了'),
-                                t('bpAvailability.msg.promoted', '自社要員として登録されました。要員詳細へ移動します。'), 'success')
+                            // 行き先を開けない人は移動させず、今の画面を読み直す（#1508）
+                            const canOpenEngineer = SES.menu.can('engineer');
+                            Swal.fire(t('bpAvailability.msg.promotedTitle', '要員化完了'), canOpenEngineer
+                                ? t('bpAvailability.msg.promoted', '自社要員として登録されました。要員詳細へ移動します。')
+                                : t('bpAvailability.msg.promotedOnly', '自社要員として登録されました。'), 'success')
                                 .then(() => {
-                                    location.href = '/engineer/detail?id=' + encodeURIComponent(res.data.id);
+                                    if (canOpenEngineer) {
+                                        location.href = '/engineer/detail?id=' + encodeURIComponent(res.data.id);
+                                    } else {
+                                        location.reload();
+                                    }
                                 });
                         } else {
                             Toast.error(res.message || t('bpAvailability.msg.promoteFailed', '要員化に失敗しました。'));

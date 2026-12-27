@@ -131,7 +131,7 @@ class CopilotExecutionContextContractTest {
         assertEquals(503, ex.getCode());
         assertEquals("error.legalEntity.backfillIncomplete", ex.getMessageKey());
 
-        CopilotExecutionContext legacy = factory.createForLegacyAi();
+        CopilotExecutionContext legacy = factory.createForLegacyAi(null);
         assertEquals(10L, legacy.legalEntityId());
         assertEquals("tenant-a", legacy.tenantId());
     }

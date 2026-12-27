@@ -55,7 +55,9 @@ function renderExpenses(rows) {
         // 本人/管理者/マネージャー配下のみ可。営業・HRは不可視）。
         const canDownload = row.receiptDocumentId != null && row.receiptVersionNo != null;
         const canMarkPaid = row.status === '会計連携済';
-        const canViewApproval = row.status === '申請中' && row.approvalRequestId != null;
+        // #1506: 閲覧者が承認詳細を開けるときだけリンクを出す（押すと404になるリンクを作らない）。
+        const canViewApproval = row.status === '申請中' && row.approvalRequestId != null
+            && row.approvalViewable === true;
         const statusText = displayStatus(row);
         tr.innerHTML = `
             <td class="ps-4 text-nowrap">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
@@ -164,7 +166,7 @@ function openExpenseDetail(id) {
             setText('expense-detail-created-at', formatExpenseDateTime(row.createdAt));
             const approvalEl = document.getElementById('expense-detail-approval');
             if (approvalEl) {
-                approvalEl.innerHTML = row.approvalRequestId != null
+                approvalEl.innerHTML = row.approvalRequestId != null && row.approvalViewable === true
                     ? `<a href="/approval/requests/${SES.escapeHtml(String(row.approvalRequestId))}">${SES.escapeHtml(SES.i18n.t('expense.approval', '関連承認'))}</a>`
                     : '-';
             }

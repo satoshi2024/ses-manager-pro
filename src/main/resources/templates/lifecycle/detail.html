@@ -76,6 +76,7 @@
                 <div id="gateStatusBadge"><span class="badge bg-secondary" th:text="#{lifecycle.gate.unchecked}">未検証</span></div>
                 <div class="text-muted small" id="gateSummaryText" th:text="#{lifecycle.gate.defaultSummary}">退社確定にはすべてのアカウント・組織・営業引継ぎ・阻害タスクの充足が必要です。</div>
             </div>
+            <div class="alert alert-warning small py-2 d-none" id="gateRemainingInterviews"></div>
             <div class="row g-2" id="gateCriteriaList">
                 <!-- ゲート項目が動的に描画される -->
             </div>

@@ -438,7 +438,8 @@ function openEditContract(id) {
         $('#cont-fractionRule').val(c.fractionRule || '');
         $('#cont-autoRenew').val(c.autoRenew != null ? String(c.autoRenew) : '0');
         $('#cont-commissionBaseType').val(c.commissionBaseType || '');
-        if (c.quotationId) {
+        // 見積の画面を開けない閲覧者には、画面もPDFも403になるため出さない（#1508）
+        if (c.quotationId && SES.menu.can('quotation')) {
             $('#cont-quotationLinkWrapper').show();
             $('#cont-quotationDetailLink').attr('href', '/quotation?openId=' + encodeURIComponent(c.quotationId));
             $('#cont-quotationLink').attr('href', '/api/quotations/' + encodeURIComponent(c.quotationId) + '/pdf');

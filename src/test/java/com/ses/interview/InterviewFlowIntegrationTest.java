@@ -72,6 +72,7 @@ class InterviewFlowIntegrationTest {
     @Autowired EngineerAccountLinkMapper accountLinkMapper;
     @Autowired NotificationMapper notificationMapper;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.ses.mapper.InterviewScheduleMapper scheduleMapper;
     @Autowired org.mybatis.spring.SqlSessionTemplate sqlSessionTemplate;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     com.ses.service.SystemConfigService systemConfigService;
@@ -1160,6 +1161,104 @@ class InterviewFlowIntegrationTest {
         OneOnOneRequestService.OneOnOneDto cancelled = oneOnOneService.cancel(created.id(), "異動に伴う再調整");
         assertEquals("取消", cancelled.status());
         assertEquals("CANCELLED", interviewService.detail(linked.id()).status());
+    }
+
+    // #1510: 退社した人の先の面談に印を付け、退社の前に残りの件数を数える。
+
+    @Test
+    void 退社済みの要員の退職日より後の面談にだけ印が付き復職で消える_1510() {
+        long admin = insertUser("管理者", "resigned-1510@example.com");
+        authenticate(admin, "管理者");
+        long engineerId = createEngineer("架空退社", "K.T");
+        LocalDate resignedAt = LocalDate.now().plusDays(5);
+        // 対象の要員だけ・参加者だけ・退職日の当日・無関係の要員
+        long bySubject = interviewService.create(request("PROPOSAL", createProposal(engineerId), "CLIENT_MEETING",
+                "UNDECIDED", resignedAt.plusDays(1).atTime(0, 0), List.of())).id();
+        long other = createEngineer("架空在籍", "K.Z");
+        long byParticipant = interviewService.create(request("PROPOSAL", createProposal(other), "CLIENT_MEETING",
+                "UNDECIDED", resignedAt.plusDays(2).atTime(10, 0),
+                List.of(participant("ENGINEER", engineerId), participant("ENGINEER", other)))).id();
+        long sameDay = interviewService.create(request("PROPOSAL", createProposal(engineerId), "CLIENT_MEETING",
+                "UNDECIDED", resignedAt.atTime(22, 0), List.of(participant("ENGINEER", engineerId)))).id();
+        assertMarks(bySubject, null, null);
+
+        jdbc.update("UPDATE t_engineer SET resigned_at = ? WHERE id = ?", resignedAt, engineerId);
+        sqlSessionTemplate.clearCache();
+        assertMarks(bySubject, resignedAt, null);
+        assertMarks(byParticipant, null, resignedAt);
+        assertMarks(sameDay, null, null);
+        assertEquals("ADJUSTING", interviewService.detail(bySubject).status(), "面談の状態は自動で変わらない");
+
+        jdbc.update("UPDATE t_engineer SET resigned_at = NULL WHERE id = ?", engineerId);
+        sqlSessionTemplate.clearCache();
+        assertMarks(bySubject, null, null);
+        assertMarks(byParticipant, null, null);
+    }
+
+    @Test
+    void 退職日より後に残る面談だけを数え取消と実施済と前の面談は数えない_1510() {
+        long admin = insertUser("管理者", "count-1510@example.com");
+        authenticate(admin, "管理者");
+        long engineerId = createEngineer("架空件数", "K.K");
+        LocalDate resignation = LocalDate.now().plusDays(5);
+        LocalDateTime from = resignation.plusDays(1).atStartOfDay();
+        long proposalId = createProposal(engineerId);
+        createAt(proposalId, resignation.atTime(23, 0), List.of());
+        long cancelled = createAt(proposalId, from.plusHours(9), List.of());
+        long done = createAt(proposalId, from.plusHours(9), List.of());
+        jdbc.update("UPDATE t_interview_schedule SET status = 'CANCELLED' WHERE id = ?", cancelled);
+        jdbc.update("UPDATE t_interview_schedule SET status = 'DONE' WHERE id = ?", done);
+        assertEquals(0, scheduleMapper.countRemainingForEngineer("default", engineerId, from));
+
+        // 対象かつ参加者でも1件と数える
+        createAt(proposalId, from, List.of(participant("ENGINEER", engineerId)));
+        long other = createEngineer("架空別人", "K.B");
+        createAt(createProposal(other), from.plusDays(1), List.of(participant("ENGINEER", engineerId)));
+        createAt(createProposal(other), from.plusDays(1), List.of(participant("ENGINEER", other)));
+        // 1on1は対象の要員で数える
+        jdbc.update("INSERT INTO t_one_on_one_request (engineer_id, counterpart_user_id, status, "
+                + "candidate_dates_json) VALUES (?, ?, '日程確定', '[]')",
+                engineerId, admin);
+        Long oneOnOne = jdbc.queryForObject("SELECT MAX(id) FROM t_one_on_one_request", Long.class);
+        interviewService.create(request("ONE_ON_ONE", oneOnOne, "ONE_ON_ONE", "UNDECIDED", from.plusDays(2), List.of()));
+        assertEquals(3, scheduleMapper.countRemainingForEngineer("default", engineerId, from));
+        assertEquals(0, scheduleMapper.countRemainingForEngineer("tenant-b", engineerId, from));
+    }
+
+    @Test
+    void 退社済みの印を付けても一覧のSQLは件数で増えない_1510() {
+        long admin = insertUser("管理者", "sql-1510@example.com");
+        authenticate(admin, "管理者");
+        createAt(createProposal(resignedEngineer()), LocalDateTime.now().plusDays(3),
+                List.of(participant("ENGINEER", resignedEngineer())));
+        int one = countQueries(() -> interviewService.list(null, null, null, null, null, null, 1, 100));
+        for (int i = 0; i < 4; i++) {
+            createAt(createProposal(resignedEngineer()), LocalDateTime.now().plusDays(3),
+                    List.of(participant("ENGINEER", resignedEngineer())));
+        }
+        assertEquals(one, countQueries(() -> interviewService.list(null, null, null, null, null, null, 1, 100)));
+    }
+
+    private long resignedEngineer() {
+        long id = createEngineer("架空退社済み", "K.S");
+        jdbc.update("UPDATE t_engineer SET resigned_at = ? WHERE id = ?", LocalDate.now().minusDays(1), id);
+        return id;
+    }
+
+    private long createAt(long proposalId, LocalDateTime start, List<InterviewService.ParticipantInput> participants) {
+        return interviewService.create(request("PROPOSAL", proposalId, "CLIENT_MEETING", "UNDECIDED",
+                start, participants)).id();
+    }
+
+    /** 一覧と詳細で同じ印が付く。 */
+    private void assertMarks(long scheduleId, LocalDate subject, LocalDate participant) {
+        InterviewService.InterviewDto listed = interviewService.list(null, null, null, null, null, null, 1, 100)
+                .getRecords().stream().filter(r -> r.id() == scheduleId).findFirst().orElseThrow();
+        for (InterviewService.InterviewDto dto : List.of(listed, interviewService.detail(scheduleId))) {
+            assertEquals(subject, dto.subjectResignedAt());
+            assertEquals(participant, dto.participants().stream().map(InterviewService.ParticipantDto::resignedAt)
+                    .filter(java.util.Objects::nonNull).findFirst().orElse(null));
+        }
     }
 
     // ------------------------------------------------------------ helpers

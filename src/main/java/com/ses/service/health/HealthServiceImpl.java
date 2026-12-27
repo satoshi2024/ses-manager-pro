@@ -148,6 +148,10 @@ public class HealthServiceImpl {
     private final ObjectProvider<SystemConfigService> systemConfigProvider;
     private final ObjectProvider<PrivacyHoldPathGuard> privacyHoldGuardProvider;
 
+    /** 休職中の印（#1511）。要員一覧・提案と同じ判定を使う。手動構築の試験では未配線でもよい。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.lifecycle.EngineerOnLeaveResolver engineerOnLeaveResolver;
+
     // ------------------------------------------------------------------
     // 共通
     // ------------------------------------------------------------------
@@ -463,10 +467,26 @@ public class HealthServiceImpl {
     // ------------------------------------------------------------------
 
     public HealthDtos.WorkerView workerView(HealthWorker worker) {
-        return workerView(worker, engineerFor(worker));
+        return workerView(worker, engineerFor(worker), isOnLeave(worker, onLeaveEngineerIds(List.of(worker))));
     }
 
-    private HealthDtos.WorkerView workerView(HealthWorker worker, Engineer engineer) {
+    /**
+     * 対象者のうち休職中の要員の番号（#1511）。人数が増えても1回で読む。
+     * 担当者に気付かせるための印で、対象・対象外の判定には使わない。
+     */
+    private Set<Long> onLeaveEngineerIds(java.util.Collection<HealthWorker> workers) {
+        if (engineerOnLeaveResolver == null) {
+            return Set.of();
+        }
+        return engineerOnLeaveResolver.onLeaveEngineerIds(tenantId(),
+                workers.stream().map(HealthWorker::getEngineerId).filter(Objects::nonNull).toList());
+    }
+
+    private static boolean isOnLeave(HealthWorker worker, Set<Long> onLeaveEngineerIds) {
+        return worker.getEngineerId() != null && onLeaveEngineerIds.contains(worker.getEngineerId());
+    }
+
+    private HealthDtos.WorkerView workerView(HealthWorker worker, Engineer engineer, boolean onLeave) {
         LocalDate today = today();
         // 健康台帳の退職日が空でも、要員側で退社済みなら対象判定に反映する（#1500）。
         HealthWorker target = effectiveWorker(worker, engineer);
@@ -479,7 +499,7 @@ public class HealthServiceImpl {
         return new HealthDtos.WorkerView(worker,
                 checkup.eligible() ? "ELIGIBLE" : "INELIGIBLE", checkup.reason(), checkup.recommended(),
                 stress.eligible() ? "ELIGIBLE" : "INELIGIBLE", stress.reason(), stress.recommended(),
-                specific.eligible() ? "ELIGIBLE" : "INELIGIBLE", specific.reason());
+                specific.eligible() ? "ELIGIBLE" : "INELIGIBLE", specific.reason(), onLeave);
     }
 
     private Engineer engineerFor(HealthWorker worker) {
@@ -533,8 +553,10 @@ public class HealthServiceImpl {
                 .orderByAsc(HealthWorker::getId);
         List<HealthWorker> rows = workerMapper.selectList(query);
         Map<Long, Engineer> engineers = engineersById(rows);
+        Set<Long> onLeave = onLeaveEngineerIds(rows);
         return rows.stream().map(w -> workerView(w,
-                w.getEngineerId() == null ? null : engineers.get(w.getEngineerId()))).toList();
+                w.getEngineerId() == null ? null : engineers.get(w.getEngineerId()),
+                isOnLeave(w, onLeave))).toList();
     }
 
     public HealthWorker requireWorker(Long id) {
@@ -2562,6 +2584,7 @@ public class HealthServiceImpl {
                 : List.of();
         // 対象者名は1人ずつ引かずまとめて読む（#1484）。
         Map<Long, String> names = new LinkedHashMap<>();
+        List<Long> onLeaveWorkerIds = List.of();
         if (!targets.isEmpty()) {
             Set<Long> workerIds = targets.stream().map(StressCheckTarget::getWorkerId)
                     .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
@@ -2575,6 +2598,9 @@ public class HealthServiceImpl {
                     names.put(worker.getId(), worker.getDisplayName());
                 }
             }
+            Set<Long> onLeave = onLeaveEngineerIds(workerMap.values());
+            onLeaveWorkerIds = workerMap.values().stream().filter(w -> isOnLeave(w, onLeave))
+                    .map(HealthWorker::getId).toList();
         }
         List<StressCheckGroupAnalysis> analyses = withTargets
                 ? groupAnalysisMapper.selectList(new LambdaQueryWrapper<StressCheckGroupAnalysis>()
@@ -2627,7 +2653,7 @@ public class HealthServiceImpl {
                 HealthRules.stressObligation(
                         workplace == null ? null : workplace.getConfirmedHeadcount(),
                         today(), smallWorkplaceMandatoryFrom()),
-                reportRequired, missingStressSteps(round), targets, names, analyses, viewers, openable);
+                reportRequired, missingStressSteps(round), targets, names, onLeaveWorkerIds, analyses, viewers, openable);
     }
 
     public HealthDtos.StressRoundView stressRoundDetail(Long id) {

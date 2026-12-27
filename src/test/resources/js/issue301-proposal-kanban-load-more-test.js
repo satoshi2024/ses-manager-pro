@@ -131,6 +131,7 @@ const sandbox = {
     document: { __document: true },
     $: jquery,
     SES: {
+        menu: { can: () => true },
         i18n: { t: key => key, e: (group, value) => value },
         escapeHtml: s => String(s == null ? '' : s)
     },

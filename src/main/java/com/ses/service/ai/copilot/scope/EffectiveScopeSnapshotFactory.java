@@ -3,6 +3,8 @@ package com.ses.service.ai.copilot.scope;
 import com.ses.common.exception.BusinessException;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.security.OrganizationScopeService;
+import com.ses.service.security.ProjectAccessService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -19,14 +21,37 @@ public class EffectiveScopeSnapshotFactory {
 
     private final DataScopeService dataScopeService;
     private final OrganizationScopeService organizationScopeService;
+    private final ProjectAccessService projectAccessService;
 
+    @Autowired
     public EffectiveScopeSnapshotFactory(DataScopeService dataScopeService,
-                                         OrganizationScopeService organizationScopeService) {
+                                         OrganizationScopeService organizationScopeService,
+                                         ProjectAccessService projectAccessService) {
         this.dataScopeService = dataScopeService;
         this.organizationScopeService = organizationScopeService;
+        this.projectAccessService = projectAccessService;
+    }
+
+    /** 案件を共有しない用途（経営Copilot等）だけを使う場合。 */
+    public EffectiveScopeSnapshotFactory(DataScopeService dataScopeService,
+                                         OrganizationScopeService organizationScopeService) {
+        this(dataScopeService, organizationScopeService, null);
     }
 
     public EffectiveScopeSnapshot create(String tenantId, Long legalEntityId, LocalDate asOf) {
+        return create(tenantId, legalEntityId, asOf, false);
+    }
+
+    /**
+     * マッチングと提案文の生成用（#1505）。案件は社内で共有するため、案件だけを「見てよい案件」にする。
+     * 要員・顧客・契約などの範囲は {@link #create} と同じ。
+     */
+    public EffectiveScopeSnapshot createWithSharedProjects(String tenantId, Long legalEntityId, LocalDate asOf) {
+        return create(tenantId, legalEntityId, asOf, projectAccessService != null);
+    }
+
+    private EffectiveScopeSnapshot create(String tenantId, Long legalEntityId, LocalDate asOf,
+                                          boolean shareProjects) {
         if (tenantId == null || tenantId.isBlank() || legalEntityId == null || legalEntityId <= 0
                 || asOf == null) {
             throw BusinessException.of(403, "EXECUTION_CONTEXT_REQUIRED");
@@ -71,7 +96,8 @@ public class EffectiveScopeSnapshotFactory {
         Set<Long> directUsers = intersect(dataDirectUsers, orgDirectUsers);
         Set<Long> users = intersect(dataUsers, orgUsers);
         Set<Long> engineers = intersect(dataEngineers, orgEngineers);
-        Set<Long> projects = intersect(dataProjects, orgProjects);
+        Set<Long> projects = shareProjects
+                ? projectAccessService.viewableProjectIds() : intersect(dataProjects, orgProjects);
         Set<Long> contracts = intersect(dataContracts, orgContracts);
         Set<Long> customers = intersect(dataCustomers, orgCustomers);
         Set<Long> invoices = intersect(dataInvoices, orgInvoices);

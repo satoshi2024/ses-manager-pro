@@ -27,6 +27,7 @@ public class ProjectApiController {
     private final com.ses.service.security.DataScopeService dataScopeService;
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final TenantOwnershipResolver tenantOwnershipResolver;
+    private final com.ses.service.security.ProjectAccessService projectAccessService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ProjectSkillMapper projectSkillMapper;
@@ -45,13 +46,13 @@ public class ProjectApiController {
         // A7-11: PageUtils.safePage で size<=0 の全件取得と上限超過を防ぐ（旧 defaultSize 1000 はそのまま引き継ぐ）
         Page<ProjectListDto> page = PageUtils.safePage(current, size, 1000L);
         String tenantId = currentTenant();
-        java.util.Set<Long> allowedIds = effectiveCustomerIds(tenantId);
-        if (allowedIds.isEmpty()) {
-            return ApiResult.success(new Page<>(current, size, 0));
-        }
-
+        // 詳細（getById）と同じ「見てよい案件」で絞る。tenantはmapperの顧客JOINが守る（#1505）。
+        java.util.Set<Long> viewableIds = projectAccessService.viewableProjectIds();
         Page<ProjectListDto> result = projectMapper.selectPageWithNames(
-                page, projectName, status, customerId, customerName, allowedIds, tenantId);
+                page, projectName, status, customerId, customerName, viewableIds, tenantId);
+        if (result != null && result.getRecords() != null && !result.getRecords().isEmpty()) {
+            applyAccessFlags(result.getRecords(), tenantId);
+        }
         if (result != null && result.getRecords() != null && !result.getRecords().isEmpty() && projectSkillMapper != null) {
             java.util.List<Long> projectIds = result.getRecords().stream()
                     .map(ProjectListDto::getId)
@@ -71,15 +72,21 @@ public class ProjectApiController {
 
     /**
      * ドロップダウン用案件一覧（軽量化）
+     *
+     * @param scope {@code viewable} なら見てよい案件（提案・AIマッチング用。#1505）。省略時は契約・見積・注文・配置と
+     *              同じ、組織とDataScopeの範囲
      */
     @GetMapping("/options")
-    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions(@RequestParam(required = false) Long customerId) {
+    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions(
+            @RequestParam(required = false) Long customerId, @RequestParam(required = false) String scope) {
         String tenantId = currentTenant();
-        java.util.Set<Long> allowedProjects = effectiveProjectIds(tenantId);
+        boolean viewable = "viewable".equals(scope);
+        java.util.Set<Long> allowedProjects = viewable
+                ? projectAccessService.viewableOwnedProjectIds() : effectiveProjectIds(tenantId);
         if (allowedProjects.isEmpty()) {
             return ApiResult.success(java.util.Collections.emptyList());
         }
-        if (customerId != null && !effectiveCustomerIds(tenantId).contains(customerId)) {
+        if (customerId != null && !viewable && !effectiveCustomerIds(tenantId).contains(customerId)) {
             return ApiResult.success(java.util.Collections.emptyList());
         }
         java.util.List<com.ses.dto.common.OptionDto> options = projectMapper
@@ -95,14 +102,14 @@ public class ProjectApiController {
      */
     @GetMapping("/{id}")
     public ApiResult<ProjectListDto> getById(@PathVariable Long id) {
-        assertProjectVisible(id);
+        projectAccessService.assertViewable(id);
         String tenantId = currentTenant();
         Project p = tenantOwnershipResolver.selectProject(tenantId, id);
         if (p == null) {
             throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
         // #281: 詳細画面で顧客名・要求スキルを表示できるよう、一覧と同じ項目を返す。
-        // 顧客名は同一tenantの顧客だけを解決する（assertProjectVisible 済みの案件に限る）。
+        // 顧客名は同一tenantの顧客だけを解決する（assertViewable 済みの案件に限る）。
         ProjectListDto dto = new ProjectListDto();
         org.springframework.beans.BeanUtils.copyProperties(p, dto);
         com.ses.entity.Customer customer = tenantOwnershipResolver.selectCustomer(tenantId, p.getCustomerId());
@@ -110,6 +117,7 @@ public class ProjectApiController {
         dto.setSkills(projectSkillMapper != null
                 ? projectSkillMapper.selectDetailsByProjectIdsForTenant(java.util.List.of(id), tenantId)
                 : java.util.Collections.emptyList());
+        applyAccessFlags(java.util.List.of(dto), tenantId);
         return ApiResult.success(dto);
     }
 
@@ -135,10 +143,10 @@ public class ProjectApiController {
         if (project.getId() == null) {
             throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
-        assertProjectVisible(project.getId());
+        projectAccessService.assertOperable(project.getId());
         // 変更後の顧客も現在tenant・担当スコープ内であることを検証する。
         assertCustomerInTenant(project.getCustomerId());
-        if (project.getCustomerId() != null) {
+        if (project.getCustomerId() != null && !isOwnProjectWithSameCustomer(project)) {
             dataScopeService.assertAllowedCustomer(project.getCustomerId());
         }
         return ApiResult.success(projectService.updateProjectWithSkills(project));
@@ -149,7 +157,7 @@ public class ProjectApiController {
      */
     @DeleteMapping("/{id}")
     public ApiResult<Boolean> delete(@PathVariable Long id) {
-        assertProjectVisible(id);
+        projectAccessService.assertOperable(id);
         boolean success = projectService.removeById(id);
         if (!success) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         return ApiResult.success(true);
@@ -184,14 +192,24 @@ public class ProjectApiController {
         return ownedIds;
     }
 
-    private void assertProjectVisible(Long id) {
-        String tenantId = currentTenant();
-        if (tenantOwnershipResolver.selectProject(tenantId, id) == null) {
-            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
-        }
-        if (!effectiveProjectIds(tenantId).contains(id)) {
-            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
-        }
+    /** 編集できるか・顧客の詳細を見てよいかを、一覧でも1回の問い合わせでまとめて付ける（#1505）。 */
+    private void applyAccessFlags(java.util.List<ProjectListDto> projects, String tenantId) {
+        java.util.Set<Long> operableIds = projectAccessService.operableProjectIds(projects);
+        java.util.Set<Long> customerIds = effectiveCustomerIds(tenantId);
+        projects.forEach(dto -> {
+            dto.setOperable(operableIds.contains(dto.getId()));
+            dto.setCustomerViewable(dto.getCustomerId() != null && customerIds.contains(dto.getCustomerId()));
+        });
+    }
+
+    /**
+     * 自分が登録した案件を、顧客を変えずに編集する場合か（#1505）。登録後に顧客が自分の範囲から外れても、
+     * 登録者は編集できる。顧客を付け替える時は、付け替え先が自分の範囲にあることを確かめる。
+     */
+    private boolean isOwnProjectWithSameCustomer(ProjectSaveDto project) {
+        Project existing = tenantOwnershipResolver.selectProject(currentTenant(), project.getId());
+        return projectAccessService.isCreatedByCurrentUser(existing)
+                && project.getCustomerId().equals(existing.getCustomerId());
     }
 
     private void assertCustomerInTenant(Long customerId) {

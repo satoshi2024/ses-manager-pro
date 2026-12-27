@@ -39,6 +39,10 @@ public class NotificationServiceImpl implements NotificationService {
     /** 「自分の安全の設定」を開けるかの規則（#1006）。スライスでは無いため任意依存にし、無い時は開けない扱いにする。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.SecondFactorAccess secondFactorAccess;
+    /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.MenuAccessService menuAccessService;
+
     private final UserOrganizationMapper userOrganizationMapper;
     private final SysUserMapper sysUserMapper;
     private final java.time.Clock clock;
@@ -102,6 +106,7 @@ public class NotificationServiceImpl implements NotificationService {
             dto.setLinkUrl(com.ses.common.constant.NotificationLinks.USER_LIST);
         }
         rewriteLinkForRecipient(dto);
+        dropLinkRecipientCannotOpen(dto);
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
         // 題名も本文と同じく表示時に訳す（#1215。key形式の題名・旧い派遣お知らせの英語題名）。
@@ -191,6 +196,18 @@ public class NotificationServiceImpl implements NotificationService {
             default -> {
                 // その他は発行側のリンクをそのまま使う。
             }
+        }
+    }
+
+    /**
+     * 発行後にメニューを外された等で、閲覧者がもう開けない画面へのリンクは出さない（#1508）。通知自体は残す。
+     * {@code /}・{@code /my/**}・{@code /profile/**} など、メニューの無い共通の画面はそのまま通る。
+     */
+    private void dropLinkRecipientCannotOpen(NotificationDto dto) {
+        String link = dto.getLinkUrl();
+        if (menuAccessService != null && link != null && link.startsWith("/")
+                && !menuAccessService.canCurrentUserOpenPath(link)) {
+            dto.setLinkUrl(null);
         }
     }
 

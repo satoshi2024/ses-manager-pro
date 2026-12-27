@@ -38,6 +38,17 @@ public interface ProposalService extends IService<Proposal> {
     List<ProposalKanbanDto> findActiveDuplicates(Long engineerId, Long customerId, Long excludeId);
 
     /**
+     * 案件の顧客に対する、要員のアクティブな重複提案を検索する。案件は社内で共有するため、
+     * 顧客が閲覧者の範囲外でも、案件を見てよければ調べられる（#1505）。返すのは渡した要員の提案だけ。
+     *
+     * @param engineerId 要員ID
+     * @param projectId 案件ID
+     * @param excludeId 除外する提案ID
+     * @return アクティブな重複提案のリスト
+     */
+    List<ProposalKanbanDto> findActiveDuplicatesForProject(Long engineerId, Long projectId, Long excludeId);
+
+    /**
      * 要員の提案履歴を取得する
      *
      * @param engineerId 要員ID

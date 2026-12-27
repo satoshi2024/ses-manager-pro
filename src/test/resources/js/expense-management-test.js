@@ -55,7 +55,7 @@ assert(rowHtml.includes('data-action="detail"') && rowHtml.includes('data-id="11
 detailRow = {
   id: 11, expenseNo: 'EXP-1', engineerName: '山田', expenseDate: '2026-08-01', category: '交通費',
   amount: 1200, description: '顧客訪問', customerName: '顧客A', projectName: '案件B',
-  status: '支払済', approvalStatus: 'approved', approvalRequestId: 99,
+  status: '支払済', approvalStatus: 'approved', approvalRequestId: 99, approvalViewable: true,
   paidAt: '2026-08-20T10:30:00', createdAt: '2026-08-02T09:00:00'
 };
 sandbox.openExpenseDetail(11);
@@ -68,5 +68,19 @@ setImmediate(() => {
   assert(elements['expense-detail-approval'].innerHTML.includes('/approval/requests/99'),
     elements['expense-detail-approval'].innerHTML);
   assert(modalShown);
-  console.log('ok');
+  // #1506: 承認詳細を開けない人・判定が無い応答では関連承認は「-」。状態は従来どおり出る。
+  detailRow = { ...detailRow, status: '申請中', approvalStatus: 'rejected', approvalViewable: false };
+  sandbox.openExpenseDetail(11);
+  setImmediate(() => {
+    assert.strictEqual(elements['expense-detail-approval'].innerHTML, '-');
+    assert.strictEqual(elements['expense-detail-status'].textContent, '却下');
+    const { approvalViewable, ...unset } = detailRow;
+    detailRow = unset;
+    elements['expense-detail-approval'].innerHTML = '';
+    sandbox.openExpenseDetail(11);
+    setImmediate(() => {
+      assert.strictEqual(elements['expense-detail-approval'].innerHTML, '-');
+      console.log('ok');
+    });
+  });
 });

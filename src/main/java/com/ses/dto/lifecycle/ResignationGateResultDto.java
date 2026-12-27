@@ -31,6 +31,15 @@ public class ResignationGateResultDto {
      */
     private List<GateItemResult> items;
 
+    /**
+     * 退職日より後に残っている面談・1on1の件数（#1510）。知らせるだけで、通過の判定には使わない。
+     * 見られない人にも件数だけは出す。退社以外の案件ではnull。
+     */
+    private Long remainingInterviewCount;
+
+    /** {@link #remainingInterviewCount} を数えた基準の退職日。 */
+    private java.time.LocalDate resignationDate;
+
     @Data
     @Builder
     @NoArgsConstructor

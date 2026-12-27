@@ -168,7 +168,7 @@ function loadContextData() {
     });
 
     // Load Projects
-    $.get('/api/projects/options', function(res) {
+    $.get('/api/projects/options?scope=viewable', function(res) {
         if (res.code === 200 && res.data) {
             const records = res.data.records || res.data;
             const selects = [$('#contextProject'), $('#matchProject')];

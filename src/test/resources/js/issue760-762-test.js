@@ -40,7 +40,7 @@ function testOpportunityStageSync() {
         window: { location: { search: '' }, crmOpportunities: [item] },
         document: {},
         $: jquery,
-        SES: { i18n: { t: (key) => key }, escapeHtml: (s) => String(s == null ? '' : s) },
+        SES: { menu: { can: () => true }, i18n: { t: (key) => key }, escapeHtml: (s) => String(s == null ? '' : s) },
         CSS: { escape: (s) => s },
         URLSearchParams,
         history: { replaceState: () => {} },
@@ -98,6 +98,7 @@ async function testQuotationWinDialogAndDraftButton() {
         location: { search: '' },
         URLSearchParams,
         SES: {
+            menu: { can: () => true },
             i18n: { t: (key, a, b) => (typeof a === 'string' ? a : (b || key)) },
             escapeHtml: (s) => String(s == null ? '' : s),
             csrf: { header: () => ({}) },

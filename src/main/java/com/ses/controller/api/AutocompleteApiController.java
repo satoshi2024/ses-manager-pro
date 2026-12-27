@@ -32,6 +32,7 @@ public class AutocompleteApiController {
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final com.ses.service.CostCenterService costCenterService;
     private final com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
+    private final com.ses.service.security.ProjectAccessService projectAccessService;
     private final com.ses.mapper.ProjectMapper projectMapper;
     private final com.ses.mapper.CandidateMapper candidateMapper;
     private final com.ses.mapper.CustomerContactMapper customerContactMapper;
@@ -71,7 +72,8 @@ public class AutocompleteApiController {
     @GetMapping("/projects")
     public ApiResult<List<String>> getProjects() {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        java.util.Set<Long> ids = effectiveProjectIds();
+        // 案件一覧の検索欄の候補なので、一覧と同じ「見てよい案件」にする（#1505）。
+        java.util.Set<Long> ids = projectAccessService.viewableOwnedProjectIds();
         if (ids.isEmpty()) return ApiResult.success(List.of());
         List<String> names = projectMapperForTenant(tenantId, ids).stream()
                 .map(Project::getProjectName).toList();

@@ -5,7 +5,7 @@ import com.ses.common.result.ApiResult;
 import com.ses.dto.staffing.PositionBoardDto;
 import com.ses.entity.ProjectPosition;
 import com.ses.service.ProjectService;
-import com.ses.service.security.DataScopeService;
+import com.ses.service.security.ProjectAccessService;
 import com.ses.service.staffing.PositionService;
 import com.ses.service.staffing.StaffingBoardService;
 import jakarta.validation.Valid;
@@ -24,7 +24,7 @@ import java.util.Map;
 
 /**
  * 案件ポジション（募集枠）API（T077 A1）。
- * 案件メニューのapi_prefix（/api/projects）配下に置き、DataScope（担当案件）を適用する。
+ * 案件メニューのapi_prefix（/api/projects）配下に置き、閲覧は見てよい案件、変更は操作してよい案件に限る（#1505）。
  */
 @RestController
 @RequestMapping("/api/projects")
@@ -33,20 +33,23 @@ public class ProjectPositionApiController {
 
     private final PositionService positionService;
     private final StaffingBoardService boardService;
-    private final DataScopeService dataScopeService;
+    private final ProjectAccessService projectAccessService;
     private final ProjectService projectService;
 
     /** 案件詳細のポジションボード。 */
     @GetMapping("/{projectId}/board")
     public ApiResult<PositionBoardDto> board(@PathVariable Long projectId) {
-        dataScopeService.assertAllowedProject(projectId);
-        return ApiResult.success(boardService.projectBoard(projectId));
+        projectAccessService.assertViewable(projectId);
+        PositionBoardDto board = boardService.projectBoard(projectId);
+        board.setOperable(projectAccessService.isOperable(projectId));
+        board.setAllocatable(board.isOperable() && projectAccessService.isAllocatable(projectId));
+        return ApiResult.success(board);
     }
 
     /** 案件配下のポジション一覧。 */
     @GetMapping("/{projectId}/positions")
     public ApiResult<List<ProjectPosition>> list(@PathVariable Long projectId) {
-        dataScopeService.assertAllowedProject(projectId);
+        projectAccessService.assertViewable(projectId);
         return ApiResult.success(positionService.listByProject(projectId));
     }
 
@@ -54,7 +57,7 @@ public class ProjectPositionApiController {
     @PostMapping("/{projectId}/positions")
     public ApiResult<ProjectPosition> create(@PathVariable Long projectId,
                                              @Valid @RequestBody ProjectPosition position) {
-        dataScopeService.assertAllowedProject(projectId);
+        projectAccessService.assertOperable(projectId);
         position.setProjectId(projectId);
         return ApiResult.success(positionService.create(position));
     }
@@ -63,7 +66,7 @@ public class ProjectPositionApiController {
     @PutMapping("/{projectId}/positions/{positionId}")
     public ApiResult<ProjectPosition> update(@PathVariable Long projectId, @PathVariable Long positionId,
                                              @Valid @RequestBody ProjectPosition position) {
-        dataScopeService.assertAllowedProject(projectId);
+        projectAccessService.assertOperable(projectId);
         findOwnedOrThrow(projectId, positionId);
         position.setId(positionId);
         position.setProjectId(projectId);
@@ -74,7 +77,7 @@ public class ProjectPositionApiController {
     @PostMapping("/{projectId}/positions/{positionId}/status")
     public ApiResult<ProjectPosition> changeStatus(@PathVariable Long projectId, @PathVariable Long positionId,
                                                    @RequestBody Map<String, String> body) {
-        dataScopeService.assertAllowedProject(projectId);
+        projectAccessService.assertOperable(projectId);
         findOwnedOrThrow(projectId, positionId);
         String status = body == null ? null : body.get("status");
         return ApiResult.success(positionService.changeStatus(positionId, status));
@@ -83,7 +86,7 @@ public class ProjectPositionApiController {
     /** ポジション削除（論理削除。充足済みは拒否）。 */
     @DeleteMapping("/{projectId}/positions/{positionId}")
     public ApiResult<Boolean> delete(@PathVariable Long projectId, @PathVariable Long positionId) {
-        dataScopeService.assertAllowedProject(projectId);
+        projectAccessService.assertOperable(projectId);
         findOwnedOrThrow(projectId, positionId);
         positionService.delete(positionId);
         return ApiResult.success(true);

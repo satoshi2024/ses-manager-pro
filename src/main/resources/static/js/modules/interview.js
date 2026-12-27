@@ -77,6 +77,12 @@
             btn.addEventListener('click', () => { page = Number(btn.dataset.page); load(); }));
     }
 
+    // 退社済みの印（#1510）。サーバーが、退職日より後の面談にだけ退職日を返す。
+    function resignedBadge(resignedAt) {
+        return resignedAt ? ' <span class="badge bg-secondary">'
+            + esc(t('engineer.resigned.badge', [resignedAt])) + '</span>' : '';
+    }
+
     function render(rows) {
         const body = document.getElementById('interview-body');
         if (!rows.length) {
@@ -87,8 +93,8 @@
         body.innerHTML = rows.map(r => `<tr>
             <td class="text-nowrap">${SES.escapeHtml(fmt(r.startAt))}</td>
             <td class="text-nowrap">${SES.escapeHtml(SES.i18n.t('interview.kind.' + r.kind, r.kind))}</td>
-            <td>${esc(r.subjectName)}<div class="text-muted">${esc(t('interview.subjectType.' + r.subjectType, r.subjectType))}</div></td>
-            <td>${SES.escapeHtml((r.participants || []).map(p => p.displayName).join('、'))}</td>
+            <td>${esc(r.subjectName)}${resignedBadge(r.subjectResignedAt)}<div class="text-muted">${esc(t('interview.subjectType.' + r.subjectType, r.subjectType))}</div></td>
+            <td>${(r.participants || []).map(p => esc(p.displayName) + resignedBadge(p.resignedAt)).join('、')}</td>
             <td>${esc(r.organizerName || '')}</td>
             <td>${SES.escapeHtml(r.locationText || r.meetingUrl || '')}</td>
             <td class="text-nowrap">${SES.escapeHtml(SES.i18n.t('interview.status.' + r.status, r.status))}</td>
@@ -336,6 +342,18 @@
         };
     }
 
+    // 対象か参加者が退社済みの面談では、誰がいつ退社したかを窓の上に出す（#1510）。null なら隠す。
+    function showResigned(r) {
+        const box = byId('iv-resigned');
+        const people = ((r && r.participants) || []).filter(p => p.resignedAt)
+            .map(p => p.displayName + '（' + p.resignedAt + '）');
+        if (r && r.subjectResignedAt && !people.length) {
+            people.push((r.subjectName || '') + '（' + r.subjectResignedAt + '）');
+        }
+        box.textContent = people.length ? t('interview.resigned.notice', [people.join('、')]) : '';
+        box.classList.toggle('d-none', !people.length);
+    }
+
     function showWarnings(warnings) {
         const box = document.getElementById('interview-warnings');
         if (warnings && warnings.length) {
@@ -415,6 +433,7 @@
             + ' #iv-participants button').forEach(el => { el.disabled = terminal; });
         // 候補日は調整中だけ追加・確定できる（#1354）。
         byId('iv-slot-controls').classList.toggle('d-none', r.status !== 'ADJUSTING');
+        showResigned(r);
         showWarnings(r.warnings);
         loadSlots();
         loadMailHistory();
@@ -424,6 +443,7 @@
     // 新規登録では前の面談の入力（参加者・社内メモ等）を残さない
     function resetForm() {
         current = null;
+        showResigned(null);
         const set = (id, v) => { document.getElementById(id).value = v; };
         set('iv-subject-type', 'PROPOSAL'); set('iv-subject-id', '');
         set('iv-round-no', '1'); set('iv-organizer', ''); set('iv-result-memo', '');

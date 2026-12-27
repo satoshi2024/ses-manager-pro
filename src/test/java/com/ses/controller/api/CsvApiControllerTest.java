@@ -66,6 +66,9 @@ class CsvApiControllerTest {
     @MockitoBean
     private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
 
+    @MockitoBean
+    private com.ses.service.security.ProjectAccessService projectAccessService;
+
     @BeforeEach
     void initializeMybatisLambdaMetadata() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
@@ -77,6 +80,7 @@ class CsvApiControllerTest {
                 com.ses.entity.Project.class);
         com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        when(projectAccessService.viewableProjectIds()).thenReturn(null);
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -313,31 +317,43 @@ class CsvApiControllerTest {
         org.mockito.Mockito.verifyNoInteractions(projectService);
     }
 
-    /** #1011: 案件CSVの顧客母集団はDataScope・組織scopeとも交差する。 */
+    /** #1505: 案件CSVは一覧と同じ「見てよい案件」。顧客のDataScope・組織scopeでは絞らず、tenant所有顧客は必ず残す。 */
     @Test
     @WithMockUser
-    void exportProjectsCsv_intersectsDataAndOrganizationScope() throws Exception {
-        when(tenantOwnershipResolver.resolveCustomerIds("default")).thenReturn(Set.of(11L, 12L, 13L));
+    void exportProjectsCsv_usesViewableProjectsWithinTenant() throws Exception {
+        when(tenantOwnershipResolver.resolveCustomerIds("default")).thenReturn(Set.of(11L, 12L));
         when(dataScopeService.isScoped()).thenReturn(true);
-        when(dataScopeService.allowedCustomerIds()).thenReturn(Set.of(12L, 13L));
+        when(dataScopeService.allowedCustomerIds()).thenReturn(Set.of(12L));
         when(organizationScopeService.hasFullAccess()).thenReturn(false);
-        when(organizationScopeService.allowedCustomerIds(any(java.time.LocalDate.class)))
-                .thenReturn(Set.of(13L, 14L));
         when(projectService.count(any())).thenReturn(0L);
         when(projectService.list(org.mockito.ArgumentMatchers.<Wrapper<com.ses.entity.Project>>any()))
                 .thenReturn(List.of());
 
-        mockMvc.perform(get("/api/projects/export-csv"))
-                .andExpect(status().isOk());
+        when(projectAccessService.viewableProjectIds()).thenReturn(null);
+        mockMvc.perform(get("/api/projects/export-csv")).andExpect(status().isOk());
+        when(projectAccessService.viewableProjectIds()).thenReturn(Set.of(901L));
+        mockMvc.perform(get("/api/projects/export-csv")).andExpect(status().isOk());
 
         ArgumentCaptor<Wrapper<com.ses.entity.Project>> captor = ArgumentCaptor.captor();
-        verify(projectService).count(captor.capture());
-        // バインド値はSQL断片の生成時に確定するため、先に生成してから読む。
-        assertTrue(captor.getValue().getSqlSegment().contains("customer_id IN"));
-        java.util.Collection<Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>)
-                captor.getValue()).getParamNameValuePairs().values();
-        assertTrue(params.contains(13L), params.toString());
-        assertTrue(!params.contains(11L) && !params.contains(12L) && !params.contains(14L),
-                params.toString());
+        verify(projectService, org.mockito.Mockito.times(2)).count(captor.capture());
+        for (int i = 0; i < 2; i++) {
+            // バインド値はSQL断片の生成時に確定するため、先に生成してから読む。
+            assertTrue(captor.getAllValues().get(i).getSqlSegment().contains("customer_id IN"));
+            java.util.Collection<Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>)
+                    captor.getAllValues().get(i)).getParamNameValuePairs().values();
+            assertTrue(params.contains(11L) && params.contains(12L), params.toString());
+            org.junit.jupiter.api.Assertions.assertEquals(i == 1, params.contains(901L), params.toString());
+        }
+    }
+
+    /** #1505: 見てよい案件が無ければヘッダだけ（全件へ倒れない）。 */
+    @Test
+    @WithMockUser
+    void exportProjectsCsv_noViewableProjectReturnsHeaderOnly() throws Exception {
+        when(tenantOwnershipResolver.resolveCustomerIds("default")).thenReturn(Set.of(11L));
+        when(projectAccessService.viewableProjectIds()).thenReturn(Set.of());
+
+        mockMvc.perform(get("/api/projects/export-csv")).andExpect(status().isOk());
+        org.mockito.Mockito.verifyNoInteractions(projectService);
     }
 }

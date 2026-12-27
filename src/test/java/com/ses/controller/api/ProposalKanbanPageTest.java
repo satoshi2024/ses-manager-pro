@@ -59,6 +59,9 @@ class ProposalKanbanPageTest {
     @MockitoBean
     private FileStorageService fileStorageService;
 
+    @MockitoBean
+    private com.ses.service.security.ProjectAccessService projectAccessService;
+
     @Test
     @WithMockUser(roles = "営業")
     @DisplayName("kanban/pageはstatusごとのPage<ProposalKanbanDto>を返す")

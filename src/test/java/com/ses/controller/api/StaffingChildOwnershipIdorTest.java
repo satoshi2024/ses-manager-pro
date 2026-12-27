@@ -38,6 +38,7 @@ class StaffingChildOwnershipIdorTest {
     @Mock private AllocationPlanService allocationService;
     @Mock private StaffingBoardService boardService;
     @Mock private DataScopeService dataScopeService;
+    @Mock private com.ses.service.security.ProjectAccessService projectAccessService;
     @Mock private ProjectService projectService;
     @Mock private ProjectPositionMapper positionMapper;
 
@@ -47,7 +48,7 @@ class StaffingChildOwnershipIdorTest {
     @BeforeEach
     void setUp() {
         positionController = new ProjectPositionApiController(
-                positionService, boardService, dataScopeService, projectService);
+                positionService, boardService, projectAccessService, projectService);
         allocationController = new AllocationApiController(
                 allocationService, boardService, dataScopeService, positionMapper);
     }

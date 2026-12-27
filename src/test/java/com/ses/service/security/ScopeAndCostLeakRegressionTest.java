@@ -436,7 +436,12 @@ class ScopeAndCostLeakRegressionTest {
         ObjectProvider<AuthorizationService> authorizationProvider = mock(ObjectProvider.class);
         when(authorizationProvider.getIfAvailable()).thenReturn(authorization);
 
-        var advice = new com.ses.config.GlobalControllerAdvice(menuProvider, authorizationProvider);
+        // 画面を管理者だけに閉じている規則は SecurityConfig から求める（#1509。個別の除外は持たない）。
+        gate.setPathPrefix("/compliance-gate");
+        dashboard.setPathPrefix("/dashboard");
+        var advice = new com.ses.config.GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider,
+                        (authentication, path) -> !"/compliance-gate".equals(path)));
 
         assertEquals(List.of("dashboard"), advice.allowedMenus(hr(), new org.springframework.mock.web.MockHttpServletRequest()));
     }

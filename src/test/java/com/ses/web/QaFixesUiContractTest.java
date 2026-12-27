@@ -313,10 +313,23 @@ class QaFixesUiContractTest {
         ObjectProvider<MenuCacheService> menuProvider = mock(ObjectProvider.class);
         MenuCacheService menuCacheService = mock(MenuCacheService.class);
         when(menuProvider.getIfAvailable()).thenReturn(menuCacheService);
-        when(menuCacheService.getAllMenuKeys()).thenReturn(List.of("dashboard", "ai-evaluation", "engineer"));
+        when(menuCacheService.getAllMenus()).thenReturn(java.util.stream.Stream.of("dashboard", "ai-evaluation", "engineer")
+                .map(key -> {
+                    com.ses.entity.Menu menu = new com.ses.entity.Menu();
+                    menu.setMenuKey(key);
+                    menu.setPathPrefix("/" + key);
+                    menu.setApiPrefix("/api/dashboard");
+                    return menu;
+                }).toList());
 
-        @SuppressWarnings("unchecked")
-        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, mock(ObjectProvider.class));
+        com.ses.service.security.AuthorizationService authorizationService =
+                mock(com.ses.service.security.AuthorizationService.class);
+        when(authorizationService.isAllowed(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+        ObjectProvider<com.ses.service.security.AuthorizationService> authorizationProvider =
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, authorizationProvider,
+                com.ses.test.MenuAccessFixtures.provider(menuProvider, authorizationProvider));
         MockEnvironment prodEnv = new MockEnvironment();
         prodEnv.setActiveProfiles("prod");
         ReflectionTestUtils.setField(advice, "environment", prodEnv);

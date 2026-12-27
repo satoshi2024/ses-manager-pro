@@ -16,6 +16,10 @@ public class PositionBoardDto {
     private List<PositionColumnDto> columns;
     /** ポジション未紐付き（社内/待機）の配置カード */
     private List<AllocationCardDto> benchAllocations;
+    /** 現在の利用者がポジションを登録・変更・削除してよいか（#1505）。偽ならボタンを出さない。 */
+    private boolean operable;
+    /** 現在の利用者が要員を配置してよいか（#1505）。偽なら配置のボタンとドラッグを出さない。 */
+    private boolean allocatable;
 
     public PositionBoardDto() {
     }
@@ -67,6 +71,22 @@ public class PositionBoardDto {
         public void setAllocations(List<AllocationCardDto> allocations) {
             this.allocations = allocations;
         }
+    }
+
+    public boolean isOperable() {
+        return operable;
+    }
+
+    public void setOperable(boolean operable) {
+        this.operable = operable;
+    }
+
+    public boolean isAllocatable() {
+        return allocatable;
+    }
+
+    public void setAllocatable(boolean allocatable) {
+        this.allocatable = allocatable;
     }
 
     public Long getProjectId() {
