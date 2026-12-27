@@ -82,10 +82,13 @@ class HealthLegalHoldAndNPlusOneTest {
 
     private LaborWorkplaceMapper workplaceMapper;
     private HealthWorkerMapper workerMapper;
+    private HealthPolicyMapper policyMapper;
     private HealthRetentionSettingMapper retentionMapper;
     private HealthCheckupMapper checkupMapper;
     private HealthCheckupItemResultMapper itemResultMapper;
     private DoctorInterviewMapper interviewMapper;
+    private DocumentMapper documentMapper;
+    private com.ses.mapper.DocumentLinkMapper documentLinkMapper;
     private StressCheckRoundMapper roundMapper;
     private StressCheckTargetMapper targetMapper;
     private StressCheckGroupAnalysisMapper groupAnalysisMapper;
@@ -104,10 +107,13 @@ class HealthLegalHoldAndNPlusOneTest {
     void setUp() {
         workplaceMapper = mock(LaborWorkplaceMapper.class);
         workerMapper = mock(HealthWorkerMapper.class);
+        policyMapper = mock(HealthPolicyMapper.class);
         retentionMapper = mock(HealthRetentionSettingMapper.class);
         checkupMapper = mock(HealthCheckupMapper.class);
         itemResultMapper = mock(HealthCheckupItemResultMapper.class);
         interviewMapper = mock(DoctorInterviewMapper.class);
+        documentMapper = mock(DocumentMapper.class);
+        documentLinkMapper = mock(com.ses.mapper.DocumentLinkMapper.class);
         roundMapper = mock(StressCheckRoundMapper.class);
         targetMapper = mock(StressCheckTargetMapper.class);
         groupAnalysisMapper = mock(StressCheckGroupAnalysisMapper.class);
@@ -132,16 +138,17 @@ class HealthLegalHoldAndNPlusOneTest {
         oidc.setTenantId("default");
 
         service = new HealthServiceImpl(
-                workplaceMapper, workerMapper, mock(HealthPolicyMapper.class), retentionMapper,
+                workplaceMapper, workerMapper, policyMapper, retentionMapper,
                 mock(HealthAccessLogMapper.class), mock(HealthCheckupItemDefMapper.class), checkupMapper,
                 itemResultMapper, mock(HealthCheckupReportMapper.class), interviewMapper,
-                mock(DocumentMapper.class), roundMapper, targetMapper, groupAnalysisMapper,
+                documentMapper, roundMapper, targetMapper, groupAnalysisMapper,
                 groupViewerMapper, mock(EngineerMapper.class), sysUserMapper,
                 mock(EngineerAccountLinkMapper.class), attendanceMonthMapper,
                 mock(UserPermissionGroupMapper.class), auditLogMapper,
                 authorizationService, mock(NotificationService.class), mock(NotificationMapper.class),
                 oidc, Clock.fixed(Instant.parse("2026-12-26T01:00:00Z"), ZoneId.of("Asia/Tokyo")),
                 docProvider, configProvider, holdProvider);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "documentLinkMapper", documentLinkMapper);
 
         SysUser officer = new SysUser();
         officer.setId(10L);
@@ -322,6 +329,88 @@ class HealthLegalHoldAndNPlusOneTest {
         // 閲覧者（71・72）は一括取得し、selectById は logAccess の操作者（10）の1回だけ。
         verify(sysUserMapper, never()).selectById(71L);
         verify(sysUserMapper, never()).selectById(72L);
+    }
+
+    /** #1525 review 中1: 社内利用者（ENGINEER link なし）が保全中に健診PDFを差し替えても、旧PDFは廃棄せず追跡印を残す。 */
+    @Test
+    void 社内利用者の保全中に健診PDFを差し替えると旧PDFを残して追跡印を付ける_1525() {
+        HealthWorker staff = worker(2L, null, 42L);
+        HealthCheckup checkup = new HealthCheckup();
+        checkup.setId(105L);
+        checkup.setTenantId("default");
+        checkup.setWorkerId(2L);
+        checkup.setDocumentId(50L);
+        checkup.setVersion(1);
+        checkup.setTakenDate(TODAY.minusYears(2));
+        HealthCheckup updated = new HealthCheckup();
+        updated.setId(105L);
+        updated.setTenantId("default");
+        updated.setWorkerId(2L);
+        updated.setDocumentId(51L);
+        updated.setVersion(2);
+
+        com.ses.entity.HealthPolicy policy = new com.ses.entity.HealthPolicy();
+        policy.setNotifiedOn(TODAY.minusDays(10));
+        when(policyMapper.selectList(any())).thenReturn(List.of(policy));
+        when(checkupMapper.selectOne(any())).thenReturn(checkup, updated);
+        when(checkupMapper.update(any(), any())).thenReturn(1);
+        when(checkupMapper.selectCount(any())).thenReturn(0L);
+        when(workerMapper.selectOne(any())).thenReturn(staff);
+        when(workerMapper.selectBatchIds(any())).thenReturn(List.of(staff));
+
+        Document savedNew = new Document();
+        savedNew.setId(51L);
+        when(documentService.registerReceived(any(DocumentRegisterRequest.class), any(InputStream.class)))
+                .thenReturn(savedNew);
+        Document oldDoc = new Document();
+        oldDoc.setId(50L);
+        oldDoc.setTenantId("default");
+        oldDoc.setDocumentType("HEALTH_CHECKUP_RECORD");
+        oldDoc.setStatus("DRAFT");
+        oldDoc.setLegalHoldFlag(0);
+        when(documentMapper.selectOne(any())).thenReturn(oldDoc);
+
+        doThrow(BusinessException.of(409, PrivacyHoldPathGuard.HOLD_ACTIVE))
+                .when(privacyHoldPathGuard)
+                .requireHealthRecordDisposable(eq(PrivacyHoldPath.D2), eq("default"),
+                        eq(new java.util.LinkedHashSet<>(List.of("SYS_USER:42"))),
+                        eq(List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM")), eq(false));
+
+        byte[] pdf = "%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
+        MockMultipartFile file = new MockMultipartFile("file", "new.pdf", "application/pdf", pdf);
+
+        service.uploadCheckupDocument(105L, file);
+
+        verify(documentService, never()).disposeHealthDocument(any(), eq(50L), any());
+        verify(documentService).markHealthDocumentSuperseded(
+                "default", 50L, "HEALTH_CHECKUP_RECORD", "HEALTH_CHECKUP_REPLACED", 105L);
+    }
+
+    /** #1525 review 中2: 追跡印も ENGINEER link も無い古い個人票・報告書は持ち主不明（subjectUnresolved=true）で保全検査する。 */
+    @Test
+    void 印とENGINEERリンクが無い旧健康PDFの廃棄は持ち主不明として保全検査する_1525() {
+        Document orphanCheckup = new Document();
+        orphanCheckup.setId(70L);
+        orphanCheckup.setTenantId("default");
+        orphanCheckup.setDocumentType("HEALTH_CHECKUP_RECORD");
+        orphanCheckup.setStatus("DRAFT");
+        orphanCheckup.setLegalHoldFlag(0);
+        orphanCheckup.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 26, 9, 0));
+
+        when(documentMapper.selectOne(any())).thenReturn(orphanCheckup);
+        when(checkupMapper.selectCount(any())).thenReturn(0L);
+        when(documentLinkMapper.selectList(any())).thenReturn(List.of());
+        when(documentLinkMapper.selectCount(any())).thenReturn(0L);
+        doThrow(BusinessException.of(409, PrivacyHoldPathGuard.HOLD_ACTIVE))
+                .when(privacyHoldPathGuard)
+                .requireHealthRecordDisposable(eq(PrivacyHoldPath.D2), eq("default"),
+                        eq(java.util.Set.of()),
+                        eq(List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM")), eq(true));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.dispose("HEALTH_DOCUMENT", 70L));
+        assertEquals(409, ex.getCode());
+        verify(documentService, never()).disposeHealthDocument(any(), any(), any());
     }
 
     private static HealthWorker worker(long id, Long engineerId, Long userId) {
