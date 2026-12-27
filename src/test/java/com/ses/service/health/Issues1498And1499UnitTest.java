@@ -232,7 +232,7 @@ class Issues1498And1499UnitTest {
         assertEquals(400, ex.getCode());
         assertEquals("laborNotice.error.unsupportedCharacters", ex.getMessageKey());
         String chars = String.valueOf(ex.getArgs()[0]);
-        assertTrue(chars.contains("𠮷"), chars);
+        org.junit.jupiter.api.Assertions.assertFalse(chars.contains("𠮷"), chars);
         assertTrue(chars.contains("😀"), chars);
     }
 }

@@ -349,7 +349,7 @@
         get('/api/health-workers/disposal-candidates').done(function (res) { ok(res, function (rows) {
             var body = (rows || []).map(function (c, index) {
                 return '<tr><td>' + esc(label('health.recordKind.', c.recordKind)) + '</td><td>' + esc(c.targetName) + '</td><td>'
-                    + esc(c.baseDate) + '</td><td>' + esc(c.retentionUntil) + '</td><td>'
+                    + esc(c.baseDate || '-') + '</td><td>' + esc(c.retentionUntil || '-') + '</td><td>'
                     + button('btn-outline-danger', 'data-dispose="' + index + '"', t('health.disposal.run')) + '</td></tr>';
             });
             $('#healthDisposal').html(card(t('health.disposal.title'),

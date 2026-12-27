@@ -111,6 +111,22 @@ public class HealthServiceImpl {
             "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
             "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
 
+    /** 差し替え時に保全等の理由で廃棄を見送った健康文書の追跡リンク種別（#1513）。 */
+    static final String REPLACED_LINK_POLICY = "HEALTH_POLICY_REPLACED";
+    static final String REPLACED_LINK_CHECKUP = "HEALTH_CHECKUP_REPLACED";
+    static final String REPLACED_LINK_INTERVIEW = "HEALTH_DOCTOR_REPORT_REPLACED";
+    static final String REPLACED_LINK_STRESS_RULE = "HEALTH_STRESS_RULE_REPLACED";
+    static final String REPLACED_LINK_STRESS_GROUP = "HEALTH_STRESS_GROUP_REPLACED";
+    static final Set<String> REPLACED_HEALTH_LINK_TYPES = Set.of(
+            REPLACED_LINK_POLICY, REPLACED_LINK_CHECKUP, REPLACED_LINK_INTERVIEW,
+            REPLACED_LINK_STRESS_RULE, REPLACED_LINK_STRESS_GROUP);
+    private static final Set<String> PERSONAL_HEALTH_DOCUMENT_TYPES =
+            Set.of("HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT");
+    private static final List<String> DISPOSABLE_DOCUMENT_STATUSES =
+            List.of("DRAFT", "CONFIRMED", "AMENDED");
+    /** 印の無い孤児健康文書を拾う際の猶予（登録処理は別txのため、登録直後の文書を誤って拾わない）。 */
+    private static final long UNREFERENCED_DOC_GRACE_MINUTES = 10L;
+
     /** 健診の状態の正規の語（画面の選択肢と同一）。これ以外は保存しない（#1438）。 */
     static final Set<String> CHECKUP_STATUSES = Set.of(
             "UNBOOKED", "BOOKED", "TAKEN", "RESULT_RECEIVED", "COMPLETED", "EXCLUDED");
@@ -151,6 +167,10 @@ public class HealthServiceImpl {
     /** 休職中の印（#1511）。要員一覧・提案と同じ判定を使う。手動構築の試験では未配線でもよい。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.lifecycle.EngineerOnLeaveResolver engineerOnLeaveResolver;
+
+    /** 差し替え前文書の追跡リンク読取（#1513）。既存単体テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DocumentLinkMapper documentLinkMapper;
 
     // ------------------------------------------------------------------
     // 共通
@@ -412,7 +432,8 @@ public class HealthServiceImpl {
             if (policyMapper.updateById(input) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
-            disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(), "HEALTH_POLICY");
+            disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
+                    "HEALTH_POLICY", input.getId());
         }
         audit("HEALTH_POLICY_SAVED", "HEALTH_POLICY", input.getId());
         return input;
@@ -1311,7 +1332,7 @@ public class HealthServiceImpl {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
-                    "HEALTH_CHECKUP_RECORD");
+                    "HEALTH_CHECKUP_RECORD", input.getId());
         }
         if (enteredItems != null) {
             for (HealthCheckupItemResult item : enteredItems) {
@@ -1506,7 +1527,8 @@ public class HealthServiceImpl {
                 .set("updated_at", LocalDateTime.now(clock))) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        disposeReplacedHealthDocument(checkup.getDocumentId(), documentId, "HEALTH_CHECKUP_RECORD");
+        disposeReplacedHealthDocument(checkup.getDocumentId(), documentId,
+                "HEALTH_CHECKUP_RECORD", checkup.getId());
         audit("HEALTH_CHECKUP_SAVED", "HEALTH_CHECKUP", checkupId);
         return requireCheckup(checkupId);
     }
@@ -1533,7 +1555,7 @@ public class HealthServiceImpl {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         disposeReplacedHealthDocument(checkup.getSubmittedDocumentId(), documentId,
-                "HEALTH_CHECKUP_RECORD");
+                "HEALTH_CHECKUP_RECORD", checkup.getId());
         // 提出のたびに文書が新しくなるので、差し戻し後の出し直しも担当者へ届く。
         notifyOfficers("health-checkup-submitted:" + checkup.getId() + ":" + documentId);
         return requireCheckup(checkupId);
@@ -1561,7 +1583,7 @@ public class HealthServiceImpl {
         }
         if (confirm) {
             disposeReplacedHealthDocument(checkup.getDocumentId(), checkup.getSubmittedDocumentId(),
-                    "HEALTH_CHECKUP_RECORD");
+                    "HEALTH_CHECKUP_RECORD", checkup.getId());
         }
         audit("HEALTH_CHECKUP_SUBMISSION_" + (confirm ? "CONFIRMED" : "REJECTED"),
                 "HEALTH_CHECKUP", checkupId);
@@ -2292,7 +2314,7 @@ public class HealthServiceImpl {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
-                    "HEALTH_DOCTOR_REPORT");
+                    "HEALTH_DOCTOR_REPORT", input.getId());
         }
         audit("HEALTH_INTERVIEW_SAVED", "DOCTOR_INTERVIEW", input.getId());
         return input;
@@ -2785,7 +2807,7 @@ public class HealthServiceImpl {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             disposeReplacedHealthDocument(existing.getRuleDocumentId(), input.getRuleDocumentId(),
-                    "HEALTH_STRESS_RULE");
+                    "HEALTH_STRESS_RULE", input.getId());
         }
         audit("HEALTH_STRESS_ROUND_SAVED", "STRESS_CHECK_ROUND", input.getId());
         return input;
@@ -3068,7 +3090,7 @@ public class HealthServiceImpl {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             disposeReplacedHealthDocument(existing.getDocumentId(), input.getDocumentId(),
-                    "HEALTH_STRESS_GROUP");
+                    "HEALTH_STRESS_GROUP", input.getId());
         }
         audit("HEALTH_STRESS_GROUP_SAVED", "STRESS_CHECK_GROUP", input.getId());
         return input;
@@ -3205,7 +3227,8 @@ public class HealthServiceImpl {
         groupAnalysisMapper.update(null, new UpdateWrapper<StressCheckGroupAnalysis>()
                 .eq("id", analysisId).eq("tenant_id", tenantId())
                 .set("document_id", documentId).set("updated_at", LocalDateTime.now(clock)));
-        disposeReplacedHealthDocument(analysis.getDocumentId(), documentId, "HEALTH_STRESS_GROUP");
+        disposeReplacedHealthDocument(analysis.getDocumentId(), documentId,
+                "HEALTH_STRESS_GROUP", analysisId);
         audit("HEALTH_STRESS_GROUP_DOCUMENT_SAVED", "STRESS_CHECK_GROUP", analysisId);
     }
 
@@ -3396,7 +3419,98 @@ public class HealthServiceImpl {
                         (workplace == null ? "" : workplace.getName()) + " " + round.getFiscalYear()));
             }
         }
+        // 差し替え時に保全等の理由で廃棄を見送った健康文書や、参照されなくなった旧健康文書を候補へ含める（#1513）。
+        addUnreferencedHealthDocumentCandidates(result);
         return result;
+    }
+
+    /** 廃棄候補一覧へ、未参照の旧健康文書を追加する（#1513）。個人名は含めない。 */
+    private void addUnreferencedHealthDocumentCandidates(List<HealthDtos.DisposalCandidate> result) {
+        List<Document> healthDocs = documentMapper.selectList(new LambdaQueryWrapper<Document>()
+                .eq(Document::getTenantId, tenantId())
+                .in(Document::getDocumentType, HEALTH_DOCUMENT_TYPES)
+                .in(Document::getStatus, DISPOSABLE_DOCUMENT_STATUSES)
+                .orderByAsc(Document::getId));
+        if (healthDocs == null || healthDocs.isEmpty()) {
+            return;
+        }
+        Set<Long> referencedIds = allReferencedHealthDocumentIds();
+        Set<Long> supersededIds = markedSupersededHealthDocumentIds();
+        LocalDateTime cutoff = LocalDateTime.now(clock).minusMinutes(UNREFERENCED_DOC_GRACE_MINUTES);
+        for (Document doc : healthDocs) {
+            if (doc.getId() == null || referencedIds.contains(doc.getId())) {
+                continue;
+            }
+            boolean marked = supersededIds.contains(doc.getId());
+            boolean pastGrace = doc.getCreatedAt() != null && !doc.getCreatedAt().isAfter(cutoff);
+            if (!marked && !pastGrace) {
+                continue;
+            }
+            result.add(new HealthDtos.DisposalCandidate("HEALTH_DOCUMENT", doc.getId(), null,
+                    doc.getTransactionDate(), null, healthDocumentLabel(doc)));
+        }
+    }
+
+    private String healthDocumentLabel(Document doc) {
+        String key = "privacyDataElement.DOCUMENT." + doc.getDocumentType();
+        String label = MessageUtils.getMessage(key);
+        return (key.equals(label) ? doc.getDocumentType() : label) + " #" + doc.getId();
+    }
+
+    private Set<Long> allReferencedHealthDocumentIds() {
+        Set<Long> ids = new java.util.HashSet<>();
+        policyMapper.selectList(new LambdaQueryWrapper<HealthPolicy>()
+                .select(HealthPolicy::getDocumentId)
+                .eq(HealthPolicy::getTenantId, tenantId())
+                .isNotNull(HealthPolicy::getDocumentId))
+                .forEach(p -> ids.add(p.getDocumentId()));
+        checkupMapper.selectList(new LambdaQueryWrapper<HealthCheckup>()
+                .select(HealthCheckup::getDocumentId, HealthCheckup::getSubmittedDocumentId)
+                .eq(HealthCheckup::getTenantId, tenantId())
+                .and(w -> w.isNotNull(HealthCheckup::getDocumentId)
+                        .or().isNotNull(HealthCheckup::getSubmittedDocumentId)))
+                .forEach(c -> {
+                    if (c.getDocumentId() != null) {
+                        ids.add(c.getDocumentId());
+                    }
+                    if (c.getSubmittedDocumentId() != null) {
+                        ids.add(c.getSubmittedDocumentId());
+                    }
+                });
+        interviewMapper.selectList(new LambdaQueryWrapper<DoctorInterview>()
+                .select(DoctorInterview::getDocumentId)
+                .eq(DoctorInterview::getTenantId, tenantId())
+                .isNotNull(DoctorInterview::getDocumentId))
+                .forEach(i -> ids.add(i.getDocumentId()));
+        roundMapper.selectList(new LambdaQueryWrapper<StressCheckRound>()
+                .select(StressCheckRound::getRuleDocumentId)
+                .eq(StressCheckRound::getTenantId, tenantId())
+                .isNotNull(StressCheckRound::getRuleDocumentId))
+                .forEach(r -> ids.add(r.getRuleDocumentId()));
+        groupAnalysisMapper.selectList(new LambdaQueryWrapper<StressCheckGroupAnalysis>()
+                .select(StressCheckGroupAnalysis::getDocumentId)
+                .eq(StressCheckGroupAnalysis::getTenantId, tenantId())
+                .isNotNull(StressCheckGroupAnalysis::getDocumentId))
+                .forEach(g -> ids.add(g.getDocumentId()));
+        return ids;
+    }
+
+    private Set<Long> markedSupersededHealthDocumentIds() {
+        if (documentLinkMapper == null) {
+            return Set.of();
+        }
+        List<com.ses.entity.DocumentLink> links = documentLinkMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.DocumentLink>()
+                        .select(com.ses.entity.DocumentLink::getDocumentId)
+                        .eq(com.ses.entity.DocumentLink::getTenantId, tenantId())
+                        .in(com.ses.entity.DocumentLink::getTargetType, REPLACED_HEALTH_LINK_TYPES));
+        if (links == null || links.isEmpty()) {
+            return Set.of();
+        }
+        return links.stream()
+                .map(com.ses.entity.DocumentLink::getDocumentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -3426,6 +3540,7 @@ public class HealthServiceImpl {
                 if (checkup.getSubmittedDocumentId() != null) {
                     docsToDispose.put(checkup.getSubmittedDocumentId(), "HEALTH_CHECKUP_RECORD");
                 }
+                collectSupersededHealthDocuments(REPLACED_LINK_CHECKUP, id, "HEALTH_CHECKUP_RECORD", docsToDispose);
                 itemResultMapper.delete(new LambdaQueryWrapper<HealthCheckupItemResult>()
                         .eq(HealthCheckupItemResult::getTenantId, tenantId())
                         .eq(HealthCheckupItemResult::getCheckupId, id));
@@ -3443,6 +3558,7 @@ public class HealthServiceImpl {
                 if (interview.getDocumentId() != null) {
                     docsToDispose.put(interview.getDocumentId(), "HEALTH_DOCTOR_REPORT");
                 }
+                collectSupersededHealthDocuments(REPLACED_LINK_INTERVIEW, id, "HEALTH_DOCTOR_REPORT", docsToDispose);
                 interviewMapper.deleteById(id);
             }
             case "STRESS_CHECK" -> {
@@ -3461,10 +3577,45 @@ public class HealthServiceImpl {
                 if (round.getRuleDocumentId() != null) {
                     docsToDispose.put(round.getRuleDocumentId(), "HEALTH_STRESS_RULE");
                 }
+                collectSupersededHealthDocuments(REPLACED_LINK_STRESS_RULE, id, "HEALTH_STRESS_RULE", docsToDispose);
                 targetMapper.delete(new LambdaQueryWrapper<StressCheckTarget>()
                         .eq(StressCheckTarget::getTenantId, tenantId())
                         .eq(StressCheckTarget::getRoundId, id));
                 roundMapper.deleteById(id);
+            }
+            case "HEALTH_DOCUMENT" -> {
+                Document doc = id == null ? null : documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                        .eq(Document::getId, id)
+                        .eq(Document::getTenantId, tenantId()));
+                if (doc == null || !HEALTH_DOCUMENT_TYPES.contains(doc.getDocumentType())
+                        || "DISPOSED".equals(doc.getStatus())) {
+                    throw notFound();
+                }
+                if (!DISPOSABLE_DOCUMENT_STATUSES.contains(doc.getStatus())) {
+                    throw BusinessException.of(400, "error.document.notDisposable");
+                }
+                if (isHealthDocumentReferenced(doc.getId(), doc.getDocumentType())) {
+                    throw BusinessException.of(400, "error.health.documentStillReferenced");
+                }
+                List<com.ses.entity.DocumentLink> replacedLinks = replacedLinksForDocument(doc.getId());
+                boolean pastGrace = doc.getCreatedAt() != null
+                        && !doc.getCreatedAt().isAfter(LocalDateTime.now(clock).minusMinutes(UNREFERENCED_DOC_GRACE_MINUTES));
+                if (replacedLinks.isEmpty() && !pastGrace) {
+                    throw BusinessException.of(400, "error.health.documentNotSuperseded");
+                }
+                if (!replacedLinks.isEmpty()) {
+                    requireLinkedHealthSubjectsDisposable(replacedLinks, doc.getId(), doc.getDocumentType());
+                } else if (PERSONAL_HEALTH_DOCUMENT_TYPES.contains(doc.getDocumentType())
+                        && !hasEngineerLink(doc.getId())) {
+                    // 追跡の印も ENGINEER リンクも無い旧個人票・報告書は、社内利用者の文書等で
+                    // 持ち主を特定できないため、保全機能を利用中の tenant では廃棄させない（#1525 review 中2）。
+                    requireUnresolvedHealthDocumentDisposable(doc.getDocumentType());
+                }
+                requireDocumentDisposable(doc.getId(), doc.getDocumentType());
+                if (Integer.valueOf(1).equals(doc.getLegalHoldFlag())) {
+                    throw BusinessException.of(400, "error.document.legalHoldActive");
+                }
+                docsToDispose.put(doc.getId(), doc.getDocumentType());
             }
             default -> throw BusinessException.of(400, "error.health.disposalKindInvalid");
         }
@@ -3475,10 +3626,11 @@ public class HealthServiceImpl {
 
     /**
      * 差し替えで参照されなくなった旧健康PDFを廃棄する（#1491）。
-     * 旧文書が法的保全・プライバシー保全の対象である場合は、差し替え操作自体は妨げずに廃棄を見送る。
+     * 旧文書が法的保全・プライバシー保全の対象である場合は、差し替え操作自体は妨げずに廃棄を見送り、
+     * 保全解除後に元の記録と一緒に、または廃棄候補一覧から廃棄できるよう印を残す（#1513）。
      */
     private void disposeReplacedHealthDocument(Long oldDocumentId, Long newDocumentId,
-                                               String documentType) {
+                                               String documentType, Long recordId) {
         if (oldDocumentId == null || oldDocumentId.equals(newDocumentId)) {
             return;
         }
@@ -3499,22 +3651,185 @@ public class HealthServiceImpl {
         if (Integer.valueOf(1).equals(oldDoc.getLegalHoldFlag())) {
             log.warn("[健康管理] 差し替え前の文書が法的保全中のため廃棄を見送ります: documentId={} type={}",
                     oldDocumentId, documentType);
+            markSupersededHealthDocument(documentService, oldDocumentId, documentType, recordId);
             return;
         }
         PrivacyHoldPathGuard guard = privacyHoldGuardProvider.getIfAvailable();
         if (guard == null) {
             log.warn("[健康管理] 保全判定を利用できないため差し替え前文書の廃棄を見送ります: documentId={} type={}",
                     oldDocumentId, documentType);
+            markSupersededHealthDocument(documentService, oldDocumentId, documentType, recordId);
             return;
         }
         try {
+            // 判定時点で元の記録は新しい文書を指しているため、社内利用者など ENGINEER リンクの無い文書は
+            // 文書側からの導出だけでは本人へ届かない。元の記録から対象者を引いて先に保全を確認する（#1525 review 中1）。
+            requireReplacedRecordSubjectsDisposable(documentType, recordId);
             guard.requireDocumentDisposable(PrivacyHoldPath.D2, tenantId(), oldDocumentId, documentType);
         } catch (BusinessException e) {
             log.warn("[健康管理] 差し替え前の文書が保全対象のため廃棄を見送ります: documentId={} type={}",
                     oldDocumentId, documentType);
+            markSupersededHealthDocument(documentService, oldDocumentId, documentType, recordId);
             return;
         }
         documentService.disposeHealthDocument(tenantId(), oldDocumentId, documentType);
+    }
+
+    private void markSupersededHealthDocument(DocumentService documentService, Long oldDocumentId,
+                                              String documentType, Long recordId) {
+        String linkType = replacedLinkType(documentType);
+        if (recordId == null || linkType == null) {
+            return;
+        }
+        documentService.markHealthDocumentSuperseded(tenantId(), oldDocumentId, documentType, linkType, recordId);
+    }
+
+    private static String replacedLinkType(String documentType) {
+        return switch (documentType) {
+            case "HEALTH_POLICY" -> REPLACED_LINK_POLICY;
+            case "HEALTH_CHECKUP_RECORD" -> REPLACED_LINK_CHECKUP;
+            case "HEALTH_DOCTOR_REPORT" -> REPLACED_LINK_INTERVIEW;
+            case "HEALTH_STRESS_RULE" -> REPLACED_LINK_STRESS_RULE;
+            case "HEALTH_STRESS_GROUP" -> REPLACED_LINK_STRESS_GROUP;
+            default -> null;
+        };
+    }
+
+    private void collectSupersededHealthDocuments(String linkType, Long recordId, String documentType,
+                                                  Map<Long, String> docsToDispose) {
+        if (documentLinkMapper == null || recordId == null) {
+            return;
+        }
+        List<Long> docIds = documentLinkMapper.findDocumentIdsByTargetForTenant(tenantId(), linkType, recordId);
+        if (docIds == null || docIds.isEmpty()) {
+            return;
+        }
+        for (Long docId : docIds) {
+            if (docId == null || docsToDispose.containsKey(docId)) {
+                continue;
+            }
+            Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                    .eq(Document::getId, docId)
+                    .eq(Document::getTenantId, tenantId())
+                    .eq(Document::getDocumentType, documentType));
+            if (doc == null || "DISPOSED".equals(doc.getStatus())
+                    || !DISPOSABLE_DOCUMENT_STATUSES.contains(doc.getStatus())
+                    || isHealthDocumentReferenced(docId, documentType)) {
+                continue;
+            }
+            requireDocumentDisposable(docId, documentType);
+            if (Integer.valueOf(1).equals(doc.getLegalHoldFlag())) {
+                throw BusinessException.of(400, "error.document.legalHoldActive");
+            }
+            docsToDispose.put(docId, documentType);
+        }
+    }
+
+    private List<com.ses.entity.DocumentLink> replacedLinksForDocument(Long documentId) {
+        if (documentLinkMapper == null) {
+            return List.of();
+        }
+        List<com.ses.entity.DocumentLink> links = documentLinkMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.DocumentLink>()
+                        .eq(com.ses.entity.DocumentLink::getTenantId, tenantId())
+                        .eq(com.ses.entity.DocumentLink::getDocumentId, documentId)
+                        .in(com.ses.entity.DocumentLink::getTargetType, REPLACED_HEALTH_LINK_TYPES));
+        return links == null ? List.of() : links;
+    }
+
+    private void requireLinkedHealthSubjectsDisposable(List<com.ses.entity.DocumentLink> replacedLinks,
+                                                       Long documentId, String documentType) {
+        boolean resolvedAny = false;
+        for (com.ses.entity.DocumentLink link : replacedLinks) {
+            if (link.getTargetId() == null) {
+                continue;
+            }
+            if (requireRecordSubjectsDisposable(link.getTargetType(), link.getTargetId())) {
+                resolvedAny = true;
+            }
+        }
+        if (!resolvedAny && PERSONAL_HEALTH_DOCUMENT_TYPES.contains(documentType)
+                && !hasEngineerLink(documentId)) {
+            requireUnresolvedHealthDocumentDisposable(documentType);
+        }
+    }
+
+    private void requireReplacedRecordSubjectsDisposable(String documentType, Long recordId) {
+        String linkType = replacedLinkType(documentType);
+        boolean resolved = linkType != null && recordId != null
+                && requireRecordSubjectsDisposable(linkType, recordId);
+        if (!resolved && PERSONAL_HEALTH_DOCUMENT_TYPES.contains(documentType)) {
+            requireUnresolvedHealthDocumentDisposable(documentType);
+        }
+    }
+
+    /** 追跡リンク先の記録が存在し対象者の保全判定を実行できたら true。 */
+    private boolean requireRecordSubjectsDisposable(String linkType, Long targetId) {
+        switch (linkType) {
+            case REPLACED_LINK_CHECKUP -> {
+                HealthCheckup checkup = checkupMapper.selectOne(new LambdaQueryWrapper<HealthCheckup>()
+                        .eq(HealthCheckup::getId, targetId)
+                        .eq(HealthCheckup::getTenantId, tenantId()));
+                if (checkup == null) {
+                    return false;
+                }
+                requireHealthSubjectsDisposable(List.of(checkup.getWorkerId()),
+                        List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM"));
+                return true;
+            }
+            case REPLACED_LINK_INTERVIEW -> {
+                DoctorInterview interview = interviewMapper.selectOne(new LambdaQueryWrapper<DoctorInterview>()
+                        .eq(DoctorInterview::getId, targetId)
+                        .eq(DoctorInterview::getTenantId, tenantId()));
+                if (interview == null) {
+                    return false;
+                }
+                requireHealthSubjectsDisposable(List.of(interview.getWorkerId()),
+                        List.of("DOCTOR_INTERVIEW"));
+                return true;
+            }
+            case REPLACED_LINK_STRESS_RULE -> {
+                StressCheckRound round = roundMapper.selectOne(new LambdaQueryWrapper<StressCheckRound>()
+                        .eq(StressCheckRound::getId, targetId)
+                        .eq(StressCheckRound::getTenantId, tenantId()));
+                if (round == null) {
+                    return false;
+                }
+                List<Long> workerIds = targetMapper.selectList(new LambdaQueryWrapper<StressCheckTarget>()
+                                .eq(StressCheckTarget::getTenantId, tenantId())
+                                .eq(StressCheckTarget::getRoundId, round.getId()))
+                        .stream().map(StressCheckTarget::getWorkerId).toList();
+                requireHealthSubjectsDisposable(workerIds,
+                        List.of("STRESS_CHECK_ROUND", "STRESS_CHECK_TARGET"));
+                return true;
+            }
+            default -> {
+                // 取扱い方針・集団分析は特定の個人を対象としない。
+                return true;
+            }
+        }
+    }
+
+    private boolean hasEngineerLink(Long documentId) {
+        if (documentLinkMapper == null || documentId == null) {
+            return false;
+        }
+        Long count = documentLinkMapper.selectCount(new LambdaQueryWrapper<com.ses.entity.DocumentLink>()
+                .eq(com.ses.entity.DocumentLink::getTenantId, tenantId())
+                .eq(com.ses.entity.DocumentLink::getDocumentId, documentId)
+                .eq(com.ses.entity.DocumentLink::getTargetType, "ENGINEER"));
+        return count != null && count > 0;
+    }
+
+    private void requireUnresolvedHealthDocumentDisposable(String documentType) {
+        PrivacyHoldPathGuard guard = privacyHoldGuardProvider.getIfAvailable();
+        if (guard == null) {
+            throw BusinessException.of(409, "error.privacy.holdUnverifiable");
+        }
+        List<String> elements = "HEALTH_DOCTOR_REPORT".equals(documentType)
+                ? List.of("DOCTOR_INTERVIEW")
+                : List.of("HEALTH_CHECKUP", "HEALTH_CHECKUP_ITEM");
+        guard.requireHealthRecordDisposable(PrivacyHoldPath.D2, tenantId(), Set.of(), elements, true);
     }
 
     private void disposeUnreferencedHealthDocuments(Map<Long, String> docsToDispose) {

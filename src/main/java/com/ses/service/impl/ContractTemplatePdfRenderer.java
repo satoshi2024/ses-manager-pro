@@ -275,8 +275,8 @@ final class ContractTemplatePdfRenderer {
     }
 
     private static Paragraph paragraph(String text, Font font, float before, float after) {
-        // 行頭禁則（。、閉じ括弧等）を効かせる（#874）
-        Paragraph paragraph = new Paragraph(FormLayout.chunk(text, font));
+        // 行頭禁則（。、閉じ括弧等）を効かせる（#874）。欠字がある時だけ代替フォントへ切り替える（#1515）。
+        Paragraph paragraph = FormLayout.paragraph(text, font);
         paragraph.setLeading(font.getSize() * 1.5f);
         paragraph.setSpacingBefore(before);
         paragraph.setSpacingAfter(after);
@@ -515,7 +515,7 @@ final class ContractTemplatePdfRenderer {
             if (cellPhrase != null && cellHeader) {
                 style |= Font.BOLD;
             }
-            target.add(FormLayout.chunk(normalized, font(currentSize, style)));
+            target.add(FormLayout.phrase(normalized, font(currentSize, style)));
         }
 
         private Phrase ensureCurrent() {

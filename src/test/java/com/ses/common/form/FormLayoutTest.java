@@ -89,6 +89,36 @@ class FormLayoutTest {
         }
     }
 
+    @Test
+    void 顧客名と件名と明細に𠮷を含んでも消えずに出力される_1515() throws Exception {
+        BaseFont base = new com.ses.common.util.PdfFontUtils(new PdfProperties()).resolveCjkFont();
+        FormLayout.Header header = new FormLayout.Header(
+                "請求書", "INV-202612-1515", LocalDate.of(2026, 12, 27),
+                new AddresseeSnapshot("𠮷野商事株式会社", null, "𠮷田 花子", null, null), issuer(),
+                "𠮷野様向け 業務委託料", "ご請求金額（税込）", new BigDecimal("1100000"),
+                "お支払期限:", LocalDate.of(2027, 1, 31), false, null, Locale.JAPANESE);
+        Document document = FormLayout.newDocument();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        FormLayout.attach(document, baos, header, base);
+        document.open();
+        FormLayout.addHeader(document, header, base);
+        PdfPTable table = FormLayout.styledTable(new float[]{1, 3, 1},
+                new String[]{"No", "品目・内容", "金額"},
+                FormLayout.headerFont(base), FormLayout.normalFont(base));
+        table.addCell(FormLayout.centerCell("1", FormLayout.normalFont(base)));
+        table.addCell(FormLayout.textCell("作業者: 𠮷野 花", FormLayout.normalFont(base)));
+        table.addCell(FormLayout.rightCell("1,000,000", FormLayout.normalFont(base)));
+        document.add(table);
+        document.close();
+        try (PdfReader reader = new PdfReader(baos.toByteArray())) {
+            String text = new PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("𠮷野商事株式会社"), text);
+            assertTrue(text.contains("𠮷田 花子 様"), text);
+            assertTrue(text.contains("𠮷野様向け"), text);
+            assertTrue(text.contains("作業者: 𠮷野 花"), text);
+        }
+    }
+
     private byte[] render(int rows, boolean draft) throws Exception {
         BaseFont base = new com.ses.common.util.PdfFontUtils(new PdfProperties()).resolveCjkFont();
         FormLayout.Header header = new FormLayout.Header(

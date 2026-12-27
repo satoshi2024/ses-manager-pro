@@ -603,7 +603,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                 msg("timesheet.pdf.col.hours", locale, "稼働(h)"),
                 msg("timesheet.pdf.col.workContent", locale, "作業内容")};
         for (String h : headers) {
-            PdfPCell cell = new PdfPCell(new Phrase(FormLayout.chunk(h, headFont)));
+            PdfPCell cell = new PdfPCell(FormLayout.phrase(h, headFont));
             cell.setBackgroundColor(new Color(52, 58, 64));
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
             cell.setPadding(1.5f);
@@ -625,7 +625,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     }
 
     private static PdfPCell compactCell(String text, Font font, int align, Color bg) {
-        Phrase phrase = new Phrase(FormLayout.chunk(nz(text), font));
+        Phrase phrase = FormLayout.phrase(nz(text), font);
         // 31日＋角印・備考折返しでも1枚に収まるよう行高を詰める（旧: leading9.5+padding3）
         phrase.setLeading(9.2f);
         PdfPCell cell = new PdfPCell(phrase);
@@ -644,8 +644,8 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         table.setHeaderRows(1);
         for (String h : new String[]{sealLabel("timesheet.pdf.customerSeal", locale, "客先確認印"),
                 sealLabel("timesheet.pdf.companySeal", locale, "自社確認印")}) {
-            PdfPCell cell = new PdfPCell(new Phrase(
-                    FormLayout.chunk(h, FormLayout.headerFont(baseFont))));
+            PdfPCell cell = new PdfPCell(
+                    FormLayout.phrase(h, FormLayout.headerFont(baseFont)));
             cell.setBackgroundColor(new Color(52, 58, 64));
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
             cell.setPadding(3);
@@ -680,8 +680,8 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
             text.append("（").append(msg("timesheet.pdf.systemApproved", locale, "システム承認済"))
                     .append("）");
         }
-        PdfPCell cell = new PdfPCell(new Phrase(
-                FormLayout.chunk(text.toString(), FormLayout.smallFont(baseFont))));
+        PdfPCell cell = new PdfPCell(
+                FormLayout.phrase(text.toString(), FormLayout.smallFont(baseFont)));
         cell.setFixedHeight(36);
         cell.setPadding(4);
         return cell;

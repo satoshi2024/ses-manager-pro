@@ -311,7 +311,7 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
                 for (String line : valueLines(section.getValueJson(), locale)) {
                     Paragraph value = new Paragraph();
                     value.setFont(font);
-                    value.add(new Chunk(line, font));
+                    value.add(PdfFontUtils.phrase(line, font));
                     document.add(value);
                 }
             }

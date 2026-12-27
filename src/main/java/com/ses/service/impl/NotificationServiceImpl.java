@@ -42,6 +42,12 @@ public class NotificationServiceImpl implements NotificationService {
     /** 閲覧者が開けない画面へのURLを返さないための判定（#1508）。未配線のsliceでは従来どおり返す。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.MenuAccessService menuAccessService;
+    /** 文書詳細リンクの閲覧可否判定（#1517 / #1525 review 低1）。循環回避・slice互換のため遅延・任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+
+    private static final java.util.regex.Pattern DOCUMENT_DETAIL_LINK =
+            java.util.regex.Pattern.compile("^/document/detail/(\\d+)(?:[?#].*)?$");
 
     private final UserOrganizationMapper userOrganizationMapper;
     private final SysUserMapper sysUserMapper;
@@ -55,7 +61,8 @@ public class NotificationServiceImpl implements NotificationService {
                 ? notificationMapper.selectPageForUserByTenant(tenantId, userId, null, null, 10, 0)
                 : notificationMapper.selectPageForUserScopedByTenant(tenantId, userId, null, null, 10, 0,
                 organizationScopeService.hasFullAccess(), organizations);
-        list.forEach(this::translateDto);
+        java.util.Set<Long> accessibleDocumentIds = findAccessibleDocumentIds(list);
+        list.forEach(dto -> translateDto(dto, accessibleDocumentIds));
         hideUnreachableSecuritySettings(list);
         return list;
     }
@@ -76,7 +83,8 @@ public class NotificationServiceImpl implements NotificationService {
                 ? notificationMapper.selectPageForUserByTenant(tenantId, userId, type, unreadOnly, (int) size, offset)
                 : notificationMapper.selectPageForUserScopedByTenant(tenantId, userId, type, unreadOnly, (int) size, offset,
                 organizationScopeService.hasFullAccess(), ids);
-        records.forEach(this::translateDto);
+        java.util.Set<Long> accessibleDocumentIds = findAccessibleDocumentIds(records);
+        records.forEach(dto -> translateDto(dto, accessibleDocumentIds));
         hideUnreachableSecuritySettings(records);
         long total = ids == null
                 ? notificationMapper.countPageForUserByTenant(tenantId, userId, type, unreadOnly)
@@ -91,7 +99,7 @@ public class NotificationServiceImpl implements NotificationService {
     private static final java.time.format.DateTimeFormatter NOTIFICATION_DATE_FORMAT =
             java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm");
 
-    private void translateDto(NotificationDto dto) {
+    private void translateDto(NotificationDto dto, java.util.Set<Long> accessibleDocumentIds) {
         // #318: dateはどの経路でも埋められておらず常にnullだった。created_atから表示文字列を作る。
         if (dto.getDate() == null && dto.getCreatedAt() != null) {
             dto.setDate(dto.getCreatedAt().format(NOTIFICATION_DATE_FORMAT));
@@ -106,7 +114,7 @@ public class NotificationServiceImpl implements NotificationService {
             dto.setLinkUrl(com.ses.common.constant.NotificationLinks.USER_LIST);
         }
         rewriteLinkForRecipient(dto);
-        dropLinkRecipientCannotOpen(dto);
+        dropLinkRecipientCannotOpen(dto, accessibleDocumentIds);
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
         // 題名も本文と同じく表示時に訳す（#1215。key形式の題名・旧い派遣お知らせの英語題名）。
@@ -202,13 +210,57 @@ public class NotificationServiceImpl implements NotificationService {
     /**
      * 発行後にメニューを外された等で、閲覧者がもう開けない画面へのリンクは出さない（#1508）。通知自体は残す。
      * {@code /}・{@code /my/**}・{@code /profile/**} など、メニューの無い共通の画面はそのまま通る。
+     * 文書詳細リンク（{@code /document/detail/{id}}）は、閲覧者がその文書を開けるかもまとめて確かめる（#1517 / #1525 review 低1）。
      */
-    private void dropLinkRecipientCannotOpen(NotificationDto dto) {
+    private void dropLinkRecipientCannotOpen(NotificationDto dto,
+                                             java.util.Set<Long> accessibleDocumentIds) {
         String link = dto.getLinkUrl();
-        if (menuAccessService != null && link != null && link.startsWith("/")
-                && !menuAccessService.canCurrentUserOpenPath(link)) {
-            dto.setLinkUrl(null);
+        if (link == null || !link.startsWith("/")) {
+            return;
         }
+        if (menuAccessService != null && !menuAccessService.canCurrentUserOpenPath(link)) {
+            dto.setLinkUrl(null);
+            return;
+        }
+        if (accessibleDocumentIds != null) {
+            Long documentId = extractDocumentDetailId(link);
+            if (documentId != null && !accessibleDocumentIds.contains(documentId)) {
+                dto.setLinkUrl(null);
+            }
+        }
+    }
+
+    /** ページ内の文書詳細リンクIDをまとめて1回で判定する。DocumentService 未配線時は null（制限なし）。 */
+    private java.util.Set<Long> findAccessibleDocumentIds(List<NotificationDto> notifications) {
+        com.ses.service.DocumentService documentService =
+                documentServiceProvider == null ? null : documentServiceProvider.getIfAvailable();
+        if (documentService == null) {
+            return null;
+        }
+        java.util.Set<Long> requested = new java.util.HashSet<>();
+        for (NotificationDto dto : notifications) {
+            Long documentId = extractDocumentDetailId(dto.getLinkUrl());
+            if (documentId != null) {
+                requested.add(documentId);
+            }
+        }
+        if (requested.isEmpty()) {
+            return java.util.Set.of();
+        }
+        try {
+            java.util.Set<Long> allowed = documentService.findAccessibleDocumentIds(requested);
+            return allowed == null ? java.util.Set.of() : allowed;
+        } catch (com.ses.common.exception.BusinessException e) {
+            return java.util.Set.of();
+        }
+    }
+
+    private static Long extractDocumentDetailId(String link) {
+        if (link == null) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = DOCUMENT_DETAIL_LINK.matcher(link);
+        return matcher.matches() ? Long.valueOf(matcher.group(1)) : null;
     }
 
     /** 承認結果通知の本文（key形式JSONの4要素目=申請種別）から本人の画面を決める。 */

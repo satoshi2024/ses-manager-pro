@@ -251,6 +251,16 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
                 .as(role + "のダウンロード").isEqualTo(visible ? 200 : 403);
         assertThat(manifest(role).contains(zipEntry)).as(role + "の一括ZIP").isEqualTo(visible);
 
+        // 通知ベルの一括判定（#1525 review 低1）が、詳細を開く判定と同じ結果になる。
+        SecurityContextHolder.getContext().setAuthentication(user(role));
+        AccountingTenantContextHolder.setTenantId("default");
+        try {
+            assertThat(documentService.findAccessibleDocumentIds(List.of(documentId)).contains(documentId))
+                    .as(role + "の一括判定").isEqualTo(visible);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+
         boolean admin = "管理者".equals(role);
         if (visible) {
             assertThat(json(detail, role).at("/data/operable").asBoolean()).isEqualTo(admin);

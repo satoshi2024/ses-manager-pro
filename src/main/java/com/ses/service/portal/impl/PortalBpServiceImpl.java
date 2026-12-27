@@ -84,6 +84,16 @@ public class PortalBpServiceImpl implements PortalBpService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.SysUserMapper sysUserMapper;
 
+    /** 提出物通知を範囲外のマネージャーへ送らないための判定用（#1517）。slice・単体生成では任意。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.WorkRecordMapper workRecordMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ContractMapper contractMapper;
+
     // ===== 空き要員 =====
 
     @Override
@@ -378,7 +388,7 @@ public class PortalBpServiceImpl implements PortalBpService {
                         + " から" + (scope.getWorkMonth() == null ? "" : scope.getWorkMonth() + "分の")
                         + "書類が提出されました。法定文書台帳で確認してください。",
                 com.ses.common.constant.NotificationLinks.document(doc.getId()),
-                "PORTAL_BP_SUBMISSION:" + doc.getId(), "document-archive");
+                "PORTAL_BP_SUBMISSION:" + doc.getId(), "document-archive", paymentId);
         return toSubmissionDto(doc.getId(), doc.getTitle(), originalName, true);
     }
 
@@ -595,6 +605,11 @@ public class PortalBpServiceImpl implements PortalBpService {
      */
     private void notifyInternal(BpCompany company, String type, String title, String message,
                                 String link, String dedupeKey, String menuKey) {
+        notifyInternal(company, type, title, message, link, dedupeKey, menuKey, null);
+    }
+
+    private void notifyInternal(BpCompany company, String type, String title, String message,
+                                String link, String dedupeKey, String menuKey, Long bpPaymentId) {
         com.ses.service.NotificationService notifications =
                 notificationServiceProvider == null ? null : notificationServiceProvider.getIfAvailable();
         if (notifications == null) {
@@ -612,6 +627,7 @@ public class PortalBpServiceImpl implements PortalBpService {
                 }
                 return;
             }
+            BpPaymentContractScope paymentScope = resolvePaymentContractScope(bpPaymentId);
             for (com.ses.entity.SysUser user : sysUserMapper.selectList(
                     new LambdaQueryWrapper<com.ses.entity.SysUser>()
                             .in(com.ses.entity.SysUser::getRole,
@@ -619,11 +635,59 @@ public class PortalBpServiceImpl implements PortalBpService {
                                     com.ses.common.constant.StatusConstants.ROLE_MANAGER)
                             .eq(com.ses.entity.SysUser::getTenantId, tenantId())
                             .eq(com.ses.entity.SysUser::getStatus, 1))) {
+                // BP提出物（#1517）は、組織スコープでその文書を開けないマネージャーには送らない。
+                if (bpPaymentId != null
+                        && com.ses.common.constant.StatusConstants.ROLE_MANAGER.equals(user.getRole())
+                        && !managerCanViewPayment(user.getId(), paymentScope)) {
+                    continue;
+                }
                 notifications.publishToUser(user.getId(), type, title, message, link, dedupeKey, menuKey);
             }
         } catch (RuntimeException e) {
             // 提出は成立している。通知だけの失敗で巻き戻さない（確認待ち件数の表示でも気づける）。
         }
+    }
+
+    private record BpPaymentContractScope(boolean scoped, Long contractId, LocalDate asOf) {
+    }
+
+    private BpPaymentContractScope resolvePaymentContractScope(Long bpPaymentId) {
+        if (bpPaymentId == null || organizationScopeService == null
+                || organizationScopeService.hasFullAccessFor(
+                        com.ses.common.constant.StatusConstants.ROLE_MANAGER)
+                || workRecordMapper == null || contractMapper == null) {
+            return new BpPaymentContractScope(false, null, null);
+        }
+        com.ses.entity.BpPayment payment = paymentMapper.selectById(bpPaymentId);
+        if (payment == null || payment.getWorkRecordId() == null) {
+            return new BpPaymentContractScope(true, null, null);
+        }
+        com.ses.entity.WorkRecord workRecord = workRecordMapper.selectById(payment.getWorkRecordId());
+        if (workRecord == null || workRecord.getContractId() == null) {
+            return new BpPaymentContractScope(true, null, null);
+        }
+        String month = workRecord.getWorkMonth();
+        LocalDate asOf = (month == null || month.isBlank())
+                ? LocalDate.now(clock)
+                : com.ses.common.util.DateUtils.parseYearMonth(month).atDay(1);
+        return new BpPaymentContractScope(true, workRecord.getContractId(), asOf);
+    }
+
+    private boolean managerCanViewPayment(Long managerUserId, BpPaymentContractScope scope) {
+        if (!scope.scoped()) {
+            return true;
+        }
+        if (scope.contractId() == null || scope.asOf() == null) {
+            return false;
+        }
+        String role = com.ses.common.constant.StatusConstants.ROLE_MANAGER;
+        java.util.List<Long> allowedContracts = contractMapper.selectContractIdsByOrganizationScope(
+                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIdsFor(
+                        managerUserId, role, scope.asOf())),
+                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIdsFor(
+                        managerUserId, role, scope.asOf())),
+                scope.asOf(), tenantId());
+        return allowedContracts != null && allowedContracts.contains(scope.contractId());
     }
 
     private boolean isActiveInternalUser(Long userId) {

@@ -125,8 +125,8 @@ public class DispatchMarginExportService {
             PdfPTable table = new PdfPTable(new float[]{2f, 3f});
             table.setWidthPercentage(100);
             for (Row row : rows(snapshot)) {
-                table.addCell(new Paragraph(row.label(), font));
-                table.addCell(new Paragraph(row.value(), font));
+                table.addCell(PdfFontUtils.paragraph(row.label(), font));
+                table.addCell(PdfFontUtils.paragraph(row.value(), font));
             }
             document.add(table);
             document.close();

@@ -201,6 +201,55 @@ class PdfFontCoverageGuardTest {
         assertTrue(ja == fonts.resolveCjkFont());
     }
 
+    @Test
+    void 代替フォントで𠮷が全言語で描画とテキスト抽出でき通常文字は単一chunkのままになる_1515() throws Exception {
+        PdfFontUtils fonts = new PdfFontUtils(new PdfProperties());
+        BaseFont ja = fonts.resolveCjkFont(Locale.JAPANESE);
+        assertTrue(PdfFontUtils.isGlyphSupported(ja, 0x20BB7), "𠮷が代替フォントに収録されていること");
+        assertTrue(!PdfFontUtils.isGlyphSupported(ja, 0x1F600), "絵文字は従来どおり非対応であること");
+
+        // 既定フォントに全てある文字列は1 chunkのまま（見た目・改行を変えない）。
+        com.lowagie.text.Phrase normalPhrase = PdfFontUtils.phrase("山田太郎", new Font(ja, 12));
+        assertTrue(normalPhrase.getChunks().size() == 1, "chunk数=" + normalPhrase.getChunks().size());
+        assertTrue(((com.lowagie.text.Chunk) normalPhrase.getChunks().get(0)).getFont().getBaseFont() == ja);
+
+        // 「𠮷」だけを描くPDFの画素で、空白ではなく実字形が埋め込まれていることを確かめる。
+        for (Locale locale : new Locale[]{Locale.JAPANESE, Locale.SIMPLIFIED_CHINESE, Locale.KOREAN}) {
+            BaseFont base = fonts.resolveCjkFont(locale);
+            byte[] pdf = renderFallbackPdf(base, "𠮷野 花");
+            try (PdfReader reader = new PdfReader(pdf)) {
+                String extracted = new PdfTextExtractor(reader).getTextFromPage(1);
+                assertTrue(extracted.contains("𠮷野"), locale + " 抽出失敗: " + extracted);
+            }
+            byte[] glyphOnlyPdf = renderFallbackPdf(base, "𠮷");
+            try (org.apache.pdfbox.pdmodel.PDDocument document =
+                         org.apache.pdfbox.Loader.loadPDF(glyphOnlyPdf)) {
+                java.awt.image.BufferedImage image =
+                        new org.apache.pdfbox.rendering.PDFRenderer(document)
+                                .renderImageWithDPI(0, 120);
+                long dark = 0;
+                for (int y = 0; y < image.getHeight(); y++) {
+                    for (int x = 0; x < image.getWidth(); x++) {
+                        if ((image.getRGB(x, y) & 0xFFFFFF) < 0x808080) {
+                            dark++;
+                        }
+                    }
+                }
+                assertTrue(dark > 80, locale + " 𠮷の字形が描画されていない: dark=" + dark);
+            }
+        }
+    }
+
+    private static byte[] renderFallbackPdf(BaseFont baseFont, String text) throws Exception {
+        Document document = new Document();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        PdfWriter.getInstance(document, baos);
+        document.open();
+        document.add(PdfFontUtils.paragraph(text, new Font(baseFont, 24)));
+        document.close();
+        return baos.toByteArray();
+    }
+
     // ===== helpers =====
 
     private static String extractText(BaseFont baseFont, String text) throws Exception {

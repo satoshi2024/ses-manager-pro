@@ -511,14 +511,27 @@ class Issues1488To1500H2Test {
         assertEquals("DISPOSED", documentMapper.selectById(docB).getStatus());
         assertFalse("DISPOSED".equals(documentMapper.selectById(docC).getStatus()));
 
-        // 保全中の旧文書 docC は差し替えを妨げず DISPOSED にもならない
+        // 保全中の旧文書 docC は差し替えを妨げず DISPOSED にもならないが、追跡印が付き廃棄候補へ出る（#1513）
         jdbc.update("UPDATE t_document SET legal_hold_flag = 1 WHERE id = ?", docC);
         HealthCheckup savedD = healthService.uploadCheckupDocument(savedC.getId(), pdfD);
         Long docD = savedD.getDocumentId();
         assertFalse(docC.equals(docD));
         assertFalse("DISPOSED".equals(documentMapper.selectById(docC).getStatus()));
+        assertTrue(healthService.disposalCandidates().stream()
+                .anyMatch(c -> "HEALTH_DOCUMENT".equals(c.recordKind()) && docC.equals(c.recordId())));
+        // 保全中は単体廃棄も拒否される（#1513）
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> healthService.dispose("HEALTH_DOCUMENT", docC)).getCode());
+        assertFalse("DISPOSED".equals(documentMapper.selectById(docC).getStatus()));
+        // 保全解除後に単体廃棄できる（#1513）
+        jdbc.update("UPDATE t_document SET legal_hold_flag = 0 WHERE id = ?", docC);
+        healthService.dispose("HEALTH_DOCUMENT", docC);
+        assertEquals("DISPOSED", documentMapper.selectById(docC).getStatus());
+        assertFalse(healthService.disposalCandidates().stream()
+                .anyMatch(c -> "HEALTH_DOCUMENT".equals(c.recordKind()) && docC.equals(c.recordId())));
 
-        // 本人提出の差し替えと承認 -> 旧提出文書と旧個人票 docD が DISPOSED
+        // 再度、保全中に差し替えた旧文書 docD があっても、保全解除後に記録を廃棄すると一緒に DISPOSED になる（#1513）
+        jdbc.update("UPDATE t_document SET legal_hold_flag = 1 WHERE id = ?", docD);
         authenticate(u);
         HealthCheckup sub1 = healthService.submitOwnCheckupDocument(savedD.getId(), pdfSub1);
         Long docSub1 = sub1.getSubmittedDocumentId();
@@ -528,16 +541,18 @@ class Issues1488To1500H2Test {
 
         authenticate(officer);
         healthService.confirmSubmittedDocument(sub2.getId(), true);
-        assertEquals("DISPOSED", documentMapper.selectById(docD).getStatus());
+        assertFalse("DISPOSED".equals(documentMapper.selectById(docD).getStatus()));
         assertFalse("DISPOSED".equals(documentMapper.selectById(docSub2).getStatus()));
 
-        // 記録廃棄 -> 最新の docSub2 も DISPOSED
+        // 保全解除後に記録を廃棄 -> 最新の docSub2 と保全で見送っていた旧 docD の両方が DISPOSED
+        jdbc.update("UPDATE t_document SET legal_hold_flag = 0 WHERE id = ?", docD);
         healthService.dispose("CHECKUP", sub2.getId());
         assertEquals("DISPOSED", documentMapper.selectById(docSub2).getStatus());
+        assertEquals("DISPOSED", documentMapper.selectById(docD).getStatus());
     }
 
     @Test
-    void 労働条件通知書PDFで描画できない文字を検出しtoPdfはゲタへ置換する_1499() throws Exception {
+    void 労働条件通知書PDFで𠮷は代替フォントで出力でき絵文字は引き続き断る_1515() throws Exception {
         ComplianceDocumentGenerator generator = new ComplianceDocumentGenerator(new PdfFontUtils(new PdfProperties()));
         LaborCondition c = new LaborCondition();
         c.setTermType(LaborCondition.TERM_FIXED);
@@ -548,7 +563,7 @@ class Issues1488To1500H2Test {
         var content = generator.buildLaborConditionNotice(
                 c, List.of(), "確認用要員", "確認用株式会社", "東京都", "GENERAL", false, false);
         List<String> unsupported = generator.findUnsupportedCharacters(content, messageSource);
-        assertTrue(unsupported.contains("𠮷"), unsupported.toString());
+        assertFalse(unsupported.contains("𠮷"), unsupported.toString());
         assertTrue(unsupported.contains("😀"), unsupported.toString());
         assertFalse(unsupported.contains("ｶ"), unsupported.toString());
         assertFalse(unsupported.contains("①"), unsupported.toString());
@@ -557,8 +572,9 @@ class Issues1488To1500H2Test {
         byte[] pdf = generator.toPdf(content, messageSource, null);
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             String extracted = new PDFTextStripper().getText(doc);
-            assertTrue(extracted.contains("〓野"), extracted);
+            assertTrue(extracted.contains("𠮷野"), extracted);
             assertTrue(extracted.contains("髙橋"), extracted);
+            assertTrue(extracted.contains("〓"), extracted);
         }
     }
 

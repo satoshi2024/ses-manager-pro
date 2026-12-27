@@ -1094,9 +1094,33 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         log.info("[文書台帳] 健康文書廃棄完了: documentId={} type={}", doc.getId(), expectedDocumentType);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markHealthDocumentSuperseded(String tenantId, Long documentId,
+                                             String expectedDocumentType,
+                                             String targetType, Long targetId) {
+        if (documentId == null || targetId == null
+                || expectedDocumentType == null || !HEALTH_ONLY_TYPES.contains(expectedDocumentType)
+                || targetType == null || !HEALTH_REPLACED_LINK_TYPES.contains(targetType)) {
+            throw BusinessException.of(400, "error.health.documentInvalid");
+        }
+        Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId)
+                .last("FOR UPDATE"));
+        if (doc == null || !expectedDocumentType.equals(doc.getDocumentType())) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        documentLinkCommandService.link(doc.getTenantId(), doc.getId(), targetType, targetId);
+    }
+
     private static final Set<String> HEALTH_ONLY_TYPES = Set.of(
             "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
             "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
+
+    private static final Set<String> HEALTH_REPLACED_LINK_TYPES = Set.of(
+            "HEALTH_POLICY_REPLACED", "HEALTH_CHECKUP_REPLACED", "HEALTH_DOCTOR_REPORT_REPLACED",
+            "HEALTH_STRESS_RULE_REPLACED", "HEALTH_STRESS_GROUP_REPLACED");
 
     @Override
     public InputStream download(Long documentId, Integer versionNo) {
@@ -1961,6 +1985,160 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         };
         return url == null || menuAccessService == null || menuAccessService.canCurrentUserOpenPath(url)
                 ? url : null;
+    }
+
+    @Override
+    public Set<Long> findAccessibleDocumentIds(Collection<Long> documentIds) {
+        if (documentIds == null || documentIds.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> distinctIds = documentIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (distinctIds.isEmpty()) {
+            return Set.of();
+        }
+        String tenantId = currentTenant(null);
+        List<Document> docs = documentMapper.selectList(new LambdaQueryWrapper<Document>()
+                .in(Document::getId, distinctIds)
+                .eq(Document::getTenantId, tenantId));
+        if (docs == null || docs.isEmpty()) {
+            return Set.of();
+        }
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdmin = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_管理者".equals(a.getAuthority()));
+        Set<Long> accessible = new HashSet<>();
+        if (isAdmin) {
+            for (Document doc : docs) {
+                try {
+                    assertDigitalInvoiceDocumentAccess(doc);
+                    accessible.add(doc.getId());
+                } catch (BusinessException ignored) {
+                    // 法人境界を越える電子インボイスは不可
+                }
+            }
+            return accessible;
+        }
+        Set<String> hiddenTypes = hiddenLinkedDocumentTypes();
+        boolean isHr = com.ses.common.util.SecurityUtils.isHrRole();
+        Set<String> hrDeniedTypes = Set.of("ORDER_RECEIVED", "ORDER_ACKNOWLEDGEMENT", "ACCEPTANCE");
+        List<Document> linkCheckedDocs = new ArrayList<>();
+        for (Document doc : docs) {
+            try {
+                assertDigitalInvoiceDocumentAccess(doc);
+            } catch (BusinessException ignored) {
+                continue;
+            }
+            String docType = doc.getDocumentType();
+            if (docType != null && FILE_SCOPE_SPECIAL_DOCUMENT_TYPES.contains(docType)) {
+                try {
+                    assertFileScopeSpecialDocumentAccess(doc);
+                    accessible.add(doc.getId());
+                } catch (BusinessException ignored) {
+                    // 専用ACLで拒否
+                }
+                continue;
+            }
+            if (docType != null && hiddenTypes.contains(docType)) {
+                continue;
+            }
+            if (isHr && hrDeniedTypes.contains(docType)) {
+                continue;
+            }
+            linkCheckedDocs.add(doc);
+        }
+        if (linkCheckedDocs.isEmpty()) {
+            return accessible;
+        }
+        List<Long> linkDocIds = linkCheckedDocs.stream().map(Document::getId).toList();
+        List<DocumentLink> allLinks = documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
+                .in(DocumentLink::getDocumentId, linkDocIds)
+                .eq(DocumentLink::getTenantId, tenantId));
+        Map<Long, List<DocumentLink>> linksByDocId = new HashMap<>();
+        boolean hasLinkedAccessTarget = false;
+        if (allLinks != null) {
+            for (DocumentLink link : allLinks) {
+                linksByDocId.computeIfAbsent(link.getDocumentId(), ignored -> new ArrayList<>()).add(link);
+                if (linkedDocumentAccess != null && com.ses.service.document.LinkedDocumentAccess.covers(link.getTargetType())) {
+                    hasLinkedAccessTarget = true;
+                }
+            }
+        }
+        // LinkedDocumentAccess の対象文書はページ全体で1回だけまとめて判定する（#1525 review 低1）。
+        Set<Long> visibleLinkedDocIds = hasLinkedAccessTarget
+                ? linkedDocumentAccess.visibleDocumentIds(tenantId, linkDocIds) : Set.of();
+        for (Document doc : linkCheckedDocs) {
+            if ("ACCEPTANCE".equals(doc.getDocumentType())) {
+                try {
+                    assertDocumentAccessAllowed(doc);
+                    accessible.add(doc.getId());
+                } catch (BusinessException ignored) {
+                    // 検収の契約スコープ外
+                }
+                continue;
+            }
+            List<DocumentLink> links = linksByDocId.getOrDefault(doc.getId(), List.of());
+            if (links.isEmpty()) {
+                continue;
+            }
+            if (isAnyLinkAllowed(doc, links, isHr, visibleLinkedDocIds)) {
+                accessible.add(doc.getId());
+            }
+        }
+        return accessible;
+    }
+
+    private boolean isAnyLinkAllowed(Document doc, List<DocumentLink> links, boolean isHr,
+                                     Set<Long> visibleLinkedDocIds) {
+        if (visibleLinkedDocIds.contains(doc.getId())) {
+            return true;
+        }
+        for (DocumentLink link : links) {
+            if (com.ses.service.document.LinkedDocumentAccess.covers(link.getTargetType())) {
+                continue;
+            }
+            try {
+                String type = link.getTargetType();
+                Long targetId = link.getTargetId();
+                if ("ASSET_ASSIGNMENT".equals(type) || "ASSET_LOST_INCIDENT".equals(type)) {
+                    if (assetScopeService != null
+                            && assetScopeService.isAccessibleByDocumentLink(doc.getId(), SecurityUtils.currentRole(), SecurityUtils.currentUserId())) {
+                        return true;
+                    }
+                } else if ("CUSTOMER".equals(type)) {
+                    dataScopeService.assertAllowedCustomer(targetId);
+                    return true;
+                } else if ("ENGINEER".equals(type)) {
+                    dataScopeService.assertAllowedEngineer(targetId);
+                    return true;
+                } else if ("CONTRACT".equals(type)) {
+                    dataScopeService.assertAllowedContract(targetId);
+                    return true;
+                } else if ("PROJECT".equals(type)) {
+                    dataScopeService.assertAllowedProject(targetId);
+                    return true;
+                } else if ("PROPOSAL".equals(type)) {
+                    dataScopeService.assertAllowedProposal(targetId);
+                    return true;
+                } else if ("SALES_ORDER".equals(type)) {
+                    if (isHr) {
+                        continue;
+                    }
+                    com.ses.entity.SalesOrder salesOrder = salesOrderMapper == null ? null
+                            : salesOrderMapper.selectById(targetId);
+                    if (salesOrder != null) {
+                        dataScopeService.assertAllowedCustomer(salesOrder.getCustomerId());
+                        return true;
+                    }
+                } else if ("RESUME_INGESTION".equals(type)) {
+                    assertResumeIngestionDocumentAllowed(doc, targetId);
+                    return true;
+                }
+            } catch (BusinessException ignored) {
+                // 次のリンクを試行
+            }
+        }
+        return false;
     }
 
     @Override

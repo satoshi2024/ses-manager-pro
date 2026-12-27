@@ -100,6 +100,37 @@ class NotificationServiceImplTest {
                 result.stream().map(NotificationDto::getLinkUrl).toList());
     }
 
+    /** #1517 / #1525 review 低1: 文書詳細リンク（/document/detail/{id}）はページ内でまとめて1回だけ判定する。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void 文書詳細リンクは閲覧できない文書では消しページ内でまとめて1回判定する() {
+        var menus = mock(com.ses.service.security.MenuAccessService.class);
+        var documentService = mock(com.ses.service.DocumentService.class);
+        var docServiceProvider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(docServiceProvider.getIfAvailable()).thenReturn(documentService);
+        org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "menuAccessService", menus);
+        org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "documentServiceProvider", docServiceProvider);
+        when(menus.canCurrentUserOpenPath(any())).thenReturn(true);
+        when(documentService.findAccessibleDocumentIds(java.util.Set.of(10L, 20L, 30L)))
+                .thenReturn(java.util.Set.of(10L));
+
+        List<NotificationDto> stored = java.util.stream.Stream.of(
+                        "/document/detail/10", "/document/detail/20", "/document/detail/20", "/document/detail/30")
+                .map(url -> {
+                    NotificationDto dto = new NotificationDto();
+                    dto.setTitle("題名");
+                    dto.setLinkUrl(url);
+                    return dto;
+                }).toList();
+        when(notificationMapper.selectPageForUserByTenant("default", 1L, null, null, 10, 0)).thenReturn(stored);
+
+        List<NotificationDto> result = notificationService.getRecentNotifications(1L);
+
+        assertEquals(java.util.Arrays.asList("/document/detail/10", null, null, null),
+                result.stream().map(NotificationDto::getLinkUrl).toList());
+        verify(documentService, times(1)).findAccessibleDocumentIds(java.util.Set.of(10L, 20L, 30L));
+    }
+
     @Test
     void testGetRecentNotifications() {
         NotificationDto dto = new NotificationDto();

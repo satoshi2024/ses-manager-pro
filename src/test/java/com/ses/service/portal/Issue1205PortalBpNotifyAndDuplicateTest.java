@@ -162,4 +162,72 @@ class Issue1205PortalBpNotifyAndDuplicateTest {
         service.createAvailability(10L, today);
         verify(availabilityMapper).insert(any(BpAvailability.class));
     }
+
+    @Test
+    void 主担当営業がいないBP提出物の通知は範囲外のマネージャーへ送らない_1517() {
+        var orgScope = org.mockito.Mockito.mock(com.ses.service.security.OrganizationScopeService.class);
+        var workRecordMapper = org.mockito.Mockito.mock(com.ses.mapper.WorkRecordMapper.class);
+        var contractMapper = org.mockito.Mockito.mock(com.ses.mapper.ContractMapper.class);
+        ReflectionTestUtils.setField(service, "organizationScopeService", orgScope);
+        ReflectionTestUtils.setField(service, "workRecordMapper", workRecordMapper);
+        ReflectionTestUtils.setField(service, "contractMapper", contractMapper);
+
+        BpCompany company = BpCompany.builder().legalName("BP社").primarySalesUserId(null).build();
+        when(bpCompanyMapper.selectByIdForTenant(eq(10L), any())).thenReturn(company);
+        com.ses.dto.portal.PortalBpPaymentDto scope = new com.ses.dto.portal.PortalBpPaymentDto();
+        scope.setId(50L);
+        scope.setWorkMonth("2026-10");
+        scope.setAmount(new BigDecimal("500000"));
+        when(paymentMapper.selectPortalDetailById(50L, 10L)).thenReturn(scope);
+        com.ses.entity.Document doc = new com.ses.entity.Document();
+        doc.setId(77L);
+        doc.setTitle("BP提出物");
+        when(documentService.registerReceived(any(), any())).thenReturn(doc);
+
+        com.ses.entity.BpPayment payment = new com.ses.entity.BpPayment();
+        payment.setId(50L);
+        payment.setWorkRecordId(60L);
+        when(paymentMapper.selectById(50L)).thenReturn(payment);
+        com.ses.entity.WorkRecord wr = new com.ses.entity.WorkRecord();
+        wr.setId(60L);
+        wr.setContractId(80L);
+        wr.setWorkMonth("2026-10");
+        when(workRecordMapper.selectById(60L)).thenReturn(wr);
+
+        when(orgScope.hasFullAccessFor("マネージャー")).thenReturn(false);
+        when(orgScope.allowedOrganizationIdsFor(2L, "マネージャー", LocalDate.of(2026, 10, 1)))
+                .thenReturn(java.util.Set.of(100L));
+        when(orgScope.allowedDirectUserIdsFor(2L, "マネージャー", LocalDate.of(2026, 10, 1)))
+                .thenReturn(java.util.Set.of());
+        when(orgScope.allowedOrganizationIdsFor(3L, "マネージャー", LocalDate.of(2026, 10, 1)))
+                .thenReturn(java.util.Set.of(200L));
+        when(orgScope.allowedDirectUserIdsFor(3L, "マネージャー", LocalDate.of(2026, 10, 1)))
+                .thenReturn(java.util.Set.of());
+        when(contractMapper.selectContractIdsByOrganizationScope(
+                eq(List.of(100L)), eq(List.of()), eq(LocalDate.of(2026, 10, 1)), eq("default")))
+                .thenReturn(List.of(80L));
+        when(contractMapper.selectContractIdsByOrganizationScope(
+                eq(List.of(200L)), eq(List.of()), eq(LocalDate.of(2026, 10, 1)), eq("default")))
+                .thenReturn(List.of());
+
+        SysUser admin = new SysUser();
+        admin.setId(1L);
+        admin.setRole("管理者");
+        SysUser inScopeManager = new SysUser();
+        inScopeManager.setId(2L);
+        inScopeManager.setRole("マネージャー");
+        SysUser outScopeManager = new SysUser();
+        outScopeManager.setId(3L);
+        outScopeManager.setRole("マネージャー");
+        when(sysUserMapper.selectList(any())).thenReturn(List.of(admin, inScopeManager, outScopeManager));
+
+        byte[] pdf = "%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        service.submitDocument(50L, 10L, "invoice.pdf", "application/pdf", pdf);
+
+        verify(notificationService).publishToUser(eq(1L), eq("PORTAL_BP_SUBMISSION"), any(), any(),
+                eq("/document/detail/77"), eq("PORTAL_BP_SUBMISSION:77"), eq("document-archive"));
+        verify(notificationService).publishToUser(eq(2L), eq("PORTAL_BP_SUBMISSION"), any(), any(),
+                eq("/document/detail/77"), eq("PORTAL_BP_SUBMISSION:77"), eq("document-archive"));
+        verify(notificationService, never()).publishToUser(eq(3L), any(), any(), any(), any(), any(), any());
+    }
 }
