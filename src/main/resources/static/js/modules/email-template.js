@@ -161,7 +161,9 @@ function deleteTemplate(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('common.msg.networkError'));
+                    if (!err || !err.status) {
+                        Toast.error(SES.i18n.t('common.msg.networkError'));
+                    }
                 }
             });
         }

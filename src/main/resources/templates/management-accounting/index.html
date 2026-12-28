@@ -24,27 +24,27 @@
                     </div>
                     <div class="col-md-3">
                         <label class="form-label text-muted small" for="accountingOrganizationId" th:text="#{managementAccounting.organization}">組織</label>
-                        <select id="accountingOrganizationId" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select>
+                        <select id="accountingOrganizationId" class="form-select bg-dark border-secondary text-light"><option value="" th:text="#{common.all}">すべて</option></select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label text-muted small" for="accountingCostCenterId" th:text="#{organization.costCenter}">原価部門</label>
-                        <select id="accountingCostCenterId" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select>
+                        <select id="accountingCostCenterId" class="form-select bg-dark border-secondary text-light"><option value="" th:text="#{common.all}">すべて</option></select>
                     </div>
                     <div class="col-md-2">
                         <label class="form-label text-muted small" for="accountingLegalEntityId" th:text="#{managementAccounting.legalEntity}">法人</label>
-                        <select id="accountingLegalEntityId" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select>
+                        <select id="accountingLegalEntityId" class="form-select bg-dark border-secondary text-light"><option value="" th:text="#{common.all}">すべて</option></select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label text-muted small" for="accountingCustomerId" th:text="#{managementAccounting.customer}">顧客</label>
-                        <select id="accountingCustomerId" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select>
+                        <select id="accountingCustomerId" class="form-select bg-dark border-secondary text-light"><option value="" th:text="#{common.all}">すべて</option></select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label text-muted small" for="accountingProjectId" th:text="#{managementAccounting.project}">案件</label>
-                        <select id="accountingProjectId" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select>
+                        <select id="accountingProjectId" class="form-select bg-dark border-secondary text-light"><option value="" th:text="#{common.all}">すべて</option></select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label text-muted small" for="accountingSalesUserId" th:text="#{managementAccounting.salesUser}">営業</label>
-                        <select id="accountingSalesUserId" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select>
+                        <select id="accountingSalesUserId" class="form-select bg-dark border-secondary text-light"><option value="" th:text="#{common.all}">すべて</option></select>
                     </div>
                     <div class="col-md-2">
                         <button class="btn btn-outline-primary w-100 text-nowrap" type="button" onclick="loadManagementAccounting()"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
