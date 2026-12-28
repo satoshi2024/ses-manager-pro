@@ -192,6 +192,8 @@ class InvoiceDeliveryApiControllerTest {
         Invoice inv = invoice(customer("Other Dept Co", "EMAIL"), "INV-OTHER-DEPT");
         jdbcTemplate.update("UPDATE t_invoice SET status='送付済' WHERE id=?", inv.getId());
         doReturn(false).when(organizationScopeService).hasFullAccess();
+        // 顧客は範囲内・請求書だけ範囲外にし、顧客側の404ではなく請求書の判定で断ることを確かめる。
+        doReturn(java.util.Set.of(inv.getCustomerId())).when(organizationScopeService).allowedCustomerIds(any());
         doReturn(java.util.Set.of()).when(organizationScopeService).allowedInvoiceIds(any());
 
         mockMvc.perform(get("/api/digital-invoices/preview/" + inv.getId()))
@@ -199,6 +201,25 @@ class InvoiceDeliveryApiControllerTest {
         mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
                 .andExpect(status().isNotFound());
         verify(deliveryDispatcher, never()).dispatch(anyLong(), anyLong());
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void 請求月時点で範囲内なら今日の顧客範囲に無くても送付できる() throws Exception {
+        Invoice inv = invoice(customer("Moved Dept Co", "EMAIL"), "INV-MOVED-DEPT");
+        jdbcTemplate.update("UPDATE t_invoice SET status='送付済' WHERE id=?", inv.getId());
+        doReturn(false).when(organizationScopeService).hasFullAccess();
+        doReturn(java.util.Set.of()).when(organizationScopeService).allowedCustomerIds(any());
+        doReturn(java.util.Set.of()).when(organizationScopeService).allowedInvoiceIds(any());
+        doReturn(java.util.Set.of(inv.getId())).when(organizationScopeService)
+                .allowedInvoiceIds(LocalDate.of(2026, 8, 1));
+        org.mockito.Mockito.doNothing().when(deliveryDispatcher).dispatch(anyLong(), anyLong());
+
+        mockMvc.perform(get("/api/digital-invoices/preview/" + inv.getId()))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
+                .andExpect(status().isOk());
+        verify(deliveryDispatcher).dispatch(inv.getId(), inv.getCustomerId());
     }
 
     private Customer customer(String name, String preference) {

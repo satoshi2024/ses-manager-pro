@@ -342,6 +342,33 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
         assertTrue(provider.search("SRCH-", 20).isEmpty(), "未配線時はfail-closedで0件にする");
     }
 
+    @Test
+    void 横断検索は同じ更新日時の請求書をページ間で漏らさず範囲内だけ返す() {
+        // #1542: 実SQLのページングで、範囲外が1ページ（50件）を超えて並んでも範囲内の行へ届くこと。
+        jdbcTemplate.update("UPDATE m_customer SET legal_entity_id = 1 WHERE id = 99");
+        for (long id = 9500L; id < 9620L; id++) {
+            insertLegalInvoice(id, "PAGE-" + id, 99L, 1L);
+        }
+        jdbcTemplate.update("UPDATE t_invoice SET updated_at = '2026-07-01 00:00:00' WHERE invoice_no LIKE 'PAGE-%'");
+        var provider = new com.ses.service.search.provider.InvoiceSearchProvider();
+        var dataScope = org.mockito.Mockito.mock(com.ses.service.security.DataScopeService.class);
+        var legalEntity = org.mockito.Mockito.mock(com.ses.service.security.LegalEntityContextService.class);
+        var organizationScope = org.mockito.Mockito.mock(com.ses.service.security.OrganizationScopeService.class);
+        org.mockito.Mockito.when(legalEntity.resolveLegalEntityIdForRead()).thenReturn(1L);
+        // 今日の顧客範囲が空でも、請求書ごとの範囲だけで決まる（一覧・詳細と同じ）。
+        org.mockito.Mockito.when(dataScope.isScoped()).thenReturn(true);
+        org.mockito.Mockito.when(dataScope.allowedCustomerIds()).thenReturn(java.util.Set.of());
+        org.mockito.Mockito.when(organizationScope.allowedInvoiceIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Set.of(9500L, 9560L, 9619L));
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "invoiceMapper", invoiceMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "dataScopeService", dataScope);
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "legalEntityContextService", legalEntity);
+        org.springframework.test.util.ReflectionTestUtils.setField(provider, "organizationScopeService", organizationScope);
+
+        assertEquals(List.of(9619L, 9560L, 9500L),
+                provider.search("PAGE-", 10).stream().map(r -> r.getId()).toList());
+    }
+
     private void insertLegalInvoice(long id, String invoiceNo, long customerId, long legalEntityId) {
         jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, legal_entity_id, "
                         + "billing_month, subtotal, tax, total, status, due_date, deleted_flag) "

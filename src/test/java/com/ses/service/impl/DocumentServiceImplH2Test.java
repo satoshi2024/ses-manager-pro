@@ -17,6 +17,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.context.transaction.BeforeTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,9 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.datasource.url=jdbc:h2:mem:document-service-impl-h2-test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=MySQL")
 @ActiveProfiles("test")
 @Sql("/sql/schema-document-archive-h2.sql")
+// 種別の補充はcommitする（テストのtransactionで流すとrollbackで消え、後続テストへ欠けたまま残る。#1543）
+@Sql(scripts = "/sql/document-type-reseed-h2.sql",
+        config = @SqlConfig(transactionMode = SqlConfig.TransactionMode.ISOLATED))
 @Transactional
 @com.ses.test.EnableDefaultTenantTestContext
 class DocumentServiceImplH2Test {

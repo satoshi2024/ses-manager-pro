@@ -46,7 +46,11 @@ public class InvoiceDeliveryApiController {
             // 組織範囲外の請求書は詳細と同じ404（#1541）。tenant・法人・担当顧客だけでは
             // マネージャーが別部の請求書を顧客へ送付できてしまう。
             organizationScopeService.assertInvoiceInOrganizationScope(invoice.getId(), invoice.getBillingMonth());
-            dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            // 担当顧客の確認は営業だけ（詳細と同じ）。マネージャーは上の請求月時点の判定で決まり、
+            // 今日時点の顧客範囲を重ねると、異動後に詳細は開ける過去の請求書を再送できなくなる。
+            if (dataScopeService.isSalesDataScoped()) {
+                dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            }
             Customer customer = deliveryDispatcher.requireCustomer(invoice.getCustomerId());
 
             Map<String, Object> result = new HashMap<>();
@@ -75,7 +79,11 @@ public class InvoiceDeliveryApiController {
             // 組織範囲外の請求書は詳細と同じ404（#1541）。tenant・法人・担当顧客だけでは
             // マネージャーが別部の請求書を顧客へ送付できてしまう。
             organizationScopeService.assertInvoiceInOrganizationScope(invoice.getId(), invoice.getBillingMonth());
-            dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            // 担当顧客の確認は営業だけ（詳細と同じ）。マネージャーは上の請求月時点の判定で決まり、
+            // 今日時点の顧客範囲を重ねると、異動後に詳細は開ける過去の請求書を再送できなくなる。
+            if (dataScopeService.isSalesDataScoped()) {
+                dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            }
             // メール以外の顧客では送付処理が何もせず終わる。送れたと誤解させないよう断る（#1266）。
             deliveryDispatcher.assertMailDelivery(invoice.getCustomerId());
             deliveryDispatcher.dispatch(invoiceId, invoice.getCustomerId());

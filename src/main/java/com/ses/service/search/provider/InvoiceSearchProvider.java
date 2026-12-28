@@ -67,8 +67,12 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
             throw e;
         }
 
-        if (dataScopeService.isScoped()) {
-            Set<Long> allowedCustomerIds = dataScopeService.allowedCustomerIds();
+        // 担当顧客の絞り込みは営業だけ（一覧・詳細と同じ）。マネージャーは下の請求書ごとの
+        // 組織scopeで決まり、今日時点の顧客範囲を重ねると過去の請求書が一覧にあるのに検索に出なくなる。
+        boolean salesScoped = dataScopeService.isSalesDataScoped();
+        Set<Long> allowedCustomerIds = null;
+        if (salesScoped) {
+            allowedCustomerIds = dataScopeService.allowedCustomerIds();
             if (allowedCustomerIds == null || allowedCustomerIds.isEmpty()) {
                 return List.of();
             }
@@ -85,11 +89,12 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
                     tenantId, legalEntityId);
         }
 
-        if (dataScopeService.isScoped()) {
-            wrapper.in(Invoice::getCustomerId, dataScopeService.allowedCustomerIds());
+        if (salesScoped) {
+            wrapper.in(Invoice::getCustomerId, allowedCustomerIds);
         }
 
-        wrapper.orderByDesc(Invoice::getUpdatedAt);
+        // 更新日時が同じ行（一括生成など）でもページ間で重複・欠落しないよう id まで並べる。
+        wrapper.orderByDesc(Invoice::getUpdatedAt).orderByDesc(Invoice::getId);
 
         // 組織範囲（#1542）: 顧客単位の絞り込みだけでは、同じ顧客の別部の請求書が
         // 番号・対象月・状態まで出てしまう。詳細と同じく請求月の月初日時点の

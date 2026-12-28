@@ -104,11 +104,6 @@ class HealthBugFix20261225H2Test {
                             + "SELECT ?, ?, ?, 5, 'TRANSACTION_DATE', 1 WHERE NOT EXISTS "
                             + "(SELECT 1 FROM m_document_type WHERE code = ?)",
                     type[0], type[1], type[2], type[0]);
-            // 既存行が deleted_flag=1・direction違いで残る順番でも有効化する（#1543 と同型）。
-            jdbc.update("UPDATE m_document_type SET name = ?, direction = ?, retention_years = 5, "
-                            + "retention_start_rule = 'TRANSACTION_DATE', legal_hold_supported = 1, "
-                            + "deleted_flag = 0 WHERE code = ?",
-                    type[1], type[2], type[0]);
         }
 
         HealthPolicy policy = new HealthPolicy();

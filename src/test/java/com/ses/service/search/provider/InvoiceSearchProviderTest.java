@@ -61,8 +61,6 @@ class InvoiceSearchProviderTest {
 
     @Test
     void 組織範囲外の請求書は同じ顧客でも検索結果に出さない() {
-        when(dataScopeService.isScoped()).thenReturn(true);
-        when(dataScopeService.allowedCustomerIds()).thenReturn(Set.of(99L));
         when(organizationScopeService.hasFullAccess()).thenReturn(false);
         // 請求月の月初日時点の範囲: 2026-08 分は自部(1)だけ、2026-09 分は自部(3)だけ。
         when(organizationScopeService.allowedInvoiceIds(LocalDate.of(2026, 8, 1)))
@@ -80,7 +78,6 @@ class InvoiceSearchProviderTest {
 
     @Test
     void 請求月が壊れた行があっても他の請求書は検索結果に出る() {
-        when(dataScopeService.isScoped()).thenReturn(false);
         when(organizationScopeService.hasFullAccess()).thenReturn(false);
         when(organizationScopeService.allowedInvoiceIds(LocalDate.of(2026, 8, 1)))
                 .thenReturn(Set.of(1L));
