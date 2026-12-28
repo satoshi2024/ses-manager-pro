@@ -569,7 +569,7 @@ public class GlBookServiceImpl implements GlBookService {
         }
 
         // 高1: 請求書の計上日（仕訳済は仕訳日、未仕訳は役務提供基準の解決日）で判定し、翌月発行・月またぎ返還再請求・未送付再請求の差を防ぐ
-        List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to);
+        List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to, startDate);
         // 低3: 未仕訳の請求書を一括取得して N+1 selectById を防ぐ
         List<Long> unpostedIds = bizRows.stream()
                 .filter(r -> asDate(col(r, "postedInvoiceDate")) == null)
@@ -605,17 +605,16 @@ public class GlBookServiceImpl implements GlBookService {
             }
             BigDecimal rawInvTotal = asBd(col(r, "invoiceTotal"));
             BigDecimal paid = asBd(col(r, "paidTotal"));
+            BigDecimal paidBeforeStart = asBd(col(r, "paidBeforeStart"));
             BigDecimal invGlBal = asBd(col(r, "glArBalance"))
                     .add(transferAdjByInvoice.getOrDefault(invId, BigDecimal.ZERO));
             boolean isPreStart = postedDate == null && startDate != null && revDate != null && revDate.isBefore(startDate);
             if (isPreStart) {
-                // 高1(回3): 開始日より前の請求書は売上が開始残高側に含まれ請求書IDと紐付かないため、
-                // 請求書別の差は比べず、業務残高（請求額 - 月末までの入金）を合計へ加えて開始残高込みの売掛金と照合する
-                if (!isUnsent) {
-                    bizTotal = bizTotal.add(rawInvTotal.subtract(paid));
-                } else if (paid.signum() != 0) {
-                    bizTotal = bizTotal.subtract(paid);
-                }
+                // 高1(回3) / 中1(回4): 開始日より前の請求書は請求書別比較から外し、
+                // 基準日(to)までに計上済みの分だけ請求額を足して月末までの入金を引く（後月の請求書を数えない）
+                boolean preRecognized = !isUnsent && (revDate == null || !revDate.isAfter(to));
+                BigDecimal preInvTotal = preRecognized ? rawInvTotal : BigDecimal.ZERO;
+                bizTotal = bizTotal.add(preInvTotal.subtract(paid));
                 continue;
             }
             boolean hasPaymentOrGl = paid.signum() != 0 || invGlBal.signum() != 0;
@@ -627,13 +626,15 @@ public class GlBookServiceImpl implements GlBookService {
             BigDecimal effectiveInvTotal = recognizedByTo ? rawInvTotal : BigDecimal.ZERO;
             BigDecimal bizBal = effectiveInvTotal.subtract(paid);
             bizTotal = bizTotal.add(bizBal);
-            BigDecimal diff = bizBal.subtract(invGlBal);
+            // 中2(回4): 開始日より前の入金は自動仕訳されないため、請求書別比較では引かない（合計 bizTotal では引く）
+            BigDecimal bizBalForCompare = effectiveInvTotal.subtract(paid.subtract(paidBeforeStart));
+            BigDecimal diff = bizBalForCompare.subtract(invGlBal);
             if (diff.signum() != 0) {
                 ArMismatchItem item = new ArMismatchItem();
                 item.setInvoiceId(invId);
                 item.setInvoiceNo(Objects.toString(col(r, "invoiceNo"), ""));
                 item.setCustomerName(Objects.toString(col(r, "customerName"), ""));
-                item.setBusinessBalance(bizBal);
+                item.setBusinessBalance(bizBalForCompare);
                 item.setGlBalance(invGlBal);
                 item.setDifference(diff);
                 mismatches.add(item);

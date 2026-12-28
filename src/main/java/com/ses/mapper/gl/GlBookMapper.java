@@ -153,23 +153,32 @@ public interface GlBookMapper {
                                         @Param("dateTo") LocalDate dateTo);
 
     /** 照合点検: 業務画面の請求書別売掛残高（送付済以上、および月末までの入金・会計売掛残高を持つ未送付再請求書を含む）。 */
-    @Select("SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
+    @Select("<script>"
+            + "SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
             + "i.status AS status, i.issued_date AS issuedDate, i.billing_month AS billingMonth, "
             + "i.total + COALESCE((SELECT SUM(ret.total) FROM t_invoice ret "
             + "          WHERE ret.original_invoice_id = i.id AND ret.invoice_type = 'RETURN' "
-            + "            AND ret.deleted_flag = 0 AND ret.issued_date <= #{dateTo}), 0) AS invoiceTotal, "
+            + "            AND ret.deleted_flag = 0 AND ret.issued_date &lt;= #{dateTo}), 0) AS invoiceTotal, "
             + "COALESCE((SELECT SUM(p.amount + p.fee) FROM t_invoice_payment p "
-            + "          WHERE p.invoice_id = i.id AND p.cancelled_flag = 0 AND p.paid_date <= #{dateTo}), 0) AS paidTotal, "
+            + "          WHERE p.invoice_id = i.id AND p.cancelled_flag = 0 AND p.paid_date &lt;= #{dateTo}), 0) AS paidTotal, "
+            + "<choose>"
+            + "  <when test='autoStartDate != null'>"
+            + "    COALESCE((SELECT SUM(p2.amount + p2.fee) FROM t_invoice_payment p2 "
+            + "              WHERE p2.invoice_id = i.id AND p2.cancelled_flag = 0 "
+            + "                AND p2.paid_date &lt;= #{dateTo} AND p2.paid_date &lt; #{autoStartDate}), 0) AS paidBeforeStart, "
+            + "  </when>"
+            + "  <otherwise>0 AS paidBeforeStart, </otherwise>"
+            + "</choose>"
             + "COALESCE((SELECT SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END) "
             + "          FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
             + "          WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
             + "            AND e.source_type IN ('INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN') "
             + "            AND e.source_id = i.id AND l.account_code = '1130' "
-            + "            AND e.transaction_date <= #{dateTo}), 0) AS glArBalance, "
+            + "            AND e.transaction_date &lt;= #{dateTo}), 0) AS glArBalance, "
             + "(SELECT MAX(e.transaction_date) FROM t_gl_entry e "
             + "  WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
             + "    AND e.source_type = 'INVOICE' AND e.source_id = i.id AND e.source_event = 'INVOICE_SENT' "
-            + "    AND e.entry_type <> 'REVERSAL' "
+            + "    AND e.entry_type &lt;&gt; 'REVERSAL' "
             + "    AND NOT EXISTS (SELECT 1 FROM t_gl_entry rev WHERE rev.reversed_target_id = e.id)) AS postedInvoiceDate "
             + "FROM t_invoice i "
             + "INNER JOIN m_customer c ON c.id = i.customer_id "
@@ -179,16 +188,18 @@ public interface GlBookMapper {
             + "AND i.invoice_type = 'NORMAL' "
             + "AND (i.status IN ('送付済', '一部入金', '入金済', '一部返還', '返還済') "
             + "  OR (i.status = '未送付' AND ("
-            + "    EXISTS (SELECT 1 FROM t_invoice_payment px WHERE px.invoice_id = i.id AND px.cancelled_flag = 0 AND px.paid_date <= #{dateTo}) "
+            + "    EXISTS (SELECT 1 FROM t_invoice_payment px WHERE px.invoice_id = i.id AND px.cancelled_flag = 0 AND px.paid_date &lt;= #{dateTo}) "
             + "    OR EXISTS (SELECT 1 FROM t_gl_entry ex INNER JOIN t_gl_line lx ON lx.entry_id = ex.id "
             + "      WHERE ex.tenant_id = #{tenantId} AND ex.legal_entity_id = #{legalEntityId} "
             + "        AND ex.source_type IN ('INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN', 'INVOICE_PAYMENT_TRANSFER') "
-            + "        AND ex.source_id = i.id AND lx.account_code = '1130' AND ex.transaction_date <= #{dateTo})"
+            + "        AND ex.source_id = i.id AND lx.account_code = '1130' AND ex.transaction_date &lt;= #{dateTo})"
             + "  ))) "
-            + "ORDER BY i.id ASC")
+            + "ORDER BY i.id ASC"
+            + "</script>")
     List<Map<String, Object>> selectBusinessArByInvoice(@Param("tenantId") String tenantId,
                                                         @Param("legalEntityId") Long legalEntityId,
-                                                        @Param("dateTo") LocalDate dateTo);
+                                                        @Param("dateTo") LocalDate dateTo,
+                                                        @Param("autoStartDate") LocalDate autoStartDate);
 
     /** 照合点検: 入金振替仕訳の売掛金明細（旧請求書・新請求書それぞれの残高調整をJava側で算出する、高2）。 */
     @Select("SELECT e.source_id AS newInvoiceId, "

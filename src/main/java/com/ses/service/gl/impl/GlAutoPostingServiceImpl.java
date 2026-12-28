@@ -1453,6 +1453,37 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             if (resultEntry == null) {
                 return PostOutcome.skipped("ZERO_AMOUNT", "一部振替合計0円のためスキップ");
             }
+            // 低1(回4): 分割再計上が完了したら、同じ入金の古い未解消 XFER:<paymentId>: 依頼を無効化する
+            String xferPrefix = "XFER:" + paymentId + ":";
+            List<GlPostingRequest> staleXfers = requestMapper.selectList(new LambdaQueryWrapper<GlPostingRequest>()
+                    .eq(GlPostingRequest::getTenantId, req.getTenantId())
+                    .eq(GlPostingRequest::getSourceType, SRC_INVOICE_PAYMENT_TRANSFER)
+                    .likeRight(GlPostingRequest::getSourceEvent, xferPrefix)
+                    .in(GlPostingRequest::getStatus, "PENDING", "STOPPED")
+                    .lt(GlPostingRequest::getId, req.getId()));
+            if (staleXfers != null && !staleXfers.isEmpty()) {
+                LocalDateTime now = LocalDateTime.now(clock);
+                for (GlPostingRequest old : staleXfers) {
+                    if (old.getSourceEvent() == null || !old.getSourceEvent().startsWith(xferPrefix)) {
+                        continue;
+                    }
+                    requestMapper.update(null, new UpdateWrapper<GlPostingRequest>()
+                            .eq("id", old.getId())
+                            .in("status", "PENDING", "STOPPED")
+                            .set("status", "SKIPPED")
+                            .set("reason_code", "SUPERSEDED")
+                            .set("reason_message", "後続の一部振替分割により解消")
+                            .set("updated_at", now));
+                    pendingMapper.update(null, new UpdateWrapper<GlAutoJournalPending>()
+                            .eq("tenant_id", req.getTenantId())
+                            .eq("posting_request_id", old.getId())
+                            .eq("status", "PENDING")
+                            .set("status", "RESOLVED")
+                            .set("resolution_note", "後続の一部振替分割により解消")
+                            .set("resolved_at", now)
+                            .set("resolved_by", req.getCreatedBy()));
+                }
+            }
             return PostOutcome.posted(resultEntry.getId(), splitDate);
         }
 
