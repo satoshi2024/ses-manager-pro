@@ -57,6 +57,26 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         return saved;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.CustomerContactService customerContactService;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean saveWithPrimaryContact(Customer customer, String contactName, String contactPhone) {
+        boolean hasName = org.springframework.util.StringUtils.hasText(contactName);
+        if (!hasName && org.springframework.util.StringUtils.hasText(contactPhone)) {
+            throw BusinessException.of(400, "error.customer.validation.contactPersonRequired");
+        }
+        boolean saved = save(customer);
+        if (saved && hasName) {
+            if (customerContactService == null) {
+                throw new IllegalStateException("CustomerContactService が未配線です");
+            }
+            customerContactService.createInitialPrimary(customer.getId(), contactName, contactPhone);
+        }
+        return saved;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean updateById(Customer entity) {

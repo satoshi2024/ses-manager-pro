@@ -208,7 +208,7 @@ class BpCompanyApiControllerTest {
                 .legalName("編集前BP株式会社")
                 .nameKana("ヘンシュウマエ")
                 .entityType("CORPORATE")
-                .corporateNumber("1234567890123")
+                .corporateNumber("9234567890123")
                 .representative("旧代表")
                 .address("東京都千代田区1-1")
                 .status("ACTIVE")
@@ -221,7 +221,7 @@ class BpCompanyApiControllerTest {
                         .with(csrf())
                         .contentType("application/json")
                         .content("{\"legalName\":\"編集後BP株式会社\",\"entityType\":\"CORPORATE\","
-                                + "\"corporateNumber\":\"1234567890123\",\"representative\":\"新代表\","
+                                + "\"corporateNumber\":\"9234567890123\",\"representative\":\"新代表\","
                                 + "\"address\":\"\",\"version\":" + version + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
@@ -285,21 +285,21 @@ class BpCompanyApiControllerTest {
                         .with(csrf())
                         .contentType("application/json")
                         .content("{\"legalName\":\"形式正常BP株式会社\",\"entityType\":\"CORPORATE\","
-                                + "\"corporateNumber\":\"1234567890123\","
-                                + "\"invoiceRegistrationNumber\":\"t1234567890123\"}"))
+                                + "\"corporateNumber\":\"9234567890123\","
+                                + "\"invoiceRegistrationNumber\":\"t9234567890123\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.corporateNumber").value("1234567890123"))
-                .andExpect(jsonPath("$.data.invoiceRegistrationNumber").value("T1234567890123"));
+                .andExpect(jsonPath("$.data.corporateNumber").value("9234567890123"))
+                .andExpect(jsonPath("$.data.invoiceRegistrationNumber").value("T9234567890123"));
 
         // 全角数字は正規化して受理し、空欄の登録番号は NULL で保存する
         mockMvc.perform(post("/api/bp-companies")
                         .with(csrf())
                         .contentType("application/json")
                         .content("{\"legalName\":\"全角番号BP株式会社\",\"entityType\":\"CORPORATE\","
-                                + "\"corporateNumber\":\"１２３４５６７８９０１２３\","
+                                + "\"corporateNumber\":\"９２３４５６７８９０１２３\","
                                 + "\"invoiceRegistrationNumber\":\"\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.corporateNumber").value("1234567890123"))
+                .andExpect(jsonPath("$.data.corporateNumber").value("9234567890123"))
                 .andExpect(jsonPath("$.data.invoiceRegistrationNumber")
                         .value(org.hamcrest.Matchers.nullValue()));
     }

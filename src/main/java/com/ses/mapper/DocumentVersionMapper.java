@@ -45,6 +45,13 @@ public interface DocumentVersionMapper extends BaseMapper<DocumentVersion> {
     DocumentVersion findLatestByTenantAndDocumentIdForUpdate(@Param("tenantId") String tenantId,
                                                              @Param("documentId") Long documentId);
 
+    /** 同じ業務キーで登録された最新の版（生成文書の改訂判定用）。 */
+    @Select("SELECT * FROM t_document_version WHERE tenant_id = #{tenantId} AND source_type = #{sourceType} "
+            + "AND business_key = #{businessKey} AND deleted_flag = 0 ORDER BY id DESC LIMIT 1")
+    DocumentVersion findLatestByBusinessKey(@Param("tenantId") String tenantId,
+                                            @Param("sourceType") String sourceType,
+                                            @Param("businessKey") String businessKey);
+
     /**
      * 冪等キーで既存版を検索する（tenant_id対応）。
      */

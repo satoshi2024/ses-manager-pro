@@ -315,8 +315,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         List<Contract> contracts = contractMapper.selectListForTenant(new LambdaQueryWrapper<Contract>()
                 .in(Contract::getEngineerId, engineerIds)
                 .and(wrapper -> wrapper
-                        // #1175: ダッシュボードの稼働判定（UtilizationCalcService）は準備中も稼働に数える。
-                        // ここで準備中を外すと開始日を過ぎた準備中契約だけの要員が「空き」表示になり画面間で食い違う。
+                        // 準備中は「稼働予定」として稼働中と分けて出す（当月の稼働には数えない。UtilizationCalcService と同じ）。
                         .in(Contract::getStatus, java.util.Arrays.asList("稼動中", "準備中", "終了"))
                         .le(Contract::getStartDate, toDate)
                         .and(w2 -> w2.isNull(Contract::getEndDate).or().ge(Contract::getEndDate, fromDate))
@@ -347,11 +346,20 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             boolean endingSoon = false;
 
             for (Contract c : engContracts) {
+                boolean planned = "準備中".equals(c.getStatus());
+                LocalDate start = c.getStartDate();
+                if (planned && !start.isAfter(today)) {
+                    // 開始日を過ぎても準備中のままなら、今日までは稼働していない。
+                    start = today.plusDays(1);
+                    if (c.getEndDate() != null && c.getEndDate().isBefore(start)) {
+                        continue;
+                    }
+                }
                 com.ses.dto.analytics.TimelineBarDto bar = new com.ses.dto.analytics.TimelineBarDto();
-                bar.setStart(c.getStartDate());
+                bar.setStart(start);
                 bar.setEnd(c.getEndDate());
                 bar.setContractId(c.getId());
-                bar.setType("contracted");
+                bar.setType(planned ? "planned" : "contracted");
                 bars.add(bar);
 
                 if ("稼動中".equals(c.getStatus())) {
@@ -363,13 +371,11 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 }
             }
 
-            if ("Bench".equals(eng.getStatus()) || bars.isEmpty()) {
+            if ("Bench".equals(eng.getStatus())
+                    || bars.stream().noneMatch(b -> "contracted".equals(b.getType()))) {
                 // Determine available period
                 LocalDate availableFrom = eng.getAvailableDate() != null ? eng.getAvailableDate() : today;
-                com.ses.dto.analytics.TimelineBarDto bar = new com.ses.dto.analytics.TimelineBarDto();
-                bar.setStart(availableFrom);
-                bar.setType("available");
-                bars.add(bar);
+                bars.addAll(availableGaps(availableFrom, bars));
             } else {
                 // If last contract has end date, mark available after that
                 Contract lastContract = engContracts.get(engContracts.size() - 1);
@@ -405,5 +411,36 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         com.ses.dto.analytics.AvailabilityTimelineDto result = new com.ses.dto.analytics.AvailabilityTimelineDto();
         result.setEngineers(timelines);
         return result;
+    }
+
+    /** 空き開始日以降で、契約（稼働中・稼働予定）と重ならない期間だけを空きバーにする。最後の空きは終わり無し。 */
+    private static List<com.ses.dto.analytics.TimelineBarDto> availableGaps(
+            LocalDate availableFrom, List<com.ses.dto.analytics.TimelineBarDto> busyBars) {
+        List<com.ses.dto.analytics.TimelineBarDto> sorted = new ArrayList<>(busyBars);
+        sorted.sort(Comparator.comparing(com.ses.dto.analytics.TimelineBarDto::getStart));
+        List<com.ses.dto.analytics.TimelineBarDto> gaps = new ArrayList<>();
+        LocalDate cursor = availableFrom;
+        for (com.ses.dto.analytics.TimelineBarDto busy : sorted) {
+            if (busy.getEnd() != null && busy.getEnd().isBefore(cursor)) {
+                continue;
+            }
+            if (busy.getStart().isAfter(cursor)) {
+                gaps.add(availableBar(cursor, busy.getStart().minusDays(1)));
+            }
+            if (busy.getEnd() == null) {
+                return gaps;
+            }
+            cursor = busy.getEnd().plusDays(1);
+        }
+        gaps.add(availableBar(cursor, null));
+        return gaps;
+    }
+
+    private static com.ses.dto.analytics.TimelineBarDto availableBar(LocalDate start, LocalDate end) {
+        com.ses.dto.analytics.TimelineBarDto bar = new com.ses.dto.analytics.TimelineBarDto();
+        bar.setStart(start);
+        bar.setEnd(end);
+        bar.setType("available");
+        return bar;
     }
 }

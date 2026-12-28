@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org"
+<html xmlns:sec="http://www.thymeleaf.org/extras/spring-security" xmlns:th="http://www.thymeleaf.org"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -25,6 +25,10 @@
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <h2 class="h4 mb-0"><i class="bi bi-file-earmark-text me-2 text-primary"></i><span th:text="#{quotation.title}">見積管理</span></h2>
         <button type="button" id="btnNewQuotation" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i><span th:text="#{quotation.btn.new}">見積作成</span></button>
+    </div>
+    <div th:if="${issuerProfileMissing}" id="quotationIssuerNotice" class="alert alert-warning" role="alert">
+        <i class="bi bi-exclamation-triangle me-2" aria-hidden="true"></i><span th:text="#{quotation.issuerProfileMissing}">発行法人プロフィールが未登録です。見積書を出力する前に登録してください。</span>
+        <a sec:authorize="hasRole('管理者')" class="alert-link ms-2" th:href="@{/system-config/issuer-profile}" th:text="#{quotation.issuerProfileOpen}">発行法人プロフィールを開く</a>
     </div>
     <div class="card">
         <div class="card-body">
@@ -78,7 +82,7 @@
                         <input type="hidden" name="id">
                         <input type="hidden" name="proposalId">
                         <div class="col-md-6">
-                            <label class="form-label" th:text="#{quotation.modal.customer}">顧客</label>
+                            <label class="form-label"><th:block th:text="#{quotation.modal.customer}">顧客</th:block> <span class="text-danger">*</span></label>
                             <select class="form-select" name="customerId" required th:aria-label="#{quotation.modal.customer}"></select>
                         </div>
                         <div class="col-md-6">
@@ -91,7 +95,7 @@
                             <select class="form-select" name="engineerId" th:aria-label="#{quotation.modal.engineer}"></select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label" th:text="#{quotation.modal.title}">件名</label>
+                            <label class="form-label"><th:block th:text="#{quotation.modal.title}">件名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control" name="title" required maxlength="200" th:aria-label="#{quotation.modal.title}">
                         </div>
                         <div class="col-md-4 d-none">
@@ -185,7 +189,7 @@
                                             <th th:text="#{quotation.modal.engineer}">要員</th>
                                             <th th:text="#{quotation.modal.line.workDescription}">作業内容</th>
                                             <th th:text="#{quotation.modal.line.skillSummary}">技術サマリ</th>
-                                            <th class="text-nowrap" th:text="#{quotation.modal.unitPrice}">単価(円/月)</th>
+                                            <th class="text-nowrap"><th:block th:text="#{quotation.modal.unitPrice}">単価(円/月)</th:block> <span class="text-danger">*</span></th>
                                             <th class="text-nowrap" th:text="#{quotation.modal.settlementMin}">精算下限(h)</th>
                                             <th class="text-nowrap" th:text="#{quotation.modal.settlementMax}">精算上限(h)</th>
                                             <th class="text-nowrap" th:text="#{quotation.modal.line.overUnitPrice}">超過単価(円/h)</th>

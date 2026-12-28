@@ -58,7 +58,7 @@ function loadTemplates() {
         const rows = d.records || [];
         body.innerHTML = rows.length ? rows.map(t => `<tr><td>${SES.escapeHtml(t.templateKey)}</td><td class="prose-cell">${SES.escapeHtml(t.title)}</td>
             <td class="text-nowrap">${surveyStatusBadge(t.status)}</td><td class="text-end text-nowrap">${(t.questions || []).length}</td></tr>`).join('')
-            : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
+            : SES.emptyRowHtml(4);
         const sel = document.getElementById('campaign-template');
         if (!sel) return;
         sel.innerHTML = rows.map(t => `<option value="${t.id}">${SES.escapeHtml(t.title)}</option>`).join('');
@@ -87,7 +87,7 @@ function loadCampaigns() {
             <td class="text-nowrap">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
             <td class="text-nowrap">${surveyStatusBadge(c.status)}</td>
             <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-2">${canWriteSurvey() && c.status === 'DRAFT' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap survey-state-btn" data-act="activate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.activate','配信開始'))}</button>` : ''}${canWriteSurvey() && c.status === 'ACTIVE' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" data-act="remind" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.remind','未回答者へ催促'))}</button><button type="button" class="btn btn-sm btn-outline-secondary text-nowrap survey-state-btn" data-act="close" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.close','締め切り'))}</button>` : ''}<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-act="aggregate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.aggregate','集計'))}</button></div></td></tr>`).join('')
-            : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
+            : SES.emptyRowHtml(4);
         body.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
             const id = Number(b.dataset.id);
             const act = b.dataset.act;

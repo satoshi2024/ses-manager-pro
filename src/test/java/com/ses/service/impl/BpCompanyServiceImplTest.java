@@ -43,8 +43,8 @@ class BpCompanyServiceImplTest {
                 .legalName("株式会社テストBP")
                 .nameKana("カブシキガイシャテストビーピー")
                 .entityType("CORPORATE")
-                .corporateNumber("1234567890123")
-                .invoiceRegistrationNumber("T1234567890123")
+                .corporateNumber("9234567890123")
+                .invoiceRegistrationNumber("T9234567890123")
                 .status("ACTIVE")
                 .build();
 
@@ -300,8 +300,8 @@ class BpCompanyServiceImplTest {
                 .tenantId(1L)
                 .legalName("重複テスト株式会社")
                 .entityType("CORPORATE")
-                .corporateNumber("1234567890123")
-                .invoiceRegistrationNumber("T1234567890123")
+                .corporateNumber("9234567890123")
+                .invoiceRegistrationNumber("T9234567890123")
                 .status("ACTIVE")
                 .build();
         bpCompanyService.createBpCompany(existing);
@@ -321,12 +321,12 @@ class BpCompanyServiceImplTest {
         assertTrue(byName.get(0).getMatchedBy().contains("NAME"));
 
         var byCorporate = bpCompanyService.findDuplicateCandidates(
-                "別会社", "1234567890123", null, null);
+                "別会社", "9234567890123", null, null);
         assertEquals(1, byCorporate.size());
         assertTrue(byCorporate.get(0).getMatchedBy().contains("CORPORATE_NUMBER"));
 
         var byInvoice = bpCompanyService.findDuplicateCandidates(
-                "別会社", null, "t1234567890123", null);
+                "別会社", null, "t9234567890123", null);
         assertEquals(1, byInvoice.size());
         assertTrue(byInvoice.get(0).getMatchedBy().contains("INVOICE_NUMBER"));
 
@@ -473,7 +473,8 @@ class BpCompanyServiceImplTest {
                 .corporateNumber("９８７６５４３２１０９８７")
                 .status("ACTIVE")
                 .build();
-        bpCompanyService.createBpCompany(spaced);
+        // 全角の法人番号は入力検査より前から残っている行だけなので、検査を通さず直接保存する。
+        bpCompanyService.save(spaced);
 
         var byName = bpCompanyService.findDuplicateCandidates("空白候補", null, null, null);
         assertEquals(1, byName.size());
@@ -561,5 +562,32 @@ class BpCompanyServiceImplTest {
         BpCompanyDto cleared = bpCompanyService.getBpCompanyDetail(company.getId());
         assertNull(cleared.getBasicContractName());
         assertNull(cleared.getBasicContractDate());
+    }
+
+    @Test
+    @DisplayName("法人番号・法人の登録番号は検査用数字を確認し、変更しない既存値と個人の登録番号は通す")
+    void checkDigitIsValidatedOnlyForChangedCorporateNumbers() {
+        assertCheckDigitRejected(BpCompany.builder().tenantId(1L).legalName("検査数字A").entityType("CORPORATE")
+                .corporateNumber("1234567890123").build());
+        assertCheckDigitRejected(BpCompany.builder().tenantId(1L).legalName("検査数字B").entityType("CORPORATE")
+                .invoiceRegistrationNumber("T1234567890123").build());
+        BpCompany individual = BpCompany.builder().tenantId(1L).legalName("検査数字個人").entityType("INDIVIDUAL")
+                .invoiceRegistrationNumber("T1234567890123").build();
+        assertNotNull(bpCompanyService.createBpCompany(individual).getId());
+
+        BpCompany legacy = BpCompany.builder().tenantId(1L).legalName("検査数字既存").entityType("CORPORATE")
+                .corporateNumber("1234567890123").status("ACTIVE").build();
+        bpCompanyService.save(legacy);
+        BpCompany edit = new BpCompany();
+        edit.setId(legacy.getId());
+        edit.setLegalName("検査数字既存（改名）");
+        edit.setCorporateNumber("1234567890123");
+        edit.setVersion(bpCompanyService.getById(legacy.getId()).getVersion());
+        assertEquals("検査数字既存（改名）", bpCompanyService.updateBpCompany(edit).getLegalName());
+    }
+
+    private void assertCheckDigitRejected(BpCompany company) {
+        assertEquals(400, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.createBpCompany(company)).getCode());
     }
 }

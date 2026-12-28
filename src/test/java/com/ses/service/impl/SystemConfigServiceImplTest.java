@@ -337,7 +337,7 @@ class SystemConfigServiceImplTest {
         service.put("leave.balance.types", "有給,半休", "残数対象");
         service.put("overtime.warning.recipients", "self,manager,hr", "通知先");
         service.put("notification.webhook-types", "CONTRACT_END,PROJECT_URGENT", "転送種別");
-        service.put("company.invoice-registration-number", "T1234567890123", "登録番号");
+        service.put("company.invoice-registration-number", "T9234567890123", "登録番号");
         verify(mapper, times(7)).insert(any(SystemConfig.class));
     }
 
@@ -536,5 +536,31 @@ class SystemConfigServiceImplTest {
         missing.removeAll(schemas.keySet());
         assertTrue(missing.isEmpty(),
                 "SCHEMAS未登録のseedキーは全行一括保存を未知キー400で止める: " + missing);
+    }
+
+    @Test
+    void 登録番号の検査用数字は変えた時だけ確かめる() {
+        String key = "company.invoice-registration-number";
+        seed();
+        when(mapper.selectById(key)).thenReturn(new SystemConfig(key, "T1234567890123", "登録番号"));
+
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.put(key, "T2234567890123", "登録番号"));
+        assertEquals("error.config.invalidValue.invoiceRegistrationNumberCheckDigit", rejected.getMessage());
+
+        service.put(key, "T1234567890123", "登録番号");
+        service.put(key, "T9234567890123", "登録番号");
+        verify(mapper, times(2)).updateById(any(SystemConfig.class));
+    }
+
+    @Test
+    void 会計年度の開始月は1から12だけ受け付ける() {
+        String key = com.ses.common.util.FiscalYears.START_MONTH_KEY;
+        seed();
+        assertThrows(com.ses.common.exception.BusinessException.class, () -> service.put(key, "0", ""));
+        assertThrows(com.ses.common.exception.BusinessException.class, () -> service.put(key, "13", ""));
+        service.put(key, "10", "");
+        verify(mapper, times(1)).insert(any(SystemConfig.class));
     }
 }

@@ -87,7 +87,7 @@
             const end = Math.min(current * size, total);
             const info = document.getElementById('attendanceManagementPageInfo');
             if (info) {
-                info.textContent = SES.i18n.t('common.page.info', [total, start, end]);
+                info.textContent = SES.pagination.infoText(total, start, end);
             }
             if (prevBtn) prevBtn.disabled = current <= 1;
             if (nextBtn) nextBtn.disabled = current >= pages || total === 0;

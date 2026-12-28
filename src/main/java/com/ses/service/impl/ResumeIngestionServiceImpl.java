@@ -396,6 +396,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         }
         assertReviewedLengths(dto);
         assertReviewedNumbers(dto);
+        if (ep.getBirthDate() != null && ep.getBirthDate().isAfter(java.time.LocalDate.now())) {
+            throw BusinessException.of(400, "error.engineer.validation.birthDateFuture");
+        }
         assertReviewedEnumValues(dto);
         assertNotesConfirmed(job, dto);
         if (dto.getCareers() != null) {

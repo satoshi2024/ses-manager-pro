@@ -52,4 +52,29 @@ class SalesOrderLikeEscapeTest extends BaseIntegrationTest {
         assertThat(searchTotal("_UNDER" + suffix)).isEqualTo(1);
         assertThat(searchTotal("PO-NORMAL" + suffix)).isEqualTo(1);
     }
+
+    @Autowired
+    private SalesOrderLineMapper salesOrderLineMapper;
+
+    @Test
+    @DisplayName("一覧の金額は確定前なら明細の合計を出す")
+    void listAmountFallsBackToLineTotal() {
+        String no = "SO-AMOUNT-" + System.nanoTime();
+        insert(no, "PO-AMOUNT");
+        Long orderId = salesOrderMapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SalesOrder>()
+                        .eq(SalesOrder::getOrderNo, no)).getId();
+        for (int i = 1; i <= 2; i++) {
+            com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+            line.setOrderId(orderId);
+            line.setLineNo(i);
+            line.setEngineerId(1L);
+            line.setQuantity(1);
+            line.setUnitPrice(new java.math.BigDecimal("350000"));
+            line.setAmount(new java.math.BigDecimal("350000"));
+            salesOrderLineMapper.insert(line);
+        }
+        assertThat(salesOrderMapper.selectPageWithNames(new Page<>(1, 20), null, no, null, null, List.of(1L))
+                .getRecords().get(0).getTotalAmountSnapshot()).isEqualByComparingTo("700000");
+    }
 }

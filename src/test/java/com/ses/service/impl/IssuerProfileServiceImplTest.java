@@ -38,7 +38,7 @@ class IssuerProfileServiceImplTest {
         profile.setPostalCode("100-0001");
         profile.setAddressLine1("東京都千代田区1-1");
         profile.setPhone("03-0000-0000");
-        profile.setRegistrationNumber("T1234567890123");
+        profile.setRegistrationNumber("T9234567890123");
         profile.setDefaultRemarksJson("{\"INVOICE\":\"振込手数料は貴社にてご負担ください\"}");
         profile.setStaffName("営業 山田");
 
@@ -51,7 +51,7 @@ class IssuerProfileServiceImplTest {
 
         IssuerSnapshot snapshot = issuerProfileService.resolve(LEGAL_ENTITY_ID, "INVOICE");
         assertThat(snapshot.legalName()).isEqualTo("株式会社テスト発行");
-        assertThat(snapshot.registrationNumber()).isEqualTo("T1234567890123");
+        assertThat(snapshot.registrationNumber()).isEqualTo("T9234567890123");
         assertThat(snapshot.bankName()).isEqualTo("メインバンク");
         assertThat(snapshot.bankLine()).contains("メインバンク", "普通", "1234567");
         assertThat(snapshot.defaultRemarks()).isEqualTo("振込手数料は貴社にてご負担ください");
@@ -90,7 +90,7 @@ class IssuerProfileServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.issuerProfile.registrationNumberInvalid");
 
-        profile.setRegistrationNumber("T1234567890123");
+        profile.setRegistrationNumber("T9234567890123");
         assertThatThrownBy(() -> issuerProfileService.save(profile,
                 List.of(account("A銀行", 1), account("B銀行", 1))))
                 .isInstanceOf(BusinessException.class)
@@ -141,7 +141,7 @@ class IssuerProfileServiceImplTest {
         IssuerProfileServiceImpl service = new IssuerProfileServiceImpl(
                 null, null, null, null, null, new ObjectMapper());
         IssuerSnapshot snapshot = new IssuerSnapshot(1L, "株式会社固定", "100-0001",
-                "東京都", null, "03-0000-0000", null, null, null, "T1234567890123",
+                "東京都", null, "03-0000-0000", null, null, null, "T9234567890123",
                 "銀行", "支店", "普通", "1234567", "カ）コテイ", null,
                 null, null, "備考", "担当");
         String json = service.toJson(snapshot);
@@ -232,5 +232,15 @@ class IssuerProfileServiceImplTest {
         account.setAccountHolderKana("カ）テストハッコウ");
         account.setDefaultFlag(defaultFlag);
         return account;
+    }
+
+    @Test
+    void 検査用数字の合わない登録番号は保存できない() {
+        IssuerProfile profile = new IssuerProfile();
+        profile.setLegalEntityId(LEGAL_ENTITY_ID);
+        profile.setLegalName("株式会社テスト発行");
+        profile.setRegistrationNumber("T1234567890123");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> issuerProfileService.save(profile, List.of()))
+                .hasMessage("error.bpCompany.validation.invoiceRegistrationNumberCheckDigit");
     }
 }

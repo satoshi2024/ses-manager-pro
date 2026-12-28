@@ -200,7 +200,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
             SELECT 1 FROM t_contract c
             JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
             WHERE c.engineer_id = e.id AND c.deleted_flag = 0
-              AND c.status IN ('稼動中', '準備中', '終了')
+              AND (c.status IN ('稼動中', '終了') OR (c.status = '準備中' AND #{monthStart} &gt; CURRENT_DATE))
               AND c.start_date IS NOT NULL AND c.start_date &lt;= #{monthEnd}
               AND (c.end_date IS NULL OR c.end_date &gt;= #{monthStart})
           )
@@ -310,7 +310,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
      * 対象月のBench要員の待機原価を組織・原価部門別に集計する。
      *
      * <p>Bench判定は {@link com.ses.service.UtilizationCalcService} と同じ契約ベースの集計基準を使う
-     * （対象月に 稼動中/準備中/終了 の契約が期間として重ならない要員をBenchとする）。
+     * （対象月に 稼動中/終了 の契約が期間として重ならない要員をBenchとする。準備中は将来月だけ数える）。
      * {@code t_engineer.status} は「現在」の値しか持たないため、過去月を照会したときに
      * 数字が後から変わってしまう。月次実績は対象月時点で確定していなければならない（R2.2）。
      *
@@ -359,7 +359,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
           AND NOT EXISTS (
             SELECT 1 FROM t_contract c
             WHERE c.engineer_id = e.id AND c.deleted_flag = 0
-              AND c.status IN ('稼動中', '準備中', '終了')
+              AND (c.status IN ('稼動中', '終了') OR (c.status = '準備中' AND #{monthStart} &gt; CURRENT_DATE))
               AND c.start_date IS NOT NULL AND c.start_date &lt;= #{monthEnd}
               AND (c.end_date IS NULL OR c.end_date &gt;= #{monthStart})
           )
@@ -431,7 +431,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
           AND NOT EXISTS (
             SELECT 1 FROM t_contract c
             WHERE c.engineer_id = e.id AND c.deleted_flag = 0
-              AND c.status IN ('稼動中', '準備中', '終了')
+              AND (c.status IN ('稼動中', '終了') OR (c.status = '準備中' AND #{monthStart} &gt; CURRENT_DATE))
               AND c.start_date IS NOT NULL AND c.start_date &lt;= #{monthEnd}
               AND (c.end_date IS NULL OR c.end_date &gt;= #{monthStart})
           )

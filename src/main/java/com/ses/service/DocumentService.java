@@ -35,6 +35,19 @@ public interface DocumentService {
     Document registerGenerated(DocumentRegisterRequest request, InputStream content);
 
     /**
+     * 同じ業務キーの生成文書を1つの文書にまとめて登録する。
+     * 初回は {@link #registerGenerated} と同じ。2回目以降は、内容の指紋が最新版と違う時だけ版を追加し、
+     * 台帳の検索項目（取引金額・取引年月日）も最新版に合わせる。
+     *
+     * @param request            登録リクエスト（businessKey必須。versionDiscriminatorは本メソッドが決める）
+     * @param contentFingerprint 帳票の内容（金額・明細など）から作った指紋
+     */
+    default Document registerGeneratedRevision(DocumentRegisterRequest request, String contentFingerprint,
+                                               InputStream content) {
+        throw new UnsupportedOperationException();
+    }
+
+    /**
      * 受領文書をアーカイブに登録する。
      * {@link #registerGenerated} と同じフローで保存する。
      *

@@ -301,7 +301,7 @@ function renderContracts(list) {
         // 遷移可能なステータスがあれば状態変更ボタンを表示
         const transitions = STATUS_TRANSITIONS[c.status] || [];
         const statusBtn = transitions.length > 0
-            ? `<button type="button" class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('approval.request', '申請')}" aria-label="${SES.i18n.t('approval.request', '申請')}" onclick="changeContractStatus(${c.id}, '${c.status}', '${c.endDate || ''}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
+            ? `<button type="button" class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('contract.action.requestStatusChange', '状態変更を申請')}" aria-label="${SES.i18n.t('contract.action.requestStatusChange', '状態変更を申請')}" onclick="changeContractStatus(${c.id}, '${c.status}', '${c.endDate || ''}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
             : '';
 
         const tr = `
@@ -503,6 +503,17 @@ function buildContractPayload() {
     };
 }
 
+// 案件を選んだら、その案件の顧客を入れる。
+$(document).on('change', '#cont-projectId', function () {
+    const projectId = $(this).val();
+    if (!projectId) return;
+    $.get('/api/projects/' + encodeURIComponent(projectId)).done(res => {
+        // 応答を待つ間に別の案件へ変えた場合は反映しない。
+        if (res.code !== 200 || !res.data || $('#cont-projectId').val() !== projectId) return;
+        if (res.data.customerId != null) $('#cont-customerId').val(String(res.data.customerId));
+    });
+});
+
 function saveContract() {
     const id = $('#cont-id').val();
     const engineerId = $('#cont-engineerId').val();
@@ -510,6 +521,10 @@ function saveContract() {
 
     if (!engineerId || !projectId) {
         Toast.error(SES.i18n.t('js.contract.error.engineer_project'));
+        return;
+    }
+    if (!$('#cont-customerId').val()) {
+        Toast.error(SES.i18n.t('js.contract.error.customer', '顧客を選択してください'));
         return;
     }
 

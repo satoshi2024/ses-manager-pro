@@ -74,23 +74,6 @@
             <!-- ページネーション -->
             <div class="card-footer border-dark bg-transparent py-3 d-flex justify-content-between align-items-center">
                 <div class="text-muted small ps-2"><span th:text="#{common.loading}">読み込み中...</span></div>
-                <nav aria-label="Page navigation">
-                    <ul class="pagination pagination-sm mb-0 pe-2">
-                        <li class="page-item disabled">
-                            <a class="page-link bg-dark border-secondary text-muted" href="#" tabindex="-1" aria-disabled="true" th:aria-label="#{common.page.prev}" aria-label="前へ"><i class="bi bi-chevron-left"></i></a>
-                        </li>
-                        <li class="page-item active" aria-current="page">
-                            <a class="page-link bg-success border-success text-white" href="#">1</a>
-                        </li>
-                        <li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="#">2</a></li>
-                        <li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="#">3</a></li>
-                        <li class="page-item"><a class="page-link bg-dark border-secondary text-light disabled border-0"><span class="bg-transparent border-0 text-muted">...</span></a></li>
-                        <li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="#">6</a></li>
-                        <li class="page-item">
-                            <a class="page-link bg-dark border-secondary text-light" href="#" th:aria-label="#{common.page.next}" aria-label="次へ"><i class="bi bi-chevron-right"></i></a>
-                        </li>
-                    </ul>
-                </nav>
             </div>
         </div>
     </div>

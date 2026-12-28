@@ -968,4 +968,13 @@ public class ResumeIngestionServiceImplTest {
         verify(engineerSkillService, never()).replaceSkills(eq(99L), any(com.ses.dto.skill.SkillReplaceRequest.class));
         verify(engineerCareerService, never()).save(any(com.ses.entity.EngineerCareer.class));
     }
+
+    @Test
+    void confirm_未来の生年月日は拒否する() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("BP");
+        dto.getEngineer().setBirthDate(java.time.LocalDate.now().plusDays(1));
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals("error.engineer.validation.birthDateFuture", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
 }

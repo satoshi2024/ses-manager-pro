@@ -67,6 +67,7 @@ function loadPriceRevisions(contractId) {
                     <td>${future ? `<button class="btn btn-sm btn-outline-danger" onclick="deletePriceRevision(${contractId}, '${h.applyFromMonth}')">×</button>` : ''}</td>`;
                 tbody.appendChild(tr);
             });
+            if (!(data.data || []).length) tbody.innerHTML = SES.emptyRowHtml(5);
         }).catch(() => hidePriceRevWarning());
 }
 

@@ -102,7 +102,7 @@
                         <input type="hidden" name="id">
                         <input type="hidden" name="quotationId">
                         <div class="col-md-3">
-                            <label for="soCustomerId" class="form-label" th:text="#{salesOrder.modal.customer}">顧客</label>
+                            <label for="soCustomerId" class="form-label"><th:block th:text="#{salesOrder.modal.customer}">顧客</th:block> <span class="text-danger">*</span></label>
                             <select id="soCustomerId" class="form-select" name="customerId" required></select>
                         </div>
                         <div class="col-md-3">

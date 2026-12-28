@@ -133,7 +133,12 @@ public class GlobalExceptionHandler {
         CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, category);
         log.warn("業務例外: httpCode={} category={} errorCode={} exceptionClass={} {}",
                 code, category, errorCode, LogRedaction.exceptionType(e), contextFields());
-        return ResponseEntity.status(toHttpStatus(code)).body(ApiResult.<Void>error(code, message));
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(toHttpStatus(code));
+        if (e != null && com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_KEY.equals(e.getMessageKey())) {
+            // 一覧の画面が「読み込めませんでした」だけでなく、足りない設定を示せるようにする。
+            response.header("X-SES-Error-Code", com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_CODE);
+        }
+        return response.body(ApiResult.<Void>error(code, message));
     }
 
     /**

@@ -720,6 +720,8 @@ const SES = {
             if (!row) return null;
             for (const c of row.children) {
                 if (c === cell) continue;
+                // 入力欄やボタンだけのセルは行の見出しではない（「単価：削除」のような読み上げになる）。
+                if (c.querySelector('button, input, select, textarea')) continue;
                 const t = this.text(c);
                 if (t && t.length <= 40) return t;
             }
@@ -795,6 +797,12 @@ const SES = {
      * ページネーション (A7-22 / R7-04)
      */
     pagination: {
+        /** 件数表示。0件は全画面で「全 0 件」にそろえる。 */
+        infoText: function(total, start, end) {
+            return total > 0
+                ? SES.i18n.t('common.page.info', [total, start, end])
+                : SES.i18n.t('common.page.totalZero', '全 0 件');
+        },
         /**
          * ページ番号配列を生成する（多い場合は '...' で省略表示）。
          */
@@ -1778,6 +1786,12 @@ const SES = {
         }
     },
 
+    /** 0件の表に出す1行。空の表のままだと、0件なのか読み込めていないのか分からない。 */
+    emptyRowHtml: function(colspan, message) {
+        return '<tr data-ses-list-empty><td colspan="' + (colspan || 1) + '" class="text-center text-muted py-4">'
+            + SES.escapeHtml(message || SES.i18n.t('common.noData', 'データがありません')) + '</td></tr>';
+    },
+
     /**
      * 一覧の読み込み失敗を表の所に残す（#1232）。
      *
@@ -1794,6 +1808,19 @@ const SES = {
         _pending: false,
         _timer: null,
         _waitedMs: 0,
+        // 予約中の失敗がすべて「法人が未割当」か。別の失敗が混ざれば汎用文言へ戻す
+        _reasonCode: null,
+
+        /** 失敗の理由。直し方が分かるもの（法人の未割当）だけを返し、それ以外は null。 */
+        reasonOf: function(errorCode) {
+            return errorCode === 'LEGAL_ENTITY_NOT_ASSIGNED'
+                ? SES.i18n.t('error.legalEntity.notAssigned') : null;
+        },
+
+        /** fetch の応答から失敗の理由を読む。 */
+        reasonOfResponse: function(response) {
+            return this.reasonOf(response && response.headers && response.headers.get('X-SES-Error-Code'));
+        },
 
         message: function() {
             return SES.i18n.t('common.listLoadFailed', '読み込めませんでした');
@@ -1808,23 +1835,23 @@ const SES = {
                 + ' data-ses-list-retry>' + SES.escapeHtml(this.retryLabel()) + '</button>';
         },
 
-        rowHtml: function(colspan) {
+        rowHtml: function(colspan, reason) {
             // td に role="alert" は付けられないため、メッセージを包む span へ移す
             return '<tr data-ses-list-error><td colspan="' + (colspan || 1) + '"'
                 + ' class="text-center text-danger py-4">'
-                + '<span role="alert">' + SES.escapeHtml(this.message()) + '</span>'
+                + '<span role="alert">' + SES.escapeHtml(reason || this.message()) + '</span>'
                 + this.buttonHtml() + '</td></tr>';
         },
 
         /** tbody または任意の要素へ失敗表示を出し、再試行の動作を結び付ける。 */
-        show: function(target, colspan, retryFn) {
+        show: function(target, colspan, retryFn, reason) {
             const el = typeof target === 'string' ? document.querySelector(target) : target;
             if (!el) return false;
             if (el.tagName === 'TBODY') {
-                el.innerHTML = this.rowHtml(colspan);
+                el.innerHTML = this.rowHtml(colspan, reason);
             } else {
                 el.innerHTML = '<span class="text-danger" role="alert">'
-                    + SES.escapeHtml(this.message()) + '</span>' + this.buttonHtml();
+                    + SES.escapeHtml(reason || this.message()) + '</span>' + this.buttonHtml();
                 el.setAttribute('data-ses-list-error', '');
             }
             const button = el.querySelector('[data-ses-list-retry]');
@@ -1847,9 +1874,11 @@ const SES = {
         /** GET /api/** の開始・終了を数え、失敗時は表示の差し替えを予約する。 */
         trackStart: function() { this._inFlight++; },
 
-        trackEnd: function(failed) {
+        trackEnd: function(failed, errorCode) {
             this._inFlight = Math.max(0, this._inFlight - 1);
             if (failed) {
+                const code = errorCode || null;
+                this._reasonCode = !this._pending || this._reasonCode === code ? code : null;
                 this._pending = true;
                 this._waitedMs = 0;
                 this.schedule();
@@ -1870,7 +1899,7 @@ const SES = {
                     return;
                 }
                 self._pending = false;
-                self.replaceLoadingPlaceholders();
+                self.replaceLoadingPlaceholders(self.reasonOf(self._reasonCode));
             }, this._waitedMs === 0 ? 50 : 100);
         },
 
@@ -1890,7 +1919,7 @@ const SES = {
             return texts;
         },
 
-        replaceLoadingPlaceholders: function() {
+        replaceLoadingPlaceholders: function(reason) {
             const main = document.querySelector('main.content-area') || document.querySelector('main');
             if (!main) return 0;
             const texts = this.loadingTexts();
@@ -1904,12 +1933,12 @@ const SES = {
             const self = this;
             candidates.forEach(function(el) {
                 if (!el.isConnected) return;
-                if (self.replacePlaceholder(el)) replaced++;
+                if (self.replacePlaceholder(el, reason)) replaced++;
             });
             return replaced;
         },
 
-        replacePlaceholder: function(el) {
+        replacePlaceholder: function(el, reason) {
             const card = el.closest('.card');
             const tbody = el.tagName === 'TD' ? el.closest('tbody')
                 : (card ? card.querySelector('tbody') : null);
@@ -1927,7 +1956,7 @@ const SES = {
                 if (el.tagName === 'TD' && hasDataRows) {
                     // 追加読込の行だけを失敗表示にし、表示済みの行は残す
                     el.innerHTML = '<span class="text-danger" role="alert">'
-                        + SES.escapeHtml(this.message()) + '</span>' + this.buttonHtml();
+                        + SES.escapeHtml(reason || this.message()) + '</span>' + this.buttonHtml();
                     el.closest('tr').setAttribute('data-ses-list-error', '');
                     return true;
                 }
@@ -1939,13 +1968,13 @@ const SES = {
                 const table = tbody.closest('table');
                 const colspan = el.getAttribute('colspan')
                     || (table ? table.querySelectorAll('thead th').length : 0) || 1;
-                tbody.innerHTML = this.rowHtml(colspan);
+                tbody.innerHTML = this.rowHtml(colspan, reason);
                 if (el.tagName !== 'TD' && el.isConnected) el.textContent = '';
                 return true;
             }
 
             el.innerHTML = '<span class="text-danger" role="alert">'
-                + SES.escapeHtml(this.message()) + '</span>' + this.buttonHtml();
+                + SES.escapeHtml(reason || this.message()) + '</span>' + this.buttonHtml();
             el.setAttribute('data-ses-list-error', '');
             return true;
         },
@@ -1982,7 +2011,7 @@ const SES = {
                         return;
                     }
                     if (response && response.status >= 400) {
-                        self.trackEnd(true);
+                        self.trackEnd(true, response.headers && response.headers.get('X-SES-Error-Code'));
                         return;
                     }
                     const contentType = response && response.headers
@@ -2828,7 +2857,8 @@ $(function() {
                     SES.listLoadError.trackEnd(
                         xhr.status >= 400
                         || xhr.status === 0
-                        || (xhr.status === 200 && code !== undefined && code !== 200));
+                        || (xhr.status === 200 && code !== undefined && code !== 200),
+                        xhr.getResponseHeader('X-SES-Error-Code'));
                 }
             }
             // レスポンスが JSON ではなく HTML (ログインページ) だった場合

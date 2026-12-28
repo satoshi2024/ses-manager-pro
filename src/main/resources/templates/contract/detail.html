@@ -40,6 +40,25 @@
             <i class="bi bi-shield-lock me-2"></i><span th:text="#{cpp.maskNote}">待遇・保険・苦情詳細等の情報はマネージャーには表示されません（保存しても変更されません）</span>
         </div>
 
+        <!-- 契約の基本情報 -->
+        <div class="card bg-card border-dark shadow-sm mb-4 d-none" id="cd-basic-card">
+            <div class="card-header border-dark bg-transparent py-3">
+                <h6 class="mb-0 text-white fw-bold"><i class="bi bi-info-circle me-2 text-accent-blue"></i><th:block th:text="#{contract.detail.basic}">契約の基本情報</th:block></h6>
+            </div>
+            <div class="card-body p-4">
+                <div class="row g-3">
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.status}">状態</div><div class="text-white" id="cd-basic-status">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.period}">契約期間</div><div class="text-white" id="cd-basic-period">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.sellingPrice}">単価（円/月）</div><div class="text-white" id="cd-basic-sellingPrice">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.costPrice}">原価（円/月）</div><div class="text-white" id="cd-basic-costPrice">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.settlementRange}">精算幅</div><div class="text-white" id="cd-basic-settlement">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.settlementMethod}">精算方式</div><div class="text-white" id="cd-basic-settlementMethod">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.overUnder}">超過 / 控除単価（円/h）</div><div class="text-white" id="cd-basic-overUnder">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.unitMinutes}">精算単位（分）</div><div class="text-white" id="cd-basic-unitMinutes">-</div></div>
+                </div>
+            </div>
+        </div>
+
         <div class="row g-4">
             <!-- コンプライアンス profile -->
             <div class="col-lg-7">
@@ -106,6 +125,9 @@
                             </div>
                         </div>
 
+                        <!-- 就業時間・時間外は派遣以外ではたたむ（記録する運用もあるため消さない。#1552） -->
+                        <details id="cpp-worktime-details" class="mt-4">
+                        <summary id="cpp-worktime-summary" class="text-muted small" th:text="#{cpp.worktime.toggle}">就業時間・休憩、時間外・36協定（必要な場合だけ入力）</summary>
                         <!-- 就業時間・休憩 -->
                         <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-clock me-1"></i><th:block th:text="#{cpp.section.worktime}">就業時間・休憩</th:block></h6>
                         <div class="row g-3 mb-3">
@@ -186,6 +208,7 @@
                                 <textarea id="cpp-holidayWorkDetail" data-key="holidayWorkDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="10000"></textarea>
                             </div>
                         </div>
+                        </details>
 
                         <!-- 責任者 -->
                         <h6 class="cpp-dispatch-only text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-people me-1"></i><th:block th:text="#{cpp.section.responsible}">責任者</th:block></h6>

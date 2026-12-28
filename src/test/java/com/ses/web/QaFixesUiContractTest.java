@@ -182,10 +182,10 @@ class QaFixesUiContractTest {
         assertThat(commonJs).contains("Array.isArray(args[0])", "formatDateTime");
         assertThat(read("static/css/common.css")).contains(":not(.form-control):not(.form-select):not(textarea):not(input)");
         assertThat(read("static/js/modules/expense-management.js"))
-                .contains("common.page.info", "btn-outline-success text-nowrap")
+                .contains("SES.pagination.infoText(", "btn-outline-success text-nowrap")
                 .doesNotContain("SES.i18n.t('common.pageInfo'");
         assertThat(read("static/js/modules/my-expenses.js"))
-                .contains("common.page.info")
+                .contains("SES.pagination.infoText(")
                 .doesNotContain("SES.i18n.t('common.pageInfo'");
         assertThat(messagesProps)
                 .contains("attendance.reopen=再オープン", "portalAdmin.tab.sessions=セッション",

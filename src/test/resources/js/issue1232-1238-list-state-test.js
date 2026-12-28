@@ -24,7 +24,10 @@ const sandbox = {
   SES_MESSAGES: {
     'common.listLoadFailed': '読み込めませんでした',
     'common.listRetry': 'もう一度',
-    'common.loading': '読み込み中...'
+    'common.loading': '読み込み中...',
+    'common.noData': 'データがありません',
+    'invoice.empty': '対象の請求書がありません',
+    'error.legalEntity.notAssigned': '法人が割り当てられていません'
   }
 };
 sandbox.window = sandbox;
@@ -224,6 +227,68 @@ assert(common.includes('replaceLoadingPlaceholders'), 'placeholder replacement')
   await sandbox.fetch('/api/engineers');
   await new Promise(r => setTimeout(r, 120));
   assert.strictEqual(replaced, 2, '401 does not schedule replacement');
+
+  // 法人の未割当だけが原因なら、差し替え時に理由を渡す。別の失敗が混ざれば汎用文言のまま
+  const reasons = [];
+  SES.listLoadError.replaceLoadingPlaceholders = reason => { reasons.push(reason); return 1; };
+  const failure = (status, errorCode) => ({
+    status, headers: { get: n => (n === 'X-SES-Error-Code' ? errorCode : 'application/json') }
+  });
+  fetchResponse = failure(403, 'LEGAL_ENTITY_NOT_ASSIGNED');
+  await Promise.all([sandbox.fetch('/api/a'), sandbox.fetch('/api/b')]);
+  await new Promise(r => setTimeout(r, 120));
+  fetchResponse = failure(403, 'LEGAL_ENTITY_NOT_ASSIGNED');
+  const first = sandbox.fetch('/api/a');
+  fetchResponse = failure(500, null);
+  await Promise.all([first, sandbox.fetch('/api/b')]);
+  await new Promise(r => setTimeout(r, 120));
+  fetchResponse = failure(403, null);
+  await sandbox.fetch('/api/a');
+  await new Promise(r => setTimeout(r, 120));
+  assert.deepStrictEqual(reasons, ['法人が割り当てられていません', null, null]);
+
+  // 0件の行は失敗表示と区別できる
+  const emptyRow = SES.emptyRowHtml(5);
+  assert(emptyRow.includes('データがありません') && emptyRow.includes('colspan="5"'));
+  assert(!emptyRow.includes('data-ses-list-error'));
+
+  // 請求書一覧・エイジング: 0件は「ありません」、法人の未割当は理由を出す
+  const cells = {};
+  const cell = s => (cells[s] = cells[s] || {
+    tagName: s.endsWith('tbody') ? 'TBODY' : 'DIV', innerHTML: '', value: '', textContent: '',
+    querySelector: () => null, querySelectorAll: () => [], appendChild() {}, setAttribute() {}
+  });
+  sandbox.document.querySelector = cell;
+  sandbox.document.getElementById = id => cell('#' + id);
+  sandbox.window.invoicePageSize = 10;
+  SES.toast = { error() {} };
+  SES.pagination = null;
+  sandbox.console = { log() {}, error() {} };
+  vm.runInContext(read('src/main/resources/static/js/modules/invoice.js')
+    + '\n;globalThis.__inv = { loadInvoices, loadAging };', sandbox);
+  const reply = (status, errorCode, data) => Object.assign(failure(status, errorCode), {
+    ok: status === 200,
+    json: async () => ({ code: status, data }),
+    clone() { return { json: async () => ({ code: status, data }) }; }
+  });
+  const run = async (name, response) => {
+    fetchResponse = response;
+    sandbox.__inv[name](1);
+    await new Promise(r => setTimeout(r, 20));
+  };
+  const inv = '#invoiceTable tbody';
+  const aging = '#agingTable tbody';
+  await run('loadInvoices', reply(200, null, { records: [], total: 0 }));
+  assert(cells[inv].innerHTML.includes('対象の請求書がありません'), cells[inv].innerHTML);
+  await run('loadInvoices', reply(403, 'LEGAL_ENTITY_NOT_ASSIGNED'));
+  assert(cells[inv].innerHTML.includes('法人が割り当てられていません'), cells[inv].innerHTML);
+  await run('loadInvoices', reply(500, null));
+  assert(cells[inv].innerHTML.includes('読み込めませんでした'), cells[inv].innerHTML);
+  await run('loadAging', reply(200, null, { rows: [], total: {} }));
+  assert(cells[aging].innerHTML.includes('対象の請求書がありません'), cells[aging].innerHTML);
+  await run('loadAging', reply(403, 'LEGAL_ENTITY_NOT_ASSIGNED'));
+  assert(cells[aging].innerHTML.includes('法人が割り当てられていません'), cells[aging].innerHTML);
+  assert.strictEqual(cells['#agingTable tfoot'].innerHTML, '');
 
   console.log('issue1232-1238 list state ok');
 })().catch(e => { console.error(e); process.exit(1); });

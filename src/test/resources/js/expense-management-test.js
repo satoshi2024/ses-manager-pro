@@ -29,7 +29,7 @@ const sandbox = {
     i18n: { t: (k, fb) => (Array.isArray(fb) ? k : (fb || k)) },
     api: { get: () => Promise.resolve(detailRow) },
     util: { formatCurrency: v => '¥' + Number(v).toLocaleString('ja-JP') },
-    pagination: { pageRange: (current, pages) => {
+    pagination: { infoText: (total, start, end) => (total > 0 ? [total, start, end].join('/') : 'zero'), pageRange: (current, pages) => {
       if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
       const keep = new Set([1, 2, pages - 1, pages, current - 1, current, current + 1]);
       const sorted = [...keep].filter(p => p >= 1 && p <= pages).sort((a, b) => a - b);

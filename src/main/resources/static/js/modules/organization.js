@@ -353,6 +353,23 @@
             .fail(function (xhr) { showError(errorText(xhr, 'organization.loadFailed', '組織一覧の取得に失敗しました')); });
     }
 
+    // 自分自身と配下の組織は親に選べない（循環になる）。
+    function withoutSelfAndDescendants(items, id) {
+        var excluded = {};
+        excluded[id] = true;
+        var added = true;
+        while (added) {
+            added = false;
+            items.forEach(function (entry) {
+                if (!excluded[entry.id] && entry.parentId != null && excluded[entry.parentId]) {
+                    excluded[entry.id] = true;
+                    added = true;
+                }
+            });
+        }
+        return items.filter(function (entry) { return !excluded[entry.id]; });
+    }
+
     function openOrganizationEditModal(item, currentOrganizations) {
         openOrganizationModal();
         organizationStatus = item.status || '有効';
@@ -365,7 +382,8 @@
             typeSelect.append($('<option>').val(item.type).text(item.type));
         }
         typeSelect.val(item.type);
-        $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true, currentOrganizations));
+        $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true,
+            withoutSelfAndDescendants(currentOrganizations || organizations, item.id)));
         $('#organizationValidFrom').val(item.validFrom); $('#organizationValidTo').val(item.validTo || '');
         $('#organizationLegalEntity').val(item.legalEntityId == null ? '' : item.legalEntityId);
         $('#organizationModalTitle').text(message('organization.edit', '組織編集'));

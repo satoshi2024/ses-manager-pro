@@ -22,6 +22,11 @@ public interface IssuerProfileService {
      */
     IssuerSnapshot resolve(Long legalEntityId, String formType);
 
+    /** 今日の時点で有効なプロフィールが登録されているか（legacy設定は数えない）。 */
+    default boolean hasEffectiveProfile(Long legalEntityId) {
+        return true;
+    }
+
     /** snapshotをJSON化する（NULLはNULL）。 */
     String toJson(IssuerSnapshot snapshot);
 

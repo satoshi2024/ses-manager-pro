@@ -84,6 +84,10 @@ public class ExportApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
+    /** 会計年度の開始月を読む。テストスライスでは未配置でもよい（4月始まり）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
     @Value("${app.export.batch-size:500}")
     private int configuredBatchSize;
 
@@ -305,7 +309,7 @@ public class ExportApiController {
     }
 
     /**
-     * 月次売上レポートExcel出力。指定年度(4月始まり12ヶ月)の売上・粗利・実績/見込み区分を出力する。
+     * 月次売上レポートExcel出力。指定年度(設定された開始月から12ヶ月)の売上・粗利・実績/見込み区分を出力する。
      */
     @GetMapping("/api/dashboard/revenue-export")
     public ResponseEntity<byte[]> exportMonthlyRevenue(@RequestParam int fiscalYear) {
@@ -396,12 +400,13 @@ public class ExportApiController {
     }
 
     /**
-     * 指定年度(4月始まり12ヶ月)の月次売上・粗利・実績/見込み区分を集計する。
+     * 指定年度(設定された開始月から12ヶ月)の月次売上・粗利・実績/見込み区分を集計する。
      * 集計ロジックは共通集計基準サービス({@link MonthlyRevenueCalcService})へ委譲し、Dashboard と数値を一致させる。
      * 確定実績は対象月を一括ロードし月別 grouping する(旧実装の月ごと12クエリを廃止)。
      */
     private List<MonthlyRevenueDto> buildMonthlyRevenueRows(int fiscalYear) {
-        List<YearMonth> targetMonths = buildFiscalYearMonths(fiscalYear);
+        List<YearMonth> targetMonths = com.ses.common.util.FiscalYears.months(fiscalYear,
+                com.ses.common.util.FiscalYears.startMonth(systemConfigService));
         List<MonthlyRevenueDto> rows = new ArrayList<>();
         // 粗利は売上と合わせると原価が復元できるため、契約出力と同じ認可で伏せる（#626）。
         boolean canViewCost = com.ses.service.security.ContractCostVisibility
@@ -463,15 +468,6 @@ public class ExportApiController {
                 .profit(canViewCost ? amount.getProfit() : null)
                 .isActual(amount.isHasActual())
                 .build();
-    }
-
-    private List<YearMonth> buildFiscalYearMonths(int fiscalYear) {
-        List<YearMonth> months = new ArrayList<>();
-        YearMonth start = YearMonth.of(fiscalYear, 4);
-        for (int i = 0; i < 12; i++) {
-            months.add(start.plusMonths(i));
-        }
-        return months;
     }
 
     private ResponseEntity<byte[]> buildFileResponse(byte[] bytes, String prefix) {

@@ -32,7 +32,7 @@ const sandbox = {
     i18n: { t: (k, fb) => labels[k] || (Array.isArray(fb) ? k : (fb || k)) },
     api: { get: () => Promise.resolve(detailRow) },
     util: { formatCurrency: v => '¥' + v },
-    pagination: { pageRange: () => [1] }
+    pagination: { infoText: (total, start, end) => (total > 0 ? [total, start, end].join('/') : 'zero'), pageRange: () => [1] }
   }
 };
 vm.createContext(sandbox);

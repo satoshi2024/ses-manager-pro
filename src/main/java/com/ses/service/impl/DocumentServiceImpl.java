@@ -179,6 +179,36 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
+    public Document registerGeneratedRevision(DocumentRegisterRequest request, String contentFingerprint,
+                                              InputStream content) {
+        if (request == null || request.getBusinessKey() == null || request.getBusinessKey().isBlank()
+                || contentFingerprint == null || contentFingerprint.isBlank()) {
+            throw BusinessException.of(400, "error.document.invalidRequest");
+        }
+        String tenantId = currentTenant(request);
+        String sourceType = request.getSourceType() != null ? request.getSourceType() : "GENERATED";
+        DocumentVersion latest = documentVersionMapper.findLatestByBusinessKey(
+                tenantId, sourceType, request.getBusinessKey());
+        if (latest == null) {
+            request.setVersionDiscriminator(contentFingerprint);
+            return doRegister(request, content);
+        }
+        Document current = getRegisteredDocumentOrThrow(latest.getDocumentId(), tenantId,
+                resolveRegistrationLegalEntity(request), request.getDocumentType());
+        String latestKey = latest.getVersionDiscriminator();
+        if (contentFingerprint.equals(latestKey)
+                || (latestKey != null && latestKey.startsWith(contentFingerprint + "#"))) {
+            return current;
+        }
+        // A→B→A と元の内容に戻った場合も版として残すため、直前の版IDを識別子に含める。
+        request.setVersionDiscriminator(contentFingerprint + "#" + latest.getId());
+        // 台帳の検索項目も最新版の値にする（版の内容と検索金額が食い違わないように）。
+        appendVersion(current.getId(), request, content, true);
+        return getDocumentOrThrow(current.getId());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
     public Document registerReceived(DocumentRegisterRequest request, InputStream content) {
         return doRegister(request, content);
     }
@@ -465,6 +495,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
     public DocumentVersion addVersion(Long documentId, DocumentRegisterRequest request, InputStream content) {
+        return appendVersion(documentId, request, content, false);
+    }
+
+    private DocumentVersion appendVersion(Long documentId, DocumentRegisterRequest request, InputStream content,
+                                          boolean refreshSearchFields) {
         if (request == null || content == null) {
             throw BusinessException.of(400, "error.document.invalidRequest");
         }
@@ -531,7 +566,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 version.setCreatedBy(request.getCreatedBy());
             }
             if (metadataCommitService != null) {
-                metadataCommitService.commitVersion(doc, version);
+                if (refreshSearchFields) {
+                    metadataCommitService.commitVersion(doc, version, request.getAmount(), request.getTransactionDate());
+                } else {
+                    metadataCommitService.commitVersion(doc, version);
+                }
             } else {
                 // 直接生成された旧test adapterでは外側transactionのrollbackを補償する。
                 registerStorageRollbackCompensation(storageKey);

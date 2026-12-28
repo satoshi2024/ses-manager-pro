@@ -38,6 +38,10 @@ public class CacheConfig {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.AuthorizationService authorizationService;
 
+    /** 会計年度の開始月をキーへ入れるため。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<com.ses.service.SystemConfigService> systemConfigProvider;
+
     @Bean
     public CacheManager cacheManager(
             @Value("${app.cache.dashboard-ttl-seconds:60}") long ttlSeconds,
@@ -124,8 +128,11 @@ public class CacheConfig {
             String tenantKey = tenantId == null || tenantId.isBlank()
                     ? "-"
                     : tenantId.trim().length() + ":" + tenantId.trim();
+            // 会計年度の開始月を変えたら、TTLを待たずに新しい年度で集計し直す。
+            int fiscalStartMonth = com.ses.common.util.FiscalYears.startMonth(
+                    systemConfigProvider == null ? null : systemConfigProvider.getIfAvailable());
             return method.getName() + ":" + scopeKey + ":T" + tenantKey + ":v" + generation
-                    + ":L" + localeKey + ":" + Arrays.deepToString(params);
+                    + ":F" + fiscalStartMonth + ":L" + localeKey + ":" + Arrays.deepToString(params);
         };
     }
 }

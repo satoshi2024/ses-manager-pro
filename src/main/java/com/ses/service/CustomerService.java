@@ -18,6 +18,9 @@ public interface CustomerService extends IService<Customer> {
      */
     boolean updateWithOptimisticLock(Customer customer);
 
+    /** 顧客を登録し、担当者名があれば主担当として同じ transaction で登録する。電話番号だけの入力は受け付けない。 */
+    boolean saveWithPrimaryContact(Customer customer, String contactName, String contactPhone);
+
     Page<Customer> pageForTenant(Page<Customer> page, String tenantId, Set<Long> customerIds,
                                  String companyName, String commercialFlow, String trustLevel);
 

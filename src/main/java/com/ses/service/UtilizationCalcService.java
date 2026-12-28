@@ -13,7 +13,9 @@ import java.util.Map;
  *
  * <p>集計基準: 契約ベース。対象月に有効な契約を持つ要員を「稼働」、持たない要員を「Bench」とみなす。
  * <ul>
- *   <li>対象契約: {@code status} が 稼動中/準備中/終了 のいずれか({@link #targetContractStatuses()})。</li>
+ *   <li>対象契約: {@code status} が 稼動中/準備中/終了 のいずれか({@link #targetContractStatuses()})。
+ *       ただし準備中は将来月（当月より後）の見込みだけに数え、当月以前は稼働に数えない
+ *       （まだ開始していない契約で待機要員を稼働扱いにしないため）。</li>
  *   <li>有効: {@code startDate ≤ 対象月末} かつ ({@code endDate} が null または {@code endDate ≥ 対象月初})。
  *       終了契約の {@code endDate} は実終了日である（終了遷移が元の終了日より前の
  *       承認日・明示日へ寄せる。#768。既存の早期終了行は V229 で回填）。

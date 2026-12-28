@@ -14,6 +14,10 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class LoginPageController {
 
+    /** 会計年度の開始月を読む。テストスライスでは未配置でもよい（4月始まり）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
     private final com.ses.service.MenuCacheService menuCacheService;
     private final com.ses.config.OidcSecurityProperties oidcSecurityProperties;
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.BreakGlassService>
@@ -160,7 +164,9 @@ public class LoginPageController {
      * @return ダッシュボードテンプレート名
      */
     @GetMapping("/dashboard")
-    public String dashboard() {
+    public String dashboard(org.springframework.ui.Model model) {
+        model.addAttribute("fiscalYearStartMonth",
+                com.ses.common.util.FiscalYears.startMonth(systemConfigService));
         return "dashboard/index";
     }
 

@@ -116,7 +116,7 @@ function bpMessageArgs(key, args, fallback) {
 }
 
 function renderPagination(pageData) {
-    $('#totalCountInfo').text(bpMessageArgs('bpCompany.pagination.info',
+    $('#totalCountInfo').text(!pageData.total ? bpMessage('common.page.totalZero', '全 0 件') : bpMessageArgs('bpCompany.pagination.info',
         [pageData.total, pageData.current, pageData.pages],
         `全 ${pageData.total} 件 (${pageData.current} / ${pageData.pages} ページ)`));
     const ul = $('#pagination');

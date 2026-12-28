@@ -36,6 +36,11 @@ public class UtilizationCalcServiceImpl implements UtilizationCalcService {
                     && !StatusConstants.CONTRACT_ENDED.equals(status)) {
                 continue;
             }
+            // 準備中は契約開始前の見込みなので、将来月だけ数える。当月以前に数えると、まだ稼働していない
+            // 待機要員で全社稼働率が100%になる（売上は準備中を含まないため画面内で食い違う）。
+            if (StatusConstants.CONTRACT_PREPARING.equals(status) && !month.isAfter(YearMonth.now())) {
+                continue;
+            }
             if (c.getStartDate() == null || c.getStartDate().isAfter(monthEnd)) {
                 continue;
             }

@@ -18,6 +18,10 @@ public class TypedParameterBinder {
     private static final ZoneId TENANT_ZONE = ZoneId.of("Asia/Tokyo");
     private final Clock clock;
 
+    /** 会計年度の開始月を読む。未配置なら4月始まり。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
     public TypedParameterBinder() {
         this(Clock.system(TENANT_ZONE));
     }
@@ -69,7 +73,8 @@ public class TypedParameterBinder {
         if (matcher.find()) {
             return Integer.parseInt(matcher.group(1));
         }
-        return referenceMonth.getMonthValue() < 4 ? referenceMonth.getYear() - 1 : referenceMonth.getYear();
+        return com.ses.common.util.FiscalYears.yearOf(referenceMonth,
+                com.ses.common.util.FiscalYears.startMonth(systemConfigService));
     }
 
     private YearMonth resolveAccountingMonth(String text, YearMonth referenceMonth) {

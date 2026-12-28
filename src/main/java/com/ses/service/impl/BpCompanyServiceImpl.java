@@ -177,6 +177,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             bpCompany.setTenantId(1L);
         }
         validatePrimarySalesUser(bpCompany.getPrimarySalesUserId());
+        validateNumberCheckDigits(bpCompany, null);
         // 基本契約名（#858 項目7）も空文字は NULL（未設定）へ倒す（顧客側 #826 と同じ）。
         bpCompany.setBasicContractName(StringUtils.hasText(bpCompany.getBasicContractName())
                 ? bpCompany.getBasicContractName().trim() : null);
@@ -318,6 +319,27 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         return updateBpCompany(bpCompany, Set.of());
     }
 
+    /**
+     * 法人番号と、法人の登録番号（T+法人番号）の検査用数字を確認する。個人事業者の登録番号は法人番号ではないため対象外。
+     * 以前から登録済みの値は、変更しない限り他の項目の更新を妨げない。
+     */
+    private void validateNumberCheckDigits(BpCompany target, BpCompany existing) {
+        String corporate = target.getCorporateNumber();
+        if (StringUtils.hasText(corporate)
+                && (existing == null || !corporate.equals(existing.getCorporateNumber()))
+                && !com.ses.common.util.CorporateNumberUtils.isValid(corporate)) {
+            throw BusinessException.of(400, "error.bpCompany.validation.corporateNumberCheckDigit");
+        }
+        String entityType = target.getEntityType() != null ? target.getEntityType()
+                : existing == null ? null : existing.getEntityType();
+        String invoice = target.getInvoiceRegistrationNumber();
+        if ("CORPORATE".equals(entityType) && StringUtils.hasText(invoice)
+                && (existing == null || !invoice.equals(existing.getInvoiceRegistrationNumber()))
+                && !com.ses.common.util.CorporateNumberUtils.isValid(invoice.substring(1))) {
+            throw BusinessException.of(400, "error.bpCompany.validation.invoiceRegistrationNumberCheckDigit");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpCompany updateBpCompany(BpCompany bpCompany, Set<String> presentFields) {
@@ -341,6 +363,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 throw new BusinessException(400, "ステータス遷移が許可されていません: " + existing.getStatus() + " -> " + bpCompany.getStatus());
             }
         }
+        validateNumberCheckDigits(bpCompany, existing);
         // 取引停止への遷移は理由・期間・承認者を必須にする（#1142）。
         // 固定のダミー理由や期間なしの停止をAPI経由でも作らせない。
         if ("SUSPENDED".equals(bpCompany.getStatus()) && !"SUSPENDED".equals(existing.getStatus())) {

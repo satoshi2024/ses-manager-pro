@@ -109,7 +109,7 @@ function renderWorkRecordPagination(pageData) {
     const start = total === 0 ? 0 : (current - 1) * size + 1;
     const end = Math.min(current * size, total);
 
-    $('#work-record-page-info').text(SES.i18n.t('common.page.info', [total, start, end]));
+    $('#work-record-page-info').text(SES.pagination.infoText(total, start, end));
 
     const $pagination = $('#work-record-pagination');
     $pagination.empty();

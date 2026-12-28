@@ -183,7 +183,7 @@ function invoicePaginationInfo(pageData) {
     const size = Number(pageData.size) || (pageData.records || []).length || 1;
     const start = total === 0 ? 0 : (current - 1) * size + 1;
     const end = total === 0 ? 0 : Math.min((current - 1) * size + (pageData.records || []).length, total);
-    return SES.i18n.t('common.page.info', [total, start, end]);
+    return SES.pagination.infoText(total, start, end);
 }
 
 function loadInvoices(page = window.invoiceCurrentPage) {
@@ -198,8 +198,12 @@ function loadInvoices(page = window.invoiceCurrentPage) {
     if (customerId) url += `&customerId=${encodeURIComponent(customerId)}`;
     if (overdueEl && overdueEl.checked) url += '&overdue=true';
 
+    let failureReason = null;
     fetch(url).then(res => {
-        if (!res.ok) throw new Error(SES.i18n.t('invoice.msg.listFetchFailed'));
+        if (!res.ok) {
+            failureReason = SES.listLoadError.reasonOfResponse(res);
+            throw new Error(failureReason || SES.i18n.t('invoice.msg.listFetchFailed'));
+        }
         return res.json();
     }).then(data => {
         if (data.code === 200) {
@@ -218,6 +222,10 @@ function loadInvoices(page = window.invoiceCurrentPage) {
             }
             
             const todayStr = getLocalDateString();
+            if (data.data.records.length === 0) {
+                tbody.innerHTML = SES.emptyRowHtml(13, SES.i18n.t('invoice.empty'));
+                return;
+            }
             data.data.records.forEach(inv => {
                 const tr = document.createElement('tr');
                 tr.dataset.invoiceId = String(inv.id);
@@ -283,13 +291,13 @@ function loadInvoices(page = window.invoiceCurrentPage) {
             const highlighted = tbody.querySelector('tr.table-warning');
             if (highlighted) highlighted.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } else {
-            SES.listLoadError.show('#invoiceTable tbody', 12, function() { loadInvoices(page); });
+            SES.listLoadError.show('#invoiceTable tbody', 13, function() { loadInvoices(page); });
         }
     }).catch(error => {
         console.error(error);
         SES.toast.error(error.message || SES.i18n.t('invoice.msg.listFetchFailed'));
         // 空の表のままにせず失敗と再試行を残す（#1232）
-        SES.listLoadError.show('#invoiceTable tbody', 12, function() { loadInvoices(page); });
+        SES.listLoadError.show('#invoiceTable tbody', 13, function() { loadInvoices(page); }, failureReason);
     });
 }
 
@@ -602,6 +610,7 @@ function loadPayments() {
                     <td><button class="btn btn-sm btn-outline-danger" onclick="deletePayment(${p.id})">${SES.i18n.t('common.btn.delete', '削除')}</button></td>`;
                 tbody.appendChild(tr);
             });
+            if (!data.data.length) tbody.innerHTML = SES.emptyRowHtml(5);
             const balance = currentPaymentInvoiceTotal - paid;
             const balanceEl = document.getElementById('paymentBalance');
             balanceEl.textContent = '￥' + balance.toLocaleString();
@@ -683,8 +692,20 @@ function loadAging() {
     const asOf = document.getElementById('agingAsOf').value;
     let url = '/api/invoices/aging';
     if (asOf) url += '?asOf=' + asOf;
-    fetch(url).then(res => res.json()).then(data => {
-        if (data.code !== 200) return;
+    let failureReason = null;
+    // 空の表のままにせず失敗と再試行を残す。前の基準日の合計も消す
+    const showFailure = () => {
+        document.querySelector('#agingTable tfoot').innerHTML = '';
+        SES.listLoadError.show('#agingTable tbody', 9, loadAging, failureReason);
+    };
+    fetch(url).then(res => {
+        failureReason = SES.listLoadError.reasonOfResponse(res);
+        return res.json();
+    }).then(data => {
+        if (data.code !== 200) {
+            showFailure();
+            return;
+        }
         const tbody = document.querySelector('#agingTable tbody');
         tbody.innerHTML = '';
         const cols = ['unsent', 'notDue', 'd1to30', 'd31to60', 'd61to90', 'd91plus', 'noDueDate', 'balance'];
@@ -704,6 +725,7 @@ function loadAging() {
             tr.innerHTML = cells;
             tbody.appendChild(tr);
         });
+        if (!(data.data.rows || []).length) tbody.innerHTML = SES.emptyRowHtml(9, SES.i18n.t('invoice.empty'));
         tbody.querySelectorAll('.aging-cell').forEach(a => {
             a.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -715,6 +737,9 @@ function loadAging() {
         let tcells = `<td><strong>${SES.i18n.t('common.total', '合計')}</strong></td>`;
         cols.forEach(c => { tcells += `<td class="text-end text-nowrap"><strong>￥${Number(t[c] || 0).toLocaleString()}</strong></td>`; });
         tfoot.innerHTML = `<tr>${tcells}</tr>`;
+    }).catch(error => {
+        console.error(error);
+        showFailure();
     });
 }
 
@@ -913,6 +938,7 @@ function openReminderModal(invoiceId, invoiceNo) {
                 `;
                 tbody.appendChild(tr);
             });
+            if (!data.data.length) tbody.innerHTML = SES.emptyRowHtml(5);
         }
     });
 

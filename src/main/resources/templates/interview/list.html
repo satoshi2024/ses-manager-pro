@@ -27,7 +27,7 @@
         <div class="col-6 col-md-2">
             <label class="form-label" for="iv-filter-subject-type" th:text="#{interview.subject}">対象</label>
             <select id="iv-filter-subject-type" class="form-select form-select-sm bg-dark border-secondary text-light">
-                <option value=""></option>
+                <option value="" th:text="#{common.all}">すべて</option>
                 <option value="PROPOSAL" th:text="#{interview.subjectType.PROPOSAL}">提案</option>
                 <option value="CANDIDATE" th:text="#{interview.subjectType.CANDIDATE}">候補者</option>
                 <option value="ONE_ON_ONE" th:text="#{interview.subjectType.ONE_ON_ONE}">1on1</option>
@@ -36,7 +36,7 @@
         <div class="col-6 col-md-2">
             <label class="form-label" for="iv-filter-kind" th:text="#{interview.kind}">種類</label>
             <select id="iv-filter-kind" class="form-select form-select-sm bg-dark border-secondary text-light">
-                <option value=""></option>
+                <option value="" th:text="#{common.all}">すべて</option>
                 <option value="CLIENT_MEETING" th:text="#{interview.kind.CLIENT_MEETING}">面談</option>
                 <option value="WORKPLACE_VISIT" th:text="#{interview.kind.WORKPLACE_VISIT}">職場見学</option>
                 <option value="RECRUIT_INTERVIEW" th:text="#{interview.kind.RECRUIT_INTERVIEW}">採用面接</option>
@@ -46,7 +46,7 @@
         <div class="col-6 col-md-2">
             <label class="form-label" for="iv-filter-status" th:text="#{interview.status}">状態</label>
             <select id="iv-filter-status" class="form-select form-select-sm bg-dark border-secondary text-light">
-                <option value=""></option>
+                <option value="" th:text="#{common.all}">すべて</option>
                 <option value="ADJUSTING" th:text="#{interview.status.ADJUSTING}">調整中</option>
                 <option value="CONFIRMED" th:text="#{interview.status.CONFIRMED}">確定</option>
                 <option value="DONE" th:text="#{interview.status.DONE}">実施済</option>
@@ -62,7 +62,7 @@
         <div class="col-6 col-md-2">
             <label class="form-label" for="iv-filter-organizer" th:text="#{interview.organizer}">主催者</label>
             <select id="iv-filter-organizer" class="form-select form-select-sm bg-dark border-secondary text-light">
-                <option value=""></option>
+                <option value="" th:text="#{common.all}">すべて</option>
             </select>
         </div>
         <div class="col-6 col-md-2">

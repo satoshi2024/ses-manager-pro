@@ -268,6 +268,7 @@ async function loadApprovalDelegations() {
 }
 function renderApprovalDelegations(rows) {
     const body = $('#approvalDelegationsBody').empty();
+    if (!rows || rows.length === 0) body.html(SES.emptyRowHtml(7));
     (rows || []).forEach(function (d) {
         const period = (d.validFrom || '-') + '〜' + (d.validTo || SES.i18n.t('approval.routes.openEnded', '無期限'));
         const target = d.requestTypes && d.requestTypes.length ? d.requestTypes.map(approvalRequestTypeLabel).join(', ') : SES.i18n.t('common.all', '全種別');
