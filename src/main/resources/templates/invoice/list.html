@@ -28,16 +28,19 @@
                     <div class="tab-content" id="invoiceTabsContent">
                         <!-- 請求書タブ -->
                         <div class="tab-pane fade show active" id="invoice" role="tabpanel" aria-labelledby="invoice-tab">
-                            <form id="searchForm" class="row g-2 align-items-center mb-3">
+                            <form id="searchForm" class="row g-2 align-items-end mb-3">
                                 <div class="col-md-2">
+                                    <label class="form-label small text-muted mb-1" for="billingMonth" th:text="#{invoice.filter.month}">対象月</label>
                                     <input type="month" id="billingMonth" name="billingMonth" class="form-control" th:placeholder="#{invoice.filter.month}" th:aria-label="#{invoice.filter.month}">
                                 </div>
                                 <div class="col-md-3">
+                                    <label class="form-label small text-muted mb-1" for="invoiceCustomerFilter" th:text="#{invoice.filter.customer}">顧客</label>
                                     <select id="invoiceCustomerFilter" name="customerId" class="form-select" th:aria-label="#{invoice.filter.customer}">
                                         <option value="" th:text="#{common.all}">すべて</option>
                                     </select>
                                 </div>
                                 <div class="col-md-2">
+                                    <label class="form-label small text-muted mb-1" for="invoiceStatusFilter" th:text="#{invoice.table.status}">ステータス</label>
                                     <select id="invoiceStatusFilter" name="status" class="form-select" th:aria-label="#{invoice.table.status}">
                                         <option value="" th:text="#{common.all}">すべて</option>
                                         <option value="未送付" th:text="#{invoice.status.未送付}">未送付</option>
@@ -95,11 +98,13 @@
 
                         <!-- BP支払タブ -->
                         <div class="tab-pane fade" id="bp-payment" role="tabpanel" aria-labelledby="bp-payment-tab">
-                            <form id="bpSearchForm" class="row g-2 align-items-center mb-3">
+                            <form id="bpSearchForm" class="row g-2 align-items-end mb-3">
                                 <div class="col-md-3">
+                                    <label class="form-label small text-muted mb-1" for="bpWorkMonth" th:text="#{invoice.filter.month}">対象月</label>
                                     <input type="month" id="bpWorkMonth" class="form-control" th:placeholder="#{invoice.filter.month}" th:aria-label="#{invoice.filter.month}">
                                 </div>
                                 <div class="col-md-3">
+                                    <label class="form-label small text-muted mb-1" for="bpPaymentStatusFilter" th:text="#{invoice.table.status}">ステータス</label>
                                     <select id="bpPaymentStatusFilter" class="form-select" th:aria-label="#{invoice.table.status}">
                                         <option value="" th:text="#{common.all}">すべて</option>
                                         <option value="未払" th:text="#{invoice.status.未払}">未払</option>

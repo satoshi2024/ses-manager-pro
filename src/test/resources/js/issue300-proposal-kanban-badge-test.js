@@ -67,12 +67,25 @@ let pendingPut = null;
 let failingStatus = null;
 const retries = [];
 const putRequests = [];
+// jqXHR の替身。後処理は complete: ではなく .always で登録されるため（#1559レビュー中1）、
+// always を持ち、pending の間は完了まで発火しない。
+function xhrStub() {
+    const callbacks = [];
+    let resolved = false;
+    return {
+        // jQuery の Deferred と同じく、解決済みなら登録時に即実行する。
+        always(cb) { if (resolved) cb(); else callbacks.push(cb); return this; },
+        resolve() { resolved = true; callbacks.forEach(cb => cb()); }
+    };
+}
 jquery.ajax = options => {
+    const xhr = xhrStub();
     if (options.url === '/api/proposals/kanban/page') {
         if (options.data.status === failingStatus) {
             options.error(new Error('network'));
             if (options.complete) options.complete();
-            return {};
+            xhr.resolve();
+            return xhr;
         }
         const ids = datasets[options.data.status];
         const start = (options.data.current - 1) * options.data.size;
@@ -82,14 +95,21 @@ jquery.ajax = options => {
             records, total: ids.length, current: options.data.current,
             pages: Math.ceil(ids.length / options.data.size) } });
         if (options.complete) options.complete();
-        return {};
+        xhr.resolve();
+        return xhr;
     }
     putRequests.push(options.url);
-    if (putMode === 'pending') { pendingPut = options; return {}; }
+    if (putMode === 'pending') {
+        pendingPut = Object.assign({}, options, {
+            complete() { if (options.complete) options.complete(); xhr.resolve(); }
+        });
+        return xhr;
+    }
     if (putMode === 'error') options.error(new Error('network'));
     else options.success({ code: 200, data: true });
     if (options.complete) options.complete();
-    return {};
+    xhr.resolve();
+    return xhr;
 };
 jquery.get = () => {};
 
@@ -137,7 +157,13 @@ function fromColumn(status) {
     // moveProposalCardBack が使う children / insertBefore の最小の替身。
     return {
         children: columns[status].cards.map(id => ({ dataset: { id } })),
-        insertBefore(item) { columns[status].cards.unshift(item.dataset.id); }
+        insertBefore(item) { columns[status].cards.unshift(item.dataset.id); },
+        // refreshKanbanEmptyState（#1563）が空表示の有無を確かめる。
+        querySelector(selector) {
+            if (selector === '.kanban-card') return columns[status].cards.length ? {} : null;
+            return null;
+        },
+        appendChild() {}
     };
 }
 

@@ -107,7 +107,7 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header">
                     <h5 class="modal-title" id="iv-modal-title" th:text="#{interview.register}">面談を登録</h5>
-                    <span id="iv-status-badge" class="badge bg-secondary d-none"></span>
+                    <span id="iv-status-badge" class="badge bg-secondary d-none ms-2"></span>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body small">
@@ -170,7 +170,7 @@
                             <input id="iv-end" type="datetime-local" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label" for="iv-location-type" th:text="#{interview.location}">場所</label>
+                            <label class="form-label" for="iv-location-type" th:text="#{interview.locationType}">実施方法</label>
                             <select id="iv-location-type" class="form-select bg-dark border-secondary text-light">
                                 <option value="ONSITE" th:text="#{interview.locationType.ONSITE}">対面</option>
                                 <option value="ONLINE" th:text="#{interview.locationType.ONLINE}">オンライン</option>

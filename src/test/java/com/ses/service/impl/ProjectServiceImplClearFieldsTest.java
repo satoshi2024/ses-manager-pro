@@ -99,6 +99,25 @@ class ProjectServiceImplClearFieldsTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void update_空にした期間勤務地優先度概要備考はNULLで書く() throws Exception {
+        // #1560: 登録・編集画面で入力できる詳細項目も、空欄保存で消せること
+        ProjectSaveDto dto = new ObjectMapper().readValue(
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"version\":3,"
+                        + "\"startDate\":null,\"endDate\":null,\"workLocation\":null,"
+                        + "\"priority\":null,\"description\":null,\"remarks\":null}",
+                ProjectSaveDto.class);
+
+        service.updateProjectWithSkills(dto);
+
+        ArgumentCaptor<Wrapper<Project>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(projectMapper).update(isNull(), captor.capture());
+        assertThat(captor.getValue().getSqlSet())
+                .contains("start_date=").contains("end_date=").contains("work_location=")
+                .contains("priority=").contains("description=").contains("remarks=");
+    }
+
+    @Test
     void update_値がある項目や未送信の項目ではNULL書き込みをしない() throws Exception {
         ProjectSaveDto dto = new ObjectMapper().readValue(
                 "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"version\":3,"

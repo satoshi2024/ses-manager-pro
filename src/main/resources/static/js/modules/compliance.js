@@ -14,8 +14,10 @@ function loadComplianceFindings() {
                 Toast.error(res.message || SES.i18n.t('js.common.error_fetch'));
             }
         },
-        error: function() {
-            Toast.error(SES.i18n.t('js.common.error_network'));
+        error: function(err) {
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
             $('#complianceTableBody').html(`<tr><td colspan="5" class="text-center text-muted py-4">${SES.i18n.t('js.common.error_network')}</td></tr>`);
         }
     });

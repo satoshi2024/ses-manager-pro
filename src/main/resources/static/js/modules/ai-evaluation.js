@@ -101,8 +101,10 @@ function loadDashboard() {
             }
             renderDashboard(res.data);
         },
-        error: function() {
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+        error: function(err) {
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            }
         }
     });
 }

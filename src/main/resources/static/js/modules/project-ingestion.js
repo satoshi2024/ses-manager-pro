@@ -227,7 +227,7 @@
                 if (selectedId != null) sel.val(String(selectedId));
                 customerOptionsLoaded = true;
             },
-            error: function () { Toast.error(t('projectIngestion.msg.customerFetchFailed', '顧客一覧の取得に失敗しました。')); }
+            error: function (err) { if (!err || !err.status) Toast.error(t('projectIngestion.msg.customerFetchFailed', '顧客一覧の取得に失敗しました。')); }
         });
     }
 

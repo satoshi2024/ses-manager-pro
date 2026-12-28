@@ -20,7 +20,7 @@ function loadLeads(page = 1) {
     leadPage = page;
     $.get('/api/crm/leads', { status: $('#lead-status-filter').val(), companyName: $('#lead-company-filter').val(), current: page, size: 20 }, function (res) {
         const payload = res.data || {}, rows = payload.records || payload;
-        const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td class="d-none d-md-table-cell">${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(leadStatusLabel(lead.status))}</span></td><td class="text-end"><div class="lead-actions d-flex flex-wrap justify-content-end align-items-center gap-1">${(lead.status === '転換済' || lead.status === '破棄') ? `<span class="text-muted">${SES.escapeHtml(leadStatusLabel(lead.status))}</span>` : `<button type="button" class="btn btn-sm btn-outline-info" onclick="editLead(${lead.id})">${SES.escapeHtml(SES.i18n.t('common.edit'))}</button><button type="button" class="btn btn-sm btn-outline-primary" onclick="convertLead(${lead.id}, ${lead.version || 1})">${SES.escapeHtml(SES.i18n.t('crm.lead.convert'))}</button>`}</div></td></tr>`).join('');
+        const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td class="d-none d-md-table-cell">${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(leadStatusLabel(lead.status))}</span></td><td class="text-end"><div class="lead-actions d-flex flex-wrap justify-content-end align-items-center gap-1">${lead.status === '破棄' || (lead.status === '転換済' && lead.convertedCustomerId && lead.convertedOpportunityId) ? `<span class="text-muted">${SES.escapeHtml(leadStatusLabel(lead.status))}</span>` : lead.status === '転換済' ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="convertLead(${lead.id}, ${lead.version || 1})">${SES.escapeHtml(SES.i18n.t('crm.lead.convert'))}</button>` : `<button type="button" class="btn btn-sm btn-outline-info" onclick="editLead(${lead.id})">${SES.escapeHtml(SES.i18n.t('common.edit'))}</button><button type="button" class="btn btn-sm btn-outline-primary" onclick="convertLead(${lead.id}, ${lead.version || 1})">${SES.escapeHtml(SES.i18n.t('crm.lead.convert'))}</button>`}</div></td></tr>`).join('');
         $('#lead-table-body').html(html || `<tr><td colspan="5" class="text-center text-muted py-4">${SES.escapeHtml(SES.i18n.t('crm.lead.empty'))}</td></tr>`);
         renderLeadPagination(payload);
     }).fail(() => Toast.error(SES.i18n.t('crm.lead.loadFailed')));
@@ -58,10 +58,11 @@ function renderLeadPagination(page) {
 
 // サーバーの遷移表（LeadServiceImpl.STATUS_TRANSITIONS）と一致させる。
 // 新規は終端状態（転換済・破棄）を選べず、編集は現在状態＋遷移先のみ選べる（#450）。
+// 「転換済」は転換操作で顧客・商機ができた時だけ付くので、編集の選択肢には入れない（#1555）。
 function leadStatusOptions(current) {
     const allowed = !current ? ['未対応', '対応中']
         : current === '未対応' ? ['未対応', '対応中', '破棄']
-        : current === '対応中' ? ['対応中', '転換済', '破棄']
+        : current === '対応中' ? ['対応中', '破棄']
         : [current];
     return allowed.map(st => `<option value="${st}">${SES.escapeHtml(SES.i18n.t(LEAD_STATUS_LABEL_KEYS[st] || st))}</option>`).join('');
 }

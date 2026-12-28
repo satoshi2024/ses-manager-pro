@@ -242,7 +242,8 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{proposal.aiMatchScore}" for="prop-aiMatchScore">AIマッチスコア</label>
-                            <input type="number" id="prop-aiMatchScore" class="form-control form-control-dark bg-secondary text-white border-dark" readonly>
+                            <input type="number" id="prop-aiMatchScore" class="form-control form-control-dark bg-secondary text-white border-dark" readonly aria-describedby="prop-aiMatchScore-help">
+                            <div id="prop-aiMatchScore-help" class="form-text text-muted" th:text="#{proposal.aiMatchScore.help}">下書き生成時に要員と案件の一致度を規則で算出した参考値です。手では入力できません。</div>
                         </div>
                     </form>
                 </div>

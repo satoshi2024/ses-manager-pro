@@ -461,6 +461,7 @@ public class InterviewServiceImpl implements InterviewService {
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, version);
         if (!"CONFIRMED".equals(schedule.getStatus())) throw invalidTransition(schedule, "DONE");
+        requireStarted(schedule);
         if (resultMemo != null && resultMemo.length() > 2000) {
             throw BusinessException.of(400, "error.interview.resultMemoTooLong");
         }
@@ -495,8 +496,21 @@ public class InterviewServiceImpl implements InterviewService {
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, version);
         if (!"CONFIRMED".equals(schedule.getStatus())) throw invalidTransition(schedule, "NO_SHOW");
+        requireStarted(schedule);
         transition(schedule, "NO_SHOW", version, false);
         return toDto(requireVisible(id), List.of());
+    }
+
+    /**
+     * 開始前の面談を実施済・不参加にしない（#1557）。どちらも終わりの状態で戻せないため、
+     * 押し間違いでこれからの予定を失わないようサーバで断る。
+     * 予定より早く行った場合は、先に日時を実際の開始へ変更してから実施済にする。
+     */
+    private void requireStarted(InterviewSchedule schedule) {
+        if (schedule.getStartAt() != null
+                && schedule.getStartAt().isAfter(LocalDateTime.now(clock))) {
+            throw BusinessException.of(400, "error.interview.notStartedYet");
+        }
     }
 
     /** 状態CAS。version指定時は同時更新を409にする。 */
@@ -1504,6 +1518,10 @@ public class InterviewServiceImpl implements InterviewService {
     public void completeOneOnOneSchedule(Long oneOnOneId) {
         InterviewSchedule existing = oneOnOneSchedule(oneOnOneId);
         if (existing == null || !"CONFIRMED".equals(existing.getStatus())) return;
+        // 1on1側は日付でしか判定しないため、当日の開始時刻前でも実施済にできて
+        // しまう（レビュー低1）。つながった面談の開始日時で断り、呼び出し側の
+        // 1on1更新も同一トランザクションで戻す。
+        requireStarted(existing);
         transition(existing, "DONE", null, true);
     }
 

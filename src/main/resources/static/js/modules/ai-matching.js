@@ -353,8 +353,10 @@ function submitAiFeedback(btn) {
                 Toast.error(res.message || SES.i18n.t('common.msg.networkError'));
             }
         },
-        error: function() {
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+        error: function(err) {
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            }
         }
     });
 }
@@ -391,8 +393,10 @@ function proposeToProject(projectId, score, itemId, traceId) {
                 Toast.error(SES.i18n.t('ai.msg.proposeFail') + (res.message || ''));
             }
         },
-        error: function() {
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+        error: function(err) {
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            }
         }
     });
 }

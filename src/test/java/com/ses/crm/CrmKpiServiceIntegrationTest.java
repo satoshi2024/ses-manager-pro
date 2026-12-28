@@ -57,6 +57,7 @@ class CrmKpiServiceIntegrationTest {
         // 同じsourceのleadから受注商機を辿り、ROIを計算できるよう生成後IDを反映する。
         Lead convertedUpdate = new Lead();
         convertedUpdate.setId(converted.getId());
+        convertedUpdate.setConvertedCustomerId(customer.getId());
         convertedUpdate.setConvertedOpportunityId(won.getId());
         leadMapper.updateById(convertedUpdate);
 

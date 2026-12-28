@@ -89,11 +89,23 @@ let deferNext = false;
 let failNext = false;
 const deferred = [];
 const pageRequests = [];
+// jqXHR の替身。後処理は complete: ではなく .always で登録されるため（#1559レビュー中1）、
+// always を持ち、解決済みなら登録時に即実行する。
+function xhrStub() {
+    const callbacks = [];
+    let resolved = false;
+    return {
+        always(cb) { if (resolved) cb(); else callbacks.push(cb); return this; },
+        resolve() { resolved = true; callbacks.forEach(cb => cb()); }
+    };
+}
 jquery.ajax = options => {
+    const xhr = xhrStub();
     if (String(options.url).includes('/status')) {
         options.success({ code: 200 });
         if (options.complete) options.complete();
-        return {};
+        xhr.resolve();
+        return xhr;
     }
     pageRequests.push(Object.assign({}, options.data));
     const respond = () => {
@@ -105,23 +117,25 @@ jquery.ajax = options => {
             records, total: ids.length, current: options.data.current,
             pages: Math.ceil(ids.length / options.data.size) } });
         if (options.complete) options.complete();
+        xhr.resolve();
     };
     if (deferNext) {
         deferNext = false;
         deferred.push({
             resolve: respond,
-            reject: () => { options.error(new Error('network')); if (options.complete) options.complete(); }
+            reject: () => { options.error(new Error('network')); if (options.complete) options.complete(); xhr.resolve(); }
         });
-        return {};
+        return xhr;
     }
     if (failNext) {
         failNext = false;
         options.error(new Error('network'));
         if (options.complete) options.complete();
-        return {};
+        xhr.resolve();
+        return xhr;
     }
     respond();
-    return {};
+    return xhr;
 };
 jquery.get = () => {};
 

@@ -196,6 +196,30 @@ class CustomerContactServiceImplTest {
                 service.resolvePrimaryRecipient(10L, LocalDate.of(2026, 1, 1)));
     }
 
+    /** #1556: 退職扱いの担当者を編集保存しても「有効」に戻らない（リクエストの status は使わない）。 */
+    @Test
+    void 更新では退職状態を保ち主担当も付け戻さない() {
+        CustomerContactServiceImpl service = service();
+        CustomerContact current = contact("[]");
+        current.setStatus("退職");
+        current.setValidTo(LocalDate.of(2026, 6, 30));
+        when(mapper.selectForUpdateForTenant(1L, 10L, "default")).thenReturn(current);
+        when(mapper.updateByIdForTenant(any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(mapper.selectByIdForTenant(1L, 10L, "default")).thenReturn(current);
+        var request = request("[]"); // 画面が固定で送っていた status=有効・主担当チェック
+        request.setPrimaryFlag(1);
+        request.setValidTo(LocalDate.of(2026, 6, 30));
+        request.setVersion(1);
+
+        service.update(10L, 1L, request);
+
+        ArgumentCaptor<com.ses.dto.customer.CustomerContactSaveRequest> captor =
+                ArgumentCaptor.forClass(com.ses.dto.customer.CustomerContactSaveRequest.class);
+        verify(mapper).updateByIdForTenant(eq(1L), eq(10L), eq("default"), eq(1), captor.capture(),
+                any(), any(), any(), eq(0));
+        assertEquals("退職", captor.getValue().getStatus());
+    }
+
     private CustomerContactServiceImpl service() {
         AccountingTenantContextHolder.setTenantId("default");
         SecurityContextHolder.getContext().setAuthentication(
