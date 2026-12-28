@@ -71,3 +71,27 @@
 ## 6. 遅入力印の判定境界
 - `cycleDays` が指定されている場合は `deadline = min(transactionDate.plusDays(cycleDays), transactionDate.plusMonths(2))`、未指定時は `deadline = transactionDate.plusMonths(cycleMonths)`（`cycleMonths` は 1 または 2、既定 2）。
 - `enteredDate.isAfter(deadline)` のときのみ `late_entry_flag = 1`。ちょうど期限日当日は `0`。
+
+
+## 7. 段 2 設計追記（V286〜V288）
+- `V286__gl_auto_journal_ar.sql` (`#1570`):
+  - `m_gl_posting_rule`: 法人×規則コード（`legal_entity_id=0` はテナント既定）。初期規則 seed。
+  - `t_gl_posting_request`: 業務更新と同一 tx で INSERT。`(tenant_id, source_type, source_id, source_event, event_seq)` 一意制約。`GlAutoPostingScheduler`（60秒周期、`@SchedulerLock`、戻り値 `void`）が取り残された `PENDING` を再試行。
+  - `t_gl_auto_journal_pending.posting_request_id` 追加。`m_gl_setting.auto_posting_start_date` 追加。
+  - `t_invoice_payment` に `bank_account_id`, `cancelled_flag`, `cancelled_at`, `cancelled_by`, `cancel_reason` 追加。`InvoiceMapper` / `InvoicePaymentMapper` / `GlBookMapper.selectBusinessArByInvoice` / `CashFlowForecastServiceImpl` / `AccountingReconciliationServiceImpl` / `InvoiceServiceImpl` は `cancelled_flag = 0` のみ集計する。
+- `V287__gl_bp_tax_and_registration.sql` (`#1571`):
+  - `m_bp_company.{invoice_reg_date, invoice_cancel_date}` 追加。
+  - `t_bp_payment` に税・登録・口座・手数料 13 列を追加。既存行は `tax_confirmed_flag=0` を維持、`company_bears_payment_flag` は `layer_order=1` を 1 で初期化。
+- `V288__gl_expense_tax_and_categories.sql` (`#1572`):
+  - `m_gl_expense_category`（初期 3 種別 seed）。`m_gl_setting.small_amount_exception_enabled` 追加。
+  - `t_expense_request` の `chk_expense_category` を削除し、支払先・T 番号・税区分・税額・特例理由・確定科目・支払日・支払口座の 9 列を追加。
+- `t_gl_entry.source_type` / `source_id` / `source_event` 規約（売掛残高照合と逆リンクのため）:
+  - 通常請求: `INVOICE` / `invoice.id` / `INVOICE_SENT`
+  - 返還請求: `INVOICE_RETURN` / `originalInvoiceId (null時はreturn.id)` / `RETURN:<return.id>`
+  - 入金: `INVOICE_PAYMENT` / `invoice.id` / `PAYMENT:<payment.id>`
+  - BP 支払: `BP_PAYMENT` / `bpPayment.id` / `BP_PAYMENT_ACCRUED` または `BP_PAYMENT_PAID`
+  - 経費: `EXPENSE_REQUEST` / `expense.id` / `EXPENSE_APPROVED` または `EXPENSE_PAID`
+- freee 送信との関係:
+  - 売上 `issueDate`: スイッチ ON 時のみ `GlAutoPostingService.resolveFreeeSalesIssueDateIfEnabled` で役務提供基準日を返す。OFF 時は従来の `issuedDate`。
+  - BP 金額: **`#1565` 回答待ちのため変更しない**。`PurchaseExpensePaymentIntegrationServiceImpl.processPaymentSyncJob` の CAS 更新成功後に `BP_PAYMENT_PAID` を依頼するフックのみ追加。
+  - 経費 `expense.accounting.provider=ledger`: `LedgerExpenseAccountingSender` が `t_gl_entry` 作成結果を参照し `承認済 → 会計連携済` へ進める（`mock` / `freee` / `manual` は無変更）。

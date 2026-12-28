@@ -71,9 +71,23 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
     /** freee取引の作成を確認できたときだけ申請者へ「経費を会計へ連携しました」を通知する（自動送信と同じdedupeKey）。 */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.expense.ExpenseAccountingNotifier> expenseAccountingNotifier;
 
+    /** 自社向け会計帳簿（#1571）。スイッチOFF時は従来動作のまま。freee送信金額は #1565 回答待ちのため触らない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlRevenueDateResolver glRevenueDateResolver;
+
     private LocalDate resolveBpIssueDate(BpPayment bpPayment) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         if (bpPayment.getWorkRecordId() != null) {
+            if (generalLedgerProperties != null && generalLedgerProperties.isEnabled() && glRevenueDateResolver != null) {
+                LocalDate glDate = glRevenueDateResolver.resolveFromWorkRecord(bpPayment.getWorkRecordId(), tenantId);
+                if (glDate != null) {
+                    return glDate;
+                }
+            }
             WorkRecord wr = workRecordMapper.selectByIdForTenant(bpPayment.getWorkRecordId(), tenantId);
             if (wr != null && wr.getWorkMonth() != null && !wr.getWorkMonth().isBlank()) {
                 return java.time.YearMonth.parse(wr.getWorkMonth().trim()).atEndOfMonth();
@@ -517,6 +531,14 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                         jobService.markFailed(jobId, "CAS_CONFLICT", "BP支払ステータスの更新競合が発生しました");
                         return;
                     }
+                } else if (generalLedgerProperties != null && generalLedgerProperties.isEnabled()
+                        && glAutoPostingService != null) {
+                    // #1571: freee決済同期の確定時にも支払仕訳を依頼する（金額は #1565 回答待ちのため変更しない）
+                    glAutoPostingService.enqueue(job.getTenantId(), job.getLegalEntityId(),
+                            com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT,
+                            job.getTargetId(),
+                            com.ses.service.gl.GlAutoPostingService.EVT_BP_PAID,
+                            syncResult.getPaymentDate(), null, null);
                 }
 
                 jobService.markSucceeded(jobId, syncResult.getDealId(), null,

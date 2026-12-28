@@ -12,10 +12,16 @@ import java.util.List;
 public interface GlAutoJournalPendingMapper extends BaseMapper<GlAutoJournalPending> {
 
     @Select("SELECT COUNT(*) FROM t_gl_auto_journal_pending WHERE tenant_id = #{tenantId} "
-            + "AND legal_entity_id = #{legalEntityId} AND work_month = #{workMonth} AND status = 'PENDING'")
+            + "AND (legal_entity_id = #{legalEntityId} OR legal_entity_id IS NULL) "
+            + "AND work_month = #{workMonth} AND status = 'PENDING'")
     long countPending(@Param("tenantId") String tenantId,
                       @Param("legalEntityId") Long legalEntityId,
                       @Param("workMonth") String workMonth);
+
+    @Select("SELECT COUNT(*) FROM t_gl_auto_journal_pending WHERE tenant_id = #{tenantId} "
+            + "AND legal_entity_id IS NULL AND work_month = #{workMonth} AND status = 'PENDING'")
+    long countUnassignedPending(@Param("tenantId") String tenantId,
+                                @Param("workMonth") String workMonth);
 
     @Select("SELECT * FROM t_gl_auto_journal_pending WHERE id = #{id} AND tenant_id = #{tenantId} FOR UPDATE")
     GlAutoJournalPending selectByIdForUpdate(@Param("id") Long id, @Param("tenantId") String tenantId);

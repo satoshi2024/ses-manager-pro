@@ -117,6 +117,12 @@ public interface LegalEntityUsageMapper {
                WHERE legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_template
                WHERE legal_entity_id IS NOT NULL AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_posting_rule
+               WHERE legal_entity_id > 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_posting_request
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_expense_category
+               WHERE legal_entity_id > 0 AND legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

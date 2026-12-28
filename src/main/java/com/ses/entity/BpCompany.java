@@ -29,6 +29,10 @@ public class BpCompany extends BaseEntity {
     private String entityType; // CORPORATE / INDIVIDUAL / FREELANCE / PROVISIONAL
     private String corporateNumber;
     private String invoiceRegistrationNumber;
+    /** 適格請求書発行事業者の登録日（#1571）。 */
+    private LocalDate invoiceRegDate;
+    /** 適格請求書発行事業者の登録取消日（当日以後を未登録扱い、#1571）。 */
+    private LocalDate invoiceCancelDate;
     private String capitalBand;
     private String employeeBand;
     private String address;

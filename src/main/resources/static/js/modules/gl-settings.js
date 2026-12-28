@@ -24,6 +24,9 @@ $(function () {
         loadAccounts();
         loadTaxCodes();
         loadTemplates();
+        loadPostingRules();
+        loadFreeeDateDiffs();
+        loadExpenseCategories();
         loadHistory();
     }
 
@@ -42,6 +45,8 @@ $(function () {
                 $('#setRoundingMode').val(s.taxRoundingMode || 'DOWN');
                 $('#setCycleMonths').val(String(s.normalBusinessCycleMonths || 2));
                 $('#setCycleDays').val(s.normalBusinessCycleDays || '');
+                $('#setAutoPostingStart').val(s.autoPostingStartDate || '');
+                $('#setSmallAmountEnabled').prop('checked', s.smallAmountExceptionEnabled !== 0);
                 syncExemptGuard();
             }
         }).fail(GL.notifyError);
@@ -194,6 +199,8 @@ $(function () {
                 taxRoundingMode: $('#setRoundingMode').val(),
                 normalBusinessCycleMonths: Number($('#setCycleMonths').val()),
                 normalBusinessCycleDays: $('#setCycleDays').val() ? Number($('#setCycleDays').val()) : null,
+                autoPostingStartDate: $('#setAutoPostingStart').val() || null,
+                smallAmountExceptionEnabled: $('#setSmallAmountEnabled').is(':checked') ? 1 : 0,
                 reason: $('#setReason').val() || null
             }
         }).then(function () {
@@ -204,6 +211,7 @@ $(function () {
     });
 
     $('#btnNewPeriod').on('click', function () {
+        if (!entityId) { GL.notifyWarn(SES.i18n.t('error.gl.validation.legalEntityRequired', '法人を指定してください。')); return; }
         $('#perId').val('');
         $('#perNumber').val(periods.length + 1);
         $('#perName').val('第' + (periods.length + 1) + '期');
@@ -248,6 +256,7 @@ $(function () {
     });
 
     $('#btnInitAccounts').on('click', function () {
+        if (!entityId) { GL.notifyWarn(SES.i18n.t('error.gl.validation.legalEntityRequired', '法人を指定してください。')); return; }
         GL.api('/api/general-ledger/accounts/initialize-defaults?legalEntityId=' + entityId, { method: 'POST' })
             .then(function (res) {
                 GL.notifyOk('初期科目を ' + res.inserted + ' 件投入しました');
@@ -347,6 +356,157 @@ $(function () {
                 GL.notifyOk('下書きを ' + created + ' 件作成しました');
             }
         }).fail(GL.notifyError);
+    });
+
+    function loadPostingRules() {
+        GL.api('/api/general-ledger/posting-rules?legalEntityId=' + entityId).then(function (list) {
+            const $b = $('#glPostingRuleBody').empty();
+            if (!list || list.length === 0) {
+                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">' + GL.esc(SES.i18n.t('common.noData', 'データがありません')) + '</td></tr>');
+                return;
+            }
+            list.forEach(function (r) {
+                $b.append('<tr><td><code>' + GL.esc(r.ruleCode) + '</code></td>'
+                    + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(r.eventType) + ')</span></td>'
+                    + '<td><input type="text" class="form-control form-control-sm rule-debit" style="width:100px" value="' + GL.esc(r.debitAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' debit') + '"></td>'
+                    + '<td><input type="text" class="form-control form-control-sm rule-credit" style="width:100px" value="' + GL.esc(r.creditAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' credit') + '"></td>'
+                    + '<td class="small">' + GL.esc(r.taxCode || '—') + '</td>'
+                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
+            });
+        }).fail(GL.notifyError);
+    }
+
+    function loadFreeeDateDiffs() {
+        GL.api('/api/general-ledger/auto-posting/freee-date-diffs?legalEntityId=' + entityId).then(function (list) {
+            const $b = $('#glFreeeDiffBody').empty();
+            if (!list || list.length === 0) {
+                $b.append('<tr><td colspan="5" class="text-center text-muted py-3">' + GL.esc(SES.i18n.t('gl.freeeDiff.empty', '差異はありません')) + '</td></tr>');
+                return;
+            }
+            list.forEach(function (d) {
+                $b.append('<tr><td>' + GL.esc(d.invoiceNo || d.invoiceId) + '</td>'
+                    + '<td>' + GL.esc(d.billingMonth || '') + '</td>'
+                    + '<td>' + GL.esc(d.sentIssueDate || '—') + '</td>'
+                    + '<td>' + GL.esc(d.expectedRevenueDate || '—') + '</td>'
+                    + '<td class="small">' + GL.esc(d.reason || '') + '</td></tr>');
+            });
+        }).fail(GL.notifyError);
+    }
+
+    function expenseTaxCodeLabel(code) {
+        if (!code) return '—';
+        const map = {
+            PUR_10_INV: ['expense.taxCode.pur10Inv', '10% 適格請求書あり'],
+            PUR_10_NO_INV: ['expense.taxCode.pur10NoInv', '10% 経過措置'],
+            PUR_FOOD_INV: ['expense.taxCode.purFoodInv', '飲食料品 軽減'],
+            PUR_FOOD_NO_INV: ['expense.taxCode.purFoodNoInv', '飲食料品 軽減・登録なし'],
+            PUR_8_REDUCED: ['expense.taxCode.pur8Reduced', '8% 軽減税率'],
+            PUR_NEWSPAPER_8: ['expense.taxCode.purNewspaper8', '新聞 8%'],
+            NON_TAXABLE: ['expense.taxCode.nonTaxable', '非課税'],
+            OUT_OF_SCOPE: ['expense.taxCode.outOfScope', '不課税・対象外']
+        };
+        const entry = map[code];
+        return entry ? SES.i18n.t(entry[0], entry[1]) : code;
+    }
+
+    function expenseLedgerOnlyLabel(reason) {
+        const key = reason || 'NONE';
+        const map = {
+            NONE: ['expense.ledgerOnly.none', '適用なし'],
+            PUBLIC_TRANSIT: ['expense.ledgerOnly.publicTransit', '公共交通機関（3万円未満）'],
+            SMALL_AMOUNT: ['expense.ledgerOnly.smallAmount', '少額特例（1万円未満）'],
+            BUSINESS_TRIP: ['expense.ledgerOnly.businessTrip', '出張旅費等特例'],
+            COMMUTE: ['expense.ledgerOnly.commute', '通勤手当特例'],
+            VENDING: ['expense.ledgerOnly.vending', '自動販売機等（3万円未満）']
+        };
+        const entry = map[key];
+        return entry ? SES.i18n.t(entry[0], entry[1]) : key;
+    }
+
+    function loadExpenseCategories() {
+        GL.api('/api/general-ledger/expense-categories?legalEntityId=' + entityId).then(function (list) {
+            const $b = $('#glExpenseCatBody').empty();
+            if (!list || list.length === 0) {
+                $b.append('<tr><td colspan="5" class="text-center text-muted py-3">' + GL.esc(SES.i18n.t('common.noData', 'データがありません')) + '</td></tr>');
+                return;
+            }
+            list.forEach(function (c) {
+                $b.append('<tr><td><code>' + GL.esc(c.categoryCode) + '</code></td>'
+                    + '<td>' + GL.esc(c.name) + '</td>'
+                    + '<td><code>' + GL.esc(c.accountCode) + '</code></td>'
+                    + '<td>' + GL.esc(expenseTaxCodeLabel(c.defaultTaxCode)) + '</td>'
+                    + '<td class="small">' + GL.esc(expenseLedgerOnlyLabel(c.defaultLedgerOnlyReason)) + '</td></tr>');
+            });
+        }).fail(GL.notifyError);
+    }
+
+    $(document).on('click', '.btn-save-rule', function () {
+        const $tr = $(this).closest('tr');
+        const code = $(this).data('code');
+        GL.api('/api/general-ledger/posting-rules/' + encodeURIComponent(code), {
+            method: 'PUT',
+            json: {
+                legalEntityId: entityId,
+                debitAccountCode: $tr.find('.rule-debit').val().trim() || null,
+                creditAccountCode: $tr.find('.rule-credit').val().trim() || null
+            }
+        }).then(function () {
+            GL.notifyOk(SES.i18n.t('common.saved', '保存しました'));
+            loadPostingRules();
+            loadHistory();
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnRunBackfill').on('click', function () {
+        if (!entityId) { GL.notifyWarn(SES.i18n.t('error.gl.validation.legalEntityRequired', '法人を指定してください。')); return; }
+        const from = $('#bfFrom').val();
+        const to = $('#bfTo').val();
+        const params = new URLSearchParams({ legalEntityId: entityId });
+        if (from) params.set('fromDate', from);
+        if (to) params.set('toDate', to);
+        GL.api('/api/general-ledger/auto-posting/backfill?' + params.toString(), { method: 'POST' })
+            .then(function (r) {
+                const msg = SES.i18n.t('gl.backfill.result', [r.enqueued || 0, r.posted || 0, r.stopped || 0, r.skipped || 0],
+                    '対象: ' + (r.enqueued || 0) + ' / 作成: ' + (r.posted || 0) + ' / 停止: ' + (r.stopped || 0) + ' / スキップ: ' + (r.skipped || 0));
+                $('#glBackfillResult').text(msg);
+                GL.notifyOk(msg);
+            }).fail(GL.notifyError);
+    });
+
+    $('#btnReloadFreeeDiffs').on('click', loadFreeeDateDiffs);
+
+    $('#btnNewExpenseCat').on('click', function () {
+        Swal.fire({
+            title: SES.i18n.t('gl.expenseCat.add', '種別を追加'),
+            html: '<input id="ecCode" class="swal2-input" placeholder="' + GL.esc(SES.i18n.t('gl.expenseCat.code', '種別コード')) + '">'
+                + '<input id="ecName" class="swal2-input" placeholder="' + GL.esc(SES.i18n.t('gl.tax.name', '名称')) + '">'
+                + '<input id="ecAcct" class="swal2-input" placeholder="' + GL.esc(SES.i18n.t('gl.account.code', '勘定科目コード')) + '">'
+                + '<input id="ecTax" class="swal2-input" placeholder="PUR_10_INV">',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.save', '保存'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+            preConfirm: function () {
+                const code = document.getElementById('ecCode').value.trim();
+                const acct = document.getElementById('ecAcct').value.trim();
+                if (!code || !acct) {
+                    Swal.showValidationMessage(SES.i18n.t('common.required', '必須項目を入力してください'));
+                    return false;
+                }
+                return {
+                    legalEntityId: entityId,
+                    categoryCode: code,
+                    name: document.getElementById('ecName').value.trim() || code,
+                    accountCode: acct,
+                    defaultTaxCode: document.getElementById('ecTax').value.trim() || null
+                };
+            }
+        }).then(function (res) {
+            if (!res.isConfirmed || !res.value) return;
+            GL.api('/api/general-ledger/expense-categories', { method: 'POST', json: res.value }).then(function () {
+                GL.notifyOk(SES.i18n.t('common.saved', '保存しました'));
+                loadExpenseCategories();
+            }).fail(GL.notifyError);
+        });
     });
 
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {

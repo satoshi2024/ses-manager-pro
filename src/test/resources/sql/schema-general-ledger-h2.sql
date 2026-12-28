@@ -9,9 +9,11 @@ CREATE TABLE IF NOT EXISTS m_gl_setting (
     legal_entity_id              BIGINT       NOT NULL,
     effective_from               DATE         NOT NULL,
     bookkeeping_start_date       DATE         NOT NULL,
+    auto_posting_start_date      DATE         NULL,
     tax_accounting_method        VARCHAR(20)  NOT NULL,
     tax_payer_type               VARCHAR(20)  NOT NULL,
     tax_calculation_method       VARCHAR(20)  NOT NULL DEFAULT 'GENERAL',
+    small_amount_exception_enabled TINYINT    NOT NULL DEFAULT 1,
     tax_rounding_mode            VARCHAR(10)  NOT NULL DEFAULT 'DOWN',
     normal_business_cycle_months TINYINT      NOT NULL DEFAULT 2,
     normal_business_cycle_days   INT          NULL,
@@ -317,11 +319,12 @@ CREATE TABLE IF NOT EXISTS t_gl_period_event (
 CREATE TABLE IF NOT EXISTS t_gl_auto_journal_pending (
     id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
     tenant_id       VARCHAR(100) NOT NULL,
-    legal_entity_id BIGINT       NOT NULL,
+    legal_entity_id BIGINT       NULL,
     work_month      VARCHAR(7)   NOT NULL,
     source_type     VARCHAR(40)  NOT NULL,
     source_id       BIGINT       NOT NULL,
     source_event    VARCHAR(40)  NOT NULL,
+    posting_request_id BIGINT    NULL,
     reason_code     VARCHAR(50)  NOT NULL,
     reason_message  VARCHAR(500) NOT NULL,
     status          VARCHAR(20)  NOT NULL DEFAULT 'PENDING',
@@ -467,3 +470,96 @@ JOIN (
 ) v ON v.code = t.template_code
 WHERE t.tenant_id = 'default'
   AND NOT EXISTS (SELECT 1 FROM m_gl_template_line x WHERE x.template_id = t.id AND x.line_no = v.line_no);
+
+-- ============================================================
+-- 段2（V286〜V288: #1570 / #1571 / #1572）H2 互換スキーマ
+-- ============================================================
+CREATE TABLE IF NOT EXISTS m_gl_posting_rule (
+    id                  BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id           VARCHAR(100) NOT NULL,
+    legal_entity_id     BIGINT       NOT NULL DEFAULT 0,
+    rule_code           VARCHAR(50)  NOT NULL,
+    event_type          VARCHAR(40)  NOT NULL,
+    name                VARCHAR(120) NOT NULL,
+    debit_account_code  VARCHAR(20)  NULL,
+    credit_account_code VARCHAR(20)  NULL,
+    tax_code            VARCHAR(40)  NULL,
+    date_basis          VARCHAR(40)  NOT NULL,
+    sort_order          INT          NOT NULL DEFAULT 0,
+    enabled             TINYINT      NOT NULL DEFAULT 1,
+    updated_by          BIGINT       NULL,
+    updated_at          DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version             INT          NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, rule_code)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_posting_request (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NULL,
+    source_type      VARCHAR(40)  NOT NULL,
+    source_id        BIGINT       NOT NULL,
+    source_event     VARCHAR(40)  NOT NULL,
+    event_seq        INT          NOT NULL DEFAULT 1,
+    work_month       VARCHAR(7)   NOT NULL,
+    transaction_date DATE         NULL,
+    payload_json     LONGTEXT     NULL,
+    status           VARCHAR(20)  NOT NULL DEFAULT 'PENDING',
+    entry_id         BIGINT       NULL,
+    reason_code      VARCHAR(50)  NULL,
+    reason_message   VARCHAR(500) NULL,
+    attempt_count    INT          NOT NULL DEFAULT 0,
+    next_attempt_at  DATETIME(3)  NULL,
+    created_by       BIGINT       NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, source_type, source_id, source_event, event_seq)
+);
+
+CREATE TABLE IF NOT EXISTS m_gl_expense_category (
+    id                          BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id                   VARCHAR(100) NOT NULL,
+    legal_entity_id             BIGINT       NOT NULL DEFAULT 0,
+    category_code               VARCHAR(30)  NOT NULL,
+    name                        VARCHAR(100) NOT NULL,
+    account_code                VARCHAR(20)  NOT NULL,
+    default_tax_code            VARCHAR(40)  NULL,
+    default_ledger_only_reason  VARCHAR(30)  NULL,
+    requires_account_selection  TINYINT      NOT NULL DEFAULT 0,
+    sort_order                  INT          NOT NULL DEFAULT 0,
+    enabled                     TINYINT      NOT NULL DEFAULT 1,
+    created_at                  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at                  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, legal_entity_id, category_code)
+);
+
+ALTER TABLE m_gl_setting ADD COLUMN IF NOT EXISTS auto_posting_start_date DATE NULL;
+ALTER TABLE m_gl_setting ADD COLUMN IF NOT EXISTS small_amount_exception_enabled TINYINT NOT NULL DEFAULT 1;
+ALTER TABLE t_gl_auto_journal_pending ADD COLUMN IF NOT EXISTS posting_request_id BIGINT NULL;
+
+INSERT IGNORE INTO m_gl_posting_rule
+    (tenant_id, legal_entity_id, rule_code, event_type, name, debit_account_code, credit_account_code, tax_code, date_basis, sort_order, enabled)
+VALUES
+    ('default', 0, 'AR_REVENUE_10', 'INVOICE_SENT', '売上計上（10%）', '1130', '4110', 'SALE_10', 'CONTRACT_PERIOD_OVERLAP_END', 10, 1),
+    ('default', 0, 'AR_REVENUE_8', 'INVOICE_SENT', '売上計上（軽減8%）', '1130', '4110', 'SALE_8_REDUCED', 'CONTRACT_PERIOD_OVERLAP_END', 20, 1),
+    ('default', 0, 'AR_REVENUE_EXEMPT', 'INVOICE_SENT', '売上計上（非課税・対象外）', '1130', '4110', 'NON_TAXABLE', 'CONTRACT_PERIOD_OVERLAP_END', 30, 1),
+    ('default', 0, 'AR_OUTPUT_TAX', 'INVOICE_SENT', '仮受消費税等', '1130', '2180', 'SALE_10', 'CONTRACT_PERIOD_OVERLAP_END', 40, 1),
+    ('default', 0, 'AR_RETURN_REVENUE', 'INVOICE_RETURN_SENT', '売上返還', '4110', '1130', 'SALE_RETURN_10', 'RETURN_ISSUED_DATE', 50, 1),
+    ('default', 0, 'AR_PAYMENT_RECEIPT', 'INVOICE_PAYMENT_RECEIVED', '売掛金入金', '1120', '1130', NULL, 'PAID_DATE', 60, 1),
+    ('default', 0, 'AR_PAYMENT_FEE', 'INVOICE_PAYMENT_RECEIVED', '振込手数料（対価の返還等）', '6180', '1130', 'SALE_RETURN_10', 'PAID_DATE', 70, 1),
+    ('default', 0, 'AR_PAYMENT_FEE_TAX', 'INVOICE_PAYMENT_RECEIVED', '振込手数料消費税（対価の返還等）', '2180', '1130', 'SALE_RETURN_10', 'PAID_DATE', 80, 1),
+    ('default', 0, 'BP_ACCRUAL_EXPENSE', 'BP_PAYMENT_ACCRUED', '外注費計上（売上原価）', '5110', '2110', 'PUR_10_INV', 'CONTRACT_PERIOD_OVERLAP_END', 110, 1),
+    ('default', 0, 'BP_ACCRUAL_INPUT_TAX', 'BP_PAYMENT_ACCRUED', '仮払消費税等（外注費）', '1170', '2110', 'PUR_10_INV', 'CONTRACT_PERIOD_OVERLAP_END', 120, 1),
+    ('default', 0, 'BP_PAYMENT_SETTLE', 'BP_PAYMENT_PAID', '買掛金支払', '2110', '1120', NULL, 'PAID_DATE', 130, 1),
+    ('default', 0, 'BP_PAYMENT_FEE', 'BP_PAYMENT_PAID', '振込手数料（BP支払・自社負担）', '6180', '1120', 'PUR_10_INV', 'PAID_DATE', 140, 1),
+    ('default', 0, 'BP_PAYMENT_FEE_TAX', 'BP_PAYMENT_PAID', '仮払消費税等（振込手数料）', '1170', '1120', 'PUR_10_INV', 'PAID_DATE', 150, 1),
+    ('default', 0, 'EXPENSE_ACCRUAL_DEBIT', 'EXPENSE_APPROVED', '経費計上（費用）', '6150', '2120', 'PUR_10_INV', 'EXPENSE_DATE', 210, 1),
+    ('default', 0, 'EXPENSE_ACCRUAL_INPUT_TAX', 'EXPENSE_APPROVED', '仮払消費税等（経費）', '1170', '2120', 'PUR_10_INV', 'EXPENSE_DATE', 220, 1),
+    ('default', 0, 'EXPENSE_PAYMENT_SETTLE', 'EXPENSE_PAID', '未払金（従業員）支払', '2120', '1120', NULL, 'PAID_DATE', 230, 1);
+
+INSERT IGNORE INTO m_gl_expense_category
+    (tenant_id, legal_entity_id, category_code, name, account_code, default_tax_code, default_ledger_only_reason, requires_account_selection, sort_order, enabled)
+VALUES
+    ('default', 0, '交通費', '交通費', '6150', 'PUR_10_INV', 'PUBLIC_TRANSIT', 0, 10, 1),
+    ('default', 0, '研修費', '研修費', '6220', 'PUR_10_INV', NULL, 0, 20, 1),
+    ('default', 0, '立替経費', '立替経費', '6170', 'PUR_10_INV', NULL, 1, 30, 1);

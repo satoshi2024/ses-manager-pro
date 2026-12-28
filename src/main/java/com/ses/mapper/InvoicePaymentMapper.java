@@ -17,6 +17,7 @@ public interface InvoicePaymentMapper extends BaseMapper<InvoicePayment> {
         SELECT ip.* FROM t_invoice_payment ip
         INNER JOIN t_invoice i ON i.id = ip.invoice_id AND i.deleted_flag = 0
         WHERE ip.paid_date &gt;= #{startDate} AND ip.paid_date &lt;= #{endDate}
+          AND ip.cancelled_flag = 0
           AND (
             <if test="orgIds.size() == 0">1 = 0</if>
             <if test="orgIds.size() > 0">

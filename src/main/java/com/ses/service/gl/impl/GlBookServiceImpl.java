@@ -33,16 +33,19 @@ import com.ses.dto.gl.GlBookDtos.SubledgerRow;
 import com.ses.dto.gl.GlBookDtos.TrialBalanceResponse;
 import com.ses.dto.gl.GlBookDtos.TrialBalanceRow;
 import com.ses.dto.gl.GlJournalDtos.EntryView;
+import com.ses.entity.Invoice;
 import com.ses.entity.gl.GlAccount;
 import com.ses.entity.gl.GlEntry;
 import com.ses.entity.gl.GlLine;
 import com.ses.entity.gl.GlSetting;
+import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.gl.GlAccountMapper;
 import com.ses.mapper.gl.GlBookMapper;
 import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlSettingMapper;
 import com.ses.service.gl.GlBookService;
 import com.ses.service.gl.GlDefaultAccounts;
+import com.ses.service.gl.GlRevenueDateResolver;
 import com.ses.service.gl.GlScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -87,6 +90,8 @@ public class GlBookServiceImpl implements GlBookService {
     private final GlEntryMapper entryMapper;
     private final GlBookMapper bookMapper;
     private final GlSettingMapper settingMapper;
+    private final InvoiceMapper invoiceMapper;
+    private final GlRevenueDateResolver revenueDateResolver;
     private final PdfFontUtils pdfFontUtils;
     private final Clock clock;
 
@@ -534,23 +539,102 @@ public class GlBookServiceImpl implements GlBookService {
         boolean subMatch = glAr.compareTo(subArBal) == 0;
 
         GlSetting setting = settingMapper.selectLatest(tenantId, entityId);
-        LocalDate startDate = setting == null ? null : setting.getBookkeepingStartDate();
+        LocalDate startDate = setting == null ? null
+                : (setting.getAutoPostingStartDate() != null ? setting.getAutoPostingStartDate() : setting.getBookkeepingStartDate());
+
+        // 入金振替仕訳（高2）の請求書別売掛残高調整を Java 側で合算（H2/MySQLの方言差を回避）
+        Map<Long, BigDecimal> transferAdjByInvoice = new LinkedHashMap<>();
+        List<Map<String, Object>> xferLines = bookMapper.selectPaymentTransferArLines(tenantId, entityId, to);
+        if (xferLines != null) {
+            for (Map<String, Object> xl : xferLines) {
+                Long newInvId = asLong(col(xl, "newInvoiceId"));
+                Long oldInvId = parseTransferOldInvoiceId(Objects.toString(col(xl, "origSourceEvent"), null));
+                String entryType = Objects.toString(col(xl, "entryType"), "");
+                String side = Objects.toString(col(xl, "side"), "");
+                BigDecimal amt = asBd(col(xl, "amount"));
+                if ("REVERSAL".equals(entryType)) {
+                    if ("CREDIT".equals(side) && oldInvId != null) {
+                        transferAdjByInvoice.merge(oldInvId, amt.negate(), BigDecimal::add);
+                    } else if ("DEBIT".equals(side) && newInvId != null) {
+                        transferAdjByInvoice.merge(newInvId, amt, BigDecimal::add);
+                    }
+                } else {
+                    if ("DEBIT".equals(side) && oldInvId != null) {
+                        transferAdjByInvoice.merge(oldInvId, amt, BigDecimal::add);
+                    } else if ("CREDIT".equals(side) && newInvId != null) {
+                        transferAdjByInvoice.merge(newInvId, amt.negate(), BigDecimal::add);
+                    }
+                }
+            }
+        }
+
+        // 高1: 請求書の計上日（仕訳済は仕訳日、未仕訳は役務提供基準の解決日）で判定し、翌月発行・月またぎ返還再請求・未送付再請求の差を防ぐ
         List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to, startDate);
+        // 低3: 未仕訳の請求書を一括取得して N+1 selectById を防ぐ
+        List<Long> unpostedIds = bizRows.stream()
+                .filter(r -> asDate(col(r, "postedInvoiceDate")) == null)
+                .map(r -> asLong(col(r, "invoiceId")))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, Invoice> unpostedInvoiceMap = new LinkedHashMap<>();
+        if (!unpostedIds.isEmpty()) {
+            List<Invoice> loaded = invoiceMapper.selectBatchIds(unpostedIds);
+            if (loaded != null) {
+                for (Invoice inv : loaded) {
+                    unpostedInvoiceMap.put(inv.getId(), inv);
+                }
+            }
+        }
         BigDecimal bizTotal = BigDecimal.ZERO;
         List<ArMismatchItem> mismatches = new ArrayList<>();
         for (Map<String, Object> r : bizRows) {
-            BigDecimal invTotal = asBd(col(r, "invoiceTotal"));
+            Long invId = asLong(col(r, "invoiceId"));
+            String status = Objects.toString(col(r, "status"), "");
+            boolean isUnsent = "未送付".equals(status);
+            LocalDate postedDate = asDate(col(r, "postedInvoiceDate"));
+            LocalDate revDate = postedDate;
+            if (revDate == null) {
+                Invoice inv = invId == null ? null : unpostedInvoiceMap.get(invId);
+                if (inv != null) {
+                    GlRevenueDateResolver.Resolution res = revenueDateResolver.resolveInvoiceDate(inv, tenantId);
+                    revDate = res.ok() ? res.date() : inv.getIssuedDate();
+                } else {
+                    revDate = asDate(col(r, "issuedDate"));
+                }
+            }
+            BigDecimal rawInvTotal = asBd(col(r, "invoiceTotal"));
             BigDecimal paid = asBd(col(r, "paidTotal"));
-            BigDecimal bizBal = invTotal.subtract(paid);
-            BigDecimal invGlBal = asBd(col(r, "glArBalance"));
+            BigDecimal paidBeforeStart = asBd(col(r, "paidBeforeStart"));
+            BigDecimal invGlBal = asBd(col(r, "glArBalance"))
+                    .add(transferAdjByInvoice.getOrDefault(invId, BigDecimal.ZERO));
+            boolean isPreStart = postedDate == null && startDate != null && revDate != null && revDate.isBefore(startDate);
+            if (isPreStart) {
+                // 高1(回3) / 中1(回4): 開始日より前の請求書は請求書別比較から外し、
+                // 基準日(to)までに計上済みの分だけ請求額を足して月末までの入金を引く（後月の請求書を数えない）
+                boolean preRecognized = !isUnsent && (revDate == null || !revDate.isAfter(to));
+                BigDecimal preInvTotal = preRecognized ? rawInvTotal : BigDecimal.ZERO;
+                bizTotal = bizTotal.add(preInvTotal.subtract(paid));
+                continue;
+            }
+            boolean hasPaymentOrGl = paid.signum() != 0 || invGlBal.signum() != 0;
+            boolean recognizedByTo = !isUnsent && (revDate == null || !revDate.isAfter(to));
+            // 計上日が対象月末より後（または未送付）でも、月末までの入金や会計売掛金がある請求書は請求額0で照合する（高1）
+            if (!recognizedByTo && !hasPaymentOrGl) {
+                continue;
+            }
+            BigDecimal effectiveInvTotal = recognizedByTo ? rawInvTotal : BigDecimal.ZERO;
+            BigDecimal bizBal = effectiveInvTotal.subtract(paid);
             bizTotal = bizTotal.add(bizBal);
-            BigDecimal diff = bizBal.subtract(invGlBal);
+            // 中2(回4): 開始日より前の入金は自動仕訳されないため、請求書別比較では引かない（合計 bizTotal では引く）
+            BigDecimal bizBalForCompare = effectiveInvTotal.subtract(paid.subtract(paidBeforeStart));
+            BigDecimal diff = bizBalForCompare.subtract(invGlBal);
             if (diff.signum() != 0) {
                 ArMismatchItem item = new ArMismatchItem();
-                item.setInvoiceId(asLong(col(r, "invoiceId")));
+                item.setInvoiceId(invId);
                 item.setInvoiceNo(Objects.toString(col(r, "invoiceNo"), ""));
                 item.setCustomerName(Objects.toString(col(r, "customerName"), ""));
-                item.setBusinessBalance(bizBal);
+                item.setBusinessBalance(bizBalForCompare);
                 item.setGlBalance(invGlBal);
                 item.setDifference(diff);
                 mismatches.add(item);
@@ -573,6 +657,22 @@ public class GlBookServiceImpl implements GlBookService {
         d.setArMismatches(mismatches);
         d.setAllOk(jtMatch && subMatch && bizArMatch);
         return d;
+    }
+
+    /** "XFER:<paymentId>:<oldInvoiceId>" から旧請求書IDを取り出す。 */
+    private static Long parseTransferOldInvoiceId(String sourceEvent) {
+        if (sourceEvent == null || !sourceEvent.startsWith("XFER:")) {
+            return null;
+        }
+        int lastColon = sourceEvent.lastIndexOf(':');
+        if (lastColon <= 4 || lastColon >= sourceEvent.length() - 1) {
+            return null;
+        }
+        try {
+            return Long.parseLong(sourceEvent.substring(lastColon + 1));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     @Override

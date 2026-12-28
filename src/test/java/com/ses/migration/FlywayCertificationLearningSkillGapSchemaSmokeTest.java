@@ -122,12 +122,10 @@ class FlywayCertificationLearningSkillGapSchemaSmokeTest {
             assertForeignKeyExists(statement, "t_certification_event", "fk_cert_event_record");
             assertForeignKeyExists(statement, "t_engineer_certification", "fk_eng_cert_continuity_group");
             assertForeignKeyExists(statement, "t_training_enrollment_expense", "fk_enroll_expense_request");
-            String expenseTableDdl;
-            try (ResultSet resultSet = statement.executeQuery("SHOW CREATE TABLE t_expense_request")) {
-                assertTrue(resultSet.next());
-                expenseTableDdl = resultSet.getString(2);
-            }
-            assertTrue(expenseTableDdl.contains("研修費"), "既存ExpenseRequestの研修費カテゴリが許可されること");
+            // V288で chk_expense_category を撤去し m_gl_expense_category マスタへ移行
+            assertEquals(1, queryInt(statement,
+                    "SELECT COUNT(*) FROM m_gl_expense_category WHERE category_code='研修費' AND enabled=1"),
+                    "既存ExpenseRequestの研修費カテゴリがマスタに存在すること");
 
             assertEquals(1, queryInt(statement,
                     "SELECT COUNT(*) FROM m_document_type WHERE code='CERTIFICATION_EVIDENCE'"),

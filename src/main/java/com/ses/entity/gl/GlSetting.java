@@ -21,12 +21,16 @@ public class GlSetting {
     private Long legalEntityId;
     private LocalDate effectiveFrom;
     private LocalDate bookkeepingStartDate;
+    /** 自動仕訳開始日（NULL時は bookkeepingStartDate を使用） */
+    private LocalDate autoPostingStartDate;
     /** EXCLUSIVE（税抜経理） / INCLUSIVE（税込経理） */
     private String taxAccountingMethod;
     /** TAXABLE（課税事業者） / EXEMPT（免税事業者） */
     private String taxPayerType;
     /** GENERAL（一般課税のみ） */
     private String taxCalculationMethod;
+    /** 少額特例（税込1万円未満・〜2029-09-30）適用可否（1=可 / 0=不可） */
+    private Integer smallAmountExceptionEnabled;
     /** DOWN / HALF_UP / UP */
     private String taxRoundingMode;
     /** 通常業務処理サイクル（月、1〜2、既定2） */

@@ -246,7 +246,9 @@ public class GlEntryServiceImpl implements GlEntryService {
                 lineRequests,
                 null,
                 enteredBy,
-                enteredByName
+                enteredByName,
+                scopeService.currentUserId(),
+                scopeService.currentUserName()
         );
 
         // 下書き添付を確定仕訳へ引き継ぐ
@@ -289,9 +291,136 @@ public class GlEntryServiceImpl implements GlEntryService {
                 request.getLines(),
                 null,
                 scopeService.currentUserId(),
+                scopeService.currentUserName(),
+                scopeService.currentUserId(),
                 scopeService.currentUserName()
         );
         return toEntryView(tenantId, entry);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlEntry postAutoEntry(AutoEntryCommand command) {
+        String actorName = resolveUserName(command.actorId(),
+                command.actorName() != null && !command.actorName().isBlank() ? command.actorName() : "system");
+        return postInternal(
+                command.tenantId(),
+                command.legalEntityId(),
+                command.transactionDate(),
+                command.entryType() == null || command.entryType().isBlank() ? "NORMAL" : command.entryType(),
+                command.summary(),
+                command.sourceType(),
+                command.sourceId(),
+                command.sourceEvent(),
+                null,
+                null,
+                null,
+                null,
+                command.priorMonthFlag(),
+                command.reason(),
+                null,
+                command.lines(),
+                null,
+                command.actorId(),
+                actorName,
+                command.actorId(),
+                actorName
+        );
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlEntry reverseAutoEntry(String tenantId, Long legalEntityId, Long originalEntryId,
+                                    String sourceType, Long sourceId, String sourceEvent,
+                                    LocalDate requestedDate, String reason,
+                                    Long actorId, String actorName) {
+        GlEntry original = entryMapper.selectById(originalEntryId);
+        if (original == null || !Objects.equals(tenantId, original.getTenantId())
+                || !Objects.equals(legalEntityId, original.getLegalEntityId())) {
+            throw BusinessException.of(404, "error.gl.entry.notFound");
+        }
+        if ("REVERSAL".equals(original.getEntryType())) {
+            throw BusinessException.of(409, "error.gl.entry.cannotReverseReversal");
+        }
+        if (entryMapper.findReversalId(tenantId, originalEntryId) != null) {
+            throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
+        }
+        String resolvedName = resolveUserName(actorId,
+                actorName != null && !actorName.isBlank() ? actorName : "system");
+        return createReversalInternal(tenantId, legalEntityId, original, requestedDate, reason,
+                sourceType, sourceId, sourceEvent, actorId, resolvedName);
+    }
+
+    @Override
+    public List<Long> findActiveEntryIdsBySource(String tenantId, Long legalEntityId,
+                                                 String sourceType, Long sourceId, List<String> sourceEvents) {
+        LambdaQueryWrapper<GlEntry> w = new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .eq(GlEntry::getLegalEntityId, legalEntityId)
+                .eq(GlEntry::getSourceType, sourceType)
+                .eq(GlEntry::getSourceId, sourceId)
+                .ne(GlEntry::getEntryType, "REVERSAL")
+                .orderByDesc(GlEntry::getId);
+        if (sourceEvents != null && !sourceEvents.isEmpty()) {
+            w.in(GlEntry::getSourceEvent, sourceEvents);
+        }
+        List<GlEntry> entries = entryMapper.selectList(w);
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = entries.stream().map(GlEntry::getId).toList();
+        List<Long> reversed = entryMapper.selectReversedTargetIdsForUpdate(tenantId, ids);
+        Set<Long> reversedSet = reversed == null ? Set.of() : new HashSet<>(reversed);
+        return ids.stream().filter(id -> !reversedSet.contains(id)).toList();
+    }
+
+    @Override
+    public List<GlEntry> findActiveEntriesBySourceEvent(String tenantId, Long legalEntityId,
+                                                        String sourceType, String sourceEvent) {
+        if (sourceEvent == null || sourceEvent.isBlank()) {
+            return List.of();
+        }
+        List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .eq(GlEntry::getLegalEntityId, legalEntityId)
+                .eq(GlEntry::getSourceType, sourceType)
+                .eq(GlEntry::getSourceEvent, sourceEvent)
+                .ne(GlEntry::getEntryType, "REVERSAL")
+                .orderByDesc(GlEntry::getId));
+        return filterUnreversed(tenantId, entries);
+    }
+
+    @Override
+    public List<GlEntry> findActiveEntriesBySourceEventPrefix(String tenantId, Long legalEntityId,
+                                                              String sourceType, String sourceEventPrefix) {
+        if (sourceEventPrefix == null || sourceEventPrefix.isBlank()) {
+            return List.of();
+        }
+        List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .eq(GlEntry::getLegalEntityId, legalEntityId)
+                .eq(GlEntry::getSourceType, sourceType)
+                .likeRight(GlEntry::getSourceEvent, sourceEventPrefix)
+                .ne(GlEntry::getEntryType, "REVERSAL")
+                .orderByDesc(GlEntry::getId));
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        // LIKE ワイルドカード衝突を防ぐため Java 側でも接頭辞完全一致を確認する
+        List<GlEntry> exact = entries.stream()
+                .filter(e -> e.getSourceEvent() != null && e.getSourceEvent().startsWith(sourceEventPrefix))
+                .toList();
+        return filterUnreversed(tenantId, exact);
+    }
+
+    private List<GlEntry> filterUnreversed(String tenantId, List<GlEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = entries.stream().map(GlEntry::getId).toList();
+        List<Long> reversed = entryMapper.selectReversedTargetIdsForUpdate(tenantId, ids);
+        Set<Long> reversedSet = reversed == null ? Set.of() : new HashSet<>(reversed);
+        return entries.stream().filter(e -> !reversedSet.contains(e.getId())).toList();
     }
 
     @Override
@@ -332,7 +461,8 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
         GlEntry reversal = createReversalInternal(tenantId, entityId, original,
-                request.getReversalDate(), request.getReason().trim());
+                request.getReversalDate(), request.getReason().trim(),
+                "MANUAL", null, null, scopeService.currentUserId(), scopeService.currentUserName());
         return toEntryView(tenantId, reversal);
     }
 
@@ -350,7 +480,8 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
         GlEntry reversal = createReversalInternal(tenantId, entityId, original,
-                request.getReversalDate(), request.getReason().trim());
+                request.getReversalDate(), request.getReason().trim(),
+                "MANUAL", null, null, scopeService.currentUserId(), scopeService.currentUserName());
         GlEntry corrected = postInternal(
                 tenantId,
                 entityId,
@@ -370,6 +501,8 @@ public class GlEntryServiceImpl implements GlEntryService {
                 request.getCorrectedLines(),
                 null,
                 scopeService.currentUserId(),
+                scopeService.currentUserName(),
+                scopeService.currentUserId(),
                 scopeService.currentUserName()
         );
         return toEntryView(tenantId, corrected);
@@ -385,7 +518,9 @@ public class GlEntryServiceImpl implements GlEntryService {
     }
 
     private GlEntry createReversalInternal(String tenantId, Long entityId, GlEntry original,
-                                           LocalDate requestedDate, String reason) {
+                                           LocalDate requestedDate, String reason,
+                                           String sourceType, Long sourceId, String sourceEvent,
+                                           Long actorId, String actorName) {
         boolean origMonthOpen = periodClosingService.isMonthOpen(tenantId, entityId, original.getTransactionDate());
         LocalDate reversalDate;
         int priorMonthFlag = 0;
@@ -434,9 +569,9 @@ public class GlEntryServiceImpl implements GlEntryService {
                     reversalDate,
                     "REVERSAL",
                     "【取消】" + original.getSummary(),
-                    "MANUAL",
-                    null,
-                    null,
+                    sourceType,
+                    sourceId,
+                    sourceEvent,
                     original.getId(),
                     null,
                     original.getId(),
@@ -446,8 +581,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                     null,
                     null,
                     snapshotReversedLines,
-                    scopeService.currentUserId(),
-                    scopeService.currentUserName()
+                    actorId,
+                    actorName,
+                    actorId,
+                    actorName
             );
         } catch (DuplicateKeyException ex) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
@@ -484,7 +621,9 @@ public class GlEntryServiceImpl implements GlEntryService {
                                  List<LineRequest> lineRequests,
                                  List<GlLine> snapshotLines,
                                  Long enteredBy,
-                                 String enteredByName) {
+                                 String enteredByName,
+                                 Long confirmedBy,
+                                 String confirmedByName) {
         boolean useSnapshots = snapshotLines != null;
         int lineCount = useSnapshots ? snapshotLines.size() : (lineRequests == null ? 0 : lineRequests.size());
         if (lineCount < 2) {
@@ -605,8 +744,8 @@ public class GlEntryServiceImpl implements GlEntryService {
         // entered_at は DB の DEFAULT CURRENT_TIMESTAMP(3) に任せる（低: 入力時刻はDB時刻）
         entry.setEnteredBy(enteredBy);
         entry.setEnteredByName(enteredByName);
-        entry.setConfirmedBy(scopeService.currentUserId());
-        entry.setConfirmedByName(scopeService.currentUserName());
+        entry.setConfirmedBy(confirmedBy);
+        entry.setConfirmedByName(confirmedByName);
         entry.setSummary(summary);
         entry.setEntryType(entryType);
         entry.setSourceType(sourceType);

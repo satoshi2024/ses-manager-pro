@@ -76,6 +76,7 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div id="myExpensePageFlags" class="d-none" th:data-gl-enabled="${glEnabled}"></div>
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-receipt me-2 text-primary"></i><th:block th:text="#{my.expense.title}">経費申請</th:block></h2>
         <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#expenseModal">
@@ -169,7 +170,7 @@
 
     <!-- 経費登録/編集モーダル -->
     <div class="modal fade" id="expenseModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold" id="expenseModalTitle"><i class="bi bi-receipt me-2 text-accent-blue"></i><th:block th:text="#{my.expense.new}">経費を登録</th:block></h5>
@@ -197,6 +198,25 @@
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{my.expense.description}" for="expense-description">理由</label>
                             <textarea id="expense-description" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" maxlength="1000"></textarea>
+                        </div>
+                        <div id="myExpenseReceiptMetaWrap" th:classappend="${glEnabled} ? '' : 'd-none'">
+                            <div class="mb-3">
+                                <label class="form-label text-muted small" for="expense-counterparty" th:text="#{my.expense.field.counterparty}">支払先のお店・会社名（任意）</label>
+                                <input type="text" id="expense-counterparty" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label text-muted small" for="expense-has-reg" th:text="#{my.expense.field.hasInvoiceReg}">領収書に T で始まる番号がありますか？</label>
+                                <select id="expense-has-reg" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                    <option value="" th:text="#{my.expense.field.hasInvoiceRegUnknown}">わからない</option>
+                                    <option value="1" th:text="#{my.expense.field.hasInvoiceRegYes}">ある</option>
+                                    <option value="0" th:text="#{my.expense.field.hasInvoiceRegNo}">ない</option>
+                                </select>
+                            </div>
+                            <div class="mb-3 d-none" id="expense-reg-no-wrap">
+                                <label class="form-label text-muted small" for="expense-reg-no" th:text="#{my.expense.field.invoiceRegNo}">T で始まる番号（T+13桁）</label>
+                                <input type="text" id="expense-reg-no" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="14" th:placeholder="#{bpCompany.placeholder.invoiceNumber}">
+                            </div>
+                            <div id="expense-transit-hint" class="alert alert-info py-2 small d-none" th:text="#{my.expense.hint.transitOver30k}">30,000円以上の交通費は、領収書に T で始まる番号があるか確認してください。</div>
                         </div>
                     </form>
                 </div>

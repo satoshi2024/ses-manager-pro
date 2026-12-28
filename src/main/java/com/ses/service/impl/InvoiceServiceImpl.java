@@ -101,6 +101,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired(required = false)
     private com.ses.service.gl.GlPeriodClosingService glPeriodClosingService;
 
+    /** 自動仕訳エンジン（#1570 / #1571）。機能スイッチOFF時は何もしない。 */
+    @Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+
+    /** 振込先口座（入金時の既定口座補完・検証用。#1570）。 */
+    @Autowired(required = false)
+    private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
+
+    @Autowired(required = false)
+    private com.ses.mapper.ContractMapper contractMapper;
+
     @Autowired
     private com.ses.service.security.DataScopeService dataScopeService;
 
@@ -476,6 +487,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             List<InvoicePayment> payments = invoicePaymentMapper.selectList(
                     new QueryWrapper<InvoicePayment>()
                             .eq("invoice_id", original.getId())
+                            .eq("cancelled_flag", 0)
                             .orderByAsc("paid_date", "id"));
             if (payments == null) {
                 continue;
@@ -499,7 +511,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 String note = "全額返還に伴う入金振替（振替元: "
                         + (original.getInvoiceNo() == null ? original.getId() : original.getInvoiceNo())
                         + "）";
-                if (moveValue.compareTo(value) == 0) {
+                boolean isPartialTransfer = moveValue.compareTo(value) != 0;
+                Long remainderPaymentId = null;
+                BigDecimal movedFee = fee;
+                BigDecimal movedAmount = amount;
+                BigDecimal remAmount = BigDecimal.ZERO;
+                BigDecimal remFee = BigDecimal.ZERO;
+                if (!isPartialTransfer) {
                     invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
                             .eq("id", payment.getId())
                             .set("invoice_id", newInvoice.getId())
@@ -507,23 +525,51 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 } else {
                     // 一部振替: 既存行を振替分として新請求書へ移し、残りを原請求書へ
                     // 新規行で残す（銀行入金明細の消込は既存行＝振替分に付いたまま）。
-                    BigDecimal movedFee = fee.min(moveValue);
-                    BigDecimal movedAmount = moveValue.subtract(movedFee);
+                    movedFee = fee.min(moveValue);
+                    movedAmount = moveValue.subtract(movedFee);
+                    remAmount = amount.subtract(movedAmount);
+                    remFee = fee.subtract(movedFee);
                     InvoicePayment remainder = new InvoicePayment();
                     remainder.setInvoiceId(original.getId());
+                    remainder.setBankAccountId(payment.getBankAccountId());
+                    remainder.setCancelledFlag(0);
                     remainder.setPaidDate(payment.getPaidDate());
-                    remainder.setAmount(amount.subtract(movedAmount));
-                    remainder.setFee(fee.subtract(movedFee));
+                    remainder.setAmount(remAmount);
+                    remainder.setFee(remFee);
+                    remainder.setTransferSourcePaymentId(payment.getId());
                     remainder.setRemarks(appendPaymentNote(payment.getRemarks(),
                             "全額返還後の再請求へ一部振替した残額（振替先: "
                                     + newInvoice.getInvoiceNo() + "）"));
                     invoicePaymentMapper.insert(remainder);
+                    remainderPaymentId = remainder.getId();
                     invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
                             .eq("id", payment.getId())
                             .set("invoice_id", newInvoice.getId())
                             .set("amount", movedAmount)
                             .set("fee", movedFee)
                             .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
+                }
+                // #1570 高2 / 中1: 自動仕訳へ請求書間の入金振替（一部振替時は分割再計上情報を含む）を記録する
+                if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+                    String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+                    String payload = "{\"paymentId\":" + payment.getId()
+                            + ",\"oldInvoiceId\":" + original.getId()
+                            + ",\"newInvoiceId\":" + newInvoice.getId()
+                            + ",\"amount\":\"" + moveValue.toPlainString() + "\""
+                            + ",\"movedAmount\":\"" + movedAmount.toPlainString() + "\""
+                            + ",\"movedFee\":\"" + movedFee.toPlainString() + "\""
+                            + ",\"remAmount\":\"" + remAmount.toPlainString() + "\""
+                            + ",\"remFee\":\"" + remFee.toPlainString() + "\""
+                            + ",\"bankAccountId\":" + (payment.getBankAccountId() == null ? "null" : payment.getBankAccountId())
+                            + ",\"isPartial\":" + isPartialTransfer
+                            + ",\"remainderPaymentId\":" + (remainderPaymentId == null ? "null" : remainderPaymentId)
+                            + ",\"transferDate\":\"" + (payment.getPaidDate() == null ? "" : payment.getPaidDate()) + "\"}";
+                    glAutoPostingService.enqueue(tenantId, newInvoice.getLegalEntityId(),
+                            com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER,
+                            newInvoice.getId(),
+                            "XFER:" + payment.getId() + ":" + original.getId(),
+                            payment.getPaidDate(), payload,
+                            com.ses.common.util.SecurityUtils.currentUserId());
                 }
                 if (bankDepositMapper != null) {
                     bankDepositMapper.update(null,
@@ -1062,6 +1108,28 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // Mockito/H2を含む読み取りスナップショットとの二重読込を避け、ロック中の
         // 行に対する検証済み更新を維持する。
         updateLoadedInvoice(invoice);
+        // #1570: 自動仕訳の依頼を記録（送付済=計上、送付取消=反対仕訳。スイッチOFF時はno-op）
+        if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+            Long actorId = com.ses.common.util.SecurityUtils.currentUserId();
+            boolean isReturn = "RETURN".equals(invoice.getInvoiceType());
+            if ("送付済".equals(status)) {
+                glAutoPostingService.enqueue(tenantId, invoice.getLegalEntityId(),
+                        isReturn ? com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_RETURN
+                                : com.ses.service.gl.GlAutoPostingService.SRC_INVOICE,
+                        invoice.getId(),
+                        isReturn ? com.ses.service.gl.GlAutoPostingService.EVT_INVOICE_RETURN_SENT
+                                : com.ses.service.gl.GlAutoPostingService.EVT_INVOICE_SENT,
+                        invoice.getIssuedDate(), null, actorId);
+            } else if ("未送付".equals(status) && "送付済".equals(oldStatus)) {
+                glAutoPostingService.enqueue(tenantId, invoice.getLegalEntityId(),
+                        isReturn ? com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_RETURN
+                                : com.ses.service.gl.GlAutoPostingService.SRC_INVOICE,
+                        invoice.getId(),
+                        com.ses.service.gl.GlAutoPostingService.EVT_INVOICE_UNSENT,
+                        invoice.getIssuedDate(), null, actorId);
+            }
+        }
         // R4.1: 請求書の公開（送付済）を顧客portal組織へ通知（失敗は業務を妨げない）
         if ("送付済".equals(status) && invoice.getCustomerId() != null) {
             com.ses.service.portal.PortalNotificationService notification =
@@ -1129,21 +1197,61 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of("error.invoice.overPayment");
         }
 
+        Long resolvedBankAccountId = resolvePaymentBankAccountId(invoice.getLegalEntityId(), request.getBankAccountId());
         InvoicePayment payment = new InvoicePayment();
         payment.setInvoiceId(invoiceId);
         payment.setAmount(request.getAmount());
         payment.setFee(fee);
+        payment.setBankAccountId(resolvedBankAccountId);
         payment.setPaidDate(request.getPaidDate());
         payment.setRemarks(request.getRemarks());
+        payment.setCancelledFlag(0);
         invoicePaymentMapper.insert(payment);
 
         recalcPaymentStatus(invoice);
+        // #1570: 入金仕訳依頼（スイッチOFF時はno-op）
+        if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+            glAutoPostingService.enqueue(tenantId, invoice.getLegalEntityId(),
+                    com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT,
+                    payment.getId(),
+                    com.ses.service.gl.GlAutoPostingService.EVT_INVOICE_PAYMENT_RECEIVED,
+                    payment.getPaidDate(), null, com.ses.common.util.SecurityUtils.currentUserId());
+        }
         return mapToResponse(payment);
+    }
+
+    private Long resolvePaymentBankAccountId(Long legalEntityId, Long requestedId) {
+        if (issuerBankAccountMapper == null) {
+            return requestedId;
+        }
+        if (requestedId != null) {
+            com.ses.entity.IssuerBankAccount account = issuerBankAccountMapper.selectById(requestedId);
+            if (account == null || (legalEntityId != null && !Objects.equals(legalEntityId, account.getLegalEntityId()))) {
+                throw BusinessException.of(400, "error.common.invalidParameter");
+            }
+            return account.getId();
+        }
+        if (legalEntityId == null) {
+            return null;
+        }
+        com.ses.entity.IssuerBankAccount def = issuerBankAccountMapper.selectOne(
+                new QueryWrapper<com.ses.entity.IssuerBankAccount>()
+                        .eq("legal_entity_id", legalEntityId)
+                        .eq("default_flag", 1)
+                        .last("LIMIT 1"));
+        return def == null ? null : def.getId();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public com.ses.dto.invoice.InvoicePaymentDeleteResult deletePayment(Long invoiceId, Long paymentId) {
+        return deletePayment(invoiceId, paymentId, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public com.ses.dto.invoice.InvoicePaymentDeleteResult deletePayment(Long invoiceId, Long paymentId, String reason) {
         Invoice invoice = this.baseMapper.selectOne(new QueryWrapper<Invoice>().eq("id", invoiceId).last("FOR UPDATE"));
         if (invoice == null) {
             throw BusinessException.of("error.invoice.notFound");
@@ -1157,14 +1265,37 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of("error.invoice.legacyPaidData");
         }
         InvoicePayment payment = invoicePaymentMapper.selectById(paymentId);
-        if (payment == null || !invoiceId.equals(payment.getInvoiceId())) {
+        if (payment == null || !invoiceId.equals(payment.getInvoiceId())
+                || Integer.valueOf(1).equals(payment.getCancelledFlag())) {
             throw BusinessException.of("error.invoice.paymentNotFound");
         }
         // #1569: 会計帳簿スイッチON時のみ、業務月次締めと会計の月締めの両方を検証する。
         assertPaymentMonthOpen(invoice, payment.getPaidDate());
         List<com.ses.entity.BankDeposit> releasedDeposits = releaseBankDeposit(paymentId);
-        invoicePaymentMapper.deleteById(paymentId);
+        // #1570: 消込済み入金は物理削除せず非破壊取消（履歴・証跡・仕訳逆リンクを保持）
+        String trimmedReason = reason == null || reason.isBlank() ? null : reason.trim();
+        if (trimmedReason != null && trimmedReason.length() > 300) {
+            trimmedReason = trimmedReason.substring(0, 300);
+        }
+        Long actorId = com.ses.common.util.SecurityUtils.currentUserId();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(
+                clock != null ? clock : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")));
+        invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
+                .eq("id", paymentId)
+                .eq("cancelled_flag", 0)
+                .set("cancelled_flag", 1)
+                .set("cancelled_at", now)
+                .set("cancelled_by", actorId)
+                .set("cancel_reason", trimmedReason));
         recalcPaymentStatus(invoice);
+        if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+            glAutoPostingService.enqueue(tenantId, invoice.getLegalEntityId(),
+                    com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT,
+                    paymentId,
+                    com.ses.service.gl.GlAutoPostingService.EVT_INVOICE_PAYMENT_CANCELLED,
+                    payment.getPaidDate(), null, actorId);
+        }
 
         com.ses.dto.invoice.InvoicePaymentDeleteResult result = new com.ses.dto.invoice.InvoicePaymentDeleteResult();
         result.setWarnings(releaseFreeeReconcile(invoiceId, paymentId, releasedDeposits));
@@ -1251,19 +1382,32 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      */
     @Override
     public List<InvoicePaymentResponse> listPayments(Long invoiceId) {
+        return listPayments(invoiceId, false);
+    }
+
+    @Override
+    public List<InvoicePaymentResponse> listPayments(Long invoiceId, boolean includeCancelled) {
         Invoice invoice = invoiceId == null ? null : baseMapper.selectById(invoiceId);
         if (invoice == null) {
             throw BusinessException.of(404, "error.invoice.notFound");
         }
         assertInvoiceLegalEntity(invoice);
-        return listPaymentsInternal(invoiceId);
+        return listPaymentsInternal(invoiceId, includeCancelled);
     }
 
-    /** 法人判定済みの内部経路（入金登録・削除・状態再計算など）専用。 */
+    /** 法人判定済みの内部経路（入金登録・削除・状態再計算など）専用。有効行のみ返す。 */
     private List<InvoicePaymentResponse> listPaymentsInternal(Long invoiceId) {
-        List<InvoicePayment> payments = invoicePaymentMapper.selectList(new QueryWrapper<InvoicePayment>()
-                .eq("invoice_id", invoiceId)
-                .orderByAsc("paid_date", "id"));
+        return listPaymentsInternal(invoiceId, false);
+    }
+
+    private List<InvoicePaymentResponse> listPaymentsInternal(Long invoiceId, boolean includeCancelled) {
+        QueryWrapper<InvoicePayment> qw = new QueryWrapper<InvoicePayment>()
+                .eq("invoice_id", invoiceId);
+        if (!includeCancelled) {
+            qw.eq("cancelled_flag", 0);
+        }
+        qw.orderByAsc("paid_date", "id");
+        List<InvoicePayment> payments = invoicePaymentMapper.selectList(qw);
         if (payments == null) {
             return List.of();
         }
@@ -1276,8 +1420,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         res.setInvoiceId(payment.getInvoiceId());
         res.setAmount(payment.getAmount());
         res.setFee(payment.getFee());
+        res.setBankAccountId(payment.getBankAccountId());
         res.setPaidDate(payment.getPaidDate());
         res.setRemarks(payment.getRemarks());
+        res.setCancelledFlag(payment.getCancelledFlag());
+        res.setCancelledAt(payment.getCancelledAt());
+        res.setCancelledBy(payment.getCancelledBy());
+        res.setCancelReason(payment.getCancelReason());
         return res;
     }
 
@@ -1672,6 +1821,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Override
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void changeBpPaymentStatus(Long id, String status, LocalDate paidDate) {
+        changeBpPaymentStatus(id, status, paidDate, null, null);
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void changeBpPaymentStatus(Long id, String status, LocalDate paidDate,
+                                      Long bankAccountId, BigDecimal bankTransferFee) {
         // 未来の支払日で支払済にしない。当日は可（#623。承認申請時にもadapterで同じ検証をする）。
         if ("支払済".equals(status)) {
             com.ses.common.util.DateUtils.assertDateNotFuture(paidDate, today(), "error.bpPayment.paidDateFuture");
@@ -1682,12 +1838,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of("error.invoice.bpPaymentNotFound");
         }
         
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         com.ses.entity.WorkRecord workRecord = workRecordMapper.selectByIdForTenant(
-                bpPayment.getWorkRecordId(),
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+                bpPayment.getWorkRecordId(), tenantId);
         if (workRecord != null) {
             monthlyClosingService.assertOpenForUpdate(workRecord.getWorkMonth());
         }
+        Long bpEntityId = resolveBpLegalEntityId(workRecord, tenantId);
         
         String oldStatus = bpPayment.getStatus();
         if (status.equals(oldStatus)) {
@@ -1698,14 +1855,34 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             // 未来日行を含む既存確定実績は、請求生成と同じ判定で支払済化も拒否する（#887）。
             // 未払へ戻す操作は後始末のため妨げない。
             assertNoFutureDailyRows(workRecordDailyMapper, bpPayment.getWorkRecordId(), today());
-            int updated = bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
+            LocalDate effectivePaidDate = paidDate != null ? paidDate : today();
+            if (generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+                monthlyClosingService.assertOpenForUpdate(java.time.YearMonth.from(effectivePaidDate).toString());
+                if (glPeriodClosingService != null) {
+                    glPeriodClosingService.assertMonthOpenIfEnabled(tenantId, bpEntityId, effectivePaidDate);
+                }
+            }
+            UpdateWrapper<BpPayment> uw = new UpdateWrapper<BpPayment>()
                     .eq("id", id)
                     .eq("status", oldStatus)
                     .set("status", status)
-                    .set("paid_date", paidDate != null ? paidDate : today())
-                    .setSql("version = version + 1"));
+                    .set("paid_date", effectivePaidDate)
+                    .setSql("version = version + 1");
+            if (bankAccountId != null) {
+                uw.set("paid_bank_account_id", bankAccountId);
+            }
+            if (bankTransferFee != null) {
+                uw.set("bank_transfer_fee", bankTransferFee.setScale(0, RoundingMode.DOWN));
+            }
+            int updated = bpPaymentMapper.update(null, uw);
             if (updated == 0) {
                 throw BusinessException.of("error.common.optimisticLock");
+            }
+            if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+                glAutoPostingService.enqueue(tenantId, bpEntityId,
+                        com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT,
+                        id, com.ses.service.gl.GlAutoPostingService.EVT_BP_PAID,
+                        effectivePaidDate, null, com.ses.common.util.SecurityUtils.currentUserId());
             }
             // R4.1: 支払済をBP portal組織へ通知（送信失敗は業務を妨げない）
             com.ses.service.portal.PortalNotificationService notification =
@@ -1731,9 +1908,23 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             if (updated == 0) {
                 throw BusinessException.of("error.common.optimisticLock");
             }
+            if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+                glAutoPostingService.enqueue(tenantId, bpEntityId,
+                        com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT,
+                        id, com.ses.service.gl.GlAutoPostingService.EVT_BP_PAID_CANCELLED,
+                        bpPayment.getPaidDate(), null, com.ses.common.util.SecurityUtils.currentUserId());
+            }
         } else {
             throw BusinessException.of("error.invoice.statusInvalid", status);
         }
+    }
+
+    private Long resolveBpLegalEntityId(com.ses.entity.WorkRecord workRecord, String tenantId) {
+        if (workRecord == null || workRecord.getContractId() == null || contractMapper == null) {
+            return null;
+        }
+        com.ses.entity.Contract c = contractMapper.selectByIdForTenant(workRecord.getContractId(), tenantId);
+        return c == null ? null : c.getLegalEntityId();
     }
 
     @Override
@@ -2798,7 +2989,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
             BigDecimal paidTotal = BigDecimal.ZERO;
             List<InvoicePayment> payments = invoicePaymentMapper.selectList(
-                    new QueryWrapper<InvoicePayment>().eq("invoice_id", id));
+                    new QueryWrapper<InvoicePayment>()
+                            .eq("invoice_id", id)
+                            .eq("cancelled_flag", 0));
             for (InvoicePayment p : payments) {
                 paidTotal = paidTotal.add(p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO)
                         .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);

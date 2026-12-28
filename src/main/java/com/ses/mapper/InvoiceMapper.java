@@ -197,6 +197,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         LEFT JOIN (
             SELECT invoice_id, SUM(amount + fee) AS paid_total
             FROM t_invoice_payment
+            WHERE cancelled_flag = 0
             GROUP BY invoice_id
         ) p ON p.invoice_id = i.id
         LEFT JOIN (
@@ -280,6 +281,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         LEFT JOIN (
             SELECT invoice_id, SUM(amount + fee) AS paid_total
             FROM t_invoice_payment
+            WHERE cancelled_flag = 0
             GROUP BY invoice_id
         ) p ON p.invoice_id = i.id
         LEFT JOIN (
@@ -707,6 +709,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         LEFT JOIN (
             SELECT invoice_id, SUM(amount + fee) AS paid_total
             FROM t_invoice_payment
+            WHERE cancelled_flag = 0
             GROUP BY invoice_id
         ) p ON p.invoice_id = i.id
         LEFT JOIN (

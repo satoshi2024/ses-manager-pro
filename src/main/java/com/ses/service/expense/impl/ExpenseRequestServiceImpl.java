@@ -87,6 +87,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.MonthlyClosingService monthlyClosingService;
 
+    /** 振込元口座の法人所属検証（スイッチON時のみ使用）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
+
     /** 学習計画費用の由来判定（計画側の expense_request_id 参照、#645）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LearningPlanMapper learningPlanMapper;
@@ -101,6 +105,16 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.MenuAccessService menuAccessService;
+
+    /** 自社向け会計帳簿（#1572）。スイッチOFF時は従来カテゴリー・従来動作のまま。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlPeriodClosingService glPeriodClosingService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.GlExpenseCategoryMapper glExpenseCategoryMapper;
 
     // ----------------------------------------------------------------
     // 本人
@@ -136,8 +150,12 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     private ExpenseRequestDto createDraft(Long engineerId, ExpenseDraftCommand command, boolean planned) {
-        validateDraft(command, planned);
+        validateDraft(engineerId, command, planned);
         assertOpenForExpenseDate(command.expenseDate());
+        String ledgerReason = trimToNull(command.ledgerOnlyReason());
+        if (ledgerReason == null && CATEGORY_TRANSPORT.equals(command.category())) {
+            ledgerReason = com.ses.service.gl.GlExpenseTaxResolver.REASON_PUBLIC_TRANSIT;
+        }
         ExpenseRequest expense = ExpenseRequest.builder()
                 .engineerId(engineerId)
                 .expenseDate(command.expenseDate())
@@ -146,6 +164,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .customerId(command.customerId())
                 .projectId(command.projectId())
                 .description(trimToNull(command.description()))
+                .counterpartyName(trimToNull(command.counterpartyName()))
+                .invoiceRegNo(normalizeRegNo(command.invoiceRegNo()))
+                .hasInvoiceReg(command.hasInvoiceReg())
+                .ledgerOnlyReason(ledgerReason)
                 .status(STATUS_DRAFT)
                 .version(0)
                 .build();
@@ -156,7 +178,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto updateDraft(Long engineerId, Long id, ExpenseDraftCommand command) {
-        validateDraft(command, false);
+        validateDraft(engineerId, command, false);
         ExpenseRequest expense = requireOwned(engineerId, id);
         // #645: 学習計画の費用は計画が正本。却下・取下げ後も本人編集で下書きへ戻すと
         // 計画金額と脱同期し、計画の再提出（新しい計画）と二重に申請できてしまう。
@@ -177,6 +199,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         assertOpenForExpenseDate(expense.getExpenseDate());
         assertOpenForExpenseDate(command.expenseDate());
         int version = value(expense.getVersion());
+        String ledgerReason = trimToNull(command.ledgerOnlyReason());
+        if (ledgerReason == null && CATEGORY_TRANSPORT.equals(command.category())) {
+            ledgerReason = com.ses.service.gl.GlExpenseTaxResolver.REASON_PUBLIC_TRANSIT;
+        }
         UpdateWrapper<ExpenseRequest> update = new UpdateWrapper<ExpenseRequest>()
                 .eq("id", id)
                 .eq("status", expense.getStatus())
@@ -188,6 +214,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .set("customer_id", command.customerId())
                 .set("project_id", command.projectId())
                 .set("description", trimToNull(command.description()))
+                .set("counterparty_name", trimToNull(command.counterpartyName()))
+                .set("invoice_reg_no", normalizeRegNo(command.invoiceRegNo()))
+                .set("has_invoice_reg", command.hasInvoiceReg())
+                .set("ledger_only_reason", ledgerReason)
                 .set("version", version + 1)
                 .set("updated_at", LocalDateTime.now(clock));
         if (terminalApproval) {
@@ -498,24 +528,63 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto markPaid(Long id) {
+        return markPaid(id, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto markPaid(Long id, LocalDate paidDate, Long bankAccountId) {
         ExpenseRequest expense = require(id);
         assertManagementScope(expense.getEngineerId());
         if (!STATUS_ACCOUNTING_SENT.equals(expense.getStatus())) {
             throw BusinessException.of(400, "error.expense.invalidTransition",
                     expense.getStatus(), STATUS_PAID);
         }
-        assertOpenForExpenseDate(expense.getExpenseDate());
+        boolean glEnabled = generalLedgerProperties != null && generalLedgerProperties.isEnabled();
+        LocalDate effectivePaidDate = paidDate != null ? paidDate : LocalDate.now(clock);
+        if (glEnabled) {
+            com.ses.common.util.DateUtils.assertDateNotFuture(effectivePaidDate, LocalDate.now(clock),
+                    "error.invoice.paymentDateFuture");
+            assertOpenForExpenseDate(effectivePaidDate);
+            if (glPeriodClosingService != null) {
+                String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+                Engineer eng = expense.getEngineerId() == null ? null : engineerMapper.selectByIdForTenant(expense.getEngineerId(), tenantId);
+                Long entityId = eng == null ? null : eng.getLegalEntityId();
+                glPeriodClosingService.assertMonthOpenIfEnabled(tenantId, entityId, effectivePaidDate);
+                if (bankAccountId != null && issuerBankAccountMapper != null) {
+                    com.ses.entity.IssuerBankAccount ba = issuerBankAccountMapper.selectById(bankAccountId);
+                    if (ba == null || !Objects.equals(entityId, ba.getLegalEntityId())) {
+                        throw BusinessException.of(400, "error.gl.bankAccount.invalid");
+                    }
+                }
+            }
+        } else {
+            assertOpenForExpenseDate(expense.getExpenseDate());
+        }
         int version = value(expense.getVersion());
-        int updated = expenseRequestMapper.update(null, new UpdateWrapper<ExpenseRequest>()
+        UpdateWrapper<ExpenseRequest> uw = new UpdateWrapper<ExpenseRequest>()
                 .eq("id", id)
                 .eq("status", STATUS_ACCOUNTING_SENT)
                 .eq("version", version)
                 .set("status", STATUS_PAID)
                 .set("paid_at", LocalDateTime.now(clock))
+                .set("paid_date", effectivePaidDate)
                 .set("version", version + 1)
-                .set("updated_at", LocalDateTime.now(clock)));
+                .set("updated_at", LocalDateTime.now(clock));
+        if (bankAccountId != null) {
+            uw.set("paid_bank_account_id", bankAccountId);
+        }
+        int updated = expenseRequestMapper.update(null, uw);
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        if (glEnabled && glAutoPostingService != null) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+            Engineer eng = expense.getEngineerId() == null ? null : engineerMapper.selectByIdForTenant(expense.getEngineerId(), tenantId);
+            glAutoPostingService.enqueue(tenantId, eng == null ? null : eng.getLegalEntityId(),
+                    com.ses.service.gl.GlAutoPostingService.SRC_EXPENSE_REQUEST, id,
+                    com.ses.service.gl.GlAutoPostingService.EVT_EXPENSE_PAID,
+                    effectivePaidDate, null, SecurityUtils.currentUserId());
         }
         notifyPaid(expense);
         return toManagementDto(require(id));
@@ -525,17 +594,48 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     // 内部
     // ----------------------------------------------------------------
 
-    private void validateDraft(ExpenseDraftCommand command, boolean planned) {
+    private void validateDraft(Long engineerId, ExpenseDraftCommand command, boolean planned) {
         if (command == null || command.expenseDate() == null) {
             throw BusinessException.of(400, "error.expense.dateRequired");
         }
-        if (command.category() == null || !CATEGORIES.contains(command.category())) {
+        if (command.category() == null || !isAllowedCategory(engineerId, command.category())) {
             throw BusinessException.of(400, "error.expense.invalidCategory");
+        }
+        String regNo = normalizeRegNo(command.invoiceRegNo());
+        if (regNo != null && !regNo.matches("^T[0-9]{13}$")) {
+            throw BusinessException.of(400, "error.bpCompany.validation.invoiceRegistrationNumberInvalid");
         }
         validateDateAndAmount(command.expenseDate(), command.amount(), planned);
         if (command.description() != null && command.description().length() > MAX_DESCRIPTION_LENGTH) {
             throw BusinessException.of(400, "error.expense.descriptionTooLong");
         }
+    }
+
+    private boolean isAllowedCategory(Long engineerId, String category) {
+        if (CATEGORIES.contains(category)) {
+            return true;
+        }
+        if (generalLedgerProperties == null || !generalLedgerProperties.isEnabled() || glExpenseCategoryMapper == null) {
+            return false;
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Long entityId = 0L;
+        if (engineerId != null) {
+            Engineer eng = engineerMapper.selectByIdForTenant(engineerId, tenantId);
+            if (eng != null && eng.getLegalEntityId() != null) {
+                entityId = eng.getLegalEntityId();
+            }
+        }
+        return glExpenseCategoryMapper.resolve(tenantId, entityId, category) != null;
+    }
+
+    private static String normalizeRegNo(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+                .trim().toUpperCase(java.util.Locale.ROOT);
+        return normalized.isEmpty() ? null : normalized;
     }
 
     private void validateDateAndAmount(LocalDate expenseDate, BigDecimal amount, boolean planned) {
@@ -809,7 +909,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 expense.getApprovalRequestId(),
                 approval == null ? null : approval.getStatus(), expense.getPaidAt(),
                 expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName,
-                approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable);
+                approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable,
+                expense.getCounterpartyName(), expense.getInvoiceRegNo(), expense.getHasInvoiceReg(),
+                expense.getTaxCode(), expense.getTaxAmount(), expense.getLedgerOnlyReason(),
+                expense.getExpenseAccountCode(), expense.getPaidDate(), expense.getPaidBankAccountId());
     }
 
     /**

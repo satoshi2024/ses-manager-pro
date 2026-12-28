@@ -29,6 +29,11 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
             + " WHERE b.id = #{id} AND b.deleted_flag = 0")
     BpPayment selectByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
+    /** BP税確定更新用: 現在tenantのBP支払だけをFOR UPDATEで1件取得する（他tenant行の更新防止）。 */
+    @Select("SELECT b.* FROM t_bp_payment b" + TENANT_OWNERSHIP_JOIN
+            + " WHERE b.id = #{id} AND b.deleted_flag = 0 FOR UPDATE")
+    BpPayment selectByIdForTenantForUpdate(@Param("id") Long id, @Param("tenantId") String tenantId);
+
     /**
      * 会計・支払連携の送信候補: 現在tenantの送信可能なBP支払（新しい順）。
      * 「支払済」も候補に出す（#1178。先に支払済みにした分の後送り用）。ただし送信済みの
@@ -109,6 +114,19 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
             e.full_name AS engineerName,
             p.project_name AS projectName,
             b.amount AS amount,
+            b.tax_rate AS taxRate,
+            b.tax_amount AS taxAmount,
+            b.tax_inclusive_amount AS taxInclusiveAmount,
+            b.tax_confirmed_flag AS taxConfirmedFlag,
+            b.tax_amount_from_invoice AS taxAmountFromInvoice,
+            b.service_end_date AS serviceEndDate,
+            b.invoice_reg_no_snapshot AS invoiceRegNoSnapshot,
+            b.invoice_registered_flag AS invoiceRegisteredFlag,
+            b.deductible_ratio AS deductibleRatio,
+            b.transitional_measure_flag AS transitionalMeasureFlag,
+            b.company_bears_payment_flag AS companyBearsPaymentFlag,
+            b.paid_bank_account_id AS paidBankAccountId,
+            b.bank_transfer_fee AS bankTransferFee,
             b.status AS status,
             b.paid_date AS paidDate,
             b.layer_order AS layerOrder,
@@ -143,6 +161,19 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
             e.full_name AS engineerName,
             p.project_name AS projectName,
             b.amount AS amount,
+            b.tax_rate AS taxRate,
+            b.tax_amount AS taxAmount,
+            b.tax_inclusive_amount AS taxInclusiveAmount,
+            b.tax_confirmed_flag AS taxConfirmedFlag,
+            b.tax_amount_from_invoice AS taxAmountFromInvoice,
+            b.service_end_date AS serviceEndDate,
+            b.invoice_reg_no_snapshot AS invoiceRegNoSnapshot,
+            b.invoice_registered_flag AS invoiceRegisteredFlag,
+            b.deductible_ratio AS deductibleRatio,
+            b.transitional_measure_flag AS transitionalMeasureFlag,
+            b.company_bears_payment_flag AS companyBearsPaymentFlag,
+            b.paid_bank_account_id AS paidBankAccountId,
+            b.bank_transfer_fee AS bankTransferFee,
             b.status AS status,
             b.paid_date AS paidDate,
             b.layer_order AS layerOrder,
@@ -173,7 +204,21 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
         <script>
         SELECT b.id AS id, b.work_record_id AS workRecordId, w.work_month AS workMonth,
                e.full_name AS engineerName, p.project_name AS projectName,
-               b.amount AS amount, b.status AS status, b.paid_date AS paidDate,
+               b.amount AS amount,
+               b.tax_rate AS taxRate,
+               b.tax_amount AS taxAmount,
+               b.tax_inclusive_amount AS taxInclusiveAmount,
+               b.tax_confirmed_flag AS taxConfirmedFlag,
+               b.tax_amount_from_invoice AS taxAmountFromInvoice,
+               b.service_end_date AS serviceEndDate,
+               b.invoice_reg_no_snapshot AS invoiceRegNoSnapshot,
+               b.invoice_registered_flag AS invoiceRegisteredFlag,
+               b.deductible_ratio AS deductibleRatio,
+               b.transitional_measure_flag AS transitionalMeasureFlag,
+               b.company_bears_payment_flag AS companyBearsPaymentFlag,
+               b.paid_bank_account_id AS paidBankAccountId,
+               b.bank_transfer_fee AS bankTransferFee,
+               b.status AS status, b.paid_date AS paidDate,
                b.layer_order AS layerOrder, b.payee_company_name AS payeeCompanyName,
                b.parent_payment_id AS parentPaymentId
         FROM t_bp_payment b
@@ -226,7 +271,21 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
         <script>
         SELECT b.id AS id, b.work_record_id AS workRecordId, w.work_month AS workMonth,
                e.full_name AS engineerName, p.project_name AS projectName,
-               b.amount AS amount, b.status AS status, b.paid_date AS paidDate,
+               b.amount AS amount,
+               b.tax_rate AS taxRate,
+               b.tax_amount AS taxAmount,
+               b.tax_inclusive_amount AS taxInclusiveAmount,
+               b.tax_confirmed_flag AS taxConfirmedFlag,
+               b.tax_amount_from_invoice AS taxAmountFromInvoice,
+               b.service_end_date AS serviceEndDate,
+               b.invoice_reg_no_snapshot AS invoiceRegNoSnapshot,
+               b.invoice_registered_flag AS invoiceRegisteredFlag,
+               b.deductible_ratio AS deductibleRatio,
+               b.transitional_measure_flag AS transitionalMeasureFlag,
+               b.company_bears_payment_flag AS companyBearsPaymentFlag,
+               b.paid_bank_account_id AS paidBankAccountId,
+               b.bank_transfer_fee AS bankTransferFee,
+               b.status AS status, b.paid_date AS paidDate,
                b.layer_order AS layerOrder, b.payee_company_name AS payeeCompanyName,
                b.parent_payment_id AS parentPaymentId
         FROM t_bp_payment b

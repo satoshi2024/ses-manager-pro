@@ -51,6 +51,27 @@ public class ExpenseRequest extends BaseEntity {
     /** 理由 */
     private String description;
 
+    /** 支払先のお店・会社名（#1572） */
+    private String counterpartyName;
+
+    /** 領収書の適格請求書登録番号（T+13桁、#1572） */
+    private String invoiceRegNo;
+
+    /** 1=T番号あり / 0=なし / NULL=未回答（#1572） */
+    private Integer hasInvoiceReg;
+
+    /** 会計確定税区分コード（#1572） */
+    private String taxCode;
+
+    /** 消費税額（整数円、#1572） */
+    private BigDecimal taxAmount;
+
+    /** 帳簿のみ保存の特例理由（PUBLIC_TRANSIT/BUSINESS_TRIP/SMALL_AMOUNT/NONE、#1572） */
+    private String ledgerOnlyReason;
+
+    /** 会計確定勘定科目コード（立替経費等、#1572） */
+    private String expenseAccountCode;
+
     /** 領収書の文書台帳ID（t_document） */
     private Long receiptDocumentId;
 
@@ -65,6 +86,12 @@ public class ExpenseRequest extends BaseEntity {
 
     /** 支払日時（NULL=未払） */
     private LocalDateTime paidAt;
+
+    /** 実際の支払日（#1572） */
+    private LocalDate paidDate;
+
+    /** 支払口座（t_issuer_bank_account.id、#1572） */
+    private Long paidBankAccountId;
 
     @Version
     private Integer version;

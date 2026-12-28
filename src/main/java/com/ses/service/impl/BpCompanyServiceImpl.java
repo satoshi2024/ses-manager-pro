@@ -178,6 +178,10 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         }
         validatePrimarySalesUser(bpCompany.getPrimarySalesUserId());
         validateNumberCheckDigits(bpCompany, null);
+        if (bpCompany.getInvoiceRegDate() != null && bpCompany.getInvoiceCancelDate() != null
+                && bpCompany.getInvoiceCancelDate().isBefore(bpCompany.getInvoiceRegDate())) {
+            throw BusinessException.of(400, "error.bpCompany.validation.invoiceCancelBeforeReg");
+        }
         // 基本契約名（#858 項目7）も空文字は NULL（未設定）へ倒す（顧客側 #826 と同じ）。
         bpCompany.setBasicContractName(StringUtils.hasText(bpCompany.getBasicContractName())
                 ? bpCompany.getBasicContractName().trim() : null);
@@ -364,6 +368,13 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             }
         }
         validateNumberCheckDigits(bpCompany, existing);
+        LocalDate effectiveRegDate = bpCompany.getInvoiceRegDate() != null ? bpCompany.getInvoiceRegDate()
+                : (presentFields != null && presentFields.contains("invoiceRegDate") ? null : existing.getInvoiceRegDate());
+        LocalDate effectiveCancelDate = bpCompany.getInvoiceCancelDate() != null ? bpCompany.getInvoiceCancelDate()
+                : (presentFields != null && presentFields.contains("invoiceCancelDate") ? null : existing.getInvoiceCancelDate());
+        if (effectiveRegDate != null && effectiveCancelDate != null && effectiveCancelDate.isBefore(effectiveRegDate)) {
+            throw BusinessException.of(400, "error.bpCompany.validation.invoiceCancelBeforeReg");
+        }
         // 取引停止への遷移は理由・期間・承認者を必須にする（#1142）。
         // 固定のダミー理由や期間なしの停止をAPI経由でも作らせない。
         if ("SUSPENDED".equals(bpCompany.getStatus()) && !"SUSPENDED".equals(existing.getStatus())) {
@@ -452,6 +463,12 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         }
         if (presentFields.contains("invoiceRegistrationNumber") && !StringUtils.hasText(source.getInvoiceRegistrationNumber())) {
             wrapper.set(BpCompany::getInvoiceRegistrationNumber, null); any = true;
+        }
+        if (presentFields.contains("invoiceRegDate") && source.getInvoiceRegDate() == null) {
+            wrapper.set(BpCompany::getInvoiceRegDate, null); any = true;
+        }
+        if (presentFields.contains("invoiceCancelDate") && source.getInvoiceCancelDate() == null) {
+            wrapper.set(BpCompany::getInvoiceCancelDate, null); any = true;
         }
         if (presentFields.contains("capitalBand") && !StringUtils.hasText(source.getCapitalBand())) {
             wrapper.set(BpCompany::getCapitalBand, null); any = true;
@@ -735,6 +752,8 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (source.getEntityType() != null) target.setEntityType(source.getEntityType());
         if (source.getCorporateNumber() != null) target.setCorporateNumber(source.getCorporateNumber());
         if (source.getInvoiceRegistrationNumber() != null) target.setInvoiceRegistrationNumber(source.getInvoiceRegistrationNumber());
+        if (source.getInvoiceRegDate() != null) target.setInvoiceRegDate(source.getInvoiceRegDate());
+        if (source.getInvoiceCancelDate() != null) target.setInvoiceCancelDate(source.getInvoiceCancelDate());
         if (source.getCapitalBand() != null) target.setCapitalBand(source.getCapitalBand());
         if (source.getEmployeeBand() != null) target.setEmployeeBand(source.getEmployeeBand());
         if (source.getAddress() != null) target.setAddress(source.getAddress());
@@ -778,6 +797,8 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .entityType(c.getEntityType())
                 .corporateNumber(c.getCorporateNumber())
                 .invoiceRegistrationNumber(c.getInvoiceRegistrationNumber())
+                .invoiceRegDate(c.getInvoiceRegDate())
+                .invoiceCancelDate(c.getInvoiceCancelDate())
                 .capitalBand(c.getCapitalBand())
                 .employeeBand(c.getEmployeeBand())
                 .address(c.getAddress())

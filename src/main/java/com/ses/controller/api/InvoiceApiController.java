@@ -186,9 +186,10 @@ public class InvoiceApiController {
     // ===== 債権管理（ar-management / P2） =====
 
     @GetMapping("/{id}/payments")
-    public ApiResult<?> listPayments(@PathVariable Long id) {
+    public ApiResult<?> listPayments(@PathVariable Long id,
+                                     @RequestParam(defaultValue = "false") boolean includeCancelled) {
         assertInvoiceVisible(id);
-        return ApiResult.success(invoiceService.listPayments(id));
+        return ApiResult.success(invoiceService.listPayments(id, includeCancelled));
     }
 
     @PostMapping("/{id}/payments")
@@ -198,10 +199,12 @@ public class InvoiceApiController {
     }
 
     @DeleteMapping("/{id}/payments/{paymentId}")
-    public ApiResult<?> deletePayment(@PathVariable Long id, @PathVariable Long paymentId) {
+    public ApiResult<?> deletePayment(@PathVariable Long id,
+                                      @PathVariable Long paymentId,
+                                      @RequestParam(required = false) String reason) {
         assertInvoiceVisible(id);
-        // 削除は成功。freee側で手動の対応が要る場合は warnings（message key）を画面で警告する
-        return ApiResult.success(invoiceService.deletePayment(id, paymentId));
+        // 削除は成功（#1570以降は非破壊取消）。freee側で手動の対応が要る場合は warnings（message key）を画面で警告する
+        return ApiResult.success(invoiceService.deletePayment(id, paymentId, reason));
     }
 
     /** エイジング（債権年齢）レポート。asOf 省略時は今日基準。 */
@@ -362,7 +365,14 @@ public class InvoiceApiController {
         // データスコープ対象外のため請求書可視性検証は行わない（R3R-35）。
         bpPaymentService.assertAllowed(id);
         java.util.Map<String, Object> command = new java.util.LinkedHashMap<>();
-        command.put("status", request.getStatus()); command.put("paidDate", request.getPaidDate());
+        command.put("status", request.getStatus());
+        command.put("paidDate", request.getPaidDate());
+        if (request.getBankAccountId() != null) {
+            command.put("bankAccountId", request.getBankAccountId());
+        }
+        if (request.getBankTransferFee() != null) {
+            command.put("bankTransferFee", request.getBankTransferFee());
+        }
         return ApiResult.success(approvalTargetAdapterRegistry.request("bp_payment.confirm", "BP_PAYMENT", id, command));
     }
 

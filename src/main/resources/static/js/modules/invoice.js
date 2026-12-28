@@ -255,6 +255,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) && inv.invoiceType !== 'RETURN' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="createReturnInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.return', '返還請求書'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.effectiveTotal != null ? inv.effectiveTotal : inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${isGlLedgerVisible() && ['送付済', '一部入金', '入金済', '一部返還', '返還済'].includes(inv.status) ? `<a href="/general-ledger/entries?invoiceId=${inv.id}" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.btn.viewJournal', '仕訳'))}</a>` : ''}
                         ${invoiceDeliveryFailed(inv) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-resend">${SES.escapeHtml(SES.i18n.t('invoice.delivery.resend'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
@@ -371,7 +372,63 @@ function voidInvoice(id, invoiceNo) {
     });
 }
 
+function isGlEnabled() {
+    const el = document.getElementById('invoicePageFlags');
+    return Boolean(el && el.dataset && el.dataset.glEnabled === 'true');
+}
+
+function isGlLedgerVisible() {
+    return isGlEnabled() && Boolean(window.SES && SES.menu && typeof SES.menu.can === 'function' && SES.menu.can('general-ledger'));
+}
+
+let cachedGlBankAccounts = null;
+function loadGlBankAccountsInto(selectEl) {
+    if (!selectEl || !isGlLedgerVisible()) return Promise.resolve();
+    const fill = (list) => {
+        selectEl.innerHTML = '<option value="">' + SES.escapeHtml(SES.i18n.t('invoice.payment.bankAccountDefault', '法人の既定口座')) + '</option>';
+        (list || []).forEach(a => {
+            const opt = document.createElement('option');
+            opt.value = String(a.id);
+            opt.textContent = (a.bankName || '') + (a.branchName ? ' ' + a.branchName : '') + (a.accountNumber ? ' ' + a.accountNumber : '');
+            selectEl.appendChild(opt);
+        });
+    };
+    if (cachedGlBankAccounts) {
+        fill(cachedGlBankAccounts);
+        return Promise.resolve();
+    }
+    return fetch('/api/general-ledger/bank-accounts').then(r => r.json()).then(d => {
+        if (d.code === 200) {
+            cachedGlBankAccounts = d.data || [];
+            fill(cachedGlBankAccounts);
+        }
+    }).catch(() => {});
+}
+
+let bpPaymentRowMap = new Map();
+function loadBpCapWarnings() {
+    const banner = document.getElementById('bpCapWarningBanner');
+    if (!banner || !isGlLedgerVisible()) return;
+    fetch('/api/general-ledger/bp-payments/cap-warnings').then(r => r.json()).then(d => {
+        if (d.code !== 200 || !Array.isArray(d.data)) return;
+        const warnings = d.data.filter(w => w.warning || w.exceeded);
+        if (!warnings.length) {
+            banner.classList.add('d-none');
+            return;
+        }
+        banner.classList.remove('d-none', 'alert-warning', 'alert-danger');
+        banner.classList.add(warnings.some(w => w.exceeded) ? 'alert-danger' : 'alert-warning');
+        banner.textContent = warnings.map(w =>
+            SES.i18n.t('invoice.bpCap.warning', [w.bpCompanyName || '', Number(w.cumulativeGrossAmount || 0).toLocaleString(), Number(w.capAmount || 0).toLocaleString(), w.usagePercent],
+                (w.bpCompanyName || '') + ': 年間税込累計 ¥' + Number(w.cumulativeGrossAmount || 0).toLocaleString() + ' / 上限 ¥' + Number(w.capAmount || 0).toLocaleString() + ' (' + w.usagePercent + '%)')
+        ).join(' / ');
+    }).catch(() => {});
+}
+
 function loadBpPayments() {
+    const showGl = isGlLedgerVisible();
+    document.querySelectorAll('.gl-only-col').forEach(el => el.classList.toggle('d-none', !showGl));
+    if (showGl) loadBpCapWarnings();
     const month = document.getElementById('bpWorkMonth').value;
     const status = document.getElementById('bpPaymentStatusFilter')?.value || '';
     let url = '/api/invoices/bp-payments?month=' + encodeURIComponent(month);
@@ -381,10 +438,11 @@ function loadBpPayments() {
         if (data.code === 200) {
             const tbody = document.querySelector('#bpPaymentTable tbody');
             tbody.innerHTML = '';
+            bpPaymentRowMap.clear();
             if (!data.data || data.data.length === 0) {
                 const tr = document.createElement('tr');
                 const td = document.createElement('td');
-                td.colSpan = 7;
+                td.colSpan = showGl ? 8 : 7;
                 td.className = 'text-center text-muted';
                 td.textContent = SES.i18n.t('invoice.bpPayment.empty', '該当するBP支払はありません');
                 tr.appendChild(td);
@@ -392,6 +450,7 @@ function loadBpPayments() {
                 return;
             }
             data.data.forEach(bp => {
+                bpPaymentRowMap.set(String(bp.id), bp);
                 const tr = document.createElement('tr');
                 tr.dataset.bpPaymentId = String(bp.id);
                 if (window.bpPaymentHighlightId && String(bp.id) === window.bpPaymentHighlightId) {
@@ -403,14 +462,17 @@ function loadBpPayments() {
                     indentStyle = `padding-left: ${(bp.layerOrder - 1) * 20}px; border-left: 3px solid #ccc;`;
                     prefix = '└ ';
                 }
+                const taxCell = showGl ? `<td class="small text-nowrap">${bpTaxSummaryHtml(bp)}</td>` : '';
+                const taxBtn = showGl ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openBpTaxModal(${bp.id})">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.btn', '税・口座'))}</button>` : '';
                 tr.innerHTML = `
                     <td class="text-nowrap" style="${indentStyle}">${prefix}${bp.workMonth}</td>
                     <td class="name-cell">${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
                     <td class="name-cell">${SES.escapeHtml(bp.projectName)}</td>
                     <td class="text-end text-nowrap">￥${Number(bp.amount || 0).toLocaleString()}</td>
+                    ${taxCell}
                     <td class="text-nowrap">${invoiceStatusBadge(bp.status)}</td>
                     <td class="text-nowrap">${bp.paidDate || ''}</td>
-                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${bp.status === '未払' ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpConfirmPaymentRequest', '支払確定を申請'))}</button>` : ''}
+                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${taxBtn}${bp.status === '未払' ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpConfirmPaymentRequest', '支払確定を申請'))}</button>` : ''}
                         ${bp.status === '支払済' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '未払')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpChangePaymentRequest', '支払状態変更を申請'))}</button>` : ''}
                         <button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="openBpPaymentLayerModal(${bp.workRecordId}, ${bp.id}, ${bp.layerOrder ? bp.layerOrder + 1 : 2})">${SES.escapeHtml(SES.i18n.t('invoice.bpPayment.layerAdd', '階層追加'))}</button>
                     </div></td>
@@ -427,6 +489,66 @@ function loadBpPayments() {
         SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。'));
     });
 }
+
+function bpTaxSummaryHtml(bp) {
+    if (bp.taxConfirmedFlag !== 1) {
+        return `<span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.unconfirmed', '税未確認'))}</span>`;
+    }
+    const tax = Number(bp.taxAmount || 0).toLocaleString();
+    const gross = Number(bp.taxInclusiveAmount || (Number(bp.amount || 0) + Number(bp.taxAmount || 0))).toLocaleString();
+    const invBadge = bp.invoiceRegisteredFlag === 1
+        ? `<span class="badge bg-success">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.registered', '登録有'))}</span>`
+        : `<span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.transitional', [Math.round(Number(bp.deductibleRatio || 0) * 100)], '経過' + Math.round(Number(bp.deductibleRatio || 0) * 100) + '%'))}</span>`;
+    const bearBadge = bp.companyBearsPaymentFlag === 0
+        ? ` <span class="badge bg-light text-muted">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.excluded', '支払外'))}</span>` : '';
+    const taxLabel = SES.escapeHtml(SES.i18n.t('invoice.bpTax.summaryTax', '税'));
+    const totalLabel = SES.escapeHtml(SES.i18n.t('invoice.bpTax.summaryTotal', '計'));
+    return `${taxLabel}￥${tax} / ${totalLabel}￥${gross}<br>${invBadge}${bearBadge}`;
+}
+
+function openBpTaxModal(id) {
+    const bp = bpPaymentRowMap.get(String(id));
+    if (!bp) return;
+    document.getElementById('bpTaxPaymentId').value = String(bp.id);
+    document.getElementById('bpTaxServiceEndDate').value = bp.serviceEndDate || '';
+    document.getElementById('bpTaxRate').value = bp.taxRate != null ? Number(bp.taxRate).toFixed(4) : '0.1000';
+    document.getElementById('bpTaxAmount').value = bp.taxAmount != null ? bp.taxAmount : '';
+    document.getElementById('bpTaxTransferFee').value = bp.bankTransferFee != null ? bp.bankTransferFee : '0';
+    document.getElementById('bpTaxFromInvoice').checked = bp.taxAmountFromInvoice === 1;
+    document.getElementById('bpTaxCompanyBears').checked = bp.companyBearsPaymentFlag !== 0;
+    loadGlBankAccountsInto(document.getElementById('bpTaxBankAccount')).then(() => {
+        document.getElementById('bpTaxBankAccount').value = bp.paidBankAccountId ? String(bp.paidBankAccountId) : '';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('bpTaxModal')).show();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btnSaveBpTax')?.addEventListener('click', () => {
+        const id = document.getElementById('bpTaxPaymentId').value;
+        const body = {
+            serviceEndDate: document.getElementById('bpTaxServiceEndDate').value || null,
+            taxRate: Number(document.getElementById('bpTaxRate').value),
+            taxAmount: document.getElementById('bpTaxAmount').value === '' ? null : Number(document.getElementById('bpTaxAmount').value),
+            taxAmountFromInvoice: document.getElementById('bpTaxFromInvoice').checked,
+            companyBearsPayment: document.getElementById('bpTaxCompanyBears').checked,
+            paidBankAccountId: document.getElementById('bpTaxBankAccount').value ? Number(document.getElementById('bpTaxBankAccount').value) : null,
+            bankTransferFee: document.getElementById('bpTaxTransferFee').value ? Number(document.getElementById('bpTaxTransferFee').value) : 0
+        };
+        fetch(`/api/general-ledger/bp-payments/${id}/tax`, {
+            method: 'PUT',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify(body)
+        }).then(r => r.json()).then(d => {
+            if (d.code === 200) {
+                bootstrap.Modal.getInstance(document.getElementById('bpTaxModal'))?.hide();
+                SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+                loadBpPayments();
+            } else {
+                SES.toast.error(d.message || SES.i18n.t('common.error', '処理に失敗しました'));
+            }
+        });
+    });
+});
 
 function openBpPaymentLayerModal(workRecordId, parentPaymentId, nextLayerOrder) {
     document.querySelector('#bpPaymentLayerForm [name="workRecordId"]').value = workRecordId;
@@ -588,26 +710,41 @@ function openPaymentModal(invoiceId, invoiceNo, total) {
     document.querySelector('#paymentForm [name="amount"]').value = '';
     document.querySelector('#paymentForm [name="fee"]').value = '0';
     document.querySelector('#paymentForm [name="remarks"]').value = '';
+    const bankWrap = document.getElementById('paymentBankAccountWrap');
+    if (bankWrap) {
+        const showBank = isGlLedgerVisible();
+        bankWrap.classList.toggle('d-none', !showBank);
+        if (showBank) loadGlBankAccountsInto(document.getElementById('paymentBankAccountSelect'));
+    }
     loadPayments();
     new bootstrap.Modal(document.getElementById('paymentModal')).show();
 }
 
 function loadPayments() {
-    fetch(`/api/invoices/${currentPaymentInvoiceId}/payments`)
+    const includeCancelled = isGlEnabled();
+    fetch(`/api/invoices/${currentPaymentInvoiceId}/payments${includeCancelled ? '?includeCancelled=true' : ''}`)
         .then(res => res.json()).then(data => {
             if (data.code !== 200) return;
             const tbody = document.querySelector('#paymentHistoryTable tbody');
             tbody.innerHTML = '';
             let paid = 0;
             data.data.forEach(p => {
-                paid += Number(p.amount) + Number(p.fee || 0);
+                const cancelled = p.cancelledFlag === 1;
+                if (!cancelled) {
+                    paid += Number(p.amount) + Number(p.fee || 0);
+                }
                 const tr = document.createElement('tr');
+                if (cancelled) tr.className = 'text-muted text-decoration-line-through';
+                const cancelBadge = cancelled
+                    ? ` <span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('invoice.payment.cancelled', '取消済'))}</span>${p.cancelReason ? ' ' + SES.escapeHtml(p.cancelReason) : ''}` : '';
+                const actionCell = cancelled ? ''
+                    : `<button class="btn btn-sm btn-outline-danger" onclick="deletePayment(${p.id})">${SES.escapeHtml(SES.i18n.t('invoice.payment.cancelBtn', '取消'))}</button>`;
                 tr.innerHTML = `
                     <td class="text-nowrap">${SES.escapeHtml(p.paidDate)}</td>
                     <td class="text-end text-nowrap">￥${Number(p.amount).toLocaleString()}</td>
                     <td class="text-end text-nowrap">￥${Number(p.fee || 0).toLocaleString()}</td>
-                    <td>${p.remarks ? SES.escapeHtml(p.remarks) : ''}</td>
-                    <td><button class="btn btn-sm btn-outline-danger" onclick="deletePayment(${p.id})">${SES.i18n.t('common.btn.delete', '削除')}</button></td>`;
+                    <td>${p.remarks ? SES.escapeHtml(p.remarks) : ''}${cancelBadge}</td>
+                    <td>${actionCell}</td>`;
                 tbody.appendChild(tr);
             });
             if (!data.data.length) tbody.innerHTML = SES.emptyRowHtml(5);
@@ -633,6 +770,8 @@ function submitPayment() {
     const fee = parseFloat(document.querySelector('#paymentForm [name="fee"]').value) || 0;
     const paidDate = document.querySelector('#paymentForm [name="paidDate"]').value;
     const remarks = document.querySelector('#paymentForm [name="remarks"]').value;
+    const bankAccountEl = document.getElementById('paymentBankAccountSelect');
+    const bankAccountId = (bankAccountEl && bankAccountEl.value) ? Number(bankAccountEl.value) : null;
     if (!amount || amount <= 0 || !paidDate) {
         // 生成モーダル用の「顧客IDと対象月」ではなく、入金の入力項目を示す（#530）
         SES.toast.error(SES.i18n.t('invoice.payment.inputRequired', '入金額（0より大きい金額）と入金日を入力してください'));
@@ -642,7 +781,7 @@ function submitPayment() {
     fetch(`/api/invoices/${currentPaymentInvoiceId}/payments`, {
         method: 'POST',
         headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-        body: JSON.stringify({ amount, fee, paidDate, remarks })
+        body: JSON.stringify({ amount, fee, paidDate, remarks, bankAccountId })
     }).then(res => res.json()).then(data => {
         if (data.code === 200) {
             document.querySelector('#paymentForm [name="amount"]').value = '';
@@ -659,12 +798,16 @@ function submitPayment() {
 function deletePayment(paymentId) {
     Swal.fire({
         title: SES.i18n.t('common.title.confirm', '確認'),
-        text: SES.i18n.t('invoice.payment.deleteConfirm', 'この入金記録を削除しますか？'),
+        text: SES.i18n.t('invoice.payment.deleteConfirm', 'この入金記録を取り消しますか？（履歴は残ります）'),
+        input: 'text',
+        inputPlaceholder: SES.i18n.t('invoice.payment.cancelReasonPlaceholder', '取消理由（任意）'),
         icon: 'warning',
         showCancelButton: true
     }).then(result => {
         if (!result.isConfirmed) return;
-        fetch(`/api/invoices/${currentPaymentInvoiceId}/payments/${paymentId}`, {
+        const reason = result.value ? result.value.trim() : '';
+        const qs = reason ? ('?reason=' + encodeURIComponent(reason)) : '';
+        fetch(`/api/invoices/${currentPaymentInvoiceId}/payments/${paymentId}${qs}`, {
             method: 'DELETE',
             headers: SES.csrf.header()
         }).then(res => res.json()).then(data => {

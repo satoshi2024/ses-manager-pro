@@ -202,7 +202,14 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             blockers.add(item("BUSINESS_NOT_CLOSED", "業務の月次締めが未確定です（先に業務月次締めを行ってください）", null, null));
         }
         if (pendingCount > 0) {
-            blockers.add(item("PENDING_AUTO_JOURNAL", "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています", pendingCount, null));
+            long unassigned = pendingMapper.countUnassignedPending(tenantId, monthStr);
+            if (unassigned > 0) {
+                blockers.add(item("PENDING_AUTO_JOURNAL",
+                        "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています（うち法人未確定 " + unassigned + " 件・管理者へ確認してください）",
+                        pendingCount, null));
+            } else {
+                blockers.add(item("PENDING_AUTO_JOURNAL", "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています", pendingCount, null));
+            }
         }
         if (draftCount > 0) {
             blockers.add(item("DRAFTS_REMAIN", "対象月の下書きが " + draftCount + " 件残っています", draftCount, null));
@@ -510,7 +517,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         LambdaQueryWrapper<GlAutoJournalPending> q = new LambdaQueryWrapper<GlAutoJournalPending>()
                 .eq(GlAutoJournalPending::getTenantId, tenantId)
-                .eq(GlAutoJournalPending::getLegalEntityId, entityId)
+                .and(w -> {
+                    w.eq(GlAutoJournalPending::getLegalEntityId, entityId);
+                    if (scopeService.isAdmin()) {
+                        w.or().isNull(GlAutoJournalPending::getLegalEntityId);
+                    }
+                })
                 .orderByDesc(GlAutoJournalPending::getCreatedAt)
                 .orderByDesc(GlAutoJournalPending::getId);
         if (workMonth != null && !workMonth.isBlank()) {
@@ -527,7 +539,13 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         if (pending == null) {
             throw BusinessException.of(404, "error.gl.pending.notFound");
         }
-        scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        if (pending.getLegalEntityId() == null) {
+            if (!scopeService.isAdmin()) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        } else {
+            scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        }
         if (!"PENDING".equals(pending.getStatus())) {
             throw BusinessException.of(409, "error.gl.pending.alreadyResolved");
         }

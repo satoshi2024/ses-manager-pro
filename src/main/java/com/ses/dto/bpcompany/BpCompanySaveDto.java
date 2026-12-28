@@ -50,6 +50,10 @@ public class BpCompanySaveDto {
     @Pattern(regexp = "^(T[0-9]{13})?$",
             message = "error.bpCompany.validation.invoiceRegistrationNumberInvalid")
     private String invoiceRegistrationNumber;
+    /** 適格請求書発行事業者の登録年月日（#1571）。 */
+    private java.time.LocalDate invoiceRegDate;
+    /** 適格請求書発行事業者の取消年月日（#1571）。 */
+    private java.time.LocalDate invoiceCancelDate;
     @Size(max = 50, message = "error.bpCompany.validation.capitalBandTooLong")
     private String capitalBand;
     @Size(max = 50, message = "error.bpCompany.validation.employeeBandTooLong")
@@ -97,6 +101,16 @@ public class BpCompanySaveDto {
     public void setInvoiceRegistrationNumber(String invoiceRegistrationNumber) {
         this.invoiceRegistrationNumber = normalizeNumber(invoiceRegistrationNumber, true);
         presentAlwaysFields.add("invoiceRegistrationNumber");
+    }
+
+    public void setInvoiceRegDate(java.time.LocalDate invoiceRegDate) {
+        this.invoiceRegDate = invoiceRegDate;
+        presentAlwaysFields.add("invoiceRegDate");
+    }
+
+    public void setInvoiceCancelDate(java.time.LocalDate invoiceCancelDate) {
+        this.invoiceCancelDate = invoiceCancelDate;
+        presentAlwaysFields.add("invoiceCancelDate");
     }
 
     public void setCapitalBand(String capitalBand) {

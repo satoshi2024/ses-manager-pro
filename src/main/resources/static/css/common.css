@@ -1452,6 +1452,16 @@ textarea.form-control::placeholder {
     border-color: var(--border-color);
     opacity: 1;
 }
+/* Chromium 152+ で customizable select の ::picker-icon（▼）が appearance:none 下でも2行目に折り返し描画されるのを抑止する */
+.form-select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+}
+.form-select::picker-icon {
+    display: none;
+    content: none;
+}
 .table-dark {
     --bs-table-bg: transparent;
     --bs-table-striped-bg: rgba(255,255,255,0.02);
@@ -2591,7 +2601,7 @@ input[data-ses-picker-type="datetime-local"] {
     /* 全画面の変種（modal-fullscreen / modal-fullscreen-*-down）はBootstrapの margin:0・全高のままにする。
        :where() で除外し、通常のモーダルへの詳細度（.modal-dialog / .modal-content の1class分）は変えない（RB-PRERUN 7） */
     .modal-dialog:where(:not([class*="modal-fullscreen"])) {
-        margin: 0.75rem;
+        margin: 0.75rem auto;
     }
     :where(.modal-dialog:not([class*="modal-fullscreen"])) .modal-content {
         max-height: calc(100vh - 1.5rem);
@@ -2679,7 +2689,7 @@ input[data-ses-picker-type="datetime-local"] {
 
     /* 全画面の変種は除外する（上の max-width: 768px の Modals と同じ。RB-PRERUN 7） */
     .modal-dialog:where(:not([class*="modal-fullscreen"])) {
-        margin: 0.35rem;
+        margin: 0.35rem auto;
     }
     :where(.modal-dialog:not([class*="modal-fullscreen"])) .modal-content {
         max-height: calc(100vh - 0.7rem);

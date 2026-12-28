@@ -125,7 +125,9 @@ public class MyExpenseApiController {
     private ExpenseRequestService.ExpenseDraftCommand toCommand(DraftRequest request) {
         return new ExpenseRequestService.ExpenseDraftCommand(
                 request.getExpenseDate(), request.getCategory(), request.getAmount(),
-                request.getCustomerId(), request.getProjectId(), request.getDescription());
+                request.getCustomerId(), request.getProjectId(), request.getDescription(),
+                request.getCounterpartyName(), request.getInvoiceRegNo(),
+                request.getHasInvoiceReg(), request.getLedgerOnlyReason());
     }
 
     private MediaType parseMediaType(String contentType) {
@@ -152,6 +154,10 @@ public class MyExpenseApiController {
         private Long customerId;
         private Long projectId;
         private String description;
+        private String counterpartyName;
+        private String invoiceRegNo;
+        private Integer hasInvoiceReg;
+        private String ledgerOnlyReason;
 
         public LocalDate getExpenseDate() { return expenseDate; }
         public void setExpenseDate(LocalDate expenseDate) { this.expenseDate = expenseDate; }
@@ -165,5 +171,13 @@ public class MyExpenseApiController {
         public void setProjectId(Long projectId) { this.projectId = projectId; }
         public String getDescription() { return description; }
         public void setDescription(String description) { this.description = description; }
+        public String getCounterpartyName() { return counterpartyName; }
+        public void setCounterpartyName(String counterpartyName) { this.counterpartyName = counterpartyName; }
+        public String getInvoiceRegNo() { return invoiceRegNo; }
+        public void setInvoiceRegNo(String invoiceRegNo) { this.invoiceRegNo = invoiceRegNo; }
+        public Integer getHasInvoiceReg() { return hasInvoiceReg; }
+        public void setHasInvoiceReg(Integer hasInvoiceReg) { this.hasInvoiceReg = hasInvoiceReg; }
+        public String getLedgerOnlyReason() { return ledgerOnlyReason; }
+        public void setLedgerOnlyReason(String ledgerOnlyReason) { this.ledgerOnlyReason = ledgerOnlyReason; }
     }
 }

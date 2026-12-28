@@ -99,6 +99,8 @@ public class BpCompanyApiController {
                 .entityType(trim(req.getEntityType()))
                 .corporateNumber(trimToNull(req.getCorporateNumber()))
                 .invoiceRegistrationNumber(trimToNull(req.getInvoiceRegistrationNumber()))
+                .invoiceRegDate(req.getInvoiceRegDate())
+                .invoiceCancelDate(req.getInvoiceCancelDate())
                 .capitalBand(trimToNull(req.getCapitalBand()))
                 .employeeBand(trimToNull(req.getEmployeeBand()))
                 .address(trimToNull(req.getAddress()))

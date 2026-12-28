@@ -101,8 +101,11 @@ $(function () {
             list.forEach(function (p) {
                 const badgeCls = p.status === 'PENDING' ? 'bg-warning text-dark'
                     : (p.status === 'RESOLVED' ? 'bg-success' : 'bg-secondary');
+                const retryBtn = (p.status === 'PENDING' && p.postingRequestId)
+                    ? '<button type="button" class="btn btn-sm btn-outline-primary me-1 btn-retry-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.retry', 'もう一度作る')) + '</button>'
+                    : '';
                 const actionHtml = p.status === 'PENDING'
-                    ? '<button type="button" class="btn btn-sm btn-outline-secondary btn-ignore-pending" data-id="' + p.id + '">無視する</button>'
+                    ? retryBtn + '<button type="button" class="btn btn-sm btn-outline-secondary btn-ignore-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.ignore', '無視する')) + '</button>'
                     : '';
                 $b.append('<tr><td>' + GL.esc(p.workMonth) + '</td>'
                     + '<td>' + GL.esc(p.sourceType) + ' #' + GL.esc(p.sourceId) + '</td>'
@@ -255,8 +258,11 @@ $(function () {
             (e.linkedCorrectionEntryIds || []).forEach(function (cid) {
                 links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + cid + '">訂正仕訳 #' + cid + '</a>');
             });
-            if (e.sourceType === 'INVOICE' && e.sourceId && GL.canOpenMenu('invoice')) {
-                links.push('<a href="/invoice?highlight=' + e.sourceId + '" class="me-2">請求書 #' + e.sourceId + '</a>');
+            if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN'].includes(e.sourceType) && e.sourceId && GL.canOpenMenu('invoice')) {
+                links.push('<a href="/invoice?highlight=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceInvoice', '請求書')) + ' #' + e.sourceId + '</a>');
+            }
+            if (e.sourceType === 'EXPENSE_REQUEST' && e.sourceId && GL.canOpenMenu('expenseManagement')) {
+                links.push('<a href="/expenses?openId=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceExpense', '経費')) + ' #' + e.sourceId + '</a>');
             }
 
             let html = '<div class="row g-2 mb-3 small">'
@@ -444,6 +450,20 @@ $(function () {
         }).fail(GL.notifyError);
     });
 
+    $(document).on('click', '.btn-retry-pending', function () {
+        const id = Number($(this).data('id'));
+        GL.api('/api/general-ledger/auto-posting/pending/' + id + '/retry', { method: 'POST' })
+            .then(function (r) {
+                if (r && r.status === 'POSTED') {
+                    GL.notifyOk(SES.i18n.t('gl.pending.retryPosted', '仕訳を作成しました'));
+                } else {
+                    GL.notifyWarn((r && r.reasonMessage) || SES.i18n.t('gl.pending.retryStillStopped', 'まだ停止中です。理由を確認してください'));
+                }
+                loadPending();
+                loadPosted();
+            }).fail(GL.notifyError);
+    });
+
     $(document).on('click', '.btn-ignore-pending', function () {
         const id = Number($(this).data('id'));
         Swal.fire({
@@ -566,11 +586,24 @@ $(function () {
     $('#searchForm').on('submit', function (e) { e.preventDefault(); postedPage = 1; loadPosted(); });
     $('#epReset').on('click', function () { postedPage = 1; $('#epFrom,#epTo,#epSummary,#epType').val(''); loadPosted(); });
 
+    const openInvoiceId = new URLSearchParams(window.location.search).get('invoiceId');
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
         loadMasters().then(function () { loadDrafts(); loadPosted(); loadPending(); });
     }).then(function (id) {
         entityId = id;
-        loadMasters().then(function () { loadDrafts(); loadPosted(); loadPending(); });
+        loadMasters().then(function () {
+            loadDrafts();
+            loadPosted();
+            loadPending();
+            if (openInvoiceId && /^\d+$/.test(openInvoiceId)) {
+                GL.api('/api/general-ledger/entries/by-invoice/' + openInvoiceId + '?legalEntityId=' + entityId)
+                    .then(function (list) {
+                        if (list && list.length > 0) {
+                            openEntryDetail(list[0].id);
+                        }
+                    });
+            }
+        });
     }).fail(GL.notifyError);
 });

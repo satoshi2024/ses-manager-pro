@@ -203,6 +203,8 @@ function openBpCompanyEditModal(id) {
             $('#formEntityType').val(c.entityType || 'CORPORATE');
             $('#formCorporateNumber').val(c.corporateNumber || '');
             $('#formInvoiceRegistrationNumber').val(c.invoiceRegistrationNumber || '');
+            $('#formInvoiceRegDate').val(c.invoiceRegDate || '');
+            $('#formInvoiceCancelDate').val(c.invoiceCancelDate || '');
             $('#formRepresentative').val(c.representative || '');
             $('#formAddress').val(c.address || '');
             $('#formBasicContractName').val(c.basicContractName || '');
@@ -231,6 +233,8 @@ function saveBpCompany() {
         entityType: $('#formEntityType').val(),
         corporateNumber: $('#formCorporateNumber').val(),
         invoiceRegistrationNumber: $('#formInvoiceRegistrationNumber').val(),
+        invoiceRegDate: $('#formInvoiceRegDate').val() || null,
+        invoiceCancelDate: $('#formInvoiceCancelDate').val() || null,
         representative: $('#formRepresentative').val(),
         address: $('#formAddress').val(),
         // 担当営業（#1199）。空欄はnullで送り明示クリアとして扱う。
@@ -368,6 +372,8 @@ function loadBpCompanyDetail(id) {
                 $('#detailNameKana').text(c.nameKana || '-');
                 $('#detailCorporateNumber').text(c.corporateNumber || '-');
                 $('#detailInvoiceRegistrationNumber').text(c.invoiceRegistrationNumber || '-');
+                $('#detailInvoiceRegDate').text(c.invoiceRegDate || '-');
+                $('#detailInvoiceCancelDate').text(c.invoiceCancelDate || '-');
                 $('#detailRepresentative').text(c.representative || '-');
                 $('#detailPrimarySalesUser').text(c.primarySalesUserName || '-');
                 $('#detailAddress').text(c.address || '-');

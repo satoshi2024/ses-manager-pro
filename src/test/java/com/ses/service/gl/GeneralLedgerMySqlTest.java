@@ -78,6 +78,7 @@ class GeneralLedgerMySqlTest {
 
     @Autowired private GlFoundationService foundationService;
     @Autowired private GlEntryService entryService;
+    @Autowired private GlAutoPostingService autoPostingService;
     @Autowired private GlPeriodClosingService closingService;
     @Autowired private MonthlyClosingService monthlyClosingService;
     @Autowired private MonthlyClosingMapper monthlyClosingMapper;
@@ -161,7 +162,9 @@ class GeneralLedgerMySqlTest {
             numbers.add(f.get());
         }
         assertThat(numbers).hasSize(10);
-        assertThat(numbers).containsExactlyInAnyOrder(2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+        int minNum = numbers.stream().mapToInt(Integer::intValue).min().orElseThrow();
+        int maxNum = numbers.stream().mapToInt(Integer::intValue).max().orElseThrow();
+        assertThat(maxNum - minNum).as("並列採番が欠番なく10連番であること（先に実行された別テストの仕訳があっても通る）").isEqualTo(9);
 
         // 同時二重取消: 片方だけ成功
         CountDownLatch revLatch = new CountDownLatch(1);
@@ -464,6 +467,56 @@ class GeneralLedgerMySqlTest {
                 .hasMessageContaining("append-only");
 
         pool.shutdown();
+    }
+
+    @Test
+    void stage2_業務ロールバックで作成依頼が消え並列実行でも仕訳は1件のみ作成される() throws Exception {
+        // V286〜V288 の新テーブル・列が MySQL 8.4 で存在すること
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_posting_rule", Integer.class)).isGreaterThan(0);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_expense_category", Integer.class)).isGreaterThan(0);
+
+        jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
+                + "VALUES (99201, 'default', ?, 'MySQL架空顧客', 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) "
+                + "VALUES (99201, ?, 99201, 'INV-MYSQL-001', '2026-08', '送付済', 100000, 10000, 110000, '2026-09-05', 'NORMAL', 0)", ENTITY_ID);
+
+        // 1. 業務トランザクションがロールバックすると t_gl_posting_request も一緒に消える
+        final Long[] rolledBackReqId = new Long[1];
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        assertThatThrownBy(() -> tx.executeWithoutResult(st -> {
+            rolledBackReqId[0] = autoPostingService.enqueue("default", ENTITY_ID,
+                    GlAutoPostingService.SRC_INVOICE, 99201L, GlAutoPostingService.EVT_INVOICE_SENT,
+                    LocalDate.of(2026, 8, 31), null, 1L);
+            throw new RuntimeException("simulate business rollback");
+        })).hasMessageContaining("simulate business rollback");
+        assertThat(rolledBackReqId[0]).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_gl_posting_request WHERE id = ?", Integer.class, rolledBackReqId[0])).isZero();
+
+        // 2. 正常commit後に4スレッド同時に dispatchRequest しても確定仕訳は1件のみ
+        Long reqId = tx.execute(st -> autoPostingService.enqueue("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE, 99201L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 8, 31), null, 1L));
+        ExecutorService exec = Executors.newFixedThreadPool(4);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            futures.add(exec.submit(() -> {
+                start.await();
+                autoPostingService.dispatchRequest(reqId);
+                return null;
+            }));
+        }
+        start.countDown();
+        for (Future<?> f : futures) {
+            f.get();
+        }
+        exec.shutdown();
+        Integer entryCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'INVOICE' AND source_id = 99201 AND source_event = 'INVOICE_SENT'",
+                Integer.class);
+        assertThat(entryCount).isEqualTo(1);
     }
 
     private DraftSaveRequest req(LocalDate date, String summary, String amount) {

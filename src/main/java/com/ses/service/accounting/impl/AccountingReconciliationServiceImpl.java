@@ -595,7 +595,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         } else {
             payments = invoicePaymentMapper.selectList(new LambdaQueryWrapper<InvoicePayment>()
                     .ge(InvoicePayment::getPaidDate, startOfMonth)
-                    .le(InvoicePayment::getPaidDate, endOfMonth));
+                    .le(InvoicePayment::getPaidDate, endOfMonth)
+                    .eq(InvoicePayment::getCancelledFlag, 0));
         }
 
         Set<String> consumedExternalPaymentKeys = new HashSet<>();

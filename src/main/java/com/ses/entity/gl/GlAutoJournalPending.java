@@ -21,6 +21,7 @@ public class GlAutoJournalPending {
     private String sourceType;
     private Long sourceId;
     private String sourceEvent;
+    private Long postingRequestId;
     private String reasonCode;
     private String reasonMessage;
     /** PENDING / RESOLVED / IGNORED */

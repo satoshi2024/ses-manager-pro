@@ -98,6 +98,18 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
+    /** 自社向け会計帳簿・自動仕訳（#1571）。スイッチOFF時はBP税計算・仕訳依頼を行わない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlRevenueDateResolver glRevenueDateResolver;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlFoundationService glFoundationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.GlSettingMapper glSettingMapper;
+
     /**
      * 単価改定履歴のリゾルバ（任意依存）。本番では {@code ContractPriceResolverImpl}(@Service)が
      * 常に配線される。未配線は既存 {@code @InjectMocks} テストの全緑維持のための緩和であり、
@@ -743,12 +755,88 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             bp.setBpCompanyId(payee.bpCompanyId());
             bp.setBpCompanyNameSnapshot(payee.nameSnapshot());
             bp.setPayeeCompanyName(payee.nameSnapshot());
+            bp.setCompanyBearsPaymentFlag(1);
+            Long glEntityId = applyGlBpTaxSnapshot(record, bp);
             bpPaymentMapper.insert(bp);
+            if (isGlEnabled() && glAutoPostingService != null && glEntityId != null) {
+                glAutoPostingService.enqueue(AccountingTenantContextHolder.requireTenantContext(), glEntityId,
+                        com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, bp.getId(),
+                        com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUED,
+                        bp.getServiceEndDate(), null, com.ses.common.util.SecurityUtils.currentUserId());
+            }
         } else {
             // 既存のBP支払がある(入力中段階で手動登録済み等)。1階層目(parent NULL)の金額が
             // 最新の payment_amount とずれていれば、未払なら追従更新し、支払済なら更新せず通知する。
             syncRootBpAmount(record);
         }
+    }
+
+    private boolean isGlEnabled() {
+        return generalLedgerProperties != null && generalLedgerProperties.isEnabled();
+    }
+
+    /** #1571: スイッチON時のみ、役務提供終了日・税額・インボイス登録状況・経過措置控除割合をスナップショット保存する。 */
+    private Long applyGlBpTaxSnapshot(WorkRecord record, BpPayment bp) {
+        if (!isGlEnabled() || bp.getAmount() == null) {
+            return null;
+        }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        Contract contract = record.getContractId() == null ? null : contractMapper.selectByIdForTenant(record.getContractId(), tenantId);
+        Long entityId = contract == null ? null : contract.getLegalEntityId();
+        LocalDate serviceEndDate = glRevenueDateResolver != null
+                ? glRevenueDateResolver.resolveFromWorkRecord(record.getId(), tenantId)
+                : (record.getWorkMonth() == null ? null : YearMonth.parse(record.getWorkMonth()).atEndOfMonth());
+        if (serviceEndDate == null) {
+            return entityId;
+        }
+        com.ses.entity.gl.GlSetting setting = (glSettingMapper == null || entityId == null) ? null
+                : glSettingMapper.selectEffective(tenantId, entityId, serviceEndDate);
+        if (setting == null && glSettingMapper != null && entityId != null) {
+            setting = glSettingMapper.selectLatest(tenantId, entityId);
+        }
+        RoundingMode mode = com.ses.service.gl.GlTaxCalculator.parseRoundingMode(
+                setting == null ? null : setting.getTaxRoundingMode());
+        BigDecimal rate = new BigDecimal("0.1000");
+        BigDecimal taxAmt = bp.getAmount().multiply(rate).setScale(0, mode);
+        com.ses.entity.BpCompany company = (bpCompanyMapper == null || bp.getBpCompanyId() == null) ? null
+                : bpCompanyMapper.selectById(bp.getBpCompanyId());
+        boolean registered = com.ses.service.gl.GlBpTaxCalculator.isInvoiceRegisteredAsOf(company, serviceEndDate);
+        BigDecimal deductibleRatio = BigDecimal.ONE;
+        boolean ratioResolved = true;
+        if (taxAmt.signum() > 0 && !registered) {
+            if (glFoundationService == null) {
+                deductibleRatio = null;
+                ratioResolved = false;
+            } else {
+                try {
+                    BigDecimal resolved = glFoundationService.resolveTaxCode(tenantId, "PUR_10_NO_INV", serviceEndDate)
+                            .getDeductibleRatio();
+                    if (resolved == null) {
+                        deductibleRatio = null;
+                        ratioResolved = false;
+                    } else {
+                        deductibleRatio = resolved;
+                    }
+                } catch (RuntimeException ex) {
+                    // 中8: 経過措置割合を引けない場合は100%控除・確認済にせず、未確認のまま止める
+                    log.warn("[BP自動仕訳] 経過措置控除割合の解決に失敗（未確認に設定）: bpCompanyId={} err={}",
+                            bp.getBpCompanyId(), ex.getMessage());
+                    deductibleRatio = null;
+                    ratioResolved = false;
+                }
+            }
+        }
+        bp.setTaxRate(rate);
+        bp.setTaxAmount(taxAmt);
+        bp.setTaxInclusiveAmount(bp.getAmount().add(taxAmt));
+        bp.setTaxConfirmedFlag(ratioResolved ? 1 : 0);
+        bp.setTaxAmountFromInvoice(0);
+        bp.setServiceEndDate(serviceEndDate);
+        bp.setInvoiceRegNoSnapshot(company == null ? null : company.getInvoiceRegistrationNumber());
+        bp.setInvoiceRegisteredFlag(registered ? 1 : 0);
+        bp.setDeductibleRatio(deductibleRatio);
+        bp.setTransitionalMeasureFlag((!registered && taxAmt.signum() > 0) ? 1 : 0);
+        return entityId;
     }
 
     /**
@@ -801,13 +889,53 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 continue;
             }
             if ("未払".equals(root.getStatus())) {
-                int updated = bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
+                UpdateWrapper<BpPayment> uw = new UpdateWrapper<BpPayment>()
                         .eq("id", root.getId())
                         .eq("status", "未払")
                         .set("amount", record.getPaymentAmount())
-                        .setSql("version = version + 1"));
+                        .setSql("version = version + 1");
+                Long glEntityId = null;
+                boolean fromInvoice = Integer.valueOf(1).equals(root.getTaxAmountFromInvoice());
+                if (isGlEnabled()) {
+                    if (fromInvoice) {
+                        // 中8: 請求書から転記した税額がある行は10%で上書きせず、未確認に戻して再確認を促す
+                        Contract contract = record.getContractId() == null ? null
+                                : contractMapper.selectByIdForTenant(record.getContractId(),
+                                        AccountingTenantContextHolder.requireTenantContext());
+                        glEntityId = contract == null ? null : contract.getLegalEntityId();
+                        uw.set("tax_confirmed_flag", 0);
+                    } else {
+                        BpPayment snap = new BpPayment();
+                        snap.setAmount(record.getPaymentAmount());
+                        snap.setBpCompanyId(root.getBpCompanyId());
+                        glEntityId = applyGlBpTaxSnapshot(record, snap);
+                        if (snap.getTaxAmount() != null) {
+                            uw.set("tax_rate", snap.getTaxRate())
+                                    .set("tax_amount", snap.getTaxAmount())
+                                    .set("tax_inclusive_amount", snap.getTaxInclusiveAmount())
+                                    .set("tax_confirmed_flag", snap.getTaxConfirmedFlag())
+                                    .set("service_end_date", snap.getServiceEndDate())
+                                    .set("invoice_reg_no_snapshot", snap.getInvoiceRegNoSnapshot())
+                                    .set("invoice_registered_flag", snap.getInvoiceRegisteredFlag())
+                                    .set("deductible_ratio", snap.getDeductibleRatio())
+                                    .set("transitional_measure_flag", snap.getTransitionalMeasureFlag());
+                        }
+                        root.setServiceEndDate(snap.getServiceEndDate());
+                        root.setTaxConfirmedFlag(snap.getTaxConfirmedFlag());
+                    }
+                }
+                int updated = bpPaymentMapper.update(null, uw);
                 if (updated == 0) {
                     throw BusinessException.of("error.common.optimisticLock");
+                }
+                if (isGlEnabled() && glAutoPostingService != null && glEntityId != null) {
+                    String tenantId = AccountingTenantContextHolder.requireTenantContext();
+                    Long actorId = com.ses.common.util.SecurityUtils.currentUserId();
+                    // 中2: 未確認に戻った時も必ず EVT_BP_ACCRUAL_REPLACE を出し、取消のみ先行させて原価を消さず止まった一覧に残す
+                    glAutoPostingService.enqueue(tenantId, glEntityId,
+                            com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
+                            com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE,
+                            root.getServiceEndDate(), null, actorId);
                 }
             } else {
                 log.warn("支払済BP支払(id={})の金額 {} が最新の支払額 {} と不一致ですが、確定済みのため更新しません",
@@ -946,6 +1074,28 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             record.setStatus("入力中");
         }
 
+        if (isGlEnabled() && glAutoPostingService != null) {
+            List<BpPayment> deletingBps = bpPaymentMapper.selectList(new QueryWrapper<BpPayment>()
+                    .in("work_record_id", ids)
+                    .eq("status", "未払"));
+            if (deletingBps != null) {
+                Map<Long, WorkRecord> recordById = records.stream()
+                        .collect(Collectors.toMap(WorkRecord::getId, r -> r, (a, b) -> a));
+                Long actorId = com.ses.common.util.SecurityUtils.currentUserId();
+                for (BpPayment bp : deletingBps) {
+                    WorkRecord wr = recordById.get(bp.getWorkRecordId());
+                    Contract c = (wr == null || wr.getContractId() == null) ? null
+                            : contractMapper.selectByIdForTenant(wr.getContractId(), tenantId);
+                    Long entityId = c == null ? null : c.getLegalEntityId();
+                    if (entityId != null) {
+                        glAutoPostingService.enqueue(tenantId, entityId,
+                                com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, bp.getId(),
+                                com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_CANCELLED,
+                                bp.getServiceEndDate(), null, actorId);
+                    }
+                }
+            }
+        }
         bpPaymentMapper.delete(new QueryWrapper<BpPayment>()
                 .in("work_record_id", ids)
                 .eq("status", "未払"));
