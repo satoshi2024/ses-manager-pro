@@ -129,7 +129,9 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         dto.setStartDate(order.getStartDate());
         dto.setEndDate(order.getEndDate());
         dto.setStatus(order.getStatus());
-        dto.setTotalAmountSnapshot(order.getTotalAmountSnapshot());
+        // 金額snapshotは受領確認で固定する。それまでは明細の合計を出す（一覧と同じ）。
+        dto.setTotalAmountSnapshot(order.getTotalAmountSnapshot() != null
+                ? order.getTotalAmountSnapshot() : calcTotal(order.getId()));
         dto.setPaymentTermsSnapshot(order.getPaymentTermsSnapshot());
         dto.setAcknowledgedDate(order.getAcknowledgedDate());
         dto.setCustomerPoDate(order.getCustomerPoDate());

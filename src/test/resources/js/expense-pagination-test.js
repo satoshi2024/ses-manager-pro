@@ -14,7 +14,7 @@ const sandbox = { console,
     i18n: { t: (k, fb) => Array.isArray(fb) ? fb.join('/') : (fb || k) },
     api: { get: () => Promise.resolve(pageData) },
     util: { formatCurrency: v => String(v) },
-    pagination: { pageRange: (current, pages) => {
+    pagination: { infoText: (total, start, end) => (total > 0 ? [total, start, end].join('/') : 'zero'), pageRange: (current, pages) => {
       if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
       const keep = new Set([1, 2, pages - 1, pages, current - 1, current, current + 1]);
       const sorted = [...keep].filter(p => p >= 1 && p <= pages).sort((a, b) => a - b);
@@ -31,7 +31,7 @@ async function main() {
   sandbox.loadExpenses(1);
   await new Promise(r => setImmediate(r));
   assert.strictEqual(elements['expense-pagination'].innerHTML, '');
-  assert.strictEqual(elements['expense-page-info'].textContent, '0/0/0');
+  assert.strictEqual(elements['expense-page-info'].textContent, 'zero');
 
   // 1ページのみでも出さない
   pageData = { current: 1, size: 10, total: 3, records: [] };

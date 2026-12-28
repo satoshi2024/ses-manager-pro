@@ -266,7 +266,7 @@ function loadQuotations(page = 1) {
                 // 受注・失注・承認待ちは閲覧専用の「見積詳細」が開くため、ボタン名も「詳細」にする（#529）
                 const readOnlyRow = approvalPending || q.status === '受注' || q.status === '失注';
                 let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(readOnlyRow ? SES.i18n.t('common.detail', '詳細') : SES.i18n.t('common.btn.edit', '編集'))}</button>`;
-                actions += `<a href="/api/quotations/${q.id}/pdf" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.btn.pdf', 'PDF'))}</a>`;
+                actions += `<a href="/api/quotations/${q.id}/pdf" class="btn btn-sm btn-outline-info text-nowrap" onclick="return confirmQuotationPdf(event)">${SES.escapeHtml(SES.i18n.t('quotation.btn.pdf', 'PDF'))}</a>`;
                 transitions.forEach(t => {
                     const label = t === '提出済' ? SES.i18n.t('quotation.btn.submit', '提出を申請')
                         : t === '受注' ? SES.i18n.t('quotation.btn.win', '受注を申請')
@@ -306,6 +306,22 @@ function loadQuotations(page = 1) {
         console.error('Failed to load quotations', err);
         SES.listLoadError.show('#quotationTable tbody', 7, function() { loadQuotations(page); });
     });
+}
+
+// 発行法人プロフィールが未登録の時は、出力の前に登録を促す（そのまま出力もできる）。
+function confirmQuotationPdf(event) {
+    const notice = document.querySelector('#quotationIssuerNotice span');
+    if (!notice) return true;
+    event.preventDefault();
+    const href = event.currentTarget.href;
+    Swal.fire({
+        icon: 'warning',
+        text: notice.textContent.trim(),
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('quotation.issuerProfileContinue', 'このまま出力'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
+    }).then(r => { if (r.isConfirmed) window.location.href = href; });
+    return false;
 }
 
 function openQuotationModalById(id) {
@@ -445,12 +461,27 @@ function collectForm() {
     };
 }
 
+function showQuotationInvalidField(form) {
+    // 親の単価などは明細1行目の写しで画面に出ていないため、見えている項目を優先する。
+    const invalid = Array.from(form.elements).filter(el => el.willValidate && !el.checkValidity());
+    const field = invalid.find(el => el.offsetParent !== null) || invalid[0];
+    if (!field) return;
+    const cell = field.closest('td');
+    const heading = cell && field.closest('table').querySelectorAll('thead th')[cell.cellIndex];
+    const label = ((heading ? heading.textContent : field.getAttribute('aria-label')) || '').replace(/[\s*＊]+$/, '').trim();
+    SES.toast.error(field.validity.valueMissing
+        ? SES.i18n.t('quotation.validation.required', [label])
+        : SES.i18n.t('quotation.validation.invalid', [label]));
+    field.focus();
+}
+
 function saveQuotation() {
-    // 必須未入力・負数などは送信前にブラウザ標準UIで項目を特定して知らせる（#185）。
+    // 必須未入力・負数などは送信前に項目を特定して知らせる（#185）。ブラウザ標準の文言は
+    // ブラウザの言語で出るため使わず、画面の表示言語の文言を出す。
     const form = document.getElementById('quotationForm');
     syncQuotationParentFromFirstLine();
     if (!form.checkValidity()) {
-        form.reportValidity();
+        showQuotationInvalidField(form);
         return;
     }
     const q = collectForm();

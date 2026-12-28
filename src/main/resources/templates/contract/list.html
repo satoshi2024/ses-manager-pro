@@ -140,8 +140,8 @@
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" th:text="#{contract.customer}" for="cont-customerId">顧客</label>
-                            <select id="cont-customerId" class="form-select form-select-dark bg-secondary text-white border-dark">
+                            <label class="form-label text-muted small" for="cont-customerId"><th:block th:text="#{contract.customer}">顧客</th:block> <span class="text-danger">*</span></label>
+                            <select id="cont-customerId" class="form-select form-select-dark bg-secondary text-white border-dark" required>
                                 <option value="" th:text="#{contract.customer.select}">顧客を選択...</option>
                             </select>
                         </div>

@@ -557,7 +557,10 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
                 throw BusinessException.of(400, "error.changeRequest.invalidPhone");
             }
         }
-        checkDate(payload.get("birthDate"));
+        LocalDate birthDate = checkDate(payload.get("birthDate"));
+        if (birthDate != null && birthDate.isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "error.engineer.validation.birthDateFuture");
+        }
         checkDate(payload.get("availableDate"));
         if (payload.get("experienceYears") != null) {
             checkExperienceYears(payload.get("experienceYears"));

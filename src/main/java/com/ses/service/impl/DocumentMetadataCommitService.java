@@ -121,6 +121,15 @@ public class DocumentMetadataCommitService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public DocumentVersion commitVersion(Document document, DocumentVersion version) {
+        return commitVersion(document, version, null, null);
+    }
+
+    /**
+     * 版を追加し、台帳の検索項目（金額・取引日）を最新版の値にそろえる。null の項目は変えない。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public DocumentVersion commitVersion(Document document, DocumentVersion version,
+                                         java.math.BigDecimal amount, java.time.LocalDate transactionDate) {
         // 版追加・AMENDEDは利用可否を変えないためepochを進めないが、文書行を先にX lockして証跡readerのS lockと直列化する。
         fence.lockForUpdate(AuthorizationEpochAnchor.document(document.getTenantId(), document.getId()));
         // lock後に最新の行を読み、廃棄済み・削除済みの文書へ版を足さない（廃棄執行がlock後に読んだ版一覧から漏れ、
@@ -136,12 +145,15 @@ public class DocumentMetadataCommitService {
             throw BusinessException.of(409, "error.document.disposed");
         }
         documentVersionMapper.insert(version);
-        if ("CONFIRMED".equals(document.getStatus())) {
+        boolean confirmed = "CONFIRMED".equals(document.getStatus());
+        if (confirmed || amount != null || transactionDate != null) {
             int updated = documentMapper.update(null, new LambdaUpdateWrapper<Document>()
                     .eq(Document::getId, document.getId())
                     .eq(Document::getTenantId, document.getTenantId())
                     .eq(Document::getVersion, document.getVersion())
-                    .set(Document::getStatus, "AMENDED")
+                    .set(confirmed, Document::getStatus, "AMENDED")
+                    .set(amount != null, Document::getAmount, amount)
+                    .set(transactionDate != null, Document::getTransactionDate, transactionDate)
                     .set(Document::getVersion, document.getVersion() + 1));
             if (updated == 0) {
                 throw BusinessException.of(409, "error.document.optimisticLock");

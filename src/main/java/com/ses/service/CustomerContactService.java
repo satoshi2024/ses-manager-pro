@@ -33,4 +33,12 @@ public interface CustomerContactService {
     }
 
     CustomerContact getOwnedOrThrow(Long customerId, Long contactId);
+
+    /**
+     * 顧客の新規登録と同時に、最初の主担当を登録する。登録者本人が同じ transaction で作った顧客だけに使うため、
+     * 担当範囲（まだ割当が無い）は見ない。
+     */
+    default void createInitialPrimary(Long customerId, String name, String phone) {
+        throw new UnsupportedOperationException();
+    }
 }

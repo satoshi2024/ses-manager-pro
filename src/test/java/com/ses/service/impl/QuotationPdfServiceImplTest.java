@@ -250,4 +250,29 @@ class QuotationPdfServiceImplTest {
             }
         });
     }
+
+    @Test
+    void 下書きは台帳へ登録せず提出済は内容の指紋付きで登録する() {
+        SystemConfigService cfg = Mockito.mock(SystemConfigService.class);
+        when(cfg.getString(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));
+        com.ses.service.DocumentService documents = Mockito.mock(com.ses.service.DocumentService.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> provider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(documents);
+        QuotationPdfServiceImpl service = new QuotationPdfServiceImpl(cfg, Mockito.mock(CustomerMapper.class),
+                Mockito.mock(EngineerMapper.class), new com.ses.common.util.PdfFontUtils(new PdfProperties()), provider);
+        Quotation q = new Quotation(); q.setId(1L); q.setQuotationNo("Q-1"); q.setTitle("件名");
+        q.setUnitPrice(new java.math.BigDecimal("800000")); q.setStatus("下書き");
+        service.generate(q);
+        Mockito.verifyNoInteractions(documents);
+
+        q.setStatus("提出済");
+        service.generate(q);
+        q.setUnitPrice(new java.math.BigDecimal("880000"));
+        service.generate(q);
+        org.mockito.ArgumentCaptor<String> fingerprint = org.mockito.ArgumentCaptor.forClass(String.class);
+        Mockito.verify(documents, Mockito.times(2)).registerGeneratedRevision(any(), fingerprint.capture(), any());
+        assertNotEquals(fingerprint.getAllValues().get(0), fingerprint.getAllValues().get(1));
+    }
 }

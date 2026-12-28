@@ -83,9 +83,9 @@
         </div>
     </div>
 
-    <!-- 端数処理ルールの注記(R6): fraction_rule は自由記述メモであり計算には適用されない -->
+    <!-- 精算計算の端数処理の注記(R6) -->
     <div class="alert alert-secondary small py-2 mb-3" role="alert">
-        <i class="bi bi-info-circle me-1"></i><th:block th:text="#{contract.fractionRule.note}">精算計算は常に1円未満切り捨てです。この欄はメモであり計算には適用されません。</th:block>
+        <i class="bi bi-info-circle me-1"></i><th:block th:text="#{workRecord.settlementRoundingNote}">精算計算は常に1円未満切り捨てです。</th:block>
     </div>
 
     <!-- 承認滞留の可視化(読み取り専用/トラックA3): 提出済件数と滞留日数を表示する -->

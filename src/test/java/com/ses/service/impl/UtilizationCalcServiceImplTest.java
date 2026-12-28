@@ -55,4 +55,13 @@ class UtilizationCalcServiceImplTest {
 
         assertThat(calc.isActiveInMonth(List.of(cancelled), YearMonth.of(2026, 12), true)).isFalse();
     }
+
+    @Test
+    void 準備中の契約は当月の稼働に数えず将来月の見込みにだけ数える() {
+        Contract preparing = new Contract();
+        preparing.setStatus("準備中");
+        preparing.setStartDate(YearMonth.now().atDay(1));
+        assertThat(calc.isActiveInMonth(List.of(preparing), YearMonth.now(), true)).isFalse();
+        assertThat(calc.isActiveInMonth(List.of(preparing), YearMonth.now().plusMonths(1), true)).isTrue();
+    }
 }

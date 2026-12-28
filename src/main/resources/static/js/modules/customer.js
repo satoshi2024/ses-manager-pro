@@ -175,7 +175,20 @@ function renderCustomers(records) {
     });
 }
 
+// 担当者名・電話番号は登録時だけ入力できる（主担当として登録される）。登録後は顧客詳細の担当者で変更する。
+function setCustomerContactEditable(editable) {
+    $('#cust-contactPerson, #cust-contactPhone').prop('readonly', !editable);
+    $('#cust-contactReadonlyNote').toggleClass('d-none', editable);
+}
+
 function editCustomer(id) {
+    // 法人未割当のまま入力させると保存時に初めて失敗するため、開く前に知らせる。
+    const legalEntityNotice = document.getElementById('customerLegalEntityNotice');
+    if (!id && legalEntityNotice) {
+        Toast.error(legalEntityNotice.textContent.trim());
+        return;
+    }
+    setCustomerContactEditable(!id);
     if (id) {
         SES.api.get(`/api/customers/${encodeURIComponent(id)}`).then(cust => {
             $('#cust-id').val(cust.id);
@@ -262,6 +275,15 @@ function saveCustomer() {
         basicContractName: $('#cust-basicContractName').val() || null,
         basicContractDate: $('#cust-basicContractDate').val() || null
     };
+
+    if (!id) {
+        data.contactPerson = $('#cust-contactPerson').val().trim() || null;
+        data.contactPhone = $('#cust-contactPhone').val().trim() || null;
+        if (data.contactPhone && !data.contactPerson) {
+            Toast.error(SES.i18n.t('error.customer.validation.contactPersonRequired', '電話番号を登録するには担当者名を入力してください'));
+            return;
+        }
+    }
 
     if (id) {
         data.id = parseInt(id);

@@ -26,9 +26,9 @@ class QuotationIssue181UiContractTest {
                 "confirmButtonText: SES.i18n.t('common.btn.delete'",
                 "cancelButtonText: SES.i18n.t('common.btn.cancel'");
         // SweetAlert2既定の英語ボタンに頼らない（全Swal.fireにconfirm/cancel文言がある）
-        assertThat(js.split("Swal.fire").length - 1).isEqualTo(2);
-        assertThat(js.split("confirmButtonText").length - 1).isEqualTo(2);
-        assertThat(js.split("cancelButtonText").length - 1).isEqualTo(2);
+        assertThat(js.split("Swal.fire").length - 1).isEqualTo(3);
+        assertThat(js.split("confirmButtonText").length - 1).isEqualTo(3);
+        assertThat(js.split("cancelButtonText").length - 1).isEqualTo(3);
         // 削除成功トースト
         assertThat(js).contains("common.msg.deleteSuccess");
     }

@@ -153,6 +153,7 @@ document.addEventListener('DOMContentLoaded', function() {
         // Actually, with indexAxis: 'y', we can pass objects { x: [start, end], y: label }
         
         const dataContracted = [];
+        const dataPlanned = [];
         const dataAvailable = [];
 
         engineers.forEach((eng, index) => {
@@ -177,6 +178,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
                 if (bar.type === 'contracted') {
                     dataContracted.push(dataPoint);
+                } else if (bar.type === 'planned') {
+                    dataPlanned.push(dataPoint);
                 } else {
                     dataAvailable.push(dataPoint);
                 }
@@ -197,6 +200,14 @@ document.addEventListener('DOMContentLoaded', function() {
                         data: dataContracted,
                         backgroundColor: 'rgba(54, 162, 235, 0.7)',
                         borderColor: 'rgba(54, 162, 235, 1)',
+                        borderWidth: 1,
+                        borderSkipped: false
+                    },
+                    {
+                        label: SES.i18n.t('availability.chart.planned'),
+                        data: dataPlanned,
+                        backgroundColor: 'rgba(75, 192, 192, 0.5)',
+                        borderColor: 'rgba(75, 192, 192, 1)',
                         borderWidth: 1,
                         borderSkipped: false
                     },

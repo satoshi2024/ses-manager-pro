@@ -117,7 +117,7 @@ function renderPagination() {
     const totalPages = Math.ceil(expensePage.total / expensePage.size);
     const from = expensePage.total === 0 ? 0 : (expensePage.current - 1) * expensePage.size + 1;
     const to = Math.min(expensePage.current * expensePage.size, expensePage.total);
-    info.textContent = SES.i18n.t('common.page.info', [expensePage.total, from, to]);
+    info.textContent = SES.pagination.infoText(expensePage.total, from, to);
     if (totalPages <= 1) {
         nav.innerHTML = '';
         return;

@@ -33,7 +33,7 @@ function makeSandbox(detail) {
     return elements[selector];
   };
   const documentStub = { getElementById: id => ({ id }) };
-  const $ = arg => (arg === documentStub ? { ready() {} } : element(String(arg)));
+  const $ = arg => (arg === documentStub ? { ready() {}, on() {} } : element(String(arg)));
   $.get = url => {
     const promise = Promise.resolve(url.startsWith('/api/contracts/')
       ? { code: 200, data: detail }

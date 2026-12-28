@@ -720,6 +720,8 @@ const SES = {
             if (!row) return null;
             for (const c of row.children) {
                 if (c === cell) continue;
+                // 入力欄やボタンだけのセルは行の見出しではない（「単価：削除」のような読み上げになる）。
+                if (c.querySelector('button, input, select, textarea')) continue;
                 const t = this.text(c);
                 if (t && t.length <= 40) return t;
             }
@@ -795,6 +797,12 @@ const SES = {
      * ページネーション (A7-22 / R7-04)
      */
     pagination: {
+        /** 件数表示。0件は全画面で「全 0 件」にそろえる。 */
+        infoText: function(total, start, end) {
+            return total > 0
+                ? SES.i18n.t('common.page.info', [total, start, end])
+                : SES.i18n.t('common.page.totalZero', '全 0 件');
+        },
         /**
          * ページ番号配列を生成する（多い場合は '...' で省略表示）。
          */

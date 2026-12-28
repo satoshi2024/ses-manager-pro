@@ -302,7 +302,7 @@
             setOrganizer(keep);
             const filter = byId('iv-filter-organizer');
             const keepFilter = filter.value;
-            filter.innerHTML = options;
+            filter.innerHTML = options.replace('></option>', '>' + esc(SES.i18n.t('common.all', 'すべて')) + '</option>');
             filter.value = keepFilter;
         }).catch(report);
     }

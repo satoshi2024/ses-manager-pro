@@ -243,4 +243,40 @@ class DocumentServiceImplH2Test {
         assertNotNull(imported.getId());
         assertEquals("IMPORT", documentMapper.selectById(imported.getId()).getDocumentType());
     }
+
+    @Test
+    void H2DB_内容が変わった生成文書は新しい版になり同じ内容では増えない() {
+        Document first = documentService.registerGeneratedRevision(revision("800000"), "quo-a", pdf("A"));
+        Document same = documentService.registerGeneratedRevision(revision("800000"), "quo-a", pdf("A2"));
+        assertEquals(first.getId(), same.getId());
+        assertEquals(1, versionsOf(first.getId()));
+
+        Document changed = documentService.registerGeneratedRevision(revision("880000"), "quo-b", pdf("B"));
+        assertEquals(first.getId(), changed.getId());
+        assertEquals(2, versionsOf(first.getId()));
+        assertEquals(0, new java.math.BigDecimal("880000").compareTo(documentMapper.selectById(first.getId()).getAmount()));
+
+        // 元の内容へ戻した場合も最新の版として残す
+        documentService.registerGeneratedRevision(revision("800000"), "quo-a", pdf("A"));
+        documentService.registerGeneratedRevision(revision("800000"), "quo-a", pdf("A"));
+        assertEquals(3, versionsOf(first.getId()));
+        assertEquals(0, new java.math.BigDecimal("800000").compareTo(documentMapper.selectById(first.getId()).getAmount()));
+    }
+
+    private DocumentRegisterRequest revision(String amount) {
+        return DocumentRegisterRequest.builder()
+                .documentType("INVOICE_OUT").legalEntityId(1L).sourceType("GENERATED")
+                .businessKey("REV:" + "1").title("改版対象").direction("OUTGOING")
+                .originalName("rev.pdf").amount(new java.math.BigDecimal(amount)).build();
+    }
+
+    private static ByteArrayInputStream pdf(String body) {
+        return new ByteArrayInputStream(("PDF_" + body).getBytes());
+    }
+
+    private long versionsOf(Long documentId) {
+        return documentVersionMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DocumentVersion>()
+                        .eq(DocumentVersion::getDocumentId, documentId));
+    }
 }

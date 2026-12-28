@@ -109,6 +109,21 @@ public class CustomerContactServiceImpl implements CustomerContactService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void createInitialPrimary(Long customerId, String name, String phone) {
+        validatePhone(phone);
+        lockCustomerContacts(customerId);
+        CustomerContact contact = new CustomerContact();
+        contact.setCustomerId(customerId);
+        contact.setName(name.trim());
+        contact.setPhone(hasText(phone) ? phone.trim() : null);
+        contact.setPrimaryFlag(1);
+        contact.setValidFrom(LocalDate.now(clock));
+        contact.setStatus("有効");
+        mapper.insert(contact);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public CustomerContactDto update(Long customerId, Long contactId, CustomerContactSaveRequest request) {
         assertCustomerScope(customerId);
         validateStatus(request.getStatus());

@@ -23,6 +23,7 @@ function render(detail) {
             if (name === 'is') return () => false;
             if (name === 'addClass') return (c) => { if (c === 'd-none') hidden.add(sel); return chain(sel); };
             if (name === 'removeClass') return (c) => { if (c === 'd-none') hidden.delete(sel); return chain(sel); };
+            if (name === 'toggleClass') return (c, on) => { if (c === 'd-none') { if (on) hidden.add(sel); else hidden.delete(sel); } return chain(sel); };
             if (name === 'prop') {
                 return (key, value) => {
                     if (key === 'disabled') { if (value) disabled.add(sel); else disabled.delete(sel); }
@@ -65,7 +66,7 @@ function render(detail) {
     };
 }
 
-const base = { contractId: 10, contractType: '準委任', profileExists: false, findings: [] };
+const base = { contractId: 10, contractType: '派遣', profileExists: false, findings: [] };
 const sales = render({ ...base, maskLevel: 'LIMITED', canEdit: false, canViewCost: true });
 assert.deepStrictEqual(sales, { documents: false, bpOrder: true, issue: true, pdf: true, amount: true, listed: true,
     documentsRequested: false }, '営業: ' + JSON.stringify(sales));
@@ -81,5 +82,9 @@ assert.ok(hr.documents && hr.bpOrder && !hr.issue && !hr.pdf, 'HR: ' + JSON.stri
 
 const manager = render({ ...base, maskLevel: 'MASK', canEdit: true, canViewCost: true });
 assert.ok(manager.documents && manager.bpOrder && manager.issue && manager.pdf, 'マネージャー: ' + JSON.stringify(manager));
+
+// 帳票はすべて派遣契約用なので、準委任では出さない。
+const quasi = render({ ...base, contractType: '準委任', maskLevel: 'FULL', canEdit: true, canViewCost: false });
+assert.ok(!quasi.documents && quasi.bpOrder, '準委任: ' + JSON.stringify(quasi));
 
 console.log('issue1016 bp order sales: ok');

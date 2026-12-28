@@ -76,6 +76,12 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
     }
 
     @Override
+    public boolean hasEffectiveProfile(Long legalEntityId) {
+        IssuerProfile profile = legalEntityId == null ? null : findProfile(legalEntityId);
+        return profile != null && isEffective(profile, LocalDate.now());
+    }
+
+    @Override
     public String toJson(IssuerSnapshot snapshot) {
         if (snapshot == null) {
             return null;

@@ -94,6 +94,7 @@ function actorTypeLabel(value) {
         HUMAN: 'auditLog.actorType.HUMAN',
         SYSTEM: 'auditLog.actorType.SYSTEM',
         SCHEDULER: 'auditLog.actorType.SCHEDULER',
+        PROVIDER: 'auditLog.confirmationSource.WEBHOOK',
         LEGACY_UNRESOLVED: 'auditLog.actorType.LEGACY_UNRESOLVED'
     };
     return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.actorType.LEGACY_UNRESOLVED'));
@@ -104,6 +105,9 @@ function confirmationSourceLabel(value) {
         MANUAL_API: 'auditLog.confirmationSource.MANUAL_API',
         BATCH: 'auditLog.confirmationSource.BATCH',
         WEBHOOK: 'auditLog.confirmationSource.WEBHOOK',
+        SCHEDULER_POLL: 'auditLog.confirmationSource.SCHEDULER_POLL',
+        PROVIDER_SYNC: 'auditLog.confirmationSource.PROVIDER_SYNC',
+        PROVIDER_CALLBACK: 'auditLog.confirmationSource.PROVIDER_CALLBACK',
         LEGACY_UNRESOLVED: 'auditLog.confirmationSource.LEGACY_UNRESOLVED'
     };
     return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.confirmationSource.LEGACY_UNRESOLVED'));

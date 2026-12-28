@@ -63,7 +63,7 @@ async function oneOnOne() {
     },
     bootstrap: { Modal: { getOrCreateInstance: () => ({ show() {} }) } },
     Swal: { fire(config) { swalConfigs.push(config); return Promise.resolve(swalResult); } },
-    SES: {
+    SES: { pagination: { infoText: (total, start, end) => (total > 0 ? [total, start, end].join('/') : 'zero') },
       escapeHtml, i18n: { t: translator(messages) },
       toast: { success: m => toasts.push(['success', m]), error: m => toasts.push(['error', m]) },
       api: {
@@ -186,7 +186,8 @@ async function workRecord() {
 function invoice() {
   const sandbox = run({
     console, document: { addEventListener() {} }, window: {},
-    SES: { escapeHtml, i18n: { t: translator({ 'common.page.info': 'Showing {1}-{2} of {0}' }) } }
+    SES: { escapeHtml, i18n: { t: translator({ 'common.page.info': 'Showing {1}-{2} of {0}' }) },
+      pagination: { infoText: (total, start, end) => `Showing ${start}-${end} of ${total}` } }
   }, 'src/main/resources/static/js/modules/invoice.js');
   // #669: 件数は表示中の範囲で数え、最終ページ・0件でも範囲が逆転しない。
   assert.strictEqual(sandbox.invoicePaginationInfo(
@@ -229,7 +230,7 @@ async function contract() {
   };
   const $ = arg => {
     if (typeof arg === 'function') { arg(); return {}; }
-    return arg === documentStub ? { ready() {} } : element(String(arg));
+    return arg === documentStub ? { ready() {}, on() {} } : element(String(arg));
   };
   $.get = () => Promise.resolve({ code: 200, data: [] });
   $.ajax = () => {};

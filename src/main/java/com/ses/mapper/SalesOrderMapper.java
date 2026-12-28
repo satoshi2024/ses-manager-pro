@@ -47,7 +47,8 @@ public interface SalesOrderMapper extends BaseMapper<SalesOrder> {
             o.start_date          AS startDate,
             o.end_date            AS endDate,
             o.status              AS status,
-            o.total_amount_snapshot AS totalAmountSnapshot,
+            COALESCE(o.total_amount_snapshot, (SELECT SUM(la.amount) FROM t_sales_order_line la
+              WHERE la.order_id = o.id AND la.deleted_flag = 0)) AS totalAmountSnapshot,
             o.quotation_id        AS quotationId,
             (SELECT COUNT(*) FROM t_sales_order_line l
               WHERE l.order_id = o.id AND l.deleted_flag = 0) AS engineerCount

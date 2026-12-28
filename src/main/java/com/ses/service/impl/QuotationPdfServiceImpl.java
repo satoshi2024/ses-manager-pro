@@ -204,7 +204,7 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
             document.add(FormLayout.keepTogether(closing));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
-            registerQuotationToLedger(q, customer, model, pdfBytes);
+            registerQuotationToLedger(q, customer, lines, model, pdfBytes);
             return pdfBytes;
         } catch (DocumentException e) {
             log.error("見積書PDF生成に失敗しました: quotationNo={}", q.getQuotationNo(), e);
@@ -584,10 +584,14 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
     }
 
     /** 文書台帳（検索3項目: 取引年月日=発行日・取引金額=月額税込合計・取引先=顧客）。 */
-    private void registerQuotationToLedger(Quotation q, Customer customer, Model model,
+    private void registerQuotationToLedger(Quotation q, Customer customer, List<QuotationLine> lines, Model model,
                                            byte[] pdfBytes) {
         com.ses.service.DocumentService docService = documentServiceProvider.getIfAvailable();
         if (docService == null || q == null || pdfBytes == null || pdfBytes.length == 0) {
+            return;
+        }
+        // 下書きはプレビューで発行ではない。台帳へ入れると確定・10年保存になり、廃棄もできなくなる。
+        if ("下書き".equals(q.getStatus())) {
             return;
         }
         try {
@@ -606,12 +610,11 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                     .contentType("application/pdf")
                     .sourceType("GENERATED")
                     .businessKey("QUOTATION:" + q.getId())
-                    .versionDiscriminator(q.getId() != null ? "quo-" + q.getId() : "v1")
                     .targetType("QUOTATION")
                     .targetId(q.getId())
                     .build();
             try (java.io.InputStream is = new java.io.ByteArrayInputStream(pdfBytes)) {
-                com.ses.entity.Document doc = docService.registerGenerated(req, is);
+                com.ses.entity.Document doc = docService.registerGeneratedRevision(req, contentFingerprint(q, lines, model), is);
                 // 発行済み見積書も下書きのまま残さず確定し、保存期限を付ける（#1470同型）。
                 if (doc != null && doc.getId() != null) {
                     docService.confirmIfDraft(doc.getId());
@@ -620,6 +623,30 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         } catch (Exception e) {
             log.warn("[帳票連携] 見積書PDFの法定文書台帳登録失敗: quotationId={} error={}", q.getId(), e.getMessage());
         }
+    }
+
+    /**
+     * 見積の内容の指紋。提出後に金額・明細などを直して出し直した時に、台帳へ新しい版を残すために使う。
+     * 出力言語と再発行日は内容の変更ではないため含めない。
+     */
+    static String contentFingerprint(Quotation q, List<QuotationLine> lines, Model model) {
+        StringBuilder sb = new StringBuilder();
+        java.util.function.Consumer<Object> add = v -> sb.append(
+                v instanceof BigDecimal d ? d.stripTrailingZeros().toPlainString() : String.valueOf(v)).append('\u001f');
+        java.util.stream.Stream.of(q.getTitle(), q.getCustomerId(), q.getProjectId(), q.getContactId(),
+                q.getSalesUserId(), q.getUnitPrice(), q.getSettlementHoursMin(), q.getSettlementHoursMax(),
+                q.getSettlementUnitMinutes(), q.getSettlementMethod(), q.getContractType(),
+                q.getWorkPeriodFrom(), q.getWorkPeriodTo(), q.getRenewalNote(), q.getWorkLocation(),
+                q.getRemoteNote(), q.getPaymentTerms(), q.getValidUntil(), q.getRemarks(),
+                q.getShowAgeGender(), q.getShowPeriodTotal(), q.getIssuedDate(),
+                model.subtotal(), model.taxAmount(), model.totalInclTax(), model.periodTotal()).forEach(add);
+        for (QuotationLine line : lines == null ? List.<QuotationLine>of() : lines) {
+            java.util.stream.Stream.of(line.getEngineerId(), line.getWorkDescription(), line.getSkillSummary(),
+                    line.getUnitPrice(), line.getSettlementMin(), line.getSettlementMax(),
+                    line.getOverUnitPrice(), line.getUnderUnitPrice()).forEach(add);
+        }
+        return "quo-" + com.ses.service.impl.DocumentServiceImpl.computeSha256(
+                sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private Labels labels(Locale locale) {

@@ -261,10 +261,10 @@ class AnalyticsServiceImplTest {
     }
 
     @Test
-    void utilizationTrend_月途中で終わる契約と準備中契約は共通基準で当月稼働に数える() {
-        // #247: 旧独自判定は「月末時点で有効」かつ準備中除外だったため、月途中で終わる契約・
-        // 準備中契約は当月でも非稼働になっていた。UtilizationCalcService（月内に1日でも有効、
-        // 準備中を含む）へ委ねたので、ダッシュボード当月値と同じく稼働に数える。
+    void utilizationTrend_月途中で終わる契約は当月稼働に数え準備中契約は数えない() {
+        // #247: 旧独自判定は「月末時点で有効」だったため、月途中で終わる契約は
+        // 当月でも非稼働になっていた。UtilizationCalcService（月内に1日でも有効）へ委ねる。
+        // 準備中は将来月の見込みにだけ数え、当月の実績には数えない。
         initService();
         YearMonth currentMonth = YearMonth.from(LocalDate.now());
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
@@ -281,9 +281,9 @@ class AnalyticsServiceImplTest {
 
         UtilizationPointDto current = analyticsService.utilizationTrend(1).get(0);
         assertEquals(3, current.getTotalCount());
-        assertEquals(2, current.getActiveCount());
-        assertEquals(1, current.getBenchCount());
-        assertEquals(66.7, current.getUtilizationRate());
+        assertEquals(1, current.getActiveCount());
+        assertEquals(2, current.getBenchCount());
+        assertEquals(33.3, current.getUtilizationRate());
 
         // 同じ母集団・契約で共通基準を直接計算した値（ダッシュボード当月値）と一致する
         List<Engineer> engineers = List.of(1L, 2L, 3L).stream().map(id -> {
@@ -505,9 +505,8 @@ class AnalyticsServiceImplTest {
 
 
     @Test
-    void getAvailabilityTimeline_準備中契約だけでも稼働バーになる_1175() {
-        // #1175補足: ダッシュボードは準備中契約を開始日以降「稼働」に数える。
-        // タイムラインが準備中を除外すると同じ要員が「空き/待機」に見えて食い違う。
+    void getAvailabilityTimeline_準備中契約は稼働予定として出し今日までは空きにする() {
+        // 開始日を過ぎても準備中なら当月の稼働に数えない（UtilizationCalcService と同じ）。空きと重ねない。
         initService();
         Engineer e1 = createEngineer(1L, "Eng1", "稼動中", LocalDate.now().minusDays(30).atStartOfDay());
         when(engineerMapper.selectList(any())).thenReturn(List.of(e1));
@@ -520,9 +519,12 @@ class AnalyticsServiceImplTest {
                 YearMonth.now().minusMonths(1).toString(), YearMonth.now().plusMonths(5).toString(), null, null);
 
         com.ses.dto.analytics.EngineerTimelineDto edto = result.getEngineers().get(0);
-        assertEquals("contracted", edto.getBars().get(0).getType(),
-                "準備中契約は稼働バーとして出る（空きバーだけにならない）");
-        assertEquals(c1.getStartDate(), edto.getBars().get(0).getStart());
+        assertEquals("planned", edto.getBars().get(0).getType());
+        assertEquals(LocalDate.now().plusDays(1), edto.getBars().get(0).getStart());
+        assertEquals("available", edto.getBars().get(1).getType());
+        assertEquals(LocalDate.now(), edto.getBars().get(1).getStart());
+        assertEquals(LocalDate.now(), edto.getBars().get(1).getEnd(), "空きは稼働予定の前日まで");
+        assertEquals(c1.getEndDate().plusDays(1), edto.getBars().get(2).getStart(), "契約終了後は再び空き");
         // SQL側のstatus絞り込みにも準備中が含まれること（mockは絞り込みを実行しないため条件を直接見る）
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
                 org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);

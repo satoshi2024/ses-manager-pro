@@ -692,7 +692,8 @@ $(function () {
     }
 
     function renderPagination(pageData) {
-        $('#paginationInfo').text(SES.i18n.t('common.page.infoWithPages', [pageData.total, pageData.current, pageData.pages || 1]));
+        $('#paginationInfo').text(!pageData.total ? SES.i18n.t('common.page.totalZero', '全 0 件')
+            : SES.i18n.t('common.page.infoWithPages', [pageData.total, pageData.current, pageData.pages || 1]));
         const p = $('#pagination');
         p.empty();
 

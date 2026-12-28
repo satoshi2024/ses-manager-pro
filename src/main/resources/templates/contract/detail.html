@@ -40,6 +40,25 @@
             <i class="bi bi-shield-lock me-2"></i><span th:text="#{cpp.maskNote}">待遇・保険・苦情詳細等の情報はマネージャーには表示されません（保存しても変更されません）</span>
         </div>
 
+        <!-- 契約の基本情報 -->
+        <div class="card bg-card border-dark shadow-sm mb-4 d-none" id="cd-basic-card">
+            <div class="card-header border-dark bg-transparent py-3">
+                <h6 class="mb-0 text-white fw-bold"><i class="bi bi-info-circle me-2 text-accent-blue"></i><th:block th:text="#{contract.detail.basic}">契約の基本情報</th:block></h6>
+            </div>
+            <div class="card-body p-4">
+                <div class="row g-3">
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.status}">状態</div><div class="text-white" id="cd-basic-status">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.period}">契約期間</div><div class="text-white" id="cd-basic-period">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.sellingPrice}">単価（円/月）</div><div class="text-white" id="cd-basic-sellingPrice">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.costPrice}">原価（円/月）</div><div class="text-white" id="cd-basic-costPrice">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.settlementRange}">精算幅</div><div class="text-white" id="cd-basic-settlement">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.settlementMethod}">精算方式</div><div class="text-white" id="cd-basic-settlementMethod">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.overUnder}">超過 / 控除単価（円/h）</div><div class="text-white" id="cd-basic-overUnder">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.unitMinutes}">精算単位（分）</div><div class="text-white" id="cd-basic-unitMinutes">-</div></div>
+                </div>
+            </div>
+        </div>
+
         <div class="row g-4">
             <!-- コンプライアンス profile -->
             <div class="col-lg-7">

@@ -62,7 +62,7 @@ const assert = require('assert');
       i18n: { t: (k, fb) => (Array.isArray(fb) ? k : (fb || k)) },
       api: { get: () => Promise.resolve({}) },
       util: { formatCurrency: v => '¥' + v },
-      pagination: { pageRange: () => [1] }
+      pagination: { infoText: (total, start, end) => (total > 0 ? [total, start, end].join('/') : 'zero'), pageRange: () => [1] }
     }
   };
   vm.createContext(sb2);

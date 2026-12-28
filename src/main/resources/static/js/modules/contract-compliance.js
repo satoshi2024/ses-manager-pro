@@ -199,7 +199,7 @@ const ContractCompliance = (function () {
         $('#cpp-treatmentScheme').off('change.cppTreatmentScheme').on('change.cppTreatmentScheme', function () {
             applyTreatmentSchemeVisibility(detail);
         });
-        if (detail.maskLevel === 'FULL') {
+        if (detail.maskLevel === 'FULL' && detail.contractType === '派遣') {
             $('#cd-client-treatment-card').removeClass('d-none');
             loadClientTreatmentInfo();
         }
@@ -216,8 +216,9 @@ const ContractCompliance = (function () {
         loadBpCompliance();
 
         // 法定帳票・交付（T064 B1。営業=LIMITEDはcompliance権限なしとして非表示）
+        // 帳票はすべて派遣契約用。派遣以外では、過去の交付記録がある時だけ出す（renderDocuments）。
         if (detail.maskLevel !== 'LIMITED') {
-            $('#cd-documents-card').removeClass('d-none');
+            $('#cd-documents-card').toggleClass('d-none', detail.contractType !== '派遣');
             if (detail.canEdit) {
                 $('#cd-doc-generate-btn').prop('disabled', false);
                 $('#cd-doc-preview-btn').prop('disabled', false);
@@ -809,6 +810,7 @@ const ContractCompliance = (function () {
                     return;
                 }
                 bpContract = res.data;
+                renderBasicInfo(bpContract);
                 $('#cd-bp-contractDate').val(bpContract.contractDate || '');
                 $('#cd-bp-jobDescription').val(bpContract.jobDescription || '');
                 $('#cd-bp-workLocation').val(bpContract.workLocation || '');
@@ -825,6 +827,31 @@ const ContractCompliance = (function () {
                 // 契約本体が読めない場合はカードを出さない（編集モーダル側で入力できる）。
             }
         });
+    }
+
+    // 契約の基本情報（状態・期間・単価・精算条件）。原価は閲覧権限がある人だけに出す。
+    function renderBasicInfo(c) {
+        const yen = v => v != null ? '¥' + Number(v).toLocaleString() : '-';
+        const statusKeys = {
+            '準備中': 'contract.detail.status.preparing', '稼動中': 'contract.detail.status.active',
+            '終了': 'contract.detail.status.ended', '解約': 'contract.detail.status.cancelled'
+        };
+        const methodKeys = {
+            '上下割': 'contract.settlementMethod.upDown', '中間割': 'contract.settlementMethod.midpoint',
+            '直接指定': 'contract.settlementMethod.direct'
+        };
+        $('#cd-basic-status').text(statusKeys[c.status] ? SES.i18n.t(statusKeys[c.status]) : (c.status || '-'));
+        $('#cd-basic-period').text((c.startDate || '-') + ' 〜 ' + (c.endDate || ''));
+        $('#cd-basic-sellingPrice').text(yen(c.sellingPrice));
+        $('#cd-basic-costPrice').text(yen(c.costPrice)).parent().toggleClass('d-none', !c.canViewCost);
+        $('#cd-basic-settlement').text(c.settlementHoursMin != null || c.settlementHoursMax != null
+            ? (c.settlementHoursMin != null ? c.settlementHoursMin : '') + ' 〜 '
+                + (c.settlementHoursMax != null ? c.settlementHoursMax : '') + 'h' : '-');
+        $('#cd-basic-settlementMethod').text(methodKeys[c.settlementMethod]
+            ? SES.i18n.t(methodKeys[c.settlementMethod]) : (c.settlementMethod || '-'));
+        $('#cd-basic-overUnder').text(yen(c.overUnitPrice) + ' / ' + yen(c.underUnitPrice));
+        $('#cd-basic-unitMinutes').text(c.settlementUnitMinutes != null ? c.settlementUnitMinutes : '-');
+        $('#cd-basic-card').removeClass('d-none');
     }
 
     function saveBpCompliance() {
@@ -912,6 +939,7 @@ const ContractCompliance = (function () {
             $('#cd-doc-table-wrap').addClass('d-none');
             return;
         }
+        $('#cd-documents-card').removeClass('d-none');
         $('#cd-doc-empty').addClass('d-none');
         $('#cd-doc-table-wrap').removeClass('d-none');
         const body = $('#cd-doc-body');

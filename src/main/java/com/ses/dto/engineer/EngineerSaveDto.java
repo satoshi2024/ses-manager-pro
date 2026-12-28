@@ -29,6 +29,7 @@ public class EngineerSaveDto {
     @Pattern(regexp = "^(男性|女性|)$", message = "error.engineer.validation.genderInvalid")
     private String gender;
 
+    @jakarta.validation.constraints.PastOrPresent(message = "error.engineer.validation.birthDateFuture")
     private LocalDate birthDate;
 
     @Size(max = 50, message = "error.engineer.validation.nationalityTooLong")

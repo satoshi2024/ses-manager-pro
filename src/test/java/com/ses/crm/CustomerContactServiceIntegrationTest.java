@@ -121,6 +121,24 @@ class CustomerContactServiceIntegrationTest {
         assertEquals(opportunity.getId(), stored.getOpportunityId());
     }
 
+    @Test
+    void 顧客登録時の担当者名と電話番号は主担当として保存され電話番号だけは拒否する() {
+        com.ses.entity.Customer customer = new com.ses.entity.Customer();
+        customer.setCompanyName("登録時担当者顧客");
+        customerService.saveWithPrimaryContact(customer, " 登録担当 ", "03-1234-5678");
+        CustomerContact saved = contactMapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CustomerContact>()
+                        .eq(CustomerContact::getCustomerId, customer.getId()));
+        assertEquals("登録担当", saved.getName());
+        assertEquals("03-1234-5678", saved.getPhone());
+        assertEquals(1, saved.getPrimaryFlag());
+
+        com.ses.entity.Customer phoneOnly = new com.ses.entity.Customer();
+        phoneOnly.setCompanyName("電話だけ顧客");
+        assertThrows(BusinessException.class,
+                () -> customerService.saveWithPrimaryContact(phoneOnly, null, "03-1234-5678"));
+    }
+
     private CustomerContactSaveRequest request(String name, String email, LocalDate from, LocalDate to,
                                                 int primary, String status, Integer version) {
         CustomerContactSaveRequest request = new CustomerContactSaveRequest();

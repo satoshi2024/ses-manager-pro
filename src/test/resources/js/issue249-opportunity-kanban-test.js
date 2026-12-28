@@ -69,6 +69,7 @@ function columnWrapper(stage) {
         find(selector) {
             if (selector === '[data-count]') return { text(v) { col.badge = String(v); } };
             if (selector === '.crm-opportunity-card') return cardFinder(col.cards);
+            if (selector === '.crm-kanban-list') return { find: () => ({ length: col.cards.length, remove() {} }), append() {} };
             return { length: 0, text() {}, each() {} };
         }
     };

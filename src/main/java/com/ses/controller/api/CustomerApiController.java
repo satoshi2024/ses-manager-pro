@@ -121,6 +121,12 @@ public class CustomerApiController {
         clearLegacyContactWrite(customer);
         requireLegalEntityContext().ifPresent(ctx -> customer.setLegalEntityId(ctx.requireCurrentLegalEntityId()));
         com.ses.common.util.EntityProtectUtil.protectForCreate(customer);
+        if (org.springframework.util.StringUtils.hasText(customerDto.getContactPerson())
+                || org.springframework.util.StringUtils.hasText(customerDto.getContactPhone())) {
+            // 担当者は顧客の旧列ではなく担当者（主担当）として登録する。
+            return ApiResult.success(customerService.saveWithPrimaryContact(
+                    customer, customerDto.getContactPerson(), customerDto.getContactPhone()));
+        }
         return ApiResult.success(customerService.save(customer));
     }
 

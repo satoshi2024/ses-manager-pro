@@ -127,6 +127,8 @@ function renderKPIs(kpi) {
     $('#kpi-utilization-mom-label').toggleClass('d-none', kpi.utilizationTrend == null);
     
     $('#kpi-bench-count').text(kpi.benchCount);
+    // 待機がいない時は「集中投下を推奨」を出さない。
+    $('#kpi-bench-advice').toggleClass('d-none', !(kpi.benchCount > 0));
     
     $('#kpi-revenue').text('¥' + kpi.revenue.toLocaleString());
     updateTrendBadge($('#kpi-revenue-trend'), kpi.revenueTrend);

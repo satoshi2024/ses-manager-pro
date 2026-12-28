@@ -19,7 +19,8 @@ class QuotationIssue185UiContractTest {
     @Test
     void 保存前にcheckValidityで項目を特定し負数を防ぐ() throws Exception {
         String js = read("static/js/modules/quotation.js");
-        assertThat(js).contains("form.checkValidity()", "form.reportValidity()");
+        assertThat(js).contains("form.checkValidity()", "showQuotationInvalidField(form)")
+                .doesNotContain("reportValidity");
         String html = read("templates/quotation/list.html");
         assertThat(html).contains("name=\"unitPrice\" required min=\"0\"",
                 "name=\"settlementHoursMin\"", "name=\"settlementHoursMax\"");

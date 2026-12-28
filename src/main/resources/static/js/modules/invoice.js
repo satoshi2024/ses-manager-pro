@@ -183,7 +183,7 @@ function invoicePaginationInfo(pageData) {
     const size = Number(pageData.size) || (pageData.records || []).length || 1;
     const start = total === 0 ? 0 : (current - 1) * size + 1;
     const end = total === 0 ? 0 : Math.min((current - 1) * size + (pageData.records || []).length, total);
-    return SES.i18n.t('common.page.info', [total, start, end]);
+    return SES.pagination.infoText(total, start, end);
 }
 
 function loadInvoices(page = window.invoiceCurrentPage) {
