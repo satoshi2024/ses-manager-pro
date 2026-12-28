@@ -516,21 +516,52 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         if (workMonth != null && !workMonth.isBlank()) {
             q.eq(GlAutoJournalPending::getWorkMonth, workMonth.trim());
         }
-        return pendingMapper.selectList(q).stream().map(p -> {
-            PendingItemView v = new PendingItemView();
-            v.setId(p.getId());
-            v.setLegalEntityId(p.getLegalEntityId());
-            v.setWorkMonth(p.getWorkMonth());
-            v.setSourceType(p.getSourceType());
-            v.setSourceId(p.getSourceId());
-            v.setSourceEvent(p.getSourceEvent());
-            v.setReasonCode(p.getReasonCode());
-            v.setReasonMessage(p.getReasonMessage());
-            v.setStatus(p.getStatus());
-            v.setResolutionNote(p.getResolutionNote());
-            v.setCreatedAt(p.getCreatedAt());
-            return v;
-        }).toList();
+        return pendingMapper.selectList(q).stream().map(this::toPendingItemView).toList();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PendingItemView ignorePendingItem(Long id, String reason) {
+        String tenantId = scopeService.requireTenantId();
+        GlAutoJournalPending pending = pendingMapper.selectByIdForUpdate(id, tenantId);
+        if (pending == null) {
+            throw BusinessException.of(404, "error.gl.pending.notFound");
+        }
+        scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        if (!"PENDING".equals(pending.getStatus())) {
+            throw BusinessException.of(409, "error.gl.pending.alreadyResolved");
+        }
+        String note = blankToNull(reason);
+        LocalDateTime now = LocalDateTime.now(clock);
+        Long actorId = scopeService.currentUserId();
+        pendingMapper.update(null, new UpdateWrapper<GlAutoJournalPending>()
+                .eq("id", pending.getId())
+                .eq("tenant_id", tenantId)
+                .set("status", "IGNORED")
+                .set("resolution_note", note)
+                .set("resolved_at", now)
+                .set("resolved_by", actorId));
+        pending.setStatus("IGNORED");
+        pending.setResolutionNote(note);
+        pending.setResolvedAt(now);
+        pending.setResolvedBy(actorId);
+        return toPendingItemView(pending);
+    }
+
+    private PendingItemView toPendingItemView(GlAutoJournalPending p) {
+        PendingItemView v = new PendingItemView();
+        v.setId(p.getId());
+        v.setLegalEntityId(p.getLegalEntityId());
+        v.setWorkMonth(p.getWorkMonth());
+        v.setSourceType(p.getSourceType());
+        v.setSourceId(p.getSourceId());
+        v.setSourceEvent(p.getSourceEvent());
+        v.setReasonCode(p.getReasonCode());
+        v.setReasonMessage(p.getReasonMessage());
+        v.setStatus(p.getStatus());
+        v.setResolutionNote(p.getResolutionNote());
+        v.setCreatedAt(p.getCreatedAt());
+        return v;
     }
 
     private void recordEvent(String tenantId, Long entityId, Long periodId, String workMonth,

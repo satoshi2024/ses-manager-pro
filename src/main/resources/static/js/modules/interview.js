@@ -398,7 +398,24 @@
             list.forEach(b => { b.disabled = false; });
             throw e;
         }
-        return promise.finally(() => list.forEach(b => { b.disabled = false; }));
+        return promise.finally(() => {
+            list.forEach(b => { b.disabled = false; });
+            // 開始前の実施済・不参加の無効化は、通信後の再有効化で戻さない（#1557）。
+            applyNotStarted();
+        });
+    }
+
+    // 開始前は実施済・不参加にできない（#1557。サーバでも断る）。
+    function applyNotStarted() {
+        const notStarted = current && current.startAt
+            && new Date(current.startAt) > new Date();
+        document.querySelectorAll(
+            '#interview-detail-actions [data-action="complete"],'
+            + ' #interview-detail-actions [data-action="no-show"]')
+            .forEach(btn => {
+                btn.disabled = !!notStarted;
+                btn.title = notStarted ? t('error.interview.notStartedYet') : '';
+            });
     }
 
     function fill(r) {
@@ -431,13 +448,27 @@
             'iv-meeting-url', 'btn-add-participant'].forEach(id => { byId(id).disabled = terminal; });
         document.querySelectorAll('#iv-participants select, #iv-participants input,'
             + ' #iv-participants button').forEach(el => { el.disabled = terminal; });
+        applyNotStarted();
         // 候補日は調整中だけ追加・確定できる（#1354）。
         byId('iv-slot-controls').classList.toggle('d-none', r.status !== 'ADJUSTING');
+        // 押せる操作だけを出す（#1563）。サーバーの遷移可否と同じ対応表。
+        const allowedActions = {
+            ADJUSTING: ['confirm', 'reschedule', 'cancel'],
+            CONFIRMED: ['reschedule', 'complete', 'no-show', 'cancel']
+        }[r.status] || [];
+        document.querySelectorAll('#interview-detail-actions [data-action]').forEach(btn =>
+            btn.classList.toggle('d-none', !allowedActions.includes(btn.dataset.action)));
         showResigned(r);
         showWarnings(r.warnings);
         loadSlots();
         loadMailHistory();
         snapshotForm();
+        // 保存・状態操作の後は窓を開いたままサーバーの値を出す。控えも今の値へ
+        // 取り直さないと、保存済みなのに未保存の確認が出る（#1561）。
+        const modal = document.getElementById('interviewModal');
+        if (modal && modal.classList.contains('show') && SES.unsavedGuard) {
+            SES.unsavedGuard.markSaved(modal);
+        }
     }
 
     // 新規登録では前の面談の入力（参加者・社内メモ等）を残さない
@@ -623,7 +654,7 @@
                     const buttons = Array.from(
                         document.querySelectorAll('#interview-detail-actions [data-action]'));
                     withBusy(buttons, () => SES.api.post(`/api/interviews/${current.id}/${action}`, body)
-                        .then(r => { fill(r); load(); }).catch(report));
+                        .then(r => { fill(r); load(); Toast.success(t('interview.done.' + action)); }).catch(report));
                 });
             }));
         document.getElementById('btn-add-slot').addEventListener('click', () => {
@@ -660,9 +691,9 @@
         load();
     });
 
-    function askStage(advance) {
+    function askStage(stageLabel, advance) {
         Swal.fire({
-            icon: 'question', text: SES.i18n.t('interview.stagePrompt', '段階も進めますか？'), showCancelButton: true,
+            icon: 'question', text: SES.i18n.t('interview.stagePrompt', [stageLabel]), showCancelButton: true,
             confirmButtonText: t('common.ok'), cancelButtonText: t('common.btn.cancel')
         }).then(result => { if (result.isConfirmed) advance().catch(report); });
     }
@@ -675,7 +706,8 @@
             SES.api.get(`/api/proposals/${r.subjectId}/detail`).then(p => {
                 const proposalIndex = proposalStages.indexOf(p.status);
                 if (proposalIndex >= 0 && proposalIndex < proposalStages.indexOf('一次面接')) {
-                    askStage(() => SES.api.put(`/api/proposals/${r.subjectId}/status`, { status: '一次面接' }));
+                    askStage(SES.i18n.e('proposalStatus', '一次面接'),
+                        () => SES.api.put(`/api/proposals/${r.subjectId}/status`, { status: '一次面接' }));
                 }
             }).catch(report);
         }
@@ -683,7 +715,8 @@
             SES.api.get(`/api/candidates/${r.subjectId}`).then(c => {
                 const candidateIndex = candidateStages.indexOf(c.currentStage);
                 if (candidateIndex >= 0 && candidateIndex < candidateStages.indexOf('一次面談')) {
-                    askStage(() => SES.api.post(`/api/candidates/${r.subjectId}/activities`,
+                    askStage(t('candidate.stage.firstInterview'),
+                        () => SES.api.post(`/api/candidates/${r.subjectId}/activities`,
                         { stage: '一次面談', reason: null, remarks: null,
                             expectedVersion: c.version }));
                 }

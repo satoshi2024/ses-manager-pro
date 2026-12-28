@@ -292,18 +292,152 @@ class GeneralLedgerMySqlTest {
             assertThat(reopened && glClosed).as("round " + ym + " で業務OPEN+会計CLOSEDが発生").isFalse();
         }
 
-        // 開始残高: 同時2重登録は1件のみ成功、取消後は再登録できる
+        // 開始残高: REPEATABLE READ で先行 SELECT した2つの transaction から同時登録しても1件のみ成功、取消後は再登録できる
         DraftSaveRequest op1 = req(LocalDate.of(2026, 1, 1), "開始残高1", "50000");
         op1.setEntryType("OPENING");
-        EntryView opened = entryService.postDirect(op1);
-        DraftSaveRequest opDup = req(LocalDate.of(2026, 1, 1), "開始残高重複", "50000");
-        opDup.setEntryType("OPENING");
-        assertThatThrownBy(() -> entryService.postDirect(opDup)).hasMessageContaining("openingAlreadyExists");
+        DraftSaveRequest op2 = req(LocalDate.of(2026, 1, 1), "開始残高2", "50000");
+        op2.setEntryType("OPENING");
+        CountDownLatch opSnapReady = new CountDownLatch(2);
+        CountDownLatch opGo = new CountDownLatch(1);
+        AtomicInteger opSuccess = new AtomicInteger();
+        AtomicInteger opConflict = new AtomicInteger();
+        List<EntryView> createdOpenings = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<Future<?>> opFutures = new ArrayList<>();
+        for (DraftSaveRequest opReq : List.of(op1, op2)) {
+            opFutures.add(pool.submit(() -> {
+                loginAdmin();
+                try {
+                    tt.executeWithoutResult(status -> {
+                        // 先行の通常 SELECT で REPEATABLE READ snapshot を固定してから同時実行する（中2）
+                        jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_gl_entry WHERE tenant_id = 'default'", Integer.class);
+                        opSnapReady.countDown();
+                        try {
+                            opGo.await();
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(ie);
+                        }
+                        createdOpenings.add(entryService.postDirect(opReq));
+                    });
+                    opSuccess.incrementAndGet();
+                } catch (Exception e) {
+                    if (String.valueOf(e.getMessage()).contains("openingAlreadyExists")) {
+                        opConflict.incrementAndGet();
+                    } else {
+                        throw new RuntimeException(e);
+                    }
+                }
+            }));
+        }
+        opSnapReady.await();
+        opGo.countDown();
+        for (Future<?> f : opFutures) {
+            f.get();
+        }
+        assertThat(opSuccess.get()).isEqualTo(1);
+        assertThat(opConflict.get()).isEqualTo(1);
+        EntryView opened = createdOpenings.get(0);
+        assertThatThrownBy(() -> entryService.postDirect(op2)).hasMessageContaining("openingAlreadyExists");
         ReverseRequest opRev = new ReverseRequest();
         opRev.setReason("開始残高やり直し");
         entryService.reverseEntry(opened.getId(), opRev);
         EntryView reopenedOpening = entryService.postDirect(op1);
         assertThat(reopenedOpening.getEntryNumber()).isPositive();
+
+        // 中3(2回目): 承認経路のように先行 SELECT で REPEATABLE READ snapshot を固定した transaction から
+        // reopenClosing を呼んでも、先に commit された会計月締めを見落とさず 409 glMonthClosed で拒否する
+        MonthlyClosing bizNov = new MonthlyClosing();
+        bizNov.setTenantId("default");
+        bizNov.setWorkMonth("2026-11");
+        bizNov.setConfirmedBy(1L);
+        bizNov.setConfirmedAt(LocalDateTime.now());
+        bizNov.setVersion(0);
+        monthlyClosingMapper.insert(bizNov);
+
+        CountDownLatch reopenSnapFixed = new CountDownLatch(1);
+        CountDownLatch novGlClosed = new CountDownLatch(1);
+        Future<Throwable> reopenAfterSnap = pool.submit(() -> {
+            loginAdmin();
+            try {
+                tt.executeWithoutResult(status -> {
+                    jdbcTemplate.queryForList(
+                            "SELECT id FROM t_gl_period_month WHERE tenant_id = 'default' AND work_month = '2026-11'");
+                    reopenSnapFixed.countDown();
+                    try {
+                        novGlClosed.await();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(ie);
+                    }
+                    monthlyClosingService.reopenClosing("2026-11", 1L, "管理者");
+                });
+                return null;
+            } catch (Throwable t) {
+                return t;
+            }
+        });
+        reopenSnapFixed.await();
+        MonthCloseRequest closeNov = new MonthCloseRequest();
+        closeNov.setLegalEntityId(ENTITY_ID);
+        closeNov.setWorkMonth("2026-11");
+        closingService.closeMonth(closeNov);
+        novGlClosed.countDown();
+        Throwable reopenErr = reopenAfterSnap.get();
+        assertThat(reopenErr).isNotNull().hasMessageContaining("glMonthClosed");
+
+        // 中1(2回目): 科目不足で止まった定期ひな形は並列2回実行しても PENDING が1行だけ。科目復旧後の生成で RESOLVED になり月締めできる
+        Long rentId = accts.get("6200").getId();
+        jdbcTemplate.update("UPDATE m_gl_account SET enabled = 0 WHERE id = ?", rentId);
+        CountDownLatch pendLatch = new CountDownLatch(1);
+        List<Future<?>> pendFutures = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            pendFutures.add(pool.submit(() -> {
+                loginAdmin();
+                try {
+                    pendLatch.await();
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+                entryService.generateMonthlyRecurringDrafts(ENTITY_ID, "2026-12");
+            }));
+        }
+        pendLatch.countDown();
+        for (Future<?> f : pendFutures) {
+            f.get();
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_gl_auto_journal_pending WHERE tenant_id = 'default' "
+                        + "AND legal_entity_id = ? AND work_month = '2026-12' AND status = 'PENDING'",
+                Integer.class, ENTITY_ID)).isEqualTo(1);
+        jdbcTemplate.update("UPDATE m_gl_account SET enabled = 1 WHERE id = ?", rentId);
+        entryService.generateMonthlyRecurringDrafts(ENTITY_ID, "2026-12");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_gl_auto_journal_pending WHERE tenant_id = 'default' "
+                        + "AND legal_entity_id = ? AND work_month = '2026-12' AND status = 'PENDING'",
+                Integer.class, ENTITY_ID)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_gl_auto_journal_pending WHERE tenant_id = 'default' "
+                        + "AND legal_entity_id = ? AND work_month = '2026-12' AND status = 'RESOLVED'",
+                Integer.class, ENTITY_ID)).isEqualTo(1);
+        MonthlyClosing bizDec = new MonthlyClosing();
+        bizDec.setTenantId("default");
+        bizDec.setWorkMonth("2026-12");
+        bizDec.setConfirmedBy(1L);
+        bizDec.setConfirmedAt(LocalDateTime.now());
+        bizDec.setVersion(0);
+        monthlyClosingMapper.insert(bizDec);
+        // 作成された12月の定期下書きを削除して月締め可能になることを確認
+        for (var d : entryService.listDrafts(ENTITY_ID)) {
+            if (d.getTransactionDate().getMonthValue() == 12) {
+                entryService.deleteDraft(d.getId());
+            }
+        }
+        MonthCloseRequest closeDec = new MonthCloseRequest();
+        closeDec.setLegalEntityId(ENTITY_ID);
+        closeDec.setWorkMonth("2026-12");
+        closingService.closeMonth(closeDec);
+        assertThat(periodMonthMapper.findWithoutLock("default", ENTITY_ID, "2026-12").getStatus())
+                .isEqualTo("CLOSED");
 
         // 毎月下書きの二重作成防止: 確定後も同じ月は再生成されない
         int firstGen = entryService.generateMonthlyRecurringDrafts(ENTITY_ID, "2026-10");

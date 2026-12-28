@@ -60,6 +60,11 @@ public final class GlJournalDtos {
     }
 
     @Data
+    public static class DraftPostRequest {
+        private Integer version;
+    }
+
+    @Data
     public static class ReverseRequest {
         @NotBlank(message = "error.gl.validation.reasonRequired")
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")

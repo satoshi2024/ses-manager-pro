@@ -286,6 +286,32 @@ async function main() {
         guard.markTouched({ closest: () => null });
         guard.markTouched(null);
     }
+    // #1561: 保存して窓を開いたままなら、控えを取り直して未保存の確認を出さない。
+    {
+        const { modal, input } = makeModal('a');
+        fireGuard('show.bs.modal', { target: modal });
+        fireGuard('shown.bs.modal', { target: modal });
+        await tick();
+        input.value = 'b';
+        fireGuard('input', { isTrusted: true, target: input });
+        assert.strictEqual(guard.isDirty(modal), true, '保存前はdirty');
+        guard.markSaved(modal);
+        assert.strictEqual(guard.isDirty(modal), false, '保存後はdirtyでない');
+        input.value = 'c';
+        fireGuard('input', { isTrusted: true, target: input });
+        assert.strictEqual(guard.isDirty(modal), true, '保存後の変更はdirty');
+        input.value = 'b';
+        assert.strictEqual(guard.isDirty(modal), false, '保存した値へ戻せばdirtyでない');
+        guard.markSaved(null);
+    }
+    assert.ok(read('src/main/resources/static/js/modules/interview.js')
+        .includes('SES.unsavedGuard.markSaved(modal)'), '面談の保存後は控えを取り直す');
+    assert.ok(read('src/main/resources/static/js/modules/contract.js')
+        .includes("SES.unsavedGuard.markSaved(document.getElementById('contractModal'))"),
+        '契約の警告時（保存済み・開いたまま）も控えを取り直す');
+    assert.ok(read('src/main/resources/static/js/modules/proposal-kanban.js')
+        .includes("SES.unsavedGuard.markSaved(document.getElementById('proposalModal'))"),
+        '提案の遷移失敗時（項目保存済み）も控えを取り直す');
     assert.ok(read('src/main/resources/static/js/date-picker.js')
         .includes('SES.unsavedGuard.markTouched(input)'), '日付ピッカー確定がmarkTouchedを呼ぶ');
     assert.ok(commonJs.includes('SES.unsavedGuard.markTouched(input)'),

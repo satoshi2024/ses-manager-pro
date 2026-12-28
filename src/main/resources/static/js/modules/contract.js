@@ -144,7 +144,9 @@ function loadContracts(page = contractCurrentPage) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('js.common.error_network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
             $('#contract-table-body').html(`<tr><td colspan="8" class="text-center text-muted py-4">${SES.i18n.t('js.common.error_network')}</td></tr>`);
         }
     });
@@ -458,7 +460,9 @@ function openEditContract(id) {
         $('#contractSaveBtnLabel').text(SES.i18n.t('common.save'));
         bootstrap.Modal.getOrCreateInstance(document.getElementById('contractModal')).show();
     }).catch(err => {
-        Toast.error(SES.i18n.t('js.common.error_network'));
+        if (!err || !err.status) {
+            Toast.error(SES.i18n.t('js.common.error_network'));
+        }
     });
 }
 
@@ -543,7 +547,11 @@ function saveContract() {
             if (res.code === 200) {
                 Toast.success(id ? SES.i18n.t('js.contract.success.update') : SES.i18n.t('js.contract.success.register'));
                 loadContracts(contractCurrentPage);
-                if (id && res.data && res.data.version != null) {
+                if (res.data && res.data.id != null) {
+                    // 警告で窓を開いたままにしても、再保存は更新にする（二重登録防止）。
+                    $('#cont-id').val(res.data.id);
+                }
+                if (res.data && res.data.version != null) {
                     $('#cont-version').val(res.data.version);
                 }
                 const findings = (res.data && res.data.complianceFindings) || [];
@@ -552,6 +560,10 @@ function saveContract() {
                     // 警告(粗利逆転・労務コンプライアンスリスク)はブロックしない。保存済みだが
                     // モーダルは閉じずバナー表示し、利用者に内容を確認させる(labor-compliance-check)。
                     $('#complianceWarning').removeClass('d-none').text(res.message);
+                    // 保存は済んでいるので、未保存の確認を出さない（#1561の同型）。
+                    if (SES.unsavedGuard) {
+                        SES.unsavedGuard.markSaved(document.getElementById('contractModal'));
+                    }
                 } else {
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('contractModal')).hide();
                     $('#contract-form')[0].reset();

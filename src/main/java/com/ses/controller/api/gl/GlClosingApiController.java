@@ -4,6 +4,7 @@ import com.ses.common.result.ApiResult;
 import com.ses.dto.gl.GlClosingDtos.MonthCloseRequest;
 import com.ses.dto.gl.GlClosingDtos.MonthReopenRequest;
 import com.ses.dto.gl.GlClosingDtos.MonthStatusView;
+import com.ses.dto.gl.GlClosingDtos.PendingIgnoreRequest;
 import com.ses.dto.gl.GlClosingDtos.PendingItemView;
 import com.ses.dto.gl.GlClosingDtos.PeriodEventView;
 import com.ses.dto.gl.GlClosingDtos.PeriodFinalizeRequest;
@@ -83,5 +84,11 @@ public class GlClosingApiController {
     public ApiResult<List<PendingItemView>> listPending(@RequestParam(required = false) Long legalEntityId,
                                                         @RequestParam(required = false) String workMonth) {
         return ApiResult.success(closingService.listPendingItems(legalEntityId, workMonth));
+    }
+
+    @PostMapping("/pending/{id}/ignore")
+    public ApiResult<PendingItemView> ignorePending(@PathVariable Long id,
+                                                    @Valid @RequestBody PendingIgnoreRequest request) {
+        return ApiResult.success(closingService.ignorePendingItem(id, request.getReason()));
     }
 }

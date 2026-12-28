@@ -126,10 +126,12 @@ public class CustomerContactServiceImpl implements CustomerContactService {
     @Transactional(rollbackFor = Exception.class)
     public CustomerContactDto update(Long customerId, Long contactId, CustomerContactSaveRequest request) {
         assertCustomerScope(customerId);
-        validateStatus(request.getStatus());
         validatePeriod(request.getValidFrom(), request.getValidTo());
         lockCustomerContacts(customerId);
         CustomerContact current = lockOwned(customerId, contactId);
+        // 状態は更新では変えない。退職は retire() だけが付け、編集保存で「有効」に戻さない（#1556）。
+        // 画面が固定で送る status も含め、リクエストの status は使わず現在の状態を保つ。
+        request.setStatus(current.getStatus());
         if (request.getVersion() == null || !Objects.equals(request.getVersion(), current.getVersion())) {
             throw BusinessException.of("error.common.optimisticLock");
         }
@@ -144,7 +146,9 @@ public class CustomerContactServiceImpl implements CustomerContactService {
         if (!Objects.equals(phone, current.getPhone())) {
             validatePhone(phone);
         }
-        Integer primaryFlag = request.getPrimaryFlag() == null ? 0 : request.getPrimaryFlag();
+        // 有効でない担当者は主担当にしない（退職時に外れた主担当を編集で付け戻さない。#1556）。
+        Integer primaryFlag = "有効".equals(current.getStatus()) && request.getPrimaryFlag() != null
+                ? request.getPrimaryFlag() : 0;
         if (mapper.updateByIdForTenant(contactId, customerId, tenantId, current.getVersion(), request,
                 rolesJson, email, phone, primaryFlag) != 1) {
             throw BusinessException.of("error.common.optimisticLock");
@@ -270,7 +274,8 @@ public class CustomerContactServiceImpl implements CustomerContactService {
         contact.setRolesJson(normalizeRolesJson(request.getRolesJson()));
         contact.setEmail(request.getEmail());
         contact.setPhone(request.getPhone());
-        contact.setPrimaryFlag(request.getPrimaryFlag() == null ? 0 : request.getPrimaryFlag());
+        contact.setPrimaryFlag("有効".equals(request.getStatus()) && request.getPrimaryFlag() != null
+                ? request.getPrimaryFlag() : 0);
         contact.setValidFrom(request.getValidFrom());
         contact.setValidTo(request.getValidTo());
         contact.setStatus(request.getStatus());

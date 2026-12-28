@@ -19,7 +19,9 @@ function loadProfitData() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('dashboard.profit.error.network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('dashboard.profit.error.network'));
+            }
         }
     });
 }

@@ -102,6 +102,13 @@ public final class GlClosingDtos {
     }
 
     @Data
+    public static class PendingIgnoreRequest {
+        @NotBlank(message = "error.gl.validation.reasonRequired")
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+    }
+
+    @Data
     public static class PendingItemView {
         private Long id;
         private Long legalEntityId;

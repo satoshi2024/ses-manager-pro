@@ -32,7 +32,9 @@ function loadUsers(page = 1) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            }
         }
     });
 }
@@ -436,8 +438,8 @@ function loadRoleMenus() {
         } else {
             Toast.error(SES.i18n.t('user.msg.permissionFetchFail'));
         }
-    }).fail(function() {
-        if (isCurrent()) Toast.error(SES.i18n.t('user.msg.permissionFetchFail'));
+    }).fail(function(err) {
+        if (isCurrent() && (!err || !err.status)) Toast.error(SES.i18n.t('user.msg.permissionFetchFail'));
     });
 }
 
@@ -548,7 +550,9 @@ function saveRoleMenus() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            }
         }
     });
 }

@@ -301,8 +301,10 @@ window.AccountingIntegration = (function () {
             } else {
                 SES.toast.error(t('connectionUnhealthy'));
             }
-        }).fail(function () {
-            SES.toast.error(t('connectionUnhealthy'));
+        }).fail(function(err) {
+            if (!err || !err.status) {
+                SES.toast.error(t('connectionUnhealthy'));
+            }
         }).always(function () {
             $btn.prop('disabled', false);
         });

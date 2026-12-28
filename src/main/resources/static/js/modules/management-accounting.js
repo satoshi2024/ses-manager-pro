@@ -41,8 +41,8 @@
     }
 
     /** 選択肢を description 付きで描画する共通処理。 */
-    function fillOptions(selector, items, label) {
-        $(selector).html('<option value="">—</option>' + (items || []).map(function (item) {
+    function fillOptions(selector, items, label, emptyLabel) {
+        $(selector).html('<option value="">' + escapeHtml(emptyLabel || '—') + '</option>' + (items || []).map(function (item) {
             return '<option value="' + item.id + '">' + escapeHtml(label(item)) + '</option>';
         }).join(''));
     }
@@ -56,31 +56,31 @@
     function loadOptions() {
         $.get('/api/autocomplete/organizations').done(function (res) {
             if (res.code !== 200) { return; }
-            fillOptions('#accountingOrganizationId', res.data, function (i) { return i.code + ' ' + i.name; });
+            fillOptions('#accountingOrganizationId', res.data, function (i) { return i.code + ' ' + i.name; }, t('common.all', 'すべて'));
             fillOptions('#budgetOrganizationId', res.data, function (i) { return i.code + ' ' + i.name; });
         });
         $.get('/api/autocomplete/cost-centers').done(function (res) {
             if (res.code !== 200) { return; }
-            fillOptions('#accountingCostCenterId', res.data, function (i) { return i.code + ' ' + i.name; });
+            fillOptions('#accountingCostCenterId', res.data, function (i) { return i.code + ' ' + i.name; }, t('common.all', 'すべて'));
             costCenters = res.data || [];
         });
         // customers/projectsは他画面の自由入力<datalist>と契約を共有しているため文字列配列を返す。
         // <select>にはID付きの専用option系エンドポイントを使う（第十四次Review P1-6）。
         $.get('/api/autocomplete/customer-options').done(function (res) {
             if (res.code !== 200) { return; }
-            fillOptions('#accountingCustomerId', res.data, function (i) { return i.name; });
+            fillOptions('#accountingCustomerId', res.data, function (i) { return i.name; }, t('common.all', 'すべて'));
         });
         $.get('/api/autocomplete/project-options').done(function (res) {
             if (res.code !== 200) { return; }
-            fillOptions('#accountingProjectId', res.data, function (i) { return i.name; });
+            fillOptions('#accountingProjectId', res.data, function (i) { return i.name; }, t('common.all', 'すべて'));
         });
         $.get('/api/autocomplete/sales-users').done(function (res) {
             if (res.code !== 200) { return; }
-            fillOptions('#accountingSalesUserId', res.data, function (i) { return i.name || i.realName; });
+            fillOptions('#accountingSalesUserId', res.data, function (i) { return i.name || i.realName; }, t('common.all', 'すべて'));
         });
         $.get('/api/autocomplete/legal-entities').done(function (res) {
             if (res.code !== 200) { return; }
-            fillOptions('#accountingLegalEntityId', res.data, function (i) { return i.name; });
+            fillOptions('#accountingLegalEntityId', res.data, function (i) { return i.name; }, t('common.all', 'すべて'));
         });
     }
 
@@ -101,7 +101,7 @@
                     + '</td><td class="text-end">' + yen(row.grossProfit) + '</td><td class="text-end">' + yenOrDash(row.waitCost)
                     + '</td><td class="text-end">' + yenOrDash(row.budgetRevenue) + '</td><td class="text-end">' + variance(row.revenueVariance)
                     + '</td></tr>';
-            }).join('') || '<tr><td colspan="8" class="text-center text-muted">—</td></tr>');
+            }).join('') || '<tr><td colspan="8" class="text-center text-muted py-3">' + escapeHtml(t('common.noData', 'データがありません')) + '</td></tr>');
 
             $('#accountingDetailRows').html((data.details || []).map(function (row) {
                 return '<tr><td class="name-cell">' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
@@ -110,7 +110,7 @@
                     + '</td><td>' + nameOrId(row.salesUserName, row.salesUserId)
                     + '</td><td class="text-end">' + yen(row.revenue) + '</td><td class="text-end">' + yen(row.cost)
                     + '</td><td class="text-end">' + yen(row.grossProfit) + '</td></tr>';
-            }).join('') || '<tr><td colspan="8" class="text-center text-muted">—</td></tr>');
+            }).join('') || '<tr><td colspan="8" class="text-center text-muted py-3">' + escapeHtml(t('common.noData', 'データがありません')) + '</td></tr>');
         }).fail(function (xhr) {
             showError((xhr.responseJSON && xhr.responseJSON.message)
                 || t('managementAccounting.loadFailed', '管理会計データの取得に失敗しました'));

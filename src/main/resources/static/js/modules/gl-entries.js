@@ -43,7 +43,7 @@ $(function () {
                     + '<td class="text-end ' + (balanced ? 'text-success' : 'text-danger fw-bold') + '">' + GL.yen(d.difference) + '</td>'
                     + '<td class="text-nowrap">'
                     + '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-draft me-1" data-id="' + d.id + '">編集</button>'
-                    + '<button type="button" class="btn btn-sm btn-primary btn-post-draft me-1" data-id="' + d.id + '"' + (balanced ? '' : ' disabled') + '>確定</button>'
+                    + '<button type="button" class="btn btn-sm btn-primary btn-post-draft me-1" data-id="' + d.id + '" data-version="' + (d.version == null ? '' : d.version) + '"' + (balanced ? '' : ' disabled') + '>確定</button>'
                     + '<button type="button" class="btn btn-sm btn-outline-danger btn-del-draft" data-id="' + d.id + '">削除</button>'
                     + '</td></tr>');
             });
@@ -95,14 +95,21 @@ $(function () {
         GL.api('/api/general-ledger/closing/pending?legalEntityId=' + entityId).then(function (list) {
             const $b = $('#glPendingBody').empty();
             if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="4" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">ありません</td></tr>');
                 return;
             }
             list.forEach(function (p) {
+                const badgeCls = p.status === 'PENDING' ? 'bg-warning text-dark'
+                    : (p.status === 'RESOLVED' ? 'bg-success' : 'bg-secondary');
+                const actionHtml = p.status === 'PENDING'
+                    ? '<button type="button" class="btn btn-sm btn-outline-secondary btn-ignore-pending" data-id="' + p.id + '">無視する</button>'
+                    : '';
                 $b.append('<tr><td>' + GL.esc(p.workMonth) + '</td>'
                     + '<td>' + GL.esc(p.sourceType) + ' #' + GL.esc(p.sourceId) + '</td>'
                     + '<td>' + GL.esc(p.reasonMessage) + '</td>'
-                    + '<td><span class="badge bg-warning text-dark">' + GL.esc(p.status) + '</span></td></tr>');
+                    + '<td><span class="badge ' + badgeCls + '">' + GL.esc(p.status) + '</span></td>'
+                    + '<td class="small">' + GL.esc(p.resolutionNote || '') + '</td>'
+                    + '<td>' + actionHtml + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }
@@ -396,7 +403,10 @@ $(function () {
                 loadPosted();
                 return;
             }
-            return GL.api('/api/general-ledger/drafts/' + id + '/post', { method: 'POST' }).then(function (posted) {
+            return GL.api('/api/general-ledger/drafts/' + id + '/post', {
+                method: 'POST',
+                json: { version: res && res.version != null ? res.version : null }
+            }).then(function (posted) {
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('glEntryModal')).hide();
                 GL.notifyOk('仕訳 #' + posted.entryNumber + ' を確定しました');
                 loadDrafts();
@@ -425,11 +435,35 @@ $(function () {
 
     $(document).on('click', '.btn-post-draft', function () {
         const id = Number($(this).data('id'));
-        GL.api('/api/general-ledger/drafts/' + id + '/post', { method: 'POST' }).then(function (e) {
+        const verRaw = $(this).attr('data-version');
+        const payload = verRaw !== '' && verRaw != null ? { version: Number(verRaw) } : {};
+        GL.api('/api/general-ledger/drafts/' + id + '/post', { method: 'POST', json: payload }).then(function (e) {
             GL.notifyOk('仕訳 #' + e.entryNumber + ' を確定しました');
             loadDrafts();
             loadPosted();
         }).fail(GL.notifyError);
+    });
+
+    $(document).on('click', '.btn-ignore-pending', function () {
+        const id = Number($(this).data('id'));
+        Swal.fire({
+            title: 'この停止項目を無視しますか？',
+            input: 'text',
+            inputPlaceholder: '理由（必須）',
+            showCancelButton: true,
+            confirmButtonText: '無視する',
+            cancelButtonText: 'キャンセル',
+            inputValidator: function (v) { if (!v || !v.trim()) return '理由は必須です'; }
+        }).then(function (r) {
+            if (!r.isConfirmed) return;
+            GL.api('/api/general-ledger/closing/pending/' + id + '/ignore', {
+                method: 'POST',
+                json: { reason: r.value.trim() }
+            }).then(function () {
+                GL.notifyOk('停止項目を無視しました');
+                loadPending();
+            }).fail(GL.notifyError);
+        });
     });
 
     $(document).on('click', '.btn-del-draft', function () {

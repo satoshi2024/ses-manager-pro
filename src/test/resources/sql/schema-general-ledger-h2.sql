@@ -437,3 +437,33 @@ VALUES
     ('default', NULL, 'DIRECTOR_LOAN_IN', '役員からの借入れ', '役員借入金受入', 0, NULL, 70, 1),
     ('default', NULL, 'DIRECTOR_LOAN_REPAY', '役員借入金の返済', '役員借入金返済', 0, NULL, 80, 1),
     ('default', NULL, 'TAX_PAYMENT', '税金の納付', '法人税等納付', 0, NULL, 90, 1);
+
+INSERT INTO m_gl_template_line (tenant_id, template_id, line_no, side, account_code, tax_code, description)
+SELECT 'default', t.id, v.line_no, v.side, v.account_code, v.tax_code, v.description
+FROM m_gl_template t
+JOIN (
+    SELECT 'CAPITAL_CONTRIBUTION' AS code, 1 AS line_no, 'DEBIT' AS side, '1120' AS account_code, NULL AS tax_code, '普通預金' AS description
+    UNION ALL SELECT 'CAPITAL_CONTRIBUTION', 2, 'CREDIT', '3110', 'OUT_OF_SCOPE', '資本金'
+    UNION ALL SELECT 'FOUNDING_COST', 1, 'DEBIT', '1310', 'OUT_OF_SCOPE', '創立費'
+    UNION ALL SELECT 'FOUNDING_COST', 2, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 1, 'DEBIT', '6120', 'OUT_OF_SCOPE', '給料手当（総額）'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 2, 'DEBIT', '6130', 'OUT_OF_SCOPE', '法定福利費（会社負担）'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 3, 'CREDIT', '2160', 'OUT_OF_SCOPE', '預り金（源泉・社保本人負担）'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 4, 'CREDIT', '1120', NULL, '普通預金（差引支給額）'
+    UNION ALL SELECT 'WITHHOLDING_TAX_PAY', 1, 'DEBIT', '2160', 'OUT_OF_SCOPE', '預り金（源泉所得税）'
+    UNION ALL SELECT 'WITHHOLDING_TAX_PAY', 2, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'OFFICE_RENT', 1, 'DEBIT', '6200', 'PUR_10_INV', '地代家賃（税抜）'
+    UNION ALL SELECT 'OFFICE_RENT', 2, 'DEBIT', '1170', NULL, '仮払消費税等'
+    UNION ALL SELECT 'OFFICE_RENT', 3, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'BANK_FEE', 1, 'DEBIT', '6180', 'PUR_10_INV', '支払手数料（税抜）'
+    UNION ALL SELECT 'BANK_FEE', 2, 'DEBIT', '1170', NULL, '仮払消費税等'
+    UNION ALL SELECT 'BANK_FEE', 3, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'DIRECTOR_LOAN_IN', 1, 'DEBIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'DIRECTOR_LOAN_IN', 2, 'CREDIT', '2190', 'OUT_OF_SCOPE', '短期借入金（役員）'
+    UNION ALL SELECT 'DIRECTOR_LOAN_REPAY', 1, 'DEBIT', '2190', 'OUT_OF_SCOPE', '短期借入金（役員）'
+    UNION ALL SELECT 'DIRECTOR_LOAN_REPAY', 2, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'TAX_PAYMENT', 1, 'DEBIT', '2140', 'OUT_OF_SCOPE', '未払法人税等'
+    UNION ALL SELECT 'TAX_PAYMENT', 2, 'CREDIT', '1120', NULL, '普通預金'
+) v ON v.code = t.template_code
+WHERE t.tenant_id = 'default'
+  AND NOT EXISTS (SELECT 1 FROM m_gl_template_line x WHERE x.template_id = t.id AND x.line_no = v.line_no);

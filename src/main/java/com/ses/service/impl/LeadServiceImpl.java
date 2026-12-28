@@ -37,9 +37,11 @@ public class LeadServiceImpl implements LeadService {
     private static final String STATUS_IN_PROGRESS = "対応中";
     private static final String STATUS_CONVERTED = "転換済";
     private static final String STATUS_DISCARDED = "破棄";
+    // 編集（update）で許す遷移。「転換済」は顧客・商機を作る convert() だけが付ける終端状態で、
+    // 編集から選べると転換先の無い転換済リードができて転換もできなくなる（#1555）。
     private static final java.util.Map<String, java.util.Set<String>> STATUS_TRANSITIONS = java.util.Map.of(
             STATUS_NEW, java.util.Set.of(STATUS_IN_PROGRESS, STATUS_DISCARDED),
-            STATUS_IN_PROGRESS, java.util.Set.of(STATUS_CONVERTED, STATUS_DISCARDED),
+            STATUS_IN_PROGRESS, java.util.Set.of(STATUS_DISCARDED),
             STATUS_CONVERTED, java.util.Set.of(), STATUS_DISCARDED, java.util.Set.of());
 
     private final LeadMapper leadMapper;

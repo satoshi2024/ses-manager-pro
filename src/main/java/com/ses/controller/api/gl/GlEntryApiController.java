@@ -3,6 +3,7 @@ package com.ses.controller.api.gl;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.gl.GlJournalDtos.AttachmentView;
 import com.ses.dto.gl.GlJournalDtos.CorrectRequest;
+import com.ses.dto.gl.GlJournalDtos.DraftPostRequest;
 import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
 import com.ses.dto.gl.GlJournalDtos.DraftView;
 import com.ses.dto.gl.GlJournalDtos.EntryView;
@@ -72,8 +73,9 @@ public class GlEntryApiController {
     }
 
     @PostMapping("/drafts/{id}/post")
-    public ApiResult<EntryView> postDraft(@PathVariable Long id) {
-        return ApiResult.success(entryService.postDraft(id));
+    public ApiResult<EntryView> postDraft(@PathVariable Long id,
+                                          @RequestBody(required = false) DraftPostRequest request) {
+        return ApiResult.success(entryService.postDraft(id, request == null ? null : request.getVersion()));
     }
 
     @PostMapping("/drafts/{id}/attachments")

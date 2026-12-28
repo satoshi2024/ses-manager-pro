@@ -25,8 +25,14 @@ public interface GlPeriodMonthMapper extends BaseMapper<GlPeriodMonth> {
                        @Param("legalEntityId") Long legalEntityId,
                        @Param("workMonth") String workMonth);
 
+    /**
+     * 業務月次締めの解除前に会計締め済み法人がないか現在読取りで確認する。
+     * 承認フロー等の先行 SELECT で REPEATABLE READ の snapshot が固定されていても
+     * 最新状態を読むためロック付きで取得する（H2 でも解釈できるよう FOR UPDATE を使用。
+     * 呼出側は t_monthly_closing を先にロックしているため closeMonth と同順）。
+     */
     @Select("SELECT * FROM t_gl_period_month WHERE tenant_id = #{tenantId} "
-            + "AND work_month = #{workMonth} AND status <> 'OPEN'")
+            + "AND work_month = #{workMonth} AND status <> 'OPEN' ORDER BY id ASC FOR UPDATE")
     List<GlPeriodMonth> selectClosedByTenantMonth(@Param("tenantId") String tenantId,
                                                   @Param("workMonth") String workMonth);
 

@@ -258,7 +258,7 @@
                 }
                 bpCompanyOptionsLoaded = true;
             },
-            error: function () { Toast.error(t('bpAvailability.msg.bpCompanyFetchFailed', 'BP会社一覧の取得に失敗しました。')); }
+            error: function (err) { if (!err || !err.status) Toast.error(t('bpAvailability.msg.bpCompanyFetchFailed', 'BP会社一覧の取得に失敗しました。')); }
         });
     }
 

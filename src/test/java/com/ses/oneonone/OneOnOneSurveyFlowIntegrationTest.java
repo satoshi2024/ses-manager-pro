@@ -113,6 +113,16 @@ class OneOnOneSurveyFlowIntegrationTest {
         assertEquals("日程確定", scheduled.status());
         assertNotNull(scheduled.scheduledAt());
 
+        // 予定日より前は実施済にできない（#1557の同型）。
+        BusinessException early = assertThrows(BusinessException.class,
+                () -> oneOnOneService.complete(created.id(), "早すぎる実施済"));
+        assertEquals("error.oneOnOne.notStartedYet", early.getMessageKey());
+        assertEquals("日程確定", oneOnOneService.detailManagement(created.id()).status());
+
+        // 予定日が来た状態にして実施済にする。
+        jdbcTemplate.update("UPDATE t_one_on_one_request SET scheduled_at = CURRENT_DATE"
+                + " WHERE id = ?", created.id());
+
         OneOnOneRequestService.OneOnOneDto done =
                 oneOnOneService.complete(created.id(), "面談実施。問題なし。");
         assertEquals("実施済", done.status());
@@ -196,7 +206,7 @@ class OneOnOneSurveyFlowIntegrationTest {
         OneOnOneRequestService.OneOnOneDto third = oneOnOneService.create(engineerId, salesUser,
                 List.of(LocalDate.now().plusDays(3)));
         authenticate(salesUser, "営業");
-        oneOnOneService.schedule(third.id(), LocalDate.now().plusDays(4));
+        oneOnOneService.schedule(third.id(), LocalDate.now());
         assertEquals("実施済", oneOnOneService.complete(third.id(), "面談実施。").status());
         BusinessException completed = assertThrows(BusinessException.class,
                 () -> oneOnOneService.cancel(third.id(), "取消希望"));
@@ -205,6 +215,28 @@ class OneOnOneSurveyFlowIntegrationTest {
                 "実施済からの取消は不正な遷移として拒否する");
         assertEquals("実施済", oneOnOneService.detailManagement(third.id()).status(),
                 "拒否後も実施済のままである");
+    }
+
+    @Test
+    void 当日でも開始時刻前の1on1は実施済にできない() {
+        long engineerUser = insertUser("管理者");
+        long salesUser = insertUser("営業");
+        long orgId = createOrg();
+        long engineerId = createEngineer(orgId);
+        link(engineerId, engineerUser);
+        assignSales(engineerId, salesUser);
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto created = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(1)));
+        authenticate(salesUser, "営業");
+        // 当日23:58開始。1on1側の日付判定だけでは通ってしまう（レビュー低1）。
+        oneOnOneService.schedule(created.id(), LocalDate.now().atTime(23, 58), 60, null, null, null);
+        BusinessException early = assertThrows(BusinessException.class,
+                () -> oneOnOneService.complete(created.id(), "早すぎる実施済"));
+        assertEquals("error.interview.notStartedYet", early.getMessageKey());
+        assertEquals("日程確定", oneOnOneService.detailManagement(created.id()).status(),
+                "拒否後は1on1も日程確定のままである");
     }
 
     @Test

@@ -381,8 +381,10 @@ class GeneralLedgerH2IntegrationTest {
                 LocalDate.of(2026, 8, 1), LocalDate.of(2026, 9, 30))))
                 .isInstanceOf(BusinessException.class);
 
-        // 中5: 決算整理前の第2期試算表で、第1期の決算整理は期首残高に残り、第2期の決算整理と取消だけ除かれる
-        entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 9, 30), "CLOSING_ADJ", "第1期決算整理",
+        // 中5・中4(2回目): 決算整理前の第2期試算表・元帳・仕訳帳で、
+        //   - 第1期の決算整理は期首残高に残り、第2期の日付で取り消した分は反映される
+        //   - 第2期の決算整理とその取消だけ除かれる
+        EntryView p1Adj = entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 9, 30), "CLOSING_ADJ", "第1期決算整理",
                 line("DEBIT", accts.get("6250").getId(), "2000", null, null),
                 line("CREDIT", accts.get("1219").getId(), "2000", null, null)));
         EntryView p2Adj = entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 10, 31), "CLOSING_ADJ", "第2期決算整理",
@@ -430,6 +432,37 @@ class GeneralLedgerH2IntegrationTest {
         closeSep.setWorkMonth("2026-09");
         closingService.closeMonth(closeSep);
 
+        // 中4(2回目): 前期(9月)の決算整理を今期(10月)で取り消したとき、「決算整理前」に取消が反映されること
+        ReverseRequest revP1Adj = new ReverseRequest();
+        revP1Adj.setReason("前期決算整理の今期取消");
+        revP1Adj.setReversalDate(LocalDate.of(2026, 10, 15));
+        entryService.reverseEntry(p1Adj.getId(), revP1Adj);
+
+        TrialBalanceResponse tbPreAfterRev = bookService.getTrialBalance(ENTITY_A,
+                LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), false);
+        assertThat(tbPreAfterRev.getRows()).anySatisfy(r -> {
+            if ("6250".equals(r.getAccountCode())) {
+                assertThat(r.getOpeningDebit()).isEqualByComparingTo("2000");
+                assertThat(r.getPeriodDebit()).isEqualByComparingTo("0");
+                assertThat(r.getPeriodCredit()).isEqualByComparingTo("2000");
+            }
+        });
+        GeneralLedgerResponse glPreAfterRev = bookService.getGeneralLedger(ENTITY_A, accts.get("6250").getId(),
+                LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), false);
+        assertThat(glPreAfterRev.getOpeningBalance()).isEqualByComparingTo("2000");
+        assertThat(glPreAfterRev.getRows()).hasSize(1);
+        assertThat(glPreAfterRev.getRows().get(0).getCredit()).isEqualByComparingTo("2000");
+        assertThat(glPreAfterRev.getClosingBalance()).isEqualByComparingTo("0");
+
+        JournalFilter preFilter = filter(ENTITY_A);
+        preFilter.setDateFrom(LocalDate.of(2026, 10, 1));
+        preFilter.setDateTo(LocalDate.of(2026, 10, 31));
+        preFilter.setIncludeClosingAdj(false);
+        assertThat(bookService.searchJournal(preFilter).getItems())
+                .anyMatch(e -> "REVERSAL".equals(e.getEntryType()) && p1Adj.getId().equals(e.getOriginalEntryId()))
+                .noneMatch(e -> "CLOSING_ADJ".equals(e.getEntryType()))
+                .noneMatch(e -> p2Adj.getId().equals(e.getOriginalEntryId()));
+
         ReverseRequest revSep = new ReverseRequest();
         revSep.setReason("税率変更後取消");
         revSep.setReversalDate(LocalDate.of(2026, 10, 5));
@@ -459,6 +492,56 @@ class GeneralLedgerH2IntegrationTest {
         MonthStatusView octStatus = closingService.getMonthStatus(ENTITY_A, "2026-10");
         assertThat(octStatus.getWarnings()).anyMatch(w -> "BUSINESS_AR_MISMATCH_MANUAL_PHASE".equals(w.getCode()));
         assertThat(octStatus.getBlockers()).noneMatch(b -> "BUSINESS_AR_MISMATCH".equals(b.getCode()));
+
+        // 中1(2回目): 科目不足で止まった PENDING は2回実行しても1行のまま、科目復旧後の生成で RESOLVED に解消される
+        AccountView rentAcct = accts.get("6200");
+        AccountSaveRequest disableRent = toSaveReq(rentAcct, rentAcct.getCategory(), rentAcct.getName());
+        disableRent.setEnabled(0);
+        foundationService.updateAccount(rentAcct.getId(), disableRent);
+        entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-11");
+        entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-11");
+        var novPending = closingService.listPendingItems(ENTITY_A, "2026-11");
+        assertThat(novPending).hasSize(1);
+        assertThat(novPending.get(0).getStatus()).isEqualTo("PENDING");
+        assertThat(closingService.getMonthStatus(ENTITY_A, "2026-11").getPendingAutoJournalCount()).isEqualTo(1);
+
+        AccountSaveRequest enableRent = toSaveReq(rentAcct, rentAcct.getCategory(), rentAcct.getName());
+        enableRent.setEnabled(1);
+        foundationService.updateAccount(rentAcct.getId(), enableRent);
+        entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-11");
+        var novAfter = closingService.listPendingItems(ENTITY_A, "2026-11");
+        assertThat(novAfter).hasSize(1);
+        assertThat(novAfter.get(0).getStatus()).isEqualTo("RESOLVED");
+        assertThat(closingService.getMonthStatus(ENTITY_A, "2026-11").getPendingAutoJournalCount()).isZero();
+
+        // 中1(2回目): 不要なひな形の PENDING は理由つきで IGNORED にでき、二重処理は 409 で拒否される
+        foundationService.updateAccount(rentAcct.getId(), disableRent);
+        entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-12");
+        Long decPendingId = closingService.listPendingItems(ENTITY_A, "2026-12").get(0).getId();
+        var ignored = closingService.ignorePendingItem(decPendingId, "当月は家賃計上不要");
+        assertThat(ignored.getStatus()).isEqualTo("IGNORED");
+        assertThat(ignored.getResolutionNote()).isEqualTo("当月は家賃計上不要");
+        assertThat(closingService.getMonthStatus(ENTITY_A, "2026-12").getPendingAutoJournalCount()).isZero();
+        assertThatThrownBy(() -> closingService.ignorePendingItem(decPendingId, "再実行"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("alreadyResolved");
+
+        // 低(2回目): postDraft は古い version を 409 で拒否し、最新 version なら確定する
+        DraftView dv0 = entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 10, 20), "NORMAL", "版管理テスト",
+                line("DEBIT", accts.get("1120").getId(), "3000", null, null),
+                line("CREDIT", accts.get("4110").getId(), "3000", null, null)));
+        DraftSaveRequest upd = entryReq(ENTITY_A, LocalDate.of(2026, 10, 20), "NORMAL", "版管理テスト更新",
+                line("DEBIT", accts.get("1120").getId(), "3000", null, null),
+                line("CREDIT", accts.get("4110").getId(), "3000", null, null));
+        upd.setVersion(dv0.getVersion());
+        DraftView dv1 = entryService.updateDraft(dv0.getId(), upd);
+        assertThat(dv0.getVersion()).isEqualTo(0);
+        assertThat(dv1.getVersion()).isEqualTo(1);
+        assertThatThrownBy(() -> entryService.postDraft(dv0.getId(), dv0.getVersion()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("optimisticLock");
+        EntryView postedVer = entryService.postDraft(dv1.getId(), dv1.getVersion());
+        assertThat(postedVer.getSummary()).isEqualTo("版管理テスト更新");
         assertThat(p2.getId()).isNotNull();
     }
 

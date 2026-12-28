@@ -131,10 +131,16 @@ public class CrmKpiServiceImpl implements CrmKpiService {
         return result;
     }
 
+    /** 転換済として数えるのは、転換先の顧客・商機が両方あるリードだけ（#1555の転換先の無い転換済を数えない）。 */
+    private static boolean isConverted(Lead lead) {
+        return "転換済".equals(lead.getStatus())
+                && lead.getConvertedCustomerId() != null && lead.getConvertedOpportunityId() != null;
+    }
+
     private List<CrmKpiDto.OwnerKpi> buildOwners(List<Lead> leads, List<Opportunity> opportunities) {
         Map<Long, CrmKpiDto.OwnerKpi> map = new LinkedHashMap<>();
         leads.forEach(lead -> owner(map, lead.getOwnerUserId()).setLeadCount(owner(map, lead.getOwnerUserId()).getLeadCount() + 1));
-        leads.stream().filter(l -> "転換済".equals(l.getStatus())).forEach(lead -> {
+        leads.stream().filter(CrmKpiServiceImpl::isConverted).forEach(lead -> {
             CrmKpiDto.OwnerKpi item = owner(map, lead.getOwnerUserId());
             item.setConvertedLeadCount(item.getConvertedLeadCount() + 1);
         });
@@ -174,7 +180,7 @@ public class CrmKpiServiceImpl implements CrmKpiService {
                 item.setSourceCost((item.getSourceCost() == null ? BigDecimal.ZERO : item.getSourceCost())
                         .add(lead.getSourceCost()));
             }
-            if ("転換済".equals(lead.getStatus())) item.setConvertedLeadCount(item.getConvertedLeadCount() + 1);
+            if (isConverted(lead)) item.setConvertedLeadCount(item.getConvertedLeadCount() + 1);
             Opportunity opportunity = byId.get(lead.getConvertedOpportunityId());
             if (opportunity != null) {
                 item.setPipelineAmount(item.getPipelineAmount().add(amount(opportunity)));

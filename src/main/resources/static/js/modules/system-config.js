@@ -14,8 +14,10 @@ function loadConfigs() {
         } else {
             Toast.error(res.message || SES.i18n.t('common.msg.fetchFail'));
         }
-    }).fail(function() {
-        Toast.error(SES.i18n.t('common.msg.networkError'));
+    }).fail(function(err) {
+        if (!err || !err.status) {
+            Toast.error(SES.i18n.t('common.msg.networkError'));
+        }
     });
 }
 

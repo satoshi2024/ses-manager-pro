@@ -63,6 +63,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -144,6 +145,7 @@ public class GlEntryServiceImpl implements GlEntryService {
         draft.setSourceType("MANUAL");
         draft.setCreatedBy(scopeService.currentUserId());
         draft.setUpdatedBy(scopeService.currentUserId());
+        draft.setVersion(0);
         draft.setDeletedFlag(0);
         draftMapper.insert(draft);
 
@@ -201,10 +203,20 @@ public class GlEntryServiceImpl implements GlEntryService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public EntryView postDraft(Long draftId) {
+        return postDraft(draftId, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public EntryView postDraft(Long draftId, Integer expectedVersion) {
         String tenantId = scopeService.requireTenantId();
         GlDraft draft = draftMapper.selectByIdForUpdate(draftId, tenantId);
         if (draft == null) {
             throw BusinessException.of(404, "error.gl.draft.notFound");
+        }
+        scopeService.assertEntityAccess(draft.getTenantId(), draft.getLegalEntityId());
+        if (expectedVersion != null && !Objects.equals(draft.getVersion(), expectedVersion)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         Long entityId = scopeService.requireLegalEntityAccess(draft.getLegalEntityId());
         List<GlDraftLine> draftLines = draftLineMapper.selectList(new LambdaQueryWrapper<GlDraftLine>()
@@ -568,10 +580,10 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(400, "error.gl.entry.unbalanced", debitTotal, creditTotal);
         }
 
-        // 開始残高は未取消のものが期に1件のみ（t_gl_period FOR UPDATE 下で検査、取消後の再登録を許容）
+        // 開始残高は未取消のものが期に1件のみ（t_gl_period FOR UPDATE 下で現在読取りし、取消後の再登録を許容）
         Long openingKey = "OPENING".equals(entryType)
                 ? (openingPeriodKeyOverride != null ? openingPeriodKeyOverride : period.getId()) : null;
-        if ("OPENING".equals(entryType) && entryMapper.countActiveOpeningEntries(tenantId, entityId, openingKey) > 0) {
+        if ("OPENING".equals(entryType) && hasActiveOpeningEntry(tenantId, entityId, openingKey)) {
             throw BusinessException.of(409, "error.gl.entry.openingAlreadyExists");
         }
 
@@ -720,47 +732,47 @@ public class GlEntryServiceImpl implements GlEntryService {
 
         int created = 0;
         for (GlTemplate tpl : recurring) {
+            // 並列実行時の PENDING 二重作成や下書き競合を防ぐため、ひな形行を直列化する
+            GlTemplate lockedTpl = templateMapper.selectByIdForUpdate(tpl.getId(), tenantId);
+            if (lockedTpl == null || !Integer.valueOf(1).equals(lockedTpl.getEnabled())
+                    || !Integer.valueOf(1).equals(lockedTpl.getRecurringMonthly())) {
+                continue;
+            }
             // 確定・削除・日付移動後も二重生成しないよう専用ログ表で判定する（中2）
-            if (recurringDraftLogMapper.countGenerated(tenantId, entityId, tpl.getId(), workMonth) > 0) {
+            if (recurringDraftLogMapper.countGenerated(tenantId, entityId, lockedTpl.getId(), workMonth) > 0) {
+                resolveRecurringPending(tenantId, entityId, workMonth, lockedTpl.getId(), actorId, "下書き作成済のため解消");
                 continue;
             }
             List<GlTemplateLine> tplLines = templateLineMapper.selectList(new LambdaQueryWrapper<GlTemplateLine>()
                     .eq(GlTemplateLine::getTenantId, tenantId)
-                    .eq(GlTemplateLine::getTemplateId, tpl.getId())
+                    .eq(GlTemplateLine::getTemplateId, lockedTpl.getId())
                     .orderByAsc(GlTemplateLine::getLineNo));
             List<String> missingCodes = tplLines.stream()
                     .map(GlTemplateLine::getAccountCode)
                     .filter(code -> !byCode.containsKey(code))
                     .distinct().toList();
             if (!missingCodes.isEmpty()) {
-                // 科目不足時は黙って飛ばさず「止まった一覧」へ記録する（ルール2・低指摘）
-                GlAutoJournalPending p = new GlAutoJournalPending();
-                p.setTenantId(tenantId);
-                p.setLegalEntityId(entityId);
-                p.setWorkMonth(workMonth);
-                p.setSourceType("RECURRING_TEMPLATE");
-                p.setSourceId(tpl.getId());
-                p.setSourceEvent("MONTHLY_DRAFT");
-                p.setReasonCode("TEMPLATE_ACCOUNT_MISSING");
-                p.setReasonMessage("ひな形「" + tpl.getName() + "」の勘定科目が未登録または無効です: " + String.join(", ", missingCodes));
-                p.setStatus("PENDING");
-                pendingMapper.insert(p);
+                // 科目不足時は黙って飛ばさず「止まった一覧」へ重複なく記録する（中1）
+                String reasonMsg = "ひな形「" + lockedTpl.getName() + "」の勘定科目が未登録または無効です: "
+                        + String.join(", ", missingCodes);
+                upsertRecurringPending(tenantId, entityId, workMonth, lockedTpl.getId(), reasonMsg);
                 continue;
             }
 
-            int day = tpl.getRecurringDay() == null ? ym.lengthOfMonth()
-                    : Math.min(tpl.getRecurringDay(), ym.lengthOfMonth());
+            int day = lockedTpl.getRecurringDay() == null ? ym.lengthOfMonth()
+                    : Math.min(lockedTpl.getRecurringDay(), ym.lengthOfMonth());
             GlDraft draft = new GlDraft();
             draft.setTenantId(tenantId);
             draft.setLegalEntityId(entityId);
             draft.setTransactionDate(ym.atDay(day));
             draft.setEntryType("NORMAL");
-            draft.setSummary(tpl.getDefaultSummary() + "（" + workMonth + "）");
+            draft.setSummary(lockedTpl.getDefaultSummary() + "（" + workMonth + "）");
             draft.setPriorMonthFlag(0);
-            draft.setTemplateId(tpl.getId());
+            draft.setTemplateId(lockedTpl.getId());
             draft.setSourceType("MANUAL");
             draft.setCreatedBy(actorId);
             draft.setUpdatedBy(actorId);
+            draft.setVersion(0);
             draft.setDeletedFlag(0);
             draftMapper.insert(draft);
 
@@ -782,14 +794,72 @@ public class GlEntryServiceImpl implements GlEntryService {
                 draftLineMapper.insert(dl);
             }
             try {
-                recurringDraftLogMapper.insertLog(tenantId, entityId, tpl.getId(), workMonth, draft.getId());
+                recurringDraftLogMapper.insertLog(tenantId, entityId, lockedTpl.getId(), workMonth, draft.getId());
+                resolveRecurringPending(tenantId, entityId, workMonth, lockedTpl.getId(), actorId, "下書き作成により解消");
                 created++;
             } catch (DuplicateKeyException ignored) {
                 draftMapper.update(null, new UpdateWrapper<GlDraft>()
                         .eq("id", draft.getId()).eq("tenant_id", tenantId).set("deleted_flag", 1));
+                resolveRecurringPending(tenantId, entityId, workMonth, lockedTpl.getId(), actorId, "下書き作成済のため解消");
             }
         }
         return created;
+    }
+
+    private void upsertRecurringPending(String tenantId, Long entityId, String workMonth,
+                                        Long templateId, String reasonMessage) {
+        List<GlAutoJournalPending> existing = pendingMapper.selectActivePendingForUpdate(
+                tenantId, entityId, workMonth, "RECURRING_TEMPLATE", templateId, "MONTHLY_DRAFT");
+        if (existing != null && !existing.isEmpty()) {
+            GlAutoJournalPending first = existing.get(0);
+            if (!Objects.equals(first.getReasonMessage(), reasonMessage)) {
+                pendingMapper.update(null, new UpdateWrapper<GlAutoJournalPending>()
+                        .eq("id", first.getId())
+                        .eq("tenant_id", tenantId)
+                        .set("reason_message", reasonMessage));
+            }
+            return;
+        }
+        GlAutoJournalPending p = new GlAutoJournalPending();
+        p.setTenantId(tenantId);
+        p.setLegalEntityId(entityId);
+        p.setWorkMonth(workMonth);
+        p.setSourceType("RECURRING_TEMPLATE");
+        p.setSourceId(templateId);
+        p.setSourceEvent("MONTHLY_DRAFT");
+        p.setReasonCode("TEMPLATE_ACCOUNT_MISSING");
+        p.setReasonMessage(reasonMessage);
+        p.setStatus("PENDING");
+        pendingMapper.insert(p);
+    }
+
+    private void resolveRecurringPending(String tenantId, Long entityId, String workMonth,
+                                         Long templateId, Long actorId, String note) {
+        List<GlAutoJournalPending> existing = pendingMapper.selectActivePendingForUpdate(
+                tenantId, entityId, workMonth, "RECURRING_TEMPLATE", templateId, "MONTHLY_DRAFT");
+        if (existing == null || existing.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<Long> ids = existing.stream().map(GlAutoJournalPending::getId).toList();
+        pendingMapper.update(null, new UpdateWrapper<GlAutoJournalPending>()
+                .eq("tenant_id", tenantId)
+                .in("id", ids)
+                .eq("status", "PENDING")
+                .set("status", "RESOLVED")
+                .set("resolution_note", note)
+                .set("resolved_at", now)
+                .set("resolved_by", actorId));
+    }
+
+    private boolean hasActiveOpeningEntry(String tenantId, Long entityId, Long periodId) {
+        List<Long> openingIds = entryMapper.selectOpeningIdsForUpdate(tenantId, entityId, periodId);
+        if (openingIds == null || openingIds.isEmpty()) {
+            return false;
+        }
+        List<Long> reversed = entryMapper.selectReversedTargetIdsForUpdate(tenantId, openingIds);
+        Set<Long> reversedSet = reversed == null ? Set.of() : new HashSet<>(reversed);
+        return openingIds.stream().anyMatch(id -> !reversedSet.contains(id));
     }
 
     @Override

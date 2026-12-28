@@ -41,14 +41,23 @@ public interface GlEntryMapper extends AppendOnlyMapper<GlEntry> {
     List<Map<String, Object>> findUnbalancedEntries(@Param("tenantId") String tenantId,
                                                     @Param("legalEntityIds") List<Long> legalEntityIds);
 
-    /** 指定期の未取消な開始残高仕訳の件数（取消後の再登録を許容するため、t_gl_period FOR UPDATE 下で照会）。 */
-    @Select("SELECT COUNT(*) FROM t_gl_entry e "
+    /** 指定期の開始残高仕訳ID一覧（REPEATABLE READ の古い snapshot を避けるため t_gl_period FOR UPDATE 下で現在読取り）。 */
+    @Select("SELECT e.id FROM t_gl_entry e "
             + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
-            + "AND e.opening_period_key = #{periodId} "
-            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id)")
-    long countActiveOpeningEntries(@Param("tenantId") String tenantId,
-                                   @Param("legalEntityId") Long legalEntityId,
-                                   @Param("periodId") Long periodId);
+            + "AND e.opening_period_key = #{periodId} FOR UPDATE")
+    List<Long> selectOpeningIdsForUpdate(@Param("tenantId") String tenantId,
+                                         @Param("legalEntityId") Long legalEntityId,
+                                         @Param("periodId") Long periodId);
+
+    /** 指定対象IDに対する取消仕訳の reversed_target_id 一覧（現在読取り）。 */
+    @Select("<script>"
+            + "SELECT r.reversed_target_id FROM t_gl_entry r "
+            + "WHERE r.tenant_id = #{tenantId} AND r.reversed_target_id IN "
+            + "<foreach collection='targetIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "FOR UPDATE"
+            + "</script>")
+    List<Long> selectReversedTargetIdsForUpdate(@Param("tenantId") String tenantId,
+                                                @Param("targetIds") List<Long> targetIds);
 
     /** 指定期内の確定仕訳件数（期の日付変更ガード用）。 */
     @Select("SELECT COUNT(*) FROM t_gl_entry WHERE tenant_id = #{tenantId} AND period_id = #{periodId}")

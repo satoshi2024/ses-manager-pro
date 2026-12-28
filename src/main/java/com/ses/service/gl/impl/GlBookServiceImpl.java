@@ -162,8 +162,18 @@ public class GlBookServiceImpl implements GlBookService {
             w.eq(GlEntry::getLateEntryFlag, 1);
         }
         if (!filter.isIncludeClosingAdj()) {
-            w.apply("NOT (entry_type = 'CLOSING_ADJ' OR (entry_type = 'REVERSAL' AND EXISTS ("
-                    + "SELECT 1 FROM t_gl_entry oe WHERE oe.id = t_gl_entry.original_entry_id AND oe.entry_type = 'CLOSING_ADJ')))");
+            String baseCond = "NOT (entry_type = 'CLOSING_ADJ' OR (entry_type = 'REVERSAL' AND EXISTS ("
+                    + "SELECT 1 FROM t_gl_entry oe WHERE oe.id = t_gl_entry.original_entry_id AND oe.entry_type = 'CLOSING_ADJ'";
+            if (filter.getDateFrom() != null && filter.getDateTo() != null) {
+                w.apply(baseCond + " AND oe.transaction_date >= {0} AND oe.transaction_date <= {1})))",
+                        filter.getDateFrom(), filter.getDateTo());
+            } else if (filter.getDateFrom() != null) {
+                w.apply(baseCond + " AND oe.transaction_date >= {0})))", filter.getDateFrom());
+            } else if (filter.getDateTo() != null) {
+                w.apply(baseCond + " AND oe.transaction_date <= {0})))", filter.getDateTo());
+            } else {
+                w.apply(baseCond + ")))");
+            }
         }
         // 取引先・科目の条件はサブクエリ（EXISTS）でAND結合する
         if (filter.getAccountId() != null) {

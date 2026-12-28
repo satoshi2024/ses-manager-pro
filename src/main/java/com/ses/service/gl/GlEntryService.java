@@ -27,6 +27,8 @@ public interface GlEntryService {
 
     EntryView postDraft(Long draftId);
 
+    EntryView postDraft(Long draftId, Integer expectedVersion);
+
     /** 画面やAPIから直接確定仕訳を登録する（内部で検証・ロック・採番・DB再集計）。 */
     EntryView postDirect(DraftSaveRequest request);
 

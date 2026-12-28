@@ -48,4 +48,6 @@ public interface GlPeriodClosingService {
     List<PeriodEventView> listEvents(Long legalEntityId, Long periodId);
 
     List<PendingItemView> listPendingItems(Long legalEntityId, String workMonth);
+
+    PendingItemView ignorePendingItem(Long id, String reason);
 }

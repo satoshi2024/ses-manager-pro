@@ -344,6 +344,11 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
             throw BusinessException.of(400, "error.oneOnOne.invalidTransition",
                     request.getStatus(), STATUS_DONE);
         }
+        // 予定日より前の実施済は戻せない押し間違いになるため断る（#1557の同型）。
+        if (request.getScheduledAt() != null
+                && request.getScheduledAt().isAfter(LocalDate.now(clock))) {
+            throw BusinessException.of(400, "error.oneOnOne.notStartedYet");
+        }
         int updated = oneOnOneMapper.update(null, new UpdateWrapper<OneOnOneRequest>()
                 .eq("id", id).eq("status", STATUS_SCHEDULED)
                 .set("status", STATUS_DONE)

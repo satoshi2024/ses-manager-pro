@@ -73,7 +73,9 @@ function fetchCustomerList(page) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('error.networkError'));
+            }
         }
     });
 }

@@ -452,12 +452,44 @@ class InterviewFlowIntegrationTest {
 
 
     @Test
+    void 開始前の面談は実施済にも不参加にもできない() {
+        // #1557: どちらも戻せない終わりの状態なので、開始前はサーバで断る。
+        long sales = insertUser("営業", "notstarted@example.com");
+        long engineerId = createEngineer("開始前一郎", "N.S");
+        long proposalId = createProposal(engineerId);
+        authenticate(sales, "営業");
+        InterviewService.InterviewDto created = interviewService.create(request(
+                "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING",
+                LocalDateTime.now().plusDays(2).withHour(14).withMinute(0)
+                        .withSecond(0).withNano(0),
+                List.of(participant("ENGINEER", engineerId), participant("USER", sales))));
+        InterviewService.InterviewDto confirmed =
+                interviewService.confirm(created.id(), created.version());
+
+        BusinessException complete = assertThrows(BusinessException.class,
+                () -> interviewService.complete(confirmed.id(), null, confirmed.version()));
+        assertEquals(400, complete.getCode());
+        assertEquals("error.interview.notStartedYet", complete.getMessageKey());
+        BusinessException noShow = assertThrows(BusinessException.class,
+                () -> interviewService.noShow(confirmed.id(), confirmed.version()));
+        assertEquals("error.interview.notStartedYet", noShow.getMessageKey());
+        assertEquals("CONFIRMED", interviewService.detail(confirmed.id()).status(),
+                "断られた後も確定のまま");
+
+        // 開始済みなら実施済にできる。
+        InterviewService.InterviewDto started = interviewService.reschedule(confirmed.id(),
+                LocalDateTime.now().minusHours(1), null, confirmed.version());
+        assertEquals("DONE",
+                interviewService.complete(started.id(), null, started.version()).status());
+    }
+
+    @Test
     void 終結した面談は保存で日時を変えられずメモだけ保存できる() {
         long sales = insertUser("営業", "term@example.com");
         long engineerId = createEngineer("終結一郎", "S.I");
         long proposalId = createProposal(engineerId);
         authenticate(sales, "営業");
-        LocalDateTime start = LocalDateTime.now().plusDays(2).withHour(14).withMinute(0)
+        LocalDateTime start = LocalDateTime.now().minusDays(2).withHour(14).withMinute(0)
                 .withSecond(0).withNano(0);
         InterviewService.InterviewDto created = interviewService.create(request(
                 "PROPOSAL", proposalId, "CLIENT_MEETING", "OUTSOURCING", start,
@@ -728,8 +760,10 @@ class InterviewFlowIntegrationTest {
         assertEquals("日程確定", jdbc.queryForObject(
                 "SELECT status FROM t_one_on_one_request WHERE id = ?", String.class, created.id()));
 
-        // 面談の予定で実施済にすると1on1も実施済になる。
-        interviewService.complete(moved.id(), null, moved.version());
+        // 面談の予定で実施済にすると1on1も実施済になる（開始済みにしてから。#1557）。
+        InterviewService.InterviewDto started = interviewService.reschedule(moved.id(),
+                LocalDateTime.now().minusHours(1), null, moved.version());
+        interviewService.complete(started.id(), null, started.version());
         assertEquals("実施済", jdbc.queryForObject(
                 "SELECT status FROM t_one_on_one_request WHERE id = ?", String.class, created.id()));
 
