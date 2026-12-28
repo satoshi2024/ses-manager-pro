@@ -453,7 +453,9 @@ function loadEngineers(page = 1) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('error.networkError'));
+            }
         }
     });
 }
@@ -693,6 +695,20 @@ function extractInitials(fullName, kanaName) {
     return initials.length > 0 ? initials.join('.') : '?';
 }
 
+// 整数欄の値を読む。小数（3.5等）は parseInt で黙って切り捨てず、エラーにして保存を止める（#1558）。
+// 戻り値: 空欄は null、整数はその値、不正は undefined（呼び出し側で保存を止める）。
+function readIntegerField(selector, labelKey) {
+    const raw = $(selector).val();
+    if (raw === '' || raw == null) return null;
+    const value = Number(raw);
+    if (!Number.isInteger(value)) {
+        Toast.error(SES.i18n.t('validation.integer', [SES.i18n.t(labelKey)]));
+        $(selector).focus();
+        return undefined;
+    }
+    return value;
+}
+
 function saveEngineer() {
     const fullName = $('#eng-fullName').val();
     if (!fullName) {
@@ -707,6 +723,10 @@ function saveEngineer() {
         Toast.error(SES.i18n.t('error.engineer.validation.bpCompanyRequired'));
         return;
     }
+    const experienceYears = readIntegerField('#eng-experienceYears', 'engineer.experience');
+    if (experienceYears === undefined) return;
+    const expectedUnitPrice = readIntegerField('#eng-expectedUnitPrice', 'engineer.expectedPrice');
+    if (expectedUnitPrice === undefined) return;
     const nearestStation = $('#eng-nearestStation').val() || '';
     const fullNameKana = $('#eng-fullNameKana').val();
     const computedInitial = extractInitials(fullName, fullNameKana);
@@ -718,8 +738,8 @@ function saveEngineer() {
         initialName: computedInitial,
         employmentType: $('#eng-employmentType').val(),
         status: $('#eng-status').val(),
-        experienceYears: $('#eng-experienceYears').val() ? parseInt($('#eng-experienceYears').val()) : null,
-        expectedUnitPrice: $('#eng-expectedUnitPrice').val() ? parseInt($('#eng-expectedUnitPrice').val()) : null,
+        experienceYears: experienceYears,
+        expectedUnitPrice: expectedUnitPrice,
         organizationId: $('#eng-organizationId').val() ? parseInt($('#eng-organizationId').val()) : null,
         costCenterId: $('#eng-costCenterId').val() ? parseInt($('#eng-costCenterId').val()) : null,
         nearestStation: nearestStation,

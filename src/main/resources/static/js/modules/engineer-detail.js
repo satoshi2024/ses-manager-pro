@@ -233,7 +233,7 @@ function uploadPhoto(input) {
                             Toast.error(r2.message || SES.i18n.t('error.savePhotoFailed'));
                         }
                     },
-                    error: function() { Toast.error(SES.i18n.t('error.savePhotoFailed')); }
+                    error: function (err) { if (!err || !err.status) Toast.error(SES.i18n.t('error.savePhotoFailed')); }
                 });
             } else {
                 Toast.error(res.message || SES.i18n.t('error.uploadFailed'));
@@ -402,7 +402,7 @@ function addSkillRow(skill = null) {
     if (skill && skill.proficiency) profSelect.val(skill.proficiency);
     
     // Experience Years Input
-    const expInput = $(`<input type="number" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark skill-exp-input" min="0" placeholder="${SES.i18n.t('engineer.experience.unit')}">`);
+    const expInput = $(`<input type="number" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark skill-exp-input" min="0" step="1" placeholder="${SES.i18n.t('engineer.experience.unit')}">`);
     if (skill && skill.experienceYears) expInput.val(skill.experienceYears);
     
     // Delete Button
@@ -426,16 +426,25 @@ function saveSkills() {
     // 一部だけマスタが変わってスキル未保存になる経路も無い。
 
     const skills = [];
+    let invalidExperience = false;
     $('#skill-edit-tbody tr').each(function() {
         const skillId = $(this).find('.skill-id-select').val();
         if (skillId) {
+            // 小数の経験年数を parseInt で黙って切り捨てない（#1558）。
+            const rawExperience = $(this).find('.skill-exp-input').val();
+            const experienceYears = rawExperience ? Number(rawExperience) : null;
+            if (experienceYears !== null && !Number.isInteger(experienceYears)) invalidExperience = true;
             skills.push({
                 skillId: parseInt(skillId),
                 proficiency: $(this).find('.skill-prof-select').val(),
-                experienceYears: $(this).find('.skill-exp-input').val() ? parseInt($(this).find('.skill-exp-input').val()) : null
+                experienceYears: experienceYears
             });
         }
     });
+    if (invalidExperience) {
+        Toast.error(SES.i18n.t('validation.integer', [SES.i18n.t('engineer.experience')]));
+        return;
+    }
     
     // APIは SkillReplaceRequest（expectedVersion・reason・skills）を受け取る（#265）。
     // expectedVersion は表示中の要員の楽観ロック値、reason は変更イベントの理由として残る。
@@ -554,6 +563,14 @@ function editCareer(id) {
 }
 
 function saveCareer() {
+    // 小数のチーム規模を parseInt で黙って切り捨てない（#1558）。
+    const rawTeamSize = $('#car-teamSize').val();
+    const teamSize = rawTeamSize ? Number(rawTeamSize) : null;
+    if (teamSize !== null && !Number.isInteger(teamSize)) {
+        Toast.error(SES.i18n.t('validation.integer', [SES.i18n.t('engineer.career.teamSize')]));
+        $('#car-teamSize').focus();
+        return;
+    }
     const id = $('#car-id').val();
     const data = {
         engineerId: currentEngineerId,
@@ -562,7 +579,7 @@ function saveCareer() {
         projectName: $('#car-projectName').val(),
         clientIndustry: $('#car-clientIndustry').val() || null,
         role: $('#car-role').val() || null,
-        teamSize: $('#car-teamSize').val() ? parseInt($('#car-teamSize').val()) : null,
+        teamSize: teamSize,
         techStack: $('#car-techStack').val() || null,
         description: $('#car-description').val() || null,
         // 工程なしへ変更できるよう、未選択でも空文字で送る（nullでは既存値を消せない）

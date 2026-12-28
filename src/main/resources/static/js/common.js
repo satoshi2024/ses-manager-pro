@@ -2245,6 +2245,10 @@ const SES = {
         if (typeKey === 'BP_COMPANY' && availabilityKeys[status]) {
             return SES.i18n.t('bpAvailability.status.' + availabilityKeys[status], status);
         }
+        // BP会社マスタ（#1562）は一覧と同じ取引状態の表示名にする。
+        if (typeKey === 'BP_COMPANY_MASTER') {
+            return SES.i18n.t('bpCompany.status.' + status, status);
+        }
         return status;
     },
 
@@ -3004,7 +3008,8 @@ SES.globalSearch = {
             'INVOICE': { label: SES.i18n.t('search.type.invoice'), icon: 'bi-receipt', color: 'text-danger' },
             'PROPOSAL': { label: SES.i18n.t('search.type.proposal'), icon: 'bi-kanban', color: 'text-purple' },
             'QUOTATION': { label: SES.i18n.t('search.type.quotation'), icon: 'bi-calculator', color: 'text-cyan' },
-            'BP_COMPANY': { label: SES.i18n.t('search.type.bpCompany'), icon: 'bi-people', color: 'text-secondary' }
+            'BP_COMPANY_MASTER': { label: SES.i18n.t('search.type.bpCompany'), icon: 'bi-building', color: 'text-secondary' },
+            'BP_COMPANY': { label: SES.i18n.t('search.type.bpAvailability'), icon: 'bi-people', color: 'text-secondary' }
         };
 
         for (const typeKey in dataMap) {
@@ -3133,6 +3138,16 @@ SES.unsavedGuard = {
         const state = this._state.get(modal);
         if (!state || !state.touched) return false;
         return this._snapshot(modal) !== state.baseline;
+    },
+
+    /**
+     * 保存が済んで窓を開いたままにするときに呼ぶ（#1561）。
+     * 今の値を新しい控えにし、触った印を消す。clear() だけだと次の入力で
+     * 基準が無いまま touched が立ち、値を戻しても常時dirtyになる。
+     */
+    markSaved: function(modal) {
+        if (!modal || this._excluded(modal)) return;
+        this._state.set(modal, { baseline: this._snapshot(modal), touched: false });
     },
 
     /** 保存が済んだ等、注意を出さずに閉じてよいときに呼ぶ。 */

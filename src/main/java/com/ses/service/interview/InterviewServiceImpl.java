@@ -461,6 +461,7 @@ public class InterviewServiceImpl implements InterviewService {
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, version);
         if (!"CONFIRMED".equals(schedule.getStatus())) throw invalidTransition(schedule, "DONE");
+        requireStarted(schedule);
         if (resultMemo != null && resultMemo.length() > 2000) {
             throw BusinessException.of(400, "error.interview.resultMemoTooLong");
         }
@@ -495,8 +496,21 @@ public class InterviewServiceImpl implements InterviewService {
         InterviewSchedule schedule = requireVisible(id);
         requireVersion(schedule, version);
         if (!"CONFIRMED".equals(schedule.getStatus())) throw invalidTransition(schedule, "NO_SHOW");
+        requireStarted(schedule);
         transition(schedule, "NO_SHOW", version, false);
         return toDto(requireVisible(id), List.of());
+    }
+
+    /**
+     * 開始前の面談を実施済・不参加にしない（#1557）。どちらも終わりの状態で戻せないため、
+     * 押し間違いでこれからの予定を失わないようサーバで断る。
+     * 予定より早く行った場合は、先に日時を実際の開始へ変更してから実施済にする。
+     */
+    private void requireStarted(InterviewSchedule schedule) {
+        if (schedule.getStartAt() != null
+                && schedule.getStartAt().isAfter(LocalDateTime.now(clock))) {
+            throw BusinessException.of(400, "error.interview.notStartedYet");
+        }
     }
 
     /** 状態CAS。version指定時は同時更新を409にする。 */

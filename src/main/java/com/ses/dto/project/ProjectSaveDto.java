@@ -111,6 +111,37 @@ public class ProjectSaveDto {
         presentClearableFields.add("unitPriceMax");
     }
 
+    // #1560: 登録・編集画面で入力できるようになった詳細項目も、空欄（明示 null）で消せる
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+        presentClearableFields.add("startDate");
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+        presentClearableFields.add("endDate");
+    }
+
+    public void setWorkLocation(String workLocation) {
+        this.workLocation = workLocation;
+        presentClearableFields.add("workLocation");
+    }
+
+    public void setPriority(String priority) {
+        this.priority = priority;
+        presentClearableFields.add("priority");
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+        presentClearableFields.add("description");
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        presentClearableFields.add("remarks");
+    }
+
     @AssertTrue(message = "error.project.validation.unitPriceRange")
     public boolean isUnitPriceRangeValid() {
         return unitPriceMin == null || unitPriceMax == null

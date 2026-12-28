@@ -421,6 +421,10 @@ class ComposedMessageKeyCoverageTest {
         registry.put("interview.js|interview.status.", Entry.domain(
                 Set.of("ADJUSTING", "CONFIRMED", "DONE", "CANCELLED", "NO_SHOW"),
                 "InterviewServiceImpl.STATUSES"));
+        // #1563: 操作成功の知らせ。値は interview/list.html の data-action。
+        registry.put("interview.js|interview.done.", Entry.domain(
+                Set.of("confirm", "reschedule", "complete", "no-show", "cancel"),
+                "interview/list.html の data-action（#1563）"));
         // 本人の面談予定（/my/interviews）: 同じ値域を本人画面でも使う
         registry.put("my-interviews.js|interview.kind.", Entry.domain(
                 Set.of("CLIENT_MEETING", "WORKPLACE_VISIT", "RECRUIT_INTERVIEW", "ONE_ON_ONE"),

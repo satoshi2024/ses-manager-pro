@@ -63,7 +63,9 @@ function loadProjects(page = 1) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('js.common.error_network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
         }
     });
 }
@@ -274,6 +276,13 @@ function editProject(id) {
             $('#proj-requiredCount').val(proj.requiredCount != null ? proj.requiredCount : '');
             $('#proj-remoteType').val(proj.remoteType);
             $('#proj-status').val(proj.status);
+            // #1560: 詳細に出る項目は編集でも読み戻し、空欄保存で消せるようにする
+            $('#proj-startDate').val(proj.startDate || '');
+            $('#proj-endDate').val(proj.endDate || '');
+            $('#proj-workLocation').val(proj.workLocation || '');
+            $('#proj-priority').val(proj.priority || '');
+            $('#proj-description').val(proj.description || '');
+            $('#proj-remarks').val(proj.remarks || '');
             
             // Fetch skills
             $.ajax({
@@ -292,7 +301,9 @@ function editProject(id) {
             Toast.error(SES.i18n.t('js.common.error_fetch'));
         }
     }).catch(err => {
-        Toast.error(SES.i18n.t('js.common.error_network'));
+        if (!err || !err.status) {
+            Toast.error(SES.i18n.t('js.common.error_network'));
+        }
     });
 }
 
@@ -321,6 +332,13 @@ function saveProject() {
         Toast.error(SES.i18n.t('js.project.error.required_count_positive'));
         return;
     }
+    // 期間の前後はサーバーでも400になるが、送信前に項目が分かる文言で止める（#1560）
+    const startDateVal = $('#proj-startDate').val();
+    const endDateVal = $('#proj-endDate').val();
+    if (startDateVal && endDateVal && endDateVal < startDateVal) {
+        Toast.error(SES.i18n.t('error.project.validation.dateRange'));
+        return;
+    }
 
     const id = $('#proj-id').val();
     const data = {
@@ -330,7 +348,14 @@ function saveProject() {
         unitPriceMax: $('#proj-unitPriceMax').val() ? parseInt($('#proj-unitPriceMax').val()) : null,
         requiredCount: $('#proj-requiredCount').val() ? parseInt($('#proj-requiredCount').val()) : null,
         remoteType: $('#proj-remoteType').val(),
-        status: $('#proj-status').val()
+        status: $('#proj-status').val(),
+        // #1560: 空欄は明示 null で送り、編集で消した項目を NULL に戻す
+        startDate: startDateVal || null,
+        endDate: endDateVal || null,
+        workLocation: $('#proj-workLocation').val().trim() || null,
+        priority: $('#proj-priority').val() || null,
+        description: $('#proj-description').val().trim() || null,
+        remarks: $('#proj-remarks').val().trim() || null
     };
 
     if (id) {
@@ -415,33 +440,46 @@ function addProjectSkillRow(skill = null) {
     const isMustChecked = (skill && skill.isMust === 1) ? 'checked' : '';
 
     const rowHtml = `
-        <div class="row g-2 mb-2 skill-row align-items-center">
-            <div class="col-md-5">
+        <div class="d-flex gap-2 mb-2 skill-row align-items-center">
+            <div class="flex-grow-1" style="min-width:0">
                 <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark skill-select">
                     ${optionsHtml}
                 </select>
             </div>
-            <div class="col-md-3">
+            <div style="flex:0 1 9rem;min-width:0">
                 <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark level-select">
                     <option value="初級" ${level === '初級' ? 'selected' : ''}>${SES.i18n.e('proficiency', '初級') || '初級'}</option>
                     <option value="中級" ${level === '中級' ? 'selected' : ''}>${SES.i18n.e('proficiency', '中級') || '中級'}</option>
                     <option value="上級" ${level === '上級' ? 'selected' : ''}>${SES.i18n.e('proficiency', '上級') || '上級'}</option>
                 </select>
             </div>
-            <div class="col-md-3">
+            <div class="flex-shrink-0">
                 <div class="form-check form-switch mt-1">
                     <input class="form-check-input is-must-check" type="checkbox" role="switch" ${isMustChecked}>
                     <label class="form-check-label text-light small">${SES.i18n.t('project.skill.must') || '必須'}</label>
                 </div>
             </div>
-            <div class="col-md-1 text-end">
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">
-                    <i class="bi bi-x-lg"></i>
+            <div class="flex-shrink-0">
+                <button type="button" class="btn btn-sm btn-outline-danger skill-remove" onclick="$(this).closest('.skill-row').remove(); renumberProjectSkillRows()">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
                 </button>
             </div>
         </div>
     `;
     container.append(rowHtml);
+    renumberProjectSkillRows();
+}
+
+/** 要求スキル行の読み上げ名を行番号で区別する（#1563）。追加・削除のたびに振り直す。 */
+function renumberProjectSkillRows() {
+    $('#project-skills-container .skill-row').each(function(index) {
+        const label = SES.i18n.t('project.modal.skills') + ' ' + (index + 1);
+        $(this).find('.skill-select').attr('aria-label', label);
+        $(this).find('.level-select').attr('aria-label', label + ' ' + SES.i18n.t('project.skill.level'));
+        $(this).find('.is-must-check').attr('aria-label', label + ' ' + SES.i18n.t('project.skill.must'));
+        $(this).find('.skill-remove').attr('aria-label', label + ' ' + SES.i18n.t('common.delete'))
+            .attr('title', SES.i18n.t('common.delete'));
+    });
 }
 
 function deleteProject(id) {
@@ -469,7 +507,11 @@ function deleteProject(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('js.common.error_network'));
+                    // HTTP応答がある失敗（削除できない理由など）は共通処理が理由を1件だけ出す。
+                    // 応答自体が無い通信失敗のときだけここで出す（#1559）。
+                    if (!err || !err.status) {
+                        Toast.error(SES.i18n.t('js.common.error_network'));
+                    }
                 }
             });
         }
@@ -570,8 +612,10 @@ function proposeEngineerToProject(btnElement, engineerId, projectId, score, pric
                 btn.prop('disabled', false);
             }
         },
-        error: function() {
-            Toast.error(SES.i18n.t('js.common.error_network'));
+        error: function(err) {
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
             btn.prop('disabled', false);
         }
     });
@@ -619,8 +663,10 @@ function promoteAndProposeBp(btnElement, bpAvailabilityId, projectId, score, pri
                             btn.html(originalHtml).prop('disabled', false);
                         }
                     },
-                    error: function() {
-                        Toast.error(SES.i18n.t('project.msg.convertedProposeFailed'));
+                    error: function(err) {
+                        if (!err || !err.status) {
+                            Toast.error(SES.i18n.t('project.msg.convertedProposeFailed'));
+                        }
                         btn.html(originalHtml).prop('disabled', false);
                     }
                 });

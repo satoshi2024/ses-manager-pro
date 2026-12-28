@@ -69,6 +69,8 @@ $(document).ready(function() {
                     return;
                 }
 
+                refreshKanbanEmptyState(newCol);
+                refreshKanbanEmptyState(evt.from);
                 updateProposalStatus(proposalId, oldStatus, newStatus, itemEl, evt.from, evt.oldIndex);
             }
         });
@@ -160,9 +162,33 @@ function renderProposalStatusOptions(currentStatus, editable) {
 }
 
 function moveProposalCardBack(itemEl, fromCol, oldIndex) {
+    const targetCol = itemEl.parentElement;
     const children = Array.from(fromCol.children).filter(child => child !== itemEl);
     const beforeNode = children[oldIndex] || null;
     fromCol.insertBefore(itemEl, beforeNode);
+    refreshKanbanEmptyState(fromCol);
+    if (targetCol && targetCol !== fromCol) refreshKanbanEmptyState(targetCol);
+}
+
+/**
+ * 列の「データがありません」をカードの有無に合わせる（#1563）。
+ * 空の列へ移した時に文が残らず、失敗で戻した時に空の列へ文が戻る。
+ * 読み込み失敗の表示がある列には重ねない。
+ */
+function refreshKanbanEmptyState(colBody) {
+    if (!colBody) return;
+    const empty = colBody.querySelector('[data-kanban-empty]');
+    const hasCard = !!colBody.querySelector('.kanban-card');
+    if (hasCard) {
+        if (empty) empty.remove();
+    } else if (!empty && !colBody.querySelector('[data-kanban-load-failed]')
+            && !colBody.querySelector('.kanban-load-more-btn')) {
+        const div = document.createElement('div');
+        div.className = 'text-center text-muted small py-4';
+        div.setAttribute('data-kanban-empty', '');
+        div.textContent = SES.i18n.t('common.noData');
+        colBody.appendChild(div);
+    }
 }
 
 const kanbanColumnPages = {};
@@ -254,7 +280,7 @@ function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_S
                 });
 
                 if (records.length === 0 && !append) {
-                    colBody.html('<div class="text-center text-muted small py-4">' + SES.i18n.t('common.noData') + '</div>');
+                    colBody.html('<div class="text-center text-muted small py-4" data-kanban-empty>' + SES.i18n.t('common.noData') + '</div>');
                 }
             }
         },
@@ -571,7 +597,9 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('js.common.error_network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
             moveProposalCardBack(itemEl, fromCol, oldIndex);
             updateBadgeCounts();
             renderKanbanLoadMore(oldStatus);
@@ -621,7 +649,9 @@ function viewProposalDetail(id) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('js.common.error_network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
         }
     });
 }
@@ -757,6 +787,15 @@ function finishProposalSave(method) {
     loadKanbanData(); // Refresh board
 }
 
+// 項目は保存済みで遷移だけ失敗したとき、状態欄を元の値へ戻して控えを取り直す。
+// そのまま閉じても未保存の確認を出さない（#1561の同型）。
+function markProposalFieldsSaved() {
+    if (proposalModalOriginalStatus) $('#prop-status').val(proposalModalOriginalStatus);
+    if (window.SES && SES.unsavedGuard) {
+        SES.unsavedGuard.markSaved(document.getElementById('proposalModal'));
+    }
+}
+
 /**
  * 編集モーダルからのステータス遷移（#1239）。ドラッグと同じAPI・同じサーバー判定を使う。
  * 項目の保存は済んでいるため、遷移に失敗したらモーダルを開いたまま理由を出し、
@@ -781,6 +820,7 @@ function changeProposalStatusFromModal(statusChange, method) {
                 }
             } else {
                 Toast.error(res.message || SES.i18n.t('js.kanban.error.update'));
+                markProposalFieldsSaved();
                 loadKanbanData();
             }
         },
@@ -788,6 +828,7 @@ function changeProposalStatusFromModal(statusChange, method) {
             console.error(xhr);
             const serverMessage = xhr && xhr.responseJSON && xhr.responseJSON.message;
             Toast.error(serverMessage || SES.i18n.t('js.common.error_network'));
+            markProposalFieldsSaved();
             loadKanbanData();
         },
         complete: function() {
@@ -850,7 +891,9 @@ function generateAiDraft() {
             btn.prop('disabled', false);
             spinner.addClass('d-none');
             console.error(err);
-            Toast.error(SES.i18n.t('proposal.msg.aiCommunicationFailed'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('proposal.msg.aiCommunicationFailed'));
+            }
         }
     });
 }

@@ -76,7 +76,12 @@ function openDetail(id) {
     SES.api.get('/api/one-on-ones/' + id).then(r => {
         const isScheduled = r.status === '日程確定';
         const canSchedule = r.status === '申請';
-        const canComplete = isScheduled;
+        // 予定日より前は実施済にできない（#1557の同型。サーバでも断る）。
+        const today = new Date();
+        const todayText = today.getFullYear() + '-'
+            + String(today.getMonth() + 1).padStart(2, '0') + '-'
+            + String(today.getDate()).padStart(2, '0');
+        const canComplete = isScheduled && !(r.scheduledAt && String(r.scheduledAt) > todayText);
         // 取消は申請・日程確定のみ（取消済・実施済には出さない。#519）
         const canCancel = r.status === '申請' || r.status === '日程確定';
         let html = `<dl class="row mb-2">
