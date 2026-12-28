@@ -15,7 +15,7 @@
 - [ ] `#1568` (`AC-04`) 帳簿: 仕訳帳・総勘定元帳・補助簿・試算表・検索・CSV/PDF・照合点検・双方向リンク
   - [x] `GlBookService`（動的集計・単一SQL集計）・CSV ストリーム出力・PDF 出力（OpenPDF + `PdfFontUtils`）
   - [x] 帳簿画面 `/general-ledger/books`（仕訳→元請求書リンク済）
-  - [ ] 請求書画面側からの逆リンク表示（段2の自動仕訳連携時に `GET /api/general-ledger/entries/by-source` を接続予定）
+  - [x] 請求書画面側からの逆リンク表示（段2 `#1570` で `GET /api/general-ledger/entries/by-invoice/{id}` と画面リンクを接続）
   - [ ] 50,000 件試算表 3 秒未満の性能計測
 - [x] `#1569` (`AC-05`) 会計の月締め・期確定・遅入力印・入金締めチェック・排他制御
   - [x] `V285__gl_period_closing.sql` + H2 スキーマ同期
@@ -23,4 +23,22 @@
   - [x] 月締め画面 `/general-ledger/closing`
 - [x] テスト（関連単体・H2・実 MySQL・グローバルガード）・`deploy-runbook.md` / `LatestMigrationVersion` 更新
 - [x] ブラウザ動作確認（別 DB `ses_accounting_db`・ポート `8091`・架空データ）
-- [ ] push & PR 作成
+- [x] push & PR 作成（段1 PR `#1582` マージ済）
+
+# 会計帳簿（段2）タスク一覧
+
+- [x] `#1570` (`AC-06`) 売上・返還・入金・freee 日付合わせ・非破壊入金取消・一括作成・請求逆リンク
+  - [x] `V286__gl_auto_journal_ar.sql` + H2 スキーマ同期
+  - [x] `GlAutoPostingService` / `GlAutoPostingScheduler` / `GlRevenueDateResolver` / `GlAutoPostingApiController`
+  - [x] `InvoiceServiceImpl` / `SalesInvoiceIntegrationServiceImpl` / `GlBookMapper` 連携
+  - [x] 設定画面・仕訳画面・請求書画面 UI + 4言語メッセージ
+  - [x] 単体・H2・実 MySQL・グローバルガード確認（画面上の請求データ0件のため請求行リンク/入金モーダルの実操作は H2 結合テストで確認）
+- [ ] `#1571` (`AC-07`) BP 外注費・支払自動仕訳・登録開始/取消日・経過措置・1億円上限警告
+  - [x] `V287__gl_bp_tax_and_registration.sql` + H2 スキーマ同期
+  - [x] `GlBpTaxCalculator` / `BpCompany` 期間管理 / `WorkRecordServiceImpl` / `InvoiceServiceImpl` / `PurchaseExpensePaymentIntegrationServiceImpl` フック
+  - [ ] Stage 0 `#1565` 回答後の freee BP 送信金額見直し（回答待ちのため今回は無変更）
+  - [x] 単体・H2・ブラウザ確認（BP 税確認保存→自動仕訳 155,100円 作成・遅入力印付与を確認）
+- [x] `#1572` (`AC-08`) 経費の税・特例・種別マスタ・`provider=ledger`・支払日入力
+  - [x] `V288__gl_expense_tax_and_categories.sql` + H2 スキーマ同期
+  - [x] `GlExpenseTaxResolver` / `LedgerExpenseAccountingSender` / `ExpenseRequestServiceImpl` / `PwaMutationApiController` / 画面 UI
+  - [x] 単体・H2・ブラウザ確認（管理詳細モーダルの会計情報欄・4言語ドロップダウンを確認）
