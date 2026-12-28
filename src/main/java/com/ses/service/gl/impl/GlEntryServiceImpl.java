@@ -743,28 +743,29 @@ public class GlEntryServiceImpl implements GlEntryService {
                 resolveRecurringPending(tenantId, entityId, workMonth, lockedTpl.getId(), actorId, "下書き作成済のため解消");
                 continue;
             }
+            int day = lockedTpl.getRecurringDay() == null ? ym.lengthOfMonth()
+                    : Math.min(lockedTpl.getRecurringDay(), ym.lengthOfMonth());
+            LocalDate targetDate = ym.atDay(day);
             List<GlTemplateLine> tplLines = templateLineMapper.selectList(new LambdaQueryWrapper<GlTemplateLine>()
                     .eq(GlTemplateLine::getTenantId, tenantId)
                     .eq(GlTemplateLine::getTemplateId, lockedTpl.getId())
                     .orderByAsc(GlTemplateLine::getLineNo));
             List<String> missingCodes = tplLines.stream()
                     .map(GlTemplateLine::getAccountCode)
-                    .filter(code -> !byCode.containsKey(code))
+                    .filter(code -> !isAccountEffectiveOn(byCode.get(code), targetDate))
                     .distinct().toList();
             if (!missingCodes.isEmpty()) {
-                // 科目不足時は黙って飛ばさず「止まった一覧」へ重複なく記録する（中1）
-                String reasonMsg = "ひな形「" + lockedTpl.getName() + "」の勘定科目が未登録または無効です: "
+                // 科目不足・有効期間外時は黙って飛ばさず「止まった一覧」へ重複なく記録する（IGNORED済は復活させない）
+                String reasonMsg = "ひな形「" + lockedTpl.getName() + "」の勘定科目が未登録または無効・有効期間外です: "
                         + String.join(", ", missingCodes);
                 upsertRecurringPending(tenantId, entityId, workMonth, lockedTpl.getId(), reasonMsg);
                 continue;
             }
 
-            int day = lockedTpl.getRecurringDay() == null ? ym.lengthOfMonth()
-                    : Math.min(lockedTpl.getRecurringDay(), ym.lengthOfMonth());
             GlDraft draft = new GlDraft();
             draft.setTenantId(tenantId);
             draft.setLegalEntityId(entityId);
-            draft.setTransactionDate(ym.atDay(day));
+            draft.setTransactionDate(targetDate);
             draft.setEntryType("NORMAL");
             draft.setSummary(lockedTpl.getDefaultSummary() + "（" + workMonth + "）");
             draft.setPriorMonthFlag(0);
@@ -806,8 +807,23 @@ public class GlEntryServiceImpl implements GlEntryService {
         return created;
     }
 
+    private static boolean isAccountEffectiveOn(GlAccount acct, LocalDate date) {
+        if (acct == null || !Integer.valueOf(1).equals(acct.getEnabled())) {
+            return false;
+        }
+        if (acct.getValidFrom() != null && date.isBefore(acct.getValidFrom())) {
+            return false;
+        }
+        return acct.getValidTo() == null || !date.isAfter(acct.getValidTo());
+    }
+
     private void upsertRecurringPending(String tenantId, Long entityId, String workMonth,
                                         Long templateId, String reasonMessage) {
+        // 既に IGNORED 済みのひな形×月は、同じ月の再実行で PENDING を復活させない
+        if (pendingMapper.countIgnored(tenantId, entityId, workMonth,
+                "RECURRING_TEMPLATE", templateId, "MONTHLY_DRAFT") > 0) {
+            return;
+        }
         List<GlAutoJournalPending> existing = pendingMapper.selectActivePendingForUpdate(
                 tenantId, entityId, workMonth, "RECURRING_TEMPLATE", templateId, "MONTHLY_DRAFT");
         if (existing != null && !existing.isEmpty()) {

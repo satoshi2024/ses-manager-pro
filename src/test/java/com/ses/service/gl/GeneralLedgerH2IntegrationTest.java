@@ -526,6 +526,24 @@ class GeneralLedgerH2IntegrationTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("alreadyResolved");
 
+        // 低(3回目): IGNORED 済の月に再度「下書きを作る」を実行しても PENDING は復活しない
+        entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-12");
+        var decAfterRerun = closingService.listPendingItems(ENTITY_A, "2026-12");
+        assertThat(decAfterRerun).hasSize(1);
+        assertThat(decAfterRerun.get(0).getStatus()).isEqualTo("IGNORED");
+        assertThat(closingService.getMonthStatus(ENTITY_A, "2026-12").getPendingAutoJournalCount()).isZero();
+
+        // 低(3回目): enabled=1 のまま valid_to が過ぎた科目でも定期下書き生成時に PENDING として止まる
+        AccountSaveRequest expiredRent = toSaveReq(rentAcct, rentAcct.getCategory(), rentAcct.getName());
+        expiredRent.setEnabled(1);
+        expiredRent.setValidTo(LocalDate.of(2026, 12, 31));
+        foundationService.updateAccount(rentAcct.getId(), expiredRent);
+        entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2027-01");
+        var janPending = closingService.listPendingItems(ENTITY_A, "2027-01");
+        assertThat(janPending).hasSize(1);
+        assertThat(janPending.get(0).getStatus()).isEqualTo("PENDING");
+        assertThat(janPending.get(0).getReasonMessage()).contains("6200");
+
         // 低(2回目): postDraft は古い version を 409 で拒否し、最新 version なら確定する
         DraftView dv0 = entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 10, 20), "NORMAL", "版管理テスト",
                 line("DEBIT", accts.get("1120").getId(), "3000", null, null),

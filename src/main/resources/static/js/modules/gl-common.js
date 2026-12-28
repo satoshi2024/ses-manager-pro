@@ -75,6 +75,16 @@ window.GL = (function () {
         }
     }
 
+    function notifyWarn(msg) {
+        if (window.Toast && Toast.warning) {
+            Toast.warning(msg);
+        } else if (window.Swal) {
+            Swal.fire({ icon: 'warning', title: '注意', text: msg });
+        } else {
+            window.alert(msg);
+        }
+    }
+
     function loadLegalEntities(selectSelector, onChange) {
         return api('/api/general-ledger/legal-entities').then(function (list) {
             const $sel = $(selectSelector);
@@ -139,6 +149,7 @@ window.GL = (function () {
         api: api,
         notifyError: notifyError,
         notifyOk: notifyOk,
+        notifyWarn: notifyWarn,
         loadLegalEntities: loadLegalEntities,
         currentEntityId: currentEntityId,
         today: today,

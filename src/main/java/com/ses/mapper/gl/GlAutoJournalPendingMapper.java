@@ -30,4 +30,15 @@ public interface GlAutoJournalPendingMapper extends BaseMapper<GlAutoJournalPend
                                                             @Param("sourceType") String sourceType,
                                                             @Param("sourceId") Long sourceId,
                                                             @Param("sourceEvent") String sourceEvent);
+
+    @Select("SELECT COUNT(*) FROM t_gl_auto_journal_pending WHERE tenant_id = #{tenantId} "
+            + "AND legal_entity_id = #{legalEntityId} AND work_month = #{workMonth} "
+            + "AND source_type = #{sourceType} AND source_id = #{sourceId} AND source_event = #{sourceEvent} "
+            + "AND status = 'IGNORED'")
+    long countIgnored(@Param("tenantId") String tenantId,
+                      @Param("legalEntityId") Long legalEntityId,
+                      @Param("workMonth") String workMonth,
+                      @Param("sourceType") String sourceType,
+                      @Param("sourceId") Long sourceId,
+                      @Param("sourceEvent") String sourceEvent);
 }

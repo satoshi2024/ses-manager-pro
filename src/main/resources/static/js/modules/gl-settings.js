@@ -339,7 +339,13 @@ $(function () {
         GL.api('/api/general-ledger/templates/generate-monthly?legalEntityId=' + entityId + '&workMonth=' + encodeURIComponent(month), {
             method: 'POST'
         }).then(function (res) {
-            GL.notifyOk('下書きを ' + res.created + ' 件作成しました');
+            const created = Number((res && res.created) || 0);
+            const pending = Number((res && res.pending) || 0);
+            if (pending > 0) {
+                GL.notifyWarn('下書きを ' + created + ' 件作成しました（止まった項目が ' + pending + ' 件あります。仕訳・下書き画面の「止まった一覧」を確認してください）');
+            } else {
+                GL.notifyOk('下書きを ' + created + ' 件作成しました');
+            }
         }).fail(GL.notifyError);
     });
 

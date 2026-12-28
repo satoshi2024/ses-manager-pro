@@ -12,6 +12,7 @@ import com.ses.dto.gl.GlJournalDtos.ReverseRequest;
 import com.ses.dto.gl.GlJournalDtos.TemplateView;
 import com.ses.service.gl.GlEntryService;
 import com.ses.service.gl.GlJournalIntegrityService;
+import com.ses.service.gl.GlPeriodClosingService;
 import com.ses.service.gl.GlScopeService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,7 @@ public class GlEntryApiController {
 
     private final GlEntryService entryService;
     private final GlJournalIntegrityService integrityService;
+    private final GlPeriodClosingService closingService;
     private final GlScopeService scopeService;
 
     @GetMapping("/drafts")
@@ -144,7 +146,10 @@ public class GlEntryApiController {
     public ApiResult<Map<String, Object>> generateMonthly(@RequestParam Long legalEntityId,
                                                           @RequestParam String workMonth) {
         int count = entryService.generateMonthlyRecurringDrafts(legalEntityId, workMonth);
-        return ApiResult.success(Map.of("created", count));
+        long pending = closingService.listPendingItems(legalEntityId, workMonth).stream()
+                .filter(p -> "PENDING".equals(p.getStatus()))
+                .count();
+        return ApiResult.success(Map.of("created", count, "pending", pending));
     }
 
     @GetMapping("/integrity-check")
