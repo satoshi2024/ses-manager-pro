@@ -1,0 +1,174 @@
+package com.ses.mapper.gl;
+
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 帳簿（仕訳帳・総勘定元帳・補助簿・試算表・照合点検）の動的集計 mapper。
+ * 複製テーブルを持たず、常に確定仕訳（t_gl_entry / t_gl_line）から単一SQLで集計する。
+ */
+@Mapper
+public interface GlBookMapper {
+
+    /**
+     * 試算表用: 科目ごとの期首/開始残高（dateFrom未満）および期間内借方・貸方合計を単一SQLで集計する。
+     */
+    @Select("<script>"
+            + "SELECT l.account_id AS accountId, "
+            + "COALESCE(SUM(CASE WHEN e.transaction_date &lt; #{dateFrom} AND l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS priorDebit, "
+            + "COALESCE(SUM(CASE WHEN e.transaction_date &lt; #{dateFrom} AND l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS priorCredit, "
+            + "COALESCE(SUM(CASE WHEN e.transaction_date &gt;= #{dateFrom} AND l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS periodDebit, "
+            + "COALESCE(SUM(CASE WHEN e.transaction_date &gt;= #{dateFrom} AND l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS periodCredit "
+            + "FROM t_gl_entry e "
+            + "INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} "
+            + "AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.transaction_date &lt;= #{dateTo} "
+            + "<if test='!includeClosingAdj'>AND e.entry_type &lt;&gt; 'CLOSING_ADJ' </if>"
+            + "GROUP BY l.account_id"
+            + "</script>")
+    List<Map<String, Object>> aggregateTrialBalance(@Param("tenantId") String tenantId,
+                                                    @Param("legalEntityId") Long legalEntityId,
+                                                    @Param("dateFrom") LocalDate dateFrom,
+                                                    @Param("dateTo") LocalDate dateTo,
+                                                    @Param("includeClosingAdj") boolean includeClosingAdj);
+
+    /**
+     * 総勘定元帳用: 指定科目の開始前累計（借方合計・貸方合計）。
+     */
+    @Select("<script>"
+            + "SELECT "
+            + "COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS priorDebit, "
+            + "COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS priorCredit "
+            + "FROM t_gl_entry e "
+            + "INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} "
+            + "AND e.legal_entity_id = #{legalEntityId} "
+            + "AND l.account_id = #{accountId} "
+            + "AND e.transaction_date &lt; #{dateFrom} "
+            + "<if test='!includeClosingAdj'>AND e.entry_type &lt;&gt; 'CLOSING_ADJ' </if>"
+            + "</script>")
+    Map<String, Object> aggregatePriorBalance(@Param("tenantId") String tenantId,
+                                              @Param("legalEntityId") Long legalEntityId,
+                                              @Param("accountId") Long accountId,
+                                              @Param("dateFrom") LocalDate dateFrom,
+                                              @Param("includeClosingAdj") boolean includeClosingAdj);
+
+    /**
+     * 指定科目の期間内全明細（相手科目解決のため entry_id 単位でまとめて取得する）。
+     */
+    @Select("<script>"
+            + "SELECT e.id AS entryId, e.entry_number AS entryNumber, e.transaction_date AS transactionDate, "
+            + "e.entered_at AS enteredAt, e.entry_type AS entryType, e.summary AS summary, "
+            + "e.source_type AS sourceType, e.source_id AS sourceId, e.late_entry_flag AS lateEntryFlag, "
+            + "e.prior_month_flag AS priorMonthFlag, e.original_entry_id AS originalEntryId, "
+            + "l.id AS lineId, l.line_no AS lineNo, l.side AS side, l.account_id AS accountId, "
+            + "l.account_code AS accountCode, l.account_name AS accountName, "
+            + "l.subledger_type AS subledgerType, l.subledger_id AS subledgerId, l.subledger_name AS subledgerName, "
+            + "l.amount AS amount, l.tax_code AS taxCode, l.tax_code_name AS taxCodeName, "
+            + "l.tax_rate AS taxRate, l.deductible_ratio AS deductibleRatio, l.tax_amount AS taxAmount, "
+            + "l.counterparty_reg_no AS counterpartyRegNo, l.description AS description, "
+            + "l.quantity AS quantity, l.unit_price AS unitPrice "
+            + "FROM t_gl_entry e "
+            + "INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} "
+            + "AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.transaction_date &gt;= #{dateFrom} "
+            + "AND e.transaction_date &lt;= #{dateTo} "
+            + "<if test='!includeClosingAdj'>AND e.entry_type &lt;&gt; 'CLOSING_ADJ' </if>"
+            + "AND EXISTS (SELECT 1 FROM t_gl_line target WHERE target.entry_id = e.id AND target.account_id = #{accountId}) "
+            + "ORDER BY e.transaction_date ASC, e.entry_number ASC, l.line_no ASC"
+            + "</script>")
+    List<Map<String, Object>> selectLedgerLinesForAccount(@Param("tenantId") String tenantId,
+                                                          @Param("legalEntityId") Long legalEntityId,
+                                                          @Param("accountId") Long accountId,
+                                                          @Param("dateFrom") LocalDate dateFrom,
+                                                          @Param("dateTo") LocalDate dateTo,
+                                                          @Param("includeClosingAdj") boolean includeClosingAdj);
+
+    /**
+     * 補助簿用: 対象科目の補助対象別明細（開始前残高計算用に dateTo までの明細を取得）。
+     */
+    @Select("<script>"
+            + "SELECT e.id AS entryId, e.entry_number AS entryNumber, e.transaction_date AS transactionDate, "
+            + "e.entry_type AS entryType, e.summary AS summary, e.source_type AS sourceType, e.source_id AS sourceId, "
+            + "l.account_id AS accountId, l.account_code AS accountCode, l.account_name AS accountName, "
+            + "l.normal_balance AS normalBalance, l.side AS side, "
+            + "l.subledger_type AS subledgerType, l.subledger_id AS subledgerId, "
+            + "COALESCE(l.subledger_name, '') AS subledgerName, "
+            + "l.amount AS amount, l.description AS description, l.quantity AS quantity, l.unit_price AS unitPrice, "
+            + "l.tax_code AS taxCode, l.tax_amount AS taxAmount, l.counterparty_reg_no AS counterpartyRegNo "
+            + "FROM t_gl_entry e "
+            + "INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} "
+            + "AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.transaction_date &lt;= #{dateTo} "
+            + "AND l.account_code IN "
+            + "<foreach collection='accountCodes' item='c' open='(' separator=',' close=')'>#{c}</foreach> "
+            + "<if test='partnerName != null and partnerName != \"\"'>AND l.subledger_name LIKE CONCAT('%', #{partnerName}, '%') </if>"
+            + "ORDER BY l.account_code ASC, l.subledger_name ASC, e.transaction_date ASC, e.entry_number ASC, l.line_no ASC"
+            + "</script>")
+    List<Map<String, Object>> selectSubledgerLines(@Param("tenantId") String tenantId,
+                                                   @Param("legalEntityId") Long legalEntityId,
+                                                   @Param("accountCodes") List<String> accountCodes,
+                                                   @Param("dateTo") LocalDate dateTo,
+                                                   @Param("partnerName") String partnerName);
+
+    /** 照合点検: 期間内の仕訳見出し借方合計・貸方合計。 */
+    @Select("SELECT COALESCE(SUM(total_debit), 0) AS totalDebit, COALESCE(SUM(total_credit), 0) AS totalCredit, "
+            + "COUNT(*) AS entryCount "
+            + "FROM t_gl_entry WHERE tenant_id = #{tenantId} AND legal_entity_id = #{legalEntityId} "
+            + "AND transaction_date <= #{dateTo}")
+    Map<String, Object> sumJournalTotals(@Param("tenantId") String tenantId,
+                                         @Param("legalEntityId") Long legalEntityId,
+                                         @Param("dateTo") LocalDate dateTo);
+
+    /** 照合点検: 特定科目コードの残高（借方 - 貸方）。 */
+    @Select("SELECT COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END), 0) "
+            + "FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
+            + "AND l.account_code = #{accountCode} AND e.transaction_date <= #{dateTo}")
+    BigDecimal sumNetDebitByAccountCode(@Param("tenantId") String tenantId,
+                                        @Param("legalEntityId") Long legalEntityId,
+                                        @Param("accountCode") String accountCode,
+                                        @Param("dateTo") LocalDate dateTo);
+
+    /** 照合点検: 業務画面の請求書別売掛残高（dateTo時点の送付済・一部入金・入金済。返還済は除外）。 */
+    @Select("SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
+            + "i.total AS invoiceTotal, "
+            + "COALESCE((SELECT SUM(p.amount + p.fee) FROM t_invoice_payment p "
+            + "          WHERE p.invoice_id = i.id AND p.paid_date <= #{dateTo}), 0) AS paidTotal, "
+            + "COALESCE((SELECT SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END) "
+            + "          FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "          WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
+            + "            AND e.source_type IN ('INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN') "
+            + "            AND e.source_id = i.id AND l.account_code = '1130' "
+            + "            AND e.transaction_date <= #{dateTo}), 0) AS glArBalance "
+            + "FROM t_invoice i "
+            + "INNER JOIN m_customer c ON c.id = i.customer_id "
+            + "WHERE c.tenant_id = #{tenantId} "
+            + "AND i.legal_entity_id = #{legalEntityId} "
+            + "AND i.deleted_flag = 0 "
+            + "AND i.invoice_type = 'NORMAL' "
+            + "AND i.status IN ('送付済', '一部入金', '入金済') "
+            + "AND (i.issued_date IS NULL OR i.issued_date <= #{dateTo}) "
+            + "ORDER BY i.id ASC")
+    List<Map<String, Object>> selectBusinessArByInvoice(@Param("tenantId") String tenantId,
+                                                        @Param("legalEntityId") Long legalEntityId,
+                                                        @Param("dateTo") LocalDate dateTo);
+
+    /** 指定仕訳ID一覧に対する全明細を一括取得（仕訳帳・CSV出力のN+1防止）。 */
+    @Select("<script>"
+            + "SELECT * FROM t_gl_line WHERE tenant_id = #{tenantId} AND entry_id IN "
+            + "<foreach collection='entryIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "ORDER BY entry_id ASC, line_no ASC"
+            + "</script>")
+    List<com.ses.entity.gl.GlLine> selectLinesByEntryIds(@Param("tenantId") String tenantId,
+                                                         @Param("entryIds") List<Long> entryIds);
+}

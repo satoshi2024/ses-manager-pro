@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.books.title}">帳簿・試算表</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.books.title}">帳簿・試算表</h4>
+            <div class="text-muted small" th:text="#{gl.books.subtitle}">確定仕訳から都度集計（仕訳帳・総勘定元帳・補助簿・合計残高試算表）</div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="min-width: 200px;"></select>
+        </div>
+    </div>
+
+    <div id="glDiagBanner" class="alert alert-secondary py-2 small mb-3"></div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <form id="searchForm" class="row g-2 align-items-end">
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.dateFrom}">開始日</label><input type="date" id="bkFrom" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.dateTo}">終了日</label><input type="date" id="bkTo" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.minAmount}">金額下限</label><input type="number" id="bkMinAmt" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.maxAmount}">金額上限</label><input type="number" id="bkMaxAmt" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.partner}">取引先</label><input type="text" id="bkPartner" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.summary}">摘要</label><input type="text" id="bkSummary" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.account}">科目</label><select id="bkAccount" class="form-select form-select-sm"></select></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.number}">仕訳番号</label><input type="number" id="bkEntryNo" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.enteredFrom}">入力日（開始）</label><input type="date" id="bkEnteredFrom" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.enteredTo}">入力日（終了）</label><input type="date" id="bkEnteredTo" class="form-control form-control-sm"></div>
+                <div class="col-md-2">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="bkIncludeClosing" checked>
+                        <label class="form-check-label small" for="bkIncludeClosing" th:text="#{gl.book.includeClosing}">決算整理を含む</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="bkLateOnly">
+                        <label class="form-check-label small" for="bkLateOnly" th:text="#{gl.book.lateOnly}">遅入力のみ</label>
+                    </div>
+                </div>
+                <div class="col-md-2 d-flex gap-1">
+                    <button type="submit" class="btn btn-sm btn-primary" th:text="#{common.search}">検索</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="bkReset" th:text="#{common.reset}">クリア</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-book="journal" data-bs-toggle="tab" data-bs-target="#tab-journal" type="button" th:text="#{gl.book.tab.journal}">仕訳帳</button></li>
+        <li class="nav-item"><button class="nav-link" data-book="ledger" data-bs-toggle="tab" data-bs-target="#tab-ledger" type="button" th:text="#{gl.book.tab.ledger}">総勘定元帳</button></li>
+        <li class="nav-item"><button class="nav-link" data-book="subledger" data-bs-toggle="tab" data-bs-target="#tab-subledger" type="button" th:text="#{gl.book.tab.subledger}">補助簿</button></li>
+        <li class="nav-item"><button class="nav-link" data-book="tb" data-bs-toggle="tab" data-bs-target="#tab-tb" type="button" th:text="#{gl.book.tab.tb}">合計残高試算表</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="tab-journal">
+            <div class="d-flex justify-content-end gap-2 mb-2">
+                <a class="btn btn-sm btn-outline-success" id="btnCsvUtf8" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvUtf8}">CSV (UTF-8 BOM)</span></a>
+                <a class="btn btn-sm btn-outline-success" id="btnCsvSjis" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvSjis}">CSV (Shift-JIS)</span></a>
+                <a class="btn btn-sm btn-outline-danger" id="btnPdfJournal" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+            </div>
+            <div class="card"><div class="card-body table-responsive p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead><tr>
+                        <th th:text="#{gl.entry.number}">番号</th>
+                        <th th:text="#{gl.entry.txDate}">取引日</th>
+                        <th th:text="#{gl.entry.type}">種別</th>
+                        <th th:text="#{gl.entry.debit}">借方</th>
+                        <th th:text="#{gl.entry.credit}">貸方</th>
+                        <th th:text="#{gl.entry.summary}">摘要</th>
+                        <th th:text="#{gl.entry.flags}">印</th>
+                    </tr></thead>
+                    <tbody id="bkJournalBody"></tbody>
+                </table>
+            </div></div>
+        </div>
+
+        <div class="tab-pane fade" id="tab-ledger">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small fw-bold" id="bkLedgerTitle"></span>
+                <a class="btn btn-sm btn-outline-danger" id="btnPdfLedger" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+            </div>
+            <div class="card"><div class="card-body table-responsive p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead><tr>
+                        <th th:text="#{gl.entry.txDate}">取引日</th>
+                        <th th:text="#{gl.entry.number}">番号</th>
+                        <th th:text="#{gl.book.counterpart}">相手科目</th>
+                        <th th:text="#{gl.entry.summary}">摘要</th>
+                        <th class="text-end" th:text="#{gl.entry.debit}">借方</th>
+                        <th class="text-end" th:text="#{gl.entry.credit}">貸方</th>
+                        <th class="text-end" th:text="#{gl.book.balance}">残高</th>
+                    </tr></thead>
+                    <tbody id="bkLedgerBody"></tbody>
+                </table>
+            </div></div>
+        </div>
+
+        <div class="tab-pane fade" id="tab-subledger">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <select id="bkSubledgerKind" class="form-select form-select-sm" style="width: 220px;">
+                    <option value="AR" th:text="#{gl.sub.ar}">売掛金（取引先別）</option>
+                    <option value="AP" th:text="#{gl.sub.ap}">買掛金・未払金（相手別）</option>
+                    <option value="BANK" th:text="#{gl.sub.bank}">普通預金（口座別）</option>
+                    <option value="CASH" th:text="#{gl.sub.cash}">現金</option>
+                    <option value="SALES" th:text="#{gl.sub.sales}">売上</option>
+                    <option value="PURCHASE_EXPENSE" th:text="#{gl.sub.purchaseExpense}">仕入・経費</option>
+                </select>
+                <span class="small fw-bold" id="bkSubledgerTotal"></span>
+            </div>
+            <div id="bkSubledgerContainer"></div>
+        </div>
+
+        <div class="tab-pane fade" id="tab-tb">
+            <div class="d-flex justify-content-end mb-2">
+                <a class="btn btn-sm btn-outline-danger" id="btnPdfTb" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+            </div>
+            <div class="card"><div class="card-body table-responsive p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead><tr>
+                        <th th:text="#{gl.account.code}">コード</th>
+                        <th th:text="#{gl.account.name}">科目名</th>
+                        <th class="text-end" th:text="#{gl.tb.openDebit}">期首借方残</th>
+                        <th class="text-end" th:text="#{gl.tb.openCredit}">期首貸方残</th>
+                        <th class="text-end" th:text="#{gl.tb.periodDebit}">期間借方</th>
+                        <th class="text-end" th:text="#{gl.tb.periodCredit}">期間貸方</th>
+                        <th class="text-end" th:text="#{gl.tb.closeDebit}">期末借方残</th>
+                        <th class="text-end" th:text="#{gl.tb.closeCredit}">期末貸方残</th>
+                    </tr></thead>
+                    <tbody id="bkTbBody"></tbody>
+                </table>
+            </div></div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-books.js}"></script>
+</div>
+</body>
+</html>
