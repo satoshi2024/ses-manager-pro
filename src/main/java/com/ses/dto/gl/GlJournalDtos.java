@@ -1,0 +1,210 @@
+package com.ses.dto.gl;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** 仕訳（AC-03 #1567）のDTO群。 */
+public final class GlJournalDtos {
+
+    private GlJournalDtos() {
+    }
+
+    @Data
+    public static class LineRequest {
+        @NotBlank(message = "error.gl.validation.sideRequired")
+        private String side;
+        @NotNull(message = "error.gl.validation.accountRequired")
+        private Long accountId;
+        private String subledgerType = "NONE";
+        private Long subledgerId;
+        @Size(max = 200, message = "error.gl.validation.nameTooLong")
+        private String subledgerName;
+        @NotNull(message = "error.gl.validation.amountRequired")
+        private BigDecimal amount;
+        private String taxCode;
+        private BigDecimal taxAmount;
+        @Size(max = 20, message = "error.gl.validation.codeTooLong")
+        private String counterpartyRegNo;
+        private Integer invoiceRegistered;
+        @Size(max = 500, message = "error.gl.validation.summaryTooLong")
+        private String description;
+        private BigDecimal quantity;
+        private BigDecimal unitPrice;
+    }
+
+    @Data
+    public static class DraftSaveRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.txDateRequired")
+        private LocalDate transactionDate;
+        private String entryType = "NORMAL";
+        @NotBlank(message = "error.gl.validation.summaryRequired")
+        @Size(max = 500, message = "error.gl.validation.summaryTooLong")
+        private String summary;
+        private Integer priorMonthFlag = 0;
+        private Long templateId;
+        @NotEmpty(message = "error.gl.validation.linesRequired")
+        @Valid
+        private List<LineRequest> lines;
+    }
+
+    @Data
+    public static class ReverseRequest {
+        @NotBlank(message = "error.gl.validation.reasonRequired")
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+        /** 元月が締まっている場合のみ指定（開いている月の日付）。 */
+        private LocalDate reversalDate;
+    }
+
+    @Data
+    public static class CorrectRequest {
+        @NotBlank(message = "error.gl.validation.reasonRequired")
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+        private LocalDate reversalDate;
+        @NotNull(message = "error.gl.validation.txDateRequired")
+        private LocalDate correctedDate;
+        @NotBlank(message = "error.gl.validation.summaryRequired")
+        @Size(max = 500, message = "error.gl.validation.summaryTooLong")
+        private String correctedSummary;
+        @NotEmpty(message = "error.gl.validation.linesRequired")
+        @Valid
+        private List<LineRequest> correctedLines;
+    }
+
+    @Data
+    public static class DraftView {
+        private Long id;
+        private Long legalEntityId;
+        private LocalDate transactionDate;
+        private String entryType;
+        private String summary;
+        private Integer priorMonthFlag;
+        private Long templateId;
+        private BigDecimal totalDebit;
+        private BigDecimal totalCredit;
+        private BigDecimal difference;
+        private LocalDateTime createdAt;
+        private LocalDateTime updatedAt;
+        private List<LineView> lines;
+        private List<AttachmentView> attachments;
+    }
+
+    @Data
+    public static class EntryView {
+        private Long id;
+        private Long legalEntityId;
+        private Long periodId;
+        private Integer entryNumber;
+        private LocalDate transactionDate;
+        private LocalDateTime enteredAt;
+        private Long enteredBy;
+        private String enteredByName;
+        private Long confirmedBy;
+        private String confirmedByName;
+        private String summary;
+        private String entryType;
+        private String sourceType;
+        private Long sourceId;
+        private String sourceEvent;
+        private Long originalEntryId;
+        private Long reversalEntryId;
+        private Long linkedReversalEntryId;
+        private List<Long> linkedCorrectionEntryIds;
+        private boolean reversed;
+        private Integer lateEntryFlag;
+        private Integer priorMonthFlag;
+        private String reason;
+        private BigDecimal totalDebit;
+        private BigDecimal totalCredit;
+        private List<LineView> lines;
+        private List<AttachmentView> attachments;
+    }
+
+    @Data
+    public static class LineView {
+        private Long id;
+        private Integer lineNo;
+        private String side;
+        private Long accountId;
+        private String accountCode;
+        private String accountName;
+        private String accountCategory;
+        private String subledgerType;
+        private Long subledgerId;
+        private String subledgerName;
+        private BigDecimal amount;
+        private String taxCode;
+        private String taxCodeName;
+        private BigDecimal taxRate;
+        private BigDecimal deductibleRatio;
+        private BigDecimal taxAmount;
+        private String counterpartyRegNo;
+        private Integer invoiceRegistered;
+        private String description;
+        private BigDecimal quantity;
+        private BigDecimal unitPrice;
+    }
+
+    @Data
+    public static class AttachmentView {
+        private Long id;
+        private Long draftId;
+        private Long entryId;
+        private String originalName;
+        private String contentType;
+        private Long fileSize;
+        private LocalDateTime uploadedAt;
+    }
+
+    @Data
+    public static class TemplateView {
+        private Long id;
+        private String templateCode;
+        private String name;
+        private String defaultSummary;
+        private Integer recurringMonthly;
+        private Integer recurringDay;
+        private List<TemplateLineView> lines;
+    }
+
+    @Data
+    public static class TemplateLineView {
+        private Integer lineNo;
+        private String side;
+        private String accountCode;
+        private String taxCode;
+        private String description;
+    }
+
+    @Data
+    public static class IntegrityReport {
+        private LocalDateTime checkedAt;
+        private boolean ok;
+        private int mismatchCount;
+        private List<IntegrityMismatch> mismatches;
+    }
+
+    @Data
+    public static class IntegrityMismatch {
+        private Long entryId;
+        private Integer entryNumber;
+        private Long legalEntityId;
+        private LocalDate transactionDate;
+        private BigDecimal headerDebit;
+        private BigDecimal headerCredit;
+        private BigDecimal lineDebit;
+        private BigDecimal lineCredit;
+    }
+}
