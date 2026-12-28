@@ -55,6 +55,7 @@ class SafeErrorPolicyArgumentLedgerTest {
             "error.mfaReset.confirmationRequired",
             // 対象月（yyyy-MM）はkeyを問わず通る。
             "error.closing.futureMonth", "error.closing.previousOpen",
+            "error.closing.glMonthClosed", "error.gl.closing.monthClosed", "error.gl.period.monthsMustBeClosed",
             // 種別のenumか、固定の「-」だけ。
             "error.accounting.mappingVerifyFailed",
             // 健康診断CSV取込（#1362系）。引数は行番号（int）だけ、または行番号と対象者ID（Long）だけ。

@@ -88,6 +88,13 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LaborAgreementWageCheckMapper laborAgreementWageCheckMapper;
 
+    /** 会計仕訳の証憑添付の照合用（#1567）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.GlEntryAttachmentMapper glEntryAttachmentMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlScopeService glScopeService;
+
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);
     }
@@ -228,6 +235,20 @@ public class FileScopeValidationService {
                 throw BusinessException.of(403, "error.forbidden");
             }
             // 管理者・HRでもここで許可せず、文書版のscan確認など後段の判定を通す。
+        }
+
+        // 5.6 会計仕訳の証憑ファイル（#1567）。general-ledger.view 権限と法人一致を要求する。
+        if (glEntryAttachmentMapper != null) {
+            com.ses.entity.gl.GlEntryAttachment glAtt = glEntryAttachmentMapper.selectOne(
+                    new QueryWrapper<com.ses.entity.gl.GlEntryAttachment>().eq("stored_name", storedName));
+            if (glAtt != null) {
+                assertMenuAllowed("general-ledger");
+                if (glScopeService == null) {
+                    throw BusinessException.of(403, "error.forbidden");
+                }
+                glScopeService.assertEntityAccess(glAtt.getTenantId(), glAtt.getLegalEntityId());
+                return;
+            }
         }
 
         // 6. t_document_version の法定文書台帳ファイル (R5.2 & R5.3)

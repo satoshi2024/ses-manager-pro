@@ -142,7 +142,8 @@ class PermissionGroupAssignmentH2Test {
         assertThat(rows).extracting(row -> row.get("group_key") + "=" + row.get("group_name")).containsExactly(
                 "role-admin=管理者（標準）", "role-sales=独自の名称", "role-hr=HR（標準）", "role-manager=マネージャー（標準）",
                 "role-member=要員（標準）", "privacy-admin=個人情報の管理（管理者専用）",
-                "health-officer=健康診断・面接指導の担当", "stress-check-operator=ストレスチェック実施の事務");
+                "health-officer=健康診断・面接指導の担当", "stress-check-operator=ストレスチェック実施の事務",
+                "gl-viewer=会計閲覧");
         // MySQL の本体（V210）と H2 の変種の文が同じである。説明（description）は変えない（運用で書き足した内容を消さない）
         String migration = new String(getClass().getResourceAsStream(
                 "/db/migration/V210__enterprise_admin_screens.sql").readAllBytes(), StandardCharsets.UTF_8);

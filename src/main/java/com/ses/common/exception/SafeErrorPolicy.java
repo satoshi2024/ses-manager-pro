@@ -319,7 +319,10 @@ public final class SafeErrorPolicy {
             // 入力検証（#1437）。fieldInvalidはサーバ固定の項目code、fieldTooLongは
             // 画面ラベルのmessage key（KNOWN_FIELD_LABEL_KEYSで項目名へ解決）と上限文字数だけ。
             Map.entry("error.validation.fieldInvalid", java.util.List.of(ARG_CODE_LIST)),
-            Map.entry("error.validation.fieldTooLong", java.util.List.of(ARG_CODE_LIST)));
+            Map.entry("error.validation.fieldTooLong", java.util.List.of(ARG_CODE_LIST)),
+            // 会計帳簿（#1566）。引数は YYYY-MM-DD の日付と税区分コードのみ。
+            Map.entry("error.gl.period.notFoundForDate", java.util.List.of(ARG_DATE_RANGE)),
+            Map.entry("error.gl.taxCode.notEffectiveOnDate", java.util.List.of(ARG_CODE_LIST, ARG_DATE_RANGE)));
 
     /**
      * 差し込み値が行番号・対象者IDなどの数値だけであるkey（PR #1424 review 高5）。
@@ -341,7 +344,12 @@ public final class SafeErrorPolicy {
             java.util.Map.entry("error.health.stressCsvTakenDateNotAllowed", "行番号のみ"),
             java.util.Map.entry("error.health.stressCsvTakenDateFuture", "行番号のみ"),
             java.util.Map.entry("error.health.stressCsvTakenDateOutsidePeriod", "行番号のみ"),
-            java.util.Map.entry("error.bpAvailabilityIngestion.duplicate", "既存ジョブIDのみ"));
+            java.util.Map.entry("error.bpAvailabilityIngestion.duplicate", "既存ジョブIDのみ"),
+            // 会計帳簿（#1567〜#1569）。金額・件数上限の数値のみ。
+            java.util.Map.entry("error.gl.entry.unbalanced", "借方・貸方の整数円金額のみ"),
+            java.util.Map.entry("error.gl.closing.notReady.pendingAutoJournal", "止まった一覧の件数のみ"),
+            java.util.Map.entry("error.gl.closing.notReady.draftsRemain", "下書き件数のみ"),
+            java.util.Map.entry("error.gl.book.pdfRowLimitExceeded", "PDF出力の上限件数のみ"));
 
     /** 数値だけのkeyの引数を数値へ寄せる。数字だけの文字列は読み直し、他は0（元の値は出さない）。 */
     private static Number parseNumericArg(Object arg) {

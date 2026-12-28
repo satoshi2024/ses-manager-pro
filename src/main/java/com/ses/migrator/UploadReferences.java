@@ -41,7 +41,9 @@ final class UploadReferences {
         LABOR_AGREEMENT("m_labor_agreement", "agreement_file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
         LABOR_AGREEMENT_WAGE_CHECK("t_labor_agreement_wage_check", "file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
         CLIENT_TREATMENT("t_client_treatment_info", "file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
-        TREATMENT_MATERIAL("t_treatment_explanation_history", "material_file_name", "NULL, NULL, NULL", "deleted_flag = 0");
+        TREATMENT_MATERIAL("t_treatment_explanation_history", "material_file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
+        /** 会計仕訳の証憑添付ファイル（#1567）。 */
+        GL_EVIDENCE("t_gl_entry_attachment", "stored_name", "NULL, file_size, NULL", "1 = 1");
 
         private final String table;
         private final String column;

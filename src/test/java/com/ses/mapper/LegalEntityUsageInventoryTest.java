@@ -31,17 +31,21 @@ class LegalEntityUsageInventoryTest {
     private static final Path MIGRATIONS = Path.of("src/main/resources/db/migration");
 
     /** 数えない表と理由。 */
-    private static final Map<String, String> EXCLUDED = Map.of(
-            "m_organization_unit", "付け替えの対象そのもの",
-            "m_cost_center", "付け替えの対象そのもの（組織と同じ transaction で変える）",
-            "m_integration_connection_backup_v106_1", "V106_1 の移行の時の控え。どの照会も読まない",
-            "t_legal_entity_backfill_audit", "V158 の番号の補完の記録。業務の照会は読まない（前後の番号の事実を残すだけ）",
-            "t_nf09_scope_repair_queue", "V182 の修復の候補（candidate_*）。記録の番号ではない",
-            "t_digital_invoice_event", "親の t_digital_invoice を数える（同じ番号を写した履歴）",
-            "t_api_read_snapshot", "外部 API の頁送りの短命な写し（期限で消える）。元の記録を数える",
-            "t_bp_order_number_sequence", "BP注文書番号の発行法人×年連番の採番状態（tenant×法人×年）で業務記録ではない。"
+    private static final Map<String, String> EXCLUDED = Map.ofEntries(
+            Map.entry("m_organization_unit", "付け替えの対象そのもの"),
+            Map.entry("m_cost_center", "付け替えの対象そのもの（組織と同じ transaction で変える）"),
+            Map.entry("m_integration_connection_backup_v106_1", "V106_1 の移行の時の控え。どの照会も読まない"),
+            Map.entry("t_legal_entity_backfill_audit", "V158 の番号の補完の記録。業務の照会は読まない（前後の番号の事実を残すだけ）"),
+            Map.entry("t_nf09_scope_repair_queue", "V182 の修復の候補（candidate_*）。記録の番号ではない"),
+            Map.entry("t_digital_invoice_event", "親の t_digital_invoice を数える（同じ番号を写した履歴）"),
+            Map.entry("t_api_read_snapshot", "外部 API の頁送りの短命な写し（期限で消える）。元の記録を数える"),
+            Map.entry("t_bp_order_number_sequence", "BP注文書番号の発行法人×年連番の採番状態（tenant×法人×年）で業務記録ではない。"
                     + "法人未設定は legal_entity_id=0 の sentinel のため数えると付け替えが永久に止まる。"
-                    + "元の注文書 t_bp_order を数え、付け替え後は ensureRow が既存番号の最大へ追随して衝突しない");
+                    + "元の注文書 t_bp_order を数え、付け替え後は ensureRow が既存番号の最大へ追随して衝突しない"),
+            Map.entry("m_gl_master_history", "親マスタ（m_gl_setting / t_gl_period / m_gl_account）を数える追記専用履歴"),
+            Map.entry("t_gl_period_sequence", "仕訳番号の採番カウンタ。親の t_gl_period を数える"),
+            Map.entry("t_gl_period_event", "親の t_gl_period / t_gl_period_month を数える追記専用履歴"),
+            Map.entry("t_gl_recurring_draft_log", "毎月下書き生成の重複防止記録。親の t_gl_draft / m_gl_template を数える"));
 
     private static final String COLUMN_NAME = "`?(\\w*legal_entity_id|owner_company_id)`?";
     private static final Pattern CREATE = Pattern.compile("(?i)CREATE TABLE\\s+(?:IF NOT EXISTS\\s+)?`?(\\w+)`?\\s*\\(");

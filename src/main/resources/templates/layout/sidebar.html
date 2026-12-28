@@ -509,6 +509,41 @@
                 </div>
             </div>
 
+            <div class="nav-section" th:if="${generalLedgerEnabled == true and allowedMenus != null and allowedMenus.contains('general-ledger')}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-general-ledger" aria-controls="nav-section-general-ledger" aria-expanded="false" th:attr="aria-expanded=${currentNavKey != null and #strings.startsWith(currentNavKey, '/general-ledger')}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.generalLedger}">会計帳簿</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-general-ledger" th:classappend="${(currentNavKey != null and #strings.startsWith(currentNavKey, '/general-ledger')) ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/entries}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/entries' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-journal-plus me-2"></i>
+                                <span th:text="#{menu.gl.entries}">仕訳・下書き</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/books}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/books' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-journal-text me-2"></i>
+                                <span th:text="#{menu.gl.books}">帳簿・試算表</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-lock me-2"></i>
+                                <span th:text="#{menu.gl.closing}">月の締め・期確定</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/settings}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/settings' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-sliders me-2"></i>
+                                <span th:text="#{menu.gl.settings}">会計設定・科目・税区分</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
             <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('lifecycle') or allowedMenus.contains('labor-contract-deadlines') or allowedMenus.contains('certification-learning-skill-gap') or allowedMenus.contains('oneOnOneManagement') or allowedMenus.contains('surveyManagement') or allowedMenus.contains('asset-management') or allowedMenus.contains('health-worker') or allowedMenus.contains('health-checkup') or allowedMenus.contains('health-doctor-interview') or allowedMenus.contains('health-stress-check'))}">
                 <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-hr" aria-controls="nav-section-hr" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or currentNavKey == '/labor-contract-deadlines' or #strings.startsWith(currentNavKey, '/health') or #strings.startsWith(currentUri, '/asset')}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.hrDevelopment}">人事・育成</span>

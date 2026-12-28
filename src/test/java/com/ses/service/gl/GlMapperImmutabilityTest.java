@@ -1,0 +1,56 @@
+package com.ses.service.gl;
+
+import com.ses.common.mybatis.AppendOnlyMapper;
+import com.ses.entity.gl.GlEntry;
+import com.ses.entity.gl.GlLine;
+import com.ses.entity.gl.GlMasterHistory;
+import com.ses.entity.gl.GlPeriodEvent;
+import com.ses.mapper.gl.GlEntryMapper;
+import com.ses.mapper.gl.GlLineMapper;
+import com.ses.mapper.gl.GlMasterHistoryMapper;
+import com.ses.mapper.gl.GlPeriodEventMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 会計帳簿の追記専用4表が mapper 層で UPDATE / DELETE を拒否することを検証する。 */
+@SpringBootTest
+@ActiveProfiles("test")
+@Transactional
+class GlMapperImmutabilityTest {
+
+    @Autowired private GlMasterHistoryMapper historyMapper;
+    @Autowired private GlEntryMapper entryMapper;
+    @Autowired private GlLineMapper lineMapper;
+    @Autowired private GlPeriodEventMapper eventMapper;
+
+    @Test
+    void 追記専用4mapperはAppendOnlyMapperを継承し更新と削除を拒否する() {
+        assertThat(historyMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThat(entryMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThat(lineMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThat(eventMapper).isInstanceOf(AppendOnlyMapper.class);
+
+        assertThatThrownBy(() -> historyMapper.updateById(new GlMasterHistory()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> historyMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> entryMapper.updateById(new GlEntry()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> entryMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> lineMapper.updateById(new GlLine()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> lineMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eventMapper.updateById(new GlPeriodEvent()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eventMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+}

@@ -1,0 +1,73 @@
+# 会計帳簿（General Ledger）設計書
+
+総括 Issue: `#1564`（段1: `#1566`〜`#1569`）。
+
+## 1. パッケージ・URL・スイッチ
+- Java: `com.ses.config.gl`、`com.ses.entity.gl`、`com.ses.mapper.gl`、`com.ses.dto.gl`、`com.ses.service.gl`、`com.ses.service.gl.impl`、`com.ses.controller.api.gl`、`com.ses.controller.page.gl`、`com.ses.scheduler.gl`
+- 画面: `/general-ledger/{settings,entries,books,closing}`（`/general-ledger` は `/general-ledger/entries` へリダイレクト）
+- API: `/api/general-ledger/**`
+- 機能スイッチ: `app.general-ledger.enabled`（環境変数 `GENERAL_LEDGER_ENABLED`、既定 `false`）。`GeneralLedgerSwitchFilter` が OFF 時に `/general-ledger/**` と `/api/general-ledger/**` を 404 で遮断し、`GlobalControllerAdvice` が `generalLedgerEnabled` を渡してサイドバー表示を制御する。
+- 認可:
+  - `ActionPermissionResolver.RESOURCE_NAMES` に `general-ledger -> general-ledger` を登録。
+  - `/api/general-ledger` 配下の export/download/pdf/csv も汎用 `export.execute` / `file.download` へ流さず `general-ledger.*` へ解決する。
+  - `AuthorizationServiceImpl.legacyRoleAllows` は `general-ledger.*` を `マネージャー` のみ許可（`管理者` は短絡許可、`営業` / `HR` / `要員` は 403）。
+  - `gl-viewer` グループは `general-ledger.view` を許可し、`.create` / `.update` / `.delete` を `deny_flag=1` で拒否する。
+
+## 2. テーブル設計（V283〜V285）
+- `V283__gl_foundation.sql` (`#1566`):
+  - `m_gl_setting`: 法人×適用開始日の一意制約。CHECK で `EXEMPT` + `EXCLUSIVE` と `tax_calculation_method <> 'GENERAL'` とサイクル上限超過を拒否。
+  - `t_gl_period`: 法人×期番号の一意制約。CHECK で `end_date >= start_date`。
+  - `m_gl_account`: 法人×科目コードの一意制約。初期科目 52 科目はサービス経由（初回初期化 API / ボタン）で投入。
+  - `m_gl_tax_code`: テナント×税区分コード×適用開始日の一意制約。CHECK で `tax_rate = national_rate + local_rate` と `0 <= deductible_ratio <= 1`。`default` テナントへ初期税区分を seed。
+  - `m_gl_master_history`: **追記専用**（`AppendOnlyMapper` + `trg_gl_master_history_no_update` / `no_delete`）。
+  - 権限 seed: `m_menu` (`general-ledger`), `t_role_menu` (`管理者`/`マネージャー`), `m_permission_group` (`gl-viewer`), `t_permission_group_action`。
+- `V284__gl_journal.sql` (`#1567`):
+  - `t_gl_draft` / `t_gl_draft_line`: 編集・論理削除可。
+  - `t_gl_period_sequence`: 法人×期ごとの次番号カウンタ（`FOR UPDATE` ロック対象）。
+  - `t_gl_entry`: **追記専用**（`AppendOnlyMapper` + `trg_gl_entry_no_update` / `no_delete`）。CHECK で `total_debit = total_credit AND total_debit > 0`。`uk_gl_entry_number`、`uk_gl_entry_reversal_once`（`reversed_target_id`）。開始残高 `OPENING` は `t_gl_period FOR UPDATE` 下で未取消1件のみ許容し、取消後の再登録を可能にする。`entered_at` は DB 既定時刻を使用する。
+  - `t_gl_line`: **追記専用**（`AppendOnlyMapper` + `trg_gl_line_no_update` / `no_delete`）。CHECK で `side IN ('DEBIT','CREDIT')`、`amount > 0`。科目・補助・税区分のスナップショット列を保持。
+  - `t_gl_entry_attachment`: 証憑メタデータ。`GlEvidenceFileReferenceProvider` と `FileScopeValidationService` に登録。
+  - `m_gl_template` / `m_gl_template_line`: 初期ひな形 9 件を seed（`default` テナント、科目コード参照で全法人共通利用可能）。`t_gl_recurring_draft_log` で毎月自動生成（`GlRecurringDraftScheduler`、毎月 1 日 01:10 JST に1回実行）の重複を防ぐ。停止中や科目不足で自動生成されなかった場合は、科目を修正後に設定画面のボタンから手動実行する。科目不足は `t_gl_auto_journal_pending` へ重複なく記録され、下書き作成成功時に自動で `RESOLVED`、不要なひな形は理由入力で `IGNORED` にできる。
+- `V285__gl_period_closing.sql` (`#1569`):
+  - `t_gl_period_month`: 法人×月の締め状態（`OPEN` / `CLOSED` / `FINALIZED`）。排他ロックの起点。
+  - `t_gl_period_event`: **追記専用**（`AppendOnlyMapper` + `trg_gl_period_event_no_update` / `no_delete`）。
+  - `t_gl_auto_journal_pending`: 自動仕訳の「止まった一覧」（`#1570`〜`#1572` および定期下書きの科目不足で挿入。下書き作成時に `RESOLVED`、理由つき操作 `POST /api/general-ledger/closing/pending/{id}/ignore` で `IGNORED` へ遷移）。
+
+## 3. 法人税法施行規則 別表二十四 との対応
+| 別表二十四の区分 | 法定記載事項 | 本システムの対応帳簿・列 |
+|---|---|---|
+| （一）現金 | 年月日・事由・出納先・金額・日々残高 | 補助簿 `CASH`（取引日・摘要・補助名・借方/貸方・残高） |
+| （二）当座/普通預金 | 口座別に年月日・事由・支払先・金額 | 補助簿 `BANK`（口座補助・取引日・摘要・相手先・金額・残高） |
+| （三）手形 | 受取/支払別（本社の初期対象外） | 必要時に科目追加＋`PARTNER` 補助 |
+| （四）売掛金 | 相手方別に年月日・給付内容・数量・単価・金額 | 補助簿 `AR`（`t_gl_line.subledger_name`, `description`, `quantity`, `unit_price`, `amount`） |
+| （五）買掛金 | 相手方別に年月日・給付内容・数量・単価・金額 | 補助簿 `AP`（同上） |
+| （六）その他債権債務 | 貸付・借入・預り・仮払・仮受・未払等 | 補助簿 `AP`/総勘定元帳（科目別・補助別） |
+| （七）有価証券 | 年月日・事由・相手方・銘柄・数量・単価・金額 | 必要時に科目追加 |
+| （八）減価償却資産 | 種類・耐用年数別に年月日・事由・相手方・数量・金額 | `#1575` 固定資産台帳で実装 |
+| （九）繰延資産 | 種類別に年月日・事由・金額 | `#1575` 繰延資産管理で実装 |
+| （十）その他資産 | 年月日・事由・相手方・数量・金額 | 総勘定元帳＋`quantity` |
+| （十一）売上げ | 年月日・売上先・給付内容・数量・単価・金額・日々売上総額 | 補助簿 `SALES`（日々合計集計を併記） |
+| （十二）その他収入 | 受取利息・雑収入等の名称別に年月日・事由・相手方・金額 | 補助簿 `SALES`/総勘定元帳 |
+| （十三）仕入れ | 年月日・仕入先・給付内容・数量・単価・金額・日々仕入総額 | 補助簿 `PURCHASE_EXPENSE` |
+| （十四）その他経費 | 科目別に年月日・支払先・事由・金額 | 補助簿 `PURCHASE_EXPENSE` |
+
+## 4. 金額計算・端数処理規約
+- すべての金額・税率・控除割合計算に `BigDecimal` を使用し、`double` / `float` を使用しない。
+- 端数処理は `m_gl_setting.tax_rounding_mode` に従う（`DOWN`=`RoundingMode.DOWN`、`HALF_UP`=`RoundingMode.HALF_UP`、`UP`=`RoundingMode.UP`）。既定は `DOWN`。
+- **税抜計算**: `tax = round(base * rate, 0, mode)`。
+- **税込からの逆算**: `tax = round(gross * rate / (1 + rate), 0, mode)`、`base = gross - tax`。
+- **経過措置（控除割合 d < 1）**: `fullTax = tax`、`deductibleTax = round(fullTax * d, 0, mode)`、`nonDeductibleTax = fullTax - deductibleTax`（仮払消費税等は `deductibleTax`、費用本体は `base + nonDeductibleTax`）。
+- 仕訳明細の `amount` は円整数（`scale == 0`, `> 0`）のみ許容する。端数が残る業務データは仕訳にせず止める。
+
+## 5. 排他ロック順序（デッドロック防止）
+複数のロックを取得する処理は必ず以下の昇順でロックする:
+1. `t_monthly_closing`（業務の月次締めに関わる場合）
+2. `t_gl_period`（期確定・再開・期検索に関わる場合）
+3. `t_gl_period_month`（`INSERT IGNORE` で行を作成後、`SELECT ... FOR UPDATE`）
+4. `t_gl_period_sequence`（`INSERT IGNORE` で行を作成後、`SELECT ... FOR UPDATE`）
+
+これにより、「月の締め」と「仕訳確定」の同時実行時に、締め完了後の月へ仕訳が紛れ込まないことを保証する。
+
+## 6. 遅入力印の判定境界
+- `cycleDays` が指定されている場合は `deadline = min(transactionDate.plusDays(cycleDays), transactionDate.plusMonths(2))`、未指定時は `deadline = transactionDate.plusMonths(cycleMonths)`（`cycleMonths` は 1 または 2、既定 2）。
+- `enteredDate.isAfter(deadline)` のときのみ `late_entry_flag = 1`。ちょうど期限日当日は `0`。

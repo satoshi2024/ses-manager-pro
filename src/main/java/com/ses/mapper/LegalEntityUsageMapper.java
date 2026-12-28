@@ -99,6 +99,24 @@ public interface LegalEntityUsageMapper {
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'LABOR', COUNT(*) FROM m_labor_workplace
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_setting
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_period
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_account
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_draft
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_entry
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_entry_attachment
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_period_month
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_auto_journal_pending
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_template
+               WHERE legal_entity_id IS NOT NULL AND legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

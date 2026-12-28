@@ -1,0 +1,469 @@
+-- ============================================================
+-- 会計帳簿（V283〜V285: #1566 / #1567 / #1569）H2 互換スキーマ
+-- H2 は trigger をサポートしないため、追記専用の防御は AppendOnlyMapper / AppendOnlySqlInjector が担う。
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS m_gl_setting (
+    id                           BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id                    VARCHAR(100) NOT NULL,
+    legal_entity_id              BIGINT       NOT NULL,
+    effective_from               DATE         NOT NULL,
+    bookkeeping_start_date       DATE         NOT NULL,
+    tax_accounting_method        VARCHAR(20)  NOT NULL,
+    tax_payer_type               VARCHAR(20)  NOT NULL,
+    tax_calculation_method       VARCHAR(20)  NOT NULL DEFAULT 'GENERAL',
+    tax_rounding_mode            VARCHAR(10)  NOT NULL DEFAULT 'DOWN',
+    normal_business_cycle_months TINYINT      NOT NULL DEFAULT 2,
+    normal_business_cycle_days   INT          NULL,
+    created_by                   BIGINT       NULL,
+    created_at                   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by                   BIGINT       NULL,
+    updated_at                   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version                      INT          NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, effective_from),
+    CONSTRAINT chk_gl_setting_tax_method CHECK (tax_accounting_method IN ('EXCLUSIVE', 'INCLUSIVE')),
+    CONSTRAINT chk_gl_setting_tax_payer CHECK (tax_payer_type IN ('TAXABLE', 'EXEMPT')),
+    CONSTRAINT chk_gl_setting_exempt_inclusive CHECK (NOT (tax_payer_type = 'EXEMPT' AND tax_accounting_method = 'EXCLUSIVE')),
+    CONSTRAINT chk_gl_setting_calc_general CHECK (tax_calculation_method = 'GENERAL'),
+    CONSTRAINT chk_gl_setting_rounding CHECK (tax_rounding_mode IN ('DOWN', 'HALF_UP', 'UP')),
+    CONSTRAINT chk_gl_setting_cycle_months CHECK (normal_business_cycle_months BETWEEN 1 AND 2),
+    CONSTRAINT chk_gl_setting_cycle_days CHECK (normal_business_cycle_days IS NULL OR normal_business_cycle_days BETWEEN 1 AND 60)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_period (
+    id                    BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id             VARCHAR(100) NOT NULL,
+    legal_entity_id       BIGINT       NOT NULL,
+    period_number         INT          NOT NULL,
+    name                  VARCHAR(100) NOT NULL,
+    start_date            DATE         NOT NULL,
+    end_date              DATE         NOT NULL,
+    status                VARCHAR(20)  NOT NULL DEFAULT 'OPEN',
+    finalized_at          DATETIME(3)  NULL,
+    finalized_by          BIGINT       NULL,
+    tax_filed_date        DATE         NULL,
+    tax_filed_recorded_at DATETIME(3)  NULL,
+    tax_filed_recorded_by BIGINT       NULL,
+    created_by            BIGINT       NULL,
+    created_at            DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by            BIGINT       NULL,
+    updated_at            DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version               INT          NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, period_number),
+    CONSTRAINT chk_gl_period_dates CHECK (end_date >= start_date),
+    CONSTRAINT chk_gl_period_number CHECK (period_number >= 1),
+    CONSTRAINT chk_gl_period_status CHECK (status IN ('OPEN', 'CLOSED', 'FINALIZED'))
+);
+
+CREATE TABLE IF NOT EXISTS m_gl_account (
+    id                    BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id             VARCHAR(100) NOT NULL,
+    legal_entity_id       BIGINT       NOT NULL,
+    code                  VARCHAR(20)  NOT NULL,
+    name                  VARCHAR(100) NOT NULL,
+    name_kana             VARCHAR(100) NULL,
+    category              VARCHAR(20)  NOT NULL,
+    display_section       VARCHAR(40)  NOT NULL,
+    normal_balance        VARCHAR(10)  NOT NULL,
+    subledger_type        VARCHAR(20)  NOT NULL DEFAULT 'NONE',
+    default_tax_code      VARCHAR(40)  NULL,
+    etax_account_code     VARCHAR(20)  NULL,
+    detail_statement_type VARCHAR(30)  NULL,
+    valid_from            DATE         NOT NULL DEFAULT '2000-01-01',
+    valid_to              DATE         NULL,
+    sort_order            INT          NOT NULL DEFAULT 0,
+    enabled               TINYINT      NOT NULL DEFAULT 1,
+    created_by            BIGINT       NULL,
+    created_at            DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by            BIGINT       NULL,
+    updated_at            DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version               INT          NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS m_gl_tax_code (
+    id                   BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id            VARCHAR(100) NOT NULL,
+    code                 VARCHAR(40)  NOT NULL,
+    name                 VARCHAR(100) NOT NULL,
+    tax_category         VARCHAR(30)  NOT NULL,
+    tax_rate             DECIMAL(6,4) NOT NULL,
+    national_rate        DECIMAL(6,4) NOT NULL,
+    local_rate           DECIMAL(6,4) NOT NULL,
+    deductible_ratio     DECIMAL(5,4) NOT NULL DEFAULT 1.0000,
+    requires_invoice_reg TINYINT      NOT NULL DEFAULT 0,
+    effective_from       DATE         NOT NULL,
+    effective_to         DATE         NULL,
+    sort_order           INT          NOT NULL DEFAULT 0,
+    enabled              TINYINT      NOT NULL DEFAULT 1,
+    created_at           DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at           DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, code, effective_from)
+);
+
+CREATE TABLE IF NOT EXISTS m_gl_master_history (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NULL,
+    master_type     VARCHAR(20)  NOT NULL,
+    master_id       BIGINT       NOT NULL,
+    operation       VARCHAR(20)  NOT NULL,
+    before_json     LONGTEXT     NULL,
+    after_json      LONGTEXT     NOT NULL,
+    changed_by      BIGINT       NULL,
+    changed_by_name VARCHAR(100) NULL,
+    changed_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    reason          VARCHAR(500) NULL
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_draft (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    transaction_date DATE         NOT NULL,
+    entry_type       VARCHAR(20)  NOT NULL DEFAULT 'NORMAL',
+    summary          VARCHAR(500) NOT NULL,
+    prior_month_flag TINYINT      NOT NULL DEFAULT 0,
+    template_id      BIGINT       NULL,
+    source_type      VARCHAR(40)  NULL,
+    source_id        BIGINT       NULL,
+    source_event     VARCHAR(40)  NULL,
+    created_by       BIGINT       NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by       BIGINT       NULL,
+    updated_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version          INT          NOT NULL DEFAULT 0,
+    deleted_flag     TINYINT      NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_draft_line (
+    id                  BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id           VARCHAR(100)  NOT NULL,
+    draft_id            BIGINT        NOT NULL,
+    line_no             INT           NOT NULL,
+    side                VARCHAR(10)   NOT NULL,
+    account_id          BIGINT        NOT NULL,
+    subledger_type      VARCHAR(20)   NOT NULL DEFAULT 'NONE',
+    subledger_id        BIGINT        NULL,
+    subledger_name      VARCHAR(200)  NULL,
+    amount              DECIMAL(18,0) NOT NULL,
+    tax_code            VARCHAR(40)   NULL,
+    tax_amount          DECIMAL(18,0) NOT NULL DEFAULT 0,
+    counterparty_reg_no VARCHAR(20)   NULL,
+    invoice_registered  TINYINT       NULL,
+    description         VARCHAR(500)  NULL,
+    quantity            DECIMAL(14,2) NULL,
+    unit_price          DECIMAL(18,2) NULL,
+    UNIQUE (draft_id, line_no)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_period_sequence (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    period_id       BIGINT       NOT NULL,
+    next_number     INT          NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, legal_entity_id, period_id)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_entry (
+    id                 BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id          VARCHAR(100)  NOT NULL,
+    legal_entity_id    BIGINT        NOT NULL,
+    period_id          BIGINT        NOT NULL,
+    entry_number       INT           NOT NULL,
+    transaction_date   DATE          NOT NULL,
+    entered_at         DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    entered_by         BIGINT        NULL,
+    entered_by_name    VARCHAR(100)  NULL,
+    confirmed_by       BIGINT        NULL,
+    confirmed_by_name  VARCHAR(100)  NULL,
+    summary            VARCHAR(500)  NOT NULL,
+    entry_type         VARCHAR(20)   NOT NULL,
+    source_type        VARCHAR(40)   NULL,
+    source_id          BIGINT        NULL,
+    source_event       VARCHAR(40)   NULL,
+    original_entry_id  BIGINT        NULL,
+    reversal_entry_id  BIGINT        NULL,
+    reversed_target_id BIGINT        NULL,
+    opening_period_key BIGINT        NULL,
+    late_entry_flag    TINYINT       NOT NULL DEFAULT 0,
+    prior_month_flag   TINYINT       NOT NULL DEFAULT 0,
+    reason             VARCHAR(500)  NULL,
+    draft_id           BIGINT        NULL,
+    total_debit        DECIMAL(18,0) NOT NULL,
+    total_credit       DECIMAL(18,0) NOT NULL,
+    UNIQUE (tenant_id, legal_entity_id, period_id, entry_number),
+    UNIQUE (tenant_id, reversed_target_id),
+    CONSTRAINT chk_gl_entry_balanced CHECK (total_debit = total_credit AND total_debit > 0)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_line (
+    id                  BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id           VARCHAR(100)  NOT NULL,
+    entry_id            BIGINT        NOT NULL,
+    line_no             INT           NOT NULL,
+    side                VARCHAR(10)   NOT NULL,
+    account_id          BIGINT        NOT NULL,
+    account_code        VARCHAR(20)   NOT NULL,
+    account_name        VARCHAR(100)  NOT NULL,
+    account_category    VARCHAR(20)   NOT NULL,
+    display_section     VARCHAR(40)   NOT NULL,
+    normal_balance      VARCHAR(10)   NOT NULL,
+    subledger_type      VARCHAR(20)   NOT NULL DEFAULT 'NONE',
+    subledger_id        BIGINT        NULL,
+    subledger_name      VARCHAR(200)  NULL,
+    amount              DECIMAL(18,0) NOT NULL,
+    tax_code            VARCHAR(40)   NULL,
+    tax_code_name       VARCHAR(100)  NULL,
+    tax_rate            DECIMAL(6,4)  NULL,
+    deductible_ratio    DECIMAL(5,4)  NULL,
+    tax_amount          DECIMAL(18,0) NOT NULL DEFAULT 0,
+    counterparty_reg_no VARCHAR(20)   NULL,
+    invoice_registered  TINYINT       NULL,
+    description         VARCHAR(500)  NULL,
+    quantity            DECIMAL(14,2) NULL,
+    unit_price          DECIMAL(18,2) NULL,
+    UNIQUE (entry_id, line_no),
+    CONSTRAINT chk_gl_line_side CHECK (side IN ('DEBIT', 'CREDIT')),
+    CONSTRAINT chk_gl_line_amount CHECK (amount > 0)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_entry_attachment (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    draft_id        BIGINT       NULL,
+    entry_id        BIGINT       NULL,
+    stored_name     VARCHAR(255) NOT NULL,
+    original_name   VARCHAR(255) NOT NULL,
+    content_type    VARCHAR(100) NULL,
+    file_size       BIGINT       NOT NULL DEFAULT 0,
+    uploaded_by     BIGINT       NULL,
+    uploaded_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (stored_name)
+);
+
+CREATE TABLE IF NOT EXISTS m_gl_template (
+    id                BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id         VARCHAR(100) NOT NULL,
+    legal_entity_id   BIGINT       NULL,
+    template_code     VARCHAR(50)  NOT NULL,
+    name              VARCHAR(100) NOT NULL,
+    default_summary   VARCHAR(500) NOT NULL,
+    recurring_monthly TINYINT      NOT NULL DEFAULT 0,
+    recurring_day     TINYINT      NULL,
+    sort_order        INT          NOT NULL DEFAULT 0,
+    enabled           TINYINT      NOT NULL DEFAULT 1,
+    created_at        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, template_code)
+);
+
+CREATE TABLE IF NOT EXISTS m_gl_template_line (
+    id             BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id      VARCHAR(100) NOT NULL,
+    template_id    BIGINT       NOT NULL,
+    line_no        INT          NOT NULL,
+    side           VARCHAR(10)  NOT NULL,
+    account_code   VARCHAR(20)  NOT NULL,
+    tax_code       VARCHAR(40)  NULL,
+    description    VARCHAR(200) NULL,
+    UNIQUE (template_id, line_no)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_recurring_draft_log (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    template_id     BIGINT       NOT NULL,
+    work_month      VARCHAR(7)   NOT NULL,
+    draft_id        BIGINT       NULL,
+    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, legal_entity_id, template_id, work_month)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_period_month (
+    id                        BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id                 VARCHAR(100) NOT NULL,
+    legal_entity_id           BIGINT       NOT NULL,
+    period_id                 BIGINT       NOT NULL,
+    work_month                VARCHAR(7)   NOT NULL,
+    status                    VARCHAR(20)  NOT NULL DEFAULT 'OPEN',
+    closed_at                 DATETIME(3)  NULL,
+    closed_by                 BIGINT       NULL,
+    bank_diff_override_reason VARCHAR(500) NULL,
+    version                   INT          NOT NULL DEFAULT 0,
+    created_at                DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at                DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, legal_entity_id, work_month)
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_period_event (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    period_id       BIGINT       NOT NULL,
+    work_month      VARCHAR(7)   NULL,
+    event_type      VARCHAR(30)  NOT NULL,
+    from_status     VARCHAR(20)  NULL,
+    to_status       VARCHAR(20)  NOT NULL,
+    actor_id        BIGINT       NULL,
+    actor_name      VARCHAR(100) NULL,
+    event_at        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    reason          VARCHAR(500) NULL
+);
+
+CREATE TABLE IF NOT EXISTS t_gl_auto_journal_pending (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    work_month      VARCHAR(7)   NOT NULL,
+    source_type     VARCHAR(40)  NOT NULL,
+    source_id       BIGINT       NOT NULL,
+    source_event    VARCHAR(40)  NOT NULL,
+    reason_code     VARCHAR(50)  NOT NULL,
+    reason_message  VARCHAR(500) NOT NULL,
+    status          VARCHAR(20)  NOT NULL DEFAULT 'PENDING',
+    resolution_note VARCHAR(500) NULL,
+    resolved_at     DATETIME(3)  NULL,
+    resolved_by     BIGINT       NULL,
+    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+
+-- 初期税区分 seed
+INSERT IGNORE INTO m_gl_tax_code
+    (tenant_id, code, name, tax_category, tax_rate, national_rate, local_rate, deductible_ratio, requires_invoice_reg, effective_from, effective_to, sort_order, enabled)
+VALUES
+    ('default', 'SALE_10', '課税売上 10%', 'TAXABLE_SALES', 0.1000, 0.0780, 0.0220, 1.0000, 0, '2019-10-01', NULL, 10, 1),
+    ('default', 'SALE_8_REDUCED', '課税売上 8%（軽減）', 'TAXABLE_SALES', 0.0800, 0.0624, 0.0176, 1.0000, 0, '2019-10-01', NULL, 20, 1),
+    ('default', 'SALE_RETURN_10', '売上返還 10%', 'SALES_REFUND', 0.1000, 0.0780, 0.0220, 1.0000, 0, '2019-10-01', NULL, 30, 1),
+    ('default', 'PUR_10_INV', '課税仕入 10%（適格）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 1.0000, 1, '2023-10-01', NULL, 40, 1),
+    ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.8000, 0, '2023-10-01', '2026-09-30', 50, 1),
+    ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.7000, 0, '2026-10-01', '2028-09-30', 50, 1),
+    ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.5000, 0, '2028-10-01', '2030-09-30', 50, 1),
+    ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.3000, 0, '2030-10-01', '2031-09-30', 50, 1),
+    ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.0000, 0, '2031-10-01', NULL, 50, 1),
+    ('default', 'PUR_FOOD_INV', '課税仕入 飲食料品（適格）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 1.0000, 1, '2019-10-01', '2027-03-31', 60, 1),
+    ('default', 'PUR_FOOD_INV', '課税仕入 飲食料品（適格）', 'TAXABLE_PURCHASE', 0.0100, 0.0078, 0.0022, 1.0000, 1, '2027-04-01', '2029-03-31', 60, 1),
+    ('default', 'PUR_FOOD_INV', '課税仕入 飲食料品（適格）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 1.0000, 1, '2029-04-01', NULL, 60, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 0.8000, 0, '2023-10-01', '2026-09-30', 70, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 0.7000, 0, '2026-10-01', '2027-03-31', 70, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0100, 0.0078, 0.0022, 0.7000, 0, '2027-04-01', '2028-09-30', 70, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0100, 0.0078, 0.0022, 0.5000, 0, '2028-10-01', '2029-03-31', 70, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 0.5000, 0, '2029-04-01', '2030-09-30', 70, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 0.3000, 0, '2030-10-01', '2031-09-30', 70, 1),
+    ('default', 'PUR_FOOD_NO_INV', '課税仕入 飲食料品（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 0.0000, 0, '2031-10-01', NULL, 70, 1),
+    ('default', 'PUR_NEWSPAPER_8', '課税仕入 新聞（8%・定期購読）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 1.0000, 1, '2019-10-01', NULL, 80, 1),
+    ('default', 'PUR_8_REDUCED', '課税仕入 8%（軽減・汎用）', 'TAXABLE_PURCHASE', 0.0800, 0.0624, 0.0176, 1.0000, 1, '2019-10-01', NULL, 85, 1),
+    ('default', 'PUR_RETURN_10', '仕入返還 10%', 'PURCHASE_REFUND', 0.1000, 0.0780, 0.0220, 1.0000, 0, '2023-10-01', NULL, 90, 1),
+    ('default', 'NON_TAXABLE', '非課税', 'NON_TAXABLE', 0.0000, 0.0000, 0.0000, 0.0000, 0, '2019-10-01', NULL, 100, 1),
+    ('default', 'EXEMPT_EXPORT', '免税（輸出等）', 'EXEMPT_EXPORT', 0.0000, 0.0000, 0.0000, 0.0000, 0, '2019-10-01', NULL, 110, 1),
+    ('default', 'OUT_OF_SCOPE', '不課税（対象外）', 'OUT_OF_SCOPE', 0.0000, 0.0000, 0.0000, 0.0000, 0, '2019-10-01', NULL, 120, 1);
+
+-- 初期メニューとロール・権限 seed
+INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)
+SELECT 'general-ledger', '会計帳簿', '/general-ledger', '/api/general-ledger', 99
+WHERE NOT EXISTS (SELECT 1 FROM m_menu WHERE menu_key = 'general-ledger');
+
+INSERT INTO t_role_menu (role, menu_id)
+SELECT '管理者', m.id FROM m_menu m
+WHERE m.menu_key = 'general-ledger'
+  AND NOT EXISTS (SELECT 1 FROM t_role_menu tr WHERE tr.role = '管理者' AND tr.menu_id = m.id);
+
+INSERT INTO t_role_menu (role, menu_id)
+SELECT 'マネージャー', m.id FROM m_menu m
+WHERE m.menu_key = 'general-ledger'
+  AND NOT EXISTS (SELECT 1 FROM t_role_menu tr WHERE tr.role = 'マネージャー' AND tr.menu_id = m.id);
+
+INSERT INTO m_permission_group (tenant_id, group_key, group_name, description, enabled, deleted_flag)
+SELECT g.tenant_id, 'gl-viewer', '会計閲覧', '会計帳簿の閲覧専用権限', 1, 0
+FROM m_permission_group g
+WHERE g.group_key = 'role-admin'
+  AND NOT EXISTS (SELECT 1 FROM m_permission_group e WHERE e.tenant_id = g.tenant_id AND e.group_key = 'gl-viewer');
+
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag)
+SELECT 'default', g.id, 'general-ledger.*', 0, 0
+FROM m_permission_group g
+WHERE g.tenant_id = 'default'
+  AND g.group_key IN ('role-admin', 'role-manager')
+  AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
+                  WHERE x.tenant_id = 'default' AND x.group_id = g.id AND x.action_key = 'general-ledger.*');
+
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag)
+SELECT g.tenant_id, g.id, 'general-ledger.view', 0, 0
+FROM m_permission_group g
+WHERE g.group_key = 'gl-viewer'
+  AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
+                  WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id AND x.action_key = 'general-ledger.view');
+
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag)
+SELECT g.tenant_id, g.id, 'general-ledger.create', 1, 0
+FROM m_permission_group g
+WHERE g.group_key = 'gl-viewer'
+  AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
+                  WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id AND x.action_key = 'general-ledger.create');
+
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag)
+SELECT g.tenant_id, g.id, 'general-ledger.update', 1, 0
+FROM m_permission_group g
+WHERE g.group_key = 'gl-viewer'
+  AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
+                  WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id AND x.action_key = 'general-ledger.update');
+
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag)
+SELECT g.tenant_id, g.id, 'general-ledger.delete', 1, 0
+FROM m_permission_group g
+WHERE g.group_key = 'gl-viewer'
+  AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
+                  WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id AND x.action_key = 'general-ledger.delete');
+
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag)
+SELECT g.tenant_id, g.id, 'privacy.*', 1, 0
+FROM m_permission_group g
+WHERE g.group_key = 'gl-viewer'
+  AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
+                  WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id AND x.action_key = 'privacy.*');
+
+-- 初期ひな形 seed
+INSERT IGNORE INTO m_gl_template (tenant_id, legal_entity_id, template_code, name, default_summary, recurring_monthly, recurring_day, sort_order, enabled)
+VALUES
+    ('default', NULL, 'CAPITAL_CONTRIBUTION', '資本金の払込', '設立資本金払込', 0, NULL, 10, 1),
+    ('default', NULL, 'FOUNDING_COST', '創立費', '会社設立に伴う創立費', 0, NULL, 20, 1),
+    ('default', NULL, 'PAYROLL_SOCIAL_INS', '給与と社会保険', '月次給与・社会保険料計上', 1, 25, 30, 1),
+    ('default', NULL, 'WITHHOLDING_TAX_PAY', '源泉所得税の納付', '源泉所得税納付', 1, 10, 40, 1),
+    ('default', NULL, 'OFFICE_RENT', '地代家賃', '事務所家賃支払', 1, 27, 50, 1),
+    ('default', NULL, 'BANK_FEE', '銀行の手数料', '振込・口座維持手数料', 0, NULL, 60, 1),
+    ('default', NULL, 'DIRECTOR_LOAN_IN', '役員からの借入れ', '役員借入金受入', 0, NULL, 70, 1),
+    ('default', NULL, 'DIRECTOR_LOAN_REPAY', '役員借入金の返済', '役員借入金返済', 0, NULL, 80, 1),
+    ('default', NULL, 'TAX_PAYMENT', '税金の納付', '法人税等納付', 0, NULL, 90, 1);
+
+INSERT INTO m_gl_template_line (tenant_id, template_id, line_no, side, account_code, tax_code, description)
+SELECT 'default', t.id, v.line_no, v.side, v.account_code, v.tax_code, v.description
+FROM m_gl_template t
+JOIN (
+    SELECT 'CAPITAL_CONTRIBUTION' AS code, 1 AS line_no, 'DEBIT' AS side, '1120' AS account_code, NULL AS tax_code, '普通預金' AS description
+    UNION ALL SELECT 'CAPITAL_CONTRIBUTION', 2, 'CREDIT', '3110', 'OUT_OF_SCOPE', '資本金'
+    UNION ALL SELECT 'FOUNDING_COST', 1, 'DEBIT', '1310', 'OUT_OF_SCOPE', '創立費'
+    UNION ALL SELECT 'FOUNDING_COST', 2, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 1, 'DEBIT', '6120', 'OUT_OF_SCOPE', '給料手当（総額）'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 2, 'DEBIT', '6130', 'OUT_OF_SCOPE', '法定福利費（会社負担）'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 3, 'CREDIT', '2160', 'OUT_OF_SCOPE', '預り金（源泉・社保本人負担）'
+    UNION ALL SELECT 'PAYROLL_SOCIAL_INS', 4, 'CREDIT', '1120', NULL, '普通預金（差引支給額）'
+    UNION ALL SELECT 'WITHHOLDING_TAX_PAY', 1, 'DEBIT', '2160', 'OUT_OF_SCOPE', '預り金（源泉所得税）'
+    UNION ALL SELECT 'WITHHOLDING_TAX_PAY', 2, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'OFFICE_RENT', 1, 'DEBIT', '6200', 'PUR_10_INV', '地代家賃（税抜）'
+    UNION ALL SELECT 'OFFICE_RENT', 2, 'DEBIT', '1170', NULL, '仮払消費税等'
+    UNION ALL SELECT 'OFFICE_RENT', 3, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'BANK_FEE', 1, 'DEBIT', '6180', 'PUR_10_INV', '支払手数料（税抜）'
+    UNION ALL SELECT 'BANK_FEE', 2, 'DEBIT', '1170', NULL, '仮払消費税等'
+    UNION ALL SELECT 'BANK_FEE', 3, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'DIRECTOR_LOAN_IN', 1, 'DEBIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'DIRECTOR_LOAN_IN', 2, 'CREDIT', '2190', 'OUT_OF_SCOPE', '短期借入金（役員）'
+    UNION ALL SELECT 'DIRECTOR_LOAN_REPAY', 1, 'DEBIT', '2190', 'OUT_OF_SCOPE', '短期借入金（役員）'
+    UNION ALL SELECT 'DIRECTOR_LOAN_REPAY', 2, 'CREDIT', '1120', NULL, '普通預金'
+    UNION ALL SELECT 'TAX_PAYMENT', 1, 'DEBIT', '2140', 'OUT_OF_SCOPE', '未払法人税等'
+    UNION ALL SELECT 'TAX_PAYMENT', 2, 'CREDIT', '1120', NULL, '普通預金'
+) v ON v.code = t.template_code
+WHERE t.tenant_id = 'default'
+  AND NOT EXISTS (SELECT 1 FROM m_gl_template_line x WHERE x.template_id = t.id AND x.line_no = v.line_no);

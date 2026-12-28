@@ -1,0 +1,43 @@
+package com.ses.entity.gl;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
+import lombok.Data;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/** 会計帳簿の設定（法人×適用開始日）。 */
+@Data
+@TableName("m_gl_setting")
+public class GlSetting {
+
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    private String tenantId;
+    private Long legalEntityId;
+    private LocalDate effectiveFrom;
+    private LocalDate bookkeepingStartDate;
+    /** EXCLUSIVE（税抜経理） / INCLUSIVE（税込経理） */
+    private String taxAccountingMethod;
+    /** TAXABLE（課税事業者） / EXEMPT（免税事業者） */
+    private String taxPayerType;
+    /** GENERAL（一般課税のみ） */
+    private String taxCalculationMethod;
+    /** DOWN / HALF_UP / UP */
+    private String taxRoundingMode;
+    /** 通常業務処理サイクル（月、1〜2、既定2） */
+    private Integer normalBusinessCycleMonths;
+    /** 通常業務処理サイクル（日、任意指定、上限60） */
+    private Integer normalBusinessCycleDays;
+    private Long createdBy;
+    private LocalDateTime createdAt;
+    private Long updatedBy;
+    private LocalDateTime updatedAt;
+
+    @Version
+    private Integer version;
+}

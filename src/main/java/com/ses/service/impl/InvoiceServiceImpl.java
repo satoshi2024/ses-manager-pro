@@ -94,6 +94,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired
     private MonthlyClosingService monthlyClosingService;
 
+    /** 自社向け会計帳簿のスイッチと月締めガード（#1569）。機能スイッチOFF時は既存動作を変えない。 */
+    @Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+
+    @Autowired(required = false)
+    private com.ses.service.gl.GlPeriodClosingService glPeriodClosingService;
+
     @Autowired
     private com.ses.service.security.DataScopeService dataScopeService;
 
@@ -1111,6 +1118,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // まだ受け取っていない入金で一部入金/入金済にしない。当日は可（#623）。
         com.ses.common.util.DateUtils.assertDateNotFuture(request.getPaidDate(), today(),
                 "error.invoice.paymentDateFuture");
+        // #1569: 会計帳簿スイッチON時のみ、業務月次締めと会計の月締めの両方を検証する。
+        assertPaymentMonthOpen(invoice, request.getPaidDate());
 
         BigDecimal existingPaid = sumPaid(invoiceId);
         BigDecimal newTotal = existingPaid.add(request.getAmount()).add(fee);
@@ -1151,6 +1160,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (payment == null || !invoiceId.equals(payment.getInvoiceId())) {
             throw BusinessException.of("error.invoice.paymentNotFound");
         }
+        // #1569: 会計帳簿スイッチON時のみ、業務月次締めと会計の月締めの両方を検証する。
+        assertPaymentMonthOpen(invoice, payment.getPaidDate());
         List<com.ses.entity.BankDeposit> releasedDeposits = releaseBankDeposit(paymentId);
         invoicePaymentMapper.deleteById(paymentId);
         recalcPaymentStatus(invoice);
@@ -1158,6 +1169,19 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         com.ses.dto.invoice.InvoicePaymentDeleteResult result = new com.ses.dto.invoice.InvoicePaymentDeleteResult();
         result.setWarnings(releaseFreeeReconcile(invoiceId, paymentId, releasedDeposits));
         return result;
+    }
+
+    /** #1569: 会計帳簿スイッチがONの時、入金日の業務月次締め・会計月締めの両方を確認する。 */
+    private void assertPaymentMonthOpen(Invoice invoice, LocalDate paidDate) {
+        if (generalLedgerProperties == null || !generalLedgerProperties.isEnabled() || paidDate == null) {
+            return;
+        }
+        String month = java.time.YearMonth.from(paidDate).toString();
+        monthlyClosingService.assertOpenForUpdate(month);
+        if (glPeriodClosingService != null) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+            glPeriodClosingService.assertMonthOpenIfEnabled(tenantId, invoice.getLegalEntityId(), paidDate);
+        }
     }
 
     /**

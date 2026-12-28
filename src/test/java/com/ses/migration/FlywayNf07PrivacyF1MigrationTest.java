@@ -295,7 +295,7 @@ class FlywayNf07PrivacyF1MigrationTest {
         migrateFresh();
         try (Connection connection = FRESH.createConnection(""); Statement st = connection.createStatement()) {
             // V277（#1482）で健康管理2group（health-officer / stress-check-operator）の不要な deny を外したため 4 件。
-            assertPrivacySeed(st, "default", 4);
+            assertPrivacySeed(st, "default", 5);
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                     + "ON g.id = u.group_id WHERE g.group_key='privacy-admin'"), "privacy-adminへ誰も割り当てない");
             // V191 は privacy-retention と privacy-dsar の 2 つの menu を入れる。privacy-dsar は V222 で本人請求の機能と一緒に撤去した。
@@ -331,10 +331,10 @@ class FlywayNf07PrivacyF1MigrationTest {
         latest.validate();
 
         try (Connection connection = UPGRADE.createConnection(""); Statement st = connection.createStatement()) {
-            // V277（#1482）: '*' を持たない health-officer / stress-check-operator から不要な privacy.* deny を削除したため
-            // default は 5 件（ops-copy を含む）、tenant-x は 0 件。
-            assertPrivacySeed(st, "default", 5);
-            assertPrivacySeed(st, "tenant-x", 0);
+            // V277（#1482）: '*' を持たない health-officer / stress-check-operator から不要な privacy.* deny を削除し、
+            // V283（#1566）: 各 tenant の gl-viewer に privacy.* deny を付与したため、default は 6 件（ops-copy を含む）、tenant-x は 1 件。
+            assertPrivacySeed(st, "default", 6);
+            assertPrivacySeed(st, "tenant-x", 1);
             assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                     + "ON g.id = a.group_id WHERE g.group_key='role-sales' AND g.tenant_id='default' "
                     + "AND a.action_key='privacy.*' AND a.deny_flag=1 AND a.deleted_flag=0"),

@@ -96,7 +96,8 @@ class UploadReferencesTest {
                 .filter(name -> !name.contains("Test")).collect(Collectors.toCollection(TreeSet::new));
         assertThat(names).as("FileReferenceProvider を足したら、UploadReferences.Kind と、この試験の行を足してください").containsExactly(
                 "BpAvailabilityFileReferenceProvider", "DocumentArchiveFileReferenceProvider", "EngineerFileReferenceProvider",
-                "FileSecurityMetadataReferenceProvider", "PrivacyExportPackageFileReferenceProvider",
+                "FileSecurityMetadataReferenceProvider", "GlEvidenceFileReferenceProvider",
+                "PrivacyExportPackageFileReferenceProvider",
                 HOLD.getSimpleName(), "ProjectIngestionFileReferenceProvider", "ProposalFileReferenceProvider",
                 "ResumeIngestionFileReferenceProvider", ServiceRequestFileReferenceProvider.class.getSimpleName(),
                 "TreatmentFileReferenceProvider");
@@ -166,8 +167,11 @@ class UploadReferencesTest {
             jdbc.update("INSERT INTO t_treatment_explanation_history (id, tenant_id, engineer_id, requested_date, material_file_name, deleted_flag) "
                     + "VALUES (?, ?, ?, DATE '2026-04-01', ?, ?)", BASE + index, TENANT, BASE, "p34/material" + suffix, index);
         }
+        // 会計仕訳の証憑添付（#1567）
+        jdbc.update("INSERT INTO t_gl_entry_attachment (id, tenant_id, legal_entity_id, stored_name, original_name, file_size) "
+                + "VALUES (?, ?, 1, 'p34-gl-evidence.pdf', 'receipt.pdf', 123)", BASE, TENANT);
         return Set.of("p34/agreement-live", "agreement-live", "p34/wage-check-live", "wage-check-live", "p34/client-info-live", "client-info-live", "p34/material-live", "material-live",
                 "p34-photo.png", "p34-sheet.pdf", "p34-project.eml", "p34-resume.pdf", "p34-bp.eml", "p34-meta.pdf", "p34-meta-quarantined.pdf",
-                "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-package.json");
+                "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-package.json", "p34-gl-evidence.pdf");
     }
 }

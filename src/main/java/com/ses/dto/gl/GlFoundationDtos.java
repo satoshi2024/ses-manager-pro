@@ -1,0 +1,180 @@
+package com.ses.dto.gl;
+
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** 会計帳簿土台（AC-02 #1566）のDTO群。バリデーション文言はメッセージキーを使用する。 */
+public final class GlFoundationDtos {
+
+    private GlFoundationDtos() {
+    }
+
+    @Data
+    public static class SettingSaveRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.effectiveFromRequired")
+        private LocalDate effectiveFrom;
+        @NotNull(message = "error.gl.validation.bookkeepingStartRequired")
+        private LocalDate bookkeepingStartDate;
+        @NotBlank(message = "error.gl.validation.taxAccountingMethodRequired")
+        private String taxAccountingMethod;
+        @NotBlank(message = "error.gl.validation.taxPayerTypeRequired")
+        private String taxPayerType;
+        private String taxCalculationMethod = "GENERAL";
+        @NotBlank(message = "error.gl.validation.taxRoundingModeRequired")
+        private String taxRoundingMode;
+        @Min(value = 1, message = "error.gl.validation.cycleMonthsRange")
+        @Max(value = 2, message = "error.gl.validation.cycleMonthsRange")
+        private Integer normalBusinessCycleMonths = 2;
+        @Min(value = 1, message = "error.gl.validation.cycleDaysRange")
+        @Max(value = 60, message = "error.gl.validation.cycleDaysRange")
+        private Integer normalBusinessCycleDays;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+    }
+
+    @Data
+    public static class PeriodSaveRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.periodNumberRequired")
+        @Min(value = 1, message = "error.gl.validation.periodNumberRange")
+        private Integer periodNumber;
+        @NotBlank(message = "error.gl.validation.nameRequired")
+        @Size(max = 100, message = "error.gl.validation.nameTooLong")
+        private String name;
+        @NotNull(message = "error.gl.validation.startDateRequired")
+        private LocalDate startDate;
+        @NotNull(message = "error.gl.validation.endDateRequired")
+        private LocalDate endDate;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+    }
+
+    @Data
+    public static class AccountSaveRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotBlank(message = "error.gl.validation.codeRequired")
+        @Size(max = 20, message = "error.gl.validation.codeTooLong")
+        private String code;
+        @NotBlank(message = "error.gl.validation.nameRequired")
+        @Size(max = 100, message = "error.gl.validation.nameTooLong")
+        private String name;
+        @Size(max = 100, message = "error.gl.validation.nameTooLong")
+        private String nameKana;
+        @NotBlank(message = "error.gl.validation.categoryRequired")
+        private String category;
+        @NotBlank(message = "error.gl.validation.displaySectionRequired")
+        private String displaySection;
+        @NotBlank(message = "error.gl.validation.normalBalanceRequired")
+        private String normalBalance;
+        @NotBlank(message = "error.gl.validation.subledgerTypeRequired")
+        private String subledgerType = "NONE";
+        @Size(max = 40, message = "error.gl.validation.codeTooLong")
+        private String defaultTaxCode;
+        @Size(max = 20, message = "error.gl.validation.codeTooLong")
+        private String etaxAccountCode;
+        @Size(max = 30, message = "error.gl.validation.codeTooLong")
+        private String detailStatementType;
+        private LocalDate validFrom;
+        private LocalDate validTo;
+        private Integer sortOrder = 0;
+        private Integer enabled = 1;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+    }
+
+    @Data
+    public static class AccountView {
+        private Long id;
+        private Long legalEntityId;
+        private String code;
+        private String name;
+        private String nameKana;
+        private String category;
+        private String displaySection;
+        private String normalBalance;
+        private String subledgerType;
+        private String defaultTaxCode;
+        private String etaxAccountCode;
+        private String detailStatementType;
+        private LocalDate validFrom;
+        private LocalDate validTo;
+        private Integer sortOrder;
+        private Integer enabled;
+        private boolean usedInPostedEntry;
+        private boolean hasEtaxCode;
+    }
+
+    @Data
+    public static class TaxCodeScheduleView {
+        private Long id;
+        private String code;
+        private String name;
+        private String taxCategory;
+        private BigDecimal taxRate;
+        private BigDecimal nationalRate;
+        private BigDecimal localRate;
+        private BigDecimal deductibleRatio;
+        private Integer requiresInvoiceReg;
+        private LocalDate effectiveFrom;
+        private LocalDate effectiveTo;
+        private boolean activeToday;
+        private LocalDate nextChangeDate;
+        private BigDecimal nextTaxRate;
+        private BigDecimal nextDeductibleRatio;
+        private List<TaxCodePeriodItem> schedule;
+    }
+
+    @Data
+    public static class TaxCodePeriodItem {
+        private Long id;
+        private BigDecimal taxRate;
+        private BigDecimal nationalRate;
+        private BigDecimal localRate;
+        private BigDecimal deductibleRatio;
+        private LocalDate effectiveFrom;
+        private LocalDate effectiveTo;
+    }
+
+    @Data
+    public static class MasterHistoryView {
+        private Long id;
+        private Long legalEntityId;
+        private String masterType;
+        private Long masterId;
+        private String operation;
+        private String beforeJson;
+        private String afterJson;
+        private Long changedBy;
+        private String changedByName;
+        private LocalDateTime changedAt;
+        private String reason;
+    }
+
+    @Data
+    public static class TaxPreviewResponse {
+        private String taxCode;
+        private String taxCodeName;
+        private LocalDate transactionDate;
+        private BigDecimal baseAmount;
+        private BigDecimal fullTaxAmount;
+        private BigDecimal deductibleTaxAmount;
+        private BigDecimal nonDeductibleTaxAmount;
+        private BigDecimal grossAmount;
+        private BigDecimal expenseAmount;
+        private BigDecimal appliedRate;
+        private BigDecimal deductibleRatio;
+    }
+}

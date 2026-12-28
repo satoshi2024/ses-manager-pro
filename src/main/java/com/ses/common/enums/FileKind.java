@@ -62,7 +62,12 @@ public enum FileKind {
      */
     PRIVACY_EXPORT(
             List.of("json"),
-            32L * 1024 * 1024);
+            32L * 1024 * 1024),
+
+    /** 会計仕訳の証憑: pdf / png / jpg / jpeg / xlsx / xls / csv、最大10MB（#1567） */
+    GL_EVIDENCE(
+            List.of("pdf", "png", "jpg", "jpeg", "xlsx", "xls", "csv"),
+            10L * 1024 * 1024);
 
     /**
      * 撤去した種別のうち、専用の経路だけで読んでいたもの（機能の開放の署名の文書。ENT-FE-C4）。enum から消えたため名前だけを持つ。古い

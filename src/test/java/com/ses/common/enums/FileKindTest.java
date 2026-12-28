@@ -19,7 +19,8 @@ class FileKindTest {
         assertThat(Arrays.stream(FileKind.values()).filter(FileKind::isServerGeneratedOnly)).containsExactly(
                 FileKind.PRIVACY_EXPORT);
         assertThat(Arrays.stream(FileKind.values()).map(Enum::name)).containsExactlyInAnyOrderElementsOf(List.of(
-                "SKILL_SHEET", "PHOTO", "PROJECT_EMAIL", "BP_EMAIL", "CONTRACT_PDF", "IMPORT", "PRIVACY_EXPORT"));
+                "SKILL_SHEET", "PHOTO", "PROJECT_EMAIL", "BP_EMAIL", "CONTRACT_PDF", "IMPORT", "PRIVACY_EXPORT",
+                "GL_EVIDENCE"));
         assertThat(Arrays.stream(FileKind.class.getDeclaredMethods()).map(java.lang.reflect.Method::getName))
                 .doesNotContain("isDedicatedPathOnly");
     }
