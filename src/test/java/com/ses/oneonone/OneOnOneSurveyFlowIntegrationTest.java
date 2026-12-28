@@ -218,6 +218,28 @@ class OneOnOneSurveyFlowIntegrationTest {
     }
 
     @Test
+    void 当日でも開始時刻前の1on1は実施済にできない() {
+        long engineerUser = insertUser("管理者");
+        long salesUser = insertUser("営業");
+        long orgId = createOrg();
+        long engineerId = createEngineer(orgId);
+        link(engineerId, engineerUser);
+        assignSales(engineerId, salesUser);
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto created = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(1)));
+        authenticate(salesUser, "営業");
+        // 当日23:58開始。1on1側の日付判定だけでは通ってしまう（レビュー低1）。
+        oneOnOneService.schedule(created.id(), LocalDate.now().atTime(23, 58), 60, null, null, null);
+        BusinessException early = assertThrows(BusinessException.class,
+                () -> oneOnOneService.complete(created.id(), "早すぎる実施済"));
+        assertEquals("error.interview.notStartedYet", early.getMessageKey());
+        assertEquals("日程確定", oneOnOneService.detailManagement(created.id()).status(),
+                "拒否後は1on1も日程確定のままである");
+    }
+
+    @Test
     void surveyは未回答を母数に含めず匿名閾値未満を非表示にする() {
         long engineerUserA = insertUser("管理者");
         long engineerUserB = insertUser("管理者");

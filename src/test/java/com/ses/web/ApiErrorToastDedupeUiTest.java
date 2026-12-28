@@ -90,6 +90,35 @@ class ApiErrorToastDedupeUiTest {
         assertThat(violations).isEmpty();
     }
 
+    /**
+     * #1559レビュー中1: 画面側が自分の {@code complete:} を渡すと jQuery は
+     * 共通の ajaxSetup complete（サーバー文言・401案内）を置き換えて呼ばない。
+     * 「応答が無いときだけ画面側で出す」書き方と組み合わさると、HTTP応答がある
+     * 失敗で何も表示されなくなる。後処理は返り値の {@code .always(...)} へ移す。
+     */
+    @Test
+    @DisplayName("応答なし限定トーストの近くに自分のcompleteを持たない（#1559レビュー中1）")
+    void guardedNetworkToast_hasNoOwnComplete() throws Exception {
+        List<String> violations = new ArrayList<>();
+        try (var stream = Files.walk(RESOURCES.resolve("static/js"))) {
+            for (Path file : stream.filter(p -> p.toString().endsWith(".js")).sorted().toList()) {
+                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    if (!line.contains("!err || !err.status") && !line.contains("!xhr || !xhr.status")) {
+                        continue;
+                    }
+                    String following = String.join("\n",
+                            lines.subList(i, Math.min(lines.size(), i + 13)));
+                    if (Pattern.compile("(?m)^\\s*complete\\s*:").matcher(following).find()) {
+                        violations.add(file.getFileName() + ":" + (i + 1));
+                    }
+                }
+            }
+        }
+        assertThat(violations).isEmpty();
+    }
+
     private static String read(String relative) throws Exception {
         return Files.readString(RESOURCES.resolve(relative), StandardCharsets.UTF_8);
     }

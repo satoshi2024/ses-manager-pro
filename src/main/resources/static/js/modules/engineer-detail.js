@@ -242,9 +242,8 @@ function uploadPhoto(input) {
         error: function(xhr) {
             const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.uploadFailed');
             Toast.error(msg || SES.i18n.t('error.uploadFailed'));
-        },
-        complete: function() { input.value = ''; }
-    });
+        }
+    }).always(function() { input.value = ''; });
 }
 
 // ==========================================

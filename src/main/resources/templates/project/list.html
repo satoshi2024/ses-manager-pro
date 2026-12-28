@@ -140,7 +140,7 @@
                                 <label class="form-label text-muted small" th:text="#{project.priority}" for="proj-priority">優先度</label>
                                 <select id="proj-priority" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="" th:text="#{common.notSet}">未設定</option>
-                                    <option value="通常" th:text="#{project.priority.normal}">通常</option>
+                                    <option value="通常" selected th:text="#{project.priority.normal}">通常</option>
                                     <option value="急募" th:text="#{project.priority.urgent}">急募</option>
                                     <option value="高利益" th:text="#{project.priority.highProfit}">高利益</option>
                                 </select>

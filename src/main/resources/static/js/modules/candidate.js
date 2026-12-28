@@ -332,11 +332,12 @@ function submitCandidate(data, isUpdate, url, method) {
             if (!err || !err.status) {
                 Toast.error(SES.i18n.t('error.networkError'));
             }
-        },
-        complete: function() {
-            candidateSaving = false;
-            $('#candidateSaveBtn').prop('disabled', false);
         }
+    }).always(function() {
+        // complete: を渡すと共通の ajaxSetup complete（サーバー文言・401案内）が
+        // 置き換わって動かなくなるため、後処理は .always で行う（#1559レビュー中1）。
+        candidateSaving = false;
+        $('#candidateSaveBtn').prop('disabled', false);
     });
 }
 

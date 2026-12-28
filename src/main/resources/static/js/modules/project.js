@@ -28,9 +28,9 @@ function loadAllSkillTags() {
                         reject();
                     }
                 },
-                error: function() {
+                error: function(xhr) {
                     skillTagsPromise = null;
-                    reject();
+                    reject(xhr);
                 }
             });
         });
@@ -137,9 +137,10 @@ function loadCustomersForSelect() {
                         reject();
                     }
                 },
-                error: function() {
+                error: function(xhr) {
                     customersPromise = null;
-                    reject();
+                    // 応答を渡さないと呼び出し側が通信エラーと誤判定して二重表示になる（レビュー低3）。
+                    reject(xhr);
                 }
             });
         });
@@ -651,6 +652,7 @@ function promoteAndProposeBp(btnElement, bpAvailabilityId, projectId, score, pri
                 $.ajax({
                     url: '/api/proposals',
                     method: 'POST',
+                    sesErrorHandledByScreen: true,
                     contentType: 'application/json',
                     data: JSON.stringify(data),
                     success: function(resProp) {
@@ -664,9 +666,13 @@ function promoteAndProposeBp(btnElement, bpAvailabilityId, projectId, score, pri
                         }
                     },
                     error: function(err) {
-                        if (!err || !err.status) {
-                            Toast.error(SES.i18n.t('project.msg.convertedProposeFailed'));
-                        }
+                        // 要員化済みであることはサーバー文だけでは分からないため、
+                        // 詳細付き文言で出す（レビュー低4）。共通ハンドラの重ね表示は
+                        // sesErrorHandledByScreen で止める。
+                        const detail = err && err.responseJSON && err.responseJSON.message;
+                        Toast.error(detail
+                            ? SES.i18n.t('project.msg.convertedProposeFailedWithDetail', [detail])
+                            : SES.i18n.t('project.msg.convertedProposeFailed'));
                         btn.html(originalHtml).prop('disabled', false);
                     }
                 });

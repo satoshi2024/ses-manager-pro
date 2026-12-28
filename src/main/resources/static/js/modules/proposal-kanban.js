@@ -604,10 +604,11 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
             updateBadgeCounts();
             renderKanbanLoadMore(oldStatus);
             renderKanbanLoadMore(newStatus);
-        },
-        complete: function() {
-            kanbanStatusUpdating.delete(String(proposalId));
         }
+    }).always(function() {
+        // complete: を渡すと共通の ajaxSetup complete（サーバー文言・401案内）が
+        // 置き換わって動かなくなるため、後処理は .always で行う（#1559レビュー中1）。
+        kanbanStatusUpdating.delete(String(proposalId));
     });
 }
 

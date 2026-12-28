@@ -1518,6 +1518,10 @@ public class InterviewServiceImpl implements InterviewService {
     public void completeOneOnOneSchedule(Long oneOnOneId) {
         InterviewSchedule existing = oneOnOneSchedule(oneOnOneId);
         if (existing == null || !"CONFIRMED".equals(existing.getStatus())) return;
+        // 1on1側は日付でしか判定しないため、当日の開始時刻前でも実施済にできて
+        // しまう（レビュー低1）。つながった面談の開始日時で断り、呼び出し側の
+        // 1on1更新も同一トランザクションで戻す。
+        requireStarted(existing);
         transition(existing, "DONE", null, true);
     }
 
