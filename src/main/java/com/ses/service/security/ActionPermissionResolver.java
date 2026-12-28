@@ -65,6 +65,8 @@ public final class ActionPermissionResolver {
             Map.entry("one-on-ones", "one-on-one"),
             Map.entry("surveys", "survey"),
             Map.entry("accounting", "accounting"),
+            // 自社向け会計帳簿（AC-02 #1566）。export/download/pdf/csv も汎用actionへ流さず general-ledger.* で判定する。
+            Map.entry("general-ledger", "general-ledger"),
             Map.entry("engineers", "engineer"),
             Map.entry("files", "file"),
             // 隔離中のファイル（V210）。管理者専用で、非管理者の group へ file-quarantine.* を seed しない（group の無い利用者は
@@ -170,6 +172,10 @@ public final class ActionPermissionResolver {
         }
         if (matchesPrefix(uri, "/api/stress-checks")) {
             return action("stress-check", method);
+        }
+        // 会計帳簿（AC-02 #1566）は export / download / pdf / csv を汎用 action へ解決しない。
+        if (matchesPrefix(uri, "/api/general-ledger")) {
+            return action("general-ledger", method);
         }
         if (matchesPrefix(uri, "/api/profile/health")) {
             return action("profile", method);
@@ -476,6 +482,7 @@ public final class ActionPermissionResolver {
                 Map.entry("/approval", "approval"),
                 Map.entry("/certification-learning-skill-gap", "certification-learning-gap"),
                 Map.entry("/accounting", "accounting"),
+                Map.entry("/general-ledger", "general-ledger"),
                 Map.entry("/expenses", "expense-request"),
                 Map.entry("/todo", "task"),
                 Map.entry("/compliance", "compliance"),

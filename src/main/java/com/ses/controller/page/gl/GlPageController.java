@@ -1,0 +1,36 @@
+package com.ses.controller.page.gl;
+
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+
+/** 会計帳簿（general-ledger）の画面コントローラー。 */
+@Controller
+@RequestMapping("/general-ledger")
+public class GlPageController {
+
+    @GetMapping({"", "/"})
+    public String root() {
+        return "redirect:/general-ledger/entries";
+    }
+
+    @GetMapping("/settings")
+    public String settings() {
+        return "general-ledger/settings";
+    }
+
+    @GetMapping("/entries")
+    public String entries() {
+        return "general-ledger/entries";
+    }
+
+    @GetMapping("/books")
+    public String books() {
+        return "general-ledger/books";
+    }
+
+    @GetMapping("/closing")
+    public String closing() {
+        return "general-ledger/closing";
+    }
+}

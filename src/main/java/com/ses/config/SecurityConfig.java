@@ -93,6 +93,7 @@ public class SecurityConfig {
     /** backup の書込み静止の gate と metric（RB-QUIESCE U-8）。無い context（slice の試験等）では従来どおり直ちに書く。 */
     private final ObjectProvider<com.ses.backup.quiesce.BackupWriteGate> backupWriteGateProvider;
     private final ObjectProvider<com.ses.backup.quiesce.BackupQuiesceMetrics> backupQuiesceMetricsProvider;
+    private final ObjectProvider<com.ses.config.gl.GeneralLedgerProperties> generalLedgerPropertiesProvider;
 
     /**
      * MenuPermissionFilterのServletコンテナへの自動登録を無効化する
@@ -206,6 +207,10 @@ public class SecurityConfig {
             // break-glassを認証主体・incident tenantで再検証してから、業務tenantを固定する。
             // persistent session filterはThreadLocalに依存しないため、InternalTenantContextFilterより前に置く。
             .addFilterBefore(persistentSessionFilter, InternalTenantContextFilter.class)
+            // 自社向け会計帳簿スイッチ（OFF時は404遮断）
+            .addFilterBefore(new com.ses.config.gl.GeneralLedgerSwitchFilter(
+                    generalLedgerPropertiesProvider.getIfAvailable(com.ses.config.gl.GeneralLedgerProperties::new)),
+                    UsernamePasswordAuthenticationFilter.class)
             // ロール別メニューアクセス制御フィルター（認証フィルターの後、認可判定の前に実行）
             .addFilterAfter(menuPermissionFilter, InternalTenantContextFilter.class)
             // API操作ログフィルター（メニュー権限フィルターの後に実行）

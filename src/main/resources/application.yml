@@ -485,6 +485,9 @@ app:
     # NF-10 定期管理レポート
     nf10:
       enabled: ${FEATURE_NF10_ENABLED:true}
+  # 自社向け会計帳簿（#1564 / #1566〜#1569）。既定 false で既存の動作・数値を変えない。
+  general-ledger:
+    enabled: ${GENERAL_LEDGER_ENABLED:false}
 
 # ===== 資格番号の保存期間（#698。2026-12-17 利用者決定で5年） =====
 certification:

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.settings.title}">会計設定・勘定科目・税区分</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.settings.title}">会計設定・勘定科目・税区分</h4>
+            <div class="text-muted small" th:text="#{gl.settings.subtitle}">法人ごとの会計方針・会計期間・勘定科目・日付つき税区分・マスタ履歴</div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="min-width: 200px;"></select>
+        </div>
+    </div>
+
+    <div id="glNotConfiguredBanner" class="alert alert-warning d-none">
+        <i class="bi bi-exclamation-triangle me-2"></i>
+        <span th:text="#{gl.common.notConfigured}">この法人の会計設定が未登録です。先に「設定」タブから保存してください。</span>
+    </div>
+
+    <ul class="nav nav-tabs mb-3" id="glSettingsTabs" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-setting" type="button" th:text="#{gl.settings.tab.setting}">設定</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-period" type="button" th:text="#{gl.settings.tab.period}">会計期間</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-account" type="button" th:text="#{gl.settings.tab.account}">勘定科目</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-tax" type="button" th:text="#{gl.settings.tab.tax}">税区分</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-template" type="button" th:text="#{gl.settings.tab.template}">仕訳ひな形</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-history" type="button" th:text="#{gl.settings.tab.history}">マスタ履歴</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <!-- 設定タブ -->
+        <div class="tab-pane fade show active" id="tab-setting">
+            <div class="card">
+                <div class="card-body">
+                    <form id="glSettingForm" class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.effectiveFrom}">適用開始日</label>
+                            <input type="date" class="form-control" id="setEffectiveFrom" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.bookkeepingStart}">記帳開始日</label>
+                            <input type="date" class="form-control" id="setBookkeepingStart" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.taxPayerType}">課税・免税区分</label>
+                            <select class="form-select" id="setTaxPayerType">
+                                <option value="TAXABLE" th:text="#{gl.setting.taxable}">課税事業者</option>
+                                <option value="EXEMPT" th:text="#{gl.setting.exempt}">免税事業者</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.taxAccountingMethod}">経理方式</label>
+                            <select class="form-select" id="setTaxMethod">
+                                <option value="EXCLUSIVE" th:text="#{gl.setting.exclusive}">税抜経理</option>
+                                <option value="INCLUSIVE" th:text="#{gl.setting.inclusive}">税込経理</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.taxCalcMethod}">消費税計算方式</label>
+                            <select class="form-select" id="setTaxCalcMethod" disabled>
+                                <option value="GENERAL" th:text="#{gl.setting.generalTax}">一般課税（固定）</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.roundingMode}">端数処理</label>
+                            <select class="form-select" id="setRoundingMode">
+                                <option value="DOWN" th:text="#{gl.setting.roundingDown}">切捨</option>
+                                <option value="HALF_UP" th:text="#{gl.setting.roundingHalfUp}">四捨五入</option>
+                                <option value="UP" th:text="#{gl.setting.roundingUp}">切上</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.cycleMonths}">通常業務サイクル（月）</label>
+                            <select class="form-select" id="setCycleMonths">
+                                <option value="2">2</option>
+                                <option value="1">1</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.setting.cycleDays}">通常業務サイクル（日数上限・任意）</label>
+                            <input type="number" class="form-control" id="setCycleDays" min="1" max="60" placeholder="未指定時は月数判定">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.common.reason}">変更理由</label>
+                            <input type="text" class="form-control" id="setReason" maxlength="500">
+                        </div>
+                        <div class="col-12">
+                            <button type="submit" class="btn btn-primary" id="btnSaveSetting" th:text="#{common.save}">保存</button>
+                            <span class="text-muted small ms-2" id="glFiscalHint"></span>
+                        </div>
+                    </form>
+                </div>
+            </div>
+            <div class="card mt-3">
+                <div class="card-header fw-bold" th:text="#{gl.setting.historyList}">適用設定一覧</div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.setting.effectiveFrom}">適用開始日</th>
+                            <th th:text="#{gl.setting.bookkeepingStart}">記帳開始日</th>
+                            <th th:text="#{gl.setting.taxPayerType}">課税区分</th>
+                            <th th:text="#{gl.setting.taxAccountingMethod}">経理方式</th>
+                            <th th:text="#{gl.setting.roundingMode}">端数処理</th>
+                            <th th:text="#{gl.setting.cycleMonths}">サイクル</th>
+                        </tr></thead>
+                        <tbody id="glSettingHistoryBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 会計期間タブ -->
+        <div class="tab-pane fade" id="tab-period">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span class="fw-bold" th:text="#{gl.settings.tab.period}">会計期間</span>
+                    <button type="button" class="btn btn-sm btn-primary" id="btnNewPeriod" th:text="#{gl.period.add}">会計期間を追加</button>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.period.number}">期番号</th>
+                            <th th:text="#{gl.period.name}">名称</th>
+                            <th th:text="#{gl.period.startDate}">開始日</th>
+                            <th th:text="#{gl.period.endDate}">終了日</th>
+                            <th th:text="#{gl.period.status}">状態</th>
+                            <th th:text="#{gl.period.taxFiledDate}">申告日</th>
+                            <th th:text="#{common.actions}">操作</th>
+                        </tr></thead>
+                        <tbody id="glPeriodBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 勘定科目タブ -->
+        <div class="tab-pane fade" id="tab-account">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.settings.tab.account}">勘定科目</span>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInitAccounts" th:text="#{gl.account.initDefaults}">初期科目を投入</button>
+                        <button type="button" class="btn btn-sm btn-primary" id="btnNewAccount" th:text="#{gl.account.add}">科目を追加</button>
+                    </div>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.account.code}">コード</th>
+                            <th th:text="#{gl.account.name}">科目名</th>
+                            <th th:text="#{gl.account.category}">区分</th>
+                            <th th:text="#{gl.account.displaySection}">表示区分</th>
+                            <th th:text="#{gl.account.normalBalance}">残高側</th>
+                            <th th:text="#{gl.account.subledgerType}">補助区分</th>
+                            <th th:text="#{gl.account.etaxCode}">e-Tax</th>
+                            <th th:text="#{gl.account.used}">使用中</th>
+                            <th th:text="#{common.actions}">操作</th>
+                        </tr></thead>
+                        <tbody id="glAccountBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 税区分タブ -->
+        <div class="tab-pane fade" id="tab-tax">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.settings.tab.tax}">税区分（日付つき）</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="glTaxAsOf" class="form-label mb-0 small" th:text="#{gl.tax.asOf}">基準日</label>
+                        <input type="date" id="glTaxAsOf" class="form-control form-control-sm" style="width: 160px;">
+                    </div>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.account.code}">コード</th>
+                            <th th:text="#{gl.tax.name}">名称</th>
+                            <th th:text="#{gl.tax.rate}">税率</th>
+                            <th th:text="#{gl.tax.nationalLocal}">国税/地方税</th>
+                            <th th:text="#{gl.tax.deductible}">控除割合</th>
+                            <th th:text="#{gl.tax.effectivePeriod}">有効期間</th>
+                            <th th:text="#{gl.tax.nextChange}">次の変更日</th>
+                        </tr></thead>
+                        <tbody id="glTaxBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 仕訳ひな形タブ -->
+        <div class="tab-pane fade" id="tab-template">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.settings.tab.template}">仕訳ひな形</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <input type="month" id="glTemplateMonth" class="form-control form-control-sm" style="width: 160px;">
+                        <button type="button" class="btn btn-sm btn-primary" id="btnGenRecurring" th:text="#{gl.template.generateMonthly}">今月のひな形から下書きを作る</button>
+                    </div>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.account.code}">コード</th>
+                            <th th:text="#{gl.tax.name}">名称</th>
+                            <th th:text="#{gl.template.summary}">既定摘要</th>
+                            <th th:text="#{gl.template.recurring}">毎月生成</th>
+                            <th th:text="#{gl.template.lines}">明細構成</th>
+                        </tr></thead>
+                        <tbody id="glTemplateBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- マスタ履歴タブ -->
+        <div class="tab-pane fade" id="tab-history">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span class="fw-bold" th:text="#{gl.settings.tab.history}">マスタ履歴（追記専用）</span>
+                    <select id="glHistoryType" class="form-select form-select-sm" style="width: 180px;">
+                        <option value="" th:text="#{common.all}">すべて</option>
+                        <option value="SETTING">SETTING</option>
+                        <option value="PERIOD">PERIOD</option>
+                        <option value="ACCOUNT">ACCOUNT</option>
+                        <option value="TAX_CODE">TAX_CODE</option>
+                    </select>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.history.changedAt}">日時</th>
+                            <th th:text="#{gl.history.type}">種別</th>
+                            <th th:text="#{gl.history.operation}">操作</th>
+                            <th th:text="#{gl.history.actor}">実行者</th>
+                            <th th:text="#{gl.common.reason}">理由</th>
+                            <th th:text="#{gl.history.diff}">変更前 → 変更後</th>
+                        </tr></thead>
+                        <tbody id="glHistoryBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 会計期間モーダル -->
+    <div class="modal fade" id="glPeriodModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{gl.period.modalTitle}">会計期間</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="perId">
+                    <div class="mb-2"><label class="form-label" th:text="#{gl.period.number}">期番号</label><input type="number" class="form-control" id="perNumber" min="1" required></div>
+                    <div class="mb-2"><label class="form-label" th:text="#{gl.period.name}">名称</label><input type="text" class="form-control" id="perName" maxlength="100" required></div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6"><label class="form-label" th:text="#{gl.period.startDate}">開始日</label><input type="date" class="form-control" id="perStart" required></div>
+                        <div class="col-6"><label class="form-label" th:text="#{gl.period.endDate}">終了日</label><input type="date" class="form-control" id="perEnd" required></div>
+                    </div>
+                    <div class="mb-2"><label class="form-label" th:text="#{gl.common.reason}">理由</label><input type="text" class="form-control" id="perReason" maxlength="500"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="btnSavePeriod" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 勘定科目モーダル -->
+    <div class="modal fade" id="glAccountModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{gl.account.modalTitle}">勘定科目</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="acctId">
+                    <div class="row g-2">
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.account.code}">コード</label><input type="text" class="form-control" id="acctCode" maxlength="20" required></div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.account.name}">科目名</label><input type="text" class="form-control" id="acctName" maxlength="100" required></div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.account.nameKana}">カナ</label><input type="text" class="form-control" id="acctKana" maxlength="100"></div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.account.category}">区分</label>
+                            <select class="form-select" id="acctCategory">
+                                <option value="ASSET">ASSET</option>
+                                <option value="LIABILITY">LIABILITY</option>
+                                <option value="EQUITY">EQUITY</option>
+                                <option value="REVENUE">REVENUE</option>
+                                <option value="EXPENSE">EXPENSE</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.account.displaySection}">表示区分</label>
+                            <select class="form-select" id="acctSection">
+                                <option value="CURRENT_ASSET">CURRENT_ASSET</option>
+                                <option value="FIXED_ASSET">FIXED_ASSET</option>
+                                <option value="DEFERRED_ASSET">DEFERRED_ASSET</option>
+                                <option value="CURRENT_LIABILITY">CURRENT_LIABILITY</option>
+                                <option value="FIXED_LIABILITY">FIXED_LIABILITY</option>
+                                <option value="EQUITY">EQUITY</option>
+                                <option value="REVENUE">REVENUE</option>
+                                <option value="COST_OF_SALES">COST_OF_SALES</option>
+                                <option value="SGA">SGA</option>
+                                <option value="NON_OPERATING_INCOME">NON_OPERATING_INCOME</option>
+                                <option value="NON_OPERATING_EXPENSE">NON_OPERATING_EXPENSE</option>
+                                <option value="EXTRAORDINARY_INCOME">EXTRAORDINARY_INCOME</option>
+                                <option value="EXTRAORDINARY_EXPENSE">EXTRAORDINARY_EXPENSE</option>
+                                <option value="INCOME_TAX">INCOME_TAX</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.account.normalBalance}">残高側</label>
+                            <select class="form-select" id="acctNormal">
+                                <option value="DEBIT">DEBIT</option>
+                                <option value="CREDIT">CREDIT</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{gl.account.subledgerType}">補助区分</label>
+                            <select class="form-select" id="acctSubledger">
+                                <option value="NONE">NONE</option>
+                                <option value="PARTNER">PARTNER</option>
+                                <option value="BANK_ACCOUNT">BANK_ACCOUNT</option>
+                                <option value="EMPLOYEE">EMPLOYEE</option>
+                                <option value="FIXED_ASSET">FIXED_ASSET</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.account.defaultTax}">既定税区分</label><input type="text" class="form-control" id="acctDefaultTax" maxlength="40"></div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.account.etaxCode}">e-Taxコード</label><input type="text" class="form-control" id="acctEtax" maxlength="20"></div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.account.detailType}">内訳明細書区分</label><input type="text" class="form-control" id="acctDetailType" maxlength="30"></div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.period.startDate}">有効開始日</label><input type="date" class="form-control" id="acctValidFrom"></div>
+                        <div class="col-md-4"><label class="form-label" th:text="#{gl.period.endDate}">有効終了日</label><input type="date" class="form-control" id="acctValidTo"></div>
+                        <div class="col-12"><label class="form-label" th:text="#{gl.common.reason}">変更理由</label><input type="text" class="form-control" id="acctReason" maxlength="500"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="btnSaveAccount" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-settings.js}"></script>
+</div>
+</body>
+</html>

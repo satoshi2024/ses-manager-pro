@@ -56,6 +56,11 @@ public class GlobalControllerAdvice {
             new NavRoute("/crm/opportunities", "/crm/opportunities"),
             new NavRoute("/email/template", "/email/template"),
             new NavRoute("/accounting/integration", "/accounting/integration"),
+            new NavRoute("/general-ledger/settings", "/general-ledger/settings"),
+            new NavRoute("/general-ledger/entries", "/general-ledger/entries"),
+            new NavRoute("/general-ledger/books", "/general-ledger/books"),
+            new NavRoute("/general-ledger/closing", "/general-ledger/closing"),
+            new NavRoute("/general-ledger", "/general-ledger/entries"),
             new NavRoute("/ai/evaluation", "/ai/evaluation"),
             new NavRoute("/ai/matching", "/ai/matching"),
             new NavRoute("/copilot", "/copilot"),
@@ -207,6 +212,17 @@ public class GlobalControllerAdvice {
     @org.springframework.beans.factory.annotation.Autowired
     private ObjectProvider<com.ses.service.security.BreakGlassService> breakGlassServiceProvider;
 
+    /** 自社向け会計帳簿スイッチ（#1566）。スライスでは未配線の場合OFF扱い。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<com.ses.config.gl.GeneralLedgerProperties> generalLedgerPropertiesProvider;
+
+    @ModelAttribute("generalLedgerEnabled")
+    public boolean generalLedgerEnabled() {
+        com.ses.config.gl.GeneralLedgerProperties props = generalLedgerPropertiesProvider == null
+                ? null : generalLedgerPropertiesProvider.getIfAvailable();
+        return props != null && props.isEnabled();
+    }
+
     /**
      * ログイン中ユーザーのロールがアクセス可能なメニューキー一覧
      * サイドバーのメニュー表示可否の判定に使用する。
@@ -217,6 +233,9 @@ public class GlobalControllerAdvice {
         List<String> menuKeys = resolveAllowedMenus(authentication);
         com.ses.config.feature.FeatureSwitches switches = featureSwitches();
         List<String> visible = switches == null ? menuKeys : switches.visibleMenuKeys(menuKeys);
+        if (!generalLedgerEnabled()) {
+            visible = visible.stream().filter(key -> !"general-ledger".equals(key)).toList();
+        }
         return filterBreakGlassMenus(authentication, request, filterBootstrapMenus(request, visible));
     }
 

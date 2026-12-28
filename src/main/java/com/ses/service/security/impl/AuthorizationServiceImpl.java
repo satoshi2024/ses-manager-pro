@@ -232,6 +232,10 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         if (actionKey.equals("contract.cost.view")) {
             return !ROLE_HR.equals(role);
         }
+        // 会計帳簿（AC-02 #1566）は管理者・マネージャーのみ（営業・HR・要員は403）。
+        if (actionKey.startsWith("general-ledger.")) {
+            return ROLE_MANAGER.equals(role);
+        }
         return true;
     }
 
