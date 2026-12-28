@@ -92,7 +92,9 @@ function loadWorkRecords(requestedPage) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            }
             $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.networkError') + '</td></tr>');
         }
     });

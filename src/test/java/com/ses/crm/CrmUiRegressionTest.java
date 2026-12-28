@@ -24,6 +24,9 @@ class CrmUiRegressionTest {
         assertTrue(js.contains("rollbackOpportunityCard") && js.contains("dataTransfer"));
         assertTrue(leadJs.contains("crm.lead.duplicateConfirmText")
                 && read("messages.properties").contains("crm.lead.duplicateConfirmText=自動統合は行いません"));
+        // #1555: 編集の状態選択肢に「転換済」を入れない（転換操作だけが付ける）。
+        assertTrue(leadJs.contains("current === '対応中' ? ['対応中', '破棄']"));
+        assertFalse(leadJs.contains("['対応中', '転換済', '破棄']"));
         assertTrue(kpi.contains("kpi-opportunity-forecast") && kpi.contains("kpi-stage-body"));
         assertTrue(kpiJs.contains("/api/crm/opportunities/kpi") && kpiJs.contains("proposalAmount"));
         assertTrue(leads.contains("lead-owner") && opportunities.contains("opportunity-owner"));

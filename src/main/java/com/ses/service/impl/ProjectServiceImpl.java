@@ -150,7 +150,8 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
     }
 
     /**
-     * 編集で空にした任意項目（単価下限・上限、募集人数）を NULL に戻す（#524）。
+     * 編集で空にした任意項目（単価下限・上限、募集人数、期間・勤務地・優先度・概要・備考）を
+     * NULL に戻す（#524・#1560）。
      * updateById は update-strategy: not_null で null を飛ばすため、明示送信された null だけを
      * 列指定の UpdateWrapper で書く。FieldStrategy.ALWAYS は疎な更新で他経路の値まで消すため使わない。
      */
@@ -174,6 +175,30 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         }
         if (present.contains("requiredCount") && dto.getRequiredCount() == null) {
             wrapper.set(Project::getRequiredCount, null);
+            clear = true;
+        }
+        if (present.contains("startDate") && dto.getStartDate() == null) {
+            wrapper.set(Project::getStartDate, null);
+            clear = true;
+        }
+        if (present.contains("endDate") && dto.getEndDate() == null) {
+            wrapper.set(Project::getEndDate, null);
+            clear = true;
+        }
+        if (present.contains("workLocation") && dto.getWorkLocation() == null) {
+            wrapper.set(Project::getWorkLocation, null);
+            clear = true;
+        }
+        if (present.contains("priority") && dto.getPriority() == null) {
+            wrapper.set(Project::getPriority, null);
+            clear = true;
+        }
+        if (present.contains("description") && dto.getDescription() == null) {
+            wrapper.set(Project::getDescription, null);
+            clear = true;
+        }
+        if (present.contains("remarks") && dto.getRemarks() == null) {
+            wrapper.set(Project::getRemarks, null);
             clear = true;
         }
         if (clear) {
