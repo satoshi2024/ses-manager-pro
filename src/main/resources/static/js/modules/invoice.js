@@ -374,7 +374,7 @@ function voidInvoice(id, invoiceNo) {
 
 function isGlEnabled() {
     const el = document.getElementById('invoicePageFlags');
-    return el ? el.dataset.glEnabled === 'true' : false;
+    return Boolean(el && el.dataset && el.dataset.glEnabled === 'true');
 }
 
 function isGlLedgerVisible() {
@@ -501,7 +501,9 @@ function bpTaxSummaryHtml(bp) {
         : `<span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.transitional', [Math.round(Number(bp.deductibleRatio || 0) * 100)], '経過' + Math.round(Number(bp.deductibleRatio || 0) * 100) + '%'))}</span>`;
     const bearBadge = bp.companyBearsPaymentFlag === 0
         ? ` <span class="badge bg-light text-muted">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.excluded', '支払外'))}</span>` : '';
-    return `税￥${tax} / 計￥${gross}<br>${invBadge}${bearBadge}`;
+    const taxLabel = SES.escapeHtml(SES.i18n.t('invoice.bpTax.summaryTax', '税'));
+    const totalLabel = SES.escapeHtml(SES.i18n.t('invoice.bpTax.summaryTotal', '計'));
+    return `${taxLabel}￥${tax} / ${totalLabel}￥${gross}<br>${invBadge}${bearBadge}`;
 }
 
 function openBpTaxModal(id) {

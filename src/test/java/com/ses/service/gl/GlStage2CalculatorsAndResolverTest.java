@@ -8,6 +8,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** #1570 / #1571 / #1572 の日付判定・経過措置計算・帳簿のみ特例の境界単体テスト。 */
 class GlStage2CalculatorsAndResolverTest {
@@ -130,5 +131,13 @@ class GlStage2CalculatorsAndResolverTest {
         assertThat(GlExpenseTaxResolver.resolve("PUR_FOOD_INV", "NONE", 0,
                 new BigDecimal("10000"), LocalDate.of(2027, 4, 1), true).effectiveTaxCode())
                 .isEqualTo("PUR_FOOD_NO_INV");
+
+        // 低2: 未定義の軽減8%（登録なし）は10%へ推測変換せず例外で停止させる
+        assertThatThrownBy(() -> GlExpenseTaxResolver.resolve("PUR_8_REDUCED", "NONE", 0,
+                new BigDecimal("15000"), LocalDate.of(2026, 10, 15), false))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GlExpenseTaxResolver.resolve("PUR_NEWSPAPER_8", "NONE", 0,
+                new BigDecimal("15000"), LocalDate.of(2026, 10, 15), false))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

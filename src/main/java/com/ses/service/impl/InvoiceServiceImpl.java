@@ -528,6 +528,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     remainder.setPaidDate(payment.getPaidDate());
                     remainder.setAmount(amount.subtract(movedAmount));
                     remainder.setFee(fee.subtract(movedFee));
+                    remainder.setTransferSourcePaymentId(payment.getId());
                     remainder.setRemarks(appendPaymentNote(payment.getRemarks(),
                             "全額返還後の再請求へ一部振替した残額（振替先: "
                                     + newInvoice.getInvoiceNo() + "）"));
@@ -538,6 +539,21 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                             .set("amount", movedAmount)
                             .set("fee", movedFee)
                             .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
+                }
+                // #1570 高2: 自動仕訳へ請求書間の入金振替を記録する（スイッチOFF時はno-op）
+                if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
+                    String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+                    String payload = "{\"paymentId\":" + payment.getId()
+                            + ",\"oldInvoiceId\":" + original.getId()
+                            + ",\"newInvoiceId\":" + newInvoice.getId()
+                            + ",\"amount\":\"" + moveValue.toPlainString() + "\""
+                            + ",\"transferDate\":\"" + (payment.getPaidDate() == null ? "" : payment.getPaidDate()) + "\"}";
+                    glAutoPostingService.enqueue(tenantId, newInvoice.getLegalEntityId(),
+                            com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER,
+                            newInvoice.getId(),
+                            "XFER:" + payment.getId() + ":" + original.getId(),
+                            payment.getPaidDate(), payload,
+                            com.ses.common.util.SecurityUtils.currentUserId());
                 }
                 if (bankDepositMapper != null) {
                     bankDepositMapper.update(null,

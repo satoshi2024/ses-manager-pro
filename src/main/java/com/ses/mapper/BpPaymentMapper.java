@@ -29,6 +29,11 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
             + " WHERE b.id = #{id} AND b.deleted_flag = 0")
     BpPayment selectByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
+    /** BP税確定更新用: 現在tenantのBP支払だけをFOR UPDATEで1件取得する（他tenant行の更新防止）。 */
+    @Select("SELECT b.* FROM t_bp_payment b" + TENANT_OWNERSHIP_JOIN
+            + " WHERE b.id = #{id} AND b.deleted_flag = 0 FOR UPDATE")
+    BpPayment selectByIdForTenantForUpdate(@Param("id") Long id, @Param("tenantId") String tenantId);
+
     /**
      * 会計・支払連携の送信候補: 現在tenantの送信可能なBP支払（新しい順）。
      * 「支払済」も候補に出す（#1178。先に支払済みにした分の後送り用）。ただし送信済みの

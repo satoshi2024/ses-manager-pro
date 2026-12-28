@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS t_invoice_payment (
   cancelled_at    DATETIME(3),
   cancelled_by    BIGINT,
   cancel_reason   VARCHAR(500),
+  transfer_source_payment_id BIGINT,
   created_by      BIGINT,
   created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP

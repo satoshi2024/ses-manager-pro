@@ -98,7 +98,11 @@ public final class GlExpenseTaxResolver {
                 && amt.compareTo(SMALL_AMOUNT_LIMIT) < 0) {
             return new Resolution(invTax, REASON_SMALL_AMOUNT, true, "帳簿のみ保存特例（少額特例・1万円未満）");
         }
-        // 4. 登録番号なし・特例対象外 → 取引日基準の経過措置
+        // 4. 登録番号なし・特例対象外 → 取引日基準の経過措置（未定義の軽減8%区分は10%へ推測変換せず停止させる）
+        if (isReduced8) {
+            throw new IllegalArgumentException(
+                    "軽減税率8%（" + baseTax + "）で適格請求書登録番号が無い場合は自動換算できません。飲食料品区分または登録番号を確認してください");
+        }
         return new Resolution(noInvTax, REASON_NONE, false, null);
     }
 }

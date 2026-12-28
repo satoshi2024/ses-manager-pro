@@ -375,6 +375,55 @@ public class GlEntryServiceImpl implements GlEntryService {
     }
 
     @Override
+    public List<GlEntry> findActiveEntriesBySourceEvent(String tenantId, Long legalEntityId,
+                                                        String sourceType, String sourceEvent) {
+        if (sourceEvent == null || sourceEvent.isBlank()) {
+            return List.of();
+        }
+        List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .eq(GlEntry::getLegalEntityId, legalEntityId)
+                .eq(GlEntry::getSourceType, sourceType)
+                .eq(GlEntry::getSourceEvent, sourceEvent)
+                .ne(GlEntry::getEntryType, "REVERSAL")
+                .orderByDesc(GlEntry::getId));
+        return filterUnreversed(tenantId, entries);
+    }
+
+    @Override
+    public List<GlEntry> findActiveEntriesBySourceEventPrefix(String tenantId, Long legalEntityId,
+                                                              String sourceType, String sourceEventPrefix) {
+        if (sourceEventPrefix == null || sourceEventPrefix.isBlank()) {
+            return List.of();
+        }
+        List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .eq(GlEntry::getLegalEntityId, legalEntityId)
+                .eq(GlEntry::getSourceType, sourceType)
+                .likeRight(GlEntry::getSourceEvent, sourceEventPrefix)
+                .ne(GlEntry::getEntryType, "REVERSAL")
+                .orderByDesc(GlEntry::getId));
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        // LIKE ワイルドカード衝突を防ぐため Java 側でも接頭辞完全一致を確認する
+        List<GlEntry> exact = entries.stream()
+                .filter(e -> e.getSourceEvent() != null && e.getSourceEvent().startsWith(sourceEventPrefix))
+                .toList();
+        return filterUnreversed(tenantId, exact);
+    }
+
+    private List<GlEntry> filterUnreversed(String tenantId, List<GlEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = entries.stream().map(GlEntry::getId).toList();
+        List<Long> reversed = entryMapper.selectReversedTargetIdsForUpdate(tenantId, ids);
+        Set<Long> reversedSet = reversed == null ? Set.of() : new HashSet<>(reversed);
+        return entries.stream().filter(e -> !reversedSet.contains(e.getId())).toList();
+    }
+
+    @Override
     public EntryView getEntry(Long entryId) {
         String tenantId = scopeService.requireTenantId();
         GlEntry entry = entryMapper.selectById(entryId);

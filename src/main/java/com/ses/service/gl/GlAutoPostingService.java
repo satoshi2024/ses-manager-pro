@@ -1,10 +1,16 @@
 package com.ses.service.gl;
 
 import com.ses.dto.gl.GlAutoPostingDtos.BackfillResult;
+import com.ses.dto.gl.GlAutoPostingDtos.BpPaymentTaxUpdateRequest;
+import com.ses.dto.gl.GlAutoPostingDtos.ExpenseAccountingConfirmRequest;
+import com.ses.dto.gl.GlAutoPostingDtos.ExpenseCategorySaveRequest;
 import com.ses.dto.gl.GlAutoPostingDtos.FreeeSalesDateDiffView;
 import com.ses.dto.gl.GlAutoPostingDtos.PostingRequestView;
 import com.ses.dto.gl.GlAutoPostingDtos.PostingRuleUpdateRequest;
 import com.ses.dto.gl.GlAutoPostingDtos.PostingRuleView;
+import com.ses.entity.BpPayment;
+import com.ses.entity.ExpenseRequest;
+import com.ses.entity.gl.GlExpenseCategory;
 import com.ses.entity.gl.GlPostingRequest;
 
 import java.time.LocalDate;
@@ -16,6 +22,7 @@ public interface GlAutoPostingService {
     String SRC_INVOICE = "INVOICE";
     String SRC_INVOICE_RETURN = "INVOICE_RETURN";
     String SRC_INVOICE_PAYMENT = "INVOICE_PAYMENT";
+    String SRC_INVOICE_PAYMENT_TRANSFER = "INVOICE_PAYMENT_TRANSFER";
     String SRC_BP_PAYMENT = "BP_PAYMENT";
     String SRC_EXPENSE_REQUEST = "EXPENSE_REQUEST";
 
@@ -24,14 +31,17 @@ public interface GlAutoPostingService {
     String EVT_INVOICE_RETURN_SENT = "INVOICE_RETURN_SENT";
     String EVT_INVOICE_PAYMENT_RECEIVED = "INVOICE_PAYMENT_RECEIVED";
     String EVT_INVOICE_PAYMENT_CANCELLED = "INVOICE_PAYMENT_CANCELLED";
+    String EVT_INVOICE_PAYMENT_TRANSFERRED = "INVOICE_PAYMENT_TRANSFERRED";
 
     String EVT_BP_ACCRUED = "BP_PAYMENT_ACCRUED";
     String EVT_BP_ACCRUAL_CANCELLED = "BP_PAYMENT_ACCRUAL_CANCELLED";
+    String EVT_BP_ACCRUAL_REPLACE = "BP_PAYMENT_ACCRUAL_REPLACE";
     String EVT_BP_PAID = "BP_PAYMENT_PAID";
     String EVT_BP_PAID_CANCELLED = "BP_PAYMENT_PAID_CANCELLED";
 
     String EVT_EXPENSE_APPROVED = "EXPENSE_APPROVED";
     String EVT_EXPENSE_APPROVAL_CANCELLED = "EXPENSE_APPROVAL_CANCELLED";
+    String EVT_EXPENSE_APPROVAL_REPLACE = "EXPENSE_APPROVAL_REPLACE";
     String EVT_EXPENSE_PAID = "EXPENSE_PAID";
     String EVT_EXPENSE_PAID_CANCELLED = "EXPENSE_PAID_CANCELLED";
 
@@ -69,4 +79,13 @@ public interface GlAutoPostingService {
 
     /** スイッチON時に freee 送信日付として使う計上日を解決（失敗・OFF時は null を返し呼び出し側で issuedDate を維持）。 */
     LocalDate resolveFreeeSalesIssueDateIfEnabled(com.ses.entity.Invoice invoice);
+
+    /** BP支払の税額・登録状況・自社支払フラグ・支払口座/手数料を確定更新し、自動仕訳を原子的に差し替える（#1571）。 */
+    BpPayment updateBpPaymentTax(Long id, BpPaymentTaxUpdateRequest req);
+
+    /** 経費種別と勘定科目の対応マスタを追加する（#1572）。 */
+    GlExpenseCategory createExpenseCategory(ExpenseCategorySaveRequest req);
+
+    /** 経費の会計情報を確定更新し、計上済み仕訳があれば原子的に差し替える（#1572）。 */
+    ExpenseRequest confirmExpenseAccounting(Long id, ExpenseAccountingConfirmRequest req);
 }

@@ -6,8 +6,10 @@ import com.ses.entity.Engineer;
 import com.ses.entity.ExpenseAccountingJob;
 import com.ses.entity.ExpenseRequest;
 import com.ses.entity.gl.GlPostingRequest;
+import com.ses.entity.gl.GlSetting;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.gl.GlPostingRequestMapper;
+import com.ses.mapper.gl.GlSettingMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.expense.ExpenseAccountingSender;
 import com.ses.service.gl.GlAutoPostingService;
@@ -15,6 +17,7 @@ import com.ses.service.gl.GlEntryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -30,6 +33,7 @@ public class LedgerExpenseAccountingSender implements ExpenseAccountingSender {
     private final GeneralLedgerProperties generalLedgerProperties;
     private final GlAutoPostingService glAutoPostingService;
     private final GlPostingRequestMapper postingRequestMapper;
+    private final GlSettingMapper settingMapper;
     private final GlEntryService glEntryService;
     private final EngineerMapper engineerMapper;
 
@@ -51,6 +55,16 @@ public class LedgerExpenseAccountingSender implements ExpenseAccountingSender {
         Long entityId = eng == null ? null : eng.getLegalEntityId();
         if (entityId == null) {
             return new SendResult(false, null, "LEGAL_ENTITY_MISSING");
+        }
+
+        // 自動仕訳開始日より前の経費は対象外として完了扱い（支払済へ進める。中6）
+        GlSetting setting = settingMapper.selectLatest(tenantId, entityId);
+        if (setting != null && expense.getExpenseDate() != null) {
+            LocalDate start = setting.getAutoPostingStartDate() != null
+                    ? setting.getAutoPostingStartDate() : setting.getBookkeepingStartDate();
+            if (start != null && expense.getExpenseDate().isBefore(start)) {
+                return new SendResult(true, "GL-OUT-OF-SCOPE", null);
+            }
         }
 
         // 既に確定仕訳が作られている場合はそのまま成功（二重計上防止）
@@ -85,8 +99,11 @@ public class LedgerExpenseAccountingSender implements ExpenseAccountingSender {
         }
         return switch (latest.getStatus()) {
             case "POSTED" -> new SendResult(true, "GL-" + latest.getEntryId(), null);
-            case "PENDING", "PROCESSING" -> new SendResult(false, null, PENDING);
-            case "STOPPED" -> new SendResult(false, null, "GL_POSTING_STOPPED");
+            // STOPPED は試行回数を消費しない PENDING とし、管理者が科目・設定を直して仕訳作成したら完了させる（中6）
+            case "PENDING", "PROCESSING", "STOPPED" -> new SendResult(false, null, PENDING);
+            case "SKIPPED" -> "BEFORE_START_DATE".equals(latest.getReasonCode())
+                    ? new SendResult(true, "GL-OUT-OF-SCOPE", null)
+                    : new SendResult(false, null, "GL_POSTING_" + latest.getStatus());
             default -> new SendResult(false, null, "GL_POSTING_" + latest.getStatus());
         };
     }

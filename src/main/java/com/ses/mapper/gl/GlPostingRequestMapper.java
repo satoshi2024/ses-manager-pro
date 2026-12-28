@@ -5,6 +5,7 @@ import com.ses.entity.gl.GlPostingRequest;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -56,4 +57,19 @@ public interface GlPostingRequestMapper extends BaseMapper<GlPostingRequest> {
     List<GlPostingRequest> selectRecentByEntity(@Param("tenantId") String tenantId,
                                                 @Param("legalEntityId") Long legalEntityId,
                                                 @Param("limit") int limit);
+
+    /** 処理途中でプロセスが停止した PROCESSING 行を PENDING へ戻す（中1）。 */
+    @Update("UPDATE t_gl_posting_request SET status = 'PENDING', updated_at = #{now} "
+            + "WHERE tenant_id = #{tenantId} AND status = 'PROCESSING' AND updated_at < #{cutoff}")
+    int recoverStaleProcessing(@Param("tenantId") String tenantId,
+                               @Param("cutoff") LocalDateTime cutoff,
+                               @Param("now") LocalDateTime now);
+
+    /** 法人未確定（legal_entity_id IS NULL）の行も管理者が確認できるよう含めて取得する（中2）。 */
+    @Select("SELECT * FROM t_gl_posting_request "
+            + "WHERE tenant_id = #{tenantId} AND (legal_entity_id = #{legalEntityId} OR legal_entity_id IS NULL) "
+            + "ORDER BY id DESC LIMIT #{limit}")
+    List<GlPostingRequest> selectRecentByEntityIncludingUnassigned(@Param("tenantId") String tenantId,
+                                                                   @Param("legalEntityId") Long legalEntityId,
+                                                                   @Param("limit") int limit);
 }

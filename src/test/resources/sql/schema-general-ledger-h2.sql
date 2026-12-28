@@ -319,7 +319,7 @@ CREATE TABLE IF NOT EXISTS t_gl_period_event (
 CREATE TABLE IF NOT EXISTS t_gl_auto_journal_pending (
     id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
     tenant_id       VARCHAR(100) NOT NULL,
-    legal_entity_id BIGINT       NOT NULL,
+    legal_entity_id BIGINT       NULL,
     work_month      VARCHAR(7)   NOT NULL,
     source_type     VARCHAR(40)  NOT NULL,
     source_id       BIGINT       NOT NULL,
@@ -496,7 +496,7 @@ CREATE TABLE IF NOT EXISTS m_gl_posting_rule (
 CREATE TABLE IF NOT EXISTS t_gl_posting_request (
     id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
     tenant_id        VARCHAR(100) NOT NULL,
-    legal_entity_id  BIGINT       NOT NULL,
+    legal_entity_id  BIGINT       NULL,
     source_type      VARCHAR(40)  NOT NULL,
     source_id        BIGINT       NOT NULL,
     source_event     VARCHAR(40)  NOT NULL,

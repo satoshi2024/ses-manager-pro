@@ -157,7 +157,7 @@ class ApprovalTargetAdapterTest {
 
         adapter.applyApproved(request);
 
-        verify(service).changeBpPaymentStatus(15L, "支払済", LocalDate.of(2026, 8, 2));
+        verify(service).changeBpPaymentStatus(15L, "支払済", LocalDate.of(2026, 8, 2), null, null);
     }
 
     @Test

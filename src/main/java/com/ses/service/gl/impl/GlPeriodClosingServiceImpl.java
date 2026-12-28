@@ -510,7 +510,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         LambdaQueryWrapper<GlAutoJournalPending> q = new LambdaQueryWrapper<GlAutoJournalPending>()
                 .eq(GlAutoJournalPending::getTenantId, tenantId)
-                .eq(GlAutoJournalPending::getLegalEntityId, entityId)
+                .and(w -> {
+                    w.eq(GlAutoJournalPending::getLegalEntityId, entityId);
+                    if (scopeService.isAdmin()) {
+                        w.or().isNull(GlAutoJournalPending::getLegalEntityId);
+                    }
+                })
                 .orderByDesc(GlAutoJournalPending::getCreatedAt)
                 .orderByDesc(GlAutoJournalPending::getId);
         if (workMonth != null && !workMonth.isBlank()) {
@@ -527,7 +532,13 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         if (pending == null) {
             throw BusinessException.of(404, "error.gl.pending.notFound");
         }
-        scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        if (pending.getLegalEntityId() == null) {
+            if (!scopeService.isAdmin()) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        } else {
+            scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        }
         if (!"PENDING".equals(pending.getStatus())) {
             throw BusinessException.of(409, "error.gl.pending.alreadyResolved");
         }

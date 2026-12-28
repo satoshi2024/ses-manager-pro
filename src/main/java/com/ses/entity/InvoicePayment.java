@@ -32,6 +32,8 @@ public class InvoicePayment {
     private LocalDateTime cancelledAt;
     private Long cancelledBy;
     private String cancelReason;
+    /** 一部振替時の元入金ID（過去分一括作成の二重計上防止、V289）。 */
+    private Long transferSourcePaymentId;
     @TableField(fill = FieldFill.INSERT)
     private Long createdBy;
     private LocalDateTime createdAt;

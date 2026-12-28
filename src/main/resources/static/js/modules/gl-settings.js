@@ -393,6 +393,36 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    function expenseTaxCodeLabel(code) {
+        if (!code) return '—';
+        const map = {
+            PUR_10_INV: ['expense.taxCode.pur10Inv', '10% 適格請求書あり'],
+            PUR_10_NO_INV: ['expense.taxCode.pur10NoInv', '10% 経過措置'],
+            PUR_FOOD_INV: ['expense.taxCode.purFoodInv', '飲食料品 軽減'],
+            PUR_FOOD_NO_INV: ['expense.taxCode.purFoodNoInv', '飲食料品 軽減・登録なし'],
+            PUR_8_REDUCED: ['expense.taxCode.pur8Reduced', '8% 軽減税率'],
+            PUR_NEWSPAPER_8: ['expense.taxCode.purNewspaper8', '新聞 8%'],
+            NON_TAXABLE: ['expense.taxCode.nonTaxable', '非課税'],
+            OUT_OF_SCOPE: ['expense.taxCode.outOfScope', '不課税・対象外']
+        };
+        const entry = map[code];
+        return entry ? SES.i18n.t(entry[0], entry[1]) : code;
+    }
+
+    function expenseLedgerOnlyLabel(reason) {
+        const key = reason || 'NONE';
+        const map = {
+            NONE: ['expense.ledgerOnly.none', '適用なし'],
+            PUBLIC_TRANSIT: ['expense.ledgerOnly.publicTransit', '公共交通機関（3万円未満）'],
+            SMALL_AMOUNT: ['expense.ledgerOnly.smallAmount', '少額特例（1万円未満）'],
+            BUSINESS_TRIP: ['expense.ledgerOnly.businessTrip', '出張旅費等特例'],
+            COMMUTE: ['expense.ledgerOnly.commute', '通勤手当特例'],
+            VENDING: ['expense.ledgerOnly.vending', '自動販売機等（3万円未満）']
+        };
+        const entry = map[key];
+        return entry ? SES.i18n.t(entry[0], entry[1]) : key;
+    }
+
     function loadExpenseCategories() {
         GL.api('/api/general-ledger/expense-categories?legalEntityId=' + entityId).then(function (list) {
             const $b = $('#glExpenseCatBody').empty();
@@ -404,8 +434,8 @@ $(function () {
                 $b.append('<tr><td><code>' + GL.esc(c.categoryCode) + '</code></td>'
                     + '<td>' + GL.esc(c.name) + '</td>'
                     + '<td><code>' + GL.esc(c.accountCode) + '</code></td>'
-                    + '<td>' + GL.esc(c.defaultTaxCode || '—') + '</td>'
-                    + '<td class="small">' + GL.esc(c.defaultLedgerOnlyReason || 'NONE') + '</td></tr>');
+                    + '<td>' + GL.esc(expenseTaxCodeLabel(c.defaultTaxCode)) + '</td>'
+                    + '<td class="small">' + GL.esc(expenseLedgerOnlyLabel(c.defaultLedgerOnlyReason)) + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }

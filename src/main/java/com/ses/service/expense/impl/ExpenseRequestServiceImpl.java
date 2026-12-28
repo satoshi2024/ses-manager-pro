@@ -87,6 +87,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.MonthlyClosingService monthlyClosingService;
 
+    /** 振込元口座の法人所属検証（スイッチON時のみ使用）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
+
     /** 学習計画費用の由来判定（計画側の expense_request_id 参照、#645）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LearningPlanMapper learningPlanMapper;
@@ -545,7 +549,14 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             if (glPeriodClosingService != null) {
                 String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
                 Engineer eng = expense.getEngineerId() == null ? null : engineerMapper.selectByIdForTenant(expense.getEngineerId(), tenantId);
-                glPeriodClosingService.assertMonthOpenIfEnabled(tenantId, eng == null ? null : eng.getLegalEntityId(), effectivePaidDate);
+                Long entityId = eng == null ? null : eng.getLegalEntityId();
+                glPeriodClosingService.assertMonthOpenIfEnabled(tenantId, entityId, effectivePaidDate);
+                if (bankAccountId != null && issuerBankAccountMapper != null) {
+                    com.ses.entity.IssuerBankAccount ba = issuerBankAccountMapper.selectById(bankAccountId);
+                    if (ba == null || !Objects.equals(entityId, ba.getLegalEntityId())) {
+                        throw BusinessException.of(400, "error.gl.bankAccount.invalid");
+                    }
+                }
             }
         } else {
             assertOpenForExpenseDate(expense.getExpenseDate());

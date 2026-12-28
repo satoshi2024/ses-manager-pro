@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.gl.GeneralLedgerProperties;
 import com.ses.dto.gl.GlAutoPostingDtos.BackfillResult;
+import com.ses.dto.gl.GlAutoPostingDtos.BpPaymentTaxUpdateRequest;
+import com.ses.dto.gl.GlAutoPostingDtos.ExpenseAccountingConfirmRequest;
+import com.ses.dto.gl.GlAutoPostingDtos.ExpenseCategorySaveRequest;
 import com.ses.dto.gl.GlAutoPostingDtos.FreeeSalesDateDiffView;
 import com.ses.dto.gl.GlAutoPostingDtos.PostingRequestView;
 import com.ses.dto.gl.GlAutoPostingDtos.PostingRuleUpdateRequest;
@@ -44,6 +47,7 @@ import com.ses.mapper.IssuerBankAccountMapper;
 import com.ses.mapper.WorkRecordMapper;
 import com.ses.mapper.gl.GlAccountMapper;
 import com.ses.mapper.gl.GlAutoJournalPendingMapper;
+import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlExpenseCategoryMapper;
 import com.ses.mapper.gl.GlPostingRequestMapper;
 import com.ses.mapper.gl.GlPostingRuleMapper;
@@ -55,6 +59,7 @@ import com.ses.service.gl.GlEntryService;
 import com.ses.service.gl.GlExpenseTaxResolver;
 import com.ses.service.gl.GlFoundationService;
 import com.ses.service.gl.GlMasterHistoryService;
+import com.ses.service.gl.GlPeriodClosingService;
 import com.ses.service.gl.GlRevenueDateResolver;
 import com.ses.service.gl.GlScopeService;
 import com.ses.service.gl.GlTaxCalculator;
@@ -107,10 +112,12 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     private final GlScopeService scopeService;
     private final GlFoundationService foundationService;
     private final GlEntryService entryService;
+    private final GlPeriodClosingService closingService;
     private final GlRevenueDateResolver revenueDateResolver;
     private final GlMasterHistoryService historyService;
     private final GlSettingMapper settingMapper;
     private final GlAccountMapper accountMapper;
+    private final GlEntryMapper entryMapper;
     private final GlPostingRuleMapper ruleMapper;
     private final GlPostingRequestMapper requestMapper;
     private final GlAutoJournalPendingMapper pendingMapper;
@@ -146,12 +153,25 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         }
         try {
             Long entityId = legalEntityId != null ? legalEntityId : resolveLegalEntityForSource(tenantId, sourceType, sourceId);
-            if (entityId == null) {
-                log.warn("[自動仕訳] 法人が未確定のため依頼を保留記録します: type={} id={} event={}",
-                        sourceType, sourceId, sourceEvent);
-                return null;
-            }
             LocalDate refDate = dateHint != null ? dateHint : LocalDate.now(clock);
+            // 低1: 通常請求書は発行日ではなく役務提供基準の売上計上日で開始日判定を行う
+            if (SRC_INVOICE.equals(sourceType)) {
+                Invoice inv = invoiceMapper.selectById(sourceId);
+                if (inv != null && !"RETURN".equals(inv.getInvoiceType())) {
+                    GlRevenueDateResolver.Resolution dr = revenueDateResolver.resolveInvoiceDate(inv, tenantId);
+                    if (dr.ok()) {
+                        refDate = dr.date();
+                    }
+                }
+            }
+            if (entityId == null) {
+                // 中2: 法人が未確定でも止まった依頼・止まった一覧に必ず理由を残す
+                log.warn("[自動仕訳] 法人が未確定のため依頼を停止記録します: type={} id={} event={}",
+                        sourceType, sourceId, sourceEvent);
+                return recordStoppedOnEnqueue(tenantId, null, sourceType, sourceId, sourceEvent,
+                        refDate, payloadJson, actorId, "LEGAL_ENTITY_MISSING",
+                        "法人が未確定のため自動仕訳を作成できません。組織・契約の法人設定を確認してください", false);
+            }
             if (isBeforeAutoPostingStart(tenantId, entityId, refDate)) {
                 return null;
             }
@@ -164,7 +184,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             req.setSourceEvent(sourceEvent);
             req.setEventSeq(nextSeq);
             req.setWorkMonth(YearMonth.from(refDate).toString());
-            req.setTransactionDate(dateHint);
+            req.setTransactionDate(refDate);
             req.setPayloadJson(payloadJson);
             req.setStatus("PENDING");
             req.setAttemptCount(0);
@@ -193,11 +213,67 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             }
             return reqId;
         } catch (RuntimeException ex) {
-            // 自動仕訳の依頼作成の失敗で業務処理を絶対に失敗させない
+            // 自動仕訳の依頼作成の失敗で業務処理を絶対に失敗させない。ただし止まった一覧へ痕跡を残す（中2）
             log.warn("[自動仕訳] 依頼登録に失敗しました（業務処理は継続）: type={} id={} event={} err={}",
                     sourceType, sourceId, sourceEvent, ex.getMessage());
+            LocalDate fallbackDate = dateHint != null ? dateHint : LocalDate.now(clock);
+            recordStoppedOnEnqueue(tenantId, legalEntityId, sourceType, sourceId, sourceEvent,
+                    fallbackDate, payloadJson, actorId, "GL_ENQUEUE_ERROR",
+                    "自動仕訳の依頼登録に失敗しました。設定・ログを確認して再実行してください", true);
             return null;
         }
+    }
+
+    private Long recordStoppedOnEnqueue(String tenantId, Long entityId, String sourceType, Long sourceId,
+                                        String sourceEvent, LocalDate refDate, String payloadJson, Long actorId,
+                                        String reasonCode, String reasonMessage, boolean separateTx) {
+        Runnable writer = () -> {
+            LocalDateTime now = LocalDateTime.now(clock);
+            int nextSeq = requestMapper.selectMaxSeq(tenantId, sourceType, sourceId, sourceEvent) + 1;
+            GlPostingRequest req = new GlPostingRequest();
+            req.setTenantId(tenantId);
+            req.setLegalEntityId(entityId);
+            req.setSourceType(sourceType);
+            req.setSourceId(sourceId);
+            req.setSourceEvent(sourceEvent);
+            req.setEventSeq(nextSeq);
+            req.setWorkMonth(YearMonth.from(refDate).toString());
+            req.setTransactionDate(refDate);
+            req.setPayloadJson(payloadJson);
+            req.setStatus("STOPPED");
+            req.setReasonCode(reasonCode);
+            req.setReasonMessage(reasonMessage);
+            req.setAttemptCount(0);
+            req.setCreatedBy(actorId);
+            req.setCreatedAt(now);
+            req.setUpdatedAt(now);
+            requestMapper.insert(req);
+
+            GlAutoJournalPending p = new GlAutoJournalPending();
+            p.setTenantId(tenantId);
+            p.setLegalEntityId(entityId);
+            p.setWorkMonth(YearMonth.from(refDate).toString());
+            p.setSourceType(sourceType);
+            p.setSourceId(sourceId);
+            p.setSourceEvent(sourceEvent);
+            p.setPostingRequestId(req.getId());
+            p.setReasonCode(reasonCode);
+            p.setReasonMessage(reasonMessage);
+            p.setStatus("PENDING");
+            p.setCreatedAt(now);
+            pendingMapper.insert(p);
+        };
+        try {
+            if (separateTx) {
+                requiresNewTx().executeWithoutResult(st -> writer.run());
+            } else {
+                writer.run();
+            }
+        } catch (RuntimeException secondary) {
+            log.warn("[自動仕訳] 停止記録の保存にも失敗しました（業務処理は継続）: type={} id={} event={} err={}",
+                    sourceType, sourceId, sourceEvent, secondary.getMessage());
+        }
+        return null;
     }
 
     @Override
@@ -214,17 +290,28 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 return null;
             }
             int attempts = (req.getAttemptCount() == null ? 0 : req.getAttemptCount()) + 1;
+            Long resolvedEntity = req.getLegalEntityId();
+            if (resolvedEntity == null) {
+                resolvedEntity = resolveLegalEntityForSource(req.getTenantId(), req.getSourceType(), req.getSourceId());
+            }
             requestMapper.update(null, new UpdateWrapper<GlPostingRequest>()
                     .eq("id", requestId)
                     .in("status", "PENDING", "STOPPED")
                     .set("status", "PROCESSING")
+                    .set(resolvedEntity != null, "legal_entity_id", resolvedEntity)
                     .set("attempt_count", attempts)
                     .set("updated_at", LocalDateTime.now(clock)));
+            req.setLegalEntityId(resolvedEntity);
             req.setStatus("PROCESSING");
             req.setAttemptCount(attempts);
             return req;
         });
         if (claimed == null) {
+            return requestMapper.selectById(requestId);
+        }
+        if (claimed.getLegalEntityId() == null) {
+            requiresNewTx().executeWithoutResult(st -> applyStopped(claimed, "LEGAL_ENTITY_MISSING",
+                    "法人が未確定のため自動仕訳を作成できません。組織・契約の法人設定を確認してください"));
             return requestMapper.selectById(requestId);
         }
 
@@ -257,8 +344,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         if (!properties.isEnabled()) {
             return 0;
         }
+        LocalDateTime now = LocalDateTime.now(clock);
+        // 中1: 処理途中でプロセスが停止して残った PROCESSING 行（15分以上更新なし）を PENDING へ戻す
+        int recovered = requestMapper.recoverStaleProcessing(tenantId, now.minusMinutes(15), now);
+        if (recovered > 0) {
+            log.warn("[自動仕訳] 滞留していた PROCESSING 依頼を PENDING へ復旧しました: tenant={} count={}", tenantId, recovered);
+        }
         List<GlPostingRequest> due = requestMapper.selectDuePending(
-                tenantId, LocalDateTime.now(clock), Math.min(Math.max(limit, 1), 200));
+                tenantId, now, Math.min(Math.max(limit, 1), 200));
         int processed = 0;
         for (GlPostingRequest req : due) {
             GlPostingRequest after = dispatchRequest(req.getId());
@@ -276,7 +369,13 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         if (req == null || !Objects.equals(tenantId, req.getTenantId())) {
             throw BusinessException.of(404, "error.gl.postingRequest.notFound");
         }
-        scopeService.assertEntityAccess(req.getTenantId(), req.getLegalEntityId());
+        if (req.getLegalEntityId() == null) {
+            if (!scopeService.isAdmin()) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        } else {
+            scopeService.assertEntityAccess(req.getTenantId(), req.getLegalEntityId());
+        }
         GlPostingRequest after = dispatchRequest(requestId);
         return toRequestView(after == null ? req : after);
     }
@@ -288,7 +387,13 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         if (pending == null || !Objects.equals(tenantId, pending.getTenantId())) {
             throw BusinessException.of(404, "error.gl.pending.notFound");
         }
-        scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        if (pending.getLegalEntityId() == null) {
+            if (!scopeService.isAdmin()) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        } else {
+            scopeService.assertEntityAccess(pending.getTenantId(), pending.getLegalEntityId());
+        }
         if (pending.getPostingRequestId() == null) {
             throw BusinessException.of(400, "error.gl.pending.notRetryable");
         }
@@ -300,8 +405,10 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         int capped = Math.min(Math.max(limit, 1), 500);
-        return requestMapper.selectRecentByEntity(tenantId, entityId, capped)
-                .stream().map(this::toRequestView).toList();
+        List<GlPostingRequest> rows = scopeService.isAdmin()
+                ? requestMapper.selectRecentByEntityIncludingUnassigned(tenantId, entityId, capped)
+                : requestMapper.selectRecentByEntity(tenantId, entityId, capped);
+        return rows.stream().map(this::toRequestView).toList();
     }
 
     @Override
@@ -425,12 +532,13 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             }
         }
 
-        // 2. 有効な入金
+        // 2. 有効な入金（高2: 一部振替の残額行 transfer_source_payment_id IS NOT NULL は元仕訳で計上済みのため除外）
         if (!invoices.isEmpty()) {
             List<Long> invIds = invoices.stream().map(Invoice::getId).toList();
             List<InvoicePayment> payments = invoicePaymentMapper.selectList(new LambdaQueryWrapper<InvoicePayment>()
                     .in(InvoicePayment::getInvoiceId, invIds)
                     .eq(InvoicePayment::getCancelledFlag, 0)
+                    .isNull(InvoicePayment::getTransferSourcePaymentId)
                     .ge(InvoicePayment::getPaidDate, start)
                     .le(InvoicePayment::getPaidDate, end));
             for (InvoicePayment p : payments) {
@@ -519,7 +627,23 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 .eq(GlPostingRequest::getSourceEvent, sourceEvent)
                 .eq(GlPostingRequest::getEventSeq, 1));
         if (existing != null) {
-            return "STOPPED".equals(existing.getStatus()) ? existing.getId() : null;
+            if ("STOPPED".equals(existing.getStatus())) {
+                return existing.getId();
+            }
+            // 低1: 開始日の変更前に BEFORE_START_DATE でスキップされた行は再評価できるようにする
+            if ("SKIPPED".equals(existing.getStatus()) && "BEFORE_START_DATE".equals(existing.getReasonCode())) {
+                requestMapper.update(null, new UpdateWrapper<GlPostingRequest>()
+                        .eq("id", existing.getId())
+                        .eq("status", "SKIPPED")
+                        .set("status", "PENDING")
+                        .set("transaction_date", dateHint)
+                        .set("work_month", YearMonth.from(dateHint).toString())
+                        .set("reason_code", null)
+                        .set("reason_message", null)
+                        .set("updated_at", LocalDateTime.now(clock)));
+                return existing.getId();
+            }
+            return null;
         }
         GlPostingRequest req = new GlPostingRequest();
         req.setTenantId(tenantId);
@@ -615,21 +739,196 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         }
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BpPayment updateBpPaymentTax(Long id, BpPaymentTaxUpdateRequest req) {
+        String tenantId = scopeService.requireTenantId();
+        // 中5: tenant境界をSQL条件に付け、勤務実績・契約・法人が解決できない場合は404にする
+        BpPayment bp = bpPaymentMapper.selectByIdForTenantForUpdate(id, tenantId);
+        if (bp == null) {
+            throw BusinessException.of(404, "error.bpPayment.notFound");
+        }
+        WorkRecord wr = bp.getWorkRecordId() == null ? null : workRecordMapper.selectByIdForTenant(bp.getWorkRecordId(), tenantId);
+        Contract c = (wr == null || wr.getContractId() == null) ? null : contractMapper.selectByIdForTenant(wr.getContractId(), tenantId);
+        if (wr == null || c == null || c.getLegalEntityId() == null) {
+            throw BusinessException.of(404, "error.bpPayment.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(c.getLegalEntityId());
+
+        // 中4: 支払済のBP支払は税情報のみ変更して買掛金を残さないよう拒否する
+        if ("支払済".equals(bp.getStatus())) {
+            throw BusinessException.of(409, "error.gl.bp.alreadyPaid");
+        }
+        // 低4: 振込元口座が指定された場合は法人の所属を検証し、未指定時は既存値を維持する
+        Long nextBankAccountId = bp.getPaidBankAccountId();
+        if (req.getPaidBankAccountId() != null) {
+            IssuerBankAccount ba = bankAccountMapper.selectById(req.getPaidBankAccountId());
+            if (ba == null || !Objects.equals(entityId, ba.getLegalEntityId())) {
+                throw BusinessException.of(400, "error.gl.bankAccount.invalid");
+            }
+            nextBankAccountId = ba.getId();
+        }
+
+        LocalDate serviceEndDate = req.getServiceEndDate() != null ? req.getServiceEndDate()
+                : (bp.getServiceEndDate() != null ? bp.getServiceEndDate()
+                : revenueDateResolver.resolveFromWorkRecord(bp.getWorkRecordId(), tenantId));
+        if (serviceEndDate == null) {
+            throw BusinessException.of(400, "error.gl.bp.serviceEndDateRequired");
+        }
+        // 中3: 旧仕訳の取引日と新役務提供終了日の両方で会計の月が未締めか確認する
+        List<Long> activeAccruals = entryService.findActiveEntryIdsBySource(
+                tenantId, entityId, SRC_BP_PAYMENT, id, List.of(EVT_BP_ACCRUED));
+        for (Long entryId : activeAccruals) {
+            GlEntry oldEntry = entryMapper.selectById(entryId);
+            if (oldEntry != null && oldEntry.getTransactionDate() != null) {
+                closingService.assertMonthOpenIfEnabled(tenantId, entityId, oldEntry.getTransactionDate());
+            }
+        }
+        closingService.assertMonthOpenIfEnabled(tenantId, entityId, serviceEndDate);
+
+        GlSetting setting = settingMapper.selectEffective(tenantId, entityId, serviceEndDate);
+        if (setting == null) {
+            setting = settingMapper.selectLatest(tenantId, entityId);
+        }
+        RoundingMode mode = GlTaxCalculator.parseRoundingMode(setting == null ? null : setting.getTaxRoundingMode());
+
+        BigDecimal base = bp.getAmount() == null ? BigDecimal.ZERO : bp.getAmount();
+        BigDecimal rate = req.getTaxRate() != null ? req.getTaxRate() : new BigDecimal("0.1000");
+        BigDecimal taxAmt = req.getTaxAmount() != null
+                ? req.getTaxAmount().setScale(0, mode)
+                : base.multiply(rate).setScale(0, mode);
+        BigDecimal gross = base.add(taxAmt);
+
+        BpCompany company = bp.getBpCompanyId() == null ? null : bpCompanyMapper.selectById(bp.getBpCompanyId());
+        boolean registered = GlBpTaxCalculator.isInvoiceRegisteredAsOf(company, serviceEndDate);
+        BigDecimal deductibleRatio = BigDecimal.ONE;
+        if (taxAmt.signum() > 0 && !registered) {
+            GlTaxCode tc = foundationService.resolveTaxCode(tenantId, "PUR_10_NO_INV", serviceEndDate);
+            deductibleRatio = tc.getDeductibleRatio();
+        }
+        int companyBears = req.getCompanyBearsPayment() != null
+                ? (Boolean.TRUE.equals(req.getCompanyBearsPayment()) ? 1 : 0)
+                : (bp.getCompanyBearsPaymentFlag() != null ? bp.getCompanyBearsPaymentFlag() : 1);
+        BigDecimal fee = req.getBankTransferFee() != null ? req.getBankTransferFee().setScale(0, RoundingMode.DOWN)
+                : (bp.getBankTransferFee() != null ? bp.getBankTransferFee() : BigDecimal.ZERO);
+
+        bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
+                .eq("id", id)
+                .set("tax_rate", rate)
+                .set("tax_amount", taxAmt)
+                .set("tax_inclusive_amount", gross)
+                .set("tax_confirmed_flag", 1)
+                .set("tax_amount_from_invoice", Boolean.TRUE.equals(req.getTaxAmountFromInvoice()) ? 1 : 0)
+                .set("service_end_date", serviceEndDate)
+                .set("invoice_reg_no_snapshot", company == null ? null : company.getInvoiceRegistrationNumber())
+                .set("invoice_registered_flag", registered ? 1 : 0)
+                .set("deductible_ratio", deductibleRatio)
+                .set("transitional_measure_flag", (!registered && taxAmt.signum() > 0) ? 1 : 0)
+                .set("company_bears_payment_flag", companyBears)
+                .set("paid_bank_account_id", nextBankAccountId)
+                .set("bank_transfer_fee", fee)
+                .setSql("version = version + 1"));
+
+        // 中3: 取消と再計上を1つの原子依頼 EVT_BP_ACCRUAL_REPLACE にまとめる
+        if (companyBears == 1) {
+            enqueue(tenantId, entityId, SRC_BP_PAYMENT, id, EVT_BP_ACCRUAL_REPLACE,
+                    serviceEndDate, null, scopeService.currentUserId());
+        } else {
+            enqueue(tenantId, entityId, SRC_BP_PAYMENT, id, EVT_BP_ACCRUAL_CANCELLED,
+                    serviceEndDate, null, scopeService.currentUserId());
+        }
+        return bpPaymentMapper.selectByIdForTenant(id, tenantId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlExpenseCategory createExpenseCategory(ExpenseCategorySaveRequest req) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
+        if (req.getCategoryCode() == null || req.getCategoryCode().isBlank()
+                || req.getAccountCode() == null || req.getAccountCode().isBlank()) {
+            throw BusinessException.of(400, "error.common.invalidParameter");
+        }
+        GlExpenseCategory cat = new GlExpenseCategory();
+        cat.setTenantId(tenantId);
+        cat.setLegalEntityId(entityId);
+        cat.setCategoryCode(req.getCategoryCode().trim());
+        cat.setName(req.getName() == null || req.getName().isBlank() ? req.getCategoryCode().trim() : req.getName().trim());
+        cat.setAccountCode(req.getAccountCode().trim());
+        cat.setDefaultTaxCode(req.getDefaultTaxCode());
+        cat.setDefaultLedgerOnlyReason(req.getDefaultLedgerOnlyReason());
+        cat.setRequiresAccountSelection(req.getRequiresAccountSelection() == null ? 0 : req.getRequiresAccountSelection());
+        cat.setSortOrder(req.getSortOrder() == null ? 100 : req.getSortOrder());
+        cat.setEnabled(req.getEnabled() == null ? 1 : req.getEnabled());
+        expenseCategoryMapper.insert(cat);
+        return cat;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequest confirmExpenseAccounting(Long id, ExpenseAccountingConfirmRequest req) {
+        String tenantId = scopeService.requireTenantId();
+        ExpenseRequest ex = expenseRequestMapper.selectByIdForUpdateForTenant(id, tenantId);
+        if (ex == null) {
+            throw BusinessException.of(404, "error.expense.notFound");
+        }
+        Engineer eng = ex.getEngineerId() == null ? null : engineerMapper.selectByIdForTenant(ex.getEngineerId(), tenantId);
+        // 中5: 要員・法人が解決できない場合は404にし、nullを requireLegalEntityAccess に渡さない
+        if (eng == null || eng.getLegalEntityId() == null) {
+            throw BusinessException.of(404, "error.expense.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(eng.getLegalEntityId());
+
+        // 中7: 支払済は変更不可、計上済みがある場合は締め確認のうえで原子的に取消＋再計上する
+        if ("支払済".equals(ex.getStatus())) {
+            throw BusinessException.of(409, "error.gl.expense.alreadyPaid");
+        }
+        List<Long> activeEntries = entryService.findActiveEntryIdsBySource(
+                tenantId, entityId, SRC_EXPENSE_REQUEST, id, List.of(EVT_EXPENSE_APPROVED));
+        if (!activeEntries.isEmpty() || "承認済".equals(ex.getStatus()) || "会計連携済".equals(ex.getStatus())) {
+            closingService.assertMonthOpenIfEnabled(tenantId, entityId, ex.getExpenseDate());
+        }
+
+        expenseRequestMapper.update(null, new UpdateWrapper<ExpenseRequest>()
+                .eq("id", id)
+                .set("expense_account_code", blankToNull(req.getExpenseAccountCode()))
+                .set("tax_code", blankToNull(req.getTaxCode()))
+                .set("tax_amount", req.getTaxAmount())
+                .set("ledger_only_reason", blankToNull(req.getLedgerOnlyReason()))
+                .set(req.getCounterpartyName() != null, "counterparty_name", blankToNull(req.getCounterpartyName()))
+                .set(req.getInvoiceRegNo() != null, "invoice_reg_no", blankToNull(req.getInvoiceRegNo()))
+                .set(req.getHasInvoiceReg() != null, "has_invoice_reg", req.getHasInvoiceReg())
+                .setSql("version = version + 1"));
+
+        if (!activeEntries.isEmpty()) {
+            enqueue(tenantId, entityId, SRC_EXPENSE_REQUEST, id, EVT_EXPENSE_APPROVAL_REPLACE,
+                    ex.getExpenseDate(), null, scopeService.currentUserId());
+        }
+        return expenseRequestMapper.selectByIdForTenant(id, tenantId);
+    }
+
     // ----------------------------------------------------------------
     // イベント別仕訳組み立て
     // ----------------------------------------------------------------
 
     private PostOutcome executePosting(GlPostingRequest req) {
+        // 高2: 入金振替（source_event = "XFER:<paymentId>:<oldInvoiceId>"）
+        if (SRC_INVOICE_PAYMENT_TRANSFER.equals(req.getSourceType())
+                || (req.getSourceEvent() != null && req.getSourceEvent().startsWith("XFER:"))) {
+            return postInvoicePaymentTransferred(req);
+        }
         return switch (req.getSourceEvent()) {
             case EVT_INVOICE_SENT -> postInvoiceSent(req);
             case EVT_INVOICE_UNSENT -> {
                 if (SRC_INVOICE_RETURN.equals(req.getSourceType())) {
+                    invalidateStaleSentRequests(req, SRC_INVOICE_RETURN, EVT_INVOICE_RETURN_SENT);
                     Invoice ret = invoiceMapper.selectById(req.getSourceId());
                     Long arSourceId = (ret != null && ret.getOriginalInvoiceId() != null)
                             ? ret.getOriginalInvoiceId() : req.getSourceId();
                     yield reverseSourceEvents(req, SRC_INVOICE_RETURN, arSourceId,
                             List.of("RETURN:" + req.getSourceId()), "返還請求書の送付取り下げに伴う自動取消");
                 }
+                invalidateStaleSentRequests(req, SRC_INVOICE, EVT_INVOICE_SENT);
                 yield reverseSourceEvents(req, SRC_INVOICE, req.getSourceId(),
                         List.of(EVT_INVOICE_SENT), "請求書の送付取り下げに伴う自動取消");
             }
@@ -639,12 +938,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             case EVT_BP_ACCRUED -> postBpAccrued(req);
             case EVT_BP_ACCRUAL_CANCELLED -> reverseSourceEvents(req, SRC_BP_PAYMENT, req.getSourceId(),
                     List.of(EVT_BP_ACCRUED), "BP実績解除・金額変更に伴う自動取消");
+            case EVT_BP_ACCRUAL_REPLACE -> replaceBpAccrual(req);
             case EVT_BP_PAID -> postBpPaid(req);
             case EVT_BP_PAID_CANCELLED -> reverseSourceEvents(req, SRC_BP_PAYMENT, req.getSourceId(),
                     List.of(EVT_BP_PAID), "BP支払の未払戻しに伴う自動取消");
             case EVT_EXPENSE_APPROVED -> postExpenseApproved(req);
             case EVT_EXPENSE_APPROVAL_CANCELLED -> reverseSourceEvents(req, SRC_EXPENSE_REQUEST, req.getSourceId(),
                     List.of(EVT_EXPENSE_APPROVED), "経費承認取消・差戻しに伴う自動取消");
+            case EVT_EXPENSE_APPROVAL_REPLACE -> replaceExpenseApproval(req);
             case EVT_EXPENSE_PAID -> postExpensePaid(req);
             case EVT_EXPENSE_PAID_CANCELLED -> reverseSourceEvents(req, SRC_EXPENSE_REQUEST, req.getSourceId(),
                     List.of(EVT_EXPENSE_PAID), "経費支払取消に伴う自動取消");
@@ -652,13 +953,53 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         };
     }
 
+    /** 高3: 送付取り下げ時に、未解消の古い送付依頼・止まった一覧を無効化する。 */
+    private void invalidateStaleSentRequests(GlPostingRequest req, String sourceType, String sentEvent) {
+        List<GlPostingRequest> stale = requestMapper.selectList(new LambdaQueryWrapper<GlPostingRequest>()
+                .eq(GlPostingRequest::getTenantId, req.getTenantId())
+                .eq(GlPostingRequest::getSourceType, sourceType)
+                .eq(GlPostingRequest::getSourceId, req.getSourceId())
+                .eq(GlPostingRequest::getSourceEvent, sentEvent)
+                .in(GlPostingRequest::getStatus, "PENDING", "STOPPED")
+                .ne(GlPostingRequest::getId, req.getId()));
+        if (stale == null || stale.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        for (GlPostingRequest old : stale) {
+            requestMapper.update(null, new UpdateWrapper<GlPostingRequest>()
+                    .eq("id", old.getId())
+                    .in("status", "PENDING", "STOPPED")
+                    .set("status", "SKIPPED")
+                    .set("reason_code", "UNSENT_CANCELLED")
+                    .set("reason_message", "送付取り下げにより無効化")
+                    .set("updated_at", now));
+            pendingMapper.update(null, new UpdateWrapper<GlAutoJournalPending>()
+                    .eq("tenant_id", req.getTenantId())
+                    .eq("posting_request_id", old.getId())
+                    .eq("status", "PENDING")
+                    .set("status", "RESOLVED")
+                    .set("resolution_note", "送付取り下げにより無効化")
+                    .set("resolved_at", now)
+                    .set("resolved_by", req.getCreatedBy()));
+        }
+    }
+
     private PostOutcome postInvoiceSent(GlPostingRequest req) {
         Invoice inv = invoiceMapper.selectById(req.getSourceId());
         if (inv == null || Integer.valueOf(1).equals(inv.getDeletedFlag())) {
             return PostOutcome.skipped("INVOICE_DELETED", "請求書が削除済みのためスキップ");
         }
+        // 高3: 送付済以上の状態でない請求書、または既に計上済みの請求書は二重計上しない
+        if (!Set.of("送付済", "一部入金", "入金済", "一部返還", "返還済").contains(nz(inv.getStatus()))) {
+            return PostOutcome.skipped("INVOICE_NOT_SENT", "請求書が送付済でないためスキップ");
+        }
         if ("RETURN".equals(inv.getInvoiceType())) {
             return postInvoiceReturnSent(req);
+        }
+        if (!entryService.findActiveEntryIdsBySource(
+                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE, inv.getId(), List.of(EVT_INVOICE_SENT)).isEmpty()) {
+            return PostOutcome.skipped("ALREADY_POSTED", "この請求書は仕訳計上済みです");
         }
         GlRevenueDateResolver.Resolution dateRes = revenueDateResolver.resolveInvoiceDate(inv, req.getTenantId());
         if (!dateRes.ok()) {
@@ -679,10 +1020,12 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         Map<String, GlPostingRule> rules = loadRules(req.getTenantId(), req.getLegalEntityId());
 
         String arCode = ruleDebit(rules, "AR_REVENUE_10", GlDefaultAccounts.CODE_AR);
-        String salesCode = ruleCredit(rules, "AR_REVENUE_10", GlDefaultAccounts.CODE_SALES);
+        String salesCode10 = ruleCredit(rules, "AR_REVENUE_10", GlDefaultAccounts.CODE_SALES);
+        String salesCode8 = ruleCredit(rules, "AR_REVENUE_8", salesCode10);
+        String salesCodeExempt = ruleCredit(rules, "AR_REVENUE_EXEMPT", salesCode10);
         String outTaxCode = ruleCredit(rules, "AR_OUTPUT_TAX", GlDefaultAccounts.CODE_OUTPUT_TAX);
         GlAccount arAcct = requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), arCode, txDate);
-        GlAccount salesAcct = requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCode, txDate);
+        GlAccount salesAcct10 = requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCode10, txDate);
         GlAccount outTaxAcct = exclusive
                 ? requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), outTaxCode, txDate) : null;
 
@@ -692,28 +1035,36 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         String summary = "売上計上 " + nz(inv.getInvoiceNo()) + " " + custName;
 
         List<LineRequest> lines = new ArrayList<>();
-        // 保存済みの税率別金額をそのまま使い、絶対に再計算しない（#1570）
+        // 保存済みの税率別金額をそのまま使い、絶対に再計算しない（#1570）。8%・非課税はそれぞれの規則科目を使う（低3）
         if (inv.getTaxable10() != null || inv.getTaxable8() != null || inv.getExemptAmount() != null) {
             BigDecimal t10 = requireWholeYen(safe(inv.getTaxable10()), "10%税抜額");
             BigDecimal tx10 = requireWholeYen(safe(inv.getTax10()), "10%消費税額");
             BigDecimal t8 = requireWholeYen(safe(inv.getTaxable8()), "8%税抜額");
             BigDecimal tx8 = requireWholeYen(safe(inv.getTax8()), "8%消費税額");
             BigDecimal ex = requireWholeYen(safe(inv.getExemptAmount()), "非課税・対象外額");
+            GlAccount salesAcct8 = (t8.signum() != 0 || tx8.signum() != 0)
+                    ? (salesCode8.equals(salesCode10) ? salesAcct10 : requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCode8, txDate))
+                    : salesAcct10;
+            GlAccount salesAcctEx = ex.signum() != 0
+                    ? (salesCodeExempt.equals(salesCode10) ? salesAcct10 : requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCodeExempt, txDate))
+                    : salesAcct10;
             if (exclusive) {
-                addSignedLine(lines, salesAcct, "CREDIT", t10, "SALE_10", tx10, custId, custName, "売上10%");
+                addSignedLine(lines, salesAcct10, "CREDIT", t10, "SALE_10", tx10, custId, custName, "売上10%");
                 addSignedLine(lines, outTaxAcct, "CREDIT", tx10, "SALE_10", BigDecimal.ZERO, null, null, "仮受消費税10%");
-                addSignedLine(lines, salesAcct, "CREDIT", t8, "SALE_8_REDUCED", tx8, custId, custName, "売上8%軽減");
+                addSignedLine(lines, salesAcct8, "CREDIT", t8, "SALE_8_REDUCED", tx8, custId, custName, "売上8%軽減");
                 addSignedLine(lines, outTaxAcct, "CREDIT", tx8, "SALE_8_REDUCED", BigDecimal.ZERO, null, null, "仮受消費税8%");
-                addSignedLine(lines, salesAcct, "CREDIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税・対象外");
+                addSignedLine(lines, salesAcctEx, "CREDIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税・対象外");
             } else {
-                addSignedLine(lines, salesAcct, "CREDIT", t10.add(tx10), "SALE_10", tx10, custId, custName, "売上10%（税込）");
-                addSignedLine(lines, salesAcct, "CREDIT", t8.add(tx8), "SALE_8_REDUCED", tx8, custId, custName, "売上8%軽減（税込）");
-                addSignedLine(lines, salesAcct, "CREDIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税・対象外");
+                addSignedLine(lines, salesAcct10, "CREDIT", t10.add(tx10), "SALE_10", tx10, custId, custName, "売上10%（税込）");
+                addSignedLine(lines, salesAcct8, "CREDIT", t8.add(tx8), "SALE_8_REDUCED", tx8, custId, custName, "売上8%軽減（税込）");
+                addSignedLine(lines, salesAcctEx, "CREDIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税・対象外");
             }
         } else {
             BigDecimal sub = requireWholeYen(safe(inv.getSubtotal()), "小計");
             BigDecimal tax = requireWholeYen(safe(inv.getTax()), "消費税額");
             String tc = tax.signum() == 0 ? "NON_TAXABLE" : "SALE_10";
+            GlAccount salesAcct = tax.signum() == 0 && !salesCodeExempt.equals(salesCode10)
+                    ? requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCodeExempt, txDate) : salesAcct10;
             if (exclusive) {
                 addSignedLine(lines, salesAcct, "CREDIT", sub, tc, tax, custId, custName, "売上高");
                 addSignedLine(lines, outTaxAcct, "CREDIT", tax, tc, BigDecimal.ZERO, null, null, "仮受消費税等");
@@ -733,6 +1084,9 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         Invoice ret = invoiceMapper.selectById(req.getSourceId());
         if (ret == null || Integer.valueOf(1).equals(ret.getDeletedFlag())) {
             return PostOutcome.skipped("INVOICE_DELETED", "返還請求書が削除済みのためスキップ");
+        }
+        if (!Set.of("送付済", "一部入金", "入金済", "一部返還", "返還済").contains(nz(ret.getStatus()))) {
+            return PostOutcome.skipped("INVOICE_NOT_SENT", "返還請求書が送付済でないためスキップ");
         }
         LocalDate txDate = ret.getIssuedDate();
         if (txDate == null) {
@@ -826,8 +1180,9 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             return PostOutcome.skipped("BEFORE_START_DATE", "自動仕訳開始日より前のためスキップ");
         }
         String eventKey = "PAYMENT:" + payment.getId();
-        if (!entryService.findActiveEntryIdsBySource(
-                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT, inv.getId(), List.of(eventKey)).isEmpty()) {
+        // 高2: 振替後は payment.invoice_id が変わるため source_id 非依存で既存仕訳を探す
+        if (!entryService.findActiveEntriesBySourceEvent(
+                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT, eventKey).isEmpty()) {
             return PostOutcome.skipped("ALREADY_POSTED", "この入金は仕訳計上済みです");
         }
 
@@ -888,13 +1243,108 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         return PostOutcome.posted(entry.getId(), txDate);
     }
 
-    private PostOutcome reverseInvoicePayment(GlPostingRequest req) {
-        InvoicePayment payment = invoicePaymentMapper.selectById(req.getSourceId());
-        if (payment == null) {
-            return PostOutcome.skipped("PAYMENT_NOT_FOUND", "取消対象の入金が見つかりません");
+    /** 高2: 全額返還後の再請求へ入金を振り替えた際の売掛金移動仕訳（Dr 売掛金[旧請求] / Cr 売掛金[新請求]）。 */
+    private PostOutcome postInvoicePaymentTransferred(GlPostingRequest req) {
+        if (req.getPayloadJson() == null || req.getPayloadJson().isBlank()) {
+            return PostOutcome.skipped("INVALID_PAYLOAD", "振替情報が不足しているためスキップ");
         }
-        return reverseSourceEvents(req, SRC_INVOICE_PAYMENT, payment.getInvoiceId(),
-                List.of("PAYMENT:" + payment.getId()), "入金取消に伴う自動取消");
+        JsonNode node;
+        try {
+            node = objectMapper.readTree(req.getPayloadJson());
+        } catch (Exception ex) {
+            throw new PostingStopException("INVALID_PAYLOAD", "振替情報の解析に失敗しました");
+        }
+        long paymentId = node.path("paymentId").asLong(0);
+        long oldInvoiceId = node.path("oldInvoiceId").asLong(0);
+        long newInvoiceId = node.path("newInvoiceId").asLong(0);
+        BigDecimal amount = requireWholeYen(new BigDecimal(node.path("amount").asText("0")), "入金振替額");
+        String dateStr = node.path("transferDate").asText("");
+        LocalDate txDate = !dateStr.isBlank() ? LocalDate.parse(dateStr) : req.getTransactionDate();
+        if (paymentId <= 0 || oldInvoiceId <= 0 || newInvoiceId <= 0 || amount.signum() <= 0 || txDate == null) {
+            return PostOutcome.skipped("INVALID_PAYLOAD", "振替対象が不正のためスキップ");
+        }
+        if (isBeforeAutoPostingStart(req.getTenantId(), req.getLegalEntityId(), txDate)) {
+            return PostOutcome.skipped("BEFORE_START_DATE", "自動仕訳開始日より前のためスキップ");
+        }
+        if (!entryService.findActiveEntriesBySourceEvent(
+                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT_TRANSFER, req.getSourceEvent()).isEmpty()) {
+            return PostOutcome.skipped("ALREADY_POSTED", "この入金振替は仕訳計上済みです");
+        }
+        // 元の入金仕訳が存在しない（開始日前など）場合は振替仕訳を作らない
+        if (entryService.findActiveEntriesBySourceEvent(
+                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT, "PAYMENT:" + paymentId).isEmpty()) {
+            return PostOutcome.skipped("NO_ACTIVE_PAYMENT_ENTRY", "振替元の入金仕訳が存在しないためスキップ");
+        }
+
+        Invoice oldInv = invoiceMapper.selectById(oldInvoiceId);
+        Invoice newInv = invoiceMapper.selectById(newInvoiceId);
+        Map<String, GlPostingRule> rules = loadRules(req.getTenantId(), req.getLegalEntityId());
+        String arCode = ruleCredit(rules, "AR_PAYMENT_RECEIPT", GlDefaultAccounts.CODE_AR);
+        GlAccount arAcct = requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), arCode, txDate);
+        Long custId = newInv != null ? newInv.getCustomerId() : (oldInv == null ? null : oldInv.getCustomerId());
+        Customer cust = custId == null ? null : customerMapper.selectById(custId);
+        String custName = cust == null ? ("顧客 #" + custId) : cust.getCompanyName();
+        String oldNo = oldInv == null ? String.valueOf(oldInvoiceId) : nz(oldInv.getInvoiceNo());
+        String newNo = newInv == null ? String.valueOf(newInvoiceId) : nz(newInv.getInvoiceNo());
+        String summary = "入金振替 " + oldNo + " → " + newNo + " " + custName;
+
+        List<LineRequest> lines = List.of(
+                buildLine(arAcct, "DEBIT", amount, null, BigDecimal.ZERO,
+                        "PARTNER", custId, custName, "入金振替元: " + oldNo, null, null),
+                buildLine(arAcct, "CREDIT", amount, null, BigDecimal.ZERO,
+                        "PARTNER", custId, custName, "入金振替先: " + newNo, null, null)
+        );
+        GlEntry entry = entryService.postAutoEntry(new GlEntryService.AutoEntryCommand(
+                req.getTenantId(), req.getLegalEntityId(), txDate, "NORMAL", summary,
+                SRC_INVOICE_PAYMENT_TRANSFER, newInvoiceId, req.getSourceEvent(), 0, null, lines, req.getCreatedBy(), null));
+        return PostOutcome.posted(entry.getId(), txDate);
+    }
+
+    private PostOutcome reverseInvoicePayment(GlPostingRequest req) {
+        // 高2: 振替後は t_invoice_payment.invoice_id が変わっているため、source_event で元入金仕訳と振替仕訳の両方を探して取り消す
+        List<GlEntry> targets = new ArrayList<>();
+        targets.addAll(entryService.findActiveEntriesBySourceEvent(
+                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT, "PAYMENT:" + req.getSourceId()));
+        targets.addAll(entryService.findActiveEntriesBySourceEventPrefix(
+                req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT_TRANSFER, "XFER:" + req.getSourceId() + ":"));
+        if (targets.isEmpty()) {
+            return PostOutcome.skipped("NO_ACTIVE_ENTRY", "取消対象の確定仕訳が見つかりません");
+        }
+        GlEntry last = null;
+        for (GlEntry orig : targets) {
+            last = entryService.reverseAutoEntry(req.getTenantId(), req.getLegalEntityId(), orig.getId(),
+                    orig.getSourceType(), orig.getSourceId(), req.getSourceEvent(),
+                    orig.getTransactionDate(), "入金取消に伴う自動取消", req.getCreatedBy(), null);
+        }
+        return PostOutcome.posted(last.getId(), last.getTransactionDate());
+    }
+
+    /** 中3: BP外注費計上の取消と再計上を1トランザクションで原子的に行う。 */
+    private PostOutcome replaceBpAccrual(GlPostingRequest req) {
+        List<Long> activeIds = entryService.findActiveEntryIdsBySource(
+                req.getTenantId(), req.getLegalEntityId(), SRC_BP_PAYMENT, req.getSourceId(), List.of(EVT_BP_ACCRUED));
+        for (Long entryId : activeIds) {
+            GlEntry orig = entryMapper.selectById(entryId);
+            LocalDate revDate = orig != null ? orig.getTransactionDate() : req.getTransactionDate();
+            entryService.reverseAutoEntry(req.getTenantId(), req.getLegalEntityId(), entryId,
+                    SRC_BP_PAYMENT, req.getSourceId(), EVT_BP_ACCRUAL_CANCELLED,
+                    revDate, "BP税情報・金額変更に伴う自動差替", req.getCreatedBy(), null);
+        }
+        return postBpAccrued(req);
+    }
+
+    /** 中7: 経費計上の取消と再計上を1トランザクションで原子的に行う。 */
+    private PostOutcome replaceExpenseApproval(GlPostingRequest req) {
+        List<Long> activeIds = entryService.findActiveEntryIdsBySource(
+                req.getTenantId(), req.getLegalEntityId(), SRC_EXPENSE_REQUEST, req.getSourceId(), List.of(EVT_EXPENSE_APPROVED));
+        for (Long entryId : activeIds) {
+            GlEntry orig = entryMapper.selectById(entryId);
+            LocalDate revDate = orig != null ? orig.getTransactionDate() : req.getTransactionDate();
+            entryService.reverseAutoEntry(req.getTenantId(), req.getLegalEntityId(), entryId,
+                    SRC_EXPENSE_REQUEST, req.getSourceId(), EVT_EXPENSE_APPROVAL_CANCELLED,
+                    revDate, "経費会計情報の変更に伴う自動差替", req.getCreatedBy(), null);
+        }
+        return postExpenseApproved(req);
     }
 
     private PostOutcome postBpAccrued(GlPostingRequest req) {
@@ -1285,7 +1735,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
 
     private Long resolveLegalEntityForSource(String tenantId, String sourceType, Long sourceId) {
         return switch (sourceType) {
-            case SRC_INVOICE, SRC_INVOICE_RETURN -> {
+            case SRC_INVOICE, SRC_INVOICE_RETURN, SRC_INVOICE_PAYMENT_TRANSFER -> {
                 Invoice inv = invoiceMapper.selectById(sourceId);
                 yield inv == null ? null : inv.getLegalEntityId();
             }

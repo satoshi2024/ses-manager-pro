@@ -109,7 +109,7 @@ class FlywaySelfServiceSchemaSmokeTest {
             assertIndexExists(statement, "t_expense_accounting_job", "uk_expense_job_request");
             assertIndexExists(statement, "t_survey_response", "uk_survey_response");
             assertIndexExists(statement, "m_survey_template", "uk_survey_template_key");
-            assertCheckExists(statement, "t_expense_request", "chk_expense_category");
+            // chk_expense_category は V288 で m_gl_expense_category マスタ運用へ移行したため削除済み
             assertCheckExists(statement, "t_expense_request", "chk_expense_status");
             assertCheckExists(statement, "t_one_on_one_request", "chk_1on1_status");
             assertCheckExists(statement, "t_survey_response", "chk_survey_visibility");
@@ -157,15 +157,10 @@ class FlywaySelfServiceSchemaSmokeTest {
             long engineerId = queryLong(statement,
                     "SELECT id FROM t_engineer WHERE full_name='T088-engineer'");
 
-            // 経費: 不正categoryはCHECKで拒否
-            boolean invalidCategoryRejected = false;
-            try {
-                statement.executeUpdate("INSERT INTO t_expense_request (engineer_id, expense_date, category, amount) "
-                        + "VALUES (" + engineerId + ", '2026-08-01', '接待費', 1000)");
-            } catch (SQLException expected) {
-                invalidCategoryRejected = true;
-            }
-            assertTrue(invalidCategoryRejected, "経費の不正categoryを拒否するはず（CHECK）");
+            // V288で chk_expense_category を撤去し、経費種別は m_gl_expense_category マスタで管理する
+            assertEquals(3, queryInt(statement,
+                    "SELECT COUNT(*) FROM m_gl_expense_category WHERE category_code IN ('交通費','立替経費','研修費') AND enabled=1"),
+                    "既定の経費種別3件が m_gl_expense_category に存在すること");
 
             // 経費: 同一accounting_job_idの二重登録はUNIQUEで拒否（job二重生成防止。design §6.3）
             statement.executeUpdate("INSERT INTO t_expense_request (engineer_id, expense_date, category, amount) "

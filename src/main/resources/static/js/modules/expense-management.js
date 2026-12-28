@@ -147,7 +147,7 @@ function formatExpenseDateTime(value) {
 
 function isExpGlEnabled() {
     const el = document.getElementById('expensePageFlags');
-    return el ? el.dataset.glEnabled === 'true' : false;
+    return Boolean(el && el.dataset && el.dataset.glEnabled === 'true');
 }
 
 function isExpGlVisible() {
@@ -180,7 +180,7 @@ function openExpenseDetail(id) {
                     : '-';
             }
             const acctSec = document.getElementById('expenseAccountingSection');
-            if (acctSec) {
+            if (acctSec && acctSec.classList) {
                 const show = isExpGlVisible();
                 acctSec.classList.toggle('d-none', !show);
                 if (show) {
@@ -238,8 +238,7 @@ function markPaid(id) {
         });
         return;
     }
-    const today = (window.SES && SES.util && SES.util.getLocalDateString)
-        ? SES.util.getLocalDateString(new Date()) : new Date().toISOString().slice(0, 10);
+    const today = SES.util.getLocalDateString(new Date());
     Swal.fire({
         title: SES.i18n.t('expense.markPaid', '支払済にする'),
         html: '<div class="text-start">'

@@ -47,6 +47,14 @@ public interface GlEntryService {
     List<Long> findActiveEntryIdsBySource(String tenantId, Long legalEntityId,
                                           String sourceType, Long sourceId, List<String> sourceEvents);
 
+    /** 指定 source_type・source_event に一致する未取消の確定仕訳を返す（入金振替後のsource_id非依存検索用）。 */
+    List<com.ses.entity.gl.GlEntry> findActiveEntriesBySourceEvent(String tenantId, Long legalEntityId,
+                                                                   String sourceType, String sourceEvent);
+
+    /** 指定 source_type・source_event 接頭辞に一致する未取消の確定仕訳を返す（振替仕訳の取消用）。 */
+    List<com.ses.entity.gl.GlEntry> findActiveEntriesBySourceEventPrefix(String tenantId, Long legalEntityId,
+                                                                         String sourceType, String sourceEventPrefix);
+
     List<DraftView> listDrafts(Long legalEntityId);
 
     DraftView getDraft(Long draftId);

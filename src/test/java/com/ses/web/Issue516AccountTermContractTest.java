@@ -39,8 +39,11 @@ class Issue516AccountTermContractTest {
             // 承認差分の振込先口座とBP振込先口座の承認・却下（いずれも銀行口座を指す）
             "approval.diffLabel.bankAccount", "bpCompany.msg.bankApproved",
             "bpCompany.msg.bankRejected",
-            // 会計帳簿の普通預金補助簿（銀行口座別を指す）
-            "gl.sub.bank");
+            // 会計帳簿の普通預金補助簿・入金/支払元口座（いずれも銀行口座を指す）
+            "gl.sub.bank", "error.gl.bankAccount.invalid",
+            "invoice.payment.bankAccount", "invoice.bpTax.title",
+            "invoice.bpTax.btn", "invoice.bpTax.bankAccount",
+            "expense.field.paidBank");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

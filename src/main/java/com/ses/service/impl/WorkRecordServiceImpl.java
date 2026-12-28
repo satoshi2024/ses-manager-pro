@@ -802,18 +802,34 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 : bpCompanyMapper.selectById(bp.getBpCompanyId());
         boolean registered = com.ses.service.gl.GlBpTaxCalculator.isInvoiceRegisteredAsOf(company, serviceEndDate);
         BigDecimal deductibleRatio = BigDecimal.ONE;
-        if (taxAmt.signum() > 0 && !registered && glFoundationService != null) {
-            try {
-                deductibleRatio = glFoundationService.resolveTaxCode(tenantId, "PUR_10_NO_INV", serviceEndDate)
-                        .getDeductibleRatio();
-            } catch (RuntimeException ex) {
-                log.warn("[BP自動仕訳] 経過措置控除割合の解決に失敗: bpCompanyId={} err={}", bp.getBpCompanyId(), ex.getMessage());
+        boolean ratioResolved = true;
+        if (taxAmt.signum() > 0 && !registered) {
+            if (glFoundationService == null) {
+                deductibleRatio = null;
+                ratioResolved = false;
+            } else {
+                try {
+                    BigDecimal resolved = glFoundationService.resolveTaxCode(tenantId, "PUR_10_NO_INV", serviceEndDate)
+                            .getDeductibleRatio();
+                    if (resolved == null) {
+                        deductibleRatio = null;
+                        ratioResolved = false;
+                    } else {
+                        deductibleRatio = resolved;
+                    }
+                } catch (RuntimeException ex) {
+                    // 中8: 経過措置割合を引けない場合は100%控除・確認済にせず、未確認のまま止める
+                    log.warn("[BP自動仕訳] 経過措置控除割合の解決に失敗（未確認に設定）: bpCompanyId={} err={}",
+                            bp.getBpCompanyId(), ex.getMessage());
+                    deductibleRatio = null;
+                    ratioResolved = false;
+                }
             }
         }
         bp.setTaxRate(rate);
         bp.setTaxAmount(taxAmt);
         bp.setTaxInclusiveAmount(bp.getAmount().add(taxAmt));
-        bp.setTaxConfirmedFlag(1);
+        bp.setTaxConfirmedFlag(ratioResolved ? 1 : 0);
         bp.setTaxAmountFromInvoice(0);
         bp.setServiceEndDate(serviceEndDate);
         bp.setInvoiceRegNoSnapshot(company == null ? null : company.getInvoiceRegistrationNumber());
@@ -879,23 +895,34 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                         .set("amount", record.getPaymentAmount())
                         .setSql("version = version + 1");
                 Long glEntityId = null;
+                boolean fromInvoice = Integer.valueOf(1).equals(root.getTaxAmountFromInvoice());
                 if (isGlEnabled()) {
-                    BpPayment snap = new BpPayment();
-                    snap.setAmount(record.getPaymentAmount());
-                    snap.setBpCompanyId(root.getBpCompanyId());
-                    glEntityId = applyGlBpTaxSnapshot(record, snap);
-                    if (snap.getTaxAmount() != null) {
-                        uw.set("tax_rate", snap.getTaxRate())
-                                .set("tax_amount", snap.getTaxAmount())
-                                .set("tax_inclusive_amount", snap.getTaxInclusiveAmount())
-                                .set("tax_confirmed_flag", snap.getTaxConfirmedFlag())
-                                .set("service_end_date", snap.getServiceEndDate())
-                                .set("invoice_reg_no_snapshot", snap.getInvoiceRegNoSnapshot())
-                                .set("invoice_registered_flag", snap.getInvoiceRegisteredFlag())
-                                .set("deductible_ratio", snap.getDeductibleRatio())
-                                .set("transitional_measure_flag", snap.getTransitionalMeasureFlag());
+                    if (fromInvoice) {
+                        // 中8: 請求書から転記した税額がある行は10%で上書きせず、未確認に戻して再確認を促す
+                        Contract contract = record.getContractId() == null ? null
+                                : contractMapper.selectByIdForTenant(record.getContractId(),
+                                        AccountingTenantContextHolder.requireTenantContext());
+                        glEntityId = contract == null ? null : contract.getLegalEntityId();
+                        uw.set("tax_confirmed_flag", 0);
+                    } else {
+                        BpPayment snap = new BpPayment();
+                        snap.setAmount(record.getPaymentAmount());
+                        snap.setBpCompanyId(root.getBpCompanyId());
+                        glEntityId = applyGlBpTaxSnapshot(record, snap);
+                        if (snap.getTaxAmount() != null) {
+                            uw.set("tax_rate", snap.getTaxRate())
+                                    .set("tax_amount", snap.getTaxAmount())
+                                    .set("tax_inclusive_amount", snap.getTaxInclusiveAmount())
+                                    .set("tax_confirmed_flag", snap.getTaxConfirmedFlag())
+                                    .set("service_end_date", snap.getServiceEndDate())
+                                    .set("invoice_reg_no_snapshot", snap.getInvoiceRegNoSnapshot())
+                                    .set("invoice_registered_flag", snap.getInvoiceRegisteredFlag())
+                                    .set("deductible_ratio", snap.getDeductibleRatio())
+                                    .set("transitional_measure_flag", snap.getTransitionalMeasureFlag());
+                        }
+                        root.setServiceEndDate(snap.getServiceEndDate());
+                        root.setTaxConfirmedFlag(snap.getTaxConfirmedFlag());
                     }
-                    root.setServiceEndDate(snap.getServiceEndDate());
                 }
                 int updated = bpPaymentMapper.update(null, uw);
                 if (updated == 0) {
@@ -904,14 +931,17 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 if (isGlEnabled() && glAutoPostingService != null && glEntityId != null) {
                     String tenantId = AccountingTenantContextHolder.requireTenantContext();
                     Long actorId = com.ses.common.util.SecurityUtils.currentUserId();
-                    glAutoPostingService.enqueue(tenantId, glEntityId,
-                            com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
-                            com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_CANCELLED,
-                            root.getServiceEndDate(), null, actorId);
-                    glAutoPostingService.enqueue(tenantId, glEntityId,
-                            com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
-                            com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUED,
-                            root.getServiceEndDate(), null, actorId);
+                    if (fromInvoice || !Integer.valueOf(1).equals(root.getTaxConfirmedFlag())) {
+                        glAutoPostingService.enqueue(tenantId, glEntityId,
+                                com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
+                                com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_CANCELLED,
+                                root.getServiceEndDate(), null, actorId);
+                    } else {
+                        glAutoPostingService.enqueue(tenantId, glEntityId,
+                                com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
+                                com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE,
+                                root.getServiceEndDate(), null, actorId);
+                    }
                 }
             } else {
                 log.warn("支払済BP支払(id={})の金額 {} が最新の支払額 {} と不一致ですが、確定済みのため更新しません",

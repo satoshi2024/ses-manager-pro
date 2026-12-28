@@ -33,16 +33,19 @@ import com.ses.dto.gl.GlBookDtos.SubledgerRow;
 import com.ses.dto.gl.GlBookDtos.TrialBalanceResponse;
 import com.ses.dto.gl.GlBookDtos.TrialBalanceRow;
 import com.ses.dto.gl.GlJournalDtos.EntryView;
+import com.ses.entity.Invoice;
 import com.ses.entity.gl.GlAccount;
 import com.ses.entity.gl.GlEntry;
 import com.ses.entity.gl.GlLine;
 import com.ses.entity.gl.GlSetting;
+import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.gl.GlAccountMapper;
 import com.ses.mapper.gl.GlBookMapper;
 import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlSettingMapper;
 import com.ses.service.gl.GlBookService;
 import com.ses.service.gl.GlDefaultAccounts;
+import com.ses.service.gl.GlRevenueDateResolver;
 import com.ses.service.gl.GlScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -87,6 +90,8 @@ public class GlBookServiceImpl implements GlBookService {
     private final GlEntryMapper entryMapper;
     private final GlBookMapper bookMapper;
     private final GlSettingMapper settingMapper;
+    private final InvoiceMapper invoiceMapper;
+    private final GlRevenueDateResolver revenueDateResolver;
     private final PdfFontUtils pdfFontUtils;
     private final Clock clock;
 
@@ -534,20 +539,68 @@ public class GlBookServiceImpl implements GlBookService {
         boolean subMatch = glAr.compareTo(subArBal) == 0;
 
         GlSetting setting = settingMapper.selectLatest(tenantId, entityId);
-        LocalDate startDate = setting == null ? null : setting.getBookkeepingStartDate();
-        List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to, startDate);
+        LocalDate startDate = setting == null ? null
+                : (setting.getAutoPostingStartDate() != null ? setting.getAutoPostingStartDate() : setting.getBookkeepingStartDate());
+
+        // 入金振替仕訳（高2）の請求書別売掛残高調整を Java 側で合算（H2/MySQLの方言差を回避）
+        Map<Long, BigDecimal> transferAdjByInvoice = new LinkedHashMap<>();
+        List<Map<String, Object>> xferLines = bookMapper.selectPaymentTransferArLines(tenantId, entityId, to);
+        if (xferLines != null) {
+            for (Map<String, Object> xl : xferLines) {
+                Long newInvId = asLong(col(xl, "newInvoiceId"));
+                Long oldInvId = parseTransferOldInvoiceId(Objects.toString(col(xl, "origSourceEvent"), null));
+                String entryType = Objects.toString(col(xl, "entryType"), "");
+                String side = Objects.toString(col(xl, "side"), "");
+                BigDecimal amt = asBd(col(xl, "amount"));
+                if ("REVERSAL".equals(entryType)) {
+                    if ("CREDIT".equals(side) && oldInvId != null) {
+                        transferAdjByInvoice.merge(oldInvId, amt.negate(), BigDecimal::add);
+                    } else if ("DEBIT".equals(side) && newInvId != null) {
+                        transferAdjByInvoice.merge(newInvId, amt, BigDecimal::add);
+                    }
+                } else {
+                    if ("DEBIT".equals(side) && oldInvId != null) {
+                        transferAdjByInvoice.merge(oldInvId, amt, BigDecimal::add);
+                    } else if ("CREDIT".equals(side) && newInvId != null) {
+                        transferAdjByInvoice.merge(newInvId, amt.negate(), BigDecimal::add);
+                    }
+                }
+            }
+        }
+
+        // 高1: 請求書の計上日（仕訳済は仕訳日、未仕訳は役務提供基準の解決日）で絞り、月末締め翌月発行の差を防ぐ
+        List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to);
         BigDecimal bizTotal = BigDecimal.ZERO;
         List<ArMismatchItem> mismatches = new ArrayList<>();
         for (Map<String, Object> r : bizRows) {
+            Long invId = asLong(col(r, "invoiceId"));
+            LocalDate postedDate = asDate(col(r, "postedInvoiceDate"));
+            LocalDate revDate = postedDate;
+            if (revDate == null) {
+                Invoice inv = invId == null ? null : invoiceMapper.selectById(invId);
+                if (inv != null) {
+                    GlRevenueDateResolver.Resolution res = revenueDateResolver.resolveInvoiceDate(inv, tenantId);
+                    revDate = res.ok() ? res.date() : inv.getIssuedDate();
+                } else {
+                    revDate = asDate(col(r, "issuedDate"));
+                }
+            }
+            if (revDate != null && revDate.isAfter(to)) {
+                continue;
+            }
+            if (postedDate == null && startDate != null && revDate != null && revDate.isBefore(startDate)) {
+                continue;
+            }
             BigDecimal invTotal = asBd(col(r, "invoiceTotal"));
             BigDecimal paid = asBd(col(r, "paidTotal"));
             BigDecimal bizBal = invTotal.subtract(paid);
-            BigDecimal invGlBal = asBd(col(r, "glArBalance"));
+            BigDecimal invGlBal = asBd(col(r, "glArBalance"))
+                    .add(transferAdjByInvoice.getOrDefault(invId, BigDecimal.ZERO));
             bizTotal = bizTotal.add(bizBal);
             BigDecimal diff = bizBal.subtract(invGlBal);
             if (diff.signum() != 0) {
                 ArMismatchItem item = new ArMismatchItem();
-                item.setInvoiceId(asLong(col(r, "invoiceId")));
+                item.setInvoiceId(invId);
                 item.setInvoiceNo(Objects.toString(col(r, "invoiceNo"), ""));
                 item.setCustomerName(Objects.toString(col(r, "customerName"), ""));
                 item.setBusinessBalance(bizBal);
@@ -573,6 +626,22 @@ public class GlBookServiceImpl implements GlBookService {
         d.setArMismatches(mismatches);
         d.setAllOk(jtMatch && subMatch && bizArMatch);
         return d;
+    }
+
+    /** "XFER:<paymentId>:<oldInvoiceId>" から旧請求書IDを取り出す。 */
+    private static Long parseTransferOldInvoiceId(String sourceEvent) {
+        if (sourceEvent == null || !sourceEvent.startsWith("XFER:")) {
+            return null;
+        }
+        int lastColon = sourceEvent.lastIndexOf(':');
+        if (lastColon <= 4 || lastColon >= sourceEvent.length() - 1) {
+            return null;
+        }
+        try {
+            return Long.parseLong(sourceEvent.substring(lastColon + 1));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     @Override
