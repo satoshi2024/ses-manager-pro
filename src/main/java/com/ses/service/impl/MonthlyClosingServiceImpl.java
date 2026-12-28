@@ -77,6 +77,10 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.accounting.AccountingReconciliationService accountingReconciliationService;
 
+    /** 自社向け会計帳簿の月締めガード（#1569）。機能スイッチOFF時はno-op。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlPeriodClosingService glPeriodClosingService;
+
     /** compliance メニューを閲覧できるロールか（管理者は常に可。MenuPermissionFilter と同じ判定）。 */
     private boolean canViewCompliance() {
         org.springframework.security.core.Authentication auth =
@@ -333,6 +337,10 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         MonthlyClosing locked = lockMonth(month);
         if (!isConfirmed(locked)) {
             throw BusinessException.of(400, "error.closing.notClosed");
+        }
+        // #1569: 会計帳簿が有効かつ当該月に会計締め済み法人があれば、業務締めより先に会計を開けるよう案内する。
+        if (glPeriodClosingService != null) {
+            glPeriodClosingService.assertNoGlMonthClosedIfEnabled(locked.getTenantId(), month);
         }
         int updated = monthlyClosingMapper.reopenCas(
                 locked.getTenantId(), month, locked.getVersion());

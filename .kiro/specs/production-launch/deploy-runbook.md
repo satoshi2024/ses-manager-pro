@@ -351,8 +351,8 @@ migrator（job専用）とアプリ用を分ける。
   - 対象schemaへの `CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER`。
     - `CREATE TEMPORARY TABLES`: V169等3本が一時表を使う。
     - `CREATE ROUTINE / ALTER ROUTINE / EXECUTE`: helper procedureを作成・実行・削除する（V102_1のhelperはV186で削除する。全migration後にroutineは0件）。function・event・viewは作らない。
-  - **trigger（73件）とbinlog**: binlogが有効で `log_bin_trust_function_creators = 0` のとき、`CREATE TRIGGER` はSUPER相当の権限を要求する。RDS等でSUPERを渡せない場合は parameter group で `log_bin_trust_function_creators = 1` にするか、DBAが代替を決める。**testは `--skip-log-bin` かつrootで実行しており、この条件は検証していない**（配備前のDBA項目。§1.7 の DBA-1。W1-B3 review §9.4）。
-    - 件数の根拠: 73件は、versioned migration の `CREATE TRIGGER` と `DROP TRIGGER` を版の順に適用した正味の件数で、`DeployRunbookMigrationCountTest` が本書の値（ここと §3.4）と照合する。V194までは55件で、2026-11-14 の R-3 予行演習（MySQL 8.0.36・offline job）の実測と一致する。V195 は `CREATE TRIGGER` 12件・`DROP TRIGGER` 0件で、不変6表の UPDATE・DELETE に各1件付く（実MySQLでは `AuthorizationEpochSchemaMySqlTest`（mysql shard 1）が表と event の組を確かめる）。V203 は `CREATE TRIGGER` 6件で、うち署名の組の member と延長の記録の4件を V211 が `DROP TRIGGER` で消し、履歴 `t_feature_enablement_event` の UPDATE・DELETE の2件が残る（実MySQLでは `FeatureEnablementSchemaMySqlTest`（mysql shard 1）が拒否を確かめる）。V242 は抵触日の通知 `t_workplace_limitation_notice` の UPDATE・DELETE に各1件を足す（実MySQLでは `FlywayV242WorkplaceUnitsMySqlTest`（mysql shard 2）が拒否を確かめる）。V246 は待遇の説明記録 `t_treatment_explanation_history` の UPDATE・DELETE に各1件を足す（実MySQLでは `FlywayV246LaborAgreementTreatmentMySqlTest`（mysql shard 7）が拒否を確かめる）。V195・V203・V211・V242・V246を含めた総数の実測は**未取得**で、配備前の DBA-1 の検証（§1.7）と §3.4 で確かめる。
+  - **trigger（81件）とbinlog**: binlogが有効で `log_bin_trust_function_creators = 0` のとき、`CREATE TRIGGER` はSUPER相当の権限を要求する。RDS等でSUPERを渡せない場合は parameter group で `log_bin_trust_function_creators = 1` にするか、DBAが代替を決める。**testは `--skip-log-bin` かつrootで実行しており、この条件は検証していない**（配備前のDBA項目。§1.7 の DBA-1。W1-B3 review §9.4）。
+    - 件数の根拠: 81件は、versioned migration の `CREATE TRIGGER` と `DROP TRIGGER` を版の順に適用した正味の件数で、`DeployRunbookMigrationCountTest` が本書の値（ここと §3.4）と照合する。V194までは55件で、2026-11-14 の R-3 予行演習（MySQL 8.0.36・offline job）の実測と一致する。V195 は `CREATE TRIGGER` 12件・`DROP TRIGGER` 0件で、不変6表の UPDATE・DELETE に各1件付く（実MySQLでは `AuthorizationEpochSchemaMySqlTest`（mysql shard 1）が表と event の組を確かめる）。V203 は `CREATE TRIGGER` 6件で、うち署名の組の member と延長の記録の4件を V211 が `DROP TRIGGER` で消し、履歴 `t_feature_enablement_event` の UPDATE・DELETE の2件が残る（実MySQLでは `FeatureEnablementSchemaMySqlTest`（mysql shard 1）が拒否を確かめる）。V242 は抵触日の通知 `t_workplace_limitation_notice` の UPDATE・DELETE に各1件を足す（実MySQLでは `FlywayV242WorkplaceUnitsMySqlTest`（mysql shard 2）が拒否を確かめる）。V246 は待遇の説明記録 `t_treatment_explanation_history` の UPDATE・DELETE に各1件を足す（実MySQLでは `FlywayV246LaborAgreementTreatmentMySqlTest`（mysql shard 7）が拒否を確かめる）。V283 は `m_gl_master_history` の UPDATE・DELETE に各1件、V284 は `t_gl_entry`・`t_gl_line` の UPDATE・DELETE に各1件、V285 は `t_gl_period_event` の UPDATE・DELETE に各1件（計8件）を足す。V195・V203・V211・V242・V246・V283〜V285を含めた総数の実測は**未取得**で、配備前の DBA-1 の検証（§1.7）と §3.4 で確かめる。
   - **DEFINER**: triggerは `DEFINER = migrator` で作られる。migrator accountを削除・lockするとtriggerの付いた表への書き込みが `ERROR 1449`（definer不在）で失敗する。migrator accountは残す（loginだけ無効化する等はDBAが判断する）。
   - binlogが有効で `enforce_gtid_consistency = ON` の場合、transaction内の一時表はbinlog_format=ROW等の条件が要る。DBAが設定を確認する。
   - 確認（DBA。job の前に、権限を見られる管理用の account で実行する。`<migrator>`・`<host>` は実際の account）:
@@ -697,7 +697,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `282`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `285`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -983,7 +983,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V282（versioned 276件。SQL 275件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V265はAI単価設定の初期行（#1280）、V266〜V268は労働条件（#1257〜#1259）、V269〜V271は面談・カレンダー（#1254〜#1256）、V272〜V275は健康管理（#1260〜#1263）、V276は外部要員メール取込の重複検知hash列（#1447）、V277は健康管理2groupからの不要な `privacy.*` 拒否行削除（#1482）、V281は胸部エックス線検査の省略できない年齢の修正（#1534）。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V285（versioned 279件。SQL 278件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V265はAI単価設定の初期行（#1280）、V266〜V268は労働条件（#1257〜#1259）、V269〜V271は面談・カレンダー（#1254〜#1256）、V272〜V275は健康管理（#1260〜#1263）、V276は外部要員メール取込の重複検知hash列（#1447）、V277は健康管理2groupからの不要な `privacy.*` 拒否行削除（#1482）、V281は胸部エックス線検査の省略できない年齢の修正（#1534）、V283〜V285は自社向け会計帳簿（#1566/#1567/#1569）。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -1002,9 +1002,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '282'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '285'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 276
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 279
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1130,8 +1130,8 @@ SELECT COUNT(*) FROM m_menu WHERE menu_key = 'feature-enablement';              
 
 -- helper procedureが残っていない・trigger件数
 SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE();           -- 0
-SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();           -- 73（根拠は §1.2。V194までの55件は2026-11-14 R-3予行演習（MySQL 8.0.36・offline job）の実測と一致し、V195の12件とV203の6件を加え、V211が消す4件を引き、V242の2件とV246の2件を加えた値。V195・V203・V211・V242・V246込みの実測は未取得）
--- 73でない場合の切り分け: 表ごとの件数を migration の CREATE TRIGGER と比べる（V195 の6表は各2件、projection は0件。V203 の追記専用3表のうち V211 の後に残るのは履歴 t_feature_enablement_event の2件だけ。V242 は t_workplace_limitation_notice、V246 は t_treatment_explanation_history の各2件）
+SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();           -- 81（根拠は §1.2。V194までの55件は2026-11-14 R-3予行演習（MySQL 8.0.36・offline job）の実測と一致し、V195の12件とV203の6件を加え、V211が消す4件を引き、V242の2件・V246の2件・V283〜V285の8件を加えた値。V195・V203・V211・V242・V246・V283〜V285込みの実測は未取得）
+-- 81でない場合の切り分け: 表ごとの件数を migration の CREATE TRIGGER と比べる（V195 の6表は各2件、projection は0件。V203 の追記専用3表のうち V211 の後に残るのは履歴 t_feature_enablement_event の2件だけ。V242 は t_workplace_limitation_notice、V246 は t_treatment_explanation_history、V283〜V285 は m_gl_master_history・t_gl_entry・t_gl_line・t_gl_period_event の各2件）
 SELECT event_object_table, COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()
  GROUP BY event_object_table ORDER BY event_object_table;
 ```

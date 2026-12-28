@@ -1,0 +1,509 @@
+package com.ses.service.gl.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.exception.BusinessException;
+import com.ses.config.gl.GeneralLedgerProperties;
+import com.ses.dto.gl.GlBookDtos.ReconciliationDiagnostics;
+import com.ses.dto.gl.GlClosingDtos.CheckItem;
+import com.ses.dto.gl.GlClosingDtos.MonthCloseRequest;
+import com.ses.dto.gl.GlClosingDtos.MonthReopenRequest;
+import com.ses.dto.gl.GlClosingDtos.MonthStatusView;
+import com.ses.dto.gl.GlClosingDtos.PendingItemView;
+import com.ses.dto.gl.GlClosingDtos.PeriodEventView;
+import com.ses.entity.MonthlyClosing;
+import com.ses.entity.gl.GlAutoJournalPending;
+import com.ses.entity.gl.GlPeriod;
+import com.ses.entity.gl.GlPeriodEvent;
+import com.ses.entity.gl.GlPeriodMonth;
+import com.ses.mapper.MonthlyClosingMapper;
+import com.ses.mapper.gl.GlAutoJournalPendingMapper;
+import com.ses.mapper.gl.GlBookMapper;
+import com.ses.mapper.gl.GlDraftMapper;
+import com.ses.mapper.gl.GlPeriodEventMapper;
+import com.ses.mapper.gl.GlPeriodMapper;
+import com.ses.mapper.gl.GlPeriodMonthMapper;
+import com.ses.service.gl.GlBookService;
+import com.ses.service.gl.GlDefaultAccounts;
+import com.ses.service.gl.GlPeriodClosingService;
+import com.ses.service.gl.GlScopeService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 会計の月の締め・期の確定・申告日ロック（AC-05 #1569）サービス実装。
+ *
+ * <p>ロック順（デッドロック防止）:
+ * {@code t_monthly_closing} → {@code t_gl_period} → {@code t_gl_period_month}。</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
+
+    private final GeneralLedgerProperties properties;
+    private final GlScopeService scopeService;
+    private final GlPeriodMapper periodMapper;
+    private final GlPeriodMonthMapper periodMonthMapper;
+    private final GlPeriodEventMapper periodEventMapper;
+    private final GlAutoJournalPendingMapper pendingMapper;
+    private final GlDraftMapper draftMapper;
+    private final GlBookMapper bookMapper;
+    private final GlBookService bookService;
+    private final MonthlyClosingMapper monthlyClosingMapper;
+    private final Clock clock;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriod lockAndAssertMonthOpen(String tenantId, Long legalEntityId, LocalDate txDate) {
+        GlPeriod period = periodMapper.selectByDate(tenantId, legalEntityId, txDate);
+        if (period == null) {
+            throw BusinessException.of(400, "error.gl.period.notFoundForDate", txDate.toString());
+        }
+        GlPeriod lockedPeriod = periodMapper.selectByIdForUpdate(period.getId(), tenantId);
+        if (lockedPeriod == null || "FINALIZED".equals(lockedPeriod.getStatus())) {
+            throw BusinessException.of(409, "error.gl.period.finalized");
+        }
+        String ym = YearMonth.from(txDate).toString();
+        periodMonthMapper.initIfAbsent(tenantId, legalEntityId, lockedPeriod.getId(), ym);
+        GlPeriodMonth lockedMonth = periodMonthMapper.lock(tenantId, legalEntityId, ym);
+        if (lockedMonth == null || !"OPEN".equals(lockedMonth.getStatus())) {
+            throw BusinessException.of(409, "error.gl.closing.monthClosed", ym);
+        }
+        return lockedPeriod;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void assertMonthOpenIfEnabled(String tenantId, Long legalEntityId, LocalDate txDate) {
+        if (!properties.isEnabled() || txDate == null || legalEntityId == null) {
+            return;
+        }
+        String ym = YearMonth.from(txDate).toString();
+        GlPeriodMonth row = periodMonthMapper.lock(tenantId, legalEntityId, ym);
+        if (row != null && !"OPEN".equals(row.getStatus())) {
+            throw BusinessException.of(409, "error.gl.closing.monthClosed", ym);
+        }
+    }
+
+    @Override
+    public void assertNoGlMonthClosedIfEnabled(String tenantId, String workMonth) {
+        if (!properties.isEnabled() || workMonth == null || workMonth.isBlank()) {
+            return;
+        }
+        List<GlPeriodMonth> closed = periodMonthMapper.selectClosedByTenantMonth(tenantId, workMonth);
+        if (closed != null && !closed.isEmpty()) {
+            throw BusinessException.of(409, "error.closing.glMonthClosed", workMonth);
+        }
+    }
+
+    @Override
+    public boolean isMonthOpen(String tenantId, Long legalEntityId, LocalDate txDate) {
+        GlPeriod period = periodMapper.selectByDate(tenantId, legalEntityId, txDate);
+        if (period == null || "FINALIZED".equals(period.getStatus())) {
+            return false;
+        }
+        String ym = YearMonth.from(txDate).toString();
+        GlPeriodMonth m = periodMonthMapper.selectOne(new LambdaQueryWrapper<GlPeriodMonth>()
+                .eq(GlPeriodMonth::getTenantId, tenantId)
+                .eq(GlPeriodMonth::getLegalEntityId, legalEntityId)
+                .eq(GlPeriodMonth::getWorkMonth, ym));
+        return m == null || "OPEN".equals(m.getStatus());
+    }
+
+    @Override
+    public MonthStatusView getMonthStatus(Long legalEntityId, String workMonth) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        YearMonth ym = YearMonth.parse(workMonth);
+        return buildMonthStatus(tenantId, entityId, ym);
+    }
+
+    @Override
+    public List<MonthStatusView> listPeriodMonths(Long legalEntityId, Long periodId) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        GlPeriod period = periodMapper.selectById(periodId);
+        if (period == null || !Objects.equals(tenantId, period.getTenantId())
+                || !Objects.equals(entityId, period.getLegalEntityId())) {
+            throw BusinessException.of(404, "error.gl.period.notFound");
+        }
+        List<MonthStatusView> result = new ArrayList<>();
+        YearMonth cur = YearMonth.from(period.getStartDate());
+        YearMonth end = YearMonth.from(period.getEndDate());
+        while (!cur.isAfter(end)) {
+            result.add(buildMonthStatus(tenantId, entityId, cur));
+            cur = cur.plusMonths(1);
+        }
+        return result;
+    }
+
+    private MonthStatusView buildMonthStatus(String tenantId, Long entityId, YearMonth ym) {
+        String monthStr = ym.toString();
+        LocalDate monthStart = ym.atDay(1);
+        LocalDate monthEnd = ym.atEndOfMonth();
+
+        GlPeriod period = periodMapper.selectByDate(tenantId, entityId, monthEnd);
+        if (period == null) {
+            period = periodMapper.selectByDate(tenantId, entityId, monthStart);
+        }
+        GlPeriodMonth monthRow = periodMonthMapper.selectOne(new LambdaQueryWrapper<GlPeriodMonth>()
+                .eq(GlPeriodMonth::getTenantId, tenantId)
+                .eq(GlPeriodMonth::getLegalEntityId, entityId)
+                .eq(GlPeriodMonth::getWorkMonth, monthStr));
+        String glStatus = monthRow == null ? "OPEN" : monthRow.getStatus();
+
+        MonthlyClosing biz = monthlyClosingMapper.selectOne(new LambdaQueryWrapper<MonthlyClosing>()
+                .eq(MonthlyClosing::getTenantId, tenantId)
+                .eq(MonthlyClosing::getWorkMonth, monthStr));
+        boolean bizClosed = biz != null && biz.getConfirmedAt() != null;
+
+        long pendingCount = pendingMapper.countPending(tenantId, entityId, monthStr);
+        long draftCount = draftMapper.countByDateRange(tenantId, entityId, monthStart, monthEnd);
+
+        List<CheckItem> blockers = new ArrayList<>();
+        List<CheckItem> warnings = new ArrayList<>();
+
+        if (!bizClosed) {
+            blockers.add(item("BUSINESS_NOT_CLOSED", "業務の月次締めが未確定です（先に業務月次締めを行ってください）", null, null));
+        }
+        if (pendingCount > 0) {
+            blockers.add(item("PENDING_AUTO_JOURNAL", "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています", pendingCount, null));
+        }
+        if (draftCount > 0) {
+            blockers.add(item("DRAFTS_REMAIN", "対象月の下書きが " + draftCount + " 件残っています", draftCount, null));
+        }
+        ReconciliationDiagnostics diag = bookService.diagnose(entityId, monthEnd);
+        if (!diag.isJournalTrialBalanceMatch()) {
+            blockers.add(item("JOURNAL_TB_MISMATCH", "仕訳帳と試算表の合計が一致しません", null,
+                    diag.getJournalTotalDebit().subtract(diag.getTrialBalanceTotalDebit())));
+        }
+        if (!diag.isSubledgerGlMatch()) {
+            blockers.add(item("SUBLEDGER_GL_MISMATCH", "補助簿と総勘定元帳の残高が一致しません", null,
+                    diag.getGlArBalance().subtract(diag.getSubledgerArBalance())));
+        }
+        if (!diag.isBusinessArMatch()) {
+            blockers.add(item("BUSINESS_AR_MISMATCH", "業務の売掛残高と会計の売掛金残高が一致しません",
+                    (long) diag.getArMismatches().size(),
+                    diag.getBusinessArTotal().subtract(diag.getGlArBalance())));
+        }
+
+        // 仮払金・仮受金の残高は注意のみ
+        BigDecimal advPay = safe(bookMapper.sumNetDebitByAccountCode(tenantId, entityId,
+                GlDefaultAccounts.CODE_ADVANCE_PAYMENT, monthEnd));
+        if (advPay.signum() != 0) {
+            warnings.add(item("ADVANCE_PAYMENT_BALANCE", "仮払金に残高があります（確認推奨）", null, advPay));
+        }
+        BigDecimal susRec = safe(bookMapper.sumNetDebitByAccountCode(tenantId, entityId,
+                GlDefaultAccounts.CODE_SUSPENSE_RECEIPT, monthEnd));
+        if (susRec.signum() != 0) {
+            warnings.add(item("SUSPENSE_RECEIPT_BALANCE", "仮受金に残高があります（確認推奨）", null, susRec.negate()));
+        }
+
+        MonthStatusView v = new MonthStatusView();
+        v.setLegalEntityId(entityId);
+        v.setPeriodId(period == null ? null : period.getId());
+        v.setPeriodName(period == null ? null : period.getName());
+        v.setWorkMonth(monthStr);
+        v.setGlStatus(glStatus);
+        v.setBusinessMonthClosed(bizClosed);
+        v.setClosedAt(monthRow == null ? null : monthRow.getClosedAt());
+        v.setClosedBy(monthRow == null ? null : monthRow.getClosedBy());
+        v.setBankDiffOverrideReason(monthRow == null ? null : monthRow.getBankDiffOverrideReason());
+        v.setPendingAutoJournalCount(pendingCount);
+        v.setDraftCount(draftCount);
+        v.setBlockers(blockers);
+        v.setWarnings(warnings);
+        v.setReadyToClose("OPEN".equals(glStatus) && period != null && blockers.isEmpty());
+        return v;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriodMonth closeMonth(MonthCloseRequest request) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
+        YearMonth ym = YearMonth.parse(request.getWorkMonth());
+        LocalDate monthEnd = ym.atEndOfMonth();
+
+        GlPeriod period = periodMapper.selectByDate(tenantId, entityId, monthEnd);
+        if (period == null) {
+            period = periodMapper.selectByDate(tenantId, entityId, ym.atDay(1));
+        }
+        if (period == null) {
+            throw BusinessException.of(400, "error.gl.period.notFoundForDate", monthEnd.toString());
+        }
+        GlPeriod lockedPeriod = periodMapper.selectByIdForUpdate(period.getId(), tenantId);
+        if ("FINALIZED".equals(lockedPeriod.getStatus())) {
+            throw BusinessException.of(409, "error.gl.period.finalized");
+        }
+        periodMonthMapper.initIfAbsent(tenantId, entityId, lockedPeriod.getId(), ym.toString());
+        GlPeriodMonth locked = periodMonthMapper.lock(tenantId, entityId, ym.toString());
+        if ("CLOSED".equals(locked.getStatus())) {
+            return locked;
+        }
+        if ("FINALIZED".equals(locked.getStatus())) {
+            throw BusinessException.of(409, "error.gl.period.finalized");
+        }
+
+        MonthStatusView check = buildMonthStatus(tenantId, entityId, ym);
+        if (!check.getBlockers().isEmpty()) {
+            CheckItem first = check.getBlockers().get(0);
+            throw switch (first.getCode()) {
+                case "BUSINESS_NOT_CLOSED" -> BusinessException.of(409, "error.gl.closing.notReady.businessNotClosed");
+                case "PENDING_AUTO_JOURNAL" -> BusinessException.of(409, "error.gl.closing.notReady.pendingAutoJournal",
+                        first.getCount() == null ? 0L : first.getCount());
+                case "DRAFTS_REMAIN" -> BusinessException.of(409, "error.gl.closing.notReady.draftsRemain",
+                        first.getCount() == null ? 0L : first.getCount());
+                case "JOURNAL_TB_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.journalTbMismatch");
+                case "SUBLEDGER_GL_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.subledgerGlMismatch");
+                case "BUSINESS_AR_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.businessArMismatch");
+                default -> BusinessException.of(409, "error.gl.closing.notReady.generic");
+            };
+        }
+
+        String fromStatus = locked.getStatus();
+        locked.setStatus("CLOSED");
+        locked.setClosedAt(LocalDateTime.now(clock));
+        locked.setClosedBy(scopeService.currentUserId());
+        locked.setBankDiffOverrideReason(blankToNull(request.getBankDiffOverrideReason()));
+        int updated = periodMonthMapper.updateById(locked);
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        recordEvent(tenantId, entityId, lockedPeriod.getId(), ym.toString(),
+                "MONTH_CLOSE", fromStatus, "CLOSED", request.getReason());
+        return locked;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriodMonth reopenMonth(MonthReopenRequest request) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
+        YearMonth ym = YearMonth.parse(request.getWorkMonth());
+        GlPeriodMonth locked = periodMonthMapper.lock(tenantId, entityId, ym.toString());
+        if (locked == null || "OPEN".equals(locked.getStatus())) {
+            throw BusinessException.of(400, "error.gl.closing.notClosed");
+        }
+        GlPeriod period = periodMapper.selectByIdForUpdate(locked.getPeriodId(), tenantId);
+        if (period != null && "FINALIZED".equals(period.getStatus())) {
+            throw BusinessException.of(409, "error.gl.period.finalized");
+        }
+        String fromStatus = locked.getStatus();
+        locked.setStatus("OPEN");
+        locked.setClosedAt(null);
+        locked.setClosedBy(null);
+        int updated = periodMonthMapper.updateById(locked);
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        recordEvent(tenantId, entityId, locked.getPeriodId(), ym.toString(),
+                "MONTH_REOPEN", fromStatus, "OPEN", request.getReason().trim());
+        return locked;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriod finalizePeriod(Long periodId, String reason) {
+        String tenantId = scopeService.requireTenantId();
+        GlPeriod locked = periodMapper.selectByIdForUpdate(periodId, tenantId);
+        if (locked == null) {
+            throw BusinessException.of(404, "error.gl.period.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(locked.getLegalEntityId());
+        if ("FINALIZED".equals(locked.getStatus())) {
+            return locked;
+        }
+        YearMonth cur = YearMonth.from(locked.getStartDate());
+        YearMonth end = YearMonth.from(locked.getEndDate());
+        while (!cur.isAfter(end)) {
+            periodMonthMapper.initIfAbsent(tenantId, entityId, locked.getId(), cur.toString());
+            cur = cur.plusMonths(1);
+        }
+        List<GlPeriodMonth> months = periodMonthMapper.lockAllByPeriod(tenantId, entityId, locked.getId());
+        for (GlPeriodMonth m : months) {
+            if (!"CLOSED".equals(m.getStatus())) {
+                throw BusinessException.of(409, "error.gl.period.monthsMustBeClosed", m.getWorkMonth());
+            }
+        }
+        for (GlPeriodMonth m : months) {
+            m.setStatus("FINALIZED");
+            periodMonthMapper.updateById(m);
+        }
+        String fromStatus = locked.getStatus();
+        locked.setStatus("FINALIZED");
+        locked.setFinalizedAt(LocalDateTime.now(clock));
+        locked.setFinalizedBy(scopeService.currentUserId());
+        locked.setUpdatedBy(scopeService.currentUserId());
+        periodMapper.updateById(locked);
+        recordEvent(tenantId, entityId, locked.getId(), null,
+                "PERIOD_FINALIZE", fromStatus, "FINALIZED", reason);
+        return locked;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriod reopenPeriod(Long periodId, String reason) {
+        String tenantId = scopeService.requireTenantId();
+        if (!scopeService.isAdmin()) {
+            throw BusinessException.of(403, "error.gl.period.adminOnlyReopen");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw BusinessException.of(400, "error.gl.validation.reasonRequired");
+        }
+        GlPeriod locked = periodMapper.selectByIdForUpdate(periodId, tenantId);
+        if (locked == null) {
+            throw BusinessException.of(404, "error.gl.period.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(locked.getLegalEntityId());
+        if (!"FINALIZED".equals(locked.getStatus())) {
+            throw BusinessException.of(400, "error.gl.period.notFinalized");
+        }
+        if (locked.getTaxFiledDate() != null) {
+            throw BusinessException.of(409, "error.gl.period.taxFiledCannotReopen");
+        }
+        List<GlPeriodMonth> months = periodMonthMapper.lockAllByPeriod(tenantId, entityId, locked.getId());
+        for (GlPeriodMonth m : months) {
+            m.setStatus("CLOSED");
+            periodMonthMapper.updateById(m);
+        }
+        locked.setStatus("OPEN");
+        locked.setFinalizedAt(null);
+        locked.setFinalizedBy(null);
+        locked.setUpdatedBy(scopeService.currentUserId());
+        periodMapper.updateById(locked);
+        recordEvent(tenantId, entityId, locked.getId(), null,
+                "PERIOD_REOPEN", "FINALIZED", "OPEN", reason.trim());
+        return locked;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriod recordTaxFiledDate(Long periodId, LocalDate taxFiledDate, String reason) {
+        String tenantId = scopeService.requireTenantId();
+        if (!scopeService.isAdmin()) {
+            throw BusinessException.of(403, "error.gl.period.adminOnlyReopen");
+        }
+        GlPeriod locked = periodMapper.selectByIdForUpdate(periodId, tenantId);
+        if (locked == null) {
+            throw BusinessException.of(404, "error.gl.period.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(locked.getLegalEntityId());
+        if (!"FINALIZED".equals(locked.getStatus())) {
+            throw BusinessException.of(409, "error.gl.period.mustFinalizeBeforeTaxFile");
+        }
+        if (locked.getTaxFiledDate() != null) {
+            throw BusinessException.of(409, "error.gl.period.taxFiledAlreadyRecorded");
+        }
+        locked.setTaxFiledDate(taxFiledDate);
+        locked.setTaxFiledRecordedAt(LocalDateTime.now(clock));
+        locked.setTaxFiledRecordedBy(scopeService.currentUserId());
+        locked.setUpdatedBy(scopeService.currentUserId());
+        periodMapper.updateById(locked);
+        recordEvent(tenantId, entityId, locked.getId(), null,
+                "TAX_FILED_RECORD", "FINALIZED", "FINALIZED",
+                "申告日: " + taxFiledDate + (blankToNull(reason) == null ? "" : " / " + reason.trim()));
+        return locked;
+    }
+
+    @Override
+    public List<PeriodEventView> listEvents(Long legalEntityId, Long periodId) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        LambdaQueryWrapper<GlPeriodEvent> q = new LambdaQueryWrapper<GlPeriodEvent>()
+                .eq(GlPeriodEvent::getTenantId, tenantId)
+                .eq(GlPeriodEvent::getLegalEntityId, entityId)
+                .orderByDesc(GlPeriodEvent::getEventAt)
+                .orderByDesc(GlPeriodEvent::getId);
+        if (periodId != null) {
+            q.eq(GlPeriodEvent::getPeriodId, periodId);
+        }
+        return periodEventMapper.selectList(q).stream().map(e -> {
+            PeriodEventView v = new PeriodEventView();
+            v.setId(e.getId());
+            v.setLegalEntityId(e.getLegalEntityId());
+            v.setPeriodId(e.getPeriodId());
+            v.setWorkMonth(e.getWorkMonth());
+            v.setEventType(e.getEventType());
+            v.setFromStatus(e.getFromStatus());
+            v.setToStatus(e.getToStatus());
+            v.setActorId(e.getActorId());
+            v.setActorName(e.getActorName());
+            v.setEventAt(e.getEventAt());
+            v.setReason(e.getReason());
+            return v;
+        }).toList();
+    }
+
+    @Override
+    public List<PendingItemView> listPendingItems(Long legalEntityId, String workMonth) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        LambdaQueryWrapper<GlAutoJournalPending> q = new LambdaQueryWrapper<GlAutoJournalPending>()
+                .eq(GlAutoJournalPending::getTenantId, tenantId)
+                .eq(GlAutoJournalPending::getLegalEntityId, entityId)
+                .orderByDesc(GlAutoJournalPending::getCreatedAt)
+                .orderByDesc(GlAutoJournalPending::getId);
+        if (workMonth != null && !workMonth.isBlank()) {
+            q.eq(GlAutoJournalPending::getWorkMonth, workMonth.trim());
+        }
+        return pendingMapper.selectList(q).stream().map(p -> {
+            PendingItemView v = new PendingItemView();
+            v.setId(p.getId());
+            v.setLegalEntityId(p.getLegalEntityId());
+            v.setWorkMonth(p.getWorkMonth());
+            v.setSourceType(p.getSourceType());
+            v.setSourceId(p.getSourceId());
+            v.setSourceEvent(p.getSourceEvent());
+            v.setReasonCode(p.getReasonCode());
+            v.setReasonMessage(p.getReasonMessage());
+            v.setStatus(p.getStatus());
+            v.setResolutionNote(p.getResolutionNote());
+            v.setCreatedAt(p.getCreatedAt());
+            return v;
+        }).toList();
+    }
+
+    private void recordEvent(String tenantId, Long entityId, Long periodId, String workMonth,
+                             String eventType, String fromStatus, String toStatus, String reason) {
+        GlPeriodEvent event = new GlPeriodEvent();
+        event.setTenantId(tenantId);
+        event.setLegalEntityId(entityId);
+        event.setPeriodId(periodId);
+        event.setWorkMonth(workMonth);
+        event.setEventType(eventType);
+        event.setFromStatus(fromStatus);
+        event.setToStatus(toStatus);
+        event.setActorId(scopeService.currentUserId());
+        event.setActorName(scopeService.currentUserName());
+        event.setEventAt(LocalDateTime.now(clock));
+        event.setReason(blankToNull(reason));
+        periodEventMapper.insert(event);
+    }
+
+    private static CheckItem item(String code, String message, Long count, BigDecimal amount) {
+        CheckItem c = new CheckItem();
+        c.setCode(code);
+        c.setMessage(message);
+        c.setCount(count);
+        c.setAmount(amount);
+        return c;
+    }
+
+    private static BigDecimal safe(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
+    private static String blankToNull(String s) {
+        return (s == null || s.isBlank()) ? null : s.trim();
+    }
+}

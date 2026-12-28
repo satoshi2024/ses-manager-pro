@@ -17,7 +17,9 @@ INSERT INTO m_permission_group (id, tenant_id, group_key, group_name, enabled, d
   (6, 'default', 'privacy-admin', 'プライバシー管理（管理者専用）', 1, 0),
   -- V272: 健康情報の指名group（誰にも割り当てない。テストで明示割当する）
   (7, 'default', 'health-officer', '健康診断・面接指導の担当', 1, 0),
-  (8, 'default', 'stress-check-operator', 'ストレスチェック実施の事務', 1, 0);
+  (8, 'default', 'stress-check-operator', 'ストレスチェック実施の事務', 1, 0),
+  -- V283: 会計帳簿の閲覧専用グループ
+  (9, 'default', 'gl-viewer', '会計閲覧', 1, 0);
 
 -- V64の明示許可（抜粋: baselineと重なるが実DBにも残るため同じ状態にする）
 INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
@@ -166,3 +168,12 @@ INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_fla
   ('default', 7, 'health-check.*', 0, 0),
   ('default', 7, 'doctor-interview.*', 0, 0),
   ('default', 8, 'stress-check.*', 0, 0);
+
+-- V283: 会計帳簿（AC-02 #1566）。管理者(1)・マネージャー(4)に付与、gl-viewer(9)は閲覧専用。
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
+  ('default', 4, 'general-ledger.*', 0, 0),
+  ('default', 9, 'general-ledger.view', 0, 0),
+  ('default', 9, 'general-ledger.create', 1, 0),
+  ('default', 9, 'general-ledger.update', 1, 0),
+  ('default', 9, 'general-ledger.delete', 1, 0),
+  ('default', 9, 'privacy.*', 1, 0);
