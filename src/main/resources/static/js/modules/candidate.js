@@ -77,7 +77,9 @@ function loadCandidates(page = 1) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('error.networkError'));
+            }
         }
     });
 }
@@ -215,7 +217,9 @@ function editCandidate(id) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('error.networkError'));
+            }
         }
     });
 }
@@ -325,7 +329,9 @@ function submitCandidate(data, isUpdate, url, method) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('error.networkError'));
+            }
         },
         complete: function() {
             candidateSaving = false;
@@ -360,7 +366,9 @@ function deleteCandidate(id, version) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('error.networkError'));
+                    if (!err || !err.status) {
+                        Toast.error(SES.i18n.t('error.networkError'));
+                    }
                 }
             });
         }

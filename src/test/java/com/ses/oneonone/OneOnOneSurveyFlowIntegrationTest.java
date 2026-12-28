@@ -113,6 +113,16 @@ class OneOnOneSurveyFlowIntegrationTest {
         assertEquals("日程確定", scheduled.status());
         assertNotNull(scheduled.scheduledAt());
 
+        // 予定日より前は実施済にできない（#1557の同型）。
+        BusinessException early = assertThrows(BusinessException.class,
+                () -> oneOnOneService.complete(created.id(), "早すぎる実施済"));
+        assertEquals("error.oneOnOne.notStartedYet", early.getMessageKey());
+        assertEquals("日程確定", oneOnOneService.detailManagement(created.id()).status());
+
+        // 予定日が来た状態にして実施済にする。
+        jdbcTemplate.update("UPDATE t_one_on_one_request SET scheduled_at = CURRENT_DATE"
+                + " WHERE id = ?", created.id());
+
         OneOnOneRequestService.OneOnOneDto done =
                 oneOnOneService.complete(created.id(), "面談実施。問題なし。");
         assertEquals("実施済", done.status());
@@ -196,7 +206,7 @@ class OneOnOneSurveyFlowIntegrationTest {
         OneOnOneRequestService.OneOnOneDto third = oneOnOneService.create(engineerId, salesUser,
                 List.of(LocalDate.now().plusDays(3)));
         authenticate(salesUser, "営業");
-        oneOnOneService.schedule(third.id(), LocalDate.now().plusDays(4));
+        oneOnOneService.schedule(third.id(), LocalDate.now());
         assertEquals("実施済", oneOnOneService.complete(third.id(), "面談実施。").status());
         BusinessException completed = assertThrows(BusinessException.class,
                 () -> oneOnOneService.cancel(third.id(), "取消希望"));

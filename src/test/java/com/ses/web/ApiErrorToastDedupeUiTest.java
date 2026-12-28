@@ -6,6 +6,10 @@ import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -40,6 +44,50 @@ class ApiErrorToastDedupeUiTest {
         assertThat(staffing).doesNotContain("const msg = (xhr.responseJSON");
         String sales = read("static/js/sales-performance.js");
         assertThat(sales).doesNotContain("Swal.fire('Error', 'データの取得に失敗しました', 'error')");
+    }
+
+    /**
+     * #1559: 応答を見ずに「通信エラー」を出す画面側トーストは、共通ハンドラの
+     * サーバー文言と並んで二重表示になる。jQuery 経由の失敗では、応答自体が
+     * 無いとき（status なし）だけ画面側で出し、HTTP応答がある失敗は共通
+     * ハンドラに任せる。サーバー文言を優先する書き方（{@code message ||}・
+     * 三項演算子）は同一文言の重複抑止が効くため対象外。
+     * fetch／クリップボード経由は共通ハンドラを通らないので、件数を台帳で固定する。
+     */
+    @Test
+    @DisplayName("通信エラーの無条件トーストは応答が無いときだけ出す（#1559）")
+    void unconditionalNetworkToast_onlyWhenNoResponse() throws Exception {
+        Map<String, Integer> fetchOrClipboardOnly = Map.of(
+                "common.js", 2,
+                "ai-matching.js", 1,
+                "availability-calendar.js", 1,
+                "contract-price-revision.js", 2,
+                "lifecycle-dual.js", 1,
+                "sales-order.js", 1,
+                "work-record.js", 1);
+        Pattern networkToast = Pattern.compile("(?i)toast\\.error\\(.*network");
+        List<String> violations = new ArrayList<>();
+        try (var stream = Files.walk(RESOURCES.resolve("static/js"))) {
+            for (Path file : stream.filter(p -> p.toString().endsWith(".js")).sorted().toList()) {
+                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                int allowed = fetchOrClipboardOnly.getOrDefault(file.getFileName().toString(), 0);
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    if (!networkToast.matcher(line).find()
+                            || line.contains("||") || line.contains("responseJSON")) {
+                        continue;
+                    }
+                    String context = String.join("\n", lines.subList(Math.max(0, i - 3), i + 1));
+                    boolean guarded = context.contains("!err || !err.status")
+                            || context.contains("!xhr || !xhr.status")
+                            || context.contains("status === 0");
+                    if (!guarded && allowed-- <= 0) {
+                        violations.add(file.getFileName() + ":" + (i + 1) + " " + line.strip());
+                    }
+                }
+            }
+        }
+        assertThat(violations).isEmpty();
     }
 
     private static String read(String relative) throws Exception {
