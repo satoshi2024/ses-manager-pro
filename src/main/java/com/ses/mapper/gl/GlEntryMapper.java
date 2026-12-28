@@ -20,19 +20,47 @@ public interface GlEntryMapper extends AppendOnlyMapper<GlEntry> {
     }
 
     /** 毎日点検用: 見出し合計と明細の DB 集計が一致しない仕訳を検出する。 */
-    @Select("SELECT e.id AS entryId, e.entry_number AS entryNumber, e.legal_entity_id AS legalEntityId, "
+    @Select("<script>"
+            + "SELECT e.id AS entryId, e.entry_number AS entryNumber, e.legal_entity_id AS legalEntityId, "
             + "e.transaction_date AS transactionDate, e.total_debit AS headerDebit, e.total_credit AS headerCredit, "
             + "COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS lineDebit, "
             + "COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS lineCredit "
             + "FROM t_gl_entry e "
             + "LEFT JOIN t_gl_line l ON l.entry_id = e.id "
             + "WHERE e.tenant_id = #{tenantId} "
+            + "<if test='legalEntityIds != null and !legalEntityIds.isEmpty()'>"
+            + "AND e.legal_entity_id IN "
+            + "<foreach collection='legalEntityIds' item='eid' open='(' separator=',' close=')'>#{eid}</foreach> "
+            + "</if>"
             + "GROUP BY e.id, e.entry_number, e.legal_entity_id, e.transaction_date, e.total_debit, e.total_credit "
-            + "HAVING e.total_debit <> COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) "
-            + "OR e.total_credit <> COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) "
+            + "HAVING e.total_debit &lt;&gt; COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) "
+            + "OR e.total_credit &lt;&gt; COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) "
             + "OR COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) "
-            + "<> COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0)")
-    List<Map<String, Object>> findUnbalancedEntries(@Param("tenantId") String tenantId);
+            + "&lt;&gt; COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0)"
+            + "</script>")
+    List<Map<String, Object>> findUnbalancedEntries(@Param("tenantId") String tenantId,
+                                                    @Param("legalEntityIds") List<Long> legalEntityIds);
+
+    /** 指定期の未取消な開始残高仕訳の件数（取消後の再登録を許容するため、t_gl_period FOR UPDATE 下で照会）。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry e "
+            + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.opening_period_key = #{periodId} "
+            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id)")
+    long countActiveOpeningEntries(@Param("tenantId") String tenantId,
+                                   @Param("legalEntityId") Long legalEntityId,
+                                   @Param("periodId") Long periodId);
+
+    /** 指定期内の確定仕訳件数（期の日付変更ガード用）。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry WHERE tenant_id = #{tenantId} AND period_id = #{periodId}")
+    long countByPeriod(@Param("tenantId") String tenantId, @Param("periodId") Long periodId);
+
+    /** CSV用: 指定IDの仕訳番号を一括取得する。 */
+    @Select("<script>"
+            + "SELECT id, entry_number AS entryNumber FROM t_gl_entry WHERE tenant_id = #{tenantId} AND id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</script>")
+    List<Map<String, Object>> selectEntryNumbersByIds(@Param("tenantId") String tenantId,
+                                                      @Param("ids") List<Long> ids);
 
     /** 指定仕訳が既に取り消されているか確認する。 */
     @Select("SELECT id FROM t_gl_entry WHERE tenant_id = #{tenantId} AND reversed_target_id = #{targetId} LIMIT 1")

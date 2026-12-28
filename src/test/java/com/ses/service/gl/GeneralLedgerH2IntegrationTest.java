@@ -323,7 +323,7 @@ class GeneralLedgerH2IntegrationTest {
                 line("CREDIT", acctsB.get("4110").getId(), "5000", null, null)));
         assertThat(entryB.getEntryNumber()).isEqualTo(1);
 
-        // 解除は履歴に残る
+        // 解除は履歴に残り、closed_at / closed_by が DB で NULL に戻る
         MonthReopenRequest reopenReq = new MonthReopenRequest();
         reopenReq.setLegalEntityId(ENTITY_A);
         reopenReq.setWorkMonth("2026-01");
@@ -331,6 +331,12 @@ class GeneralLedgerH2IntegrationTest {
         closingService.reopenMonth(reopenReq);
         assertThat(closingService.listEvents(ENTITY_A, pA.getId()))
                 .anyMatch(ev -> "MONTH_REOPEN".equals(ev.getEventType()) && "修正仕訳のため".equals(ev.getReason()));
+        Map<String, Object> reopenedRow = jdbcTemplate.queryForMap(
+                "SELECT status, closed_at, closed_by FROM t_gl_period_month WHERE legal_entity_id = ? AND work_month = '2026-01'",
+                ENTITY_A);
+        assertThat(reopenedRow.get("STATUS")).isEqualTo("OPEN");
+        assertThat(reopenedRow.get("CLOSED_AT")).isNull();
+        assertThat(reopenedRow.get("CLOSED_BY")).isNull();
 
         // 再締め → 期確定 → 申告日記録後は再開不可
         closingService.closeMonth(closeReq);
@@ -338,6 +344,122 @@ class GeneralLedgerH2IntegrationTest {
         closingService.recordTaxFiledDate(pA.getId(), LocalDate.of(2026, 3, 20), "申告完了");
         assertThatThrownBy(() -> closingService.reopenPeriod(pA.getId(), "やり直し"))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void 指摘修正_中1から中8と低の回帰検証() {
+        GlPeriod p1 = seedBasicEntity(ENTITY_A, LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30));
+        GlPeriod p2 = foundationService.createPeriod(periodReq(ENTITY_A, 2, "第2期",
+                LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)));
+        Map<String, AccountView> accts = accountsByCode(ENTITY_A);
+
+        // 低: normal_business_cycle_days を NULL に戻せる
+        SettingSaveRequest withDays = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        withDays.setNormalBusinessCycleDays(30);
+        foundationService.saveSetting(withDays);
+        assertThat(foundationService.getCurrentSetting(ENTITY_A, LocalDate.of(2026, 9, 1)).getNormalBusinessCycleDays())
+                .isEqualTo(30);
+        withDays.setNormalBusinessCycleDays(null);
+        foundationService.saveSetting(withDays);
+        assertThat(foundationService.getCurrentSetting(ENTITY_A, LocalDate.of(2026, 9, 1)).getNormalBusinessCycleDays())
+                .isNull();
+
+        // 中3: 入力者（下書き作成者）と確定者が別々に保存される
+        jdbcTemplate.update("INSERT INTO sys_user (id, username, password, real_name, role, status, tenant_id, deleted_flag) "
+                + "VALUES (9010, 'drafter', 'x', '入力担当', '管理者', 1, 'default', 0)");
+        loginAs(9010L, "管理者");
+        DraftView drafted = entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 9, 10), "NORMAL", "別担当者確定",
+                line("DEBIT", accts.get("1120").getId(), "10000", null, null),
+                line("CREDIT", accts.get("4110").getId(), "10000", null, null)));
+        loginAs(9000L, "管理者");
+        EntryView postedByOther = entryService.postDraft(drafted.getId());
+        assertThat(postedByOther.getEnteredBy()).isEqualTo(9010L);
+        assertThat(postedByOther.getConfirmedBy()).isEqualTo(9000L);
+
+        // 中8: 仕訳が存在する期は日付変更不可
+        assertThatThrownBy(() -> foundationService.updatePeriod(p1.getId(), periodReq(ENTITY_A, 1, "第1期",
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 9, 30))))
+                .isInstanceOf(BusinessException.class);
+
+        // 中5: 決算整理前の第2期試算表で、第1期の決算整理は期首残高に残り、第2期の決算整理と取消だけ除かれる
+        entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 9, 30), "CLOSING_ADJ", "第1期決算整理",
+                line("DEBIT", accts.get("6250").getId(), "2000", null, null),
+                line("CREDIT", accts.get("1219").getId(), "2000", null, null)));
+        EntryView p2Adj = entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 10, 31), "CLOSING_ADJ", "第2期決算整理",
+                line("DEBIT", accts.get("6250").getId(), "3000", null, null),
+                line("CREDIT", accts.get("1219").getId(), "3000", null, null)));
+        ReverseRequest revAdj = new ReverseRequest();
+        revAdj.setReason("第2期決算整理取消");
+        entryService.reverseEntry(p2Adj.getId(), revAdj);
+
+        TrialBalanceResponse tbPre = bookService.getTrialBalance(ENTITY_A,
+                LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), false);
+        assertThat(tbPre.getRows()).anySatisfy(r -> {
+            if ("6250".equals(r.getAccountCode())) {
+                assertThat(r.getOpeningDebit()).isEqualByComparingTo("2000");
+                assertThat(r.getPeriodDebit()).isEqualByComparingTo("0");
+                assertThat(r.getPeriodCredit()).isEqualByComparingTo("0");
+            }
+        });
+
+        // 中6・中7: 経過措置 80% の仕訳を 10月以降（70%期間）・科目無効化後に取り消しても、元の 80% と科目スナップショットが保たれる
+        EntryView sepPurchase = entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 9, 30), "NORMAL", "経過措置仕入",
+                line("DEBIT", accts.get("5110").getId(), "10000", "PUR_10_NO_INV", "BP架空"),
+                line("CREDIT", accts.get("2110").getId(), "10000", null, "BP架空")));
+        AccountView outAcct = accts.get("5110");
+        AccountSaveRequest disableReq = toSaveReq(outAcct, outAcct.getCategory(), outAcct.getName());
+        disableReq.setEnabled(0);
+        foundationService.updateAccount(outAcct.getId(), disableReq);
+        assertThat(foundationService.listAccounts(ENTITY_A, false))
+                .noneMatch(a -> "5110".equals(a.getCode()));
+        // 無効科目での新規確定は拒否
+        assertThatThrownBy(() -> entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 10, 5), "NORMAL", "無効科目テスト",
+                line("DEBIT", outAcct.getId(), "1000", null, null),
+                line("CREDIT", accts.get("1120").getId(), "1000", null, null))))
+                .isInstanceOf(BusinessException.class);
+        // 業務9月締め→会計9月締め後でも、10/5の取消は元の80%スナップショットを維持
+        MonthlyClosing bizSep = new MonthlyClosing();
+        bizSep.setTenantId("default");
+        bizSep.setWorkMonth("2026-09");
+        bizSep.setConfirmedBy(9000L);
+        bizSep.setConfirmedAt(LocalDateTime.now());
+        bizSep.setVersion(0);
+        monthlyClosingMapper.insert(bizSep);
+        MonthCloseRequest closeSep = new MonthCloseRequest();
+        closeSep.setLegalEntityId(ENTITY_A);
+        closeSep.setWorkMonth("2026-09");
+        closingService.closeMonth(closeSep);
+
+        ReverseRequest revSep = new ReverseRequest();
+        revSep.setReason("税率変更後取消");
+        revSep.setReversalDate(LocalDate.of(2026, 10, 5));
+        EntryView revEntry = entryService.reverseEntry(sepPurchase.getId(), revSep);
+        assertThat(revEntry.getLines()).anySatisfy(l -> {
+            if ("5110".equals(l.getAccountCode())) {
+                assertThat(l.getDeductibleRatio()).isEqualByComparingTo("0.8000");
+            }
+        });
+
+        // 中2: 毎月下書きは0円で作成され、削除・確定後も再生成されない
+        int gen = entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-10");
+        assertThat(gen).isGreaterThan(0);
+        List<DraftView> draftsOct = entryService.listDrafts(ENTITY_A);
+        assertThat(draftsOct).allSatisfy(d -> assertThat(d.getTotalDebit()).isEqualByComparingTo("0"));
+        for (DraftView d : draftsOct) {
+            entryService.deleteDraft(d.getId());
+        }
+        assertThat(entryService.generateMonthlyRecurringDrafts(ENTITY_A, "2026-10")).isZero();
+
+        // 中1: 段1（自動仕訳未稼働）では未入金請求書があっても業務売掛差異は warning 扱いで月締めできる
+        jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
+                + "VALUES (9910, 'default', ?, '架空顧客Z', 0)", ENTITY_A);
+        jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, legal_entity_id, billing_month, invoice_type, status, "
+                + "issued_date, subtotal, tax, total, deleted_flag) "
+                + "VALUES (9910, 'INV-GL-9910', 9910, ?, '2026-10', 'NORMAL', '送付済', '2026-10-15', 100000, 10000, 110000, 0)", ENTITY_A);
+        MonthStatusView octStatus = closingService.getMonthStatus(ENTITY_A, "2026-10");
+        assertThat(octStatus.getWarnings()).anyMatch(w -> "BUSINESS_AR_MISMATCH_MANUAL_PHASE".equals(w.getCode()));
+        assertThat(octStatus.getBlockers()).noneMatch(b -> "BUSINESS_AR_MISMATCH".equals(b.getCode()));
+        assertThat(p2.getId()).isNotNull();
     }
 
     private GlPeriod seedBasicEntity(Long entityId, LocalDate start, LocalDate end) {

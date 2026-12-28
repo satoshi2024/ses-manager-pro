@@ -53,6 +53,7 @@ public final class GlJournalDtos {
         private String summary;
         private Integer priorMonthFlag = 0;
         private Long templateId;
+        private Integer version;
         @NotEmpty(message = "error.gl.validation.linesRequired")
         @Valid
         private List<LineRequest> lines;
@@ -95,6 +96,7 @@ public final class GlJournalDtos {
         private BigDecimal totalDebit;
         private BigDecimal totalCredit;
         private BigDecimal difference;
+        private Integer version;
         private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
         private List<LineView> lines;

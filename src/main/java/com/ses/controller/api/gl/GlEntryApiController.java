@@ -146,8 +146,16 @@ public class GlEntryApiController {
     }
 
     @GetMapping("/integrity-check")
-    public ApiResult<IntegrityReport> integrityCheck() {
+    public ApiResult<IntegrityReport> integrityCheck(@RequestParam(required = false) Long legalEntityId) {
         String tenantId = scopeService.requireTenantId();
-        return ApiResult.success(integrityService.checkTenant(tenantId, false));
+        List<Long> allowedIds;
+        if (legalEntityId != null) {
+            allowedIds = List.of(scopeService.requireLegalEntityAccess(legalEntityId));
+        } else {
+            allowedIds = scopeService.allowedLegalEntities().stream()
+                    .map(GlScopeService.LegalEntityOption::legalEntityId)
+                    .toList();
+        }
+        return ApiResult.success(integrityService.checkTenant(tenantId, allowedIds, false));
     }
 }

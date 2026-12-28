@@ -42,6 +42,9 @@ public interface GlEntryService {
 
     int generateMonthlyRecurringDrafts(Long legalEntityId, String workMonth);
 
+    /** スケジューラ用: テナント内の全法人に対して定期下書きを冪等に生成する。 */
+    int generateMonthlyRecurringDraftsForTenant(String tenantId, String workMonth);
+
     AttachmentView uploadDraftAttachment(Long draftId, MultipartFile file);
 
     AttachmentView uploadEntryAttachment(Long entryId, MultipartFile file);

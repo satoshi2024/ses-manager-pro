@@ -395,7 +395,8 @@ class EnterpriseSettingsConcurrencyMySqlTest {
                 + "WHERE tenant_id = 'default' ORDER BY group_key", String.class)).containsExactlyInAnyOrder(
                 "privacy-admin=個人情報の管理（管理者専用）", "role-admin=管理者（標準）", "role-hr=HR（標準）",
                 "role-manager=マネージャー（標準）", "role-member=要員（標準）", "role-sales=営業（標準）",
-                "health-officer=健康診断・面接指導の担当", "stress-check-operator=ストレスチェック実施の事務");
+                "health-officer=健康診断・面接指導の担当", "stress-check-operator=ストレスチェック実施の事務",
+                "gl-viewer=会計閲覧");
     }
 
     @Test

@@ -86,7 +86,7 @@ public class GlFoundationApiController {
     @GetMapping("/accounts")
     public ApiResult<List<AccountView>> listAccounts(
             @RequestParam(required = false) Long legalEntityId,
-            @RequestParam(defaultValue = "true") boolean includeDisabled) {
+            @RequestParam(defaultValue = "false") boolean includeDisabled) {
         return ApiResult.success(foundationService.listAccounts(legalEntityId, includeDisabled));
     }
 

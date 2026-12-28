@@ -8,11 +8,13 @@ $(function () {
     let templates = [];
     let activeEntry = null;
     let correctMode = false;
+    let postedPage = 1;
+    const POSTED_PAGE_SIZE = 50;
 
     function loadMasters() {
         if (!entityId) return $.Deferred().resolve().promise();
         return $.when(
-            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId).then(function (list) { accounts = list || []; }),
+            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=false').then(function (list) { accounts = list || []; }),
             GL.api('/api/general-ledger/tax-codes').then(function (list) { taxCodes = list || []; }),
             GL.api('/api/general-ledger/templates').then(function (list) {
                 templates = list || [];
@@ -50,7 +52,7 @@ $(function () {
 
     function loadPosted() {
         if (!entityId) return;
-        const params = new URLSearchParams({ legalEntityId: entityId, size: 100 });
+        const params = new URLSearchParams({ legalEntityId: entityId, page: postedPage, size: POSTED_PAGE_SIZE });
         if ($('#epFrom').val()) params.set('dateFrom', $('#epFrom').val());
         if ($('#epTo').val()) params.set('dateTo', $('#epTo').val());
         if ($('#epSummary').val()) params.set('summary', $('#epSummary').val());
@@ -61,6 +63,7 @@ $(function () {
             const list = (page && page.items) ? page.items : [];
             if (list.length === 0) {
                 $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
+                $('#glPostedPager').empty();
                 return;
             }
             list.forEach(function (e) {
@@ -71,6 +74,19 @@ $(function () {
                     + '<td>' + GL.entryBadges(e) + '</td>'
                     + '<td><button type="button" class="btn btn-sm btn-outline-secondary btn-view-entry" data-id="' + e.id + '">詳細</button></td></tr>');
             });
+            const total = Number(page.total || 0);
+            const cur = Number(page.page || 1);
+            const sz = Number(page.size || POSTED_PAGE_SIZE);
+            const totalPages = Math.max(1, Math.ceil(total / sz));
+            const start = (cur - 1) * sz + 1;
+            const end = Math.min(total, cur * sz);
+            $('#glPostedPager').html(
+                '<span class="small text-muted">' + start + '〜' + end + ' / ' + total + '件</span>'
+                + '<div class="btn-group btn-group-sm">'
+                + '<button type="button" class="btn btn-outline-secondary" id="epPrev"' + (cur <= 1 ? ' disabled' : '') + '>前へ</button>'
+                + '<button type="button" class="btn btn-outline-secondary" id="epNext"' + (cur >= totalPages ? ' disabled' : '') + '>次へ</button>'
+                + '</div>'
+            );
         }).fail(GL.notifyError);
     }
 
@@ -121,6 +137,15 @@ $(function () {
         $tr.append('<td><select class="form-select form-select-sm ln-tax">' + taxOptionsHtml(d.taxCode) + '</select></td>');
         $tr.append('<td><input type="number" step="1" min="0" class="form-control form-control-sm text-end ln-tax-amt" value="' + GL.esc(d.taxAmount || 0) + '"></td>');
         $tr.append('<td><input type="text" class="form-control form-control-sm ln-partner" value="' + GL.esc(d.subledgerName || '') + '"></td>');
+        $tr.append('<td><input type="text" maxlength="20" class="form-control form-control-sm ln-reg-no" value="' + GL.esc(d.counterpartyRegNo || '') + '" placeholder="T..."></td>');
+        const invRegVal = (d.invoiceRegistered === 1 || d.invoiceRegistered === 0) ? String(d.invoiceRegistered) : '';
+        $tr.append('<td><select class="form-select form-select-sm ln-inv-reg">'
+            + '<option value=""' + (invRegVal === '' ? ' selected' : '') + '>—</option>'
+            + '<option value="1"' + (invRegVal === '1' ? ' selected' : '') + '>有</option>'
+            + '<option value="0"' + (invRegVal === '0' ? ' selected' : '') + '>無</option>'
+            + '</select></td>');
+        $tr.append('<td><input type="number" step="0.01" class="form-control form-control-sm text-end ln-qty" value="' + GL.esc(d.quantity == null ? '' : d.quantity) + '"></td>');
+        $tr.append('<td><input type="number" step="0.01" class="form-control form-control-sm text-end ln-unit-price" value="' + GL.esc(d.unitPrice == null ? '' : d.unitPrice) + '"></td>');
         $tr.append('<td><input type="text" class="form-control form-control-sm ln-desc" value="' + GL.esc(d.description || '') + '"></td>');
         $tr.append('<td><button type="button" class="btn btn-sm btn-outline-danger ln-remove">&times;</button></td>');
         $('#enLinesBody').append($tr);
@@ -135,13 +160,16 @@ $(function () {
                 }
             });
         }
-        $tr.find('.ln-acct-input').on('change blur', function () {
+        $tr.find('.ln-acct-input').on('input change blur', function () {
             const val = $(this).val().trim();
+            if (!val) {
+                $tr.find('.ln-acct-id').val('');
+                return;
+            }
             const code = val.split(' ')[0];
             const found = accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; });
-            if (found) {
-                $tr.find('.ln-acct-id').val(found.id);
-            }
+            // 候補に無い文字へ書き換えた場合は古い科目IDを残さず空にする（中9）
+            $tr.find('.ln-acct-id').val(found ? found.id : '');
         });
         recalcTotals();
     }
@@ -174,6 +202,9 @@ $(function () {
                 const found = accounts.find(function (a) { return a.code === code || a.name === acctVal; });
                 if (found) acctId = found.id;
             }
+            const invRegRaw = $tr.find('.ln-inv-reg').val();
+            const qtyRaw = $tr.find('.ln-qty').val();
+            const unitPriceRaw = $tr.find('.ln-unit-price').val();
             lines.push({
                 side: $tr.find('.ln-side').val(),
                 accountId: acctId ? Number(acctId) : null,
@@ -181,6 +212,10 @@ $(function () {
                 taxCode: $tr.find('.ln-tax').val() || null,
                 taxAmount: Number($tr.find('.ln-tax-amt').val() || 0),
                 subledgerName: $tr.find('.ln-partner').val() || null,
+                counterpartyRegNo: $tr.find('.ln-reg-no').val().trim() || null,
+                invoiceRegistered: invRegRaw === '' ? null : Number(invRegRaw),
+                quantity: qtyRaw === '' ? null : Number(qtyRaw),
+                unitPrice: unitPriceRaw === '' ? null : Number(unitPriceRaw),
                 description: $tr.find('.ln-desc').val() || null
             });
         });
@@ -255,10 +290,12 @@ $(function () {
     $('#btnNewEntry').on('click', function () {
         correctMode = false;
         $('#enDraftId').val('');
+        $('#enDraftVersion').val('');
         $('#glEntryModalTitle').text('新規仕訳');
         $('#enDate').val(GL.today());
         $('#enType').val('NORMAL');
         $('#enSummary').val('');
+        $('#enPriorMonth').prop('checked', false);
         $('#enTemplateSelect').val('');
         $('#enLinesBody').empty();
         $('#btnSaveDraft').show();
@@ -282,17 +319,31 @@ $(function () {
     $('#btnAddLine').on('click', function () { addLineRow({ side: 'DEBIT' }); });
     $(document).on('click', '.ln-remove', function () { $(this).closest('tr').remove(); recalcTotals(); });
     $(document).on('input change', '.ln-side, .ln-amount', recalcTotals);
-    $(document).on('change', '.ln-tax', function () { calcLineTax($(this).closest('tr')); });
+    $(document).on('change', '.ln-tax, .ln-amount', function () { calcLineTax($(this).closest('tr')); });
+    $('#enDate').on('change', function () {
+        $('#enLinesBody tr').each(function () {
+            if ($(this).find('.ln-tax').val()) {
+                calcLineTax($(this));
+            }
+        });
+    });
 
-    $('#btnSaveDraft').on('click', function () {
-        const id = $('#enDraftId').val();
-        const body = {
+    function buildEntryPayload() {
+        const verRaw = $('#enDraftVersion').val();
+        return {
             legalEntityId: entityId,
             transactionDate: $('#enDate').val(),
             entryType: $('#enType').val(),
             summary: $('#enSummary').val(),
+            priorMonthFlag: $('#enPriorMonth').is(':checked') ? 1 : 0,
+            version: verRaw === '' ? null : Number(verRaw),
             lines: collectLines()
         };
+    }
+
+    $('#btnSaveDraft').on('click', function () {
+        const id = $('#enDraftId').val();
+        const body = buildEntryPayload();
         GL.api(id ? '/api/general-ledger/drafts/' + id : '/api/general-ledger/drafts', {
             method: id ? 'PUT' : 'POST',
             json: body
@@ -334,13 +385,7 @@ $(function () {
             });
             return;
         }
-        const body = {
-            legalEntityId: entityId,
-            transactionDate: $('#enDate').val(),
-            entryType: $('#enType').val(),
-            summary: $('#enSummary').val(),
-            lines: collectLines()
-        };
+        const body = buildEntryPayload();
         GL.api(id ? '/api/general-ledger/drafts/' + id : '/api/general-ledger/entries', {
             method: id ? 'PUT' : 'POST',
             json: body
@@ -365,10 +410,12 @@ $(function () {
         const id = Number($(this).data('id'));
         GL.api('/api/general-ledger/drafts/' + id).then(function (d) {
             $('#enDraftId').val(d.id);
+            $('#enDraftVersion').val(d.version == null ? '' : d.version);
             $('#glEntryModalTitle').text('下書き編集');
             $('#enDate').val(d.transactionDate);
             $('#enType').val(d.entryType);
             $('#enSummary').val(d.summary);
+            $('#enPriorMonth').prop('checked', d.priorMonthFlag === 1);
             $('#enLinesBody').empty();
             $('#btnSaveDraft').show();
             (d.lines || []).forEach(addLineRow);
@@ -469,7 +516,8 @@ $(function () {
     });
 
     $('#btnIntegrityCheck').on('click', function () {
-        GL.api('/api/general-ledger/integrity-check').then(function (r) {
+        const url = entityId ? '/api/general-ledger/integrity-check?legalEntityId=' + entityId : '/api/general-ledger/integrity-check';
+        GL.api(url).then(function (r) {
             const $a = $('#glIntegrityAlert').removeClass('d-none alert-success alert-danger');
             if (r.ok) {
                 $a.addClass('alert-success').text('整合点検 OK: すべての確定仕訳で見出しと明細の合計が一致しています。');
@@ -479,8 +527,10 @@ $(function () {
         }).fail(GL.notifyError);
     });
 
-    $('#searchForm').on('submit', function (e) { e.preventDefault(); loadPosted(); });
-    $('#epReset').on('click', function () { $('#epFrom,#epTo,#epSummary,#epType').val(''); loadPosted(); });
+    $(document).on('click', '#epPrev', function () { if (postedPage > 1) { postedPage--; loadPosted(); } });
+    $(document).on('click', '#epNext', function () { postedPage++; loadPosted(); });
+    $('#searchForm').on('submit', function (e) { e.preventDefault(); postedPage = 1; loadPosted(); });
+    $('#epReset').on('click', function () { postedPage = 1; $('#epFrom,#epTo,#epSummary,#epType').val(''); loadPosted(); });
 
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;

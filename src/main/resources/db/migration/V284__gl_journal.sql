@@ -53,7 +53,7 @@ CREATE TABLE t_gl_draft_line (
     CONSTRAINT fk_gl_draft_line_draft FOREIGN KEY (draft_id) REFERENCES t_gl_draft(id)
         ON UPDATE CASCADE ON DELETE CASCADE,
     CONSTRAINT chk_gl_draft_line_side CHECK (side IN ('DEBIT', 'CREDIT')),
-    CONSTRAINT chk_gl_draft_line_amt CHECK (amount > 0)
+    CONSTRAINT chk_gl_draft_line_amt CHECK (amount >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='仕訳下書き明細';
 
@@ -97,7 +97,7 @@ CREATE TABLE t_gl_entry (
     total_credit       DECIMAL(18,0) NOT NULL COMMENT '貸方合計（整数円）',
     UNIQUE KEY uk_gl_entry_number (tenant_id, legal_entity_id, period_id, entry_number),
     UNIQUE KEY uk_gl_entry_reversal_once (tenant_id, reversed_target_id),
-    UNIQUE KEY uk_gl_entry_opening_once (tenant_id, legal_entity_id, opening_period_key),
+    INDEX idx_gl_entry_opening (tenant_id, legal_entity_id, opening_period_key),
     INDEX idx_gl_entry_entity_date_type (tenant_id, legal_entity_id, transaction_date, entry_type, id),
     INDEX idx_gl_entry_source (tenant_id, source_type, source_id),
     INDEX idx_gl_entry_orig (tenant_id, original_entry_id),
@@ -211,6 +211,19 @@ CREATE TABLE m_gl_template_line (
     CONSTRAINT chk_gl_template_line_side CHECK (side IN ('DEBIT', 'CREDIT'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='仕訳ひな形明細';
+
+-- 毎月下書き生成の重複防止記録（確定・削除・日付移動後も同じひな形×月を二重生成しない）
+CREATE TABLE t_gl_recurring_draft_log (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY COMMENT 'ID',
+    tenant_id       VARCHAR(100) NOT NULL COMMENT 'テナントID',
+    legal_entity_id BIGINT       NOT NULL COMMENT '法人ID',
+    template_id     BIGINT       NOT NULL COMMENT 'ひな形ID',
+    work_month      VARCHAR(7)   NOT NULL COMMENT '対象月（YYYY-MM）',
+    draft_id        BIGINT       NULL COMMENT '作成した下書きID',
+    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '作成日時',
+    UNIQUE KEY uk_gl_recurring_draft (tenant_id, legal_entity_id, template_id, work_month)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='毎月下書き生成ログ（重複防止）';
 
 -- 初期ひな形 9件（#1567）
 INSERT IGNORE INTO m_gl_template (tenant_id, legal_entity_id, template_code, name, default_summary, recurring_monthly, recurring_day, sort_order, enabled)

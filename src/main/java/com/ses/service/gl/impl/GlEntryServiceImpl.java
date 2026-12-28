@@ -15,7 +15,9 @@ import com.ses.dto.gl.GlJournalDtos.LineView;
 import com.ses.dto.gl.GlJournalDtos.ReverseRequest;
 import com.ses.dto.gl.GlJournalDtos.TemplateLineView;
 import com.ses.dto.gl.GlJournalDtos.TemplateView;
+import com.ses.entity.SysUser;
 import com.ses.entity.gl.GlAccount;
+import com.ses.entity.gl.GlAutoJournalPending;
 import com.ses.entity.gl.GlDraft;
 import com.ses.entity.gl.GlDraftLine;
 import com.ses.entity.gl.GlEntry;
@@ -27,13 +29,16 @@ import com.ses.entity.gl.GlSetting;
 import com.ses.entity.gl.GlTaxCode;
 import com.ses.entity.gl.GlTemplate;
 import com.ses.entity.gl.GlTemplateLine;
+import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.gl.GlAccountMapper;
+import com.ses.mapper.gl.GlAutoJournalPendingMapper;
 import com.ses.mapper.gl.GlDraftLineMapper;
 import com.ses.mapper.gl.GlDraftMapper;
 import com.ses.mapper.gl.GlEntryAttachmentMapper;
 import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlLineMapper;
 import com.ses.mapper.gl.GlPeriodSequenceMapper;
+import com.ses.mapper.gl.GlRecurringDraftLogMapper;
 import com.ses.mapper.gl.GlSettingMapper;
 import com.ses.mapper.gl.GlTemplateLineMapper;
 import com.ses.mapper.gl.GlTemplateMapper;
@@ -90,6 +95,9 @@ public class GlEntryServiceImpl implements GlEntryService {
     private final GlEntryAttachmentMapper attachmentMapper;
     private final GlTemplateMapper templateMapper;
     private final GlTemplateLineMapper templateLineMapper;
+    private final GlRecurringDraftLogMapper recurringDraftLogMapper;
+    private final GlAutoJournalPendingMapper pendingMapper;
+    private final SysUserMapper sysUserMapper;
     private final FileStorageService fileStorageService;
     private final Clock clock;
 
@@ -154,6 +162,9 @@ public class GlEntryServiceImpl implements GlEntryService {
         scopeService.assertEntityAccess(draft.getTenantId(), draft.getLegalEntityId());
         validateDraftHeader(request);
         validateDraftLines(tenantId, draft.getLegalEntityId(), request.getLines(), true);
+        if (request.getVersion() != null && !Objects.equals(draft.getVersion(), request.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
 
         draft.setTransactionDate(request.getTransactionDate());
         draft.setEntryType(normalizeDraftType(request.getEntryType()));
@@ -202,6 +213,8 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .orderByAsc(GlDraftLine::getLineNo));
         List<LineRequest> lineRequests = draftLines.stream().map(this::toLineRequest).toList();
 
+        Long enteredBy = draft.getCreatedBy() != null ? draft.getCreatedBy() : scopeService.currentUserId();
+        String enteredByName = resolveUserName(enteredBy, scopeService.currentUserName());
         GlEntry entry = postInternal(
                 tenantId,
                 entityId,
@@ -218,7 +231,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                 Integer.valueOf(1).equals(draft.getPriorMonthFlag()) ? 1 : 0,
                 null,
                 draft.getId(),
-                lineRequests
+                lineRequests,
+                null,
+                enteredBy,
+                enteredByName
         );
 
         // 下書き添付を確定仕訳へ引き継ぐ
@@ -258,7 +274,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                 Integer.valueOf(1).equals(request.getPriorMonthFlag()) ? 1 : 0,
                 null,
                 null,
-                request.getLines()
+                request.getLines(),
+                null,
+                scopeService.currentUserId(),
+                scopeService.currentUserName()
         );
         return toEntryView(tenantId, entry);
     }
@@ -336,7 +355,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                 reversal.getPriorMonthFlag(),
                 request.getReason().trim(),
                 null,
-                request.getCorrectedLines()
+                request.getCorrectedLines(),
+                null,
+                scopeService.currentUserId(),
+                scopeService.currentUserName()
         );
         return toEntryView(tenantId, corrected);
     }
@@ -365,22 +387,32 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .eq(GlLine::getTenantId, tenantId)
                 .eq(GlLine::getEntryId, original.getId())
                 .orderByAsc(GlLine::getLineNo));
-        List<LineRequest> reversedLines = origLines.stream().map(line -> {
-            LineRequest req = new LineRequest();
-            req.setSide("DEBIT".equals(line.getSide()) ? "CREDIT" : "DEBIT");
-            req.setAccountId(line.getAccountId());
-            req.setSubledgerType(line.getSubledgerType());
-            req.setSubledgerId(line.getSubledgerId());
-            req.setSubledgerName(line.getSubledgerName());
-            req.setAmount(line.getAmount());
-            req.setTaxCode(line.getTaxCode());
-            req.setTaxAmount(line.getTaxAmount());
-            req.setCounterpartyRegNo(line.getCounterpartyRegNo());
-            req.setInvoiceRegistered(line.getInvoiceRegistered());
-            req.setDescription(line.getDescription());
-            req.setQuantity(line.getQuantity());
-            req.setUnitPrice(line.getUnitPrice());
-            return req;
+        // 取消仕訳は取消日の税率・科目マスタで引き直さず、元の確定明細のスナップショットをそのまま反対側に写す（中6・中7）
+        List<GlLine> snapshotReversedLines = origLines.stream().map(line -> {
+            GlLine rev = new GlLine();
+            rev.setTenantId(tenantId);
+            rev.setSide("DEBIT".equals(line.getSide()) ? "CREDIT" : "DEBIT");
+            rev.setAccountId(line.getAccountId());
+            rev.setAccountCode(line.getAccountCode());
+            rev.setAccountName(line.getAccountName());
+            rev.setAccountCategory(line.getAccountCategory());
+            rev.setDisplaySection(line.getDisplaySection());
+            rev.setNormalBalance(line.getNormalBalance());
+            rev.setSubledgerType(line.getSubledgerType());
+            rev.setSubledgerId(line.getSubledgerId());
+            rev.setSubledgerName(line.getSubledgerName());
+            rev.setAmount(line.getAmount());
+            rev.setTaxCode(line.getTaxCode());
+            rev.setTaxCodeName(line.getTaxCodeName());
+            rev.setTaxRate(line.getTaxRate());
+            rev.setDeductibleRatio(line.getDeductibleRatio());
+            rev.setTaxAmount(line.getTaxAmount());
+            rev.setCounterpartyRegNo(line.getCounterpartyRegNo());
+            rev.setInvoiceRegistered(line.getInvoiceRegistered());
+            rev.setDescription(line.getDescription());
+            rev.setQuantity(line.getQuantity());
+            rev.setUnitPrice(line.getUnitPrice());
+            return rev;
         }).toList();
 
         try {
@@ -400,7 +432,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                     priorMonthFlag,
                     reason,
                     null,
-                    reversedLines
+                    null,
+                    snapshotReversedLines,
+                    scopeService.currentUserId(),
+                    scopeService.currentUserName()
             );
         } catch (DuplicateKeyException ex) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
@@ -434,8 +469,13 @@ public class GlEntryServiceImpl implements GlEntryService {
                                  int priorMonthFlag,
                                  String reason,
                                  Long draftId,
-                                 List<LineRequest> lineRequests) {
-        if (lineRequests == null || lineRequests.size() < 2) {
+                                 List<LineRequest> lineRequests,
+                                 List<GlLine> snapshotLines,
+                                 Long enteredBy,
+                                 String enteredByName) {
+        boolean useSnapshots = snapshotLines != null;
+        int lineCount = useSnapshots ? snapshotLines.size() : (lineRequests == null ? 0 : lineRequests.size());
+        if (lineCount < 2) {
             throw BusinessException.of(400, "error.gl.entry.minTwoLines");
         }
         GlSetting setting = settingMapper.selectEffective(tenantId, entityId, txDate);
@@ -445,73 +485,95 @@ public class GlEntryServiceImpl implements GlEntryService {
         // ロック順: period → period_month (OPEN確認) → period_sequence
         GlPeriod period = periodClosingService.lockAndAssertMonthOpen(tenantId, entityId, txDate);
 
-        Map<Long, GlAccount> accountMap = loadAndValidateAccounts(tenantId, entityId, lineRequests);
         BigDecimal debitTotal = BigDecimal.ZERO;
         BigDecimal creditTotal = BigDecimal.ZERO;
         List<GlLine> preparedLines = new ArrayList<>();
         int lineNo = 1;
-        RoundingMode roundingMode = GlTaxCalculator.parseRoundingMode(setting.getTaxRoundingMode());
+        if (useSnapshots) {
+            for (GlLine snap : snapshotLines) {
+                if (!SIDES.contains(snap.getSide())) {
+                    throw BusinessException.of(400, "error.gl.entry.invalidSide");
+                }
+                if (!GlTaxCalculator.isPositiveWholeYen(snap.getAmount())) {
+                    throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
+                }
+                BigDecimal amount = snap.getAmount().setScale(0, RoundingMode.UNNECESSARY);
+                if ("DEBIT".equals(snap.getSide())) {
+                    debitTotal = debitTotal.add(amount);
+                } else {
+                    creditTotal = creditTotal.add(amount);
+                }
+                snap.setLineNo(lineNo++);
+                snap.setAmount(amount);
+                preparedLines.add(snap);
+            }
+        } else {
+            Map<Long, GlAccount> accountMap = loadAndValidateAccounts(tenantId, entityId, lineRequests, txDate, true);
+            RoundingMode roundingMode = GlTaxCalculator.parseRoundingMode(setting.getTaxRoundingMode());
 
-        for (LineRequest req : lineRequests) {
-            if (!SIDES.contains(req.getSide())) {
-                throw BusinessException.of(400, "error.gl.entry.invalidSide");
-            }
-            if (!GlTaxCalculator.isPositiveWholeYen(req.getAmount())) {
-                throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
-            }
-            BigDecimal amount = req.getAmount().setScale(0, RoundingMode.UNNECESSARY);
-            if ("DEBIT".equals(req.getSide())) {
-                debitTotal = debitTotal.add(amount);
-            } else {
-                creditTotal = creditTotal.add(amount);
-            }
+            for (LineRequest req : lineRequests) {
+                if (!SIDES.contains(req.getSide())) {
+                    throw BusinessException.of(400, "error.gl.entry.invalidSide");
+                }
+                if (!GlTaxCalculator.isPositiveWholeYen(req.getAmount())) {
+                    throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
+                }
+                BigDecimal amount = req.getAmount().setScale(0, RoundingMode.UNNECESSARY);
+                if ("DEBIT".equals(req.getSide())) {
+                    debitTotal = debitTotal.add(amount);
+                } else {
+                    creditTotal = creditTotal.add(amount);
+                }
 
-            GlAccount account = accountMap.get(req.getAccountId());
-            GlLine line = new GlLine();
-            line.setTenantId(tenantId);
-            line.setLineNo(lineNo++);
-            line.setSide(req.getSide());
-            line.setAccountId(account.getId());
-            line.setAccountCode(account.getCode());
-            line.setAccountName(account.getName());
-            line.setAccountCategory(account.getCategory());
-            line.setDisplaySection(account.getDisplaySection());
-            line.setNormalBalance(account.getNormalBalance());
-            line.setSubledgerType(req.getSubledgerType() == null || req.getSubledgerType().isBlank()
-                    ? account.getSubledgerType() : req.getSubledgerType());
-            line.setSubledgerId(req.getSubledgerId());
-            line.setSubledgerName(blankToNull(req.getSubledgerName()));
-            line.setAmount(amount);
-            if (req.getTaxCode() != null && !req.getTaxCode().isBlank()) {
-                GlTaxCode taxCode = foundationService.resolveTaxCode(tenantId, req.getTaxCode(), txDate);
-                line.setTaxCode(taxCode.getCode());
-                line.setTaxCodeName(taxCode.getName());
-                line.setTaxRate(taxCode.getTaxRate());
-                line.setDeductibleRatio(taxCode.getDeductibleRatio());
-                BigDecimal taxAmt = req.getTaxAmount() != null
-                        ? req.getTaxAmount().setScale(0, roundingMode)
-                        : GlTaxCalculator.fromExclusive(amount, taxCode, roundingMode).deductibleTaxAmount();
-                line.setTaxAmount(taxAmt);
-            } else {
-                line.setTaxAmount(req.getTaxAmount() == null ? BigDecimal.ZERO
-                        : req.getTaxAmount().setScale(0, roundingMode));
+                GlAccount account = accountMap.get(req.getAccountId());
+                GlLine line = new GlLine();
+                line.setTenantId(tenantId);
+                line.setLineNo(lineNo++);
+                line.setSide(req.getSide());
+                line.setAccountId(account.getId());
+                line.setAccountCode(account.getCode());
+                line.setAccountName(account.getName());
+                line.setAccountCategory(account.getCategory());
+                line.setDisplaySection(account.getDisplaySection());
+                line.setNormalBalance(account.getNormalBalance());
+                line.setSubledgerType(req.getSubledgerType() == null || req.getSubledgerType().isBlank()
+                        ? account.getSubledgerType() : req.getSubledgerType());
+                line.setSubledgerId(req.getSubledgerId());
+                line.setSubledgerName(blankToNull(req.getSubledgerName()));
+                line.setAmount(amount);
+                if (req.getTaxCode() != null && !req.getTaxCode().isBlank()) {
+                    GlTaxCode taxCode = foundationService.resolveTaxCode(tenantId, req.getTaxCode(), txDate);
+                    line.setTaxCode(taxCode.getCode());
+                    line.setTaxCodeName(taxCode.getName());
+                    line.setTaxRate(taxCode.getTaxRate());
+                    line.setDeductibleRatio(taxCode.getDeductibleRatio());
+                    BigDecimal taxAmt = req.getTaxAmount() != null
+                            ? req.getTaxAmount().setScale(0, roundingMode)
+                            : GlTaxCalculator.fromExclusive(amount, taxCode, roundingMode).deductibleTaxAmount();
+                    line.setTaxAmount(taxAmt);
+                } else {
+                    line.setTaxAmount(req.getTaxAmount() == null ? BigDecimal.ZERO
+                            : req.getTaxAmount().setScale(0, roundingMode));
+                }
+                line.setCounterpartyRegNo(blankToNull(req.getCounterpartyRegNo()));
+                line.setInvoiceRegistered(req.getInvoiceRegistered());
+                line.setDescription(blankToNull(req.getDescription()));
+                line.setQuantity(req.getQuantity());
+                line.setUnitPrice(req.getUnitPrice());
+                preparedLines.add(line);
             }
-            line.setCounterpartyRegNo(blankToNull(req.getCounterpartyRegNo()));
-            line.setInvoiceRegistered(req.getInvoiceRegistered());
-            line.setDescription(blankToNull(req.getDescription()));
-            line.setQuantity(req.getQuantity());
-            line.setUnitPrice(req.getUnitPrice());
-            preparedLines.add(line);
         }
 
         if (debitTotal.compareTo(creditTotal) != 0 || debitTotal.signum() <= 0) {
-            throw BusinessException.of(400, "error.gl.entry.unbalanced",
-                    debitTotal.toPlainString(), creditTotal.toPlainString());
+            throw BusinessException.of(400, "error.gl.entry.unbalanced", debitTotal, creditTotal);
         }
 
-        // 開始残高は期に1件のみ
+        // 開始残高は未取消のものが期に1件のみ（t_gl_period FOR UPDATE 下で検査、取消後の再登録を許容）
         Long openingKey = "OPENING".equals(entryType)
                 ? (openingPeriodKeyOverride != null ? openingPeriodKeyOverride : period.getId()) : null;
+        if ("OPENING".equals(entryType) && entryMapper.countActiveOpeningEntries(tenantId, entityId, openingKey) > 0) {
+            throw BusinessException.of(409, "error.gl.entry.openingAlreadyExists");
+        }
 
         // 採番（ロック取得・失敗時は採番もロールバック）
         sequenceMapper.initIfAbsent(tenantId, entityId, period.getId());
@@ -528,9 +590,9 @@ public class GlEntryServiceImpl implements GlEntryService {
         entry.setPeriodId(period.getId());
         entry.setEntryNumber(entryNumber);
         entry.setTransactionDate(txDate);
-        entry.setEnteredAt(LocalDateTime.now(clock));
-        entry.setEnteredBy(scopeService.currentUserId());
-        entry.setEnteredByName(scopeService.currentUserName());
+        // entered_at は DB の DEFAULT CURRENT_TIMESTAMP(3) に任せる（低: 入力時刻はDB時刻）
+        entry.setEnteredBy(enteredBy);
+        entry.setEnteredByName(enteredByName);
         entry.setConfirmedBy(scopeService.currentUserId());
         entry.setConfirmedByName(scopeService.currentUserName());
         entry.setSummary(summary);
@@ -559,6 +621,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                 throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
             }
             throw ex;
+        }
+        GlEntry persisted = entryMapper.selectById(entry.getId());
+        if (persisted != null && persisted.getEnteredAt() != null) {
+            entry.setEnteredAt(persisted.getEnteredAt());
         }
 
         for (GlLine line : preparedLines) {
@@ -619,6 +685,23 @@ public class GlEntryServiceImpl implements GlEntryService {
     public int generateMonthlyRecurringDrafts(Long legalEntityId, String workMonth) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        return generateMonthlyRecurringDraftsInternal(tenantId, entityId, workMonth, scopeService.currentUserId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int generateMonthlyRecurringDraftsForTenant(String tenantId, String workMonth) {
+        int total = 0;
+        List<Long> entityIds = settingMapper.selectList(new LambdaQueryWrapper<GlSetting>()
+                        .eq(GlSetting::getTenantId, tenantId))
+                .stream().map(GlSetting::getLegalEntityId).distinct().toList();
+        for (Long entityId : entityIds) {
+            total += generateMonthlyRecurringDraftsInternal(tenantId, entityId, workMonth, null);
+        }
+        return total;
+    }
+
+    private int generateMonthlyRecurringDraftsInternal(String tenantId, Long entityId, String workMonth, Long actorId) {
         YearMonth ym = YearMonth.parse(workMonth);
         List<GlTemplate> recurring = templateMapper.selectList(new LambdaQueryWrapper<GlTemplate>()
                 .eq(GlTemplate::getTenantId, tenantId)
@@ -630,22 +713,41 @@ public class GlEntryServiceImpl implements GlEntryService {
         }
         List<GlAccount> accounts = accountMapper.selectList(new LambdaQueryWrapper<GlAccount>()
                 .eq(GlAccount::getTenantId, tenantId)
-                .eq(GlAccount::getLegalEntityId, entityId));
+                .eq(GlAccount::getLegalEntityId, entityId)
+                .eq(GlAccount::getEnabled, 1));
         Map<String, GlAccount> byCode = accounts.stream()
                 .collect(Collectors.toMap(GlAccount::getCode, a -> a, (a, b) -> a));
 
         int created = 0;
         for (GlTemplate tpl : recurring) {
-            long dup = draftMapper.selectCount(new LambdaQueryWrapper<GlDraft>()
-                    .eq(GlDraft::getTenantId, tenantId)
-                    .eq(GlDraft::getLegalEntityId, entityId)
-                    .eq(GlDraft::getTemplateId, tpl.getId())
-                    .eq(GlDraft::getDeletedFlag, 0)
-                    .ge(GlDraft::getTransactionDate, ym.atDay(1))
-                    .le(GlDraft::getTransactionDate, ym.atEndOfMonth()));
-            if (dup > 0) {
+            // 確定・削除・日付移動後も二重生成しないよう専用ログ表で判定する（中2）
+            if (recurringDraftLogMapper.countGenerated(tenantId, entityId, tpl.getId(), workMonth) > 0) {
                 continue;
             }
+            List<GlTemplateLine> tplLines = templateLineMapper.selectList(new LambdaQueryWrapper<GlTemplateLine>()
+                    .eq(GlTemplateLine::getTenantId, tenantId)
+                    .eq(GlTemplateLine::getTemplateId, tpl.getId())
+                    .orderByAsc(GlTemplateLine::getLineNo));
+            List<String> missingCodes = tplLines.stream()
+                    .map(GlTemplateLine::getAccountCode)
+                    .filter(code -> !byCode.containsKey(code))
+                    .distinct().toList();
+            if (!missingCodes.isEmpty()) {
+                // 科目不足時は黙って飛ばさず「止まった一覧」へ記録する（ルール2・低指摘）
+                GlAutoJournalPending p = new GlAutoJournalPending();
+                p.setTenantId(tenantId);
+                p.setLegalEntityId(entityId);
+                p.setWorkMonth(workMonth);
+                p.setSourceType("RECURRING_TEMPLATE");
+                p.setSourceId(tpl.getId());
+                p.setSourceEvent("MONTHLY_DRAFT");
+                p.setReasonCode("TEMPLATE_ACCOUNT_MISSING");
+                p.setReasonMessage("ひな形「" + tpl.getName() + "」の勘定科目が未登録または無効です: " + String.join(", ", missingCodes));
+                p.setStatus("PENDING");
+                pendingMapper.insert(p);
+                continue;
+            }
+
             int day = tpl.getRecurringDay() == null ? ym.lengthOfMonth()
                     : Math.min(tpl.getRecurringDay(), ym.lengthOfMonth());
             GlDraft draft = new GlDraft();
@@ -657,21 +759,14 @@ public class GlEntryServiceImpl implements GlEntryService {
             draft.setPriorMonthFlag(0);
             draft.setTemplateId(tpl.getId());
             draft.setSourceType("MANUAL");
-            draft.setCreatedBy(scopeService.currentUserId());
-            draft.setUpdatedBy(scopeService.currentUserId());
+            draft.setCreatedBy(actorId);
+            draft.setUpdatedBy(actorId);
             draft.setDeletedFlag(0);
             draftMapper.insert(draft);
 
-            List<GlTemplateLine> tplLines = templateLineMapper.selectList(new LambdaQueryWrapper<GlTemplateLine>()
-                    .eq(GlTemplateLine::getTenantId, tenantId)
-                    .eq(GlTemplateLine::getTemplateId, tpl.getId())
-                    .orderByAsc(GlTemplateLine::getLineNo));
             int lineNo = 1;
             for (GlTemplateLine tl : tplLines) {
                 GlAccount acct = byCode.get(tl.getAccountCode());
-                if (acct == null) {
-                    continue;
-                }
                 GlDraftLine dl = new GlDraftLine();
                 dl.setTenantId(tenantId);
                 dl.setDraftId(draft.getId());
@@ -679,13 +774,20 @@ public class GlEntryServiceImpl implements GlEntryService {
                 dl.setSide(tl.getSide());
                 dl.setAccountId(acct.getId());
                 dl.setSubledgerType(acct.getSubledgerType());
-                dl.setAmount(BigDecimal.ONE);
+                // 仮の1円ではなく0円にし、金額を入力するまで確定できないようにする
+                dl.setAmount(BigDecimal.ZERO);
                 dl.setTaxCode(tl.getTaxCode());
                 dl.setTaxAmount(BigDecimal.ZERO);
                 dl.setDescription(tl.getDescription());
                 draftLineMapper.insert(dl);
             }
-            created++;
+            try {
+                recurringDraftLogMapper.insertLog(tenantId, entityId, tpl.getId(), workMonth, draft.getId());
+                created++;
+            } catch (DuplicateKeyException ignored) {
+                draftMapper.update(null, new UpdateWrapper<GlDraft>()
+                        .eq("id", draft.getId()).eq("tenant_id", tenantId).set("deleted_flag", 1));
+            }
         }
         return created;
     }
@@ -694,8 +796,9 @@ public class GlEntryServiceImpl implements GlEntryService {
     @Transactional(rollbackFor = Exception.class)
     public AttachmentView uploadDraftAttachment(Long draftId, MultipartFile file) {
         String tenantId = scopeService.requireTenantId();
-        GlDraft draft = draftMapper.selectById(draftId);
-        if (draft == null || Integer.valueOf(1).equals(draft.getDeletedFlag())) {
+        // 確定と同時実行されたときに下書き側に証憑が残らないよう行ロックを取る
+        GlDraft draft = draftMapper.selectByIdForUpdate(draftId, tenantId);
+        if (draft == null) {
             throw BusinessException.of(404, "error.gl.draft.notFound");
         }
         Long entityId = scopeService.requireLegalEntityAccess(draft.getLegalEntityId());
@@ -753,12 +856,13 @@ public class GlEntryServiceImpl implements GlEntryService {
         if (lines == null || lines.isEmpty()) {
             throw BusinessException.of(400, "error.gl.entry.minTwoLines");
         }
-        loadAndValidateAccounts(tenantId, entityId, lines);
+        loadAndValidateAccounts(tenantId, entityId, lines, null, false);
         for (LineRequest line : lines) {
             if (!SIDES.contains(line.getSide())) {
                 throw BusinessException.of(400, "error.gl.entry.invalidSide");
             }
-            if (!GlTaxCalculator.isPositiveWholeYen(line.getAmount())) {
+            if (line.getAmount() == null || line.getAmount().signum() < 0
+                    || line.getAmount().stripTrailingZeros().scale() > 0) {
                 throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
             }
         }
@@ -768,13 +872,13 @@ public class GlEntryServiceImpl implements GlEntryService {
             BigDecimal credit = lines.stream().filter(l -> "CREDIT".equals(l.getSide()))
                     .map(LineRequest::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
             if (debit.compareTo(credit) != 0 || debit.signum() <= 0) {
-                throw BusinessException.of(400, "error.gl.entry.unbalanced",
-                        debit.toPlainString(), credit.toPlainString());
+                throw BusinessException.of(400, "error.gl.entry.unbalanced", debit, credit);
             }
         }
     }
 
-    private Map<Long, GlAccount> loadAndValidateAccounts(String tenantId, Long entityId, List<LineRequest> lines) {
+    private Map<Long, GlAccount> loadAndValidateAccounts(String tenantId, Long entityId, List<LineRequest> lines,
+                                                         LocalDate txDate, boolean enforceActive) {
         Set<Long> accountIds = lines.stream().map(LineRequest::getAccountId).filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         List<GlAccount> accounts = accountMapper.selectList(new LambdaQueryWrapper<GlAccount>()
@@ -783,11 +887,37 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .in(GlAccount::getId, accountIds));
         Map<Long, GlAccount> map = accounts.stream().collect(Collectors.toMap(GlAccount::getId, a -> a));
         for (Long id : accountIds) {
-            if (!map.containsKey(id)) {
+            GlAccount acct = map.get(id);
+            if (acct == null) {
                 throw BusinessException.of(400, "error.gl.account.notFound");
+            }
+            if (enforceActive) {
+                if (!Integer.valueOf(1).equals(acct.getEnabled())) {
+                    throw BusinessException.of(400, "error.gl.account.disabledOrOutOfPeriod");
+                }
+                if (txDate != null) {
+                    if (acct.getValidFrom() != null && txDate.isBefore(acct.getValidFrom())) {
+                        throw BusinessException.of(400, "error.gl.account.disabledOrOutOfPeriod");
+                    }
+                    if (acct.getValidTo() != null && txDate.isAfter(acct.getValidTo())) {
+                        throw BusinessException.of(400, "error.gl.account.disabledOrOutOfPeriod");
+                    }
+                }
             }
         }
         return map;
+    }
+
+    private String resolveUserName(Long userId, String fallback) {
+        if (userId == null) {
+            return fallback;
+        }
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null) {
+            return fallback;
+        }
+        return (user.getRealName() != null && !user.getRealName().isBlank())
+                ? user.getRealName() : user.getUsername();
     }
 
     private void insertDraftLines(String tenantId, Long draftId, List<LineRequest> lines) {
@@ -872,6 +1002,7 @@ public class GlEntryServiceImpl implements GlEntryService {
         v.setTotalDebit(debit);
         v.setTotalCredit(credit);
         v.setDifference(debit.subtract(credit));
+        v.setVersion(draft.getVersion());
         v.setCreatedAt(draft.getCreatedAt());
         v.setUpdatedAt(draft.getUpdatedAt());
         v.setLines(lineViews);

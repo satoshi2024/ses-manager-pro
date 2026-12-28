@@ -36,9 +36,11 @@ import com.ses.dto.gl.GlJournalDtos.EntryView;
 import com.ses.entity.gl.GlAccount;
 import com.ses.entity.gl.GlEntry;
 import com.ses.entity.gl.GlLine;
+import com.ses.entity.gl.GlSetting;
 import com.ses.mapper.gl.GlAccountMapper;
 import com.ses.mapper.gl.GlBookMapper;
 import com.ses.mapper.gl.GlEntryMapper;
+import com.ses.mapper.gl.GlSettingMapper;
 import com.ses.service.gl.GlBookService;
 import com.ses.service.gl.GlDefaultAccounts;
 import com.ses.service.gl.GlScopeService;
@@ -84,6 +86,7 @@ public class GlBookServiceImpl implements GlBookService {
     private final GlAccountMapper accountMapper;
     private final GlEntryMapper entryMapper;
     private final GlBookMapper bookMapper;
+    private final GlSettingMapper settingMapper;
     private final PdfFontUtils pdfFontUtils;
     private final Clock clock;
 
@@ -159,7 +162,8 @@ public class GlBookServiceImpl implements GlBookService {
             w.eq(GlEntry::getLateEntryFlag, 1);
         }
         if (!filter.isIncludeClosingAdj()) {
-            w.ne(GlEntry::getEntryType, "CLOSING_ADJ");
+            w.apply("NOT (entry_type = 'CLOSING_ADJ' OR (entry_type = 'REVERSAL' AND EXISTS ("
+                    + "SELECT 1 FROM t_gl_entry oe WHERE oe.id = t_gl_entry.original_entry_id AND oe.entry_type = 'CLOSING_ADJ')))");
         }
         // 取引先・科目の条件はサブクエリ（EXISTS）でAND結合する
         if (filter.getAccountId() != null) {
@@ -519,7 +523,9 @@ public class GlBookServiceImpl implements GlBookService {
         BigDecimal subArBal = safe(subAr.getClosingBalance());
         boolean subMatch = glAr.compareTo(subArBal) == 0;
 
-        List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to);
+        GlSetting setting = settingMapper.selectLatest(tenantId, entityId);
+        LocalDate startDate = setting == null ? null : setting.getBookkeepingStartDate();
+        List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to, startDate);
         BigDecimal bizTotal = BigDecimal.ZERO;
         List<ArMismatchItem> mismatches = new ArrayList<>();
         for (Map<String, Object> r : bizRows) {
@@ -595,7 +601,13 @@ public class GlBookServiceImpl implements GlBookService {
                                 .orderByAsc(GlEntry::getEntryNumber));
                 if (!entries.isEmpty()) {
                     Map<Long, List<GlLine>> linesMap = fetchLinesMap(tenantId, entries);
+                    Map<Long, Integer> origEntryNumbers = fetchOriginalEntryNumbers(tenantId, entries);
                     for (GlEntry e : entries) {
+                        String origNo = e.getOriginalEntryId() == null ? ""
+                                : String.valueOf(origEntryNumbers.getOrDefault(e.getOriginalEntryId(), 0));
+                        if ("0".equals(origNo)) {
+                            origNo = "";
+                        }
                         for (GlLine l : linesMap.getOrDefault(e.getId(), List.of())) {
                             CsvUtils.appendLine(writer,
                                     String.valueOf(e.getEntryNumber()),
@@ -617,7 +629,7 @@ public class GlBookServiceImpl implements GlBookService {
                                     nz(l.getCounterpartyRegNo()),
                                     nz(e.getSummary()),
                                     nz(l.getDescription()),
-                                    e.getOriginalEntryId() == null ? "" : String.valueOf(e.getOriginalEntryId()),
+                                    origNo,
                                     Integer.valueOf(1).equals(e.getLateEntryFlag()) ? "遅入力" : "",
                                     Integer.valueOf(1).equals(e.getPriorMonthFlag()) ? "前月分" : "",
                                     nz(e.getEnteredByName()),
@@ -642,7 +654,10 @@ public class GlBookServiceImpl implements GlBookService {
                 buildEntryQuery(tenantId, entityId, filter)
                         .orderByAsc(GlEntry::getTransactionDate)
                         .orderByAsc(GlEntry::getEntryNumber)
-                        .last("LIMIT 5000"));
+                        .last("LIMIT 5001"));
+        if (entries.size() > 5000) {
+            throw BusinessException.of(400, "error.gl.book.pdfRowLimitExceeded", 5000);
+        }
         Map<Long, List<GlLine>> linesMap = fetchLinesMap(tenantId, entries);
 
         return renderPdf("仕訳帳", entityName, periodLabel(filter.getDateFrom(), filter.getDateTo()),
@@ -862,6 +877,26 @@ public class GlBookServiceImpl implements GlBookService {
 
     private static String periodLabel(LocalDate from, LocalDate to) {
         return (from == null ? "指定なし" : from.toString()) + " 〜 " + (to == null ? "指定なし" : to.toString());
+    }
+
+    private Map<Long, Integer> fetchOriginalEntryNumbers(String tenantId, List<GlEntry> entries) {
+        List<Long> origIds = entries.stream()
+                .map(GlEntry::getOriginalEntryId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (origIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Integer> map = new LinkedHashMap<>();
+        for (Map<String, Object> row : entryMapper.selectEntryNumbersByIds(tenantId, origIds)) {
+            Long id = asLong(col(row, "id"));
+            Integer no = asInt(col(row, "entryNumber"));
+            if (id != null && no != null) {
+                map.put(id, no);
+            }
+        }
+        return map;
     }
 
     private static String formatYen(BigDecimal v) {

@@ -1,6 +1,7 @@
 package com.ses.service.gl.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.FiscalYears;
 import com.ses.dto.gl.GlFoundationDtos.AccountSaveRequest;
@@ -17,8 +18,10 @@ import com.ses.entity.gl.GlPeriod;
 import com.ses.entity.gl.GlSetting;
 import com.ses.entity.gl.GlTaxCode;
 import com.ses.mapper.gl.GlAccountMapper;
+import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlMasterHistoryMapper;
 import com.ses.mapper.gl.GlPeriodMapper;
+import com.ses.mapper.gl.GlPeriodMonthMapper;
 import com.ses.mapper.gl.GlSettingMapper;
 import com.ses.mapper.gl.GlTaxCodeMapper;
 import com.ses.service.SystemConfigService;
@@ -67,6 +70,8 @@ public class GlFoundationServiceImpl implements GlFoundationService {
     private final GlSettingMapper settingMapper;
     private final GlPeriodMapper periodMapper;
     private final GlAccountMapper accountMapper;
+    private final GlEntryMapper entryMapper;
+    private final GlPeriodMonthMapper periodMonthMapper;
     private final GlTaxCodeMapper taxCodeMapper;
     private final GlMasterHistoryMapper historyMapper;
     private final GlMasterHistoryService historyService;
@@ -124,10 +129,24 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         GlSetting before = copySetting(existing);
         applySettingFields(existing, request);
         existing.setUpdatedBy(scopeService.currentUserId());
-        int updated = settingMapper.updateById(existing);
+        int updated = settingMapper.update(null, new UpdateWrapper<GlSetting>()
+                .eq("id", existing.getId())
+                .eq("tenant_id", tenantId)
+                .eq("version", existing.getVersion())
+                .set("effective_from", existing.getEffectiveFrom())
+                .set("bookkeeping_start_date", existing.getBookkeepingStartDate())
+                .set("tax_accounting_method", existing.getTaxAccountingMethod())
+                .set("tax_payer_type", existing.getTaxPayerType())
+                .set("tax_calculation_method", existing.getTaxCalculationMethod())
+                .set("tax_rounding_mode", existing.getTaxRoundingMode())
+                .set("normal_business_cycle_months", existing.getNormalBusinessCycleMonths())
+                .set("normal_business_cycle_days", existing.getNormalBusinessCycleDays())
+                .set("updated_by", existing.getUpdatedBy())
+                .setSql("version = version + 1"));
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        existing.setVersion(existing.getVersion() + 1);
         historyService.record(tenantId, entityId, "SETTING", existing.getId(), "UPDATE",
                 before, existing, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
         return existing;
@@ -231,6 +250,13 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         if (request.getEndDate().isBefore(request.getStartDate())) {
             throw BusinessException.of(400, "error.gl.period.invalidDateRange");
         }
+        boolean boundaryChanged = !Objects.equals(target.getStartDate(), request.getStartDate())
+                || !Objects.equals(target.getEndDate(), request.getEndDate())
+                || !Objects.equals(target.getPeriodNumber(), request.getPeriodNumber());
+        if (boundaryChanged && (entryMapper.countByPeriod(tenantId, periodId) > 0
+                || periodMonthMapper.countNonOpenByPeriod(tenantId, periodId) > 0)) {
+            throw BusinessException.of(409, "error.gl.period.hasEntriesOrClosedMonths");
+        }
         List<GlPeriod> existing = periodMapper.selectAllForUpdate(tenantId, entityId);
         GlPeriod before = copyPeriod(target);
         List<GlPeriod> merged = new ArrayList<>();
@@ -295,8 +321,16 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             q.eq(GlAccount::getEnabled, 1);
         }
         List<GlAccount> accounts = accountMapper.selectList(q);
+        Map<Long, Long> postedCounts = new LinkedHashMap<>();
+        for (Map<String, Object> row : accountMapper.countPostedLinesByAccount(tenantId, entityId)) {
+            Object idObj = row.containsKey("accountId") ? row.get("accountId") : row.get("ACCOUNTID");
+            Object cntObj = row.containsKey("cnt") ? row.get("cnt") : row.get("CNT");
+            if (idObj instanceof Number idN && cntObj instanceof Number cntN) {
+                postedCounts.put(idN.longValue(), cntN.longValue());
+            }
+        }
         return accounts.stream()
-                .map(a -> toAccountView(tenantId, a))
+                .map(a -> toAccountView(a, postedCounts.getOrDefault(a.getId(), 0L) > 0))
                 .toList();
     }
 
@@ -600,6 +634,10 @@ public class GlFoundationServiceImpl implements GlFoundationService {
     }
 
     private AccountView toAccountView(String tenantId, GlAccount a) {
+        return toAccountView(a, accountMapper.countPostedLines(tenantId, a.getId()) > 0);
+    }
+
+    private AccountView toAccountView(GlAccount a, boolean usedInPostedEntry) {
         AccountView v = new AccountView();
         v.setId(a.getId());
         v.setLegalEntityId(a.getLegalEntityId());
@@ -617,7 +655,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         v.setValidTo(a.getValidTo());
         v.setSortOrder(a.getSortOrder());
         v.setEnabled(a.getEnabled());
-        v.setUsedInPostedEntry(accountMapper.countPostedLines(tenantId, a.getId()) > 0);
+        v.setUsedInPostedEntry(usedInPostedEntry);
         v.setHasEtaxCode(a.getEtaxAccountCode() != null && !a.getEtaxAccountCode().isBlank());
         return v;
     }

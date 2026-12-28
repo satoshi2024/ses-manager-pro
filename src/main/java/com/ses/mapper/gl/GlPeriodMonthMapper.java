@@ -35,4 +35,14 @@ public interface GlPeriodMonthMapper extends BaseMapper<GlPeriodMonth> {
     List<GlPeriodMonth> lockAllByPeriod(@Param("tenantId") String tenantId,
                                         @Param("legalEntityId") Long legalEntityId,
                                         @Param("periodId") Long periodId);
+
+    @Select("SELECT * FROM t_gl_period_month WHERE tenant_id = #{tenantId} "
+            + "AND legal_entity_id = #{legalEntityId} AND work_month = #{workMonth}")
+    GlPeriodMonth findWithoutLock(@Param("tenantId") String tenantId,
+                                  @Param("legalEntityId") Long legalEntityId,
+                                  @Param("workMonth") String workMonth);
+
+    @Select("SELECT COUNT(*) FROM t_gl_period_month WHERE tenant_id = #{tenantId} "
+            + "AND period_id = #{periodId} AND status <> 'OPEN'")
+    long countNonOpenByPeriod(@Param("tenantId") String tenantId, @Param("periodId") Long periodId);
 }

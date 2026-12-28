@@ -1028,11 +1028,11 @@ SELECT (SELECT COUNT(*) FROM m_customer) AS customers, (SELECT COUNT(*) FROM t_p
 SELECT contract_id FROM t_contract_acceptance_backfill;                                        -- 0 の1行（V80の完了marker）
 SELECT code FROM m_organization_unit WHERE deleted_flag = 0;                                   -- LEGACY（V60の移行組織。V2 sampleとは無関係に作られる）
 
--- NF07 W-5（V191・V241・V277）: privacy-admin は1件、privacy.* の拒否は privacy-admin・role-admin・健康管理2group（V277、#1482）以外の全group（新規導入では4件）、role-admin は許可1件、menu 2件
+-- NF07 W-5（V191・V241・V277・V283）: privacy-admin は1件、privacy.* の拒否は privacy-admin・role-admin・健康管理2group（V277、#1482）以外の全group（新規導入では gl-viewer を含め5件）、role-admin は許可1件、menu 2件
 SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin';                    -- 1
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1
-   AND g.group_key NOT IN ('privacy-admin', 'role-admin');                                    -- 4
+   AND g.group_key NOT IN ('privacy-admin', 'role-admin');                                    -- 5
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE g.group_key = 'privacy-admin' AND a.deny_flag = 0 AND a.action_key IN ('*', 'privacy.*'); -- 2
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id

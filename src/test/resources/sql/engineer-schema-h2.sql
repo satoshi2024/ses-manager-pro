@@ -5772,8 +5772,7 @@ CREATE TABLE IF NOT EXISTS t_gl_entry (
     total_debit        DECIMAL(18,0) NOT NULL,
     total_credit       DECIMAL(18,0) NOT NULL,
     UNIQUE (tenant_id, legal_entity_id, period_id, entry_number),
-    UNIQUE (tenant_id, reversed_target_id),
-    UNIQUE (tenant_id, legal_entity_id, opening_period_key)
+    UNIQUE (tenant_id, reversed_target_id)
 );
 CREATE TABLE IF NOT EXISTS t_gl_line (
     id                  BIGINT        AUTO_INCREMENT PRIMARY KEY,
@@ -5842,6 +5841,16 @@ CREATE TABLE IF NOT EXISTS m_gl_template_line (
     tax_code       VARCHAR(40)  NULL,
     description    VARCHAR(200) NULL,
     UNIQUE (template_id, line_no)
+);
+CREATE TABLE IF NOT EXISTS t_gl_recurring_draft_log (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    template_id     BIGINT       NOT NULL,
+    work_month      VARCHAR(7)   NOT NULL,
+    draft_id        BIGINT       NULL,
+    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, legal_entity_id, template_id, work_month)
 );
 CREATE TABLE IF NOT EXISTS t_gl_period_month (
     id                        BIGINT       AUTO_INCREMENT PRIMARY KEY,

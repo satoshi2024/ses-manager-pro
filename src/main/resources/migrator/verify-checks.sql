@@ -85,7 +85,7 @@ SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin';
 
 -- @title 個人情報の操作は、管理者の2つの group と健康管理の2つの group の外では全て拒否されている
 -- @scope fresh
--- @expect 4
+-- @expect 5
 SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
  WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1 AND g.group_key NOT IN ('privacy-admin', 'role-admin');
 
@@ -315,7 +315,7 @@ SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE
 
 -- @title trigger の件数がこの製品の件数と同じ
 -- @scope always
--- @expect 73
+-- @expect 81
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();
 
 -- @title 表ごとの trigger の件数

@@ -514,7 +514,7 @@
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.generalLedger}">会計帳簿</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-general-ledger" th:classappend="${currentNavKey != null and #strings.startsWith(currentNavKey, '/general-ledger') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-general-ledger" th:classappend="${(currentNavKey != null and #strings.startsWith(currentNavKey, '/general-ledger')) ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item">
                             <a th:href="@{/general-ledger/entries}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/entries' ? 'active bg-tertiary text-white' : 'text-secondary'}">

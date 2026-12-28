@@ -23,16 +23,16 @@
     <div class="card mb-3">
         <div class="card-body">
             <form id="searchForm" class="row g-2 align-items-end">
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.dateFrom}">開始日</label><input type="date" id="bkFrom" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.dateTo}">終了日</label><input type="date" id="bkTo" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.minAmount}">金額下限</label><input type="number" id="bkMinAmt" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.maxAmount}">金額上限</label><input type="number" id="bkMaxAmt" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.partner}">取引先</label><input type="text" id="bkPartner" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.summary}">摘要</label><input type="text" id="bkSummary" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.account}">科目</label><select id="bkAccount" class="form-select form-select-sm"></select></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.entry.number}">仕訳番号</label><input type="number" id="bkEntryNo" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.enteredFrom}">入力日（開始）</label><input type="date" id="bkEnteredFrom" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label class="form-label small" th:text="#{gl.book.enteredTo}">入力日（終了）</label><input type="date" id="bkEnteredTo" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkFrom" class="form-label small" th:text="#{gl.book.dateFrom}">開始日</label><input type="date" id="bkFrom" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkTo" class="form-label small" th:text="#{gl.book.dateTo}">終了日</label><input type="date" id="bkTo" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkMinAmt" class="form-label small" th:text="#{gl.book.minAmount}">金額下限</label><input type="number" id="bkMinAmt" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkMaxAmt" class="form-label small" th:text="#{gl.book.maxAmount}">金額上限</label><input type="number" id="bkMaxAmt" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkPartner" class="form-label small" th:text="#{gl.entry.partner}">取引先</label><input type="text" id="bkPartner" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkSummary" class="form-label small" th:text="#{gl.entry.summary}">摘要</label><input type="text" id="bkSummary" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkAccount" class="form-label small" th:text="#{gl.entry.account}">科目</label><select id="bkAccount" class="form-select form-select-sm"></select></div>
+                <div class="col-md-2"><label for="bkEntryNo" class="form-label small" th:text="#{gl.entry.number}">仕訳番号</label><input type="number" id="bkEntryNo" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkEnteredFrom" class="form-label small" th:text="#{gl.book.enteredFrom}">入力日（開始）</label><input type="date" id="bkEnteredFrom" class="form-control form-control-sm"></div>
+                <div class="col-md-2"><label for="bkEnteredTo" class="form-label small" th:text="#{gl.book.enteredTo}">入力日（終了）</label><input type="date" id="bkEnteredTo" class="form-control form-control-sm"></div>
                 <div class="col-md-2">
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" id="bkIncludeClosing" checked>
@@ -78,7 +78,9 @@
                     </tr></thead>
                     <tbody id="bkJournalBody"></tbody>
                 </table>
-            </div></div>
+            </div>
+            <div class="card-footer d-flex justify-content-between align-items-center py-2" id="bkJournalPager"></div>
+            </div>
         </div>
 
         <div class="tab-pane fade" id="tab-ledger">
@@ -104,7 +106,7 @@
 
         <div class="tab-pane fade" id="tab-subledger">
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <select id="bkSubledgerKind" class="form-select form-select-sm" style="width: 220px;">
+                <select id="bkSubledgerKind" class="form-select form-select-sm" style="width: 220px;" th:aria-label="#{gl.book.tab.subledger}">
                     <option value="AR" th:text="#{gl.sub.ar}">売掛金（取引先別）</option>
                     <option value="AP" th:text="#{gl.sub.ap}">買掛金・未払金（相手別）</option>
                     <option value="BANK" th:text="#{gl.sub.bank}">普通預金（口座別）</option>

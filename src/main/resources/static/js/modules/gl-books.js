@@ -5,6 +5,8 @@ $(function () {
     let entityId = null;
     let accounts = [];
     let currentBook = 'journal';
+    let journalPage = 1;
+    const JOURNAL_PAGE_SIZE = 50;
 
     function filterParams() {
         const p = new URLSearchParams();
@@ -36,7 +38,7 @@ $(function () {
     }
 
     function loadAccounts() {
-        return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId).then(function (list) {
+        return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true').then(function (list) {
             accounts = list || [];
             const $sel = $('#bkAccount').empty().append('<option value="">すべて</option>');
             accounts.forEach(function (a) {
@@ -72,12 +74,14 @@ $(function () {
 
     function loadJournal() {
         const p = filterParams();
-        p.set('size', 200);
+        p.set('page', journalPage);
+        p.set('size', JOURNAL_PAGE_SIZE);
         GL.api('/api/general-ledger/books/journal?' + p.toString()).then(function (page) {
             const $b = $('#bkJournalBody').empty();
             const list = (page && page.items) ? page.items : [];
             if (list.length === 0) {
                 $b.append('<tr><td colspan="7" class="text-center text-muted py-3">ありません</td></tr>');
+                $('#bkJournalPager').empty();
                 return;
             }
             list.forEach(function (e) {
@@ -90,6 +94,19 @@ $(function () {
                     + '<td class="small">' + credits + '</td><td>' + GL.esc(e.summary) + '</td>'
                     + '<td>' + GL.entryBadges(e) + '</td></tr>');
             });
+            const total = Number(page.total || 0);
+            const cur = Number(page.page || 1);
+            const sz = Number(page.size || JOURNAL_PAGE_SIZE);
+            const totalPages = Math.max(1, Math.ceil(total / sz));
+            const start = (cur - 1) * sz + 1;
+            const end = Math.min(total, cur * sz);
+            $('#bkJournalPager').html(
+                '<span class="small text-muted">' + start + '〜' + end + ' / ' + total + '件</span>'
+                + '<div class="btn-group btn-group-sm">'
+                + '<button type="button" class="btn btn-outline-secondary" id="bkJournalPrev"' + (cur <= 1 ? ' disabled' : '') + '>前へ</button>'
+                + '<button type="button" class="btn btn-outline-secondary" id="bkJournalNext"' + (cur >= totalPages ? ' disabled' : '') + '>次へ</button>'
+                + '</div>'
+            );
         }).fail(GL.notifyError);
     }
 
@@ -197,8 +214,11 @@ $(function () {
         new bootstrap.Tab($('button[data-book="ledger"]')[0]).show();
     });
     $('#bkSubledgerKind').on('change', loadSubledger);
-    $('#searchForm').on('submit', function (e) { e.preventDefault(); refreshCurrent(); });
+    $(document).on('click', '#bkJournalPrev', function () { if (journalPage > 1) { journalPage--; loadJournal(); } });
+    $(document).on('click', '#bkJournalNext', function () { journalPage++; loadJournal(); });
+    $('#searchForm').on('submit', function (e) { e.preventDefault(); journalPage = 1; refreshCurrent(); });
     $('#bkReset').on('click', function () {
+        journalPage = 1;
         $('#bkMinAmt,#bkMaxAmt,#bkPartner,#bkSummary,#bkAccount,#bkEntryNo,#bkEnteredFrom,#bkEnteredTo').val('');
         $('#bkIncludeClosing').prop('checked', true);
         $('#bkLateOnly').prop('checked', false);

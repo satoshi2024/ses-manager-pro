@@ -30,7 +30,12 @@ public interface GlBookMapper {
             + "WHERE e.tenant_id = #{tenantId} "
             + "AND e.legal_entity_id = #{legalEntityId} "
             + "AND e.transaction_date &lt;= #{dateTo} "
-            + "<if test='!includeClosingAdj'>AND e.entry_type &lt;&gt; 'CLOSING_ADJ' </if>"
+            + "<if test='!includeClosingAdj'>"
+            + "AND NOT (e.transaction_date &gt;= #{dateFrom} AND ("
+            + "  e.entry_type = 'CLOSING_ADJ' "
+            + "  OR (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM t_gl_entry oe WHERE oe.id = e.original_entry_id AND oe.entry_type = 'CLOSING_ADJ'))"
+            + ")) "
+            + "</if>"
             + "GROUP BY l.account_id"
             + "</script>")
     List<Map<String, Object>> aggregateTrialBalance(@Param("tenantId") String tenantId,
@@ -52,7 +57,6 @@ public interface GlBookMapper {
             + "AND e.legal_entity_id = #{legalEntityId} "
             + "AND l.account_id = #{accountId} "
             + "AND e.transaction_date &lt; #{dateFrom} "
-            + "<if test='!includeClosingAdj'>AND e.entry_type &lt;&gt; 'CLOSING_ADJ' </if>"
             + "</script>")
     Map<String, Object> aggregatePriorBalance(@Param("tenantId") String tenantId,
                                               @Param("legalEntityId") Long legalEntityId,
@@ -81,7 +85,12 @@ public interface GlBookMapper {
             + "AND e.legal_entity_id = #{legalEntityId} "
             + "AND e.transaction_date &gt;= #{dateFrom} "
             + "AND e.transaction_date &lt;= #{dateTo} "
-            + "<if test='!includeClosingAdj'>AND e.entry_type &lt;&gt; 'CLOSING_ADJ' </if>"
+            + "<if test='!includeClosingAdj'>"
+            + "AND NOT ("
+            + "  e.entry_type = 'CLOSING_ADJ' "
+            + "  OR (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM t_gl_entry oe WHERE oe.id = e.original_entry_id AND oe.entry_type = 'CLOSING_ADJ'))"
+            + ") "
+            + "</if>"
             + "AND EXISTS (SELECT 1 FROM t_gl_line target WHERE target.entry_id = e.id AND target.account_id = #{accountId}) "
             + "ORDER BY e.transaction_date ASC, e.entry_number ASC, l.line_no ASC"
             + "</script>")
@@ -139,17 +148,18 @@ public interface GlBookMapper {
                                         @Param("accountCode") String accountCode,
                                         @Param("dateTo") LocalDate dateTo);
 
-    /** 照合点検: 業務画面の請求書別売掛残高（dateTo時点の送付済・一部入金・入金済。返還済は除外）。 */
-    @Select("SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
+    /** 照合点検: 業務画面の請求書別売掛残高（dateTo時点の送付済・一部入金・入金済。記帳開始日より前の請求書は除外）。 */
+    @Select("<script>"
+            + "SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
             + "i.total AS invoiceTotal, "
             + "COALESCE((SELECT SUM(p.amount + p.fee) FROM t_invoice_payment p "
-            + "          WHERE p.invoice_id = i.id AND p.paid_date <= #{dateTo}), 0) AS paidTotal, "
+            + "          WHERE p.invoice_id = i.id AND p.paid_date &lt;= #{dateTo}), 0) AS paidTotal, "
             + "COALESCE((SELECT SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END) "
             + "          FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
             + "          WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
             + "            AND e.source_type IN ('INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN') "
             + "            AND e.source_id = i.id AND l.account_code = '1130' "
-            + "            AND e.transaction_date <= #{dateTo}), 0) AS glArBalance "
+            + "            AND e.transaction_date &lt;= #{dateTo}), 0) AS glArBalance "
             + "FROM t_invoice i "
             + "INNER JOIN m_customer c ON c.id = i.customer_id "
             + "WHERE c.tenant_id = #{tenantId} "
@@ -157,11 +167,19 @@ public interface GlBookMapper {
             + "AND i.deleted_flag = 0 "
             + "AND i.invoice_type = 'NORMAL' "
             + "AND i.status IN ('送付済', '一部入金', '入金済') "
-            + "AND (i.issued_date IS NULL OR i.issued_date <= #{dateTo}) "
-            + "ORDER BY i.id ASC")
+            + "AND (i.issued_date IS NULL OR i.issued_date &lt;= #{dateTo}) "
+            + "<if test='startDate != null'>AND (i.issued_date IS NULL OR i.issued_date &gt;= #{startDate}) </if>"
+            + "ORDER BY i.id ASC"
+            + "</script>")
     List<Map<String, Object>> selectBusinessArByInvoice(@Param("tenantId") String tenantId,
                                                         @Param("legalEntityId") Long legalEntityId,
-                                                        @Param("dateTo") LocalDate dateTo);
+                                                        @Param("dateTo") LocalDate dateTo,
+                                                        @Param("startDate") LocalDate startDate);
+
+    /** 自動仕訳で作成された請求系仕訳が存在するか（段1の未稼働判定用）。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry WHERE tenant_id = #{tenantId} AND legal_entity_id = #{legalEntityId} "
+            + "AND source_type IN ('INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN')")
+    long countAutoInvoiceEntries(@Param("tenantId") String tenantId, @Param("legalEntityId") Long legalEntityId);
 
     /** 指定仕訳ID一覧に対する全明細を一括取得（仕訳帳・CSV出力のN+1防止）。 */
     @Select("<script>"

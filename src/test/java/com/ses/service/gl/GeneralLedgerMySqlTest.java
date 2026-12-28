@@ -12,6 +12,8 @@ import com.ses.dto.gl.GlJournalDtos.ReverseRequest;
 import com.ses.entity.MonthlyClosing;
 import com.ses.entity.SysUser;
 import com.ses.mapper.MonthlyClosingMapper;
+import com.ses.mapper.gl.GlPeriodMonthMapper;
+import com.ses.service.MonthlyClosingService;
 import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -24,6 +26,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -75,7 +79,10 @@ class GeneralLedgerMySqlTest {
     @Autowired private GlFoundationService foundationService;
     @Autowired private GlEntryService entryService;
     @Autowired private GlPeriodClosingService closingService;
+    @Autowired private MonthlyClosingService monthlyClosingService;
     @Autowired private MonthlyClosingMapper monthlyClosingMapper;
+    @Autowired private GlPeriodMonthMapper periodMonthMapper;
+    @Autowired private PlatformTransactionManager txManager;
     @Autowired private JdbcTemplate jdbcTemplate;
 
     private static final Long ENTITY_ID = 9201L;
@@ -179,7 +186,7 @@ class GeneralLedgerMySqlTest {
         }
         assertThat(revSuccess.get()).isEqualTo(1);
 
-        // 月締めと仕訳確定の同時実行: 締めた後の月に仕訳が混入しないこと
+        // 月締めと仕訳確定の競合（順序1: 月締めが先 → 確定は必ず 409 monthClosed で拒否）
         MonthlyClosing bizMay = new MonthlyClosing();
         bizMay.setTenantId("default");
         bizMay.setWorkMonth("2026-05");
@@ -188,39 +195,120 @@ class GeneralLedgerMySqlTest {
         bizMay.setVersion(0);
         monthlyClosingMapper.insert(bizMay);
 
-        CountDownLatch raceStart = new CountDownLatch(1);
-        Future<Boolean> closeFuture = pool.submit(() -> {
+        TransactionTemplate tt = new TransactionTemplate(txManager);
+        CountDownLatch closeCommitted = new CountDownLatch(1);
+        Future<Boolean> closeFirst = pool.submit(() -> {
             loginAdmin();
-            try {
-                raceStart.await();
-                MonthCloseRequest mc = new MonthCloseRequest();
-                mc.setLegalEntityId(ENTITY_ID);
-                mc.setWorkMonth("2026-05");
-                closingService.closeMonth(mc);
-                return true;
-            } catch (Exception e) {
-                return false;
-            }
+            MonthCloseRequest mc = new MonthCloseRequest();
+            mc.setLegalEntityId(ENTITY_ID);
+            mc.setWorkMonth("2026-05");
+            closingService.closeMonth(mc);
+            closeCommitted.countDown();
+            return true;
         });
-        Future<Integer> postFuture = pool.submit(() -> {
+        assertThat(closeFirst.get()).isTrue();
+        closeCommitted.await();
+        assertThatThrownBy(() -> entryService.postDirect(req(LocalDate.of(2026, 5, 16), "締後仕訳", "1000")))
+                .hasMessageContaining("monthClosed");
+        // 入金登録の月締めガードも確実に拒否する
+        assertThatThrownBy(() -> closingService.assertMonthOpenIfEnabled("default", ENTITY_ID, LocalDate.of(2026, 5, 20)))
+                .hasMessageContaining("monthClosed");
+
+        // 順序2: 仕訳確定が先にロックを保持 → 月締めは待機し、確定コミット後に締めが通り確定済仕訳が残る
+        MonthlyClosing bizJun = new MonthlyClosing();
+        bizJun.setTenantId("default");
+        bizJun.setWorkMonth("2026-06");
+        bizJun.setConfirmedBy(1L);
+        bizJun.setConfirmedAt(LocalDateTime.now());
+        bizJun.setVersion(0);
+        monthlyClosingMapper.insert(bizJun);
+
+        CountDownLatch postLocked = new CountDownLatch(1);
+        Future<Integer> postFirst = pool.submit(() -> tt.execute(status -> {
             loginAdmin();
+            EntryView e = entryService.postDirect(req(LocalDate.of(2026, 6, 15), "先行仕訳", "3000"));
+            postLocked.countDown();
             try {
-                raceStart.await();
-                return entryService.postDirect(req(LocalDate.of(2026, 5, 15), "競合仕訳", "3000")).getEntryNumber();
-            } catch (Exception e) {
-                return -1;
+                Thread.sleep(200);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
             }
+            return e.getEntryNumber();
+        }));
+        postLocked.await();
+        Future<Boolean> closeAfter = pool.submit(() -> {
+            loginAdmin();
+            MonthCloseRequest mc = new MonthCloseRequest();
+            mc.setLegalEntityId(ENTITY_ID);
+            mc.setWorkMonth("2026-06");
+            closingService.closeMonth(mc);
+            return true;
         });
-        raceStart.countDown();
-        boolean closedMay = closeFuture.get();
-        int postedMayNo = postFuture.get();
-        // 締め後に仕訳が紛れ込んではならない（締め成功後は必ず拒否される）
-        if (closedMay) {
-            assertThatThrownBy(() -> entryService.postDirect(req(LocalDate.of(2026, 5, 16), "締後競合", "1000")))
-                    .hasMessageContaining("monthClosed");
-        } else {
-            assertThat(postedMayNo).isPositive();
+        assertThat(postFirst.get()).isPositive();
+        assertThat(closeAfter.get()).isTrue();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_gl_entry WHERE legal_entity_id = ? AND transaction_date = '2026-06-15'",
+                Integer.class, ENTITY_ID)).isEqualTo(1);
+
+        // 中4: 業務月次締めの解除と会計月締めの同時実行（業務OPEN + 会計CLOSED の不整合が起きないこと）
+        for (int round = 0; round < 3; round++) {
+            String ym = "2026-0" + (7 + round);
+            MonthlyClosing bizR = new MonthlyClosing();
+            bizR.setTenantId("default");
+            bizR.setWorkMonth(ym);
+            bizR.setConfirmedBy(1L);
+            bizR.setConfirmedAt(LocalDateTime.now());
+            bizR.setVersion(0);
+            monthlyClosingMapper.insert(bizR);
+
+            CountDownLatch race = new CountDownLatch(1);
+            Future<Boolean> reopenF = pool.submit(() -> {
+                loginAdmin();
+                try {
+                    race.await();
+                    monthlyClosingService.reopenClosing(ym, 1L, "管理者");
+                    return true;
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+            Future<Boolean> glCloseF = pool.submit(() -> {
+                loginAdmin();
+                try {
+                    race.await();
+                    MonthCloseRequest mc = new MonthCloseRequest();
+                    mc.setLegalEntityId(ENTITY_ID);
+                    mc.setWorkMonth(ym);
+                    closingService.closeMonth(mc);
+                    return true;
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+            race.countDown();
+            boolean reopened = reopenF.get();
+            boolean glClosed = glCloseF.get();
+            // 両方成功（業務が開いているのに会計が締まっている）は絶対に起こらない
+            assertThat(reopened && glClosed).as("round " + ym + " で業務OPEN+会計CLOSEDが発生").isFalse();
         }
+
+        // 開始残高: 同時2重登録は1件のみ成功、取消後は再登録できる
+        DraftSaveRequest op1 = req(LocalDate.of(2026, 1, 1), "開始残高1", "50000");
+        op1.setEntryType("OPENING");
+        EntryView opened = entryService.postDirect(op1);
+        DraftSaveRequest opDup = req(LocalDate.of(2026, 1, 1), "開始残高重複", "50000");
+        opDup.setEntryType("OPENING");
+        assertThatThrownBy(() -> entryService.postDirect(opDup)).hasMessageContaining("openingAlreadyExists");
+        ReverseRequest opRev = new ReverseRequest();
+        opRev.setReason("開始残高やり直し");
+        entryService.reverseEntry(opened.getId(), opRev);
+        EntryView reopenedOpening = entryService.postDirect(op1);
+        assertThat(reopenedOpening.getEntryNumber()).isPositive();
+
+        // 毎月下書きの二重作成防止: 確定後も同じ月は再生成されない
+        int firstGen = entryService.generateMonthlyRecurringDrafts(ENTITY_ID, "2026-10");
+        assertThat(firstGen).isGreaterThan(0);
+        assertThat(entryService.generateMonthlyRecurringDrafts(ENTITY_ID, "2026-10")).isZero();
 
         // 月締め履歴 trigger
         MonthlyClosing biz = new MonthlyClosing();

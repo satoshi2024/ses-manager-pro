@@ -88,7 +88,7 @@ $(function () {
     }
 
     function loadAccounts() {
-        GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId).then(function (list) {
+        GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true').then(function (list) {
             accounts = list || [];
             const $b = $('#glAccountBody').empty();
             if (accounts.length === 0) {

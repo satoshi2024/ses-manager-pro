@@ -461,6 +461,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'engineer': 'menu.engineer', 'engineerChangeRequests': 'menu.engineerChangeRequests',
     'expenseManagement': 'menu.expenseManagement',
     'file-quarantine': 'menu.fileQuarantine',
+    'general-ledger': 'menu.section.generalLedger',
     'health-checkup': 'health.tab.checkups', 'health-doctor-interview': 'health.tab.interviews',
     'health-stress-check': 'health.tab.stress', 'health-worker': 'health.title',
     'interview': 'menu.interview', 'invoice': 'menu.invoice',

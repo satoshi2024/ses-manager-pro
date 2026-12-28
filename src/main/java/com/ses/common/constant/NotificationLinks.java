@@ -122,6 +122,8 @@ public final class NotificationLinks {
     public static final String LABOR_CONTRACT_DEADLINES = "/labor-contract-deadlines";
     /** 候補者詳細の基底ルート（/candidate/detail）。ID はクエリで付与する。 */
     public static final String CANDIDATE_DETAIL = "/candidate/detail";
+    /** 会計仕訳・下書き画面（/general-ledger/entries）— 貸借整合点検の異常通知の遷移先。 */
+    public static final String GENERAL_LEDGER_ENTRIES = "/general-ledger/entries";
 
     private NotificationLinks() {
     }

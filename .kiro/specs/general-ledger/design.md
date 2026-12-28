@@ -24,10 +24,10 @@
 - `V284__gl_journal.sql` (`#1567`):
   - `t_gl_draft` / `t_gl_draft_line`: 編集・論理削除可。
   - `t_gl_period_sequence`: 法人×期ごとの次番号カウンタ（`FOR UPDATE` ロック対象）。
-  - `t_gl_entry`: **追記専用**（`AppendOnlyMapper` + `trg_gl_entry_no_update` / `no_delete`）。CHECK で `total_debit = total_credit AND total_debit > 0`。`uk_gl_entry_number`、`uk_gl_entry_reversal_once`（`reversed_target_id`）、`uk_gl_entry_opening_once`（`opening_period_key`）。
+  - `t_gl_entry`: **追記専用**（`AppendOnlyMapper` + `trg_gl_entry_no_update` / `no_delete`）。CHECK で `total_debit = total_credit AND total_debit > 0`。`uk_gl_entry_number`、`uk_gl_entry_reversal_once`（`reversed_target_id`）。開始残高 `OPENING` は `t_gl_period FOR UPDATE` 下で未取消1件のみ許容し、取消後の再登録を可能にする。`entered_at` は DB 既定時刻を使用する。
   - `t_gl_line`: **追記専用**（`AppendOnlyMapper` + `trg_gl_line_no_update` / `no_delete`）。CHECK で `side IN ('DEBIT','CREDIT')`、`amount > 0`。科目・補助・税区分のスナップショット列を保持。
   - `t_gl_entry_attachment`: 証憑メタデータ。`GlEvidenceFileReferenceProvider` と `FileScopeValidationService` に登録。
-  - `m_gl_template` / `m_gl_template_line`: 初期ひな形 9 件を seed（`default` テナント、科目コード参照で全法人共通利用可能）。
+  - `m_gl_template` / `m_gl_template_line`: 初期ひな形 9 件を seed（`default` テナント、科目コード参照で全法人共通利用可能）。`t_gl_recurring_draft_log` で毎月自動生成（`GlRecurringDraftScheduler`）の重複を防ぐ。
 - `V285__gl_period_closing.sql` (`#1569`):
   - `t_gl_period_month`: 法人×月の締め状態（`OPEN` / `CLOSED` / `FINALIZED`）。排他ロックの起点。
   - `t_gl_period_event`: **追記専用**（`AppendOnlyMapper` + `trg_gl_period_event_no_update` / `no_delete`）。

@@ -210,7 +210,8 @@
             RETENTION: 'organization.legalEntity.record.retention',
             ISSUER_PROFILE: 'organization.legalEntity.record.issuerProfile',
             BP_ORDER: 'organization.legalEntity.record.bpOrder',
-            LABOR: 'organization.legalEntity.record.labor'
+            LABOR: 'organization.legalEntity.record.labor',
+            GENERAL_LEDGER: 'organization.legalEntity.record.generalLedger'
         };
         return message(keys[category] || 'organization.legalEntity.record.other', category);
     }

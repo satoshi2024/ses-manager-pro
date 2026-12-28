@@ -1,5 +1,6 @@
 package com.ses.service.gl;
 
+import com.ses.common.constant.NotificationLinks;
 import com.ses.dto.gl.GlJournalDtos.IntegrityMismatch;
 import com.ses.dto.gl.GlJournalDtos.IntegrityReport;
 import com.ses.mapper.gl.GlEntryMapper;
@@ -28,7 +29,13 @@ public class GlJournalIntegrityService {
     private final NotificationService notificationService;
 
     public IntegrityReport checkTenant(String tenantId, boolean notifyOnMismatch) {
-        List<Map<String, Object>> rows = entryMapper.findUnbalancedEntries(tenantId);
+        return checkTenant(tenantId, null, notifyOnMismatch);
+    }
+
+    public IntegrityReport checkTenant(String tenantId, List<Long> legalEntityIds, boolean notifyOnMismatch) {
+        List<Map<String, Object>> rows = (legalEntityIds != null && legalEntityIds.isEmpty())
+                ? List.of()
+                : entryMapper.findUnbalancedEntries(tenantId, legalEntityIds);
         List<IntegrityMismatch> mismatches = new ArrayList<>();
         if (rows != null) {
             for (Map<String, Object> row : rows) {
@@ -56,7 +63,7 @@ public class GlJournalIntegrityService {
                     "GL_INTEGRITY_ERROR",
                     "会計仕訳の整合エラー",
                     "見出しと明細の合計が一致しない仕訳が " + mismatches.size() + " 件見つかりました。",
-                    "/general-ledger/entries",
+                    NotificationLinks.GENERAL_LEDGER_ENTRIES,
                     "gl-integrity-" + tenantId + "-" + LocalDate.now(),
                     "general-ledger"
             );
