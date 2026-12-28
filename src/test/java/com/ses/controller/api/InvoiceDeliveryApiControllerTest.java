@@ -26,8 +26,10 @@ import java.time.LocalDate;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -62,6 +64,9 @@ class InvoiceDeliveryApiControllerTest {
 
     @MockitoSpyBean
     private InvoiceDeliveryDispatcher deliveryDispatcher;
+
+    @MockitoSpyBean
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @BeforeEach
     void tenant付き認証主体を設定する() {
@@ -178,6 +183,43 @@ class InvoiceDeliveryApiControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message", containsString("送付方法")));
         verify(deliveryDispatcher, never()).dispatch(anyLong(), anyLong());
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void 組織範囲外の請求書はpreviewもdispatchも404でメールを送らない() throws Exception {
+        // #1541: 詳細404の請求書を送付APIから顧客へ送れてはならない。
+        Invoice inv = invoice(customer("Other Dept Co", "EMAIL"), "INV-OTHER-DEPT");
+        jdbcTemplate.update("UPDATE t_invoice SET status='送付済' WHERE id=?", inv.getId());
+        doReturn(false).when(organizationScopeService).hasFullAccess();
+        // 顧客は範囲内・請求書だけ範囲外にし、顧客側の404ではなく請求書の判定で断ることを確かめる。
+        doReturn(java.util.Set.of(inv.getCustomerId())).when(organizationScopeService).allowedCustomerIds(any());
+        doReturn(java.util.Set.of()).when(organizationScopeService).allowedInvoiceIds(any());
+
+        mockMvc.perform(get("/api/digital-invoices/preview/" + inv.getId()))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
+                .andExpect(status().isNotFound());
+        verify(deliveryDispatcher, never()).dispatch(anyLong(), anyLong());
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void 請求月時点で範囲内なら今日の顧客範囲に無くても送付できる() throws Exception {
+        Invoice inv = invoice(customer("Moved Dept Co", "EMAIL"), "INV-MOVED-DEPT");
+        jdbcTemplate.update("UPDATE t_invoice SET status='送付済' WHERE id=?", inv.getId());
+        doReturn(false).when(organizationScopeService).hasFullAccess();
+        doReturn(java.util.Set.of()).when(organizationScopeService).allowedCustomerIds(any());
+        doReturn(java.util.Set.of()).when(organizationScopeService).allowedInvoiceIds(any());
+        doReturn(java.util.Set.of(inv.getId())).when(organizationScopeService)
+                .allowedInvoiceIds(LocalDate.of(2026, 8, 1));
+        org.mockito.Mockito.doNothing().when(deliveryDispatcher).dispatch(anyLong(), anyLong());
+
+        mockMvc.perform(get("/api/digital-invoices/preview/" + inv.getId()))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
+                .andExpect(status().isOk());
+        verify(deliveryDispatcher).dispatch(inv.getId(), inv.getCustomerId());
     }
 
     private Customer customer(String name, String preference) {

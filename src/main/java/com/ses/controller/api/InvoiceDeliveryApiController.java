@@ -8,6 +8,7 @@ import com.ses.entity.Customer;
 import com.ses.entity.Invoice;
 import com.ses.service.invoice.InvoiceDeliveryDispatcher;
 import com.ses.service.security.DataScopeService;
+import com.ses.service.security.OrganizationScopeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,6 +35,7 @@ public class InvoiceDeliveryApiController {
 
     private final InvoiceDeliveryDispatcher deliveryDispatcher;
     private final DataScopeService dataScopeService;
+    private final OrganizationScopeService organizationScopeService;
     private final com.ses.service.InvoiceService invoiceService;
 
     @GetMapping("/preview/{invoiceId}")
@@ -41,7 +43,14 @@ public class InvoiceDeliveryApiController {
         CorrelationContext.put(CorrelationContext.INVOICE_ID, invoiceId);
         try {
             Invoice invoice = deliveryDispatcher.requireScopedInvoice(invoiceId);
-            dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            // 組織範囲外の請求書は詳細と同じ404（#1541）。tenant・法人・担当顧客だけでは
+            // マネージャーが別部の請求書を顧客へ送付できてしまう。
+            organizationScopeService.assertInvoiceInOrganizationScope(invoice.getId(), invoice.getBillingMonth());
+            // 担当顧客の確認は営業だけ（詳細と同じ）。マネージャーは上の請求月時点の判定で決まり、
+            // 今日時点の顧客範囲を重ねると、異動後に詳細は開ける過去の請求書を再送できなくなる。
+            if (dataScopeService.isSalesDataScoped()) {
+                dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            }
             Customer customer = deliveryDispatcher.requireCustomer(invoice.getCustomerId());
 
             Map<String, Object> result = new HashMap<>();
@@ -67,7 +76,14 @@ public class InvoiceDeliveryApiController {
         CorrelationContext.put(CorrelationContext.INVOICE_ID, invoiceId);
         try {
             Invoice invoice = deliveryDispatcher.requireScopedInvoice(invoiceId);
-            dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            // 組織範囲外の請求書は詳細と同じ404（#1541）。tenant・法人・担当顧客だけでは
+            // マネージャーが別部の請求書を顧客へ送付できてしまう。
+            organizationScopeService.assertInvoiceInOrganizationScope(invoice.getId(), invoice.getBillingMonth());
+            // 担当顧客の確認は営業だけ（詳細と同じ）。マネージャーは上の請求月時点の判定で決まり、
+            // 今日時点の顧客範囲を重ねると、異動後に詳細は開ける過去の請求書を再送できなくなる。
+            if (dataScopeService.isSalesDataScoped()) {
+                dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            }
             // メール以外の顧客では送付処理が何もせず終わる。送れたと誤解させないよう断る（#1266）。
             deliveryDispatcher.assertMailDelivery(invoice.getCustomerId());
             deliveryDispatcher.dispatch(invoiceId, invoice.getCustomerId());

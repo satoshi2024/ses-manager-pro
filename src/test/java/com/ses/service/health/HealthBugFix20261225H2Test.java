@@ -82,6 +82,12 @@ class HealthBugFix20261225H2Test {
                             + "SELECT 'default', ?, ?, 1, ?, ?, ? WHERE NOT EXISTS "
                             + "(SELECT 1 FROM m_health_checkup_item WHERE tenant_id = 'default' AND item_code = ?)",
                     def[0], def[1], def[2], def[3], def[4], def[0]);
+            // 既存行が省略不可・有効期間違いで残る順番でも前提をそろえる（#1543 と同型）。
+            // 有効期間は一意キー（tenant・code・valid_from）と衝突しうるため触らない。
+            jdbc.update("UPDATE m_health_checkup_item SET item_name = ?, omittable_flag = 1, "
+                            + "sort_order = ?, deleted_flag = 0 "
+                            + "WHERE tenant_id = 'default' AND item_code = ?",
+                    def[1], def[4], def[0]);
         }
 
         // 文書種別のseedは実行順に左右されるため、使う分を確実に用意する（#1466）。

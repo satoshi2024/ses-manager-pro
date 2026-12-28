@@ -15,6 +15,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.context.transaction.BeforeTransaction;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -32,6 +33,9 @@ import static org.mockito.Mockito.doThrow;
 @SpringBootTest
 @ActiveProfiles("test")
 @Sql("/sql/schema-document-archive-h2.sql")
+// 種別の補充はcommitする（テストのtransactionで流すとrollbackで消え、後続テストへ欠けたまま残る。#1543）
+@Sql(scripts = "/sql/document-type-reseed-h2.sql",
+        config = @SqlConfig(transactionMode = SqlConfig.TransactionMode.ISOLATED))
 @Transactional
 @com.ses.test.EnableDefaultTenantTestContext
 class DocumentAccessLogFailureIntegrationTest {

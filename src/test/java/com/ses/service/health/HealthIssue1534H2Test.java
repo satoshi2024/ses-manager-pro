@@ -79,12 +79,6 @@ class HealthIssue1534H2Test {
         wp.setConfirmedHeadcount(60);
         workplace = healthService.saveWorkplace(wp);
 
-        // H2 seed に無い健康系文書種別を補う（他の health H2 テストと同じ）
-        jdbc.update("INSERT INTO m_document_type "
-                + "(code, name, direction, retention_years, retention_start_rule, legal_hold_supported) "
-                + "SELECT 'HEALTH_POLICY', '健康情報の取扱規程', 'INTERNAL', 5, 'TRANSACTION_DATE', 1 "
-                + "WHERE NOT EXISTS (SELECT 1 FROM m_document_type WHERE code = 'HEALTH_POLICY')");
-
         // schema-health-h2.sql は CREATE TABLE を含むため @Sql で実行すると H2 が自動 commit し、
         // 他テストの前提（URINE など）を壊す。必要な6項目だけをトランザクション内で投入する。
         seedCheckupItemsFromSchemaH2();
