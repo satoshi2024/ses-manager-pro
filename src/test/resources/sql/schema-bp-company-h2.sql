@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS `m_bp_company` (
     `entity_type` VARCHAR(50) NOT NULL,
     `corporate_number` VARCHAR(13),
     `invoice_registration_number` VARCHAR(14),
+    `invoice_reg_date` DATE,
+    `invoice_cancel_date` DATE,
     `capital_band` VARCHAR(50),
     `employee_band` VARCHAR(50),
     `address` VARCHAR(500),
@@ -147,7 +149,22 @@ CREATE TABLE IF NOT EXISTS `t_bp_price_negotiation` (
 ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS bp_company_id BIGINT;
 ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS bp_company_name_snapshot VARCHAR(255);
 ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS terms_snapshot_json TEXT;
+ALTER TABLE m_bp_company ADD COLUMN IF NOT EXISTS invoice_reg_date DATE;
+ALTER TABLE m_bp_company ADD COLUMN IF NOT EXISTS invoice_cancel_date DATE;
 ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS cost_center_id BIGINT;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS tax_rate DECIMAL(6,4);
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS tax_amount DECIMAL(18,0);
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS tax_inclusive_amount DECIMAL(18,0);
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS tax_confirmed_flag TINYINT NOT NULL DEFAULT 0;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS tax_amount_from_invoice TINYINT NOT NULL DEFAULT 0;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS service_end_date DATE;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS invoice_reg_no_snapshot VARCHAR(20);
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS invoice_registered_flag TINYINT;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS deductible_ratio DECIMAL(5,4);
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS transitional_measure_flag TINYINT NOT NULL DEFAULT 0;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS company_bears_payment_flag TINYINT NOT NULL DEFAULT 1;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS paid_bank_account_id BIGINT;
+ALTER TABLE t_bp_payment ADD COLUMN IF NOT EXISTS bank_transfer_fee DECIMAL(18,0) NOT NULL DEFAULT 0;
 
 MERGE INTO `m_system_config` (`config_key`, `config_value`, `description`)
 KEY (`config_key`) VALUES ('procurement.payment-max-days', '60', '発注支払期日の法務設定上限（受領日からの日数）');

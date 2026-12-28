@@ -64,7 +64,14 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
                     com.ses.common.util.DateUtils.currentDate(clock));
         }
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
-        payload.put("status", nextStatus); payload.put("paidDate", command.getOrDefault("paidDate", ""));
+        payload.put("status", nextStatus);
+        payload.put("paidDate", command.getOrDefault("paidDate", ""));
+        if (command.get("bankAccountId") != null) {
+            payload.put("bankAccountId", command.get("bankAccountId"));
+        }
+        if (command.get("bankTransferFee") != null) {
+            payload.put("bankTransferFee", command.get("bankTransferFee"));
+        }
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
         diff.put("status", ApprovalPayloads.diff("BP支払ステータス", p.getStatus(), nextStatus));
         // 申請者が入れた支払日を差分へ出す（#615）。未指定の支払済は承認日が入り、
@@ -98,7 +105,18 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
     }
     @Override public void applyApproved(ApprovalRequest request) {
         Map<String, Object> p = ApprovalPayloads.read(objectMapper, request.getPayloadJson());
-        service.changeBpPaymentStatus(request.getTargetId(), ApprovalPayloads.text(p, "status"), parseDate(ApprovalPayloads.text(p, "paidDate")));
+        Long bankAccountId = parseLong(p.get("bankAccountId"));
+        java.math.BigDecimal fee = parseBigDecimal(p.get("bankTransferFee"));
+        service.changeBpPaymentStatus(request.getTargetId(), ApprovalPayloads.text(p, "status"),
+                parseDate(ApprovalPayloads.text(p, "paidDate")), bankAccountId, fee);
+    }
+    private Long parseLong(Object v) {
+        if (v == null || String.valueOf(v).isBlank()) return null;
+        return Long.valueOf(String.valueOf(v).trim());
+    }
+    private java.math.BigDecimal parseBigDecimal(Object v) {
+        if (v == null || String.valueOf(v).isBlank()) return null;
+        return new java.math.BigDecimal(String.valueOf(v).trim());
     }
     private BpPayment require(Long id) { BpPayment p = id == null ? null : mapper.selectById(id); if (p == null) throw BusinessException.of(404, "error.scope.notFound"); return p; }
     private java.time.LocalDate parseDate(String v) { return v == null || v.isBlank() ? null : java.time.LocalDate.parse(v); }

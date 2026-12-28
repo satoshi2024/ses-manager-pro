@@ -192,6 +192,12 @@ public class BpPaymentServiceImpl implements BpPaymentService {
         if (bpPayment.getStatus() == null) {
             bpPayment.setStatus("未払");
         }
+        if (bpPayment.getCompanyBearsPaymentFlag() == null) {
+            bpPayment.setCompanyBearsPaymentFlag(bpPayment.getLayerOrder() == 1 ? 1 : 0);
+        }
+        if (bpPayment.getTaxConfirmedFlag() == null) {
+            bpPayment.setTaxConfirmedFlag(0);
+        }
         try {
             bpPaymentMapper.insert(bpPayment);
         } catch (DuplicateKeyException ex) {

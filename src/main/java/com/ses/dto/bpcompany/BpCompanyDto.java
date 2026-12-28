@@ -20,6 +20,10 @@ public class BpCompanyDto {
     private String entityType;
     private String corporateNumber;
     private String invoiceRegistrationNumber;
+    /** 適格請求書発行事業者の登録年月日（#1571）。 */
+    private LocalDate invoiceRegDate;
+    /** 適格請求書発行事業者の取消年月日（#1571）。 */
+    private LocalDate invoiceCancelDate;
     private String capitalBand;
     private String employeeBand;
     private String address;

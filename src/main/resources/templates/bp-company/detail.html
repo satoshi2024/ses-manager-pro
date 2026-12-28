@@ -71,6 +71,14 @@
                             <p class="fw-bold text-white mb-0" id="detailInvoiceRegistrationNumber">-</p>
                         </div>
                         <div class="col-md-6">
+                            <label class="text-muted small" th:text="#{bpCompany.field.invoiceRegDate}">インボイス登録年月日</label>
+                            <p class="fw-bold text-white mb-0" id="detailInvoiceRegDate">-</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="text-muted small" th:text="#{bpCompany.field.invoiceCancelDate}">インボイス取消年月日</label>
+                            <p class="fw-bold text-white mb-0" id="detailInvoiceCancelDate">-</p>
+                        </div>
+                        <div class="col-md-6">
                             <label class="text-muted small" th:text="#{bpCompany.field.representative}">代表者名</label>
                             <p class="fw-bold text-white mb-0" id="detailRepresentative">-</p>
                         </div>
@@ -330,6 +338,16 @@
                             <div class="col-md-4">
                                 <label class="form-label small" th:text="#{bpCompany.field.invoiceNumber}" for="formInvoiceRegistrationNumber">適格請求書登録番号</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formInvoiceRegistrationNumber" maxlength="14" th:placeholder="#{bpCompany.placeholder.invoiceNumber}" placeholder="T+13桁">
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.field.invoiceRegDate}" for="formInvoiceRegDate">インボイス登録年月日</label>
+                                <input type="date" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formInvoiceRegDate">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.field.invoiceCancelDate}" for="formInvoiceCancelDate">インボイス取消年月日</label>
+                                <input type="date" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formInvoiceCancelDate">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
