@@ -931,17 +931,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 if (isGlEnabled() && glAutoPostingService != null && glEntityId != null) {
                     String tenantId = AccountingTenantContextHolder.requireTenantContext();
                     Long actorId = com.ses.common.util.SecurityUtils.currentUserId();
-                    if (fromInvoice || !Integer.valueOf(1).equals(root.getTaxConfirmedFlag())) {
-                        glAutoPostingService.enqueue(tenantId, glEntityId,
-                                com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
-                                com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_CANCELLED,
-                                root.getServiceEndDate(), null, actorId);
-                    } else {
-                        glAutoPostingService.enqueue(tenantId, glEntityId,
-                                com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
-                                com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE,
-                                root.getServiceEndDate(), null, actorId);
-                    }
+                    // 中2: 未確認に戻った時も必ず EVT_BP_ACCRUAL_REPLACE を出し、取消のみ先行させて原価を消さず止まった一覧に残す
+                    glAutoPostingService.enqueue(tenantId, glEntityId,
+                            com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, root.getId(),
+                            com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE,
+                            root.getServiceEndDate(), null, actorId);
                 }
             } else {
                 log.warn("支払済BP支払(id={})の金額 {} が最新の支払額 {} と不一致ですが、確定済みのため更新しません",

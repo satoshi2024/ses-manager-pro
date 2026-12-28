@@ -568,16 +568,34 @@ public class GlBookServiceImpl implements GlBookService {
             }
         }
 
-        // 高1: 請求書の計上日（仕訳済は仕訳日、未仕訳は役務提供基準の解決日）で絞り、月末締め翌月発行の差を防ぐ
+        // 高1: 請求書の計上日（仕訳済は仕訳日、未仕訳は役務提供基準の解決日）で判定し、翌月発行・月またぎ返還再請求・未送付再請求の差を防ぐ
         List<Map<String, Object>> bizRows = bookMapper.selectBusinessArByInvoice(tenantId, entityId, to);
+        // 低3: 未仕訳の請求書を一括取得して N+1 selectById を防ぐ
+        List<Long> unpostedIds = bizRows.stream()
+                .filter(r -> asDate(col(r, "postedInvoiceDate")) == null)
+                .map(r -> asLong(col(r, "invoiceId")))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, Invoice> unpostedInvoiceMap = new LinkedHashMap<>();
+        if (!unpostedIds.isEmpty()) {
+            List<Invoice> loaded = invoiceMapper.selectBatchIds(unpostedIds);
+            if (loaded != null) {
+                for (Invoice inv : loaded) {
+                    unpostedInvoiceMap.put(inv.getId(), inv);
+                }
+            }
+        }
         BigDecimal bizTotal = BigDecimal.ZERO;
         List<ArMismatchItem> mismatches = new ArrayList<>();
         for (Map<String, Object> r : bizRows) {
             Long invId = asLong(col(r, "invoiceId"));
+            String status = Objects.toString(col(r, "status"), "");
+            boolean isUnsent = "未送付".equals(status);
             LocalDate postedDate = asDate(col(r, "postedInvoiceDate"));
             LocalDate revDate = postedDate;
             if (revDate == null) {
-                Invoice inv = invId == null ? null : invoiceMapper.selectById(invId);
+                Invoice inv = invId == null ? null : unpostedInvoiceMap.get(invId);
                 if (inv != null) {
                     GlRevenueDateResolver.Resolution res = revenueDateResolver.resolveInvoiceDate(inv, tenantId);
                     revDate = res.ok() ? res.date() : inv.getIssuedDate();
@@ -585,17 +603,21 @@ public class GlBookServiceImpl implements GlBookService {
                     revDate = asDate(col(r, "issuedDate"));
                 }
             }
-            if (revDate != null && revDate.isAfter(to)) {
-                continue;
-            }
-            if (postedDate == null && startDate != null && revDate != null && revDate.isBefore(startDate)) {
-                continue;
-            }
-            BigDecimal invTotal = asBd(col(r, "invoiceTotal"));
+            BigDecimal rawInvTotal = asBd(col(r, "invoiceTotal"));
             BigDecimal paid = asBd(col(r, "paidTotal"));
-            BigDecimal bizBal = invTotal.subtract(paid);
             BigDecimal invGlBal = asBd(col(r, "glArBalance"))
                     .add(transferAdjByInvoice.getOrDefault(invId, BigDecimal.ZERO));
+            boolean hasPaymentOrGl = paid.signum() != 0 || invGlBal.signum() != 0;
+            boolean recognizedByTo = !isUnsent && (revDate == null || !revDate.isAfter(to));
+            if (postedDate == null && !hasPaymentOrGl && startDate != null && revDate != null && revDate.isBefore(startDate)) {
+                continue;
+            }
+            // 計上日が対象月末より後（または未送付）でも、月末までの入金や会計売掛金がある請求書は請求額0で照合する（高1）
+            if (!recognizedByTo && !hasPaymentOrGl) {
+                continue;
+            }
+            BigDecimal effectiveInvTotal = recognizedByTo ? rawInvTotal : BigDecimal.ZERO;
+            BigDecimal bizBal = effectiveInvTotal.subtract(paid);
             bizTotal = bizTotal.add(bizBal);
             BigDecimal diff = bizBal.subtract(invGlBal);
             if (diff.signum() != 0) {

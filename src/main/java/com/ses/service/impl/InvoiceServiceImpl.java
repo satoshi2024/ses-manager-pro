@@ -511,7 +511,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 String note = "全額返還に伴う入金振替（振替元: "
                         + (original.getInvoiceNo() == null ? original.getId() : original.getInvoiceNo())
                         + "）";
-                if (moveValue.compareTo(value) == 0) {
+                boolean isPartialTransfer = moveValue.compareTo(value) != 0;
+                Long remainderPaymentId = null;
+                BigDecimal movedFee = fee;
+                BigDecimal movedAmount = amount;
+                BigDecimal remAmount = BigDecimal.ZERO;
+                BigDecimal remFee = BigDecimal.ZERO;
+                if (!isPartialTransfer) {
                     invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
                             .eq("id", payment.getId())
                             .set("invoice_id", newInvoice.getId())
@@ -519,20 +525,23 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 } else {
                     // 一部振替: 既存行を振替分として新請求書へ移し、残りを原請求書へ
                     // 新規行で残す（銀行入金明細の消込は既存行＝振替分に付いたまま）。
-                    BigDecimal movedFee = fee.min(moveValue);
-                    BigDecimal movedAmount = moveValue.subtract(movedFee);
+                    movedFee = fee.min(moveValue);
+                    movedAmount = moveValue.subtract(movedFee);
+                    remAmount = amount.subtract(movedAmount);
+                    remFee = fee.subtract(movedFee);
                     InvoicePayment remainder = new InvoicePayment();
                     remainder.setInvoiceId(original.getId());
                     remainder.setBankAccountId(payment.getBankAccountId());
                     remainder.setCancelledFlag(0);
                     remainder.setPaidDate(payment.getPaidDate());
-                    remainder.setAmount(amount.subtract(movedAmount));
-                    remainder.setFee(fee.subtract(movedFee));
+                    remainder.setAmount(remAmount);
+                    remainder.setFee(remFee);
                     remainder.setTransferSourcePaymentId(payment.getId());
                     remainder.setRemarks(appendPaymentNote(payment.getRemarks(),
                             "全額返還後の再請求へ一部振替した残額（振替先: "
                                     + newInvoice.getInvoiceNo() + "）"));
                     invoicePaymentMapper.insert(remainder);
+                    remainderPaymentId = remainder.getId();
                     invoicePaymentMapper.update(null, new UpdateWrapper<InvoicePayment>()
                             .eq("id", payment.getId())
                             .set("invoice_id", newInvoice.getId())
@@ -540,13 +549,20 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                             .set("fee", movedFee)
                             .set("remarks", appendPaymentNote(payment.getRemarks(), note)));
                 }
-                // #1570 高2: 自動仕訳へ請求書間の入金振替を記録する（スイッチOFF時はno-op）
+                // #1570 高2 / 中1: 自動仕訳へ請求書間の入金振替（一部振替時は分割再計上情報を含む）を記録する
                 if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
                     String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
                     String payload = "{\"paymentId\":" + payment.getId()
                             + ",\"oldInvoiceId\":" + original.getId()
                             + ",\"newInvoiceId\":" + newInvoice.getId()
                             + ",\"amount\":\"" + moveValue.toPlainString() + "\""
+                            + ",\"movedAmount\":\"" + movedAmount.toPlainString() + "\""
+                            + ",\"movedFee\":\"" + movedFee.toPlainString() + "\""
+                            + ",\"remAmount\":\"" + remAmount.toPlainString() + "\""
+                            + ",\"remFee\":\"" + remFee.toPlainString() + "\""
+                            + ",\"bankAccountId\":" + (payment.getBankAccountId() == null ? "null" : payment.getBankAccountId())
+                            + ",\"isPartial\":" + isPartialTransfer
+                            + ",\"remainderPaymentId\":" + (remainderPaymentId == null ? "null" : remainderPaymentId)
                             + ",\"transferDate\":\"" + (payment.getPaidDate() == null ? "" : payment.getPaidDate()) + "\"}";
                     glAutoPostingService.enqueue(tenantId, newInvoice.getLegalEntityId(),
                             com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER,

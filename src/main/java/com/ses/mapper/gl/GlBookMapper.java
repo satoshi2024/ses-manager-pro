@@ -152,9 +152,9 @@ public interface GlBookMapper {
                                         @Param("accountCode") String accountCode,
                                         @Param("dateTo") LocalDate dateTo);
 
-    /** 照合点検: 業務画面の請求書別売掛残高（全送付済以上の通常請求書を返し、計上日による絞込みはJava側で会計と統一する）。 */
+    /** 照合点検: 業務画面の請求書別売掛残高（送付済以上、および月末までの入金・会計売掛残高を持つ未送付再請求書を含む）。 */
     @Select("SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
-            + "i.issued_date AS issuedDate, i.billing_month AS billingMonth, "
+            + "i.status AS status, i.issued_date AS issuedDate, i.billing_month AS billingMonth, "
             + "i.total + COALESCE((SELECT SUM(ret.total) FROM t_invoice ret "
             + "          WHERE ret.original_invoice_id = i.id AND ret.invoice_type = 'RETURN' "
             + "            AND ret.deleted_flag = 0 AND ret.issued_date <= #{dateTo}), 0) AS invoiceTotal, "
@@ -177,7 +177,14 @@ public interface GlBookMapper {
             + "AND i.legal_entity_id = #{legalEntityId} "
             + "AND i.deleted_flag = 0 "
             + "AND i.invoice_type = 'NORMAL' "
-            + "AND i.status IN ('送付済', '一部入金', '入金済', '一部返還', '返還済') "
+            + "AND (i.status IN ('送付済', '一部入金', '入金済', '一部返還', '返還済') "
+            + "  OR (i.status = '未送付' AND ("
+            + "    EXISTS (SELECT 1 FROM t_invoice_payment px WHERE px.invoice_id = i.id AND px.cancelled_flag = 0 AND px.paid_date <= #{dateTo}) "
+            + "    OR EXISTS (SELECT 1 FROM t_gl_entry ex INNER JOIN t_gl_line lx ON lx.entry_id = ex.id "
+            + "      WHERE ex.tenant_id = #{tenantId} AND ex.legal_entity_id = #{legalEntityId} "
+            + "        AND ex.source_type IN ('INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN', 'INVOICE_PAYMENT_TRANSFER') "
+            + "        AND ex.source_id = i.id AND lx.account_code = '1130' AND ex.transaction_date <= #{dateTo})"
+            + "  ))) "
             + "ORDER BY i.id ASC")
     List<Map<String, Object>> selectBusinessArByInvoice(@Param("tenantId") String tenantId,
                                                         @Param("legalEntityId") Long legalEntityId,
