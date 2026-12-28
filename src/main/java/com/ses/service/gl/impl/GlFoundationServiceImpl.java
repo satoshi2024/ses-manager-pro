@@ -135,9 +135,11 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                 .eq("version", existing.getVersion())
                 .set("effective_from", existing.getEffectiveFrom())
                 .set("bookkeeping_start_date", existing.getBookkeepingStartDate())
+                .set("auto_posting_start_date", existing.getAutoPostingStartDate())
                 .set("tax_accounting_method", existing.getTaxAccountingMethod())
                 .set("tax_payer_type", existing.getTaxPayerType())
                 .set("tax_calculation_method", existing.getTaxCalculationMethod())
+                .set("small_amount_exception_enabled", existing.getSmallAmountExceptionEnabled())
                 .set("tax_rounding_mode", existing.getTaxRoundingMode())
                 .set("normal_business_cycle_months", existing.getNormalBusinessCycleMonths())
                 .set("normal_business_cycle_days", existing.getNormalBusinessCycleDays())
@@ -183,9 +185,11 @@ public class GlFoundationServiceImpl implements GlFoundationService {
     private void applySettingFields(GlSetting target, SettingSaveRequest req) {
         target.setEffectiveFrom(req.getEffectiveFrom());
         target.setBookkeepingStartDate(req.getBookkeepingStartDate());
+        target.setAutoPostingStartDate(req.getAutoPostingStartDate());
         target.setTaxAccountingMethod(req.getTaxAccountingMethod());
         target.setTaxPayerType(req.getTaxPayerType());
         target.setTaxCalculationMethod("GENERAL");
+        target.setSmallAmountExceptionEnabled(req.getSmallAmountExceptionEnabled() == null ? 1 : req.getSmallAmountExceptionEnabled());
         target.setTaxRoundingMode(req.getTaxRoundingMode());
         target.setNormalBusinessCycleMonths(req.getNormalBusinessCycleMonths() == null ? 2 : req.getNormalBusinessCycleMonths());
         target.setNormalBusinessCycleDays(req.getNormalBusinessCycleDays());
@@ -671,9 +675,11 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         c.setLegalEntityId(s.getLegalEntityId());
         c.setEffectiveFrom(s.getEffectiveFrom());
         c.setBookkeepingStartDate(s.getBookkeepingStartDate());
+        c.setAutoPostingStartDate(s.getAutoPostingStartDate());
         c.setTaxAccountingMethod(s.getTaxAccountingMethod());
         c.setTaxPayerType(s.getTaxPayerType());
         c.setTaxCalculationMethod(s.getTaxCalculationMethod());
+        c.setSmallAmountExceptionEnabled(s.getSmallAmountExceptionEnabled());
         c.setTaxRoundingMode(s.getTaxRoundingMode());
         c.setNormalBusinessCycleMonths(s.getNormalBusinessCycleMonths());
         c.setNormalBusinessCycleDays(s.getNormalBusinessCycleDays());

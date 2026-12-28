@@ -29,6 +29,8 @@
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-account" type="button" th:text="#{gl.settings.tab.account}">勘定科目</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-tax" type="button" th:text="#{gl.settings.tab.tax}">税区分</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-template" type="button" th:text="#{gl.settings.tab.template}">仕訳ひな形</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-auto-rules" type="button" th:text="#{gl.settings.tab.autoRules}">自動仕訳規則</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-expense-categories" type="button" th:text="#{gl.settings.tab.expenseCategories}">経費種別</button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-history" type="button" th:text="#{gl.settings.tab.history}">マスタ履歴</button></li>
     </ul>
 
@@ -84,6 +86,16 @@
                         <div class="col-md-4">
                             <label for="setCycleDays" class="form-label" th:text="#{gl.setting.cycleDays}">通常業務サイクル（日数上限・任意）</label>
                             <input type="number" class="form-control" id="setCycleDays" min="1" max="60" th:placeholder="#{gl.setting.cycleDaysPlaceholder}" placeholder="未指定時は月数判定">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="setAutoPostingStart" class="form-label" th:text="#{gl.setting.autoPostingStart}">自動仕訳開始日</label>
+                            <input type="date" class="form-control" id="setAutoPostingStart">
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end pb-1">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="setSmallAmountEnabled" checked>
+                                <label class="form-check-label" for="setSmallAmountEnabled" th:text="#{gl.setting.smallAmountException}">少額特例（税込1万円未満）を有効にする</label>
+                            </div>
                         </div>
                         <div class="col-md-4">
                             <label for="setReason" class="form-label" th:text="#{gl.common.reason}">変更理由</label>
@@ -215,6 +227,85 @@
                             <th th:text="#{gl.template.lines}">明細構成</th>
                         </tr></thead>
                         <tbody id="glTemplateBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 自動仕訳規則・過去分一括作成・freee日付差異タブ -->
+        <div class="tab-pane fade" id="tab-auto-rules">
+            <div class="card mb-3">
+                <div class="card-header fw-bold" th:text="#{gl.autoRules.title}">自動仕訳の対応表</div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.account.code}">コード</th>
+                            <th th:text="#{gl.autoRules.event}">業務イベント</th>
+                            <th th:text="#{gl.autoRules.debit}">借方科目コード</th>
+                            <th th:text="#{gl.autoRules.credit}">貸方科目コード</th>
+                            <th th:text="#{gl.entry.taxCode}">税区分</th>
+                            <th th:text="#{common.actions}">操作</th>
+                        </tr></thead>
+                        <tbody id="glPostingRuleBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card mb-3">
+                <div class="card-header fw-bold" th:text="#{gl.backfill.title}">過去分の一括作成</div>
+                <div class="card-body">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-3">
+                            <label for="bfFrom" class="form-label small" th:text="#{gl.book.dateFrom}">開始日</label>
+                            <input type="date" id="bfFrom" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="bfTo" class="form-label small" th:text="#{gl.book.dateTo}">終了日</label>
+                            <input type="date" id="bfTo" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-3">
+                            <button type="button" class="btn btn-sm btn-primary" id="btnRunBackfill" th:text="#{gl.backfill.run}">一括作成を実行</button>
+                        </div>
+                    </div>
+                    <div id="glBackfillResult" class="small text-muted mt-2"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span class="fw-bold" th:text="#{gl.freeeDiff.title}">freee送信済み売上日付の差異一覧</span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnReloadFreeeDiffs" th:text="#{common.refresh}">更新</button>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{invoice.table.invoiceNumber}">請求番号</th>
+                            <th th:text="#{invoice.table.month}">対象月</th>
+                            <th th:text="#{gl.freeeDiff.sentDate}">freee送信日</th>
+                            <th th:text="#{gl.freeeDiff.expectedDate}">役務提供基準日</th>
+                            <th th:text="#{gl.pending.reason}">理由</th>
+                        </tr></thead>
+                        <tbody id="glFreeeDiffBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 経費種別マスタタブ -->
+        <div class="tab-pane fade" id="tab-expense-categories">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span class="fw-bold" th:text="#{gl.expenseCat.title}">経費種別と勘定科目の対応</span>
+                    <button type="button" class="btn btn-sm btn-primary" id="btnNewExpenseCat" th:text="#{gl.expenseCat.add}">種別を追加</button>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.expenseCat.code}">種別コード</th>
+                            <th th:text="#{gl.tax.name}">名称</th>
+                            <th th:text="#{gl.account.code}">勘定科目コード</th>
+                            <th th:text="#{gl.account.defaultTax}">既定税区分</th>
+                            <th th:text="#{gl.expenseCat.ledgerOnly}">既定特例</th>
+                        </tr></thead>
+                        <tbody id="glExpenseCatBody"></tbody>
                     </table>
                 </div>
             </div>

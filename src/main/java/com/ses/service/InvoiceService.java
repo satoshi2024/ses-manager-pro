@@ -17,6 +17,11 @@ public interface InvoiceService extends IService<Invoice> {
     String generateInvoiceNo(String billingMonth);
     void changeStatus(Long id, String status, LocalDate paidDate);
     void changeBpPaymentStatus(Long id, String status, LocalDate paidDate);
+    /** 口座・振込手数料を指定してBP支払ステータスを変更する（#1571）。 */
+    default void changeBpPaymentStatus(Long id, String status, LocalDate paidDate,
+                                       Long bankAccountId, java.math.BigDecimal bankTransferFee) {
+        changeBpPaymentStatus(id, status, paidDate);
+    }
     void voidInvoice(Long id);
     InvoiceDetailDto detail(Long id);
     /** 請求書が現在利用者の法人に属することを検証する（顧客法人との一致含む。#1537）。 */
@@ -58,8 +63,16 @@ public interface InvoiceService extends IService<Invoice> {
      * freeeへの反映を後始末する。freee側で手動の対応が要るときは結果の warnings に注意（message key）を返す。
      */
     com.ses.dto.invoice.InvoicePaymentDeleteResult deletePayment(Long invoiceId, Long paymentId);
-    /** 請求書の入金履歴を入金日昇順で返す。 */
+    /** 取消理由付きで入金を非破壊取消する（#1570）。 */
+    default com.ses.dto.invoice.InvoicePaymentDeleteResult deletePayment(Long invoiceId, Long paymentId, String reason) {
+        return deletePayment(invoiceId, paymentId);
+    }
+    /** 請求書の入金履歴を入金日昇順で返す（有効行のみ）。 */
     List<InvoicePaymentResponse> listPayments(Long invoiceId);
+    /** 請求書の入金履歴を返す。includeCancelled=true の場合は取消済み行も含める（#1570）。 */
+    default List<InvoicePaymentResponse> listPayments(Long invoiceId, boolean includeCancelled) {
+        return listPayments(invoiceId);
+    }
     /** 顧客×経過区分の未回収エイジングレポート。 */
     AgingReportDto aging(LocalDate asOf);
     /** エイジング表の1セル（顧客×区分×基準日）を構成する請求書明細を返す（R3R-22）。 */

@@ -140,7 +140,8 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
         Map<Long, BigDecimal> paidByInvoiceId = Map.of();
         if (!unpaidInvoiceIds.isEmpty()) {
             paidByInvoiceId = invoicePaymentMapper.selectList(new LambdaQueryWrapper<InvoicePayment>()
-                            .in(InvoicePayment::getInvoiceId, unpaidInvoiceIds))
+                            .in(InvoicePayment::getInvoiceId, unpaidInvoiceIds)
+                            .eq(InvoicePayment::getCancelledFlag, 0))
                     .stream()
                     .collect(Collectors.toMap(
                             InvoicePayment::getInvoiceId,

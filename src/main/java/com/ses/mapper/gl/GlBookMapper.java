@@ -152,12 +152,14 @@ public interface GlBookMapper {
                                         @Param("accountCode") String accountCode,
                                         @Param("dateTo") LocalDate dateTo);
 
-    /** 照合点検: 業務画面の請求書別売掛残高（dateTo時点の送付済・一部入金・入金済。記帳開始日より前の請求書は除外）。 */
+    /** 照合点検: 業務画面の請求書別売掛残高（dateTo時点の送付済・一部入金・入金済・一部返還・返還済。記帳開始日より前の請求書は除外）。 */
     @Select("<script>"
             + "SELECT i.id AS invoiceId, i.invoice_no AS invoiceNo, c.company_name AS customerName, "
-            + "i.total AS invoiceTotal, "
+            + "i.total + COALESCE((SELECT SUM(ret.total) FROM t_invoice ret "
+            + "          WHERE ret.original_invoice_id = i.id AND ret.invoice_type = 'RETURN' "
+            + "            AND ret.deleted_flag = 0 AND ret.issued_date &lt;= #{dateTo}), 0) AS invoiceTotal, "
             + "COALESCE((SELECT SUM(p.amount + p.fee) FROM t_invoice_payment p "
-            + "          WHERE p.invoice_id = i.id AND p.paid_date &lt;= #{dateTo}), 0) AS paidTotal, "
+            + "          WHERE p.invoice_id = i.id AND p.cancelled_flag = 0 AND p.paid_date &lt;= #{dateTo}), 0) AS paidTotal, "
             + "COALESCE((SELECT SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END) "
             + "          FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
             + "          WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
@@ -170,7 +172,7 @@ public interface GlBookMapper {
             + "AND i.legal_entity_id = #{legalEntityId} "
             + "AND i.deleted_flag = 0 "
             + "AND i.invoice_type = 'NORMAL' "
-            + "AND i.status IN ('送付済', '一部入金', '入金済') "
+            + "AND i.status IN ('送付済', '一部入金', '入金済', '一部返還', '返還済') "
             + "AND (i.issued_date IS NULL OR i.issued_date &lt;= #{dateTo}) "
             + "<if test='startDate != null'>AND (i.issued_date IS NULL OR i.issued_date &gt;= #{startDate}) </if>"
             + "ORDER BY i.id ASC"

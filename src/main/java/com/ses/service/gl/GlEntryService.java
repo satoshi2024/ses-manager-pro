@@ -10,10 +10,42 @@ import com.ses.dto.gl.GlJournalDtos.TemplateView;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** 仕訳（下書き・確定・取消・訂正・ひな形・証憑）サービス。 */
 public interface GlEntryService {
+
+    /** 自動仕訳エンジンから確定仕訳を登録するためのコマンド（認証コンテキスト不要）。 */
+    record AutoEntryCommand(
+            String tenantId,
+            Long legalEntityId,
+            LocalDate transactionDate,
+            String entryType,
+            String summary,
+            String sourceType,
+            Long sourceId,
+            String sourceEvent,
+            int priorMonthFlag,
+            String reason,
+            List<com.ses.dto.gl.GlJournalDtos.LineRequest> lines,
+            Long actorId,
+            String actorName
+    ) {
+    }
+
+    /** 自動仕訳エンジン経由で確定仕訳を登録する（期間ロック・採番・スナップショット・DB再集計を共用）。 */
+    com.ses.entity.gl.GlEntry postAutoEntry(AutoEntryCommand command);
+
+    /** 自動仕訳の反対仕訳（取消）を登録する（元明細スナップショットを反対側へ複写、1回限り）。 */
+    com.ses.entity.gl.GlEntry reverseAutoEntry(String tenantId, Long legalEntityId, Long originalEntryId,
+                                               String sourceType, Long sourceId, String sourceEvent,
+                                               LocalDate requestedDate, String reason,
+                                               Long actorId, String actorName);
+
+    /** 指定元データ・イベントの未取消の確定仕訳IDを新しい順に返す。 */
+    List<Long> findActiveEntryIdsBySource(String tenantId, Long legalEntityId,
+                                          String sourceType, Long sourceId, List<String> sourceEvents);
 
     List<DraftView> listDrafts(Long legalEntityId);
 

@@ -60,6 +60,10 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
     /** 入金消込の反映: freeeへ送る直前・登録時に、SESの入金明細の消込状態を確かめる。 */
     private final com.ses.mapper.BankDepositMapper bankDepositMapper;
 
+    /** 自動仕訳スイッチON時の売上計上日（役務提供基準）解決（#1570）。OFF時は未使用で従来通り issuedDate を送る。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+
     /** freee取引の管理番号（ref_number）の上限文字数。 */
     private static final int FREEE_REF_NUMBER_MAX = 20;
 
@@ -290,6 +294,8 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                         .eq(com.ses.entity.InvoiceItem::getInvoiceId, invoice.getId())
                         .orderByAsc(com.ses.entity.InvoiceItem::getId));
 
+        java.time.LocalDate glIssueDate = glAutoPostingService == null
+                ? null : glAutoPostingService.resolveFreeeSalesIssueDateIfEnabled(invoice);
         return CanonicalSalesInvoice.builder()
                 .invoiceId(invoice.getId())
                 .invoiceNo(invoice.getInvoiceNo())
@@ -297,7 +303,7 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                 .customerCode(customerCode)
                 .partnerExternalId(partnerMapping != null ? partnerMapping.getExternalId() : null)
                 .customerName(customerName)
-                .issueDate(invoice.getIssuedDate())
+                .issueDate(glIssueDate != null ? glIssueDate : invoice.getIssuedDate())
                 .dueDate(invoice.getDueDate())
                 .subtotal(invoice.getSubtotal())
                 .tax(invoice.getTax())
@@ -817,13 +823,15 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         String customerCode = "CUST-" + invoice.getCustomerId();
         String customerName = customer != null ? customer.getCompanyName() : "顧客ID:" + invoice.getCustomerId();
 
+        java.time.LocalDate glIssueDate = glAutoPostingService == null
+                ? null : glAutoPostingService.resolveFreeeSalesIssueDateIfEnabled(invoice);
         return CanonicalSalesInvoice.builder()
                 .invoiceId(invoice.getId())
                 .invoiceNo(invoice.getInvoiceNo())
                 .customerId(invoice.getCustomerId())
                 .customerCode(customerCode)
                 .customerName(customerName)
-                .issueDate(invoice.getIssuedDate())
+                .issueDate(glIssueDate != null ? glIssueDate : invoice.getIssuedDate())
                 .dueDate(invoice.getDueDate())
                 .subtotal(invoice.getSubtotal())
                 .tax(invoice.getTax())

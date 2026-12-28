@@ -26,11 +26,13 @@ public final class GlFoundationDtos {
         private LocalDate effectiveFrom;
         @NotNull(message = "error.gl.validation.bookkeepingStartRequired")
         private LocalDate bookkeepingStartDate;
+        private LocalDate autoPostingStartDate;
         @NotBlank(message = "error.gl.validation.taxAccountingMethodRequired")
         private String taxAccountingMethod;
         @NotBlank(message = "error.gl.validation.taxPayerTypeRequired")
         private String taxPayerType;
         private String taxCalculationMethod = "GENERAL";
+        private Integer smallAmountExceptionEnabled = 1;
         @NotBlank(message = "error.gl.validation.taxRoundingModeRequired")
         private String taxRoundingMode;
         @Min(value = 1, message = "error.gl.validation.cycleMonthsRange")

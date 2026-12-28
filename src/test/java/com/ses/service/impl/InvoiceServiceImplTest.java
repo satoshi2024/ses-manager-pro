@@ -795,12 +795,14 @@ public class InvoiceServiceImplTest {
         existing.setId(5L);
         existing.setInvoiceId(invoiceId);
         when(invoicePaymentMapper.selectById(5L)).thenReturn(existing);
-        when(invoicePaymentMapper.deleteById(5L)).thenReturn(1);
-        // recalc: 削除後は0件
+        when(invoicePaymentMapper.update(isNull(), any())).thenReturn(1);
+        // recalc: 取消後は有効0件
         when(invoicePaymentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
 
         invoiceService.deletePayment(invoiceId, 5L);
 
+        verify(invoicePaymentMapper, never()).deleteById(5L);
+        verify(invoicePaymentMapper).update(isNull(), any());
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Invoice>> cap =
                 org.mockito.ArgumentCaptor.captor();
         verify(invoiceMapper).update(any(), cap.capture());
@@ -1165,12 +1167,13 @@ public class InvoiceServiceImplTest {
 
         invoiceService.deletePayment(invoiceId, paymentId);
 
-        // 消込解除が「入金の物理削除より先に」行われること（順序が逆だとFK違反になる）
+        // 消込解除が「入金の非破壊取消より先に」行われること
         org.mockito.InOrder inOrder = inOrder(bankDepositMapper, invoicePaymentMapper);
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<com.ses.entity.BankDeposit>> captor =
                 org.mockito.ArgumentCaptor.captor();
         inOrder.verify(bankDepositMapper).update(isNull(), captor.capture());
-        inOrder.verify(invoicePaymentMapper).deleteById(paymentId);
+        inOrder.verify(invoicePaymentMapper).update(isNull(), any());
+        verify(invoicePaymentMapper, never()).deleteById(paymentId);
 
         String setSql = captor.getValue().getSqlSet();
         assertTrue(setSql.contains("status"), setSql);
@@ -1209,7 +1212,8 @@ public class InvoiceServiceImplTest {
         com.ses.dto.invoice.InvoicePaymentDeleteResult result = invoiceService.deletePayment(1L, 56L);
 
         assertEquals(List.of("accounting.depositReconcile.releasedAfterSync"), result.getWarnings());
-        verify(invoicePaymentMapper).deleteById(56L);
+        verify(invoicePaymentMapper).update(isNull(), any());
+        verify(invoicePaymentMapper, never()).deleteById(56L);
         verify(auditLogService).record(any(), org.mockito.ArgumentMatchers.eq("DELETE"),
                 org.mockito.ArgumentMatchers.eq("/api/invoices/1/payments/56"), org.mockito.ArgumentMatchers.eq(200),
                 org.mockito.ArgumentMatchers.eq("FREEE_UNRECONCILE_REQUIRED"), org.mockito.ArgumentMatchers.eq(false));
@@ -1225,7 +1229,8 @@ public class InvoiceServiceImplTest {
         com.ses.dto.invoice.InvoicePaymentDeleteResult result = invoiceService.deletePayment(1L, 57L);
 
         assertEquals(List.of("accounting.depositReconcile.releasedWhileSyncing"), result.getWarnings());
-        verify(invoicePaymentMapper).deleteById(57L);
+        verify(invoicePaymentMapper).update(isNull(), any());
+        verify(invoicePaymentMapper, never()).deleteById(57L);
     }
 
     /** freeeへの反映が無い（後始末で何もしない）ときは警告も監査も出さない。 */

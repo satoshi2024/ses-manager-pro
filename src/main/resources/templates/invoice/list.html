@@ -8,6 +8,7 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div id="invoicePageFlags" class="d-none" th:data-gl-enabled="${glEnabled}"></div>
     <div class="row">
         <div class="col-12">
             <div class="card">
@@ -98,6 +99,7 @@
 
                         <!-- BP支払タブ -->
                         <div class="tab-pane fade" id="bp-payment" role="tabpanel" aria-labelledby="bp-payment-tab">
+                            <div id="bpCapWarningBanner" class="alert alert-warning d-none mb-3" role="alert"></div>
                             <form id="bpSearchForm" class="row g-2 align-items-end mb-3">
                                 <div class="col-md-3">
                                     <label class="form-label small text-muted mb-1" for="bpWorkMonth" th:text="#{invoice.filter.month}">対象月</label>
@@ -123,6 +125,7 @@
                                             <th class="text-nowrap" th:text="#{invoice.table.engineerName}">要員名</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.projectName}">案件名</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.table.amount}">金額</th>
+                                            <th class="text-nowrap gl-only-col d-none" th:text="#{invoice.bpPayment.taxInfo}">税・インボイス</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.status}">ステータス</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.bpPaymentDate}">支払日</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.table.actions}">操作</th>
@@ -220,6 +223,12 @@
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{invoice.payment.remarks}">備考</label>
                             <input type="text" class="form-control" name="remarks" th:aria-label="#{invoice.payment.remarks}">
+                        </div>
+                        <div class="col-md-4 d-none" id="paymentBankAccountWrap">
+                            <label class="form-label" for="paymentBankAccountSelect" th:text="#{invoice.payment.bankAccount}">入金口座</label>
+                            <select class="form-select" name="bankAccountId" id="paymentBankAccountSelect">
+                                <option value="" th:text="#{invoice.payment.bankAccountDefault}">法人の既定口座</option>
+                            </select>
                         </div>
                     </form>
                 </div>
@@ -507,6 +516,62 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-primary" id="btnSubmitGenerate" th:text="#{common.btn.generate}">生成</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BP税・口座確定モーダル（#1571） -->
+    <div class="modal fade" id="bpTaxModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{invoice.bpTax.title}">BP税情報・支払口座の確定</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="bpTaxPaymentId">
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label" for="bpTaxServiceEndDate" th:text="#{invoice.bpTax.serviceEndDate}">役務提供終了日</label>
+                            <input type="date" class="form-control" id="bpTaxServiceEndDate">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="bpTaxRate" th:text="#{invoice.bpTax.rate}">税率</label>
+                            <select class="form-select" id="bpTaxRate">
+                                <option value="0.1000">10%</option>
+                                <option value="0.0000">0%</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="bpTaxAmount" th:text="#{invoice.bpTax.amount}">消費税額（円）</label>
+                            <input type="number" class="form-control" id="bpTaxAmount" step="1" min="0">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="bpTaxBankAccount" th:text="#{invoice.bpTax.bankAccount}">支払元口座</label>
+                            <select class="form-select" id="bpTaxBankAccount">
+                                <option value="" th:text="#{invoice.payment.bankAccountDefault}">法人の既定口座</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="bpTaxTransferFee" th:text="#{invoice.bpTax.transferFee}">振込手数料（税込円）</label>
+                            <input type="number" class="form-control" id="bpTaxTransferFee" step="1" min="0" value="0">
+                        </div>
+                        <div class="col-md-4 d-flex flex-column justify-content-end gap-1">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="bpTaxFromInvoice">
+                                <label class="form-check-label small" for="bpTaxFromInvoice" th:text="#{invoice.bpTax.fromInvoice}">請求書の税額を転記</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="bpTaxCompanyBears" checked>
+                                <label class="form-check-label small" for="bpTaxCompanyBears" th:text="#{invoice.bpTax.companyBears}">自社が支払う行</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="btnSaveBpTax" th:text="#{common.save}">保存</button>
                 </div>
             </div>
         </div>
