@@ -607,11 +607,19 @@ public class GlBookServiceImpl implements GlBookService {
             BigDecimal paid = asBd(col(r, "paidTotal"));
             BigDecimal invGlBal = asBd(col(r, "glArBalance"))
                     .add(transferAdjByInvoice.getOrDefault(invId, BigDecimal.ZERO));
-            boolean hasPaymentOrGl = paid.signum() != 0 || invGlBal.signum() != 0;
-            boolean recognizedByTo = !isUnsent && (revDate == null || !revDate.isAfter(to));
-            if (postedDate == null && !hasPaymentOrGl && startDate != null && revDate != null && revDate.isBefore(startDate)) {
+            boolean isPreStart = postedDate == null && startDate != null && revDate != null && revDate.isBefore(startDate);
+            if (isPreStart) {
+                // 高1(回3): 開始日より前の請求書は売上が開始残高側に含まれ請求書IDと紐付かないため、
+                // 請求書別の差は比べず、業務残高（請求額 - 月末までの入金）を合計へ加えて開始残高込みの売掛金と照合する
+                if (!isUnsent) {
+                    bizTotal = bizTotal.add(rawInvTotal.subtract(paid));
+                } else if (paid.signum() != 0) {
+                    bizTotal = bizTotal.subtract(paid);
+                }
                 continue;
             }
+            boolean hasPaymentOrGl = paid.signum() != 0 || invGlBal.signum() != 0;
+            boolean recognizedByTo = !isUnsent && (revDate == null || !revDate.isAfter(to));
             // 計上日が対象月末より後（または未送付）でも、月末までの入金や会計売掛金がある請求書は請求額0で照合する（高1）
             if (!recognizedByTo && !hasPaymentOrGl) {
                 continue;

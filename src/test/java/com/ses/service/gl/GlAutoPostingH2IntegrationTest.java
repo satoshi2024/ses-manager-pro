@@ -11,7 +11,9 @@ import com.ses.dto.gl.GlClosingDtos.MonthStatusView;
 import com.ses.dto.gl.GlClosingDtos.PendingItemView;
 import com.ses.dto.gl.GlFoundationDtos.PeriodSaveRequest;
 import com.ses.dto.gl.GlFoundationDtos.SettingSaveRequest;
+import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
 import com.ses.dto.gl.GlJournalDtos.EntryView;
+import com.ses.dto.gl.GlJournalDtos.LineRequest;
 import com.ses.entity.ExpenseAccountingJob;
 import com.ses.entity.ExpenseRequest;
 import com.ses.entity.MonthlyClosing;
@@ -521,6 +523,140 @@ class GlAutoPostingH2IntegrationTest {
         assertThat(unsentAfterResend.getReasonCode()).isEqualTo("INVOICE_RESENT");
         assertThat(entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
                 GlAutoPostingService.SRC_INVOICE, 9362L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).hasSize(1);
+    }
+
+    @Test
+    void 回3高1_開始残高がある開始日より前の請求書が未入金一部入金全額入金でも照合が一致する() {
+        // 自動仕訳開始日を 2026-06-01 に設定し、5月分の売掛金 330,000円（3件×110,000円）を開始残高で計上
+        jdbcTemplate.update("UPDATE m_gl_setting SET bookkeeping_start_date = '2026-06-01', auto_posting_start_date = '2026-06-01' WHERE legal_entity_id = ?", ENTITY_ID);
+        Long arId = jdbcTemplate.queryForObject("SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '1130'", Long.class, ENTITY_ID);
+        Long capId = jdbcTemplate.queryForObject("SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '3110'", Long.class, ENTITY_ID);
+        LineRequest dLine = new LineRequest();
+        dLine.setSide("DEBIT"); dLine.setAccountId(arId); dLine.setAmount(new BigDecimal("330000")); dLine.setSubledgerType("PARTNER"); dLine.setSubledgerName("架空顧客株式会社");
+        LineRequest cLine = new LineRequest();
+        cLine.setSide("CREDIT"); cLine.setAccountId(capId); cLine.setAmount(new BigDecimal("330000"));
+        DraftSaveRequest openReq = new DraftSaveRequest();
+        openReq.setLegalEntityId(ENTITY_ID);
+        openReq.setTransactionDate(LocalDate.of(2026, 6, 1));
+        openReq.setEntryType("OPENING");
+        openReq.setSummary("期首開始残高");
+        openReq.setLines(List.of(dLine, cLine));
+        entryService.postDirect(openReq);
+
+        // 5月分の請求書3件（いずれも開始日前で自動仕訳されない）
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) VALUES "
+                + "(9370, ?, 9301, 'INV-PRE-FULL', '2026-05', '入金済', 100000, 10000, 110000, '2026-06-02', 'NORMAL', 0),"
+                + "(9371, ?, 9301, 'INV-PRE-PART', '2026-05', '一部入金', 100000, 10000, 110000, '2026-06-02', 'NORMAL', 0),"
+                + "(9372, ?, 9301, 'INV-PRE-UNPD', '2026-05', '送付済', 100000, 10000, 110000, '2026-06-02', 'NORMAL', 0)",
+                ENTITY_ID, ENTITY_ID, ENTITY_ID);
+        // 6/25 に全額入金(110,000) と一部入金(40,000) を計上（残高期待: 0 + 70,000 + 110,000 = 180,000）
+        jdbcTemplate.update("INSERT INTO t_invoice_payment (id, invoice_id, amount, fee, paid_date, cancelled_flag) VALUES "
+                + "(9370, 9370, 110000, 0, '2026-06-25', 0),"
+                + "(9371, 9371, 40000, 0, '2026-06-25', 0)");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_PAYMENT, 9370L, GlAutoPostingService.EVT_INVOICE_PAYMENT_RECEIVED,
+                LocalDate.of(2026, 6, 25), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_PAYMENT, 9371L, GlAutoPostingService.EVT_INVOICE_PAYMENT_RECEIVED,
+                LocalDate.of(2026, 6, 25), null, 9000L)).getStatus()).isEqualTo("POSTED");
+
+        ReconciliationDiagnostics diag = bookService.diagnose(ENTITY_ID, LocalDate.of(2026, 6, 30));
+        assertThat(diag.isBusinessArMatch()).isTrue();
+        assertThat(diag.getArMismatches()).isEmpty();
+        assertThat(diag.getBusinessArTotal()).isEqualByComparingTo("180000");
+        assertThat(diag.getGlArBalance()).isEqualByComparingTo("180000");
+    }
+
+    @Test
+    void 回3中1低1_全額振替の後の一部振替と停止取消後の金額変更再送付が正しく一致する() {
+        // 中1: A(110k) 全額返還 -> B(110k) へ全額振替 -> B 全額返還 -> C(60k) へ一部振替(残額R=50kがBに残る)
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) VALUES "
+                + "(9380, ?, 9301, 'INV-CH-A', '2026-06', '返還済', 100000, 10000, 110000, '2026-06-30', 'NORMAL', 0),"
+                + "(9382, ?, 9301, 'INV-CH-B', '2026-06', '返還済', 100000, 10000, 110000, '2026-07-05', 'NORMAL', 0),"
+                + "(9384, ?, 9301, 'INV-CH-C', '2026-06', '入金済', 54545, 5455, 60000, '2026-07-10', 'NORMAL', 0)",
+                ENTITY_ID, ENTITY_ID, ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, invoice_type, original_invoice_id, deleted_flag) VALUES "
+                + "(9381, ?, 9301, 'RET-CH-A', '2026-06', '送付済', -100000, -10000, -110000, '2026-07-05', 'RETURN', 9380, 0),"
+                + "(9383, ?, 9301, 'RET-CH-B', '2026-06', '送付済', -100000, -10000, -110000, '2026-07-10', 'RETURN', 9382, 0)",
+                ENTITY_ID, ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice_payment (id, invoice_id, amount, fee, paid_date, cancelled_flag) "
+                + "VALUES (9380, 9380, 110000, 0, '2026-07-01', 0)");
+
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 9380L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 6, 30), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_PAYMENT, 9380L, GlAutoPostingService.EVT_INVOICE_PAYMENT_RECEIVED,
+                LocalDate.of(2026, 7, 1), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_RETURN, 9381L, GlAutoPostingService.EVT_INVOICE_RETURN_SENT,
+                LocalDate.of(2026, 7, 5), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 9382L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 7, 5), null, 9000L)).getStatus()).isEqualTo("POSTED");
+
+        // 1回目: A -> B 全額振替
+        jdbcTemplate.update("UPDATE t_invoice_payment SET invoice_id = 9382 WHERE id = 9380");
+        String xferAB = "{\"paymentId\":9380,\"oldInvoiceId\":9380,\"newInvoiceId\":9382,\"amount\":\"110000\",\"transferDate\":\"2026-07-01\"}";
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER, 9382L, "XFER:9380:9380",
+                LocalDate.of(2026, 7, 1), xferAB, 9000L)).getStatus()).isEqualTo("POSTED");
+
+        // 2回目: B -> C 一部振替（P=60k→C, R=50k→B）で旧 XFER:9380:9380 も同時に取り消される
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_RETURN, 9383L, GlAutoPostingService.EVT_INVOICE_RETURN_SENT,
+                LocalDate.of(2026, 7, 10), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 9384L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 7, 10), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        jdbcTemplate.update("UPDATE t_invoice_payment SET invoice_id = 9384, amount = 60000 WHERE id = 9380");
+        jdbcTemplate.update("INSERT INTO t_invoice_payment (id, invoice_id, amount, fee, paid_date, cancelled_flag, transfer_source_payment_id) "
+                + "VALUES (9381, 9382, 50000, 0, '2026-07-01', 0, 9380)");
+        String splitBC = "{\"paymentId\":9380,\"oldInvoiceId\":9382,\"newInvoiceId\":9384,\"amount\":\"60000\","
+                + "\"movedAmount\":\"60000\",\"movedFee\":\"0\",\"remAmount\":\"50000\",\"remFee\":\"0\","
+                + "\"bankAccountId\":null,\"isPartial\":true,\"remainderPaymentId\":9381,\"transferDate\":\"2026-07-01\"}";
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER, 9384L, "XFER:9380:9382",
+                LocalDate.of(2026, 7, 1), splitBC, 9000L)).getStatus()).isEqualTo("POSTED");
+
+        // A(0), B(-50,000), C(0) で完全一致
+        ReconciliationDiagnostics afterChain = bookService.diagnose(ENTITY_ID, LocalDate.of(2026, 7, 31));
+        assertThat(afterChain.isBusinessArMatch()).isTrue();
+        assertThat(afterChain.getArMismatches()).isEmpty();
+        assertThat(afterChain.getBusinessArTotal()).isEqualByComparingTo("-50000");
+
+        // 低1: 取消依頼が STOPPED のまま金額変更＋再送付されたら新額へ差し替え、旧取消依頼も解消する
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) "
+                + "VALUES (9385, ?, 9301, 'INV-RESEND-CHG', '2026-10', '送付済', 100000, 10000, 110000, '2026-10-31', 'NORMAL', 0)", ENTITY_ID);
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 9385L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 10, 31), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        // 未送付に戻した取消依頼が STOPPED のまま残る状態を模擬
+        Long stoppedUnsent = autoPostingService.enqueue("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE, 9385L, GlAutoPostingService.EVT_INVOICE_UNSENT,
+                LocalDate.of(2026, 10, 31), null, 9000L);
+        jdbcTemplate.update("UPDATE t_gl_posting_request SET status = 'STOPPED' WHERE id = ?", stoppedUnsent);
+        jdbcTemplate.update("INSERT INTO t_gl_auto_journal_pending (tenant_id, legal_entity_id, work_month, source_type, source_id, source_event, posting_request_id, reason_code, reason_message, status) "
+                + "VALUES ('default', ?, '2026-10', 'INVOICE', 9385, 'INVOICE_UNSENT', ?, 'TEST_STOP', '模擬停止', 'PENDING')", ENTITY_ID, stoppedUnsent);
+
+        // 金額を 132,000円へ修正して再送付 → 旧110k取消＋新132k計上＋旧停止依頼解消
+        jdbcTemplate.update("UPDATE t_invoice SET subtotal = 120000, tax = 12000, total = 132000, status = '送付済' WHERE id = 9385");
+        GlPostingRequest resendReq = autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 9385L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 10, 31), null, 9000L));
+        assertThat(resendReq.getStatus()).isEqualTo("POSTED");
+        List<Long> active9385 = entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE, 9385L, List.of(GlAutoPostingService.EVT_INVOICE_SENT));
+        assertThat(active9385).hasSize(1);
+        assertThat(entryService.getEntry(active9385.get(0)).getTotalDebit()).isEqualByComparingTo("132000");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM t_gl_posting_request WHERE id = ?", String.class, stoppedUnsent))
+                .isEqualTo("SKIPPED");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM t_gl_auto_journal_pending WHERE posting_request_id = ?", String.class, stoppedUnsent))
+                .isEqualTo("RESOLVED");
     }
 
     @Test
