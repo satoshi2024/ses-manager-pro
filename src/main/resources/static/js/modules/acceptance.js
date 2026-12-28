@@ -85,6 +85,7 @@ function loadAcceptances(page, targetAcceptanceId) {
             `;
             tbody.appendChild(tr);
         });
+        if (!(data.records || []).length) tbody.innerHTML = SES.emptyRowHtml(10);
         renderPagination(data, 'loadAcceptances');
         if (targetAcceptanceId) {
             const highlighted = tbody.querySelector('.table-warning');

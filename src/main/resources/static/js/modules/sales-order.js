@@ -308,6 +308,7 @@ function loadSalesOrders(page) {
             tr.querySelector('.btn-open-detail').addEventListener('click', () => openSalesOrderDetail(r.id));
             tbody.appendChild(tr);
         });
+        if (!(data.records || []).length) tbody.innerHTML = SES.emptyRowHtml(8);
         renderSalesOrderPagination(data, 'loadSalesOrders');
     }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.listFetchFailed')));
 }

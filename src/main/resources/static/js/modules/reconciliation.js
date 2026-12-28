@@ -109,8 +109,9 @@ document.addEventListener('DOMContentLoaded', function () {
                     Toast.error((res && res.message) || SES.i18n.t('reconciliation.pendingFailed'));
                 }
             },
-            error: function () {
-                Toast.error(SES.i18n.t('reconciliation.pendingFailed'));
+            error: function (xhr) {
+                Toast.error(SES.listLoadError.reasonOf(xhr.getResponseHeader('X-SES-Error-Code'))
+                    || SES.i18n.t('reconciliation.pendingFailed'));
             }
         });
     }

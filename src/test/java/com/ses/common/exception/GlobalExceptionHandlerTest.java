@@ -15,6 +15,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class GlobalExceptionHandlerTest {
 
+    /** 一覧の画面が、読み込み失敗と法人の設定漏れを見分けるためのheader。他の403には付けない。 */
+    @Test
+    void 法人の未割当だけ画面が見分けるエラーコードを付ける() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        try {
+            var notAssigned = handler.handleBusinessException(
+                    BusinessException.of(403, "error.legalEntity.notAssigned"));
+            assertEquals(403, notAssigned.getStatusCode().value());
+            assertEquals("LEGAL_ENTITY_NOT_ASSIGNED", notAssigned.getHeaders().getFirst("X-SES-Error-Code"));
+
+            var ambiguous = handler.handleBusinessException(
+                    BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"));
+            assertEquals(null, ambiguous.getHeaders().getFirst("X-SES-Error-Code"));
+        } finally {
+            CorrelationContext.clear();
+        }
+    }
+
     @Test
     void 業務例外429は安全なエラーコードで返却される() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();

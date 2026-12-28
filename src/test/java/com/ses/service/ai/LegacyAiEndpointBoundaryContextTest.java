@@ -180,6 +180,14 @@ class LegacyAiEndpointBoundaryContextTest {
                 boundary()::createContext);
         assertEquals(404, denied.getCode());
         assertEquals("error.scope.notFound", denied.getMessageKey());
+
+        // 法人が1つも割り当てられていない設定漏れは、対象の有無と関係がないため理由を返す。
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "error.legalEntity.notAssigned"))
+                .when(contextFactory).createForLegacyAi(org.mockito.ArgumentMatchers.any());
+        BusinessException notAssigned = assertThrows(BusinessException.class,
+                boundary()::createContext);
+        assertEquals(403, notAssigned.getCode());
+        assertEquals("error.legalEntity.notAssigned", notAssigned.getMessageKey());
     }
 
     private LegacyAiEndpointBoundary boundary() {

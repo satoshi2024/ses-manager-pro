@@ -27,6 +27,11 @@ import java.util.Objects;
 @Service
 public class LegalEntityContextService {
 
+    /** 組織に法人が1つも割り当てられていない（導入直後の設定漏れ）ことを示す文言キー。 */
+    public static final String NOT_ASSIGNED_KEY = "error.legalEntity.notAssigned";
+    /** 同じ状態を画面が見分けるための {@code X-SES-Error-Code} の値。 */
+    public static final String NOT_ASSIGNED_CODE = "LEGAL_ENTITY_NOT_ASSIGNED";
+
     private final Clock clock;
     private final AttendanceScopeMapper attendanceScopeMapper;
     private final AccountingTimezoneResolver timezoneResolver;
@@ -131,7 +136,7 @@ public class LegalEntityContextService {
         if (distinct.isEmpty()) {
             // #1062: 導入直後（法人未割当）に管理者へ「アクセス権限がありません」だけを
             // 出すと直し方が分からない。足りない設定と直す画面を示す文言キーにする。
-            throw BusinessException.of(403, "error.legalEntity.notAssigned");
+            throw BusinessException.of(403, NOT_ASSIGNED_KEY);
         }
         if (distinct.size() != 1) {
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
