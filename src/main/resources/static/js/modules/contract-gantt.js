@@ -4,11 +4,11 @@ $(document).ready(function() {
     let currentPeriodFrom = null;
     let currentPeriodTo = null;
 
-    // Set initial dates to current fiscal year (e.g. April 1 to March 31)
+    // 初期表示は現在の会計年度（開始月はシステム設定。既定は4月〜翌3月）
     const now = new Date();
-    const currentYear = now.getMonth() < 3 ? now.getFullYear() - 1 : now.getFullYear();
-    $('#filter-period-from').val(`${currentYear}-04-01`);
-    $('#filter-period-to').val(`${currentYear + 1}-03-31`);
+    const fiscalPeriod = ganttFiscalPeriod(now, Number($('#filter-period-from').attr('data-fiscal-start-month')) || 4);
+    $('#filter-period-from').val(fiscalPeriod.from);
+    $('#filter-period-to').val(fiscalPeriod.to);
 
     function loadGantt() {
         $('#gantt-loading').show();
@@ -16,8 +16,8 @@ $(document).ready(function() {
         $('#gantt-sidebar').empty();
         $('#gantt-target').empty();
         
-        const startParam = $('#filter-period-from').val() || `${currentYear}-04-01`;
-        const endParam = $('#filter-period-to').val() || `${currentYear + 1}-03-31`;
+        const startParam = $('#filter-period-from').val() || fiscalPeriod.from;
+        const endParam = $('#filter-period-to').val() || fiscalPeriod.to;
         currentPeriodFrom = startParam;
         currentPeriodTo = endParam;
         if (startParam > endParam) {
@@ -319,3 +319,9 @@ function calculateProgress(startStr, endStr) {
     return Math.round((passed / total) * 100);
 }
 
+// 指定日が属する会計年度の初日と末日（yyyy-MM-dd）
+function ganttFiscalPeriod(date, startMonth) {
+    const year = date.getMonth() + 1 < startMonth ? date.getFullYear() - 1 : date.getFullYear();
+    const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return { from: iso(new Date(year, startMonth - 1, 1)), to: iso(new Date(year + 1, startMonth - 1, 0)) };
+}

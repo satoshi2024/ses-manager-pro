@@ -26,6 +26,13 @@ function loadHelpers() {
 }
 
 const g = loadHelpers();
+// 会計年度の初期期間: 4月始まりと10月始まり、うるう年の末日、1月始まり
+const period = (y, m, d, start) => { const p = g.ganttFiscalPeriod(new Date(y, m - 1, d), start); return p.from + '~' + p.to; };
+assert.strictEqual(period(2026, 3, 31, 4), '2025-04-01~2026-03-31');
+assert.strictEqual(period(2026, 9, 30, 10), '2025-10-01~2026-09-30');
+assert.strictEqual(period(2026, 12, 28, 10), '2026-10-01~2027-09-30');
+assert.strictEqual(period(2027, 5, 1, 3), '2027-03-01~2028-02-29');
+assert.strictEqual(period(2026, 6, 1, 1), '2026-01-01~2026-12-31');
 const CW = 120; // Month表示のcolumn_width
 const start = new Date(2025, 0, 1); // Month表示のgantt_start（最古タスクの年の1/1）
 

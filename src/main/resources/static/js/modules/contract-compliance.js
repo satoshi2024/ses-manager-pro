@@ -284,6 +284,16 @@ const ContractCompliance = (function () {
         // #1097: 就業事業所・派遣元事業所・指揮命令者など派遣だけの項目は
         // 準委任・請負では出さない（値は保持したまま送信する）。
         $('.cpp-dispatch-only').toggle(isDispatch);
+        // 就業時間・36協定は、派遣では常に開き、派遣以外では入力済みの時だけ開いておく（#1552）。
+        const worktime = document.getElementById('cpp-worktime-details');
+        if (worktime) {
+            const profile = (detail && detail.profile) || {};
+            worktime.open = isDispatch || Array.from(worktime.querySelectorAll('[data-key]')).some(function (el) {
+                const value = profile[el.dataset.key];
+                return value != null && value !== '' && value !== 0 && value !== false;
+            });
+            $('#cpp-worktime-summary').toggleClass('d-none', isDispatch);
+        }
         // 休憩の複数入力は派遣だけ。準委任・請負は従来の1件のまま（#1024）。
         $('.cpp-break-single').toggle(!isDispatch);
         // 見出しは派遣では「業務に伴う責任の程度」、準委任・請負では従来の「責任分界」。

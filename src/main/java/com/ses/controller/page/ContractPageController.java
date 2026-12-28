@@ -11,6 +11,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 @RequestMapping("/contract")
 public class ContractPageController {
 
+    /** 会計年度の開始月を読む。テストスライスでは未配置でもよい（4月始まり）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
     /**
      * 契約一覧画面表示
      *
@@ -27,7 +31,9 @@ public class ContractPageController {
      * @return 画面パス
      */
     @GetMapping("/gantt")
-    public String gantt() {
+    public String gantt(org.springframework.ui.Model model) {
+        model.addAttribute("fiscalYearStartMonth",
+                com.ses.common.util.FiscalYears.startMonth(systemConfigService));
         return "contract/gantt";
     }
 

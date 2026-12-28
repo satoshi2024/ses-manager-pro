@@ -159,7 +159,7 @@
                             <button id="btn-export-cashflow" class="btn btn-outline-secondary btn-sm d-none me-2">
                                 <i class="bi bi-file-earmark-excel me-1"></i><span th:text="#{dashboard.btn.export_cashflow}">資金繰りExcel出力</span>
                             </button>
-                            <select id="fiscal-year-selector" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto d-inline-block" th:aria-label="#{a11y.fiscalYear}">
+                            <select id="fiscal-year-selector" th:data-start-month="${fiscalYearStartMonth}" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto d-inline-block" th:aria-label="#{a11y.fiscalYear}">
                                 <option value="2026" th:text="#{dashboard.fiscalYear(2026)}">2026年度</option>
                                 <option value="2025" th:text="#{dashboard.fiscalYear(2025)}">2025年度</option>
                             </select>

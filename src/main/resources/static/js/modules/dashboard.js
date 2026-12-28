@@ -55,18 +55,26 @@ $(document).ready(function() {
     });
 });
 
+// 会計年度の開始月（システム設定）。年度は始まる年で数える。
+function fiscalYearStartMonth() {
+    return Number($('#fiscal-year-selector').attr('data-start-month')) || 4;
+}
+
 function getCurrentFiscalYear() {
     const now = new Date();
     const month = now.getMonth() + 1; // 1-12
-    return month >= 4 ? now.getFullYear() : now.getFullYear() - 1;
+    return month >= fiscalYearStartMonth() ? now.getFullYear() : now.getFullYear() - 1;
 }
 
 function populateFiscalYearSelector(currentYear) {
     const selector = $('#fiscal-year-selector');
     selector.empty();
+    const start = fiscalYearStartMonth();
     for (let i = 0; i < 5; i++) {
         const y = currentYear - i;
-        selector.append(`<option value="${y}">${SES.i18n.t('dashboard.fiscalYear', [y])}</option>`);
+        // 4月始まり以外は「2026年度」だけではどの12か月か分からないため期間も出す。
+        const range = start === 4 ? '' : ` (${y}/${start}–${start === 1 ? y : y + 1}/${start === 1 ? 12 : start - 1})`;
+        selector.append(`<option value="${y}">${SES.i18n.t('dashboard.fiscalYear', [y])}${range}</option>`);
     }
 }
 

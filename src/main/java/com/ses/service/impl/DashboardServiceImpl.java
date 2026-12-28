@@ -111,8 +111,9 @@ public class DashboardServiceImpl implements DashboardService {
                 || com.ses.service.security.ContractCostVisibility
                         .canViewCurrentAggregate(authorizationService);
         // 1. Calculate Charts (Dynamic) and prepare for KPIs
+        int fiscalStartMonth = com.ses.common.util.FiscalYears.startMonth(systemConfigService);
         List<YearMonth> targetMonths = (year != null)
-                ? buildFiscalYearMonths(year)
+                ? com.ses.common.util.FiscalYears.months(year, fiscalStartMonth)
                 : buildTrailingMonths(6, asOf);
 
         YearMonth currentMonth = YearMonth.from(asOf);
@@ -131,7 +132,8 @@ public class DashboardServiceImpl implements DashboardService {
         // 母集団から落ちて値が変わる不具合(#168)の再発防止。取得は両上限の大きい方で
         // 1回だけ行い、用途ごとに開始日で振り分ける。
         LocalDate kpiLimitDate = YearMonth.of(
-                asOf.getMonthValue() >= 4 ? asOf.getYear() + 1 : asOf.getYear(), 3).atEndOfMonth();
+                com.ses.common.util.FiscalYears.yearOf(currentMonth, fiscalStartMonth), fiscalStartMonth)
+                .plusMonths(11).atEndOfMonth();
         LocalDate fetchLimitDate = limitDate.isAfter(kpiLimitDate) ? limitDate : kpiLimitDate;
         // 売上・粗利もデータスコープに従う。稼働率や要員数だけを絞り込み、金額は全社値を返すと
         // 「自分の担当分の稼働率」と「全社の売上」が同じ画面に並び、担当範囲を限定されたロールに
@@ -552,15 +554,6 @@ public class DashboardServiceImpl implements DashboardService {
             case "ko" -> java.util.Locale.KOREAN;
             default -> java.util.Locale.JAPANESE;
         };
-    }
-
-    private List<YearMonth> buildFiscalYearMonths(int fiscalYear) {
-        List<YearMonth> months = new ArrayList<>();
-        YearMonth start = YearMonth.of(fiscalYear, 4);
-        for (int i = 0; i < 12; i++) {
-            months.add(start.plusMonths(i));
-        }
-        return months;
     }
 
     private List<YearMonth> buildTrailingMonths(int count, LocalDate asOf) {

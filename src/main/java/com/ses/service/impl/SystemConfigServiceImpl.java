@@ -117,6 +117,7 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("company.address", ConfigSchema.string());
         SCHEMAS.put("company.invoice-registration-number", ConfigSchema.string());
         SCHEMAS.put("company.bank-info", ConfigSchema.string());
+        SCHEMAS.put(com.ses.common.util.FiscalYears.START_MONTH_KEY, ConfigSchema.integer(1, 12));
         // #230: ai_enabled / company_name / company_email / default_settlement_min/max は
         // どこからも読まれていない旧キー（V2 seedのみ）。一覧から隠し、書込みも未知キーとして拒否する。
         // DBの既存行は消さない（参照が無いため残っても動作に影響しない）。
@@ -339,6 +340,13 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             }
         }
 
+        // 自社の登録番号は T＋法人番号。検査用数字は値を変えた時だけ確かめる（既存値で一括保存を止めない）。
+        if (value != null && !value.isBlank() && isInvoiceRegistrationNumberKey(key)
+                && (existing == null || !Objects.equals(existing.getConfigValue(), value))
+                && !com.ses.common.util.CorporateNumberUtils.isValid(value.trim().substring(1))) {
+            throw BusinessException.of(400, "error.config.invalidValue.invoiceRegistrationNumberCheckDigit", key);
+        }
+
         SystemConfig config = new SystemConfig(key, value, description);
         if (existing == null) {
             systemConfigMapper.insert(config);
@@ -372,6 +380,11 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                 cache.remove(key);
             }
         }
+    }
+
+    private static boolean isInvoiceRegistrationNumberKey(String key) {
+        return "company.invoice-registration-number".equals(key)
+                || key.matches("legal_entity\\.\\d+\\.invoice-registration-number");
     }
 
     @Override
@@ -539,8 +552,7 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                     throw BusinessException.of(400, "error.config.invalidValue.webhookTypes", key);
                 }
             }
-        } else if ("company.invoice-registration-number".equals(key)
-                || key.matches("legal_entity\\.\\d+\\.invoice-registration-number")) {
+        } else if (isInvoiceRegistrationNumberKey(key)) {
             // 適格請求書発行事業者の登録番号は T + 13桁（空欄は未設定として write 側で許容済み）。
             if (!value.trim().matches("T[0-9]{13}")) {
                 throw BusinessException.of(400, "error.config.invalidValue.invoiceRegistrationNumber", key);

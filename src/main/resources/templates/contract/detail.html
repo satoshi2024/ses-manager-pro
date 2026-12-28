@@ -125,6 +125,9 @@
                             </div>
                         </div>
 
+                        <!-- 就業時間・時間外は派遣以外ではたたむ（記録する運用もあるため消さない。#1552） -->
+                        <details id="cpp-worktime-details" class="mt-4">
+                        <summary id="cpp-worktime-summary" class="text-muted small" th:text="#{cpp.worktime.toggle}">就業時間・休憩、時間外・36協定（必要な場合だけ入力）</summary>
                         <!-- 就業時間・休憩 -->
                         <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-clock me-1"></i><th:block th:text="#{cpp.section.worktime}">就業時間・休憩</th:block></h6>
                         <div class="row g-3 mb-3">
@@ -205,6 +208,7 @@
                                 <textarea id="cpp-holidayWorkDetail" data-key="holidayWorkDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="10000"></textarea>
                             </div>
                         </div>
+                        </details>
 
                         <!-- 責任者 -->
                         <h6 class="cpp-dispatch-only text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-people me-1"></i><th:block th:text="#{cpp.section.responsible}">責任者</th:block></h6>

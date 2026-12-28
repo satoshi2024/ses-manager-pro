@@ -275,6 +275,27 @@ class DashboardScopeKeyGeneratorTest {
         assertThat(tenantBKey.toString()).contains(":T13:tenant-1407-b:");
     }
 
+    /** 会計年度の開始月を変えた直後に、旧い年度の集計を返さないこと。 */
+    @Test
+    void keyChangesWithFiscalYearStartMonth() throws Exception {
+        com.ses.service.SystemConfigService config = mock(com.ses.service.SystemConfigService.class);
+        when(config.getInt(org.mockito.ArgumentMatchers.eq(com.ses.common.util.FiscalYears.START_MONTH_KEY),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(4, 10);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<com.ses.service.SystemConfigService> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(config);
+        CacheConfig cacheConfig = new CacheConfig();
+        org.springframework.test.util.ReflectionTestUtils.setField(cacheConfig, "systemConfigProvider", provider);
+        @SuppressWarnings("unchecked")
+        KeyGenerator keyGen = cacheConfig.dashboardScopeKeyGenerator(
+                mock(ObjectProvider.class), mock(ObjectProvider.class), mock(ObjectProvider.class));
+        Method method = DashboardScopeKeyGeneratorTest.class.getDeclaredMethod("dummyMethod");
+        setAuth(1L, "管理者");
+
+        assertThat(keyGen.generate(this, method, new Object[]{2026}))
+                .isNotEqualTo(keyGen.generate(this, method, new Object[]{2026}));
+    }
+
     private void setAuth(Long userId, String role) {
         // SecurityUtils.currentUserId() は principal が String の場合 parseLong する
         var auth = new UsernamePasswordAuthenticationToken(

@@ -657,7 +657,7 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
      * <p>対象月は表示ラベル（「12月」/ "Dec" / "12월" と表示言語で変わる。#756）では探さない（#1214）。
      * 定期実行は表示言語を持たず JVM 既定言語のラベルになるため、ラベル検索では必ず失敗していた。
      * 機械可読な {@code yearMonths}（yyyy-MM）で探し、無い旧いchart（キャッシュ・旧fixture）は
-     * 呼出側が渡す年度chart（4月始まり12か月）の位置で引く。</p>
+     * 呼出側が渡す年度chart（会計年度の開始月から12か月）の位置で引く。</p>
      */
     private JsonNode dashboardMonthValue(JsonNode source, YearMonth target, boolean forecast) {
         JsonNode revenue = source.path("charts").path("revenue");
@@ -667,8 +667,8 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
         if (!yearMonths.isEmpty()) {
             index = yearMonths.indexOf(target.toString());
         } else {
-            // 年度chartは4月始まり（dashboardFiscalYear と対）。位置が系列の範囲外なら対象月なし。
-            index = (target.getMonthValue() - 4 + 12) % 12;
+            // 年度chartは会計年度の開始月から始まる（dashboardFiscalYear と対）。位置が系列の範囲外なら対象月なし。
+            index = (target.getMonthValue() - com.ses.common.util.FiscalYears.startMonth(systemConfigService) + 12) % 12;
             JsonNode sales = revenue.path("sales");
             if (!sales.isArray() || index >= sales.size()) {
                 index = -1;
@@ -696,9 +696,10 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
         return array.isArray() && index < array.size() ? objectMapper.convertValue(array.get(index), Object.class) : null;
     }
 
-    /** Dashboardは4月始まりの年度chartなので、1〜3月は前年の年度を読む。 */
+    /** Dashboardは会計年度のchartなので、対象月が属する年度を読む。 */
     private int dashboardFiscalYear(YearMonth target) {
-        return target.getMonthValue() < 4 ? target.getYear() - 1 : target.getYear();
+        return com.ses.common.util.FiscalYears.yearOf(target,
+                com.ses.common.util.FiscalYears.startMonth(systemConfigService));
     }
 
     private CashFlowForecastScope cashFlowScope(ReportScopeSnapshot scope, LocalDate asOf) {

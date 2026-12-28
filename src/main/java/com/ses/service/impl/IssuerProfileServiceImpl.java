@@ -137,6 +137,14 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
         List<IssuerBankAccount> safeAccounts = accounts == null ? List.of() : accounts;
 
         IssuerProfile existing = findProfile(profile.getLegalEntityId());
+        // 発行法人の登録番号は T＋法人番号。以前から登録済みの値は変更しない限り通す。
+        String registrationNumber = StringUtils.hasText(profile.getRegistrationNumber())
+                ? profile.getRegistrationNumber().trim() : null;
+        if (registrationNumber != null
+                && (existing == null || !registrationNumber.equals(existing.getRegistrationNumber()))
+                && !com.ses.common.util.CorporateNumberUtils.isValid(registrationNumber.substring(1))) {
+            throw BusinessException.of(400, "error.bpCompany.validation.invoiceRegistrationNumberCheckDigit");
+        }
         if (existing != null) {
             // ロゴ・角印はアップロード画面（uploadImage/deleteImage）が正本。
             // プロフィール保存の古い画面値で参照を巻き戻さない（#858項目3）。
