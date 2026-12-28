@@ -14,6 +14,9 @@ ops/backup/tests/fixtures/bin/* text eol=lf
 *.html text eol=lf
 *.js text eol=lf
 *.css text eol=lf
+# service worker の cache 名は shell 資産の byte 列から計算する（Windows の checkout でも同じ値にする）
+*.webmanifest text eol=lf
+*.svg text eol=lf
 *.sql text eol=lf
 *.properties text eol=lf
 Dockerfile text eol=lf
