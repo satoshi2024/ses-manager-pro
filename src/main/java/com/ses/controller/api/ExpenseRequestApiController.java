@@ -8,9 +8,12 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
 
 /**
  * 経費管理API（管理者=全件、マネージャー=組織scope配下。営業・HRは不可視）。
@@ -40,7 +43,22 @@ public class ExpenseRequestApiController {
     }
 
     @PostMapping("/{id}/mark-paid")
-    public ApiResult<ExpenseRequestService.ExpenseRequestDto> markPaid(@PathVariable Long id) {
-        return ApiResult.success(expenseRequestService.markPaid(id));
+    public ApiResult<ExpenseRequestService.ExpenseRequestDto> markPaid(
+            @PathVariable Long id,
+            @RequestBody(required = false) MarkPaidRequest request) {
+        return ApiResult.success(expenseRequestService.markPaid(id,
+                request == null ? null : request.getPaidDate(),
+                request == null ? null : request.getBankAccountId()));
+    }
+
+    /** 支払済登録リクエスト（任意。#1572）。 */
+    public static class MarkPaidRequest {
+        private LocalDate paidDate;
+        private Long bankAccountId;
+
+        public LocalDate getPaidDate() { return paidDate; }
+        public void setPaidDate(LocalDate paidDate) { this.paidDate = paidDate; }
+        public Long getBankAccountId() { return bankAccountId; }
+        public void setBankAccountId(Long bankAccountId) { this.bankAccountId = bankAccountId; }
     }
 }

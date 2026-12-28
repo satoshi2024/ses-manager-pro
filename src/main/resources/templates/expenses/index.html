@@ -8,6 +8,7 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div id="expensePageFlags" class="d-none" th:data-gl-enabled="${glEnabled}"></div>
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-receipt-cutoff me-2 text-primary"></i><th:block th:text="#{expense.title}">経費管理</th:block></h2>
     </div>
@@ -110,6 +111,54 @@
                         <dt class="col-sm-3" th:text="#{expense.approval}">関連承認</dt>
                         <dd class="col-sm-9 mb-0" id="expense-detail-approval">-</dd>
                     </dl>
+                    <div id="expenseAccountingSection" class="d-none mt-3 pt-3 border-top border-secondary">
+                        <h6 class="fw-bold mb-2" th:text="#{expense.accounting.title}">会計情報（経理確認用）</h6>
+                        <input type="hidden" id="expAcctId">
+                        <div class="row g-2">
+                            <div class="col-md-6">
+                                <label class="form-label small" for="expAcctCounterparty" th:text="#{expense.field.counterparty}">支払先</label>
+                                <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light" id="expAcctCounterparty">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="expAcctRegNo" th:text="#{expense.field.invoiceRegNo}">T番号</label>
+                                <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light" id="expAcctRegNo" maxlength="14">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" for="expAcctCode" th:text="#{gl.account.code}">勘定科目コード</label>
+                                <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light" id="expAcctCode" maxlength="20">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" for="expAcctTaxCode" th:text="#{gl.entry.taxCode}">税区分</label>
+                                <select class="form-select form-select-sm bg-dark border-secondary text-light" id="expAcctTaxCode">
+                                    <option value="" th:text="#{common.select}">選択してください</option>
+                                    <option value="PUR_10_INV">PUR_10_INV (10%)</option>
+                                    <option value="PUR_10_NO_INV" th:text="#{expense.taxCode.pur10NoInv}">PUR_10_NO_INV (10%経過措置)</option>
+                                    <option value="PUR_FOOD_INV" th:text="#{expense.taxCode.purFoodInv}">PUR_FOOD_INV (食品軽減)</option>
+                                    <option value="PUR_FOOD_NO_INV" th:text="#{expense.taxCode.purFoodNoInv}">PUR_FOOD_NO_INV (食品軽減・登録なし)</option>
+                                    <option value="NON_TAXABLE" th:text="#{expense.taxCode.nonTaxable}">非課税</option>
+                                    <option value="OUT_OF_SCOPE" th:text="#{expense.taxCode.outOfScope}">不課税・対象外</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" for="expAcctReason" th:text="#{expense.field.ledgerOnlyReason}">帳簿のみ特例</label>
+                                <select class="form-select form-select-sm bg-dark border-secondary text-light" id="expAcctReason">
+                                    <option value="NONE" th:text="#{expense.ledgerOnly.none}">適用なし</option>
+                                    <option value="PUBLIC_TRANSIT" th:text="#{expense.ledgerOnly.publicTransit}">公共交通機関（3万円未満）</option>
+                                    <option value="SMALL_AMOUNT" th:text="#{expense.ledgerOnly.smallAmount}">少額特例（1万円未満）</option>
+                                    <option value="BUSINESS_TRIP" th:text="#{expense.ledgerOnly.businessTrip}">出張旅費等特例</option>
+                                    <option value="COMMUTE" th:text="#{expense.ledgerOnly.commute}">通勤手当特例</option>
+                                    <option value="VENDING" th:text="#{expense.ledgerOnly.vending}">自動販売機等（3万円未満）</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" for="expAcctTaxAmount" th:text="#{gl.entry.taxAmount}">消費税額</label>
+                                <input type="number" class="form-control form-control-sm bg-dark border-secondary text-light" id="expAcctTaxAmount" min="0" step="1">
+                            </div>
+                            <div class="col-md-8 d-flex align-items-end">
+                                <button type="button" class="btn btn-sm btn-primary" id="btnSaveExpAcct" th:text="#{expense.accounting.save}">会計情報を保存</button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer border-dark">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>

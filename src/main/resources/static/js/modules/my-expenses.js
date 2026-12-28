@@ -6,7 +6,11 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('expense-form').reset();
         document.getElementById('expense-id').value = '';
         document.getElementById('expenseModalTitle').textContent = SES.i18n.t('my.expense.new', '経費を登録');
+        syncReceiptMetaVisibility();
     });
+    document.getElementById('expense-has-reg')?.addEventListener('change', syncReceiptMetaVisibility);
+    document.getElementById('expense-category')?.addEventListener('change', syncReceiptMetaVisibility);
+    document.getElementById('expense-amount')?.addEventListener('input', syncReceiptMetaVisibility);
     document.getElementById('receiptModal').addEventListener('hidden.bs.modal', () => {
         document.getElementById('receipt-file').value = '';
         document.getElementById('receipt-progress').classList.add('d-none');
@@ -232,6 +236,16 @@ function openDetailModal(id) {
     new bootstrap.Modal(document.getElementById('expenseDetailModal')).show();
 }
 
+function syncReceiptMetaVisibility() {
+    const hasReg = document.getElementById('expense-has-reg')?.value || '';
+    const regWrap = document.getElementById('expense-reg-no-wrap');
+    if (regWrap) regWrap.classList.toggle('d-none', hasReg !== '1');
+    const cat = document.getElementById('expense-category')?.value || '';
+    const amt = Number(document.getElementById('expense-amount')?.value || 0);
+    const hint = document.getElementById('expense-transit-hint');
+    if (hint) hint.classList.toggle('d-none', !(cat === '交通費' && amt >= 30000));
+}
+
 function openEditModal(id) {
     const row = findRow(id);
     if (!row) return;
@@ -240,6 +254,13 @@ function openEditModal(id) {
     document.getElementById('expense-category').value = row.category || '';
     document.getElementById('expense-amount').value = row.amount || '';
     document.getElementById('expense-description').value = row.description || '';
+    const cp = document.getElementById('expense-counterparty');
+    if (cp) cp.value = row.counterpartyName || '';
+    const hr = document.getElementById('expense-has-reg');
+    if (hr) hr.value = (row.hasInvoiceReg === 1 || row.hasInvoiceReg === 0) ? String(row.hasInvoiceReg) : '';
+    const rn = document.getElementById('expense-reg-no');
+    if (rn) rn.value = row.invoiceRegNo || '';
+    syncReceiptMetaVisibility();
     document.getElementById('expenseModalTitle').textContent = SES.i18n.t('my.expense.edit', '経費を編集');
     new bootstrap.Modal(document.getElementById('expenseModal')).show();
 }
@@ -251,11 +272,15 @@ function findRow(id) {
 
 function saveExpense() {
     const id = document.getElementById('expense-id').value;
+    const hasRegRaw = document.getElementById('expense-has-reg')?.value || '';
     const body = {
         expenseDate: document.getElementById('expense-date').value || null,
         category: document.getElementById('expense-category').value,
         amount: document.getElementById('expense-amount').value,
-        description: document.getElementById('expense-description').value || null
+        description: document.getElementById('expense-description').value || null,
+        counterpartyName: document.getElementById('expense-counterparty')?.value.trim() || null,
+        hasInvoiceReg: hasRegRaw === '' ? null : Number(hasRegRaw),
+        invoiceRegNo: hasRegRaw === '1' ? (document.getElementById('expense-reg-no')?.value.trim() || null) : null
     };
     if (!body.expenseDate || !body.category || !body.amount) {
         SES.toast.error(SES.i18n.t('my.expense.required', '必須項目を入力してください'));

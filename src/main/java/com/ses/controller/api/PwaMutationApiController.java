@@ -506,7 +506,16 @@ public class PwaMutationApiController {
                 requiredText(payload, "category"),
                 read(payload.path("amount"), BigDecimal.class),
                 nullableLong(payload, "customerId"), nullableLong(payload, "projectId"),
-                text(payload, "description", null));
+                text(payload, "description", null),
+                text(payload, "counterpartyName", null),
+                text(payload, "invoiceRegNo", null),
+                nullableInt(payload, "hasInvoiceReg"),
+                text(payload, "ledgerOnlyReason", null));
+    }
+
+    private Integer nullableInt(JsonNode node, String name) {
+        JsonNode value = node == null ? null : node.get(name);
+        return value == null || value.isNull() ? null : value.asInt();
     }
 
     /** PWA ledgerへ保存するackは、再表示に不要な本人情報・入力内容を含めない。 */

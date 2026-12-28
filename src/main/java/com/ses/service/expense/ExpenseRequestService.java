@@ -32,7 +32,15 @@ public interface ExpenseRequestService {
 
     /** 下書き作成/更新の入力。 */
     record ExpenseDraftCommand(LocalDate expenseDate, String category, BigDecimal amount,
-                               Long customerId, Long projectId, String description) {
+                               Long customerId, Long projectId, String description,
+                               String counterpartyName, String invoiceRegNo,
+                               Integer hasInvoiceReg, String ledgerOnlyReason) {
+        /** 会計情報追加前の呼び出し互換（#1572）。 */
+        public ExpenseDraftCommand(LocalDate expenseDate, String category, BigDecimal amount,
+                                   Long customerId, Long projectId, String description) {
+            this(expenseDate, category, amount, customerId, projectId, description,
+                    null, null, null, null);
+        }
     }
 
     /** 一覧・詳細のレスポンス。approvalStatusはapproval engineのstatusを導出した値。 */
@@ -50,7 +58,41 @@ public interface ExpenseRequestService {
             /** 同じ領収書ファイル（SHA-256一致）が使われている他の経費の件数（#1137。警告用で申請は止めない）。 */
             int receiptDuplicateCount,
             /** 今の閲覧者が承認詳細を開けるか（管理画面のリンク表示用。#1506）。本人画面では常にfalse。 */
-            boolean approvalViewable) {
+            boolean approvalViewable,
+            /** 支払先（店・会社名。#1572）。 */
+            String counterpartyName,
+            /** 領収書の登録番号（T+13桁。#1572）。 */
+            String invoiceRegNo,
+            /** 領収書にT番号があるか（1=あり, 0=なし, null=不明。#1572）。 */
+            Integer hasInvoiceReg,
+            /** 税区分（#1572）。 */
+            String taxCode,
+            /** 消費税額（#1572）。 */
+            BigDecimal taxAmount,
+            /** 帳簿のみ特例理由（#1572）。 */
+            String ledgerOnlyReason,
+            /** 確定勘定科目コード（#1572）。 */
+            String expenseAccountCode,
+            /** 支払日（#1572）。 */
+            LocalDate paidDate,
+            /** 支払元銀行口座ID（#1572）。 */
+            Long paidBankAccountId) {
+
+        /** 会計情報追加前の組み立て互換（#1572）。 */
+        public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
+                                 BigDecimal amount, Long customerId, Long projectId, String description,
+                                 Long receiptDocumentId, Integer receiptVersionNo, Integer version,
+                                 String status, Long approvalRequestId, String approvalStatus,
+                                 LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId,
+                                 String engineerName, String customerName, String projectName,
+                                 String approvalComment, boolean learningPlanManaged,
+                                 int receiptDuplicateCount, boolean approvalViewable) {
+            this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
+                    receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
+                    paidAt, createdAt, engineerId, engineerName, customerName, projectName,
+                    approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable,
+                    null, null, null, null, null, null, null, null, null);
+        }
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -61,7 +103,8 @@ public interface ExpenseRequestService {
                                  String engineerName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0, false);
+                    paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0, false,
+                    null, null, null, null, null, null, null, null, null);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -73,7 +116,8 @@ public interface ExpenseRequestService {
                                  String engineerName, String customerName, String projectName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0, false);
+                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0, false,
+                    null, null, null, null, null, null, null, null, null);
         }
     }
 
@@ -148,4 +192,9 @@ public interface ExpenseRequestService {
 
     /** 会計連携済→支払済（状態CAS）。支払い通知EXPENSE_PAIDを本人へ発行する。 */
     ExpenseRequestDto markPaid(Long id);
+
+    /** 支払日・支払元口座を指定して支払済にする（#1572）。 */
+    default ExpenseRequestDto markPaid(Long id, LocalDate paidDate, Long bankAccountId) {
+        return markPaid(id);
+    }
 }

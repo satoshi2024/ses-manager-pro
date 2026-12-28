@@ -45,6 +45,12 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.DocumentVersionMapper documentVersionMapper;
 
+    /** 自動仕訳エンジン（#1572）。スイッチOFF時は何もしない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+
     @Override
     public String requestType() {
         return REQUEST_TYPE;
@@ -175,6 +181,16 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
                 .set("updated_at", java.time.LocalDateTime.now()));
         if (updated != 1) {
             throw BusinessException.of(409, "error.attendance.concurrent");
+        }
+        // #1572: 承認完了時に自動仕訳依頼を記録（freee並行稼働時も動く。スイッチOFF時はno-op）
+        if (generalLedgerProperties != null && generalLedgerProperties.isEnabled() && glAutoPostingService != null) {
+            String tenantId = AccountingTenantContextHolder.requireTenantContext();
+            Engineer eng = expense.getEngineerId() == null ? null
+                    : engineerMapper.selectByIdForTenant(expense.getEngineerId(), tenantId);
+            glAutoPostingService.enqueue(tenantId, eng == null ? null : eng.getLegalEntityId(),
+                    com.ses.service.gl.GlAutoPostingService.SRC_EXPENSE_REQUEST, expense.getId(),
+                    com.ses.service.gl.GlAutoPostingService.EVT_EXPENSE_APPROVED,
+                    expense.getExpenseDate(), null, request.getApplicantId());
         }
     }
 

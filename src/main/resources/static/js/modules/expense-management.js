@@ -145,6 +145,15 @@ function formatExpenseDateTime(value) {
     return String(value).replace('T', ' ').substring(0, 16);
 }
 
+function isExpGlEnabled() {
+    const el = document.getElementById('expensePageFlags');
+    return el ? el.dataset.glEnabled === 'true' : false;
+}
+
+function isExpGlVisible() {
+    return isExpGlEnabled() && Boolean(window.SES && SES.menu && typeof SES.menu.can === 'function' && SES.menu.can('general-ledger'));
+}
+
 /** 詳細APIから申請内容・関連顧客/案件・支払日時・関連承認を表示する。 */
 function openExpenseDetail(id) {
     SES.api.get('/api/expense-requests/' + encodeURIComponent(id))
@@ -162,7 +171,7 @@ function openExpenseDetail(id) {
             setText('expense-detail-customer', row.customerName);
             setText('expense-detail-project', row.projectName);
             setText('expense-detail-status', displayStatus(row));
-            setText('expense-detail-paid-at', formatExpenseDateTime(row.paidAt));
+            setText('expense-detail-paid-at', row.paidDate ? (row.paidDate + ' (' + formatExpenseDateTime(row.paidAt) + ')') : formatExpenseDateTime(row.paidAt));
             setText('expense-detail-created-at', formatExpenseDateTime(row.createdAt));
             const approvalEl = document.getElementById('expense-detail-approval');
             if (approvalEl) {
@@ -170,22 +179,103 @@ function openExpenseDetail(id) {
                     ? `<a href="/approval/requests/${SES.escapeHtml(String(row.approvalRequestId))}">${SES.escapeHtml(SES.i18n.t('expense.approval', '関連承認'))}</a>`
                     : '-';
             }
+            const acctSec = document.getElementById('expenseAccountingSection');
+            if (acctSec) {
+                const show = isExpGlVisible();
+                acctSec.classList.toggle('d-none', !show);
+                if (show) {
+                    document.getElementById('expAcctId').value = String(row.id);
+                    document.getElementById('expAcctCounterparty').value = row.counterpartyName || '';
+                    document.getElementById('expAcctRegNo').value = row.invoiceRegNo || '';
+                    document.getElementById('expAcctCode').value = row.expenseAccountCode || '';
+                    document.getElementById('expAcctTaxCode').value = row.taxCode || '';
+                    document.getElementById('expAcctReason').value = row.ledgerOnlyReason || 'NONE';
+                    document.getElementById('expAcctTaxAmount').value = row.taxAmount != null ? row.taxAmount : '';
+                }
+            }
             bootstrap.Modal.getOrCreateInstance(document.getElementById('expenseDetailModal')).show();
         })
         .catch(() => { /* SES.apiが共通トーストを表示 */ });
 }
 
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btnSaveExpAcct')?.addEventListener('click', () => {
+        const id = document.getElementById('expAcctId').value;
+        const regNo = document.getElementById('expAcctRegNo').value.trim();
+        const body = {
+            counterpartyName: document.getElementById('expAcctCounterparty').value.trim() || null,
+            invoiceRegNo: regNo || null,
+            hasInvoiceReg: regNo ? 1 : null,
+            expenseAccountCode: document.getElementById('expAcctCode').value.trim() || null,
+            taxCode: document.getElementById('expAcctTaxCode').value || null,
+            ledgerOnlyReason: document.getElementById('expAcctReason').value || 'NONE',
+            taxAmount: document.getElementById('expAcctTaxAmount').value === '' ? null : Number(document.getElementById('expAcctTaxAmount').value)
+        };
+        SES.api.put('/api/general-ledger/expenses/' + encodeURIComponent(id) + '/accounting', body)
+            .then(() => {
+                SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+                loadExpenses(expensePage.current);
+            }).catch(() => {});
+    });
+});
+
 function markPaid(id) {
+    if (!isExpGlEnabled()) {
+        Swal.fire({
+            title: SES.i18n.t('expense.markPaid', '支払済にする'),
+            text: SES.i18n.t('expense.markPaid.confirm', 'この経費の支払いを確認し、支払済にしますか？'),
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            SES.api.post('/api/expense-requests/' + encodeURIComponent(id) + '/mark-paid', {})
+                .then(() => {
+                    SES.toast.success(SES.i18n.t('expense.markedPaid', '支払済にしました'));
+                    loadExpenses(expensePage.current);
+                }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+        });
+        return;
+    }
+    const today = (window.SES && SES.util && SES.util.getLocalDateString)
+        ? SES.util.getLocalDateString(new Date()) : new Date().toISOString().slice(0, 10);
     Swal.fire({
         title: SES.i18n.t('expense.markPaid', '支払済にする'),
-        text: SES.i18n.t('expense.markPaid.confirm', 'この経費の支払いを確認し、支払済にしますか？'),
-        icon: 'question',
+        html: '<div class="text-start">'
+            + '<label class="form-label small" for="expPaidDate">' + SES.escapeHtml(SES.i18n.t('expense.field.paidDate', '支払日')) + '</label>'
+            + '<input id="expPaidDate" type="date" class="form-control mb-2" value="' + today + '" max="' + today + '">'
+            + '<label class="form-label small" for="expPaidBank">' + SES.escapeHtml(SES.i18n.t('expense.field.paidBank', '支払元口座（任意）')) + '</label>'
+            + '<select id="expPaidBank" class="form-select"><option value="">' + SES.escapeHtml(SES.i18n.t('invoice.payment.bankAccountDefault', '法人の既定口座')) + '</option></select>'
+            + '</div>',
         showCancelButton: true,
         confirmButtonText: SES.i18n.t('common.ok', 'OK'),
-        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+        didOpen: () => {
+            if (!isExpGlVisible()) return;
+            SES.api.get('/api/general-ledger/bank-accounts').then(list => {
+                const sel = document.getElementById('expPaidBank');
+                if (!sel || !Array.isArray(list)) return;
+                list.forEach(a => {
+                    const opt = document.createElement('option');
+                    opt.value = String(a.id);
+                    opt.textContent = (a.bankName || '') + (a.branchName ? ' ' + a.branchName : '');
+                    sel.appendChild(opt);
+                });
+            }).catch(() => {});
+        },
+        preConfirm: () => {
+            const paidDate = document.getElementById('expPaidDate').value;
+            if (!paidDate) {
+                Swal.showValidationMessage(SES.i18n.t('invoice.bpPayment.paymentDateInvalid', '支払日を正しい日付で入力してください'));
+                return false;
+            }
+            const bankVal = document.getElementById('expPaidBank').value;
+            return { paidDate, bankAccountId: bankVal ? Number(bankVal) : null };
+        }
     }).then(result => {
-        if (!result.isConfirmed) return;
-        SES.api.post('/api/expense-requests/' + encodeURIComponent(id) + '/mark-paid', {})
+        if (!result.isConfirmed || !result.value) return;
+        SES.api.post('/api/expense-requests/' + encodeURIComponent(id) + '/mark-paid', result.value)
             .then(() => {
                 SES.toast.success(SES.i18n.t('expense.markedPaid', '支払済にしました'));
                 loadExpenses(expensePage.current);
