@@ -149,6 +149,43 @@ class LeadServiceIntegrationTest {
         assertEquals(trueDuplicate.getId(), candidates.get(0).getId());
     }
 
+    /** #1555: 編集で「転換済」に変えることはできない（転換済は convert() だけが付ける）。 */
+    @Test
+    void updateCannotMarkLeadConvertedWithoutConversion() {
+        Lead lead = leadService.create(request("編集転換社", "edit-convert@example.com"));
+        LeadSaveRequest toProgress = request("編集転換社", "edit-convert@example.com");
+        toProgress.setStatus("対応中");
+        toProgress.setVersion(lead.getVersion());
+        Lead progress = leadService.update(lead.getId(), toProgress);
+
+        LeadSaveRequest toConverted = request("編集転換社", "edit-convert@example.com");
+        toConverted.setStatus("転換済");
+        toConverted.setVersion(progress.getVersion());
+        var exception = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> leadService.update(lead.getId(), toConverted));
+        assertEquals(400, exception.getCode());
+        Lead after = leadMapper.selectById(lead.getId());
+        assertEquals("対応中", after.getStatus());
+        assertNull(after.getConvertedCustomerId());
+        assertNull(after.getConvertedOpportunityId());
+    }
+
+    /** #1555: 修正前にできた転換先の無い「転換済」リードは、転換操作で顧客・商機を作って直せる。 */
+    @Test
+    void orphanConvertedLeadCanStillBeConverted() {
+        Lead lead = leadService.create(request("孤児転換社", "orphan-convert@example.com"));
+        leadMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lead>()
+                .eq("id", lead.getId()).set("status", "転換済"));
+
+        LeadConversionDto result = leadService.convert(lead.getId(), lead.getVersion());
+
+        assertNotNull(result.getCustomerId());
+        assertNotNull(result.getOpportunityId());
+        Lead after = leadMapper.selectById(lead.getId());
+        assertEquals(result.getCustomerId(), after.getConvertedCustomerId());
+        assertEquals(result.getOpportunityId(), after.getConvertedOpportunityId());
+    }
+
     private LeadSaveRequest request(String company, String email) {
         LeadSaveRequest request = new LeadSaveRequest();
         request.setCompanyName(company);

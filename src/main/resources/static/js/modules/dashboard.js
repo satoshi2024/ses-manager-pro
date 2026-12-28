@@ -95,7 +95,9 @@ function loadDashboardData(year) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('dashboard.error.network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('dashboard.error.network'));
+            }
         }
     });
 }
@@ -116,7 +118,9 @@ function loadCashflowData() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('dashboard.error.network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('dashboard.error.network'));
+            }
         }
     });
 }
@@ -536,7 +540,9 @@ function loadUtilizationForecast(months) {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('dashboard.error.network'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('dashboard.error.network'));
+            }
         }
     });
 }
