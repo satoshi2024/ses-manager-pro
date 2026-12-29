@@ -183,12 +183,19 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return super.updateById(entity);
     }
 
+    /** 取り消されていない仕訳がある行を消させない（#1579）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlSourceDeletionGuard glSourceDeletionGuard;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean removeById(java.io.Serializable id) {
         Invoice current = id == null ? null : baseMapper.selectById(id);
         if (current == null) return false;
         assertInvoiceLegalEntity(current);
+        if (glSourceDeletionGuard != null) {
+            glSourceDeletionGuard.assertInvoiceDeletable(current.getId());
+        }
         return super.removeById(id);
     }
 
@@ -2208,6 +2215,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || !Set.of("EXPENSE", "ADJUST").contains(
                         item.getLineType() != null ? item.getLineType() : "")) {
             throw BusinessException.of(409, "error.invoice.itemNotDeletable");
+        }
+        if (glSourceDeletionGuard != null) {
+            glSourceDeletionGuard.assertInvoiceDeletable(invoiceId);
         }
         invoiceItemMapper.deleteById(itemId);
         recalcAndSave(invoice);

@@ -559,6 +559,12 @@
                             </a>
                         </li>
                         <li class="nav-item">
+                            <a th:href="@{/general-ledger/documents}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/documents' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-archive me-2"></i>
+                                <span th:text="#{menu.gl.documents}">書類・調査用出力</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
                             <a th:href="@{/general-ledger/settings}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/settings' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-sliders me-2"></i>
                                 <span th:text="#{menu.gl.settings}">会計設定・科目・税区分</span>

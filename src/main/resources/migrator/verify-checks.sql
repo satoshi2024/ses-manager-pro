@@ -154,6 +154,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 
 -- @title 本人を特定できない文書の種別
 -- @scope fresh
+-- @expect DOCUMENT:GL_PERIOD_ARCHIVE
 -- @expect DOCUMENT:HEALTH_POLICY
 -- @expect DOCUMENT:HEALTH_STRESS_GROUP
 -- @expect DOCUMENT:HEALTH_STRESS_RULE

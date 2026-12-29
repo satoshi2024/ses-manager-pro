@@ -183,6 +183,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         return views;
     }
 
+    /** 帳簿に関わる変更前後の記録（#1579）。会計帳簿のスイッチが OFF なら何もしない。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AccountView updateAccountSetting(Long bankAccountId, AccountSettingRequest request) {
@@ -208,6 +212,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         if (freeeWalletableId != null && freeeWalletableId <= 0) {
             throw BusinessException.of(400, "error.gl.bank.freeeWalletableIdInvalid");
         }
+        IssuerBankAccount beforeSetting = masterHistoryRecorder != null && masterHistoryRecorder.isActive()
+                ? bankAccountMapper.selectById(account.getId()) : null;
         bankAccountMapper.update(null, new UpdateWrapper<IssuerBankAccount>()
                 .eq("id", account.getId())
                 .set("branch_number", branchNumber)
@@ -216,6 +222,9 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         account.setBranchNumber(branchNumber);
         account.setDepositSource(source);
         account.setFreeeWalletableId(freeeWalletableId);
+        if (beforeSetting != null) {
+            masterHistoryRecorder.issuerBankAccount(beforeSetting, account);
+        }
         return toAccountView(account);
     }
 

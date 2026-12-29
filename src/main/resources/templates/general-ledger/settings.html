@@ -332,10 +332,16 @@
                     <span class="fw-bold" th:text="#{gl.settings.tab.history}">マスタ履歴（追記専用）</span>
                     <select id="glHistoryType" class="form-select form-select-sm" style="width: 180px;" th:aria-label="#{gl.history.typeFilter}">
                         <option value="" th:text="#{common.all}">すべて</option>
-                        <option value="SETTING">SETTING</option>
-                        <option value="PERIOD">PERIOD</option>
-                        <option value="ACCOUNT">ACCOUNT</option>
-                        <option value="TAX_CODE">TAX_CODE</option>
+                        <option value="SETTING" th:text="#{gl.history.typeSetting}">SETTING</option>
+                        <option value="PERIOD" th:text="#{gl.history.typePeriod}">PERIOD</option>
+                        <option value="ACCOUNT" th:text="#{gl.history.typeAccount}">ACCOUNT</option>
+                        <option value="TAX_CODE" th:text="#{gl.history.typeTaxCode}">TAX_CODE</option>
+                        <option value="CUSTOMER" th:text="#{gl.history.typeCustomer}">CUSTOMER</option>
+                        <option value="BP_COMPANY" th:text="#{gl.history.typeBpCompany}">BP_COMPANY</option>
+                        <option value="LEGAL_ENTITY" th:text="#{gl.history.typeLegalEntity}">LEGAL_ENTITY</option>
+                        <option value="ISSUER_BANK_ACCOUNT" th:text="#{gl.history.typeIssuerBankAccount}">ISSUER_BANK_ACCOUNT</option>
+                        <option value="BP_BANK_ACCOUNT" th:text="#{gl.history.typeBpBankAccount}">BP_BANK_ACCOUNT</option>
+                        <option value="FIXED_ASSET" th:text="#{gl.history.typeFixedAsset}">FIXED_ASSET</option>
                     </select>
                 </div>
                 <div class="card-body table-responsive p-0">

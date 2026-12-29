@@ -98,6 +98,11 @@ class UploadsMutationInventoryTest {
             mutates("service.impl.FileCleanupServiceImpl#cleanupOrphanFiles:Files.delete",
                     "service.impl.FileCleanupServiceImpl#cleanupOrphanFiles", "孤児の file の削除"),
             // upload root の外
+            outside("service.gl.audit.GlAuditExportService#build:Files.createTempFile", "調査用ZIPをOSの一時 folder に作る（#1579）"),
+            outside("service.gl.audit.GlAuditExportService#deleteQuietly:Files.deleteIfExists", "上の一時 file を消す"),
+            outside("service.gl.audit.GlAuditZipWriter#write:Files.createTempFile", "ZIPへ入れる仕訳帳のCSVを一時 file に作る（読み直して合計を確かめるため）"),
+            outside("service.gl.audit.GlAuditZipWriter#write:Files.newOutputStream", "上の一時 file へ書く"),
+            outside("service.gl.audit.GlAuditZipWriter#write:Files.deleteIfExists", "上の一時 file を消す"),
             outside("service.impl.DocumentServiceImpl#writeToTempAndDigest:Files.createTempFile",
                     "system の一時 directory（java.io.tmpdir）に hash を計算するための一時 file を作る"),
             outside("service.impl.DocumentServiceImpl#writeToTempAndDigest:Files.copy", "上の一時 file へ書く"),

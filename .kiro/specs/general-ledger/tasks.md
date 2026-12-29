@@ -12,11 +12,11 @@
   - [x] `GlEntryService` / `GlTaxCalculator` / `GlJournalIntegrityService` / `GlJournalIntegrityScheduler`
   - [x] `GlEvidenceFileReferenceProvider` + `FileScopeValidationService`
   - [x] 仕訳画面 `/general-ledger/entries` + 4言語メッセージ
-- [ ] `#1568` (`AC-04`) 帳簿: 仕訳帳・総勘定元帳・補助簿・試算表・検索・CSV/PDF・照合点検・双方向リンク
+- [x] `#1568` (`AC-04`) 帳簿: 仕訳帳・総勘定元帳・補助簿・試算表・検索・CSV/PDF・照合点検・双方向リンク
   - [x] `GlBookService`（動的集計・単一SQL集計）・CSV ストリーム出力・PDF 出力（OpenPDF + `PdfFontUtils`）
   - [x] 帳簿画面 `/general-ledger/books`（仕訳→元請求書リンク済）
   - [x] 請求書画面側からの逆リンク表示（段2 `#1570` で `GET /api/general-ledger/entries/by-invoice/{id}` と画面リンクを接続）
-  - [ ] 50,000 件試算表 3 秒未満の性能計測
+  - [x] 50,000 件試算表 3 秒未満の性能計測（2026-12-29、ローカルの MySQL 8.4 container で 603ms。`GeneralLedgerMySqlTest`）
 - [x] `#1569` (`AC-05`) 会計の月締め・期確定・遅入力印・入金締めチェック・排他制御
   - [x] `V285__gl_period_closing.sql` + H2 スキーマ同期
   - [x] `GlPeriodClosingService` + `MonthlyClosingServiceImpl` / `InvoiceServiceImpl` 連携（スイッチ ON 時のみ）
@@ -74,3 +74,17 @@
   - [x] `GlBookMapper` 繰越仕訳除外・`provisionalOpening`・`taxCode` ドリルダウン
   - [x] 画面 `/general-ledger/year-end` + 設定画面 `outsourcingDisplaySection` + 4言語メッセージ
   - [x] 単体・H2・実MySQL・グローバルガード・実ブラウザ確認（単体・H2・実MySQL・グローバルガード全通過。実ブラウザは決算整理〜決算書・4等式・消費税集計・版保存・仮繰越まで確認済。期確定の本実行はdevシードの月次締め前提により409ガード動作を確認、確定→繰越→再開v2はH2・実MySQLで検証済）
+
+---
+
+# 会計帳簿（段5）タスク一覧
+
+- [x] `#1579` (`AC-15`) 電子帳簿保存
+  - [x] V295（履歴の対象の追加・`t_gl_audit_export`・文書種別 `GL_PERIOD_ARCHIVE`）と H2 schema
+  - [x] 4つの書類と要件の表（画面・PDF）
+  - [x] 調査用ZIPと期の確定の後の自動保存
+  - [x] マスタ履歴・固定資産台帳の訂正の履歴
+  - [x] 削除の拒否と、削除する所の台帳test
+  - [x] 10年の保存期間（時計を進めるtest）
+  - [x] 年1回の復元の確認の手順（事務処理の手続7章）
+  - [x] 書類に書いたことを画面で1つずつ確認（`docs/accounting/verification.md`）

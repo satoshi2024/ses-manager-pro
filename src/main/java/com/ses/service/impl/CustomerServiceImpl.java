@@ -40,6 +40,10 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.AuditLogService auditLogService;
 
+    /** 帳簿に関わる変更前後の記録（#1579）。会計帳簿のスイッチが OFF なら何もしない。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
     /** すべての通常顧客作成を権威法人へ束縛する。payloadのlegalEntityIdは無視する。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -56,6 +60,9 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         entity.setCreatedBy(com.ses.common.util.SecurityUtils.currentUserId());
         boolean saved = super.save(entity);
         auditBankOverrideChange(null, entity);
+        if (saved && masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.customer(null, entity);
+        }
         return saved;
     }
 
@@ -102,6 +109,9 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         assertBankOverrideChangeAllowed(current, entity);
         boolean updated = super.updateById(entity);
         auditBankOverrideChange(current, entity);
+        if (updated && masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.customer(current, getById(entity.getId()));
+        }
         return updated;
     }
 
@@ -129,6 +139,9 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         auditBankOverrideChange(current, customer);
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.customer(current, tenantOwnershipResolver.selectCustomer(tenantId, customer.getId()));
+        }
         return true;
     }
 
@@ -276,6 +289,9 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         int deleted = baseMapper.deleteByIdForTenant(customerId, tenantId, expectedVersion);
         if (deleted == 0) {
             throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.customer(current, null);
         }
         return true;
     }

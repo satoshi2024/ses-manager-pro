@@ -92,7 +92,7 @@ class PrivacyDataElementCatalogSeedTest {
             "BP_ORDER", "BP_ORDER_ACK", "ISSUER_IMAGE", "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
             "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
             "LABOR_CONDITION_NOTICE", "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
-            "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
+            "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE", "GL_PERIOD_ARCHIVE");
 
     /** 未登録として必ず報告される data element（Demo の例: 監査ログ・backup・外部 provider 側の写し）。 */
     private static final List<String> UNREGISTERED_EXAMPLES = List.of("AUDIT_LOG", "DATABASE_BACKUP",
@@ -285,7 +285,8 @@ class PrivacyDataElementCatalogSeedTest {
                 .extracting(PrivacyCoverageReport.ElementEntry::dataElementId)
                 .containsExactlyInAnyOrder("DOCUMENT:IMPORT", "DOCUMENT:MANAGEMENT_REPORT",
                         "DOCUMENT:SERVICE_REQUEST_ATTACHMENT", "DOCUMENT:ISSUER_IMAGE", "DOCUMENT:LABOR_AGREEMENT",
-                        "DOCUMENT:HEALTH_POLICY", "DOCUMENT:HEALTH_STRESS_GROUP", "DOCUMENT:HEALTH_STRESS_RULE");
+                        "DOCUMENT:HEALTH_POLICY", "DOCUMENT:HEALTH_STRESS_GROUP", "DOCUMENT:HEALTH_STRESS_RULE",
+                        "DOCUMENT:GL_PERIOD_ARCHIVE");
     }
 
     /**

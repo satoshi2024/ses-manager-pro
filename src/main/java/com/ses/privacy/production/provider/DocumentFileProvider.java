@@ -94,6 +94,7 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             residual("SERVICE_REQUEST_ATTACHMENT", "SERVICE_REQUEST link。顧客 portal の依頼で本人種別に当たらない"),
             residual("IMPORT", "IMPORT_JOB link。取込CSVは複数人の行を含み、行と本人を対応付けられない"),
             residual("ISSUER_IMAGE", "ISSUER_PROFILE link。発行法人のロゴ・角印画像で、個人を対象としない"),
+            residual("GL_PERIOD_ARCHIVE", "link なし。会計期間ごとの帳簿の写しで、保存の義務があり、行と本人を対応付けられない"),
             // 健康の文書（#1260・#1483）。個人票・報告書は健康APIだけが開き、DSARの自動packageには入れない。
             mixed("HEALTH_CHECKUP_RECORD", "t_health_checkup.document_id / submitted_document_id → worker（要員はENGINEER link併用）"),
             mixed("HEALTH_DOCTOR_REPORT", "t_doctor_interview.document_id → worker（要員はENGINEER link併用）"),

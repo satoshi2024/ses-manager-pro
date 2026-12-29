@@ -69,6 +69,10 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Value("${spring.profiles.active:dev}")
     private String activeProfile;
 
+    /** 帳簿に関わる変更前後の記録（#1579）。会計帳簿のスイッチが OFF なら何もしない。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @EventListener(ApplicationReadyEvent.class)
@@ -195,6 +199,9 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             this.save(bpCompany);
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw new BusinessException(409, "同じ正規化名称の仮BP会社が既に存在します");
+        }
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.bpCompany(null, bpCompany);
         }
         return bpCompany;
     }
@@ -393,6 +400,9 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         }
         boolean wasSuspended = "SUSPENDED".equals(existing.getStatus());
         boolean wasProvisional = isProvisional(existing.getEntityType());
+        // existing は下で書き換えるため、変更前の値は別に読み直して持つ。
+        BpCompany beforeUpdate = masterHistoryRecorder != null && masterHistoryRecorder.isActive()
+                ? this.getById(existing.getId()) : null;
         applyNonNullFields(existing, bpCompany);
         // 仮BPの名称変更・仮BP化では正規化名称を同期する。同期しないと旧名称で
         // 冪等生成に一致し続け、新名称の仮BPが別に作られてしまう。
@@ -442,7 +452,11 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                     .eq(BpCompany::getId, existing.getId())
                     .set(BpCompany::getNormalizedName, null));
         }
-        return this.getById(bpCompany.getId());
+        BpCompany updatedCompany = this.getById(bpCompany.getId());
+        if (beforeUpdate != null) {
+            masterHistoryRecorder.bpCompany(beforeUpdate, updatedCompany);
+        }
+        return updatedCompany;
     }
 
     /**
@@ -556,6 +570,9 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .build();
 
         bankAccountMapper.insert(bankAccount);
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.bpBankAccount(null, bankAccount);
+        }
         return convertToBankDto(bankAccount);
     }
 
@@ -597,6 +614,14 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             // 終わりは新しい口座の有効開始日の前日。既にそれより前に終わっている
             // 口座（履歴）は触らない。却下では前の口座をそのまま残す。
             LocalDate previousValidTo = target.getValidFrom().minusDays(1);
+            List<BpBankAccount> replaced = masterHistoryRecorder != null && masterHistoryRecorder.isActive()
+                    ? bankAccountMapper.selectList(new LambdaQueryWrapper<BpBankAccount>()
+                            .eq(BpBankAccount::getBpCompanyId, target.getBpCompanyId())
+                            .eq(BpBankAccount::getApprovalStatus, "APPROVED")
+                            .ne(BpBankAccount::getId, bankAccountId)
+                            .and(w -> w.isNull(BpBankAccount::getValidTo)
+                                    .or().ge(BpBankAccount::getValidTo, target.getValidFrom())))
+                    : List.of();
             bankAccountMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpBankAccount>()
                             .eq(BpBankAccount::getBpCompanyId, target.getBpCompanyId())
@@ -605,6 +630,12 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                             .and(w -> w.isNull(BpBankAccount::getValidTo)
                                     .or().ge(BpBankAccount::getValidTo, target.getValidFrom()))
                             .set(BpBankAccount::getValidTo, previousValidTo));
+            for (BpBankAccount old : replaced) {
+                masterHistoryRecorder.bpBankAccount(old, bankAccountMapper.selectById(old.getId()));
+            }
+        }
+        if (target != null && masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.bpBankAccount(target, bankAccountMapper.selectById(bankAccountId));
         }
     }
 

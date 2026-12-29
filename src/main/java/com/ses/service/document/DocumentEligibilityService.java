@@ -62,6 +62,14 @@ public class DocumentEligibilityService {
     private final DocumentDisposalRequestMapper disposalRequestMapper;
     private final AuthorizationEpochFence fence;
 
+    /** 保存期限の判定に使う時計。直接生成する試験では未配線で、その場合は system の時計を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock;
+
+    /** 会計の資料の保存期間（10年）の下限（#1579）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlRetentionPolicy glRetentionPolicy;
+
     public DocumentEligibilityService(DocumentMapper documentMapper,
                                       DocumentDisposalRequestMapper disposalRequestMapper,
                                       AuthorizationEpochFence fence) {
@@ -121,9 +129,10 @@ public class DocumentEligibilityService {
         if (current.getRetentionUntil() == null) {
             throw BusinessException.of(400, "error.document.retentionUndetermined");
         }
-        if (current.getRetentionUntil().isAfter(LocalDate.now())) {
+        if (current.getRetentionUntil().isAfter(today())) {
             throw BusinessException.of(400, "error.document.retentionNotExpired");
         }
+        assertAccountingRetentionPassed(current);
         if (current.getStatus() == null || !DISPOSABLE_STATUSES.contains(current.getStatus())) {
             throw BusinessException.of(400, "error.document.notDisposable");
         }
@@ -206,9 +215,10 @@ public class DocumentEligibilityService {
         if (current.getRetentionUntil() == null) {
             throw BusinessException.of(400, "error.document.retentionUndetermined");
         }
-        if (current.getRetentionUntil().isAfter(LocalDate.now())) {
+        if (current.getRetentionUntil().isAfter(today())) {
             throw BusinessException.of(400, "error.document.retentionNotExpired");
         }
+        assertAccountingRetentionPassed(current);
         documentMapper.update(null, new LambdaUpdateWrapper<Document>()
                 .eq(Document::getId, anchor.documentId())
                 .eq(Document::getTenantId, anchor.tenantId())
@@ -409,6 +419,18 @@ public class DocumentEligibilityService {
         return true;
     }
 
+    /** 会計の資料は、文書種別の保存期限が過ぎていても、法定の10年が過ぎるまで廃棄させない（理由と日付を返す）。 */
+    private void assertAccountingRetentionPassed(Document document) {
+        LocalDate floor = glRetentionPolicy == null ? null : glRetentionPolicy.disposableFrom(document);
+        if (floor != null && floor.isAfter(today())) {
+            throw BusinessException.of(400, "error.document.accountingRetention", floor.toString());
+        }
+    }
+
+    private LocalDate today() {
+        return clock == null ? LocalDate.now() : LocalDate.now(clock);
+    }
+
     /**
      * 保存期限jobの廃棄候補（PENDING、申請者=システム）を1文書について登録する。jobはtransactionを持たず文書ごとに
      * 本メソッドを呼ぶため、文書ごとの短いtransactionになる（§4.3 DocumentRetentionJob）。
@@ -427,6 +449,10 @@ public class DocumentEligibilityService {
         Document current = selectForUpdate(anchor);
         if (current == null || !STATUS_CONFIRMED.equals(current.getStatus()) || flag(current.getLegalHoldFlag()) != 0
                 || current.getRetentionUntil() == null || current.getRetentionUntil().isAfter(today)) {
+            return false;
+        }
+        LocalDate accountingFloor = glRetentionPolicy == null ? null : glRetentionPolicy.disposableFrom(current);
+        if (accountingFloor != null && accountingFloor.isAfter(today)) {
             return false;
         }
         Long open = disposalRequestMapper.selectCount(new LambdaQueryWrapper<DocumentDisposalRequest>()

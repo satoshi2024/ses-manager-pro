@@ -51,6 +51,10 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
             documentServiceProvider;
 
+    /** 帳簿に関わる変更前後の記録（#1579）。会計帳簿のスイッチが OFF なら何もしない。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
     /** ロゴ・角印の現在の版番号。発行時点snapshotへ固定し、再発行で画像が変わらないようにする。 */
     private Integer imageVersionNo(Long documentId) {
         if (documentId == null || documentServiceProvider == null) {
@@ -195,6 +199,10 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
                         ? account.getFreeeWalletableId() : existingAccount.getFreeeWalletableId());
                 account.setDeletedFlag(0);
                 issuerBankAccountMapper.updateById(account);
+                if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+                    masterHistoryRecorder.issuerBankAccount(existingAccount,
+                            issuerBankAccountMapper.selectById(account.getId()));
+                }
             } else {
                 account.setId(null);
                 account.setLegalEntityId(profile.getLegalEntityId());
@@ -204,14 +212,24 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
                     account.setDepositSource("FREEE");
                 }
                 issuerBankAccountMapper.insert(account);
+                if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+                    masterHistoryRecorder.issuerBankAccount(null, account);
+                }
             }
         }
         for (IssuerBankAccount old : existingAccounts) {
             if (!retainedIds.contains(old.getId())) {
                 issuerBankAccountMapper.deleteById(old.getId());
+                if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+                    masterHistoryRecorder.issuerBankAccount(old, null);
+                }
             }
         }
-        return issuerProfileMapper.selectById(profile.getId());
+        IssuerProfile savedProfile = issuerProfileMapper.selectById(profile.getId());
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.issuerProfile(existing, savedProfile);
+        }
+        return savedProfile;
     }
 
     /** ロゴ・角印の容量上限。帳票描画側（IssuerImageLoader）の読込上限と同値に揃える。 */

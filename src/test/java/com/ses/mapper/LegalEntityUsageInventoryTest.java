@@ -42,7 +42,7 @@ class LegalEntityUsageInventoryTest {
             Map.entry("t_bp_order_number_sequence", "BP注文書番号の発行法人×年連番の採番状態（tenant×法人×年）で業務記録ではない。"
                     + "法人未設定は legal_entity_id=0 の sentinel のため数えると付け替えが永久に止まる。"
                     + "元の注文書 t_bp_order を数え、付け替え後は ensureRow が既存番号の最大へ追随して衝突しない"),
-            Map.entry("m_gl_master_history", "親マスタ（m_gl_setting / t_gl_period / m_gl_account）を数える追記専用履歴"),
+            Map.entry("m_gl_master_history", "親マスタ（m_gl_setting / t_gl_period / m_gl_account / m_customer / t_issuer_profile など）を数える追記専用履歴"),
             Map.entry("t_gl_period_sequence", "仕訳番号の採番カウンタ。親の t_gl_period を数える"),
             Map.entry("t_gl_period_event", "親の t_gl_period / t_gl_period_month を数える追記専用履歴"),
             Map.entry("t_gl_recurring_draft_log", "毎月下書き生成の重複防止記録。親の t_gl_draft / m_gl_template を数える"));

@@ -179,6 +179,10 @@ public class BpMigrationServiceImpl implements BpMigrationService {
         }
     }
 
+    /** 帳簿に関わる変更前後の記録（#1579）。会計帳簿のスイッチが OFF なら何もしない。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
     private BpCompany findOrCreateProvisionalCompany(String rawName) {
         String norm = normalizeName(rawName);
         LambdaQueryWrapper<BpCompany> normalizedWrapper = new LambdaQueryWrapper<>();
@@ -204,6 +208,9 @@ public class BpMigrationServiceImpl implements BpMigrationService {
                 .status("ACTIVE")
                 .build();
         bpCompanyMapper.insert(provisional);
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.bpCompany(null, provisional);
+        }
         return provisional;
     }
 

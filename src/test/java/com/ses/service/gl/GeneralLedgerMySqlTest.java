@@ -84,6 +84,8 @@ class GeneralLedgerMySqlTest {
     @Autowired private GlAutoPostingService autoPostingService;
     @Autowired private GlPeriodClosingService closingService;
     @Autowired private GlYearEndService yearEndService;
+    @Autowired private GlBookService bookService;
+    @Autowired private com.ses.service.gl.audit.GlAuditExportService auditExportService;
     @Autowired private MonthlyClosingService monthlyClosingService;
     @Autowired private MonthlyClosingMapper monthlyClosingMapper;
     @Autowired private GlPeriodMonthMapper periodMonthMapper;
@@ -644,6 +646,167 @@ class GeneralLedgerMySqlTest {
 
         StatementsBundleView v2 = yearEndService.finalizeAndCarryForward(fin);
         assertThat(v2.getVersionNo()).isEqualTo(2);
+    }
+
+    @Test
+    void stage5_期の確定がcommitされると帳簿一式が文書台帳へ保存され再確定で新しい保存ができる() throws Exception {
+        Long entity = 9203L;
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, 'GL-M3', 'MySQL保存テスト法人', '事業部', '2020-01-01', '有効', 0)", entity);
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(entity);
+        s.setEffectiveFrom(LocalDate.of(2027, 2, 1));
+        s.setBookkeepingStartDate(LocalDate.of(2027, 2, 1));
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod("EXCLUSIVE");
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setNormalBusinessCycleMonths(2);
+        foundationService.saveSetting(s);
+        foundationService.initializeDefaultAccounts(entity);
+        PeriodSaveRequest pReq = new PeriodSaveRequest();
+        pReq.setLegalEntityId(entity);
+        pReq.setPeriodNumber(1);
+        pReq.setName("第1期");
+        pReq.setStartDate(LocalDate.of(2027, 2, 1));
+        pReq.setEndDate(LocalDate.of(2027, 2, 28));
+        Long periodId = foundationService.createPeriod(pReq).getId();
+        Map<String, AccountView> ac = foundationService.listAccounts(entity, true).stream()
+                .collect(Collectors.toMap(AccountView::getCode, a -> a));
+        DraftSaveRequest dr = new DraftSaveRequest();
+        dr.setLegalEntityId(entity);
+        dr.setTransactionDate(LocalDate.of(2027, 2, 15));
+        dr.setEntryType("NORMAL");
+        dr.setSummary("MySQL保存売上");
+        LineRequest d = new LineRequest();
+        d.setSide("DEBIT");
+        d.setAccountId(ac.get("1120").getId());
+        d.setAmount(new BigDecimal("70000"));
+        LineRequest c = new LineRequest();
+        c.setSide("CREDIT");
+        c.setAccountId(ac.get("4110").getId());
+        c.setAmount(new BigDecimal("70000"));
+        c.setTaxCode("OUT_OF_SCOPE");
+        dr.setLines(List.of(d, c));
+        entryService.postDirect(dr);
+        MonthlyClosing biz = new MonthlyClosing();
+        biz.setTenantId("default");
+        biz.setWorkMonth("2027-02");
+        biz.setConfirmedBy(1L);
+        biz.setConfirmedAt(LocalDateTime.now());
+        biz.setVersion(0);
+        monthlyClosingMapper.insert(biz);
+        MonthCloseRequest mc = new MonthCloseRequest();
+        mc.setLegalEntityId(entity);
+        mc.setWorkMonth("2027-02");
+        closingService.closeMonth(mc);
+
+        FinalizePeriodRequest fin = new FinalizePeriodRequest();
+        fin.setLegalEntityId(entity);
+        fin.setPeriodId(periodId);
+        fin.setReason("MySQL保存テスト確定");
+        yearEndService.finalizeAndCarryForward(fin);
+
+        var first = auditExportService.overview(entity).getPeriods().get(0).getArchive();
+        assertThat(first).as("確定のcommitの後に自動で保存される").isNotNull();
+        // 売上70,000と、損益振替70,000
+        assertThat(first.getEntryCount()).isEqualTo(2);
+        assertThat(first.getTotalDebit()).isEqualByComparingTo("140000");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT CONCAT(document_type, '/', status, '/', retention_until, '/', legal_entity_id) FROM t_document WHERE id = ?",
+                String.class, first.getDocumentId()))
+                .startsWith("GL_PERIOD_ARCHIVE/CONFIRMED/").endsWith("/" + entity);
+        java.time.LocalDate retentionUntil = jdbcTemplate.queryForObject(
+                "SELECT retention_until FROM t_document WHERE id = ?", java.time.LocalDate.class, first.getDocumentId());
+        assertThat(retentionUntil).isAfterOrEqualTo(LocalDate.of(2037, 5, 1));
+        byte[] zip;
+        try (var in = auditExportService.openArchive(auditExportService.requireArchive(first.getId()))) {
+            zip = in.readAllBytes();
+        }
+        assertThat(java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(zip))).isEqualTo(first.getFileSha256());
+        // 同じ確定の保存は1つだけ
+        assertThat(auditExportService.archive(periodId).getId()).isEqualTo(first.getId());
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE t_gl_audit_export SET entry_count = 0 WHERE id = ?", first.getId()))
+                .hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbcTemplate.update("DELETE FROM t_gl_audit_export WHERE id = ?", first.getId()))
+                .hasMessageContaining("append-only");
+
+        // 再開して確定し直すと、前の保存を残したまま新しい保存ができる
+        closingService.reopenPeriod(periodId, "MySQL保存テスト再開");
+        assertThat(auditExportService.overview(entity).getPeriods()).isEmpty();
+        yearEndService.finalizeAndCarryForward(fin);
+        var second = auditExportService.overview(entity).getPeriods().get(0).getArchive();
+        assertThat(second.getId()).isNotEqualTo(first.getId());
+        assertThat(second.getDocumentId()).isNotEqualTo(first.getDocumentId());
+        assertThat(auditExportService.overview(entity).getExports()).hasSize(2);
+    }
+
+    @Test
+    void stage5_マスタ履歴のV295で足した対象を保存でき知らない対象は拒否する() {
+        for (String type : List.of("CUSTOMER", "BP_COMPANY", "LEGAL_ENTITY", "ISSUER_BANK_ACCOUNT", "BP_BANK_ACCOUNT",
+                "FIXED_ASSET", "TEMPLATE")) {
+            assertThat(insertHistory(type)).as(type).isEqualTo(1);
+        }
+        assertThatThrownBy(() -> insertHistory("UNKNOWN")).hasMessageContaining("chk_gl_master_history_type");
+    }
+
+    private int insertHistory(String type) {
+        return jdbcTemplate.update("INSERT INTO m_gl_master_history (tenant_id, legal_entity_id, master_type, master_id, "
+                + "operation, after_json, changed_at) VALUES ('default', NULL, ?, 1, 'CREATE', '{}', NOW(3))", type);
+    }
+
+    @Test
+    void 仕訳5万件の期の試算表を3秒以内に出せる() {
+        Long entity = 9204L;
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, 'GL-M4', 'MySQL性能テスト法人', '事業部', '2020-01-01', '有効', 0)", entity);
+        foundationService.initializeDefaultAccounts(entity);
+        PeriodSaveRequest pReq = new PeriodSaveRequest();
+        pReq.setLegalEntityId(entity);
+        pReq.setPeriodNumber(1);
+        pReq.setName("第1期");
+        pReq.setStartDate(LocalDate.of(2025, 1, 1));
+        pReq.setEndDate(LocalDate.of(2025, 12, 31));
+        Long periodId = foundationService.createPeriod(pReq).getId();
+        String numbers = "(SELECT a.d + b.d * 10 + c.d * 100 + e.d * 1000 + f.d * 10000 + 1 AS n FROM "
+                + java.util.stream.Stream.of("a", "b", "c", "e").map(x -> "(SELECT 0 d" + " UNION ALL SELECT 1 UNION ALL SELECT 2"
+                + " UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7"
+                + " UNION ALL SELECT 8 UNION ALL SELECT 9) " + x).collect(Collectors.joining(" CROSS JOIN "))
+                + " CROSS JOIN (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4) f) s";
+        assertThat(jdbcTemplate.update("INSERT INTO t_gl_entry (tenant_id, legal_entity_id, period_id, entry_number, "
+                + "transaction_date, summary, entry_type, total_debit, total_credit) "
+                + "SELECT 'default', ?, ?, n, DATE_ADD('2025-01-01', INTERVAL MOD(n, 365) DAY), CONCAT('性能', n), 'NORMAL', 1000 + n, 1000 + n "
+                + "FROM " + numbers, entity, periodId)).isEqualTo(50_000);
+        // 1件に借方・貸方の2行。科目は10個の費用と預金に散らす
+        for (String side : List.of("DEBIT", "CREDIT")) {
+            boolean debit = "DEBIT".equals(side);
+            assertThat(jdbcTemplate.update("INSERT INTO t_gl_line (tenant_id, entry_id, line_no, side, account_id, account_code, "
+                    + "account_name, account_category, display_section, normal_balance, subledger_type, amount) "
+                    + "SELECT 'default', e.id, " + (debit ? 1 : 2) + ", '" + side + "', a.id, a.code, a.name, a.category, a.display_section, "
+                    + "a.normal_balance, a.subledger_type, e.total_debit FROM t_gl_entry e INNER JOIN "
+                    + "(SELECT x.*, ROW_NUMBER() OVER (ORDER BY x.code) - 1 AS rn FROM m_gl_account x WHERE x.legal_entity_id = ? AND "
+                    + (debit ? "x.category = 'EXPENSE'" : "x.code = '1120'") + ") a ON a.rn = "
+                    + (debit ? "MOD(e.entry_number, 10)" : "0") + " WHERE e.legal_entity_id = ?", entity, entity)).isEqualTo(50_000);
+        }
+        jdbcTemplate.execute("ANALYZE TABLE t_gl_entry, t_gl_line");
+        LocalDate from = LocalDate.of(2025, 1, 1);
+        LocalDate to = LocalDate.of(2025, 12, 31);
+        bookService.getTrialBalance(entity, from, from, true);
+
+        long started = System.nanoTime();
+        var trial = bookService.getTrialBalance(entity, from, to, true);
+        long millis = (System.nanoTime() - started) / 1_000_000;
+        System.out.println("[性能] 仕訳50,000件の試算表: " + millis + "ms");
+
+        // 1000 × 50,000 + 1..50,000 の合計
+        assertThat(trial.getSumPeriodDebit()).isEqualByComparingTo("1300025000");
+        assertThat(trial.getSumPeriodCredit()).isEqualByComparingTo("1300025000");
+        assertThat(millis).as("試算表の時間(ms)").isLessThan(3_000);
     }
 
     private DraftSaveRequest req(LocalDate date, String summary, String amount) {

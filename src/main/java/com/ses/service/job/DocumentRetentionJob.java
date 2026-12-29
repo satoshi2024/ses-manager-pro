@@ -47,6 +47,10 @@ public class DocumentRetentionJob {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.DocumentService documentService;
 
+    /** 保存期限の判定に使う時計。直接生成する試験では未配線で、その場合は system の時計を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock;
+
     /** 生成済みなのに下書きのまま残り得る法定文書と、期限未確定を補う対象。 */
     private static final List<String> RETENTION_BACKFILL_TYPES = List.of(
             "INVOICE_OUT", "CONTRACT", "QUOTATION", "WORK_REPORT",
@@ -64,7 +68,7 @@ public class DocumentRetentionJob {
 
         backfillRetention();
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = clock == null ? LocalDate.now() : LocalDate.now(clock);
 
         List<Document> expiredDocs = documentMapper.selectList(new LambdaQueryWrapper<Document>()
                 .le(Document::getRetentionUntil, today)

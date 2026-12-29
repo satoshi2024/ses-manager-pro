@@ -6,6 +6,7 @@ import com.ses.entity.gl.GlLine;
 import com.ses.entity.gl.GlMasterHistory;
 import com.ses.entity.gl.GlPeriodEvent;
 import com.ses.entity.gl.GlStatement;
+import com.ses.mapper.gl.GlAuditExportMapper;
 import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlLineMapper;
 import com.ses.mapper.gl.GlMasterHistoryMapper;
@@ -31,14 +32,20 @@ class GlMapperImmutabilityTest {
     @Autowired private GlLineMapper lineMapper;
     @Autowired private GlPeriodEventMapper eventMapper;
     @Autowired private GlStatementMapper statementMapper;
+    @Autowired private GlAuditExportMapper auditExportMapper;
 
     @Test
-    void 追記専用5mapperはAppendOnlyMapperを継承し更新と削除を拒否する() {
+    void 追記専用mapperはAppendOnlyMapperを継承し更新と削除を拒否する() {
         assertThat(historyMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThat(entryMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThat(lineMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThat(eventMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThat(statementMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThat(auditExportMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThatThrownBy(() -> auditExportMapper.updateById(new com.ses.entity.gl.GlAuditExport()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> auditExportMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
 
         assertThatThrownBy(() -> historyMapper.updateById(new GlMasterHistory()))
                 .isInstanceOf(UnsupportedOperationException.class);

@@ -188,6 +188,17 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         return toAssetViews(tenantId, asset.getLegalEntityId(), List.of(asset)).get(0);
     }
 
+    /** 固定資産台帳の訂正・削除の履歴（#1579）。直接生成する試験では未配線。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
+    /** {@code before} が null なら登録。変更後は保存した行を読み直して残す。 */
+    private void recordAssetHistory(GlFixedAsset before, Long assetId) {
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.fixedAsset(before, assetMapper.selectById(assetId));
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public FixedAssetView createAsset(FixedAssetSaveRequest req) {
@@ -217,6 +228,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         } catch (DuplicateKeyException ex) {
             throw BusinessException.of(409, "error.gl.fixedAsset.duplicateCode");
         }
+        recordAssetHistory(null, entity.getId());
         return toAssetViews(tenantId, entityId, List.of(entity)).get(0);
     }
 
@@ -264,6 +276,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 throw BusinessException.of(409, "error.gl.fixedAsset.duplicateCode");
             }
         }
+        GlFixedAsset before = assetMapper.selectById(id);
         applyAssetFields(target, req);
         target.setUpdatedBy(scopeService.currentUserId());
         int updated = assetMapper.update(null, new UpdateWrapper<GlFixedAsset>()
@@ -295,6 +308,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        recordAssetHistory(before, id);
         GlFixedAsset reloaded = assetMapper.selectById(id);
         return toAssetViews(tenantId, entityId, List.of(reloaded)).get(0);
     }
@@ -312,6 +326,9 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             throw BusinessException.of(409, "error.gl.fixedAsset.hasHistoryCannotDelete");
         }
         assetMapper.deleteById(id);
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.fixedAsset(target, null);
+        }
     }
 
     private void validateAssetRequest(String tenantId, Long entityId, FixedAssetSaveRequest req, Long excludeId) {
@@ -1557,7 +1574,9 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             }
             disposed.setDisposalEntryId(entry.getId());
             disposed.setStatus("SALE".equals(disposed.getDisposalType()) ? "SOLD" : "RETIRED");
+            GlFixedAsset beforeDisposal = assetMapper.selectById(disposed.getId());
             assetMapper.updateById(disposed);
+            recordAssetHistory(beforeDisposal, disposed.getId());
         }
         // 前払費用振替下書き確定
         GlDeferralScheduleLine dLine = deferralLineMapper.selectOne(new LambdaQueryWrapper<GlDeferralScheduleLine>()
@@ -1640,6 +1659,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     .set("sale_tax_code", null)
                     .set("sale_tax_amount", null)
                     .setSql("version = version + 1"));
+            recordAssetHistory(disposed, disposed.getId());
         }
         GlDeferralScheduleLine dLine = deferralLineMapper.selectOne(new LambdaQueryWrapper<GlDeferralScheduleLine>()
                 .eq(GlDeferralScheduleLine::getTenantId, tenantId)
