@@ -70,6 +70,22 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** 銀行明細CSVの取込元（#1573。テストslice互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CsvBankDepositSource csvBankDepositSource;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.BankStatementLineMapper bankStatementLineMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.BankStatementLineLinkMapper bankStatementLineLinkMapper;
+
     /** 消込候補の法人範囲（請求書詳細と同じ。#1537）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -126,6 +142,36 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
 
     @Override
     public ReconciliationFetchResultDto fetchAndReconcile(LocalDate from, LocalDate to) {
+        return fetchAndReconcile(from, to, null);
+    }
+
+    @Override
+    public java.util.List<com.ses.dto.reconciliation.DepositAccountOptionDto> listDepositAccounts() {
+        Long legalEntityId = resolveLegalEntityId();
+        if (issuerBankAccountMapper == null || legalEntityId == null) {
+            return java.util.List.of();
+        }
+        return issuerBankAccountMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.IssuerBankAccount>()
+                                .eq(com.ses.entity.IssuerBankAccount::getLegalEntityId, legalEntityId)
+                                .orderByAsc(com.ses.entity.IssuerBankAccount::getSortOrder)
+                                .orderByAsc(com.ses.entity.IssuerBankAccount::getId))
+                .stream()
+                .map(account -> {
+                    var dto = new com.ses.dto.reconciliation.DepositAccountOptionDto();
+                    dto.setBankAccountId(account.getId());
+                    dto.setLabel((account.getBankName() == null ? "" : account.getBankName())
+                            + (account.getBranchName() == null ? "" : " " + account.getBranchName())
+                            + (account.getAccountNumber() == null ? "" : " " + account.getAccountNumber()));
+                    dto.setDepositSource(account.getDepositSource() == null
+                            ? "FREEE" : account.getDepositSource());
+                    return dto;
+                })
+                .toList();
+    }
+
+    @Override
+    public ReconciliationFetchResultDto fetchAndReconcile(LocalDate from, LocalDate to, Long bankAccountId) {
         LocalDate resolvedTo = to != null ? to : LocalDate.now();
         LocalDate resolvedFrom = from != null ? from : resolvedTo.minusDays(30);
         if (resolvedFrom.isAfter(resolvedTo)) {
@@ -136,7 +182,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         Long legalEntityId = resolveLegalEntityId();
         boolean restricted = depositRestricted(legalEntityId);
 
-        List<BankDepositDto> fetched = bankDepositSource.fetch(resolvedFrom, resolvedTo);
+        List<BankDepositDto> fetched = fetchFromSelectedSource(resolvedFrom, resolvedTo, bankAccountId, legalEntityId);
 
         List<BankDepositDto> newlyPersisted = new ArrayList<>();
         for (BankDepositDto d : fetched) {
@@ -173,11 +219,57 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 autoMatchedCount, listPending().size());
     }
 
+    /**
+     * 口座の取込元（freee/CSV）で取得経路を切り替える（#1573）。
+     * 口座未指定の従来取得は、CSV取込元の口座がある法人では同じ入金が2回出るため、
+     * 会計帳簿スイッチONのときだけ口座選択を求める（OFFの間は従来動作を変えない）。
+     */
+    private List<BankDepositDto> fetchFromSelectedSource(LocalDate from, LocalDate to,
+                                                         Long bankAccountId, Long legalEntityId) {
+        if (bankAccountId == null) {
+            if (generalLedgerProperties != null && generalLedgerProperties.isEnabled()
+                    && issuerBankAccountMapper != null && legalEntityId != null) {
+                Long csvAccounts = issuerBankAccountMapper.selectCount(
+                        new LambdaQueryWrapper<com.ses.entity.IssuerBankAccount>()
+                                .eq(com.ses.entity.IssuerBankAccount::getLegalEntityId, legalEntityId)
+                                .eq(com.ses.entity.IssuerBankAccount::getDepositSource, "CSV"));
+                if (csvAccounts != null && csvAccounts > 0) {
+                    throw BusinessException.of(400, "error.reconciliation.accountSelectionRequired");
+                }
+            }
+            return bankDepositSource.fetch(from, to);
+        }
+        if (issuerBankAccountMapper == null) {
+            throw BusinessException.of(400, "error.reconciliation.accountSelectionRequired");
+        }
+        com.ses.entity.IssuerBankAccount account = issuerBankAccountMapper.selectById(bankAccountId);
+        if (account == null || Integer.valueOf(1).equals(account.getDeletedFlag())
+                || (legalEntityId != null && !legalEntityId.equals(account.getLegalEntityId()))) {
+            throw BusinessException.of(404, "error.gl.bank.accountNotFound");
+        }
+        if ("CSV".equals(account.getDepositSource())) {
+            if (csvBankDepositSource == null) {
+                throw BusinessException.of(400, "error.reconciliation.csvAccountRequired");
+            }
+            return csvBankDepositSource.fetch(from, to, bankAccountId);
+        }
+        return bankDepositSource.fetch(from, to, bankAccountId);
+    }
+
     private boolean persistIfNew(BankDepositDto d) {
-        if (d.getFreeeDepositId() == null || d.getFreeeDepositId().isBlank()) {
+        boolean csv = "CSV".equals(d.getSourceType());
+        if (csv && d.getStatementLineId() == null) {
+            return false;
+        }
+        if (!csv && (d.getFreeeDepositId() == null || d.getFreeeDepositId().isBlank())) {
             return false;
         }
         BankDeposit entity = new BankDeposit();
+        entity.setSourceType(csv ? "CSV" : "FREEE");
+        entity.setTenantId(d.getTenantId());
+        entity.setLegalEntityId(d.getLegalEntityId());
+        entity.setBankAccountId(d.getBankAccountId());
+        entity.setStatementLineId(d.getStatementLineId());
         entity.setFreeeDepositId(d.getFreeeDepositId());
         entity.setDepositDate(d.getDepositDate());
         entity.setAmount(d.getAmount() != null ? d.getAmount() : BigDecimal.ZERO);
@@ -187,7 +279,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             bankDepositMapper.insert(entity);
             return true;
         } catch (DuplicateKeyException e) {
-            // 既存の freee_deposit_id（再取得時の重複）。冪等に無視する。
+            // 既存の freee_deposit_id / statement_line_id（再取得時の重複）。冪等に無視する。
             return false;
         }
     }
@@ -316,11 +408,14 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             }
         }
 
+        boolean csvDeposit = "CSV".equals(deposit.getSourceType());
         InvoicePaymentCreateRequest request = new InvoicePaymentCreateRequest();
         request.setPaidDate(deposit.getDepositDate());
         request.setAmount(deposit.getAmount());
         request.setFee(BigDecimal.ZERO);
-        request.setRemarks("入金消込(freee) 振込名義: " + (deposit.getPayerName() != null ? deposit.getPayerName() : ""));
+        request.setBankAccountId(deposit.getBankAccountId());
+        request.setRemarks((csvDeposit ? "入金消込(銀行明細CSV) 摘要: " : "入金消込(freee) 振込名義: ")
+                + (deposit.getPayerName() != null ? deposit.getPayerName() : ""));
 
         // 範囲外の請求書への消込は addPayment の組織scope検査（対象月時点）が404で拒否する（#638）。
         InvoicePaymentResponse payment = invoiceService.addPayment(invoiceId, request);
@@ -339,9 +434,12 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         // freee側でも同じ口座明細で取引を消込む（反映しないと月次照合で入金が INTERNAL_ONLY のまま残り締められない）。
         // 外部APIは呼ばず、同じトランザクションで反映ジョブを登録する（入金消込が確定したときだけ送られる）。
         // 登録は savepoint（NESTED）で行う。登録の失敗・競合でSESの消込を巻き戻さない（反映は要対応として残す）
+        if (csvDeposit) {
+            markStatementLinePosted(deposit, payment.getId());
+        }
         com.ses.service.accounting.SalesInvoiceIntegrationService sync =
                 salesInvoiceIntegration == null ? null : salesInvoiceIntegration.getIfAvailable();
-        if (sync != null) {
+        if (!csvDeposit && sync != null) {
             try {
                 sync.enqueueDepositReconcile(depositId, deposit.getFreeeDepositId(), invoiceId, payment.getId(),
                         deposit.getAmount());
@@ -349,6 +447,40 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 log.warn("freeeへの入金消込の反映ジョブを登録できませんでした（SESの消込は確定・要対応）: depositId={} invoiceId={} error_code=DEPOSIT_RECONCILE_ENQUEUE_FAILED exceptionClass={}",
                         depositId, invoiceId, e.getClass().getSimpleName());
                 recordEnqueueFailure(depositId);
+            }
+        }
+    }
+
+    /** CSV由来の入金を消し込んだら、銀行明細行も仕訳済にして対応づける（#1573）。 */
+    private void markStatementLinePosted(BankDeposit deposit, Long paymentId) {
+        if (bankStatementLineMapper == null || deposit.getStatementLineId() == null) {
+            return;
+        }
+        bankStatementLineMapper.update(null,
+                new UpdateWrapper<com.ses.entity.gl.BankStatementLine>()
+                        .eq("id", deposit.getStatementLineId())
+                        .eq("status", com.ses.entity.gl.BankStatementLine.UNPROCESSED)
+                        .set("status", com.ses.entity.gl.BankStatementLine.POSTED)
+                        .setSql("version = version + 1"));
+        if (bankStatementLineLinkMapper != null) {
+            com.ses.entity.gl.BankStatementLine line =
+                    bankStatementLineMapper.selectById(deposit.getStatementLineId());
+            if (line != null) {
+                com.ses.entity.gl.BankStatementLineLink link =
+                        new com.ses.entity.gl.BankStatementLineLink();
+                link.setTenantId(line.getTenantId());
+                link.setLegalEntityId(line.getLegalEntityId());
+                link.setLineId(line.getId());
+                link.setLinkType(com.ses.entity.gl.BankStatementLineLink.INVOICE_PAYMENT);
+                link.setTargetId(paymentId);
+                link.setAmount(deposit.getAmount());
+                link.setFeeAmount(BigDecimal.ZERO);
+                link.setCreatedAt(java.time.LocalDateTime.now());
+                try {
+                    bankStatementLineLinkMapper.insert(link);
+                } catch (DuplicateKeyException ignored) {
+                    // 対応づけ済み（冪等）
+                }
             }
         }
     }
@@ -371,7 +503,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 .toList();
     }
 
-    static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv) {
+    public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv) {
         boolean amountMatch = inv.getBalance() != null && deposit.getAmount() != null
                 && inv.getBalance().compareTo(deposit.getAmount()) == 0;
         boolean nameMatch = isNameMatch(inv.getCustomerName(), deposit.getPayerName())
@@ -401,7 +533,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     }
 
     /** 顧客名と振込名義の正規化一致判定（法人格表記・空白を除去した部分一致）。 */
-    static boolean isNameMatch(String customerName, String payerName) {
+    public static boolean isNameMatch(String customerName, String payerName) {
         String a = normalizeName(customerName);
         String b = normalizeName(payerName);
         if (a.isEmpty() || b.isEmpty()) {
@@ -430,7 +562,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
      * （例「ｶ)ｻﾝﾌﾟﾙｼﾖｳｼﾞ」）のため、両方を同じ表記へ正規化して比べる。完全一致、または短い方が
      * {@value #KANA_PARTIAL_MIN_LENGTH} 文字以上の部分一致を一致とする。
      */
-    static boolean isKanaNameMatch(String customerKana, String payerName) {
+    public static boolean isKanaNameMatch(String customerKana, String payerName) {
         String a = normalizeKana(customerKana);
         String b = normalizeKana(payerName);
         if (a.isEmpty() || b.isEmpty() || !isKatakanaOnly(a) || !isKatakanaOnly(b)) {
@@ -448,7 +580,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
      * カナ表記の正規化: NFKC（半角カナ→全角・濁点合成）、ひらがな→カタカナ、小書き文字→大文字
      * （銀行は「ショウ」を「シヨウ」と表記する）、長音・ハイフン・空白・記号の除去、法人略号と法人格の除去。
      */
-    static String normalizeKana(String s) {
+    public static String normalizeKana(String s) {
         if (s == null || s.isBlank()) {
             return "";
         }

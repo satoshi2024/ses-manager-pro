@@ -29,6 +29,16 @@ public class GlPageController {
         return "general-ledger/books";
     }
 
+    @GetMapping("/bank-statements")
+    public String bankStatements() {
+        return "general-ledger/bank-statements";
+    }
+
+    @GetMapping("/comparison")
+    public String comparison() {
+        return "general-ledger/comparison";
+    }
+
     @GetMapping("/closing")
     public String closing() {
         return "general-ledger/closing";

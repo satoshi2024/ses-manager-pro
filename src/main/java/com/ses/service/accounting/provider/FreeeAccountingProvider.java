@@ -804,6 +804,113 @@ public class FreeeAccountingProvider implements AccountingProvider {
         return options;
     }
 
+    /**
+     * 試算表（貸借対照表 trial_bs ＋ 損益計算書 trial_pl）を日付範囲で取得する（#1574）。
+     * freee API の定義どおり {@code start_date} / {@code end_date} で期間を指定し、
+     * 科目行（{@code balances} のうち {@code account_item_id} を持つ行）だけを返す
+     * （分類の合計行は科目ではないため除く）。{@code up_to_date} は応答の最上位
+     * （定義によっては報告書オブジェクト内）から読む。読み取り専用で書き込みはしない。
+     * 通信・HTTP エラーは例外として呼び出し側へ返し、CSV 取込への案内に使う
+     * （応答本文はログにも例外にも含めない）。
+     */
+    @Override
+    public CanonicalTrialBalance fetchTrialBalance(IntegrationConnection connection,
+                                                   LocalDate startDate, LocalDate endDate) {
+        IntegrationConnection authoritative = requireAuthoritativeConnection(connection);
+        Long companyId = authoritative.getExternalCompanyId();
+        List<CanonicalTrialBalance.Row> rows = new ArrayList<>();
+        boolean upToDate = true;
+        List<String> reasons = new ArrayList<>();
+        for (String[] report : new String[][]{{"BS", "trial_bs"}, {"PL", "trial_pl"}}) {
+            String url = apiBaseUrl + "/api/1/reports/" + report[1]
+                    + "?company_id=" + companyId
+                    + "&start_date=" + startDate
+                    + "&end_date=" + endDate
+                    + "&breakdown_display_type=account_item";
+            ResponseEntity<String> res;
+            try {
+                res = executeWith401Recovery(authoritative, headers -> {
+                    HttpEntity<?> entity = new HttpEntity<>(headers);
+                    return restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+                });
+            } catch (BusinessException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                // 応答本文を含む例外をそのまま外へ出さない（P1-10）
+                throw new IllegalStateException("freee trial balance fetch failed: report=" + report[1]
+                        + " error_code=" + e.getClass().getSimpleName());
+            }
+            if (!res.getStatusCode().is2xxSuccessful() || res.getBody() == null) {
+                throw new IllegalStateException("freee trial balance fetch failed: report=" + report[1]);
+            }
+            JsonNode root;
+            try {
+                root = objectMapper.readTree(res.getBody());
+            } catch (Exception e) {
+                throw new IllegalStateException("freee trial balance response is not JSON: report=" + report[1]);
+            }
+            JsonNode reportNode = root.get(report[1]);
+            if (reportNode == null || !reportNode.isObject()) {
+                throw new IllegalStateException("freee trial balance response missing " + report[1]);
+            }
+            // up_to_date は最上位が正。欠けている場合は報告書オブジェクト内を見る。
+            JsonNode upNode = root.has("up_to_date") ? root.get("up_to_date") : reportNode.get("up_to_date");
+            if (upNode == null || !upNode.isBoolean()) {
+                // 集計の新しさが分からない応答では「差なし」と判定させない（fail-closed）。
+                upToDate = false;
+                reasons.add("up_to_date_missing: 集計が最新かどうかを確認できませんでした");
+            } else if (!upNode.asBoolean()) {
+                upToDate = false;
+            }
+            JsonNode reasonNode = root.has("up_to_date_reasons")
+                    ? root.get("up_to_date_reasons") : reportNode.get("up_to_date_reasons");
+            if (reasonNode != null && reasonNode.isArray()) {
+                for (JsonNode r : reasonNode) {
+                    String code = textOrNull(r.get("code"));
+                    String message = textOrNull(r.get("message"));
+                    if (code != null || message != null) {
+                        reasons.add((code == null ? "" : code) + ": " + (message == null ? "" : message));
+                    }
+                }
+            }
+            JsonNode balances = reportNode.get("balances");
+            if (balances == null || !balances.isArray()) {
+                throw new IllegalStateException("freee trial balance response missing balances: report=" + report[1]);
+            }
+            for (JsonNode b : balances) {
+                JsonNode itemId = b.get("account_item_id");
+                if (itemId == null || itemId.isNull()) {
+                    continue; // 分類の合計行（科目ではない）
+                }
+                rows.add(CanonicalTrialBalance.Row.builder()
+                        .reportType(report[0])
+                        .accountItemId(itemId.asLong())
+                        .accountItemName(textOrNull(b.get("account_item_name")))
+                        .openingBalance(decimalOrZero(b.get("opening_balance")))
+                        .debitAmount(decimalOrZero(b.get("debit_amount")))
+                        .creditAmount(decimalOrZero(b.get("credit_amount")))
+                        .closingBalance(decimalOrZero(b.get("closing_balance")))
+                        .build());
+            }
+        }
+        return CanonicalTrialBalance.builder()
+                .upToDate(upToDate)
+                .upToDateReasons(reasons.isEmpty() ? null : String.join(" / ", reasons))
+                .rows(rows)
+                .build();
+    }
+
+    private static BigDecimal decimalOrZero(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return BigDecimal.ZERO;
+        }
+        try {
+            return new BigDecimal(node.asText().trim());
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
     private static String textOrNull(JsonNode node) {
         return node == null || node.isNull() || node.asText().isBlank() ? null : node.asText();
     }

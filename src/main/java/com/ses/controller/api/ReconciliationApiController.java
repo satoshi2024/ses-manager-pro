@@ -28,7 +28,14 @@ public class ReconciliationApiController {
             @RequestBody(required = false) ReconciliationFetchRequest request) {
         java.time.LocalDate from = request != null ? request.getFrom() : null;
         java.time.LocalDate to = request != null ? request.getTo() : null;
-        return ApiResult.success(paymentReconciliationService.fetchAndReconcile(from, to));
+        Long bankAccountId = request != null ? request.getBankAccountId() : null;
+        return ApiResult.success(paymentReconciliationService.fetchAndReconcile(from, to, bankAccountId));
+    }
+
+    /** 口座選択肢（取込元 freee/CSV つき、#1573）。 */
+    @GetMapping("/accounts")
+    public ApiResult<java.util.List<com.ses.dto.reconciliation.DepositAccountOptionDto>> accounts() {
+        return ApiResult.success(paymentReconciliationService.listDepositAccounts());
     }
 
     @GetMapping("/pending")

@@ -159,4 +159,14 @@ public interface AccountingProvider {
         return List.of();
     }
 
+    /**
+     * 試算表（貸借対照表＋損益計算書）を期間指定で取得する（#1574 月次比較）。
+     * 読み取り専用で、外部へは何も書き込まない。未対応providerは例外にする
+     * （呼び出し側は CSV 取込へ案内する）。
+     */
+    default CanonicalTrialBalance fetchTrialBalance(IntegrationConnection connection,
+                                                    LocalDate startDate, LocalDate endDate) {
+        throw new UnsupportedOperationException("trial balance fetch is not supported by this provider");
+    }
+
 }

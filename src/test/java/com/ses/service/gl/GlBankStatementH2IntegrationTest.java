@@ -1,0 +1,464 @@
+package com.ses.service.gl;
+
+import com.ses.common.exception.BusinessException;
+import com.ses.config.LoginUser;
+import com.ses.dto.gl.GlBankStatementDtos.ImportView;
+import com.ses.dto.gl.GlBankStatementDtos.LineView;
+import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
+import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
+import com.ses.dto.gl.GlBankStatementDtos.ReconciliationView;
+import com.ses.dto.gl.GlBankStatementDtos.RuleSaveRequest;
+import com.ses.dto.gl.GlFoundationDtos.PeriodSaveRequest;
+import com.ses.dto.gl.GlFoundationDtos.SettingSaveRequest;
+import com.ses.dto.reconciliation.ReconciliationFetchResultDto;
+import com.ses.entity.SysUser;
+import com.ses.service.billing.PaymentReconciliationService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.jdbc.Sql;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * #1573 銀行明細CSV取込・対応づけ・残高照合の H2 結合テスト。
+ * 公式見本の形式で、名前・口座番号・金額は架空のものを使う。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@TestPropertySource(properties = "app.general-ledger.enabled=true")
+@Sql(scripts = "/sql/permission-group-seed-h2.sql")
+class GlBankStatementH2IntegrationTest {
+
+    @Autowired private GlFoundationService foundationService;
+    @Autowired private GlBankStatementService bankService;
+    @Autowired private GlAutoPostingService autoPostingService;
+    @Autowired private PaymentReconciliationService reconciliationService;
+    @Autowired private JdbcTemplate jdbcTemplate;
+
+    private static final Long ENTITY_ID = 9401L;
+    private static final Long MAIN_ACCOUNT = 9401L;
+    private static final Long SUB_ACCOUNT = 9402L;
+
+    private static final String HEADER = String.join(",",
+            "顧客名１", "顧客名２", "顧客名３", "顧客名４", "顧客名５",
+            "店名", "店番号", "代表電話番号", "科目名", "口座番号",
+            "対象日（自）_年", "対象日（自）_月", "対象日（自）_日",
+            "対象日（至）_年", "対象日（至）_月", "対象日（至）_日",
+            "月", "日", "ご入金", "ご出金", "金種内訳", "摘要", "残高");
+
+    @BeforeEach
+    void setUp() {
+        loginAdmin();
+        cleanFixture();
+        jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                + "VALUES (?, 'GL-BANK', '銀行明細テスト法人', '事業部', '2020-01-01', '有効', 0)", ENTITY_ID);
+
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(ENTITY_ID);
+        s.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        s.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        s.setAutoPostingStartDate(LocalDate.of(2026, 1, 1));
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod("EXCLUSIVE");
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setNormalBusinessCycleMonths(2);
+        s.setSmallAmountExceptionEnabled(1);
+        foundationService.saveSetting(s);
+
+        PeriodSaveRequest p = new PeriodSaveRequest();
+        p.setLegalEntityId(ENTITY_ID);
+        p.setPeriodNumber(1);
+        p.setName("第1期");
+        p.setStartDate(LocalDate.of(2026, 1, 1));
+        p.setEndDate(LocalDate.of(2026, 12, 31));
+        foundationService.createPeriod(p);
+        foundationService.initializeDefaultAccounts(ENTITY_ID);
+
+        jdbcTemplate.update("INSERT INTO t_issuer_bank_account (id, legal_entity_id, bank_name, branch_name, branch_number, "
+                + "account_type, account_number, deposit_source, default_flag, sort_order, deleted_flag) "
+                + "VALUES (?, ?, '架空銀行', '東京営業部', '211', '普通', '7654321', 'CSV', 1, 1, 0)",
+                MAIN_ACCOUNT, ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_issuer_bank_account (id, legal_entity_id, bank_name, branch_name, branch_number, "
+                + "account_type, account_number, deposit_source, default_flag, sort_order, deleted_flag) "
+                + "VALUES (?, ?, '架空銀行', '大阪営業部', '212', '普通', '7654322', 'FREEE', 0, 2, 0)",
+                SUB_ACCOUNT, ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, company_name_kana, deleted_flag) "
+                + "VALUES (9401, 'default', ?, '架空商事株式会社', 'カクウショウジ', 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_engineer (id, tenant_id, legal_entity_id, full_name, employment_type, deleted_flag) "
+                + "VALUES (9401, 'default', ?, '架空 太郎', '正社員', 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_project (id, legal_entity_id, customer_id, project_name, deleted_flag) "
+                + "VALUES (9401, ?, 9401, '架空プロジェクト', 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_contract (id, tenant_id, legal_entity_id, customer_id, engineer_id, project_id, "
+                + "start_date, end_date, selling_price, cost_price, contract_type, deleted_flag) "
+                + "VALUES (9401, 'default', ?, 9401, 9401, 9401, '2026-04-01', '2027-03-31', 800000, 500000, '準委任', 0)",
+                ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_work_record (id, contract_id, work_month, actual_hours, billing_amount, payment_amount, status) "
+                + "VALUES (9401, 9401, '2026-09', 160, 800000, 500000, '確定')");
+    }
+
+    @AfterEach
+    void clear() {
+        try {
+            cleanFixture();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private void cleanFixture() {
+        jdbcTemplate.update("DELETE FROM t_bank_statement_line_link");
+        jdbcTemplate.update("DELETE FROM t_bank_statement_line");
+        jdbcTemplate.update("DELETE FROM t_bank_statement_import");
+        jdbcTemplate.update("DELETE FROM m_bank_rule");
+        jdbcTemplate.update("DELETE FROM t_bank_deposit");
+        jdbcTemplate.update("DELETE FROM t_gl_line");
+        jdbcTemplate.update("DELETE FROM t_gl_entry");
+        jdbcTemplate.update("DELETE FROM t_gl_auto_journal_pending");
+        jdbcTemplate.update("DELETE FROM t_gl_posting_request");
+        jdbcTemplate.update("DELETE FROM t_invoice_payment");
+        jdbcTemplate.update("DELETE FROM t_invoice_item");
+        jdbcTemplate.update("DELETE FROM t_invoice");
+        jdbcTemplate.update("DELETE FROM t_bp_payment");
+        jdbcTemplate.update("DELETE FROM t_expense_request");
+        jdbcTemplate.update("DELETE FROM t_work_record");
+        jdbcTemplate.update("DELETE FROM t_contract");
+        jdbcTemplate.update("DELETE FROM t_engineer WHERE id >= 9400");
+        jdbcTemplate.update("DELETE FROM t_project WHERE id >= 9400");
+        jdbcTemplate.update("DELETE FROM m_customer WHERE id >= 9400");
+        jdbcTemplate.update("DELETE FROM m_gl_master_history WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM m_gl_account WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM t_gl_period_event WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM t_gl_period_sequence WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM t_gl_period_month WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM t_gl_period WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM m_gl_setting WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM t_issuer_bank_account WHERE legal_entity_id = ?", ENTITY_ID);
+        jdbcTemplate.update("DELETE FROM m_organization_unit WHERE legal_entity_id = ?", ENTITY_ID);
+    }
+
+    // ---- CSV作成（見本形式・架空データ） ----
+
+    private static String row(String branch, String account, String from, String to,
+                              String month, String day, String deposit, String withdrawal,
+                              String description, String balance) {
+        String[] f = from.split("-");
+        String[] t = to.split("-");
+        List<String> cols = new ArrayList<>(List.of(
+                "", "", "", "", "架空商事　様", "東京営業部", branch, "00-0000-0000", "普通預金", account,
+                f[0], f[1], f[2], t[0], t[1], t[2],
+                month, day, quote(deposit), quote(withdrawal), "おはじめ", description, quote(balance)));
+        return String.join(",", cols);
+    }
+
+    private static String quote(String amount) {
+        return amount == null || amount.isEmpty() ? "" : "\"" + amount + "\"";
+    }
+
+    private static MockMultipartFile csvFile(String name, String... rows) {
+        String text = HEADER + "\r\n" + String.join("\r\n", rows) + "\r\n";
+        byte[] body = text.getBytes(StandardCharsets.UTF_8);
+        byte[] withBom = new byte[body.length + 3];
+        withBom[0] = (byte) 0xEF;
+        withBom[1] = (byte) 0xBB;
+        withBom[2] = (byte) 0xBF;
+        System.arraycopy(body, 0, withBom, 3, body.length);
+        return new MockMultipartFile("file", name, "text/csv", withBom);
+    }
+
+    private static String mainRow(String from, String to, String month, String day,
+                                  String deposit, String withdrawal, String description, String balance) {
+        return row("211", "7654321", from, to, month, day, deposit, withdrawal, description, balance);
+    }
+
+    private Long lineId(String direction, String amount, String txDate) {
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM t_bank_statement_line WHERE bank_account_id = ? AND direction = ? "
+                        + "AND amount = ? AND tx_date = ? ORDER BY id LIMIT 1",
+                Long.class, MAIN_ACCOUNT, direction, new BigDecimal(amount), LocalDate.parse(txDate));
+    }
+
+    private long count(String sql, Object... args) {
+        Long value = jdbcTemplate.queryForObject(sql, Long.class, args);
+        return value == null ? 0 : value;
+    }
+
+    @Test
+    void 見本取込と確認画面と重複と重なりと0件と元file再取得() throws Exception {
+        MockMultipartFile sample = csvFile("sample.csv",
+                mainRow("2026-8-21", "2026-8-31", "", "", "", "", "", "¥0"),
+                mainRow("2026-8-21", "2026-8-31", "8", "21", "¥10,000", "", "", "¥10,000"),
+                mainRow("2026-8-21", "2026-8-31", "8", "31", "", "¥10,000", "振込　トウキヨウ", "¥0"));
+
+        // 取込前の確認では何も保存しない
+        PreviewView preview = bankService.preview(MAIN_ACCOUNT, sample);
+        assertThat(preview.getLineCount()).isEqualTo(2);
+        assertThat(preview.getNewLineCount()).isEqualTo(2);
+        assertThat(preview.getOpeningBalance()).isEqualByComparingTo("0");
+        assertThat(preview.getClosingBalance()).isEqualByComparingTo("0");
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_line")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_import")).isZero();
+
+        ImportView imported = bankService.importStatement(MAIN_ACCOUNT, sample);
+        assertThat(imported.getImportedLineCount()).isEqualTo(2);
+
+        // 元fileを同じ中身で落とせる
+        byte[] original = bankService.downloadOriginal(imported.getImportId())
+                .resource().getInputStream().readAllBytes();
+        assertThat(original).isEqualTo(sample.getBytes());
+
+        // 同じfile（SHA-256）は拒む
+        assertThatThrownBy(() -> bankService.importStatement(MAIN_ACCOUNT, sample))
+                .isInstanceOf(BusinessException.class);
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_line")).isEqualTo(2);
+
+        // 1円変えたfile・別の口座のfileは1件も入らない
+        MockMultipartFile tampered = csvFile("tampered.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "5", "¥10,001", "", "", "¥10,000"));
+        assertThatThrownBy(() -> bankService.importStatement(MAIN_ACCOUNT, tampered))
+                .isInstanceOf(BusinessException.class);
+        MockMultipartFile otherAccount = csvFile("other.csv",
+                row("211", "1111111", "2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"));
+        assertThatThrownBy(() -> bankService.importStatement(MAIN_ACCOUNT, otherAccount))
+                .isInstanceOf(BusinessException.class);
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_import")).isEqualTo(1);
+
+        // 期間が重なるfile: 明細は2倍にならず、同じ日の同じ額2件は2件のまま残る
+        MockMultipartFile overlap = csvFile("overlap.csv",
+                mainRow("2026-8-25", "2026-9-10", "", "", "", "", "", "¥10,000"),
+                mainRow("2026-8-25", "2026-9-10", "8", "31", "", "¥10,000", "振込　トウキヨウ", "¥0"),
+                mainRow("2026-8-25", "2026-9-10", "9", "5", "¥30,000", "", "振込　カ）カクウショウジ", "¥30,000"),
+                mainRow("2026-8-25", "2026-9-10", "9", "5", "¥30,000", "", "振込　カ）カクウショウジ", "¥60,000"),
+                mainRow("2026-8-25", "2026-9-10", "9", "6", "", "¥145", "振込手数料", "¥59,855"));
+        ImportView overlapImported = bankService.importStatement(MAIN_ACCOUNT, overlap);
+        assertThat(overlapImported.getImportedLineCount()).isEqualTo(3);
+        assertThat(overlapImported.getDuplicateLineCount()).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_line WHERE tx_date = '2026-09-05'"))
+                .isEqualTo(2);
+
+        // 明細0件の期間も取り込め、残高照合に使える
+        MockMultipartFile empty = csvFile("empty.csv",
+                mainRow("2026-9-11", "2026-9-30", "", "", "", "", "", "¥59,855"));
+        ImportView emptyImported = bankService.importStatement(MAIN_ACCOUNT, empty);
+        assertThat(emptyImported.getLineCount()).isZero();
+        ReconciliationView rec = bankService.reconcile(MAIN_ACCOUNT, LocalDate.of(2026, 9, 30));
+        assertThat(rec.getBankBalance()).isEqualByComparingTo("59855");
+
+        // 続き残高が合わないfileは「間の明細が抜けている」として拒む
+        MockMultipartFile gap = csvFile("gap.csv",
+                mainRow("2026-10-1", "2026-10-31", "", "", "", "", "", "¥50,000"),
+                mainRow("2026-10-1", "2026-10-31", "10", "5", "¥100", "", "", "¥50,100"));
+        assertThatThrownBy(() -> bankService.importStatement(MAIN_ACCOUNT, gap))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void 入金対応づけ冪等と家賃規則と45円戻りと残高一致() {
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, due_date, invoice_type, deleted_flag) "
+                + "VALUES (9401, ?, 9401, 'INV-BANK-001', '2026-08', '送付済', 27273, 2727, 30000, "
+                + "'2026-08-31', '2026-09-30', 'NORMAL', 0)", ENTITY_ID);
+        RuleSaveRequest rule = new RuleSaveRequest();
+        rule.setLegalEntityId(ENTITY_ID);
+        rule.setDirection("WITHDRAWAL");
+        rule.setPattern("家賃");
+        rule.setAccountCode("6200");
+        bankService.saveRule(rule);
+
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("sep.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "5", "¥30,000", "", "振込　カ）カクウショウジ", "¥30,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "", "¥20,000", "家賃", "¥10,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "15", "¥45", "", "SMBC ﾌﾘｺﾐﾃｽｳﾘﾖｳﾍﾝｷﾝ202608", "¥10,045")));
+
+        List<LineView> lines = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50);
+        assertThat(lines).hasSize(3);
+        // 入金候補（金額＋名前カナ）と家賃規則候補と45円戻り候補が出る
+        assertThat(lines.stream().flatMap(l -> l.getCandidates().stream()))
+                .anySatisfy(c -> assertThat(c.getType()).isEqualTo("INVOICE"));
+        assertThat(lines.stream().flatMap(l -> l.getCandidates().stream()))
+                .anySatisfy(c -> assertThat(c.getAccountCode()).isEqualTo("6200"));
+        assertThat(lines.stream().flatMap(l -> l.getCandidates().stream()))
+                .anySatisfy(c -> {
+                    assertThat(c.getNote()).isEqualTo("FEE_REFUND");
+                    assertThat(c.getAccountCode()).isEqualTo("6180");
+                    assertThat(c.getTaxCode()).isEqualTo("PUR_RETURN_10");
+                });
+
+        // 入金: addPayment経由で入金登録と仕訳が1つずつ。もう一度押しても増えない
+        Long depositLine = lineId("DEPOSIT", "30000", "2026-09-05");
+        MatchInvoiceRequest matchInvoice = new MatchInvoiceRequest();
+        matchInvoice.setInvoiceId(9401L);
+        bankService.matchInvoice(depositLine, matchInvoice);
+        bankService.matchInvoice(depositLine, matchInvoice);
+        assertThat(count("SELECT COUNT(*) FROM t_invoice_payment WHERE invoice_id = 9401")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'INVOICE_PAYMENT'")).isEqualTo(1);
+
+        // 家賃: 規則候補の科目で仕訳
+        Long rentLine = lineId("WITHDRAWAL", "20000", "2026-09-10");
+        MatchAccountRequest rent = new MatchAccountRequest();
+        rent.setAccountCode("6200");
+        bankService.matchAccount(rentLine, rent);
+
+        // 45円戻り: 戻った日に支払手数料41＋仮払消費税等4の減額
+        Long refundLine = lineId("DEPOSIT", "45", "2026-09-15");
+        MatchAccountRequest refund = new MatchAccountRequest();
+        refund.setAccountCode("6180");
+        refund.setTaxCode("PUR_RETURN_10");
+        LineView refundView = bankService.matchAccount(refundLine, refund);
+        Long refundEntryId = refundView.getGlEntryId();
+        assertThat(refundEntryId).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT amount FROM t_gl_line WHERE entry_id = ? AND account_code = '6180' AND side = 'CREDIT'",
+                BigDecimal.class, refundEntryId)).isEqualByComparingTo("41");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT amount FROM t_gl_line WHERE entry_id = ? AND account_code = '1170' AND side = 'CREDIT'",
+                BigDecimal.class, refundEntryId)).isEqualByComparingTo("4");
+
+        // 全部処理した月で銀行残高 = 会計残高
+        ReconciliationView rec = bankService.reconcile(MAIN_ACCOUNT, LocalDate.of(2026, 9, 30));
+        assertThat(rec.getBankBalance()).isEqualByComparingTo("10045");
+        assertThat(rec.getGlBalance()).isEqualByComparingTo("10045");
+        assertThat(rec.isMatched()).isTrue();
+        assertThat(rec.getBankOnlyCount()).isZero();
+        assertThat(rec.getGlOnlyCount()).isZero();
+    }
+
+    @Test
+    void 既支払BPリンクは仕訳を増やさず未払BPと経費と手数料を複数対応できる() {
+        // 先に支払済にしたBP支払（仕訳も作成済み）
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, layer_order, payee_company_name, "
+                + "bp_company_name_snapshot, amount, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, status, paid_date, paid_bank_account_id, bank_transfer_fee, deleted_flag, version) "
+                + "VALUES (9401, 9401, 1, '架空BP株式会社', '架空BP株式会社', 50000, 5000, 55000, 1, 1, "
+                + "'支払済', '2026-09-06', ?, 0, 0, 0)", MAIN_ACCOUNT);
+        Long requestId = autoPostingService.enqueue("default", ENTITY_ID,
+                GlAutoPostingService.SRC_BP_PAYMENT, 9401L, GlAutoPostingService.EVT_BP_PAID,
+                LocalDate.of(2026, 9, 6), null, 9000L);
+        autoPostingService.dispatchRequest(requestId);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'BP_PAYMENT' "
+                + "AND source_event = 'BP_PAYMENT_PAID'")).isEqualTo(1);
+
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, layer_order, payee_company_name, "
+                + "bp_company_name_snapshot, amount, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, status, bank_transfer_fee, deleted_flag, version) "
+                + "VALUES (9402, 9401, 2, '架空BP株式会社', '架空BP株式会社', 40000, 4000, 44000, 1, 1, "
+                + "'未払', 0, 0, 0)");
+        jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, "
+                + "amount, status, deleted_flag, version) "
+                + "VALUES (9401, 9401, 'EX-9401', '2026-09-01', '立替経費', 22000, '会計連携済', 0, 0)");
+
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("sep.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥200,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "6", "", "¥55,000", "振込　カクウBP", "¥145,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "20", "", "¥66,345", "振込　カクウBP", "¥78,655")));
+
+        // 既支払BPの出金をつないでも仕訳は増えない
+        Long paidLine = lineId("WITHDRAWAL", "55000", "2026-09-06");
+        MatchPaymentsRequest paidMatch = new MatchPaymentsRequest();
+        paidMatch.setBpPaymentIds(List.of(9401L));
+        bankService.matchPayments(paidLine, paidMatch);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'BP_PAYMENT' "
+                + "AND source_event = 'BP_PAYMENT_PAID'")).isEqualTo(1);
+
+        // 未払BP＋経費＋手数料345円を1つの出金へ複数対応
+        Long multiLine = lineId("WITHDRAWAL", "66345", "2026-09-20");
+        MatchPaymentsRequest multi = new MatchPaymentsRequest();
+        multi.setBpPaymentIds(List.of(9402L));
+        multi.setExpenseIds(List.of(9401L));
+        multi.setFeeAmount(new BigDecimal("345"));
+        bankService.matchPayments(multiLine, multi);
+        bankService.matchPayments(multiLine, multi);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bp_payment WHERE id = 9402", String.class)).isEqualTo("支払済");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT bank_transfer_fee FROM t_bp_payment WHERE id = 9402", BigDecimal.class))
+                .isEqualByComparingTo("345");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_expense_request WHERE id = 9401", String.class)).isEqualTo("支払済");
+        // BP支払仕訳（手数料行つき）と経費支払仕訳が1つずつ
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'BP_PAYMENT' "
+                + "AND source_id = 9402 AND source_event = 'BP_PAYMENT_PAID'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'EXPENSE_REQUEST' "
+                + "AND source_event = 'EXPENSE_PAID'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_line l INNER JOIN t_gl_entry e ON l.entry_id = e.id "
+                + "WHERE e.source_type = 'BP_PAYMENT' AND e.source_id = 9402 AND l.account_code = '6180'"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void 口座間振替とCSV取込元の入金消込とfreee選択の遮断() {
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("main-sep.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥100,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "", "¥50,000", "振替", "¥50,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "20", "¥30,000", "", "振込　ベツノカイシヤ", "¥80,000")));
+        bankService.importStatement(SUB_ACCOUNT, csvFile("sub-sep.csv",
+                row("212", "7654322", "2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                row("212", "7654322", "2026-9-1", "2026-9-30", "9", "10", "¥50,000", "", "振替", "¥50,000")));
+
+        Long withdrawalLine = lineId("WITHDRAWAL", "50000", "2026-09-10");
+        Long depositLine = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_bank_statement_line WHERE bank_account_id = ? AND direction = 'DEPOSIT'",
+                Long.class, SUB_ACCOUNT);
+        MatchTransferRequest transfer = new MatchTransferRequest();
+        transfer.setOtherLineId(depositLine);
+        LineView view = bankService.matchTransfer(withdrawalLine, transfer);
+        bankService.matchTransfer(withdrawalLine, transfer);
+        assertThat(view.getGlEntryId()).isNotNull();
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'BANK_STATEMENT_LINE'"))
+                .isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_line WHERE status = 'POSTED'"))
+                .isEqualTo(2);
+
+        // CSV取込元の口座は入金消込画面からも取得でき、再取得で増えない
+        ReconciliationFetchResultDto fetched = reconciliationService.fetchAndReconcile(
+                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30), MAIN_ACCOUNT);
+        assertThat(fetched.getFetchedCount()).isEqualTo(1);
+        assertThat(fetched.getNewCount()).isEqualTo(1);
+        ReconciliationFetchResultDto fetchedAgain = reconciliationService.fetchAndReconcile(
+                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30), MAIN_ACCOUNT);
+        assertThat(fetchedAgain.getNewCount()).isZero();
+        assertThat(count("SELECT COUNT(*) FROM t_bank_deposit WHERE source_type = 'CSV'")).isEqualTo(1);
+
+        // CSV口座がある法人で口座未指定のfreee取得は、同じ入金が2回出ないよう遮断する
+        assertThatThrownBy(() -> reconciliationService.fetchAndReconcile(
+                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30)))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    private void loginAdmin() {
+        SysUser user = new SysUser();
+        user.setId(9000L);
+        user.setUsername("gl-bank-admin");
+        user.setRealName("管理者テスト");
+        user.setPassword("dummy");
+        user.setRole("管理者");
+        user.setStatus(1);
+        user.setTenantId("default");
+        LoginUser loginUser = new LoginUser(user,
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_管理者")),
+                "default");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(loginUser, null, loginUser.getAuthorities()));
+    }
+}

@@ -9,4 +9,6 @@ import java.time.LocalDate;
 public class ReconciliationFetchRequest {
     private LocalDate from;
     private LocalDate to;
+    /** 口座ID（#1573。口座の取込元 freee/CSV で取得経路を切り替える。省略時は従来どおり）。 */
+    private Long bankAccountId;
 }

@@ -22,6 +22,19 @@ public interface PaymentReconciliationService {
      */
     ReconciliationFetchResultDto fetchAndReconcile(LocalDate from, LocalDate to);
 
+    /**
+     * 口座を指定して取得する（#1573）。口座の取込元（freee/CSV）で取得経路を切り替える。
+     * 口座未指定は従来どおり freee から取得する。
+     */
+    default ReconciliationFetchResultDto fetchAndReconcile(LocalDate from, LocalDate to, Long bankAccountId) {
+        return fetchAndReconcile(from, to);
+    }
+
+    /** 入金消込の口座選択肢（法人の口座と取込元）。 */
+    default java.util.List<com.ses.dto.reconciliation.DepositAccountOptionDto> listDepositAccounts() {
+        return java.util.List.of();
+    }
+
     /** 未消込の入金一覧を、突合候補（信頼度順）付きで返す。 */
     List<PendingDepositDto> listPending();
 

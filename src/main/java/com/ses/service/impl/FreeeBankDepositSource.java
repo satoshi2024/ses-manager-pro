@@ -8,6 +8,7 @@ import com.ses.service.accounting.provider.FreeeAccountingProvider;
 import com.ses.service.billing.BankDepositSource;
 import com.ses.service.integration.IntegrationConnectionService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -19,6 +20,7 @@ import java.util.List;
  * <p>以前は給与（人事労務）の接続 {@code t_freee_connection} のtokenで会計APIを呼んでいた。給与と会計は
  * 別々に認可・別事業所になり得るため、会計データは会計接続から読む。売上送信と同じ全社共通接続を使う。</p>
  */
+@Primary
 @Component
 @RequiredArgsConstructor
 public class FreeeBankDepositSource implements BankDepositSource {

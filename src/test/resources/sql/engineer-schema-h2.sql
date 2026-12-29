@@ -5980,3 +5980,148 @@ CREATE TABLE IF NOT EXISTS m_gl_expense_category (
     updated_at                  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE (tenant_id, legal_entity_id, category_code)
 );
+
+-- V291（#1573）: 銀行明細CSV取込・対応づけ・摘要規則
+ALTER TABLE t_issuer_bank_account ADD COLUMN IF NOT EXISTS branch_number VARCHAR(10);
+ALTER TABLE t_issuer_bank_account ADD COLUMN IF NOT EXISTS deposit_source VARCHAR(10) NOT NULL DEFAULT 'FREEE';
+ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(100);
+ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS legal_entity_id BIGINT;
+ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS bank_account_id BIGINT;
+ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS statement_line_id BIGINT;
+ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS source_type VARCHAR(10) NOT NULL DEFAULT 'FREEE';
+ALTER TABLE t_bank_deposit ALTER COLUMN freee_deposit_id SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_bank_deposit_statement_line ON t_bank_deposit(statement_line_id);
+
+CREATE TABLE IF NOT EXISTS t_bank_statement_import (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT NOT NULL,
+    bank_account_id BIGINT NOT NULL,
+    format_code VARCHAR(40) NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    file_sha256 VARCHAR(64) NOT NULL,
+    stored_name VARCHAR(255) NOT NULL,
+    file_size BIGINT NOT NULL,
+    period_from DATE NOT NULL,
+    period_to DATE NOT NULL,
+    opening_balance DECIMAL(18,0) NOT NULL,
+    closing_balance DECIMAL(18,0) NOT NULL,
+    line_count INT NOT NULL,
+    imported_line_count INT NOT NULL,
+    duplicate_line_count INT NOT NULL,
+    imported_by BIGINT,
+    imported_at DATETIME(3) NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, bank_account_id, file_sha256)
+);
+CREATE TABLE IF NOT EXISTS t_bank_statement_line (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT NOT NULL,
+    bank_account_id BIGINT NOT NULL,
+    import_id BIGINT NOT NULL,
+    line_no INT NOT NULL,
+    tx_date DATE NOT NULL,
+    direction VARCHAR(10) NOT NULL,
+    amount DECIMAL(18,0) NOT NULL,
+    balance_after DECIMAL(18,0) NOT NULL,
+    description VARCHAR(500) NOT NULL DEFAULT '',
+    counterparty_name VARCHAR(255),
+    status VARCHAR(20) NOT NULL DEFAULT 'UNPROCESSED',
+    exclude_reason VARCHAR(500),
+    gl_entry_id BIGINT,
+    version INT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS t_bank_statement_line_link (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT NOT NULL,
+    line_id BIGINT NOT NULL,
+    link_type VARCHAR(30) NOT NULL,
+    target_id BIGINT NOT NULL,
+    amount DECIMAL(18,0) NOT NULL,
+    fee_amount DECIMAL(18,0) NOT NULL DEFAULT 0,
+    gl_entry_id BIGINT,
+    created_by BIGINT,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (line_id, link_type, target_id),
+    UNIQUE (tenant_id, link_type, target_id)
+);
+CREATE TABLE IF NOT EXISTS m_bank_rule (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT NOT NULL,
+    bank_account_id BIGINT NOT NULL DEFAULT 0,
+    direction VARCHAR(10) NOT NULL,
+    match_type VARCHAR(10) NOT NULL DEFAULT 'CONTAINS',
+    pattern VARCHAR(255) NOT NULL,
+    normalized_pattern VARCHAR(255) NOT NULL,
+    account_code VARCHAR(20) NOT NULL,
+    tax_code VARCHAR(40),
+    priority INT NOT NULL DEFAULT 100,
+    enabled TINYINT NOT NULL DEFAULT 1,
+    created_by BIGINT,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version INT NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, bank_account_id, direction, match_type, normalized_pattern)
+);
+INSERT IGNORE INTO m_gl_posting_rule
+    (tenant_id, legal_entity_id, rule_code, event_type, name, debit_account_code, credit_account_code, tax_code, date_basis, sort_order, enabled)
+VALUES
+    ('default', 0, 'BANK_STATEMENT_FEE', 'BANK_STATEMENT_LINE', '振込手数料（銀行明細）', '6180', '1120', 'PUR_10_INV', 'TX_DATE', 310, 1),
+    ('default', 0, 'BANK_FEE_REFUND', 'BANK_STATEMENT_LINE', '振込手数料の戻り（支払手数料の減額）', '1120', '6180', 'PUR_RETURN_10', 'TX_DATE', 320, 1);
+-- V290（#1574）: freee との月次比較
+CREATE TABLE IF NOT EXISTS m_gl_freee_account_mapping (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    freee_account_item_id BIGINT NULL, freee_account_name VARCHAR(200) NOT NULL, gl_account_id BIGINT NOT NULL,
+    created_by BIGINT NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by BIGINT NULL, updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version INT NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, freee_account_item_id)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_trial_snapshot (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, source VARCHAR(20) NOT NULL, up_to_date TINYINT NOT NULL DEFAULT 1,
+    up_to_date_reasons VARCHAR(1000) NULL, freee_company_id BIGINT NULL,
+    fetched_at DATETIME(3) NOT NULL, fetched_by BIGINT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_trial_row (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, snapshot_id BIGINT NOT NULL,
+    report_type VARCHAR(10) NOT NULL, freee_account_item_id BIGINT NULL, freee_account_name VARCHAR(200) NOT NULL,
+    opening_balance DECIMAL(18,0) NOT NULL DEFAULT 0, debit_amount DECIMAL(18,0) NOT NULL DEFAULT 0,
+    credit_amount DECIMAL(18,0) NOT NULL DEFAULT 0, closing_balance DECIMAL(18,0) NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_journal_import (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, source VARCHAR(20) NOT NULL DEFAULT 'CSV',
+    fetched_at DATETIME(3) NOT NULL, fetched_by BIGINT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_journal_line (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, import_id BIGINT NOT NULL,
+    line_no INT NOT NULL, transaction_date DATE NOT NULL, side VARCHAR(10) NOT NULL,
+    freee_account_item_id BIGINT NULL, freee_account_name VARCHAR(200) NOT NULL,
+    amount DECIMAL(18,0) NOT NULL, summary VARCHAR(500) NULL
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_comparison (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS',
+    agreed_at DATETIME(3) NULL, agreed_by BIGINT NULL, agreed_snapshot_id BIGINT NULL,
+    agreed_fingerprint VARCHAR(64) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), version INT NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, target_month)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_diff_reason (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, target_type VARCHAR(20) NOT NULL, target_key VARCHAR(100) NOT NULL,
+    reason_code VARCHAR(30) NOT NULL, memo VARCHAR(1000) NULL, diff_fingerprint VARCHAR(64) NOT NULL,
+    created_by BIGINT NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by BIGINT NULL, updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, legal_entity_id, target_month, target_type, target_key)
+);
