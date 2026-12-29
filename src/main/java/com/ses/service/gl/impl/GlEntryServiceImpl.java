@@ -110,6 +110,11 @@ public class GlEntryServiceImpl implements GlEntryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
 
+    /** 下書き確定・削除・取消時の連携通知（#1575 固定資産・前払費用）。循環参照を避けるため任意・遅延注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private List<com.ses.service.gl.GlDraftLifecycleListener> draftLifecycleListeners;
+
     @Override
     public List<DraftView> listDrafts(Long legalEntityId) {
         String tenantId = scopeService.requireTenantId();
@@ -206,6 +211,11 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .eq("tenant_id", tenantId)
                 .set("deleted_flag", 1)
                 .set("updated_by", scopeService.currentUserId()));
+        if (draftLifecycleListeners != null) {
+            for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                l.onDraftDeleted(tenantId, draftId);
+            }
+        }
     }
 
     @Override
@@ -271,6 +281,11 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .set("deleted_flag", 1)
                 .set("updated_by", scopeService.currentUserId()));
 
+        if (draftLifecycleListeners != null) {
+            for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                l.onDraftPosted(tenantId, draftId, entry);
+            }
+        }
         return toEntryView(tenantId, entry);
     }
 
@@ -597,6 +612,11 @@ public class GlEntryServiceImpl implements GlEntryService {
             if (glBankStatementUnlinkService != null) {
                 glBankStatementUnlinkService.releaseByReversedEntry(tenantId, original.getId(),
                         original.getSourceType(), original.getSourceId(), original.getSourceEvent());
+            }
+            if (draftLifecycleListeners != null) {
+                for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                    l.onEntryReversed(tenantId, original, reversal);
+                }
             }
             return reversal;
         } catch (DuplicateKeyException ex) {

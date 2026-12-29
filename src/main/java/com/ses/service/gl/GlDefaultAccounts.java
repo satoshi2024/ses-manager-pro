@@ -14,12 +14,24 @@ public final class GlDefaultAccounts {
     public static final String CODE_AR = "1130";
     public static final String CODE_ADVANCE_PAYMENT = "1160";
     public static final String CODE_INPUT_TAX = "1170";
+    public static final String CODE_TAX_REFUND_RECEIVABLE = "1180";
     public static final String CODE_AP = "2110";
     public static final String CODE_ACCOUNTS_PAYABLE_OTHER = "2120";
+    public static final String CODE_INCOME_TAX_PAYABLE = "2140";
+    public static final String CODE_CONSUMPTION_TAX_PAYABLE = "2150";
     public static final String CODE_SUSPENSE_RECEIPT = "2170";
     public static final String CODE_OUTPUT_TAX = "2180";
+    public static final String CODE_RETAINED_EARNINGS = "3130";
     public static final String CODE_SALES = "4110";
+    public static final String CODE_MISC_INCOME = "4220";
     public static final String CODE_OUTSOURCING = "5110";
+    public static final String CODE_TAXES_AND_DUES = "6240";
+    public static final String CODE_DEPRECIATION = "6250";
+    public static final String CODE_MISC_LOSS = "7140";
+    public static final String CODE_FIXED_ASSET_SALE_GAIN = "7210";
+    public static final String CODE_FIXED_ASSET_RETIREMENT_LOSS = "7310";
+    public static final String CODE_FIXED_ASSET_SALE_LOSS = "7320";
+    public static final String CODE_INCOME_TAX_EXPENSE = "8110";
 
     private GlDefaultAccounts() {
     }
@@ -46,6 +58,7 @@ public final class GlDefaultAccounts {
             new AccountDef("1150", "立替金", "タテカエキン", "ASSET", "CURRENT_ASSET", "DEBIT", "EMPLOYEE", null, 1150),
             new AccountDef("1160", "仮払金", "カリバライキン", "ASSET", "CURRENT_ASSET", "DEBIT", "EMPLOYEE", null, 1160),
             new AccountDef("1170", "仮払消費税等", "カリバライショウヒゼイトウ", "ASSET", "CURRENT_ASSET", "DEBIT", "NONE", null, 1170),
+            new AccountDef("1180", "未収消費税等", "ミシュウショウヒゼイトウ", "ASSET", "CURRENT_ASSET", "DEBIT", "NONE", "OUT_OF_SCOPE", 1180),
 
             // 固定資産
             new AccountDef("1210", "工具器具備品", "コウグキグビヒン", "ASSET", "FIXED_ASSET", "DEBIT", "FIXED_ASSET", "PUR_10_INV", 1210),
@@ -108,6 +121,9 @@ public final class GlDefaultAccounts {
             new AccountDef("7120", "創立費償却", "ソウリツヒショウキャク", "EXPENSE", "NON_OPERATING_EXPENSE", "DEBIT", "FIXED_ASSET", "OUT_OF_SCOPE", 7120),
             new AccountDef("7130", "開業費償却", "カイギョウヒショウキャク", "EXPENSE", "NON_OPERATING_EXPENSE", "DEBIT", "FIXED_ASSET", "OUT_OF_SCOPE", 7130),
             new AccountDef("7140", "雑損失", "ザツソンシツ", "EXPENSE", "NON_OPERATING_EXPENSE", "DEBIT", "NONE", "OUT_OF_SCOPE", 7140),
+            new AccountDef("7210", "固定資産売却益", "コテイシサンバイキャクエキ", "REVENUE", "EXTRAORDINARY_INCOME", "CREDIT", "FIXED_ASSET", "OUT_OF_SCOPE", 7210),
+            new AccountDef("7310", "固定資産除却損", "コテイシサンジョキャクソン", "EXPENSE", "EXTRAORDINARY_EXPENSE", "DEBIT", "FIXED_ASSET", "OUT_OF_SCOPE", 7310),
+            new AccountDef("7320", "固定資産売却損", "コテイシサンバイキャクソン", "EXPENSE", "EXTRAORDINARY_EXPENSE", "DEBIT", "FIXED_ASSET", "OUT_OF_SCOPE", 7320),
             new AccountDef("8110", "法人税、住民税及び事業税", "ホウジンゼイジュウミンゼイオヨビジギョウゼイ", "EXPENSE", "INCOME_TAX", "DEBIT", "NONE", "OUT_OF_SCOPE", 8110)
     );
 }

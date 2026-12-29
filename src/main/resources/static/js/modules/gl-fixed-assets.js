@@ -1,0 +1,556 @@
+/* 固定資産・減価償却・前払費用・繰延資産（AC-11 #1575） */
+$(function () {
+    'use strict';
+
+    let entityId = null;
+    let periods = [];
+    let periodId = null;
+    let accounts = [];
+    let assets = [];
+    let lastPreview = [];
+
+    const KIND_LABELS = { TANGIBLE: '有形', INTANGIBLE: '無形', DEFERRED: '繰延' };
+    const TREATMENT_LABELS = {
+        NORMAL: '通常償却',
+        LUMP_SUM_3Y: '一括償却',
+        SME_IMMEDIATE: '少額特例',
+        EXPENSE: '少額費用化',
+        DEFERRED_ARBITRARY: '繰延任意'
+    };
+    const METHOD_LABELS = {
+        DECLINING_BALANCE_200: '200%定率法',
+        STRAIGHT_LINE: '定額法',
+        LUMP_SUM_3Y: '一括償却',
+        IMMEDIATE: '即時全額',
+        ARBITRARY: '任意償却'
+    };
+    const SCOPE_LABELS = { YEAR_END: '期末一括', MONTHLY: '月次見積', DISPOSAL: '除売却' };
+    const HIST_STATUS_LABELS = { DRAFT: '下書き', POSTED: '確定済', REVERSED: '取消済' };
+
+    function labelOf(map, key) {
+        return map[key] || key || '';
+    }
+
+    function findAccountByCode(code) {
+        return accounts.find(function (a) { return a.code === code; });
+    }
+
+    function fillAccountSelect($sel, filterFn, allowEmpty) {
+        $sel.empty();
+        if (allowEmpty) $sel.append('<option value="">（なし）</option>');
+        accounts.filter(filterFn).forEach(function (a) {
+            $sel.append('<option value="' + GL.esc(a.id) + '">' + GL.esc(a.code + ' ' + a.name) + '</option>');
+        });
+    }
+
+    function loadAll() {
+        if (!entityId) return;
+        $.when(
+            GL.api('/api/general-ledger/periods?legalEntityId=' + entityId),
+            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=false'),
+            GL.api('/api/general-ledger/fixed-assets/m-assets?legalEntityId=' + entityId)
+        ).done(function (perList, acctList, mAssets) {
+            periods = perList || [];
+            accounts = acctList || [];
+            const $ps = $('#glFaPeriodSelect').empty();
+            if (periods.length === 0) {
+                $ps.append('<option value="">（会計期間未登録）</option>');
+                periodId = null;
+            } else {
+                periods.forEach(function (p) {
+                    $ps.append('<option value="' + GL.esc(p.id) + '">' + GL.esc(p.name + ' (' + p.startDate + '〜' + p.endDate + ')') + '</option>');
+                });
+                if (!periodId || !periods.some(function (p) { return String(p.id) === String(periodId); })) {
+                    periodId = periods[periods.length - 1].id;
+                }
+                $ps.val(String(periodId));
+            }
+            fillAccountSelect($('#faAccountId'), function (a) { return a.category === 'ASSET'; }, false);
+            fillAccountSelect($('#faAccumAccountId'), function (a) { return a.category === 'ASSET'; }, true);
+            fillAccountSelect($('#faExpenseAccountId'), function (a) { return a.category === 'EXPENSE'; }, false);
+            fillAccountSelect($('#dispRecvAccountId'), function (a) { return a.category === 'ASSET'; }, false);
+            fillAccountSelect($('#defPrepaidAcct'), function (a) { return a.category === 'ASSET'; }, false);
+            fillAccountSelect($('#defExpenseAcct'), function (a) { return a.category === 'EXPENSE'; }, false);
+
+            const $ma = $('#faMAssetId').empty().append('<option value="">（連携なし）</option>');
+            (mAssets || []).forEach(function (m) {
+                $ma.append('<option value="' + GL.esc(m.id) + '">' + GL.esc(m.assetTag + ' ' + m.assetName) + '</option>');
+            });
+            loadAssets();
+            loadDeferrals();
+            if (periodId) {
+                loadHistory();
+                loadReconcileAndBeppyo();
+            }
+        }).fail(GL.notifyError);
+    }
+
+    function loadAssets() {
+        GL.api('/api/general-ledger/fixed-assets?legalEntityId=' + entityId).then(function (list) {
+            assets = list || [];
+            const $b = $('#glFaListBody').empty();
+            if (assets.length === 0) {
+                $b.append('<tr><td colspan="10" class="text-center text-muted py-3">ありません</td></tr>');
+                return;
+            }
+            assets.forEach(function (a) {
+                const statusBadge = a.status === 'ACTIVE' ? '<span class="badge bg-success">稼働中</span>'
+                    : a.status === 'FULLY_DEPRECIATED' ? '<span class="badge bg-secondary">償却済</span>'
+                    : a.status === 'SOLD' ? '<span class="badge bg-info text-dark">売却済</span>'
+                    : '<span class="badge bg-dark">除却済</span>';
+                const lifeStr = a.usefulLifeYears ? (' / ' + a.usefulLifeYears + '年') : '';
+                const acts = [];
+                acts.push('<button type="button" class="btn btn-sm btn-outline-primary btn-edit-fa" data-id="' + a.id + '">編集</button>');
+                if (a.status === 'ACTIVE' && !a.disposalDraftId) {
+                    acts.push('<button type="button" class="btn btn-sm btn-outline-warning btn-dispose-fa" data-id="' + a.id + '">除却・売却</button>');
+                }
+                if (!a.hasPostedDepreciation && !a.disposalDraftId && !a.disposalEntryId) {
+                    acts.push('<button type="button" class="btn btn-sm btn-outline-danger btn-del-fa" data-id="' + a.id + '">削除</button>');
+                }
+                $b.append('<tr>'
+                    + '<td><code>' + GL.esc(a.assetCode) + '</code></td>'
+                    + '<td>' + GL.esc(a.name) + (a.mAssetTag ? ' <span class="badge bg-light text-dark">' + GL.esc(a.mAssetTag) + '</span>' : '') + '</td>'
+                    + '<td>' + GL.esc(labelOf(KIND_LABELS, a.assetKind)) + '</td>'
+                    + '<td>' + GL.esc(a.inServiceDate) + '</td>'
+                    + '<td class="text-end">¥' + GL.yen(a.acquisitionCost) + '</td>'
+                    + '<td class="text-end">¥' + GL.yen(a.accumulatedDepreciation) + '</td>'
+                    + '<td class="text-end fw-bold">¥' + GL.yen(a.currentBookValue) + '</td>'
+                    + '<td class="small">' + GL.esc(labelOf(TREATMENT_LABELS, a.depreciationTreatment)) + ' / ' + GL.esc(labelOf(METHOD_LABELS, a.depreciationMethod)) + lifeStr + '</td>'
+                    + '<td>' + statusBadge + '</td>'
+                    + '<td class="text-nowrap"><div class="btn-group btn-group-sm">' + acts.join('') + '</div></td>'
+                    + '</tr>');
+            });
+        }).fail(GL.notifyError);
+    }
+
+    function loadHistory() {
+        if (!periodId) return;
+        GL.api('/api/general-ledger/fixed-assets/depreciation/history?legalEntityId=' + entityId + '&periodId=' + periodId)
+            .then(function (list) {
+                const $b = $('#glDeprHistoryBody').empty();
+                if (!list || list.length === 0) {
+                    $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
+                    return;
+                }
+                list.forEach(function (h) {
+                    const link = h.entryId ? ('仕訳 #' + h.entryId)
+                        : (h.draftId ? ('<a href="/general-ledger/entries">下書き #' + h.draftId + '</a>') : '—');
+                    $b.append('<tr>'
+                        + '<td>' + GL.esc(h.periodName || h.periodId) + '</td>'
+                        + '<td>' + GL.esc(labelOf(SCOPE_LABELS, h.runScope) + (h.targetMonthKey && h.targetMonthKey !== h.runScope ? (' / ' + h.targetMonthKey) : '')) + '</td>'
+                        + '<td>' + GL.esc((h.assetCode || '') + ' ' + (h.assetName || '')) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(h.openingBookValue) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(h.depreciationAmount) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(h.closingBookValue) + '</td>'
+                        + '<td><span class="badge ' + (h.status === 'POSTED' ? 'bg-success' : h.status === 'DRAFT' ? 'bg-warning text-dark' : 'bg-secondary') + '">' + GL.esc(labelOf(HIST_STATUS_LABELS, h.status)) + '</span></td>'
+                        + '<td>' + link + '</td></tr>');
+                });
+            }).fail(GL.notifyError);
+    }
+
+    function loadReconcileAndBeppyo() {
+        if (!periodId) return;
+        GL.api('/api/general-ledger/fixed-assets/reconcile?legalEntityId=' + entityId + '&periodId=' + periodId)
+            .then(function (r) {
+                const $banner = $('#glFaReconcileBanner').removeClass('d-none alert-success alert-danger alert-secondary');
+                if (r.allMatched) {
+                    $banner.addClass('alert-success').html('貸借対照表との照合: <strong>一致</strong>（台帳期末簿価合計 ¥' + GL.yen(r.totalLedgerBookValue) + ' / BS残高 ¥' + GL.yen(r.totalGlBalance) + '）');
+                } else {
+                    $banner.addClass('alert-danger').html('貸借対照表との照合: <strong>差額あり</strong>（台帳期末簿価合計 ¥' + GL.yen(r.totalLedgerBookValue) + ' / BS残高 ¥' + GL.yen(r.totalGlBalance) + '）');
+                }
+                const $b = $('#glFaReconcileBody').empty();
+                if (!r.rows || r.rows.length === 0) {
+                    $b.append('<tr><td colspan="5" class="text-center text-muted py-3">ありません</td></tr>');
+                    return;
+                }
+                r.rows.forEach(function (row) {
+                    $b.append('<tr><td><code>' + GL.esc(row.accountCode) + '</code> ' + GL.esc(row.accountName) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(row.ledgerBookValue) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(row.glBalance) + '</td>'
+                        + '<td class="text-end ' + (row.matched ? '' : 'text-danger fw-bold') + '">¥' + GL.yen(row.difference) + '</td>'
+                        + '<td>' + (row.matched ? '<span class="badge bg-success">一致</span>' : '<span class="badge bg-danger">不一致</span>') + '</td></tr>');
+                });
+            }).fail(GL.notifyError);
+
+        GL.api('/api/general-ledger/fixed-assets/beppyo16-summary?legalEntityId=' + entityId + '&periodId=' + periodId)
+            .then(function (b) {
+                $('#glSmeCapSummary').html('期間: <strong>' + GL.esc(b.periodName) + '</strong>（' + b.periodMonths + 'か月） / '
+                    + '少額減価償却資産の特例 上限: <strong>¥' + GL.yen(b.smePeriodCap) + '</strong> / '
+                    + '使用済: ¥' + GL.yen(b.smeUsedInPeriod) + ' / 残り: <strong>¥' + GL.yen(b.smeRemainingCap) + '</strong>');
+                const $t = $('#glBeppyo16Body').empty();
+                (b.groups || []).forEach(function (g) {
+                    $t.append('<tr><td>' + GL.esc(g.groupLabel) + '</td>'
+                        + '<td class="text-end">' + g.assetCount + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(g.acquisitionCostTotal) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(g.openingBookValueTotal) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(g.depreciationLimitTotal) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(g.depreciationAmountTotal) + '</td>'
+                        + '<td class="text-end">¥' + GL.yen(g.closingBookValueTotal) + '</td></tr>');
+                });
+            }).fail(GL.notifyError);
+    }
+
+    function loadDeferrals() {
+        GL.api('/api/general-ledger/fixed-assets/deferrals?legalEntityId=' + entityId).then(function (list) {
+            const $c = $('#glDeferralContainer').empty();
+            if (!list || list.length === 0) {
+                $c.append('<div class="text-center text-muted py-3">ありません</div>');
+                return;
+            }
+            list.forEach(function (s) {
+                const warn = s.consistencyWarningNote
+                    ? '<div class="alert alert-warning py-1 px-2 small mb-2">' + GL.esc(s.consistencyWarningNote) + '</div>' : '';
+                const badge = s.shortTermExpenseFlag === 1
+                    ? '<span class="badge bg-info text-dark">短期前払（一括損金）</span>'
+                    : '<span class="badge bg-secondary">' + GL.esc(s.status) + '</span>';
+                let html = '<div class="border rounded p-2 mb-3">'
+                    + '<div class="d-flex flex-wrap justify-content-between align-items-center mb-1">'
+                    + '<div><strong>' + GL.esc(s.name) + '</strong> ' + badge
+                    + ' <span class="text-muted small">(' + GL.esc(s.startMonth) + '〜' + GL.esc(s.endMonth) + ' / 総額 ¥' + GL.yen(s.totalAmount) + ' / 残高 ¥' + GL.yen(s.remainingBalance) + ')</span></div>'
+                    + '</div>' + warn;
+                if (s.lines && s.lines.length > 0) {
+                    html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>対象月</th><th class="text-end">振替額</th><th class="text-end">残高</th><th>状態</th><th>下書き/仕訳</th></tr></thead><tbody>';
+                    s.lines.forEach(function (l) {
+                        const lk = l.entryId ? ('仕訳 #' + l.entryId) : (l.draftId ? '<a href="/general-ledger/entries">下書き #' + l.draftId + '</a>' : '—');
+                        html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">¥' + GL.yen(l.amount) + '</td><td class="text-end">¥' + GL.yen(l.remainingAfter) + '</td>'
+                            + '<td>' + GL.esc(l.status) + '</td><td>' + lk + '</td></tr>';
+                    });
+                    html += '</tbody></table></div>';
+                }
+                html += '</div>';
+                $c.append(html);
+            });
+        }).fail(GL.notifyError);
+    }
+
+    function applyDefaultAccountsForKind(kind) {
+        const assetAcct = kind === 'INTANGIBLE' ? findAccountByCode('1230')
+            : kind === 'DEFERRED' ? findAccountByCode('1310') : findAccountByCode('1210');
+        const accumAcct = kind === 'TANGIBLE' ? findAccountByCode('1219') : null;
+        const expAcct = kind === 'DEFERRED' ? findAccountByCode('7120') : findAccountByCode('6250');
+        if (assetAcct) $('#faAccountId').val(String(assetAcct.id));
+        $('#faAccumAccountId').val(accumAcct ? String(accumAcct.id) : '');
+        if (expAcct) $('#faExpenseAccountId').val(String(expAcct.id));
+        $('#faPostingMode').val(kind === 'TANGIBLE' ? 'INDIRECT' : 'DIRECT');
+        if (kind === 'INTANGIBLE') {
+            $('#faMethod').val('STRAIGHT_LINE');
+            $('#faUsefulLife').val('5');
+        } else if (kind === 'DEFERRED') {
+            $('#faTreatment').val('DEFERRED_ARBITRARY');
+            $('#faMethod').val('ARBITRARY');
+        } else {
+            $('#faTreatment').val('NORMAL');
+            $('#faMethod').val('DECLINING_BALANCE_200');
+            $('#faUsefulLife').val('4');
+        }
+    }
+
+    $('#faKind').on('change', function () {
+        if (!$('#faId').val()) applyDefaultAccountsForKind($(this).val());
+    });
+
+    $('#btnEvalTreatments').on('click', function () {
+        const cost = $('#faCost').val();
+        const acq = $('#faAcqDate').val();
+        const svc = $('#faInServiceDate').val() || acq;
+        const kind = $('#faKind').val();
+        if (!cost || !acq) { GL.notifyWarn('取得価額と取得日を入力してください'); return; }
+        GL.api('/api/general-ledger/fixed-assets/evaluate-treatments?legalEntityId=' + entityId
+            + '&acquisitionCost=' + encodeURIComponent(cost)
+            + '&acquisitionDate=' + encodeURIComponent(acq)
+            + '&inServiceDate=' + encodeURIComponent(svc)
+            + '&assetKind=' + encodeURIComponent(kind)
+            + ($('#faId').val() ? '&excludeAssetId=' + $('#faId').val() : '')
+        ).then(function (ev) {
+            let html = '<div class="border rounded p-2 bg-light small">';
+            html += '<div class="fw-bold mb-1">利用可能な扱い候補（当期上限 ¥' + GL.yen(ev.smePeriodCap) + ' / 残り ¥' + GL.yen(ev.smeRemainingCap) + ' / 基準単価 ¥' + GL.yen(ev.smeThreshold) + '未満）</div><ul class="mb-0 ps-3">';
+            (ev.options || []).forEach(function (o) {
+                html += '<li class="' + (o.eligible ? '' : 'text-muted') + '"><strong>' + GL.esc(o.label) + '</strong> ['
+                    + (o.eligible ? '選択可' : '対象外') + '] — ' + GL.esc(o.note) + '</li>';
+            });
+            html += '</ul></div>';
+            $('#faTreatmentHint').html(html);
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnNewFixedAsset').on('click', function () {
+        $('#faId').val('');
+        $('#faVersion').val('');
+        $('#faCode').val('FA-' + (assets.length + 1).toString().padStart(3, '0'));
+        $('#faName').val('');
+        $('#faKind').val('TANGIBLE');
+        $('#faCategory').val('TOOLS_EQUIPMENT');
+        $('#faCost').val('');
+        $('#faAcqDate').val(GL.today());
+        $('#faInServiceDate').val(GL.today());
+        $('#faLocation').val('');
+        $('#faMAssetId').val('');
+        $('#faNote').val('');
+        $('#faTreatmentHint').empty();
+        applyDefaultAccountsForKind('TANGIBLE');
+        new bootstrap.Modal('#glFaModal').show();
+    });
+
+    $(document).on('click', '.btn-edit-fa', function () {
+        const id = Number($(this).data('id'));
+        const a = assets.find(function (x) { return x.id === id; });
+        if (!a) return;
+        $('#faId').val(a.id);
+        $('#faVersion').val(a.version);
+        $('#faCode').val(a.assetCode);
+        $('#faName').val(a.name);
+        $('#faKind').val(a.assetKind);
+        $('#faCategory').val(a.assetCategory);
+        $('#faCost').val(a.acquisitionCost);
+        $('#faAcqDate').val(a.acquisitionDate);
+        $('#faInServiceDate').val(a.inServiceDate);
+        $('#faTreatment').val(a.depreciationTreatment);
+        $('#faMethod').val(a.depreciationMethod);
+        $('#faUsefulLife').val(a.usefulLifeYears || '');
+        $('#faDeferredYears').val(a.deferredAmortYears || 5);
+        $('#faPostingMode').val(a.postingMode);
+        $('#faAccountId').val(String(a.accountId));
+        $('#faAccumAccountId').val(a.accumDeprAccountId ? String(a.accumDeprAccountId) : '');
+        $('#faExpenseAccountId').val(String(a.expenseAccountId));
+        $('#faLocation').val(a.location || '');
+        $('#faMAssetId').val(a.mAssetId ? String(a.mAssetId) : '');
+        $('#faNote').val(a.note || '');
+        $('#faTreatmentHint').empty();
+        new bootstrap.Modal('#glFaModal').show();
+    });
+
+    $('#btnSaveFixedAsset').on('click', function () {
+        const id = $('#faId').val();
+        const body = {
+            legalEntityId: entityId,
+            assetCode: $('#faCode').val(),
+            name: $('#faName').val(),
+            assetKind: $('#faKind').val(),
+            assetCategory: $('#faCategory').val(),
+            acquisitionDate: $('#faAcqDate').val(),
+            inServiceDate: $('#faInServiceDate').val(),
+            acquisitionCost: Number($('#faCost').val()),
+            accountId: Number($('#faAccountId').val()),
+            accumDeprAccountId: $('#faAccumAccountId').val() ? Number($('#faAccumAccountId').val()) : null,
+            expenseAccountId: Number($('#faExpenseAccountId').val()),
+            depreciationTreatment: $('#faTreatment').val(),
+            depreciationMethod: $('#faMethod').val(),
+            usefulLifeYears: $('#faUsefulLife').val() ? Number($('#faUsefulLife').val()) : null,
+            deferredAmortYears: $('#faDeferredYears').val() ? Number($('#faDeferredYears').val()) : 5,
+            postingMode: $('#faPostingMode').val(),
+            location: $('#faLocation').val() || null,
+            mAssetId: $('#faMAssetId').val() ? Number($('#faMAssetId').val()) : null,
+            note: $('#faNote').val() || null,
+            version: $('#faVersion').val() ? Number($('#faVersion').val()) : null
+        };
+        GL.api(id ? '/api/general-ledger/fixed-assets/' + id : '/api/general-ledger/fixed-assets', {
+            method: id ? 'PUT' : 'POST',
+            json: body
+        }).then(function () {
+            bootstrap.Modal.getInstance(document.getElementById('glFaModal')).hide();
+            GL.notifyOk('保存しました');
+            loadAssets();
+            if (periodId) loadReconcileAndBeppyo();
+        }).fail(GL.notifyError);
+    });
+
+    $(document).on('click', '.btn-del-fa', function () {
+        const id = Number($(this).data('id'));
+        Swal.fire({ title: '削除しますか？', icon: 'warning', showCancelButton: true, confirmButtonText: '削除' })
+            .then(function (r) {
+                if (!r.isConfirmed) return;
+                GL.api('/api/general-ledger/fixed-assets/' + id, { method: 'DELETE' }).then(function () {
+                    GL.notifyOk('削除しました');
+                    loadAssets();
+                    if (periodId) loadReconcileAndBeppyo();
+                }).fail(GL.notifyError);
+            });
+    });
+
+    $(document).on('click', '.btn-dispose-fa', function () {
+        const id = Number($(this).data('id'));
+        const a = assets.find(function (x) { return x.id === id; });
+        if (!a) return;
+        $('#dispAssetId').val(id);
+        $('#dispAssetLabel').text(a.assetCode + ' ' + a.name + '（現在簿価 ¥' + GL.yen(a.currentBookValue) + '）');
+        $('#dispType').val('RETIREMENT').trigger('change');
+        $('#dispDate').val(GL.today());
+        $('#dispSalePrice').val('');
+        $('#dispNote').val('');
+        const bank = findAccountByCode('1120');
+        if (bank) $('#dispRecvAccountId').val(String(bank.id));
+        new bootstrap.Modal('#glFaDisposeModal').show();
+    });
+
+    $('#dispType').on('change', function () {
+        $('#dispSaleFields').toggle($(this).val() === 'SALE');
+    });
+
+    $('#btnConfirmDispose').on('click', function () {
+        const id = $('#dispAssetId').val();
+        const type = $('#dispType').val();
+        GL.api('/api/general-ledger/fixed-assets/' + id + '/dispose', {
+            method: 'POST',
+            json: {
+                disposalType: type,
+                disposalDate: $('#dispDate').val(),
+                salePriceExclTax: type === 'SALE' ? Number($('#dispSalePrice').val()) : null,
+                saleTaxCode: $('#dispTaxCode').val(),
+                receivableAccountId: $('#dispRecvAccountId').val() ? Number($('#dispRecvAccountId').val()) : null,
+                note: $('#dispNote').val() || null
+            }
+        }).then(function (res) {
+            bootstrap.Modal.getInstance(document.getElementById('glFaDisposeModal')).hide();
+            GL.notifyOk('除売却の下書きを作成しました（下書き #' + res.disposalDraftId + '）');
+            loadAssets();
+            loadHistory();
+        }).fail(GL.notifyError);
+    });
+
+    $('#deprScope').on('change', function () {
+        $('#deprMonthWrap').toggle($(this).val() === 'MONTHLY');
+    });
+    $('#deprMonth').val(GL.currentMonth());
+    $('#defRunMonth').val(GL.currentMonth());
+
+    function collectCustomDeferred() {
+        const map = {};
+        $('.js-deferred-amt').each(function () {
+            const aid = $(this).data('asset-id');
+            const val = $(this).val();
+            if (val !== '') map[aid] = Number(val);
+        });
+        return map;
+    }
+
+    $('#btnPreviewDepr').on('click', function () {
+        if (!periodId) { GL.notifyWarn('会計期間を選択してください'); return; }
+        GL.api('/api/general-ledger/fixed-assets/depreciation/preview', {
+            method: 'POST',
+            json: {
+                legalEntityId: entityId,
+                periodId: Number(periodId),
+                runScope: $('#deprScope').val(),
+                targetMonth: $('#deprScope').val() === 'MONTHLY' ? $('#deprMonth').val() : null
+            }
+        }).then(function (items) {
+            lastPreview = items || [];
+            const $b = $('#glDeprPreviewBody').empty();
+            if (lastPreview.length === 0) {
+                $b.append('<tr><td colspan="9" class="text-center text-muted py-3">対象資産はありません</td></tr>');
+                return;
+            }
+            lastPreview.forEach(function (it) {
+                const amtCell = (!it.alreadyExists && it.treatment === 'DEFERRED_ARBITRARY')
+                    ? '<input type="number" class="form-control form-control-sm text-end js-deferred-amt" data-asset-id="' + it.fixedAssetId + '" min="0" max="' + it.openingBookValue + '" value="' + it.depreciationAmount + '">'
+                    : ('¥' + GL.yen(it.depreciationAmount));
+                const note = it.skipReason ? GL.esc(it.skipReason) : (it.revisedRateApplied ? '改定償却率適用' : '作成対象');
+                $b.append('<tr>'
+                    + '<td><code>' + GL.esc(it.assetCode) + '</code></td>'
+                    + '<td>' + GL.esc(it.assetName) + '</td>'
+                    + '<td class="small">' + GL.esc(labelOf(TREATMENT_LABELS, it.treatment) + ' / ' + labelOf(METHOD_LABELS, it.method)) + '</td>'
+                    + '<td class="text-end">¥' + GL.yen(it.openingBookValue) + '</td>'
+                    + '<td class="text-end">¥' + GL.yen(it.depreciationLimit) + '</td>'
+                    + '<td class="text-end">' + amtCell + '</td>'
+                    + '<td class="text-end">¥' + GL.yen(it.closingBookValue) + '</td>'
+                    + '<td class="small">' + (it.appliedRate || '—') + '</td>'
+                    + '<td class="small">' + note + '</td></tr>');
+            });
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnRunDepr').on('click', function () {
+        if (!periodId) { GL.notifyWarn('会計期間を選択してください'); return; }
+        GL.api('/api/general-ledger/fixed-assets/depreciation/run', {
+            method: 'POST',
+            json: {
+                legalEntityId: entityId,
+                periodId: Number(periodId),
+                runScope: $('#deprScope').val(),
+                targetMonth: $('#deprScope').val() === 'MONTHLY' ? $('#deprMonth').val() : null,
+                customDeferredAmounts: collectCustomDeferred()
+            }
+        }).then(function (res) {
+            GL.notifyOk('下書き作成: ' + res.createdCount + '件 / スキップ: ' + res.skippedCount + '件');
+            loadHistory();
+            loadReconcileAndBeppyo();
+            $('#btnPreviewDepr').trigger('click');
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnNewDeferral').on('click', function () {
+        const prepaid = findAccountByCode('1140');
+        const ins = findAccountByCode('6230');
+        if (prepaid) $('#defPrepaidAcct').val(String(prepaid.id));
+        if (ins) $('#defExpenseAcct').val(String(ins.id));
+        $('#defName').val('');
+        $('#defTotal').val('');
+        $('#defPayDate').val(GL.today());
+        $('#defStartMonth').val(GL.currentMonth());
+        $('#defEndMonth').val(GL.currentMonth());
+        $('#defGroupKey').val('');
+        $('#defShortTerm').prop('checked', false);
+        $('#defNote').val('');
+        new bootstrap.Modal('#glDeferralModal').show();
+    });
+
+    $('#btnSaveDeferral').on('click', function () {
+        GL.api('/api/general-ledger/fixed-assets/deferrals', {
+            method: 'POST',
+            json: {
+                legalEntityId: entityId,
+                name: $('#defName').val(),
+                prepaidAccountId: Number($('#defPrepaidAcct').val()),
+                expenseAccountId: Number($('#defExpenseAcct').val()),
+                totalAmount: Number($('#defTotal').val()),
+                startMonth: $('#defStartMonth').val(),
+                endMonth: $('#defEndMonth').val(),
+                paymentDate: $('#defPayDate').val() || null,
+                shortTermExpenseFlag: $('#defShortTerm').is(':checked') ? 1 : 0,
+                contractGroupKey: $('#defGroupKey').val() || null,
+                note: $('#defNote').val() || null
+            }
+        }).then(function (res) {
+            bootstrap.Modal.getInstance(document.getElementById('glDeferralModal')).hide();
+            if (res.consistencyWarningNote) GL.notifyWarn(res.consistencyWarningNote);
+            else GL.notifyOk('前払費用スケジュールを登録しました');
+            loadDeferrals();
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnRunDeferralDrafts').on('click', function () {
+        const ym = $('#defRunMonth').val();
+        if (!ym) { GL.notifyWarn('対象月を選択してください'); return; }
+        GL.api('/api/general-ledger/fixed-assets/deferrals/generate-drafts?legalEntityId=' + entityId + '&workMonth=' + encodeURIComponent(ym), {
+            method: 'POST'
+        }).then(function (res) {
+            GL.notifyOk('前払費用振替の下書き: ' + res.createdCount + '件作成 / ' + res.skippedCount + '件スキップ');
+            loadDeferrals();
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnExportFaCsvUtf8').on('click', function () {
+        window.location.href = '/api/general-ledger/fixed-assets/export/csv?legalEntityId=' + entityId + (periodId ? '&periodId=' + periodId : '') + '&encoding=utf8';
+    });
+    $('#btnExportFaCsvSjis').on('click', function () {
+        window.location.href = '/api/general-ledger/fixed-assets/export/csv?legalEntityId=' + entityId + (periodId ? '&periodId=' + periodId : '') + '&encoding=sjis';
+    });
+    $('#btnExportFaPdf').on('click', function () {
+        window.location.href = '/api/general-ledger/fixed-assets/export/pdf?legalEntityId=' + entityId + (periodId ? '&periodId=' + periodId : '');
+    });
+
+    $('#glFaPeriodSelect').on('change', function () {
+        periodId = $(this).val() ? Number($(this).val()) : null;
+        loadHistory();
+        loadReconcileAndBeppyo();
+    });
+
+    GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
+        entityId = id;
+        periodId = null;
+        loadAll();
+    }).then(function (id) {
+        entityId = id;
+        loadAll();
+    }).fail(GL.notifyError);
+});

@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.fa.title}">固定資産・前払費用・繰延資産</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.fa.title}">固定資産・前払費用・繰延資産</h4>
+            <div class="text-muted small" th:text="#{gl.fa.subtitle}">固定資産台帳、減価償却（定額・200%定率・一括・少額特例）、前払費用の月次振替、創立費等の繰延資産</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            <label for="glFaPeriodSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.fa.period}">会計期間</label>
+            <select id="glFaPeriodSelect" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+        </div>
+    </div>
+
+    <!-- 貸借対照表との照合バナー -->
+    <div id="glFaReconcileBanner" class="alert alert-secondary py-2 small d-none"></div>
+
+    <ul class="nav nav-tabs mb-3" id="glFaTabs" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-fa-ledger" type="button" th:text="#{gl.fa.tab.ledger}">固定資産・繰延資産台帳</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-fa-depr" type="button" th:text="#{gl.fa.tab.depr}">減価償却の実行・履歴</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-fa-deferral" type="button" th:text="#{gl.fa.tab.deferral}">前払費用スケジュール</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-fa-beppyo" type="button" th:text="#{gl.fa.tab.beppyo16}">別表16転記用・出力</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <!-- タブ1: 台帳 -->
+        <div class="tab-pane fade show active" id="tab-fa-ledger">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.fa.tab.ledger}">固定資産・繰延資産台帳</span>
+                    <div class="d-flex gap-2">
+                        <a th:href="@{/general-ledger/entries}" class="btn btn-sm btn-outline-secondary" th:text="#{gl.fa.openEntries}">仕訳・下書き画面</a>
+                        <button type="button" class="btn btn-sm btn-primary" id="btnNewFixedAsset" th:text="#{gl.fa.addAsset}">資産を登録</button>
+                    </div>
+                </div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.fa.code}">管理番号</th>
+                            <th th:text="#{gl.fa.name}">資産名</th>
+                            <th th:text="#{gl.fa.kind}">区分</th>
+                            <th th:text="#{gl.fa.inServiceDate}">供用日</th>
+                            <th class="text-end" th:text="#{gl.fa.cost}">取得価額</th>
+                            <th class="text-end" th:text="#{gl.fa.accum}">累計償却額</th>
+                            <th class="text-end" th:text="#{gl.fa.bookValue}">現在簿価</th>
+                            <th th:text="#{gl.fa.treatment}">扱い・方法</th>
+                            <th th:text="#{gl.fa.status}">状態</th>
+                            <th th:text="#{common.actions}">操作</th>
+                        </tr></thead>
+                        <tbody id="glFaListBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- タブ2: 償却実行・履歴 -->
+        <div class="tab-pane fade" id="tab-fa-depr">
+            <div class="card mb-3">
+                <div class="card-header fw-bold" th:text="#{gl.fa.runSection}">償却の試算・下書き作成</div>
+                <div class="card-body">
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-md-3">
+                            <label for="deprScope" class="form-label small" th:text="#{gl.fa.runScope}">実行範囲</label>
+                            <select id="deprScope" class="form-select form-select-sm">
+                                <option value="YEAR_END" th:text="#{gl.fa.scope.yearEnd}">期末一括（決算整理）</option>
+                                <option value="MONTHLY" th:text="#{gl.fa.scope.monthly}">月次見積</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3" id="deprMonthWrap" style="display:none;">
+                            <label for="deprMonth" class="form-label small" th:text="#{gl.fa.targetMonth}">対象月</label>
+                            <input type="month" id="deprMonth" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-6 d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btnPreviewDepr" th:text="#{gl.fa.preview}">計算プレビュー</button>
+                            <button type="button" class="btn btn-sm btn-primary" id="btnRunDepr" th:text="#{gl.fa.createDrafts}">下書きを作成（二重作成なし）</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead><tr>
+                                <th th:text="#{gl.fa.code}">管理番号</th>
+                                <th th:text="#{gl.fa.name}">資産名</th>
+                                <th th:text="#{gl.fa.treatment}">扱い・方法</th>
+                                <th class="text-end" th:text="#{gl.fa.openingBook}">実行前簿価</th>
+                                <th class="text-end" th:text="#{gl.fa.deprLimit}">限度額</th>
+                                <th class="text-end" th:text="#{gl.fa.deprAmount}">今回償却額</th>
+                                <th class="text-end" th:text="#{gl.fa.closingBook}">実行後簿価</th>
+                                <th th:text="#{gl.fa.rate}">適用率</th>
+                                <th th:text="#{gl.fa.note}">状態・備考</th>
+                            </tr></thead>
+                            <tbody id="glDeprPreviewBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header fw-bold" th:text="#{gl.fa.historySection}">償却の記録一覧</div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.fa.period}">期間</th>
+                            <th th:text="#{gl.fa.runScope}">範囲</th>
+                            <th th:text="#{gl.fa.name}">資産名</th>
+                            <th class="text-end" th:text="#{gl.fa.openingBook}">期首簿価</th>
+                            <th class="text-end" th:text="#{gl.fa.deprAmount}">償却費</th>
+                            <th class="text-end" th:text="#{gl.fa.closingBook}">期末簿価</th>
+                            <th th:text="#{gl.fa.status}">状態</th>
+                            <th th:text="#{gl.fa.draftEntry}">下書き / 仕訳</th>
+                        </tr></thead>
+                        <tbody id="glDeprHistoryBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- タブ3: 前払費用スケジュール -->
+        <div class="tab-pane fade" id="tab-fa-deferral">
+            <div class="card mb-3">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.fa.tab.deferral}">前払費用スケジュール</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="defRunMonth" class="form-label mb-0 small" th:text="#{gl.fa.targetMonth}">対象月</label>
+                        <input type="month" id="defRunMonth" class="form-control form-control-sm" style="width: auto;">
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnRunDeferralDrafts" th:text="#{gl.fa.generateDeferralDrafts}">月次振替の下書きを作成</button>
+                        <button type="button" class="btn btn-sm btn-primary" id="btnNewDeferral" th:text="#{gl.fa.addDeferral}">前払費用を登録</button>
+                    </div>
+                </div>
+                <div class="card-body" id="glDeferralContainer"></div>
+            </div>
+        </div>
+
+        <!-- タブ4: 別表16転記用・出力 -->
+        <div class="tab-pane fade" id="tab-fa-beppyo">
+            <div class="card mb-3">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.fa.tab.beppyo16}">別表16転記用一覧（方法別合計）</span>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportFaCsvUtf8">CSV (UTF-8)</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportFaCsvSjis">CSV (Shift-JIS)</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnExportFaPdf">PDF</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div id="glSmeCapSummary" class="alert alert-info py-2 small mb-3"></div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead><tr>
+                                <th th:text="#{gl.fa.beppyoGroup}">別表区分</th>
+                                <th class="text-end" th:text="#{gl.fa.count}">件数</th>
+                                <th class="text-end" th:text="#{gl.fa.cost}">取得価額合計</th>
+                                <th class="text-end" th:text="#{gl.fa.openingBook}">期首簿価合計</th>
+                                <th class="text-end" th:text="#{gl.fa.deprLimit}">限度額合計</th>
+                                <th class="text-end" th:text="#{gl.fa.deprAmount}">償却額合計</th>
+                                <th class="text-end" th:text="#{gl.fa.closingBook}">期末簿価合計</th>
+                            </tr></thead>
+                            <tbody id="glBeppyo16Body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header fw-bold" th:text="#{gl.fa.reconcileTitle}">貸借対照表との照合明細</div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm mb-0">
+                        <thead><tr>
+                            <th th:text="#{gl.fa.account}">科目</th>
+                            <th class="text-end" th:text="#{gl.fa.ledgerVal}">台帳期末簿価</th>
+                            <th class="text-end" th:text="#{gl.fa.glVal}">BS残高</th>
+                            <th class="text-end" th:text="#{gl.fa.diff}">差額</th>
+                            <th th:text="#{gl.fa.status}">判定</th>
+                        </tr></thead>
+                        <tbody id="glFaReconcileBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 固定資産登録・編集モーダル -->
+    <div class="modal fade" id="glFaModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{gl.fa.modal.title}">固定資産・繰延資産</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="faId">
+                    <input type="hidden" id="faVersion">
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            <label for="faCode" class="form-label small" th:text="#{gl.fa.code}">管理番号</label>
+                            <input type="text" class="form-control form-control-sm" id="faCode" maxlength="40" required>
+                        </div>
+                        <div class="col-md-8">
+                            <label for="faName" class="form-label small" th:text="#{gl.fa.name}">資産名</label>
+                            <input type="text" class="form-control form-control-sm" id="faName" maxlength="200" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faKind" class="form-label small" th:text="#{gl.fa.kind}">資産区分</label>
+                            <select class="form-select form-select-sm" id="faKind">
+                                <option value="TANGIBLE">有形固定資産（工具器具備品等）</option>
+                                <option value="INTANGIBLE">無形固定資産（ソフトウェア等）</option>
+                                <option value="DEFERRED">繰延資産（創立費・開業費）</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faCategory" class="form-label small" th:text="#{gl.fa.category}">細分類</label>
+                            <select class="form-select form-select-sm" id="faCategory">
+                                <option value="TOOLS_EQUIPMENT">工具器具備品（PC=4年・サーバー=5年）</option>
+                                <option value="SOFTWARE">ソフトウェア（自社利用=5年）</option>
+                                <option value="FACILITIES">建物附属設備</option>
+                                <option value="FOUNDING_COST">創立費</option>
+                                <option value="OPENING_COST">開業費</option>
+                                <option value="OTHER">その他</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faCost" class="form-label small" th:text="#{gl.fa.cost}">取得価額（円）</label>
+                            <input type="number" class="form-control form-control-sm" id="faCost" min="1" step="1" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faAcqDate" class="form-label small" th:text="#{gl.fa.acqDate}">取得日</label>
+                            <input type="date" class="form-control form-control-sm" id="faAcqDate" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faInServiceDate" class="form-label small" th:text="#{gl.fa.inServiceDate}">事業供用開始日</label>
+                            <input type="date" class="form-control form-control-sm" id="faInServiceDate" required>
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end">
+                            <button type="button" class="btn btn-sm btn-outline-info w-100" id="btnEvalTreatments" th:text="#{gl.fa.evalTreatments}">使える扱いを判定</button>
+                        </div>
+                        <div class="col-12" id="faTreatmentHint"></div>
+                        <div class="col-md-6">
+                            <label for="faTreatment" class="form-label small" th:text="#{gl.fa.treatmentLabel}">償却の扱い（人が選択）</label>
+                            <select class="form-select form-select-sm" id="faTreatment">
+                                <option value="NORMAL">通常償却</option>
+                                <option value="LUMP_SUM_3Y">一括償却資産（20万円未満・3年）</option>
+                                <option value="SME_IMMEDIATE">少額減価償却資産の特例（No.5408）</option>
+                                <option value="EXPENSE">少額費用化（10万円未満）</option>
+                                <option value="DEFERRED_ARBITRARY">繰延資産（任意償却）</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="faMethod" class="form-label small" th:text="#{gl.fa.methodLabel}">償却方法</label>
+                            <select class="form-select form-select-sm" id="faMethod">
+                                <option value="DECLINING_BALANCE_200">200%定率法（器具備品の法定）</option>
+                                <option value="STRAIGHT_LINE">定額法（ソフトウェアの法定）</option>
+                                <option value="LUMP_SUM_3Y">一括償却（月数÷36）</option>
+                                <option value="IMMEDIATE">即時全額</option>
+                                <option value="ARBITRARY">任意償却（既定5年均等）</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faUsefulLife" class="form-label small" th:text="#{gl.fa.usefulLife}">耐用年数（年）</label>
+                            <input type="number" class="form-control form-control-sm" id="faUsefulLife" min="2" max="100" value="4">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faDeferredYears" class="form-label small" th:text="#{gl.fa.deferredYears}">繰延償却参考年数</label>
+                            <input type="number" class="form-control form-control-sm" id="faDeferredYears" min="1" max="10" value="5">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faPostingMode" class="form-label small" th:text="#{gl.fa.postingMode}">記帳方法</label>
+                            <select class="form-select form-select-sm" id="faPostingMode">
+                                <option value="INDIRECT">間接法（累計額使用）</option>
+                                <option value="DIRECT">直接法</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faAccountId" class="form-label small" th:text="#{gl.fa.assetAccount}">資産科目</label>
+                            <select class="form-select form-select-sm" id="faAccountId"></select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faAccumAccountId" class="form-label small" th:text="#{gl.fa.accumAccount}">減価償却累計額科目</label>
+                            <select class="form-select form-select-sm" id="faAccumAccountId"></select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faExpenseAccountId" class="form-label small" th:text="#{gl.fa.expenseAccount}">償却費科目</label>
+                            <select class="form-select form-select-sm" id="faExpenseAccountId"></select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="faLocation" class="form-label small" th:text="#{gl.fa.location}">設置場所</label>
+                            <input type="text" class="form-control form-control-sm" id="faLocation" maxlength="200">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="faMAssetId" class="form-label small" th:text="#{gl.fa.linkMAsset}">備品管理（m_asset）連携</label>
+                            <select class="form-select form-select-sm" id="faMAssetId"></select>
+                        </div>
+                        <div class="col-12">
+                            <label for="faNote" class="form-label small" th:text="#{gl.fa.note}">備考</label>
+                            <input type="text" class="form-control form-control-sm" id="faNote" maxlength="500">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveFixedAsset" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 除却・売却モーダル -->
+    <div class="modal fade" id="glFaDisposeModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{gl.fa.dispose.title}">除却・売却</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="dispAssetId">
+                    <div class="mb-2 small fw-bold" id="dispAssetLabel"></div>
+                    <div class="mb-2">
+                        <label for="dispType" class="form-label small" th:text="#{gl.fa.dispose.type}">区分</label>
+                        <select class="form-select form-select-sm" id="dispType">
+                            <option value="RETIREMENT">除却</option>
+                            <option value="SALE">売却</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label for="dispDate" class="form-label small" th:text="#{gl.fa.dispose.date}">除却・売却日</label>
+                        <input type="date" class="form-control form-control-sm" id="dispDate" required>
+                    </div>
+                    <div id="dispSaleFields" style="display:none;">
+                        <div class="mb-2">
+                            <label for="dispSalePrice" class="form-label small" th:text="#{gl.fa.dispose.salePrice}">売却価格（税抜・円）</label>
+                            <input type="number" class="form-control form-control-sm" id="dispSalePrice" min="1" step="1">
+                        </div>
+                        <div class="mb-2">
+                            <label for="dispTaxCode" class="form-label small" th:text="#{gl.fa.dispose.taxCode}">税区分</label>
+                            <select class="form-select form-select-sm" id="dispTaxCode">
+                                <option value="SALE_10">課税売上 10%（SALE_10）</option>
+                                <option value="NON_TAXABLE">非課税（NON_TAXABLE）</option>
+                            </select>
+                        </div>
+                        <div class="mb-2">
+                            <label for="dispRecvAccountId" class="form-label small" th:text="#{gl.fa.dispose.recvAccount}">受取科目</label>
+                            <select class="form-select form-select-sm" id="dispRecvAccountId"></select>
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="dispNote" class="form-label small" th:text="#{gl.fa.note}">備考</label>
+                        <input type="text" class="form-control form-control-sm" id="dispNote" maxlength="500">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-danger btn-sm" id="btnConfirmDispose" th:text="#{gl.fa.dispose.exec}">下書きを作成</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 前払費用登録モーダル -->
+    <div class="modal fade" id="glDeferralModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{gl.fa.deferral.title}">前払費用スケジュール登録</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label for="defName" class="form-label small" th:text="#{gl.fa.deferral.name}">名称（例: 年払保険料）</label>
+                        <input type="text" class="form-control form-control-sm" id="defName" maxlength="200" required>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label for="defPrepaidAcct" class="form-label small" th:text="#{gl.fa.deferral.prepaidAcct}">前払費用科目</label>
+                            <select class="form-select form-select-sm" id="defPrepaidAcct"></select>
+                        </div>
+                        <div class="col-6">
+                            <label for="defExpenseAcct" class="form-label small" th:text="#{gl.fa.deferral.expenseAcct}">費用科目</label>
+                            <select class="form-select form-select-sm" id="defExpenseAcct"></select>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label for="defTotal" class="form-label small" th:text="#{gl.fa.deferral.total}">総額（円）</label>
+                            <input type="number" class="form-control form-control-sm" id="defTotal" min="1" step="1" required>
+                        </div>
+                        <div class="col-6">
+                            <label for="defPayDate" class="form-label small" th:text="#{gl.fa.deferral.payDate}">支払日</label>
+                            <input type="date" class="form-control form-control-sm" id="defPayDate">
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label for="defStartMonth" class="form-label small" th:text="#{gl.fa.deferral.startMonth}">開始月</label>
+                            <input type="month" class="form-control form-control-sm" id="defStartMonth" required>
+                        </div>
+                        <div class="col-6">
+                            <label for="defEndMonth" class="form-label small" th:text="#{gl.fa.deferral.endMonth}">終了月</label>
+                            <input type="month" class="form-control form-control-sm" id="defEndMonth" required>
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="defGroupKey" class="form-label small" th:text="#{gl.fa.deferral.groupKey}">契約グループ（継続性チェック用）</label>
+                        <input type="text" class="form-control form-control-sm" id="defGroupKey" maxlength="100">
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="defShortTerm">
+                        <label class="form-check-label small" for="defShortTerm" th:text="#{gl.fa.deferral.shortTerm}">短期前払費用として支払時に全額費用処理（No.5380）</label>
+                    </div>
+                    <div class="mb-2">
+                        <label for="defNote" class="form-label small" th:text="#{gl.fa.note}">備考</label>
+                        <input type="text" class="form-control form-control-sm" id="defNote" maxlength="500">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveDeferral" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-fixed-assets.js}"></script>
+</div>
+</body>
+</html>
