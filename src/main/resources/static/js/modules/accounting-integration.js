@@ -501,22 +501,29 @@ window.AccountingIntegration = (function () {
         });
     }
 
+    let mappingOptionsSeq = 0;
+
     /**
      * マッピング登録の候補（#1177）。内部キーは顧客・BP会社・固定キー、外部IDはfreeeマスタを
      * 名前で選べるようにする。候補が取れない種別・未接続では選択欄を隠して手入力へ倒す。
+     * 種別切替や再表示で前の種別のエラー文言や遅延応答が残らないよう、開始時に既定案内へ戻し
+     * 最新の問い合わせ番号（mappingOptionsSeq）の応答だけを反映する（#1613）。
      */
     function loadMappingOptions() {
+        let seq = ++mappingOptionsSeq;
         let objectType = $('#modalObjectType').val();
         let connectionId = $('#modalConnId').val() || currentConnId;
         fillMappingOptions($('#modalInternalSelect'), [], null);
         fillMappingOptions($('#modalExternalSelect'), [], null);
+        $('#modalExternalHint').text(t('manualEntryHint'));
         if (!canManage() || !objectType) return;
         $.ajax({
             url: '/api/accounting/mappings/internal-options?objectType=' + encodeURIComponent(objectType),
             type: 'GET'
         }).done(function (res) {
-            if (objectType !== $('#modalObjectType').val()) return;
-            fillMappingOptions($('#modalInternalSelect'), (res && res.data) || [], $('#modalInternalCode').val());
+            if (seq !== mappingOptionsSeq || objectType !== $('#modalObjectType').val()) return;
+            let options = (res && (res.code == null || res.code === 200) && Array.isArray(res.data)) ? res.data : [];
+            fillMappingOptions($('#modalInternalSelect'), options, $('#modalInternalCode').val());
         });
         if (!connectionId) return;
         $.ajax({
@@ -524,13 +531,12 @@ window.AccountingIntegration = (function () {
                 + '&objectType=' + encodeURIComponent(objectType),
             type: 'GET'
         }).done(function (res) {
-            if (objectType !== $('#modalObjectType').val()) return;
-            let options = (res && res.data) || [];
+            if (seq !== mappingOptionsSeq || objectType !== $('#modalObjectType').val()) return;
+            let options = (res && (res.code == null || res.code === 200) && Array.isArray(res.data)) ? res.data : [];
             fillMappingOptions($('#modalExternalSelect'), options, $('#modalExternalId').val());
-            if (options.length === 0) {
-                $('#modalExternalHint').text(t('externalOptionsUnavailable'));
-            }
+            $('#modalExternalHint').text(options.length === 0 ? t('externalOptionsUnavailable') : t('manualEntryHint'));
         }).fail(function () {
+            if (seq !== mappingOptionsSeq || objectType !== $('#modalObjectType').val()) return;
             $('#modalExternalHint').text(t('externalOptionsUnavailable'));
         });
     }
@@ -1312,6 +1318,7 @@ window.AccountingIntegration = (function () {
         escapeHtml: escapeHtml,
         loadJobs: loadJobs,
         loadMappings: loadMappings,
+        loadMappingOptions: loadMappingOptions,
         loadConnections: loadConnections,
         loadReconciliation: loadReconciliation,
         showJobDetail: showJobDetail,
