@@ -24,6 +24,7 @@
 
     <ul class="nav nav-tabs mb-3" role="tablist">
         <li class="nav-item"><button type="button" class="nav-link active" data-bs-toggle="tab" data-bs-target="#etaxTabStatements" role="tab" th:text="#{gl.etax.tab.statements}">財務諸表</button></li>
+        <li class="nav-item"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#etaxTabDetails" role="tab" th:text="#{gl.etax.tab.details}">勘定科目内訳明細書</button></li>
         <li class="nav-item"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#etaxTabMapping" role="tab" th:text="#{gl.etax.tab.mapping}">科目の対応</button></li>
         <li class="nav-item"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#etaxTabLog" role="tab" th:text="#{gl.etax.tab.log}">出した記録</button></li>
     </ul>
@@ -70,6 +71,32 @@
                     </div>
                 </div>
             </div>
+        </div>
+
+        <div class="tab-pane fade" id="etaxTabDetails" role="tabpanel">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div class="small text-muted" th:text="#{gl.etax.detailHelp}">帳簿の相手先ごとの残高から作ります。額は帳簿の額のままで、足りない名前・所在地などだけを入れます。1つも行が無い様式は、付けなくてかまいません。</div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnEtaxCopy" disabled th:text="#{gl.etax.copyPrevious}">前の期から写す</button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="btnEtaxChecklist" disabled><i class="bi bi-file-earmark-pdf me-1"></i><span th:text="#{gl.etax.checklist}">確認表</span></button>
+                    <button type="button" class="btn btn-sm btn-primary" id="btnEtaxDetailZip" disabled><i class="bi bi-download me-1"></i><span th:text="#{gl.etax.detailZip}">全部まとめて（ZIP）</span></button>
+                </div>
+            </div>
+            <div class="small mb-2" id="etaxDetailBasis"></div>
+            <ul class="list-unstyled small mb-2" id="etaxDetailNotices"></ul>
+            <div class="table-responsive mb-3">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr>
+                        <th th:text="#{gl.etax.form}">様式</th>
+                        <th th:text="#{gl.etax.result}">結果</th>
+                        <th class="text-end" th:text="#{gl.etax.detailTotal}">明細の合計</th>
+                        <th class="text-end" th:text="#{gl.etax.accountTotal}">決算書の額</th>
+                        <th th:text="#{common.actions}">操作</th>
+                    </tr></thead>
+                    <tbody id="etaxFormSummary"></tbody>
+                </table>
+            </div>
+            <div id="etaxForms"></div>
         </div>
 
         <div class="tab-pane fade" id="etaxTabMapping" role="tabpanel">
@@ -122,6 +149,34 @@
         </div>
     </div>
 
+    <div class="modal fade" id="etaxRowModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="etaxRowTitle"></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="etaxRowFixed" class="small text-muted mb-2"></div>
+                    <div class="row g-2" id="etaxRowFields"></div>
+                    <div class="form-check mt-3" id="etaxRowAlwaysBox">
+                        <input class="form-check-input" type="checkbox" id="etaxRowAlways">
+                        <label class="form-check-label small" for="etaxRowAlways" th:text="#{gl.etax.always}">金額によらず1行ずつ書く（役員・株主・関係会社、税金の還付金）</label>
+                    </div>
+                    <div class="mt-2" id="etaxRowRouteBox">
+                        <label class="form-label small" for="etaxRowRoute" th:text="#{gl.etax.route}">この額の書き方</label>
+                        <select class="form-select form-select-sm" id="etaxRowRoute"></select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-danger btn-sm me-auto d-none" id="btnEtaxRowDelete"></button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnEtaxRowSave" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="etaxMappingModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content">
@@ -156,6 +211,7 @@
 </div>
 <div layout:fragment="page-js">
     <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-etax-details.js}"></script>
     <script th:src="@{/js/modules/gl-etax.js}"></script>
 </div>
 </body>

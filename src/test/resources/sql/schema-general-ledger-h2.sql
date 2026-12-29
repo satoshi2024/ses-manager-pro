@@ -1059,3 +1059,49 @@ CREATE TABLE IF NOT EXISTS t_gl_etax_export (
     exported_by_name VARCHAR(100)  NULL,
     exported_at      DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
+
+-- V298（#1578）: 勘定科目内訳明細書の様式と、人が入れる行。様式の行は V299 を使うtestだけが入れる
+CREATE TABLE IF NOT EXISTS m_etax_form (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    form_code       VARCHAR(10)  NOT NULL,
+    form_version    VARCHAR(10)  NOT NULL,
+    effective_from  DATE         NOT NULL,
+    section_code    VARCHAR(10)  NOT NULL,
+    section_name    VARCHAR(100) NOT NULL,
+    column_no       INT          NOT NULL,
+    column_name     VARCHAR(100) NOT NULL,
+    data_type       VARCHAR(20)  NOT NULL,
+    max_length      INT          NOT NULL,
+    required_flag   TINYINT      NOT NULL DEFAULT 0,
+    total_row_flag  TINYINT      NOT NULL DEFAULT 0,
+    allowed_values  VARCHAR(1000) NULL,
+    UNIQUE (form_code, form_version, section_code, column_no)
+);
+CREATE TABLE IF NOT EXISTS t_gl_etax_form_row (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    period_id       BIGINT       NOT NULL,
+    form_code       VARCHAR(10)  NOT NULL,
+    section_code    VARCHAR(10)  NOT NULL,
+    row_kind        VARCHAR(20)  NOT NULL,
+    source_key      VARCHAR(300) NULL,
+    values_json     LONGTEXT     NOT NULL,
+    always_list     TINYINT      NOT NULL DEFAULT 0,
+    route_section   VARCHAR(10)  NULL,
+    created_by      BIGINT       NULL,
+    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by      BIGINT       NULL,
+    updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version         INT          NOT NULL DEFAULT 0,
+    deleted_flag    TINYINT      NOT NULL DEFAULT 0,
+    CONSTRAINT chk_gl_etax_form_row_kind CHECK ((row_kind = 'MANUAL' AND source_key IS NULL)
+        OR (row_kind = 'SUPPLEMENT' AND source_key IS NOT NULL))
+);
+
+INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
+                                subject_attribution, inventory_ref)
+SELECT t.tenant_id, 'GL_ETAX_FORM_ROW', 'DB_COLUMN', 't_gl_etax_form_row', NULL, 'UNKNOWN', 'pii-inventory.md#DB-193'
+FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
+                  WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_ETAX_FORM_ROW');

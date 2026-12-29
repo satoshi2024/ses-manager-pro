@@ -2,17 +2,21 @@ package com.ses.controller.api.gl;
 
 import com.ses.common.result.ApiResult;
 import com.ses.dto.gl.GlEtaxDtos.CodeSearchResult;
+import com.ses.dto.gl.GlEtaxDtos.DetailRowRequest;
+import com.ses.dto.gl.GlEtaxDtos.DetailView;
 import com.ses.dto.gl.GlEtaxDtos.MappingDefaultsRequest;
 import com.ses.dto.gl.GlEtaxDtos.MappingRow;
 import com.ses.dto.gl.GlEtaxDtos.MappingSaveRequest;
 import com.ses.dto.gl.GlEtaxDtos.Overview;
 import com.ses.dto.gl.GlEtaxDtos.StatementCheck;
+import com.ses.service.gl.etax.GlEtaxDetailService;
 import com.ses.service.gl.etax.GlEtaxStatementService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,13 +29,14 @@ import org.springframework.web.bind.annotation.RestController;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** 電子申告用のファイル: 財務諸表CSV（AC-13 #1577）API。 */
+/** 電子申告用のファイル: 財務諸表CSV（AC-13 #1577）と勘定科目内訳明細書CSV（AC-14 #1578）のAPI。 */
 @RestController
 @RequestMapping("/api/general-ledger/etax")
 @RequiredArgsConstructor
 public class GlEtaxApiController {
 
     private final GlEtaxStatementService statementService;
+    private final GlEtaxDetailService detailService;
 
     @GetMapping
     public ApiResult<Overview> overview(@RequestParam(required = false) Long legalEntityId) {
@@ -72,6 +77,44 @@ public class GlEtaxApiController {
                                            @RequestParam(defaultValue = "false") boolean renew) {
         GlEtaxStatementService.ExportFile file = statementService.export(statementId, target, renew);
         return file(file.fileName(), "text/csv; charset=Shift_JIS", file.content());
+    }
+
+    // ---- 勘定科目内訳明細書（#1578） ----
+
+    @GetMapping("/details/{periodId}")
+    public ApiResult<DetailView> details(@PathVariable Long periodId) {
+        return ApiResult.success(detailService.view(periodId));
+    }
+
+    @PostMapping("/details/{periodId}/rows")
+    public ApiResult<Void> saveRow(@PathVariable Long periodId, @Valid @RequestBody DetailRowRequest request) {
+        detailService.saveRow(periodId, request);
+        return ApiResult.success(null);
+    }
+
+    @DeleteMapping("/details/{periodId}/rows/{rowId}")
+    public ApiResult<Void> deleteRow(@PathVariable Long periodId, @PathVariable Long rowId) {
+        detailService.deleteRow(periodId, rowId);
+        return ApiResult.success(null);
+    }
+
+    @PostMapping("/details/{periodId}/copy-previous")
+    public ApiResult<Integer> copyPrevious(@PathVariable Long periodId) {
+        return ApiResult.success(detailService.copyPrevious(periodId));
+    }
+
+    @GetMapping("/details/{periodId}/download")
+    public ResponseEntity<byte[]> downloadDetails(@PathVariable Long periodId,
+                                                  @RequestParam(defaultValue = "ALL") String target) {
+        GlEtaxStatementService.ExportFile file = detailService.export(periodId, target);
+        return file(file.fileName(), file.fileName().endsWith(".zip") ? "application/zip" : "text/csv; charset=Shift_JIS",
+                file.content());
+    }
+
+    @GetMapping("/details/{periodId}/checklist/download")
+    public ResponseEntity<byte[]> downloadChecklist(@PathVariable Long periodId) {
+        GlEtaxStatementService.ExportFile file = detailService.checklist(periodId);
+        return file(file.fileName(), "application/pdf", file.content());
     }
 
     static ResponseEntity<byte[]> file(String name, String contentType, byte[] content) {

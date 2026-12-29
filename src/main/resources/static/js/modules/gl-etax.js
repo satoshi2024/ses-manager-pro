@@ -252,6 +252,7 @@ $(function () {
             GL.notifyOk(t('gl.etax.saved'));
             $('#etaxCheckResult').addClass('d-none');
             loadMapping();
+            $(document).trigger('gl-etax:period', [entityId, currentPeriod()]);
         }).fail(GL.notifyError).always(function () { $b.prop('disabled', false); });
     });
 

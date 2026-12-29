@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
 public class GlAccountingDocumentService {
 
     /** 4つの書類と要件の表をまとめた版。どれか1つでも本文を変えたら上げる（ZIPの出力記録に残る）。 */
-    public static final String BUNDLE_VERSION = "1.0";
+    public static final String BUNDLE_VERSION = "1.1";
 
     private static final Pattern VERSION_LINE = Pattern.compile("版: (\\S+) / 日付: (\\d{4}-\\d{2}-\\d{2})");
     private static final Pattern LINK = Pattern.compile("\\[([^\\]]+)]\\(([^)]+)\\)");

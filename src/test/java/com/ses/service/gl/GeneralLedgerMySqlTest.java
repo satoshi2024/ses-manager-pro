@@ -86,6 +86,7 @@ class GeneralLedgerMySqlTest {
     @Autowired private GlYearEndService yearEndService;
     @Autowired private GlBookService bookService;
     @Autowired private com.ses.service.gl.audit.GlAuditExportService auditExportService;
+    @Autowired private com.ses.service.gl.etax.GlEtaxDetailService etaxDetailService;
     @Autowired private MonthlyClosingService monthlyClosingService;
     @Autowired private MonthlyClosingMapper monthlyClosingMapper;
     @Autowired private GlPeriodMonthMapper periodMonthMapper;
@@ -757,6 +758,40 @@ class GeneralLedgerMySqlTest {
     private int insertHistory(String type) {
         return jdbcTemplate.update("INSERT INTO m_gl_master_history (tenant_id, legal_entity_id, master_type, master_id, "
                 + "operation, after_json, changed_at) VALUES ('default', NULL, ?, 1, 'CREATE', '{}', NOW(3))", type);
+    }
+
+    @Test
+    void stage6_電子申告の出した記録は変えられず内訳明細書の行を帳簿から作り値を保存できる() {
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT form_code) FROM m_etax_form", Integer.class)).isEqualTo(9);
+        Long periodId = foundationService.listPeriods(ENTITY_ID).get(0).getId();
+        entryService.postDirect(req(LocalDate.of(2026, 9, 1), "架空の入金", "700000"));
+
+        var view = etaxDetailService.view(periodId);
+        assertThat(view.forms()).hasSize(9);
+        var bank = view.forms().get(0).sections().get(0).rows().get(0);
+        // 期の損益振替を除いた額が、同じ条件で作る決算書と1円まで合う
+        assertThat(view.forms()).allSatisfy(f -> assertThat(f.issues()).extracting(i -> i.code())
+                .doesNotContain("DETAIL_LEDGER_MISMATCH"));
+        var r = new com.ses.dto.gl.GlEtaxDtos.DetailRowRequest();
+        r.setFormCode("HOI010");
+        r.setSectionCode("1");
+        r.setSourceKey(bank.sourceKey());
+        r.setValues(Map.of(3, "架空銀行"));
+        etaxDetailService.saveRow(periodId, r);
+        var saved = etaxDetailService.view(periodId).forms().get(0).sections().get(0).rows().get(0);
+        assertThat(saved.values()).contains("架空銀行");
+        assertThat(saved.amount()).isEqualTo(bank.amount());
+        etaxDetailService.deleteRow(periodId, saved.id());
+        assertThatThrownBy(() -> jdbcTemplate.update("INSERT INTO t_gl_etax_form_row (tenant_id, legal_entity_id, period_id, "
+                + "form_code, section_code, row_kind, values_json) VALUES ('default', ?, ?, 'HOI010', '1', 'SUPPLEMENT', '{}')",
+                ENTITY_ID, periodId)).hasMessageContaining("chk_gl_etax_form_row_kind");
+
+        jdbcTemplate.update("INSERT INTO t_gl_etax_export (tenant_id, legal_entity_id, period_id, statement_id, export_kind, "
+                + "target_code, format_version, file_name, file_sha256, file_size, exported_by, exported_at) "
+                + "VALUES ('default', ?, ?, 1, 'DETAIL', 'HOI010', '4.0', 'x.csv', REPEAT('0', 64), 1, 1, NOW())", ENTITY_ID, periodId);
+        assertThatThrownBy(() -> jdbcTemplate.update("UPDATE t_gl_etax_export SET file_name = 'y.csv'"))
+                .hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbcTemplate.update("DELETE FROM t_gl_etax_export")).hasMessageContaining("append-only");
     }
 
     @Test

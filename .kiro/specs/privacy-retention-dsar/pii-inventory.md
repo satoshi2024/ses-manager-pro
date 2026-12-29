@@ -217,6 +217,7 @@ source scannerが検出したが既存rowで個別policy値を確定できない
 | DB-190 `t_stress_check_round` | 実施者・委託先・結果保管者の氏名と資格、手順の日付。回答・点数・高ストレス判定の列は無い。data element `STRESS_CHECK_ROUND`（V275。provider 未登録、分類 UNKNOWN） | 機能owner候補: ストレスチェック実施事務従事者。purpose: 外部委託の計画・手順管理 | trigger / retention: 既定5年 | hold: gate 未接続 | UNKNOWN。V275。法的結論なし |
 | DB-191 `t_stress_check_target` | 対象者ID、案内日、受検の有無と日、再案内回数。結果は持たない。data element `STRESS_CHECK_TARGET`（V275。provider 未登録、分類 UNKNOWN） | 機能owner候補: ストレスチェック実施事務従事者。purpose: 受検状況の管理 | trigger / retention: 既定5年、期限後は廃棄候補 | hold: gate 未接続 | UNKNOWN。V275。法的結論なし |
 | DB-192 `t_stress_check_group_analysis` | 集団名・受検者数（10人以上のみ）、文書ID、閲覧許可の利用者IDと期限。data element `STRESS_CHECK_GROUP`（V275。provider 未登録、分類 UNKNOWN） | 機能owner候補: 健康情報の担当者。purpose: 集団分析の保管と限定閲覧 | trigger / retention: 既定5年 | hold: 文書廃棄は gate D2 | UNKNOWN。V275。法的結論なし |
+| DB-193 `t_gl_etax_form_row` | 勘定科目内訳明細書に人が入れた値（`values_json`）。役員の氏名・住所・役職・代表者との関係・給与、個人の貸主・借入先の氏名と住所を含む。data element `GL_ETAX_FORM_ROW`（V298。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: 法人税の申告に添付する内訳明細書の作成。会計帳簿の権限を持つ人だけが見られる | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（画面の削除は論理削除で、物理削除の経路は無い） | UNKNOWN。V298（#1578）。法的結論なし |
 
 
 ## 2. file/object inventory
