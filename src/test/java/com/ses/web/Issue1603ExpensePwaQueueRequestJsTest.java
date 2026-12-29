@@ -15,7 +15,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 保存動作を通らないため、実物の pwa-queue.js を読み込み、IndexedDB・fetch 等を
  * 代用品に差し替えて、オンライン新規（POST）・オンライン編集（PUT）・
  * オフライン保存→復帰後の同期で counterpartyName・hasInvoiceReg・invoiceRegNo が
- * 落ちないことを実行で確かめる。
+ * 落ちないことを実行で確かめる。あわせて 409 競合時の画面 HTML（支払先・登録番号の
+ * 違いが出て、同じ金額・日付・費目は出ないこと）も同じ script で確かめる
+ * （PR #1606 第2回 review 低1）。
  */
 class Issue1603ExpensePwaQueueRequestJsTest {
 

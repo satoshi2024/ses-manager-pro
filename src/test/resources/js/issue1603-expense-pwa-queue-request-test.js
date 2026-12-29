@@ -4,6 +4,9 @@
  * 実物の pwa-queue.js を読み込み、IndexedDB・fetch・document 等を代用品に差し替えて
  * 保存動作そのものを実行する。counterpartyName・hasInvoiceReg・invoiceRegNo が
  * オンライン即時送信（POST/PUT）でも、オフライン保存→復帰後の同期でも落ちないことを固定する。
+ * あわせて 409 競合時の画面（renderConflict）が新しい値比較と項目名の受け渡しを
+ * 実際に使っていることを、競合画面の HTML で固定する（PR #1606 第2回 review 低1。
+ * 比較を JSON.stringify に戻したり項目名を渡さなくなると、この検査が落ちる）。
  * 実行: node src/test/resources/js/issue1603-expense-pwa-queue-request-test.js
  * （Maven/CI では Issue1603ExpensePwaQueueRequestJsTest が node で実行する）
  */
@@ -185,6 +188,8 @@ function loadPwaQueue() {
         headers: { get: () => 'application/json' },
         json: async () => ({ code: 200, data })
     });
+    // 競合検査用: 設定すると drafts への送信が 409（競合 data 付き）を返す。
+    let conflictData = null;
     const fetchStub = async (url, options = {}) => {
         const call = {
             url, method: options.method || 'GET',
@@ -196,16 +201,29 @@ function loadPwaQueue() {
             return jsonResponse({ userScope: 'scope-test', restoreAvailable: true, preserveQueue: true });
         }
         if (/^\/api\/my\/pwa\/expenses\/drafts(?:\/\d+)?$/.test(url)) {
+            if (conflictData) {
+                return {
+                    ok: false, status: 409, redirected: false, url: '',
+                    headers: { get: () => 'application/json' },
+                    json: async () => ({ code: 409, data: conflictData })
+                };
+            }
             return jsonResponse({ version: 1 });
         }
         throw new Error('unexpected fetch: ' + call.method + ' ' + url);
     };
 
+    // 競合画面の描画先（render が使う要素だけ）。innerHTML を検査対象にする。
+    const elements = new Map(['pwa-queue-panel', 'pwa-queue-status', 'pwa-conflicts', 'pwa-restore-link']
+        .map(id => [id, {
+            hidden: true, textContent: '', innerHTML: '',
+            replaceChildren() { this.innerHTML = ''; }
+        }]));
     const documentStub = {
         readyState: 'complete',
         visibilityState: 'visible',
         addEventListener() {},
-        getElementById: () => null,
+        getElementById: id => elements.get(id) || null,
         get cookie() {
             return [...cookies.entries()].map(([k, v]) => k + '=' + v).join('; ');
         },
@@ -258,7 +276,10 @@ function loadPwaQueue() {
     vm.runInContext(read('src/main/resources/static/js/pwa-queue.js'), sandbox,
         { filename: 'pwa-queue.js' });
     const realmParse = text => vm.runInContext('JSON.parse(' + JSON.stringify(text) + ')', sandbox);
-    return { sandbox, fetchCalls, storedRecords: fakeDb.storedRecords, realmParse };
+    return {
+        sandbox, fetchCalls, storedRecords: fakeDb.storedRecords, realmParse, elements,
+        setConflictData: data => { conflictData = data; }
+    };
 }
 
 async function waitFor(condition, label) {
@@ -283,7 +304,7 @@ function expenseSpec(method, id, payload) {
 }
 
 async function main() {
-    const { sandbox, fetchCalls, storedRecords, realmParse } = loadPwaQueue();
+    const { sandbox, fetchCalls, storedRecords, realmParse, elements, setConflictData } = loadPwaQueue();
     const pwaQueue = sandbox.SES.pwaQueue;
     assert.ok(pwaQueue && typeof pwaQueue.request === 'function', 'SES.pwaQueue.request が公開される');
     await pwaQueue.whenReady();
@@ -354,6 +375,55 @@ async function main() {
         { counterpartyName: '', hasInvoiceReg: null, invoiceRegNo: null },
         '同期送信の payload に3項目が残る');
     assert.strictEqual(storedRecords('queue').length, 0, '同期完了後は端末に残らない');
+
+    // ---- 409 競合: 競合画面の HTML が新しい比較と項目名の受け渡しを使う ----
+    // サーバーの conflictFields と同じ形（全項目の serverValue/clientValue）で返す。
+    // 金額はサーバーが数値・端末がカンマ付き文字列で、同じ金額として扱われるはず。
+    // 比較を JSON.stringify に戻す、または項目名を渡さなくなると金額の行が
+    // 誤って出るため、この検査が落ちる（PR #1606 第2回 review 低1）。
+    setConflictData({
+        type: 'CONFLICT', resourceId: 43, serverVersion: 2,
+        fields: [
+            { name: 'expenseDate', serverValue: '2026-12-23', clientValue: '2026-12-23' },
+            { name: 'category', serverValue: '交通費', clientValue: '交通費' },
+            { name: 'amount', serverValue: 1200, clientValue: '1,200' },
+            { name: 'description', serverValue: '客先訪問', clientValue: '客先訪問' },
+            { name: 'counterpartyName', serverValue: 'サーバー商事', clientValue: 'テスト商事' },
+            { name: 'hasInvoiceReg', serverValue: 0, clientValue: 1 },
+            { name: 'invoiceRegNo', serverValue: 'T1111111111111', clientValue: 'T2222222222222' }
+        ]
+    });
+    const conflicted = await request(expenseSpec('PUT', 43, {
+        id: 43, expenseDate: '2026-12-23', category: '交通費', amount: '1,200', description: '客先訪問',
+        counterpartyName: 'テスト商事', hasInvoiceReg: 1, invoiceRegNo: 'T2222222222222'
+    }));
+    assert.strictEqual(conflicted.conflict, true, '409 で競合として返る');
+    const conflictHtml = elements.get('pwa-conflicts').innerHTML;
+    assert.ok(conflictHtml.includes('競合: 経費（2026-12-23）'),
+        '競合の見出しが出る: ' + conflictHtml);
+    assert.ok(conflictHtml.includes(
+        '<li>支払先: サーバー（現在）「サーバー商事」 / 端末（あなたの入力）「テスト商事」</li>'),
+        '支払先の違いが項目名付きで出る: ' + conflictHtml);
+    assert.ok(conflictHtml.includes(
+        '<li>登録番号: サーバー（現在）「T1111111111111」 / 端末（あなたの入力）「T2222222222222」</li>'),
+        '登録番号の違いが項目名付きで出る: ' + conflictHtml);
+    // hasInvoiceReg は 0/1 のままではなく、項目名を受けた文言（ない／ある）で出る。
+    assert.ok(conflictHtml.includes(
+        '<li>インボイス登録有無: サーバー（現在）「ない」 / 端末（あなたの入力）「ある」</li>'),
+        'インボイス登録有無が文言で出る: ' + conflictHtml);
+    // 同じ内容の項目は違いとして出ない（金額は数値とカンマ付き文字列の表記差だけ）。
+    for (const label of ['日付', '費目', '金額', '内容']) {
+        assert.ok(!conflictHtml.includes('<li>' + label + ':'),
+            label + ' は同じ内容なので違いとして出ない: ' + conflictHtml);
+    }
+    assert.strictEqual((conflictHtml.match(/<li>/g) || []).length, 3,
+        '違う項目は支払先・インボイス登録有無・登録番号の3件だけ: ' + conflictHtml);
+    assert.strictEqual(elements.get('pwa-queue-panel').hidden, false, '競合パネルが表示される');
+    assert.ok(elements.get('pwa-queue-status').textContent.includes('競合 1 件'),
+        '状態表示が競合件数を出す: ' + elements.get('pwa-queue-status').textContent);
+    const conflictRecords = storedRecords('queue');
+    assert.strictEqual(conflictRecords.length, 1, '競合した下書きが端末に残る');
+    assert.strictEqual(conflictRecords[0].status, 'CONFLICT', '保存状態が CONFLICT になる');
 
     console.log('issue1603-expense-pwa-queue-request-test: OK');
 }
