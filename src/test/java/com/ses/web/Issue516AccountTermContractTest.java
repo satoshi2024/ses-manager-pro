@@ -48,7 +48,11 @@ class Issue516AccountTermContractTest {
             "gl.bank.", "error.gl.bank.",
             "error.reconciliation.accountSelectionRequired",
             "error.reconciliation.csvAccountRequired",
-            "error.reconciliation.freeeWalletableIdRequired");
+            "error.reconciliation.freeeWalletableIdRequired",
+            // #1579 で追加したマスタ履歴の銀行口座の種別・項目（いずれも銀行口座を指す）
+            "gl.history.typeIssuerBankAccount", "gl.history.typeBpBankAccount",
+            "gl.historyField.accountType", "gl.historyField.accountNumber",
+            "gl.historyField.accountHolder", "gl.historyField.defaultFlag");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

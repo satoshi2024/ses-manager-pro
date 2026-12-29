@@ -151,7 +151,7 @@ public class GlAuditExportService {
      * 確定のtransactionの同期がまだ残っているため、いったん外して新しいtransactionで動かす。
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
     public void onPeriodFinalized(PeriodFinalizedEvent event) {
         try {
             archive(event.periodId());
