@@ -12,11 +12,11 @@
   - [x] `GlEntryService` / `GlTaxCalculator` / `GlJournalIntegrityService` / `GlJournalIntegrityScheduler`
   - [x] `GlEvidenceFileReferenceProvider` + `FileScopeValidationService`
   - [x] 仕訳画面 `/general-ledger/entries` + 4言語メッセージ
-- [ ] `#1568` (`AC-04`) 帳簿: 仕訳帳・総勘定元帳・補助簿・試算表・検索・CSV/PDF・照合点検・双方向リンク
+- [x] `#1568` (`AC-04`) 帳簿: 仕訳帳・総勘定元帳・補助簿・試算表・検索・CSV/PDF・照合点検・双方向リンク
   - [x] `GlBookService`（動的集計・単一SQL集計）・CSV ストリーム出力・PDF 出力（OpenPDF + `PdfFontUtils`）
   - [x] 帳簿画面 `/general-ledger/books`（仕訳→元請求書リンク済）
   - [x] 請求書画面側からの逆リンク表示（段2 `#1570` で `GET /api/general-ledger/entries/by-invoice/{id}` と画面リンクを接続）
-  - [ ] 50,000 件試算表 3 秒未満の性能計測
+  - [x] 50,000 件試算表 3 秒未満の性能計測（2026-12-29、ローカルの MySQL 8.4 container で 603ms。`GeneralLedgerMySqlTest`）
 - [x] `#1569` (`AC-05`) 会計の月締め・期確定・遅入力印・入金締めチェック・排他制御
   - [x] `V285__gl_period_closing.sql` + H2 スキーマ同期
   - [x] `GlPeriodClosingService` + `MonthlyClosingServiceImpl` / `InvoiceServiceImpl` 連携（スイッチ ON 時のみ）
