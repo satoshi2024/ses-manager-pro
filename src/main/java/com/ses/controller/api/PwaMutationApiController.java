@@ -467,8 +467,20 @@ public class PwaMutationApiController {
             }
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("exists", true); data.put("id", row.getId()); data.put("version", value(row.getVersion()));
-            data.put("status", row.getStatus()); data.put("amount", row.getAmount());
+            data.put("status", row.getStatus());
+            // 競合画面で端末の入力と比べるため、経費の入力項目はすべて端末payloadと
+            // 同じキーで入れる。欠けるとサーバー側が「（未入力）」と出て、支払先・
+            // 登録番号などの違いに気付かず上書きできてしまう（PR #1606中1）。
+            // 本人確認（上のengineerId照合）を通った行だけを返す点は従来どおり。
+            data.put("expenseDate", row.getExpenseDate() == null ? null : row.getExpenseDate().toString());
+            data.put("category", row.getCategory());
+            data.put("amount", row.getAmount());
+            data.put("customerId", row.getCustomerId());
+            data.put("projectId", row.getProjectId());
             data.put("description", row.getDescription());
+            data.put("counterpartyName", row.getCounterpartyName());
+            data.put("hasInvoiceReg", row.getHasInvoiceReg());
+            data.put("invoiceRegNo", row.getInvoiceRegNo());
             return new VersionSnapshot(value(row.getVersion()), data);
         }
         if ("change-request".equals(command.screen())) {

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -266,6 +267,97 @@ class PwaMutationApiControllerTest {
                 .isInstanceOf(com.ses.common.exception.BusinessException.class)
                 .hasMessage("error.pwa.commandInvalid");
         verifyNoInteractions(ledger, expenseRequestService);
+    }
+
+    // PR #1606 review 低2: #1572で追加した支払先・登録番号・T番号有無の3項目が expenseCommand で
+    // 落ちても既存テストでは検出できなかったため、serviceへ渡るcommandの値を直接検証する。
+    @Test
+    void 経費作成は支払先と登録番号とT番号有無をserviceのcommandへそのまま渡す() {
+        ObjectNode payload = new ObjectMapper().createObjectNode()
+                .put("expenseDate", "2026-08-28").put("category", "交通費").put("amount", 1000)
+                .put("description", "作成").put("counterpartyName", "架空交通株式会社")
+                .put("invoiceRegNo", "T1234567890123").put("hasInvoiceReg", 1);
+        PwaMutationApiController.PwaMutationCommandBody body =
+                new PwaMutationApiController.PwaMutationCommandBody("expense", "2026-08", payload);
+        stubExpenseClaim(11L);
+        when(expenseRequestService.createDraft(eq(9L), any())).thenReturn(expenseDto(500L, 1));
+
+        controller.createExpenseDraft(body, "req-expense-create", "a".repeat(64), 0,
+                System.currentTimeMillis(), "scope-A");
+
+        ArgumentCaptor<ExpenseRequestService.ExpenseDraftCommand> command =
+                ArgumentCaptor.forClass(ExpenseRequestService.ExpenseDraftCommand.class);
+        verify(expenseRequestService).createDraft(eq(9L), command.capture());
+        assertThat(command.getValue().counterpartyName()).isEqualTo("架空交通株式会社");
+        assertThat(command.getValue().invoiceRegNo()).isEqualTo("T1234567890123");
+        assertThat(command.getValue().hasInvoiceReg()).isEqualTo(1);
+    }
+
+    @Test
+    void 経費更新は支払先と登録番号とT番号有無をserviceのcommandへそのまま渡す() {
+        // hasInvoiceReg=0（T番号なし）も null と区別してそのまま渡ることを確認する。
+        // controllerは値を加工・正規化しないため、登録番号も入力どおり渡る。
+        ObjectNode payload = new ObjectMapper().createObjectNode()
+                .put("id", 123L).put("expenseDate", "2026-08-28").put("category", "立替経費")
+                .put("amount", 2000).put("description", "更新")
+                .put("counterpartyName", "架空商店").put("invoiceRegNo", "T9876543210987")
+                .put("hasInvoiceReg", 0);
+        PwaMutationApiController.PwaMutationCommandBody body =
+                new PwaMutationApiController.PwaMutationCommandBody("expense", "2026-08", payload);
+        stubExpenseClaim(12L);
+        com.ses.entity.ExpenseRequest row = new com.ses.entity.ExpenseRequest();
+        row.setId(123L);
+        row.setEngineerId(9L);
+        row.setVersion(2);
+        row.setStatus("下書き");
+        when(expenseRequestMapper.selectByIdForUpdateForTenant(123L, "tenant-a")).thenReturn(row);
+        when(expenseRequestService.updateDraft(eq(9L), eq(123L), any())).thenReturn(expenseDto(123L, 3));
+
+        controller.updateExpenseDraft(123L, body, "req-expense-update", "a".repeat(64), 2,
+                System.currentTimeMillis(), "scope-A");
+
+        ArgumentCaptor<ExpenseRequestService.ExpenseDraftCommand> command =
+                ArgumentCaptor.forClass(ExpenseRequestService.ExpenseDraftCommand.class);
+        verify(expenseRequestService).updateDraft(eq(9L), eq(123L), command.capture());
+        assertThat(command.getValue().counterpartyName()).isEqualTo("架空商店");
+        assertThat(command.getValue().invoiceRegNo()).isEqualTo("T9876543210987");
+        assertThat(command.getValue().hasInvoiceReg()).isEqualTo(0);
+    }
+
+    @Test
+    void 経費作成は支払先等の3項目が欠落またはnullでもnullのままserviceへ渡す() {
+        // 旧clientのpayload（3項目なし）や明示nullでも例外にせず、未回答としてnullを渡す。
+        ObjectNode payload = new ObjectMapper().createObjectNode()
+                .put("expenseDate", "2026-08-28").put("category", "交通費").put("amount", 1000)
+                .put("description", "3項目なし");
+        payload.putNull("invoiceRegNo");
+        payload.putNull("hasInvoiceReg");
+        PwaMutationApiController.PwaMutationCommandBody body =
+                new PwaMutationApiController.PwaMutationCommandBody("expense", "2026-08", payload);
+        stubExpenseClaim(13L);
+        when(expenseRequestService.createDraft(eq(9L), any())).thenReturn(expenseDto(501L, 1));
+
+        controller.createExpenseDraft(body, "req-expense-missing", "a".repeat(64), 0,
+                System.currentTimeMillis(), "scope-A");
+
+        ArgumentCaptor<ExpenseRequestService.ExpenseDraftCommand> command =
+                ArgumentCaptor.forClass(ExpenseRequestService.ExpenseDraftCommand.class);
+        verify(expenseRequestService).createDraft(eq(9L), command.capture());
+        assertThat(command.getValue().counterpartyName()).isNull();
+        assertThat(command.getValue().invoiceRegNo()).isNull();
+        assertThat(command.getValue().hasInvoiceReg()).isNull();
+    }
+
+    private void stubExpenseClaim(long mutationId) {
+        PwaUserContextService.CurrentContext context =
+                new PwaUserContextService.CurrentContext(7L, 9L, "scope-A");
+        when(ledger.claim(any(), any(), any(), any(), any()))
+                .thenReturn(new PwaClientMutationLedgerService.Claim(mutationId, context, false, null));
+    }
+
+    private ExpenseRequestService.ExpenseRequestDto expenseDto(long id, int version) {
+        return new ExpenseRequestService.ExpenseRequestDto(id, null, null, null, null, null, null, null,
+                null, null, version, "下書き", null, null, null, null, 9L, null);
     }
 
     @Test
