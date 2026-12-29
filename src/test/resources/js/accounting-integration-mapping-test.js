@@ -53,3 +53,256 @@ r = resolve('CUST-99', 'CUST-', 'SECTION');
 expectResolved(r, 'CUST-99', null);
 
 console.log('accounting-integration mapping internal code tests passed');
+
+// === #1613: loadMappingOptions の外部ID案内文リセット・遅延応答ガード ===
+function createDeferred() {
+  const doneHandlers = [];
+  const failHandlers = [];
+  return {
+    promise: {
+      done(fn) { doneHandlers.push(fn); return this; },
+      fail(fn) { failHandlers.push(fn); return this; }
+    },
+    resolve(res) { doneHandlers.forEach((fn) => fn(res)); },
+    reject(err) { failHandlers.forEach((fn) => fn(err)); }
+  };
+}
+
+function createMappingSandbox() {
+  const MANUAL_HINT = '一覧に無い場合は下の欄へ直接入力できます。一覧から選ぶと外部システムIDと名称が入ります。';
+  const UNAVAILABLE_HINT = 'freeeの一覧を取得できませんでした（未接続など）。外部システムIDを直接入力してください';
+  const i18nAttrs = {
+    'data-manual-entry-hint': MANUAL_HINT,
+    'data-external-options-unavailable': UNAVAILABLE_HINT,
+    'data-select-from-list': '一覧から選択（任意）'
+  };
+
+  function createSelect() {
+    const el = {
+      visible: false,
+      markup: '',
+      value: '',
+      empty() { el.markup = ''; return el; },
+      hide() { el.visible = false; return el; },
+      show() { el.visible = true; return el; },
+      html(v) {
+        if (arguments.length === 0) return el.markup;
+        el.markup = v;
+        return el;
+      },
+      find(selector) {
+        const match = /^option\[value="([\s\S]*)"\]$/.exec(selector);
+        const found = Boolean(match && el.markup.includes('value="' + match[1] + '"'));
+        return { length: found ? 1 : 0 };
+      },
+      val(v) {
+        if (arguments.length === 0) return el.value;
+        el.value = v;
+        return el;
+      }
+    };
+    return el;
+  }
+
+  function createValueEl(initialValue) {
+    let value = initialValue;
+    return {
+      val(v) {
+        if (arguments.length === 0) return value;
+        value = v;
+        return this;
+      }
+    };
+  }
+
+  const elements = {
+    '#i18n-data': {
+      length: 1,
+      attr(name) { return i18nAttrs[name]; }
+    },
+    '#accountingCanManage': { length: 1 },
+    '#modalObjectType': createValueEl(''),
+    '#modalConnId': createValueEl('1'),
+    '#modalInternalCode': createValueEl(''),
+    '#modalExternalId': createValueEl(''),
+    '#modalInternalSelect': createSelect(),
+    '#modalExternalSelect': createSelect(),
+    '#modalExternalHint': {
+      value: MANUAL_HINT,
+      text(v) {
+        if (arguments.length === 0) return this.value;
+        this.value = v;
+        return this;
+      }
+    }
+  };
+
+  const requests = [];
+  const $ = function (selector) {
+    if (selector && typeof selector === 'object') {
+      return { ready: function () {} };
+    }
+    return elements[selector] || { length: 0 };
+  };
+  $.ajax = function (options) {
+    const deferred = createDeferred();
+    requests.push({ url: options.url, type: options.type, deferred });
+    return deferred.promise;
+  };
+
+  const sandbox = {
+    console,
+    document: {},
+    window: {},
+    CSS: { escape: (s) => String(s) },
+    $
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync('src/main/resources/static/js/modules/accounting-integration.js', 'utf8'), sandbox);
+
+  return {
+    MANUAL_HINT,
+    UNAVAILABLE_HINT,
+    elements,
+    requests,
+    load: sandbox.AccountingIntegration.loadMappingOptions,
+    lastExternalRequest() {
+      return requests.filter((req) => req.url.includes('/external-options')).pop();
+    },
+    externalRequestCount() {
+      return requests.filter((req) => req.url.includes('/external-options')).length;
+    }
+  };
+}
+
+// ケース1: 空種別(SECTION)選択後に別種別(TAX_SALES_10)へ切替えると開始時点で既定案内へ戻り、成功後も維持される
+{
+  const env = createMappingSandbox();
+  env.elements['#modalObjectType'].val('SECTION');
+  env.load();
+  env.lastExternalRequest().deferred.resolve({ code: 200, data: [] });
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.UNAVAILABLE_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, false);
+
+  env.elements['#modalObjectType'].val('TAX_SALES_10');
+  env.elements['#modalExternalId'].val('101');
+  env.load();
+  // 応答前（開始時点）で既定案内に戻っていること
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+
+  env.lastExternalRequest().deferred.resolve({
+    code: 200,
+    data: [{ value: '101', label: '課税売上10% (101)' }]
+  });
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, true);
+  assert.strictEqual(env.elements['#modalExternalSelect'].val(), '101');
+}
+
+// ケース2: .fail() 後に別種別(ACCOUNT_SALES)で取得成功すると既定案内へ戻る
+{
+  const env = createMappingSandbox();
+  env.elements['#modalObjectType'].val('SECTION');
+  env.load();
+  env.lastExternalRequest().deferred.reject({ status: 500 });
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.UNAVAILABLE_HINT);
+
+  env.elements['#modalObjectType'].val('ACCOUNT_SALES');
+  env.load();
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  env.lastExternalRequest().deferred.resolve({
+    code: 200,
+    data: [{ value: '201', label: '売上高 (201)' }]
+  });
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, true);
+}
+
+// ケース3: 同じ種別(SECTION)を再取得して候補が返った場合も既定案内へ戻る（部門作成後など）
+{
+  const env = createMappingSandbox();
+  env.elements['#modalObjectType'].val('SECTION');
+  env.load();
+  env.lastExternalRequest().deferred.resolve({ code: 200, data: [] });
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.UNAVAILABLE_HINT);
+
+  env.load();
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  env.lastExternalRequest().deferred.resolve({
+    code: 200,
+    data: [{ value: '301', label: '開発部 (301)' }]
+  });
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, true);
+}
+
+// ケース4a: 別種別へ切替後、前の種別の遅延 .fail() が返っても最新結果を上書きしない
+{
+  const env = createMappingSandbox();
+  env.elements['#modalObjectType'].val('SECTION');
+  env.load();
+  const staleFailReq = env.lastExternalRequest();
+
+  env.elements['#modalObjectType'].val('TAX_SALES_10');
+  env.load();
+  const latestReq = env.lastExternalRequest();
+  latestReq.deferred.resolve({
+    code: 200,
+    data: [{ value: '101', label: '課税売上10% (101)' }]
+  });
+  staleFailReq.deferred.reject({ status: 500 });
+
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, true);
+}
+
+// ケース4b: 同じ種別で再取得後、1回目の遅延空応答が返っても最新結果を上書きしない
+{
+  const env = createMappingSandbox();
+  env.elements['#modalObjectType'].val('SECTION');
+  env.load();
+  const staleEmptyReq = env.lastExternalRequest();
+
+  env.load();
+  const latestReq = env.lastExternalRequest();
+  latestReq.deferred.resolve({
+    code: 200,
+    data: [{ value: '301', label: '開発部 (301)' }]
+  });
+  staleEmptyReq.deferred.resolve({ code: 200, data: [] });
+
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, true);
+}
+
+// ケース5: HTTP 200 かつ res.code !== 200 の場合は候補空扱いとなりエラー案内へ切り替わる
+{
+  const env = createMappingSandbox();
+  env.elements['#modalObjectType'].val('SECTION');
+  env.load();
+  env.lastExternalRequest().deferred.resolve({ code: 500, data: null });
+
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.UNAVAILABLE_HINT);
+  assert.strictEqual(env.elements['#modalExternalSelect'].visible, false);
+}
+
+// ケース6: 非管理者または connectionId 空での呼出時も external-options を呼ばず既定案内へ戻る
+{
+  const env = createMappingSandbox();
+  env.elements['#modalExternalHint'].text(env.UNAVAILABLE_HINT);
+  env.elements['#accountingCanManage'].length = 0;
+  env.elements['#modalObjectType'].val('TAX_SALES_10');
+  env.load();
+  assert.strictEqual(env.externalRequestCount(), 0);
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+
+  env.elements['#accountingCanManage'].length = 1;
+  env.elements['#modalConnId'].val('');
+  env.elements['#modalExternalHint'].text(env.UNAVAILABLE_HINT);
+  env.load();
+  assert.strictEqual(env.externalRequestCount(), 0);
+  assert.strictEqual(env.elements['#modalExternalHint'].text(), env.MANUAL_HINT);
+}
+
+console.log('accounting-integration mapping external hint reset tests passed');
