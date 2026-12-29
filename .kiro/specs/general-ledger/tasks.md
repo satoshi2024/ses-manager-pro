@@ -58,3 +58,19 @@
   - [x] `canonical-mapping.md` §1 と `.claude/rules/freee-accounting.md` の書き換え
   - [ ] ブラウザ動作確認（整合方で実施）
   - [ ] 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎ（段8）
+
+
+# 会計帳簿（段4）タスク一覧
+
+- [x] `#1575` (`AC-11`) 固定資産の償却・前払費用・創立費などの繰延資産
+  - [x] `V293__gl_fixed_assets_and_deferrals.sql` + H2 スキーマ同期（償却率表99行を e-Gov XML で照合）
+  - [x] `GlDepreciationCalculator`（DB非依存・BigDecimal専用・1年未満率調整・備忘1円/0円・少額特例上限）
+  - [x] `GlFixedAssetService` / `GlDraftLifecycleListener` / `GlFixedAssetApiController`
+  - [x] 画面 `/general-ledger/fixed-assets` + 設定画面 `depreciationPostingFrequency` + 4言語メッセージ
+  - [x] 単体・H2・実MySQL・グローバルガード・実ブラウザ確認
+- [x] `#1576` (`AC-12`) 決算: 決算整理・貸借対照表/損益計算書/株主資本等変動計算書/個別注記表・消費税集計・繰越
+  - [x] `V294__gl_year_end_closing.sql` + H2 スキーマ同期（`t_gl_statement` 追記専用 trigger 2件、計83件）
+  - [x] `GlConsumptionTaxCalculator` / `GlYearEndService` / `GlCarryForwardReopenHook` / `GlYearEndApiController`
+  - [x] `GlBookMapper` 繰越仕訳除外・`provisionalOpening`・`taxCode` ドリルダウン
+  - [x] 画面 `/general-ledger/year-end` + 設定画面 `outsourcingDisplaySection` + 4言語メッセージ
+  - [x] 単体・H2・実MySQL・グローバルガード・実ブラウザ確認（単体・H2・実MySQL・グローバルガード全通過。実ブラウザは決算整理〜決算書・4等式・消費税集計・版保存・仮繰越まで確認済。期確定の本実行はdevシードの月次締め前提により409ガード動作を確認、確定→繰越→再開v2はH2・実MySQLで検証済）

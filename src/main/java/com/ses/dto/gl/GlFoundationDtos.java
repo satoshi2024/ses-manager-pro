@@ -33,6 +33,8 @@ public final class GlFoundationDtos {
         private String taxPayerType;
         private String taxCalculationMethod = "GENERAL";
         private Integer smallAmountExceptionEnabled = 1;
+        private String depreciationPostingFrequency = "YEAR_END";
+        private String outsourcingDisplaySection = "COST_OF_SALES";
         @NotBlank(message = "error.gl.validation.taxRoundingModeRequired")
         private String taxRoundingMode;
         @Min(value = 1, message = "error.gl.validation.cycleMonthsRange")

@@ -347,8 +347,12 @@ $(function () {
                 html += '</div>';
             }
             $('#glEntryDetailBody').html(html);
-            const canReverse = !e.reversed && e.entryType !== 'REVERSAL' && (!e.sourceType || e.sourceType === 'MANUAL');
-            $('#btnOpenReverse, #btnOpenCorrect').prop('disabled', !canReverse);
+            const isManual = !e.sourceType || e.sourceType === 'MANUAL';
+            const isYearEndReversible = e.sourceType === 'YEAR_END_TAX_SETTLEMENT' || e.sourceType === 'YEAR_END_INCOME_TAX';
+            const canReverse = !e.reversed && e.entryType !== 'REVERSAL' && (isManual || isYearEndReversible);
+            const canCorrect = !e.reversed && e.entryType !== 'REVERSAL' && isManual;
+            $('#btnOpenReverse').prop('disabled', !canReverse);
+            $('#btnOpenCorrect').prop('disabled', !canCorrect);
             bootstrap.Modal.getOrCreateInstance(document.getElementById('glEntryDetailModal')).show();
         }).fail(GL.notifyError);
     }

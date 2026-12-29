@@ -28,6 +28,7 @@ public final class GlBookDtos {
         private LocalDate enteredTo;
         private Long enteredBy;
         private String entryType;
+        private String taxCode;
         private Boolean lateOnly;
         private boolean includeClosingAdj = true;
         private int page = 1;
@@ -136,6 +137,7 @@ public final class GlBookDtos {
         private LocalDate dateFrom;
         private LocalDate dateTo;
         private boolean includeClosingAdj;
+        private boolean provisionalOpening;
         private List<TrialBalanceRow> rows;
         private BigDecimal sumOpeningDebit;
         private BigDecimal sumOpeningCredit;

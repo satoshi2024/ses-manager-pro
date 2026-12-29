@@ -6,6 +6,7 @@ $(function () {
     let accounts = [];
     let currentBook = 'journal';
     let journalPage = 1;
+    let queryTaxCode = null;
     const JOURNAL_PAGE_SIZE = 50;
 
     function filterParams() {
@@ -21,6 +22,7 @@ $(function () {
         if ($('#bkEntryNo').val()) p.set('entryNumber', $('#bkEntryNo').val());
         if ($('#bkEnteredFrom').val()) p.set('enteredFrom', $('#bkEnteredFrom').val());
         if ($('#bkEnteredTo').val()) p.set('enteredTo', $('#bkEnteredTo').val());
+        if (queryTaxCode) p.set('taxCode', queryTaxCode);
         p.set('includeClosingAdj', $('#bkIncludeClosing').is(':checked'));
         if ($('#bkLateOnly').is(':checked')) p.set('lateOnly', 'true');
         return p;
@@ -175,6 +177,9 @@ $(function () {
                 $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
                 return;
             }
+            if (tb.provisionalOpening) {
+                $b.append('<tr class="table-warning"><td colspan="8" class="small">前期が未確定のため、期首残高は<strong>「仮」</strong>表示です。前期確定後に自動で確定残高へ置き換わります。</td></tr>');
+            }
             tb.rows.forEach(function (r) {
                 $b.append('<tr><td><code>' + GL.esc(r.accountCode) + '</code></td>'
                     + '<td><a href="#" class="btn-open-ledger" data-acct="' + r.accountId + '">' + GL.esc(r.accountName) + '</a></td>'
@@ -219,6 +224,7 @@ $(function () {
     $('#searchForm').on('submit', function (e) { e.preventDefault(); journalPage = 1; refreshCurrent(); });
     $('#bkReset').on('click', function () {
         journalPage = 1;
+        queryTaxCode = null;
         $('#bkMinAmt,#bkMaxAmt,#bkPartner,#bkSummary,#bkAccount,#bkEntryNo,#bkEnteredFrom,#bkEnteredTo').val('');
         $('#bkIncludeClosing').prop('checked', true);
         $('#bkLateOnly').prop('checked', false);
@@ -227,6 +233,9 @@ $(function () {
 
     // freee比較の差行からの遷移（legalEntityId / accountId / dateFrom / dateTo）を受ける
     const query = new URLSearchParams(window.location.search);
+    if (query.get('taxCode')) {
+        queryTaxCode = query.get('taxCode');
+    }
     if (query.get('legalEntityId')) {
         window.sessionStorage.setItem('gl_legal_entity_id', query.get('legalEntityId'));
     }

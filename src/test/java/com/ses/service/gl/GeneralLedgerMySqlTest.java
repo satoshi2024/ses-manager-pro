@@ -9,6 +9,9 @@ import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
 import com.ses.dto.gl.GlJournalDtos.EntryView;
 import com.ses.dto.gl.GlJournalDtos.LineRequest;
 import com.ses.dto.gl.GlJournalDtos.ReverseRequest;
+import com.ses.dto.gl.GlYearEndDtos.CarryForwardView;
+import com.ses.dto.gl.GlYearEndDtos.FinalizePeriodRequest;
+import com.ses.dto.gl.GlYearEndDtos.StatementsBundleView;
 import com.ses.entity.MonthlyClosing;
 import com.ses.entity.SysUser;
 import com.ses.mapper.MonthlyClosingMapper;
@@ -80,6 +83,7 @@ class GeneralLedgerMySqlTest {
     @Autowired private GlEntryService entryService;
     @Autowired private GlAutoPostingService autoPostingService;
     @Autowired private GlPeriodClosingService closingService;
+    @Autowired private GlYearEndService yearEndService;
     @Autowired private MonthlyClosingService monthlyClosingService;
     @Autowired private MonthlyClosingMapper monthlyClosingMapper;
     @Autowired private GlPeriodMonthMapper periodMonthMapper;
@@ -543,6 +547,103 @@ class GeneralLedgerMySqlTest {
                 "SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'INVOICE' AND source_id = 99201 AND source_event = 'INVOICE_SENT'",
                 Integer.class);
         assertThat(entryCount).isEqualTo(1);
+    }
+
+    @Test
+    void stage4_V293償却率99行とV294決算書triggerと繰越確定再開v2が実MySQLで動作する() {
+        // V293 償却率表（2〜100年 全99行）および新テーブル確認
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_depreciation_rate", Integer.class))
+                .isEqualTo(99);
+        for (String table : List.of("t_fixed_asset", "t_fixed_asset_depreciation",
+                "t_deferral_schedule", "t_deferral_schedule_line",
+                "t_gl_statement", "t_gl_statement_note", "t_gl_carry_forward")) {
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
+                    .as(table).isNotNull();
+        }
+        // V293/V294 補完科目（1135/1180/7210/7310/7320）が初期法人へ存在すること
+        for (String code : List.of("1135", "1180", "7210", "7310", "7320")) {
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM m_gl_account WHERE legal_entity_id = ? AND code = ?",
+                    Integer.class, ENTITY_ID, code)).as("account " + code).isEqualTo(1);
+        }
+
+        // 別法人で第1期を締め→決算確定→t_gl_statement trigger 検証→再開→再確定 v2
+        Long yeEntity = 9202L;
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, 'GL-M2', 'MySQL決算テスト法人', '事業部', '2020-01-01', '有効', 0)", yeEntity);
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(yeEntity);
+        s.setEffectiveFrom(LocalDate.of(2027, 1, 1));
+        s.setBookkeepingStartDate(LocalDate.of(2027, 1, 1));
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod("EXCLUSIVE");
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setNormalBusinessCycleMonths(2);
+        foundationService.saveSetting(s);
+        foundationService.initializeDefaultAccounts(yeEntity);
+        PeriodSaveRequest pReq = new PeriodSaveRequest();
+        pReq.setLegalEntityId(yeEntity);
+        pReq.setPeriodNumber(1);
+        pReq.setName("第1期");
+        pReq.setStartDate(LocalDate.of(2027, 1, 1));
+        pReq.setEndDate(LocalDate.of(2027, 1, 31));
+        var p1 = foundationService.createPeriod(pReq);
+        var ac = foundationService.listAccounts(yeEntity, true).stream()
+                .collect(Collectors.toMap(AccountView::getCode, a -> a));
+        DraftSaveRequest dr = new DraftSaveRequest();
+        dr.setLegalEntityId(yeEntity);
+        dr.setTransactionDate(LocalDate.of(2027, 1, 15));
+        dr.setEntryType("NORMAL");
+        dr.setSummary("MySQL決算売上");
+        LineRequest d = new LineRequest();
+        d.setSide("DEBIT");
+        d.setAccountId(ac.get("1120").getId());
+        d.setAmount(new BigDecimal("100000"));
+        LineRequest c = new LineRequest();
+        c.setSide("CREDIT");
+        c.setAccountId(ac.get("4110").getId());
+        c.setAmount(new BigDecimal("100000"));
+        c.setTaxCode("OUT_OF_SCOPE");
+        dr.setLines(List.of(d, c));
+        entryService.postDirect(dr);
+
+        MonthlyClosing biz = new MonthlyClosing();
+        biz.setTenantId("default");
+        biz.setWorkMonth("2027-01");
+        biz.setConfirmedBy(1L);
+        biz.setConfirmedAt(LocalDateTime.now());
+        biz.setVersion(0);
+        monthlyClosingMapper.insert(biz);
+        MonthCloseRequest mc = new MonthCloseRequest();
+        mc.setLegalEntityId(yeEntity);
+        mc.setWorkMonth("2027-01");
+        closingService.closeMonth(mc);
+
+        FinalizePeriodRequest fin = new FinalizePeriodRequest();
+        fin.setLegalEntityId(yeEntity);
+        fin.setPeriodId(p1.getId());
+        fin.setReason("MySQL第1期確定");
+        StatementsBundleView v1 = yearEndService.finalizeAndCarryForward(fin);
+        assertThat(v1.getVersionNo()).isEqualTo(1);
+
+        // trigger が t_gl_statement の UPDATE / DELETE を拒否
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE t_gl_statement SET net_income = 0 WHERE id = ?", v1.getStatementId()))
+                .hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "DELETE FROM t_gl_statement WHERE id = ?", v1.getStatementId()))
+                .hasMessageContaining("append-only");
+
+        // 再開 → is_provisional=1, closing_entry_id=null → 再確定で v2 追記
+        closingService.reopenPeriod(p1.getId(), "MySQL再開テスト");
+        CarryForwardView cf = yearEndService.getCarryForward(yeEntity, p1.getId());
+        assertThat(cf.isProvisional()).isTrue();
+        assertThat(cf.getClosingEntryId()).isNull();
+
+        StatementsBundleView v2 = yearEndService.finalizeAndCarryForward(fin);
+        assertThat(v2.getVersionNo()).isEqualTo(2);
     }
 
     private DraftSaveRequest req(LocalDate date, String summary, String amount) {

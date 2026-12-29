@@ -46,6 +46,8 @@ $(function () {
                 $('#setCycleMonths').val(String(s.normalBusinessCycleMonths || 2));
                 $('#setCycleDays').val(s.normalBusinessCycleDays || '');
                 $('#setAutoPostingStart').val(s.autoPostingStartDate || '');
+                $('#setDeprFreq').val(s.depreciationPostingFrequency || 'YEAR_END');
+                $('#setOutsourcingSec').val(s.outsourcingDisplaySection || 'COST_OF_SALES');
                 $('#setSmallAmountEnabled').prop('checked', s.smallAmountExceptionEnabled !== 0);
                 syncExemptGuard();
             }
@@ -200,6 +202,8 @@ $(function () {
                 normalBusinessCycleMonths: Number($('#setCycleMonths').val()),
                 normalBusinessCycleDays: $('#setCycleDays').val() ? Number($('#setCycleDays').val()) : null,
                 autoPostingStartDate: $('#setAutoPostingStart').val() || null,
+                depreciationPostingFrequency: $('#setDeprFreq').val() || 'YEAR_END',
+                outsourcingDisplaySection: $('#setOutsourcingSec').val() || 'COST_OF_SALES',
                 smallAmountExceptionEnabled: $('#setSmallAmountEnabled').is(':checked') ? 1 : 0,
                 reason: $('#setReason').val() || null
             }

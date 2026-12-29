@@ -110,6 +110,11 @@ public class GlEntryServiceImpl implements GlEntryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
 
+    /** 下書き確定・削除・取消時の連携通知（#1575 固定資産・前払費用）。循環参照を避けるため任意・遅延注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private List<com.ses.service.gl.GlDraftLifecycleListener> draftLifecycleListeners;
+
     @Override
     public List<DraftView> listDrafts(Long legalEntityId) {
         String tenantId = scopeService.requireTenantId();
@@ -137,6 +142,12 @@ public class GlEntryServiceImpl implements GlEntryService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public DraftView createDraft(DraftSaveRequest request) {
+        return createDraftWithSource(request, "MANUAL", null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DraftView createDraftWithSource(DraftSaveRequest request, String sourceType, Long sourceId, String sourceEvent) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
         validateDraftHeader(request);
@@ -150,7 +161,9 @@ public class GlEntryServiceImpl implements GlEntryService {
         draft.setSummary(request.getSummary().trim());
         draft.setPriorMonthFlag(Boolean.TRUE.equals(Integer.valueOf(1).equals(request.getPriorMonthFlag())) ? 1 : 0);
         draft.setTemplateId(request.getTemplateId());
-        draft.setSourceType("MANUAL");
+        draft.setSourceType(sourceType == null || sourceType.isBlank() ? "MANUAL" : sourceType.trim());
+        draft.setSourceId(sourceId);
+        draft.setSourceEvent(blankToNull(sourceEvent));
         draft.setCreatedBy(scopeService.currentUserId());
         draft.setUpdatedBy(scopeService.currentUserId());
         draft.setVersion(0);
@@ -170,6 +183,11 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(404, "error.gl.draft.notFound");
         }
         scopeService.assertEntityAccess(draft.getTenantId(), draft.getLegalEntityId());
+        if (draftLifecycleListeners != null) {
+            for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                l.beforeDraftUpdated(tenantId, draftId);
+            }
+        }
         validateDraftHeader(request);
         validateDraftLines(tenantId, draft.getLegalEntityId(), request.getLines(), true);
         if (request.getVersion() != null && !Objects.equals(draft.getVersion(), request.getVersion())) {
@@ -206,6 +224,11 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .eq("tenant_id", tenantId)
                 .set("deleted_flag", 1)
                 .set("updated_by", scopeService.currentUserId()));
+        if (draftLifecycleListeners != null) {
+            for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                l.onDraftDeleted(tenantId, draftId);
+            }
+        }
     }
 
     @Override
@@ -235,15 +258,16 @@ public class GlEntryServiceImpl implements GlEntryService {
 
         Long enteredBy = draft.getCreatedBy() != null ? draft.getCreatedBy() : scopeService.currentUserId();
         String enteredByName = resolveUserName(enteredBy, scopeService.currentUserName());
+        String srcType = (draft.getSourceType() == null || draft.getSourceType().isBlank()) ? "MANUAL" : draft.getSourceType();
         GlEntry entry = postInternal(
                 tenantId,
                 entityId,
                 draft.getTransactionDate(),
                 draft.getEntryType(),
                 draft.getSummary(),
-                "MANUAL",
-                null,
-                null,
+                srcType,
+                draft.getSourceId(),
+                draft.getSourceEvent(),
                 null,
                 null,
                 null,
@@ -271,6 +295,11 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .set("deleted_flag", 1)
                 .set("updated_by", scopeService.currentUserId()));
 
+        if (draftLifecycleListeners != null) {
+            for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                l.onDraftPosted(tenantId, draftId, entry);
+            }
+        }
         return toEntryView(tenantId, entry);
     }
 
@@ -464,9 +493,15 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(404, "error.gl.entry.notFound");
         }
         Long entityId = scopeService.requireLegalEntityAccess(original.getLegalEntityId());
-        assertManualReversible(original);
+        assertManualReversible(original, false);
         if (entryMapper.findReversalId(tenantId, entryId) != null) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
+        }
+        // 第4回中1: 消費税精算・法人税等の取消は元の月が開いている時のみ許可（翌期への取消漏れ防止）
+        if (original.getSourceType() != null
+                && YEAR_END_REVERSIBLE_SOURCES.contains(original.getSourceType())
+                && !periodClosingService.isMonthOpen(tenantId, entityId, original.getTransactionDate())) {
+            throw BusinessException.of(409, "error.gl.entry.yearEndReverseRequiresOpenMonth");
         }
         GlEntry reversal = createReversalInternal(tenantId, entityId, original,
                 request.getReversalDate(), request.getReason().trim(),
@@ -483,7 +518,7 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(404, "error.gl.entry.notFound");
         }
         Long entityId = scopeService.requireLegalEntityAccess(original.getLegalEntityId());
-        assertManualReversible(original);
+        assertManualReversible(original, true);
         if (entryMapper.findReversalId(tenantId, entryId) != null) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
@@ -516,9 +551,18 @@ public class GlEntryServiceImpl implements GlEntryService {
         return toEntryView(tenantId, corrected);
     }
 
-    private void assertManualReversible(GlEntry original) {
+    private static final java.util.Set<String> YEAR_END_REVERSIBLE_SOURCES = java.util.Set.of(
+            SRC_YEAR_END_TAX_SETTLEMENT, SRC_YEAR_END_INCOME_TAX);
+
+    private void assertManualReversible(GlEntry original, boolean forCorrection) {
         if ("REVERSAL".equals(original.getEntryType())) {
             throw BusinessException.of(409, "error.gl.entry.cannotReverseReversal");
+        }
+        if (original.getSourceType() != null && YEAR_END_REVERSIBLE_SOURCES.contains(original.getSourceType())) {
+            if (forCorrection) {
+                throw BusinessException.of(409, "error.gl.entry.yearEndEntryReverseOnly");
+            }
+            return;
         }
         if (original.getSourceType() != null && !"MANUAL".equals(original.getSourceType())) {
             throw BusinessException.of(409, "error.gl.entry.autoEntryCannotManualReverse");
@@ -597,6 +641,11 @@ public class GlEntryServiceImpl implements GlEntryService {
             if (glBankStatementUnlinkService != null) {
                 glBankStatementUnlinkService.releaseByReversedEntry(tenantId, original.getId(),
                         original.getSourceType(), original.getSourceId(), original.getSourceEvent());
+            }
+            if (draftLifecycleListeners != null) {
+                for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                    l.onEntryReversed(tenantId, original, reversal);
+                }
             }
             return reversal;
         } catch (DuplicateKeyException ex) {

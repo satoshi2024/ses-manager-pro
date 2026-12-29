@@ -52,6 +52,8 @@ public final class GlClosingDtos {
         private String reason;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String bankDiffOverrideReason;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String businessArOverrideReason;
     }
 
     @Data

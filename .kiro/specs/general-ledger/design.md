@@ -110,3 +110,28 @@
 - 判定: 未取込 `NOT_IMPORTED` / 対応なし科目・BSまたはPL未取込・`up_to_date=false` は `INCOMPLETE`（差なしとせず一致不可）/ 差0は自動で `NO_DIFF` / 理由の無い差0件で一致記録可（`AGREED`）/ 一致記録後の数値変化・未完了化は指紋不一致等で `RECHECK`（「もう一度確認」）。CSV運用で片方の区分に行が無い月は `POST /api/general-ledger/comparison/import-trial-empty`（「0件として記録」）で対象区分を0件として記録する（画面では未取込の区分にだけ出し、対象区分が集計途中 `up_to_date=false` の場合はサーバー側でも拒否する）。指紋は対象月・`up_to_date`・両区分揃い有無・全科目の自社/freee 4数字・対応なし科目・片方のみ仕訳明細の SHA-256。
 - 仕訳1件比較は日付・借貸・科目・金額の多重集合マッチング（同額複数件は件数で対応）。摘要は対応条件に含めない。
 - 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎは段8（未実装）。決算後の BS/PL 比較は #1576。
+
+
+## 9. 段 4 設計追記（V293〜V294、#1575 / #1576）
+
+### AC-11 固定資産・前払費用・繰延資産（`#1575`、V293）
+- `V293__gl_fixed_assets_and_deferrals.sql`:
+  - `m_gl_setting.depreciation_posting_frequency`（`YEAR_END` 既定 / `MONTHLY`）。
+  - `m_gl_depreciation_rate`: 耐用年数省令 別表第八・別表第十の全99行（2〜100年）。
+  - `t_fixed_asset` / `t_fixed_asset_depreciation`（`uk_fa_depr_once`: `tenant_id, fixed_asset_id, period_id, run_scope, target_month_key`）。
+  - `t_deferral_schedule` / `t_deferral_schedule_line`（`uk_deferral_line_month`: `schedule_id, work_month`）。
+- 初期科目追加（`GlDefaultAccounts`）: `1180 未収消費税等`、`7210 固定資産売却益`、`7310 固定資産除却損`、`7320 固定資産売却損`。
+- 下書き確定・削除・仕訳取消との連携は `GlDraftLifecycleListener`（`GlEntryServiceImpl` へ任意注入、循環参照なし）で行う。
+- 計算部品 `GlDepreciationCalculator`: DB 非依存・`BigDecimal` 専用。
+- API: `/api/general-ledger/fixed-assets/**`（既存根 `general-ledger.*` を共用）。画面: `/general-ledger/fixed-assets`。
+
+### AC-12 決算整理・決算書・消費税集計・繰越（`#1576`、V294）
+- `V294__gl_year_end_closing.sql`:
+  - `m_gl_setting.outsourcing_display_section`（`COST_OF_SALES` 既定 / `SGA`）。変更時に `5110 外注費` の表示区分を同期。
+  - `t_gl_statement`: **追記専用**（`AppendOnlyMapper` + `trg_gl_statement_no_update` / `trg_gl_statement_no_delete`。trigger 総数 81 → 83）。
+  - `t_gl_statement_note`: 個別注記表の編集内容。
+  - `t_gl_carry_forward`: 仮繰越（`is_provisional=1`）/ 確定繰越（`is_provisional=0`）および `closing_entry_id`・`statement_id`・期末BS残高JSON。
+- `GlBookMapper.aggregateTrialBalanceWithCarryForward`: 通常試算表・決算書は当期内の `CARRY_FORWARD`（およびその取消）を除外し、照合点検（`diagnose`）は含めて一致確認する。前期未確定で `CARRY_FORWARD` 未登録の次期試算表は前期PL累計を `3130` 期首へ仮合算し `provisionalOpening=true` を返す。
+- 期再開（`GlPeriodClosingServiceImpl.reopenPeriod`）は `GlCarryForwardReopenHook` 経由で `CARRY_FORWARD` 仕訳を反対仕訳により自動取消し、`t_gl_carry_forward.is_provisional=1` へ戻す。
+- 計算部品 `GlConsumptionTaxCalculator`: No.6401 の 5 億円・95% 判定を浮動小数なしの整数比較で実装し、No.6351 の 1,000 円/100 円未満切捨て・22/78 地方消費税計算を行う。
+- API: `/api/general-ledger/year-end/**`（既存根 `general-ledger.*` を共用）。画面: `/general-ledger/year-end`。

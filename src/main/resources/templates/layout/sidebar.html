@@ -541,6 +541,18 @@
                             </a>
                         </li>
                         <li class="nav-item">
+                            <a th:href="@{/general-ledger/fixed-assets}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/fixed-assets' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-pc-display me-2"></i>
+                                <span th:text="#{menu.gl.fixedAssets}">固定資産・前払・繰延</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/year-end}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/year-end' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-spreadsheet me-2"></i>
+                                <span th:text="#{menu.gl.yearEnd}">決算・決算書・消費税</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
                             <a th:href="@{/general-ledger/closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-lock me-2"></i>
                                 <span th:text="#{menu.gl.closing}">月の締め・期確定</span>

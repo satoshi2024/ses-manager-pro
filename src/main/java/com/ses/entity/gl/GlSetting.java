@@ -31,6 +31,10 @@ public class GlSetting {
     private String taxCalculationMethod;
     /** 少額特例（税込1万円未満・〜2029-09-30）適用可否（1=可 / 0=不可） */
     private Integer smallAmountExceptionEnabled;
+    /** 償却実行頻度（YEAR_END=期末一括 / MONTHLY=毎月見積） */
+    private String depreciationPostingFrequency;
+    /** 外注費の表示区分（COST_OF_SALES=売上原価 / SGA=販管費） */
+    private String outsourcingDisplaySection;
     /** DOWN / HALF_UP / UP */
     private String taxRoundingMode;
     /** 通常業務処理サイクル（月、1〜2、既定2） */

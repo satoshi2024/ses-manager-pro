@@ -62,6 +62,16 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     private final MonthlyClosingMapper monthlyClosingMapper;
     private final Clock clock;
 
+    /** 期確定再開時の繰越仕訳取消フック（#1576）。循環参照を避けるため任意・遅延注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.ses.service.gl.GlCarryForwardReopenHook carryForwardReopenHook;
+
+    /** 期確定の検証・損益振替・決算書保存・繰越を一本化するため遅延注入（#1576 高2）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.ses.service.gl.GlYearEndService yearEndService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod lockAndAssertMonthOpen(String tenantId, Long legalEntityId, LocalDate txDate) {
@@ -299,8 +309,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
 
         boolean hasAutoInvoiceEntries = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
         MonthStatusView check = buildMonthStatus(tenantId, entityId, ym, lockedPeriod, locked, bizLocked, hasAutoInvoiceEntries);
-        if (!check.getBlockers().isEmpty()) {
-            CheckItem first = check.getBlockers().get(0);
+        String arOverride = blankToNull(request.getBusinessArOverrideReason());
+        List<CheckItem> remainingBlockers = check.getBlockers().stream()
+                .filter(b -> !("BUSINESS_AR_MISMATCH".equals(b.getCode()) && arOverride != null))
+                .toList();
+        if (!remainingBlockers.isEmpty()) {
+            CheckItem first = remainingBlockers.get(0);
             throw switch (first.getCode()) {
                 case "BUSINESS_NOT_CLOSED" -> BusinessException.of(409, "error.gl.closing.notReady.businessNotClosed");
                 case "PENDING_AUTO_JOURNAL" -> BusinessException.of(409, "error.gl.closing.notReady.pendingAutoJournal",
@@ -314,6 +328,15 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             };
         }
 
+        // 低2・第4回低1: 例外理由（業務売掛差額を含む）を先頭に配置し、500文字超の場合は切り捨てずエラーにする
+        BigDecimal arDiff = check.getBlockers().stream()
+                .filter(b -> "BUSINESS_AR_MISMATCH".equals(b.getCode()))
+                .map(CheckItem::getAmount)
+                .filter(java.util.Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        String eventReason = buildCombinedCloseReason(request.getReason(), arOverride, arDiff);
+
         String fromStatus = locked.getStatus();
         locked.setStatus("CLOSED");
         locked.setClosedAt(LocalDateTime.now(clock));
@@ -324,8 +347,28 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         recordEvent(tenantId, entityId, lockedPeriod.getId(), ym.toString(),
-                "MONTH_CLOSE", fromStatus, "CLOSED", request.getReason());
+                "MONTH_CLOSE", fromStatus, "CLOSED", eventReason);
         return locked;
+    }
+
+    private static String buildCombinedCloseReason(String baseReason, String arOverride, BigDecimal arDiff) {
+        List<String> parts = new ArrayList<>();
+        if (arOverride != null) {
+            String diffSuffix = arDiff == null ? "" : "(差額 ¥" + String.format("%,d", arDiff.longValue()) + ")";
+            parts.add("業務売掛差例外" + diffSuffix + ": " + arOverride);
+        }
+        String base = blankToNull(baseReason);
+        if (base != null) {
+            parts.add(base);
+        }
+        if (parts.isEmpty()) {
+            return null;
+        }
+        String joined = String.join(" / ", parts);
+        if (joined.length() > 500) {
+            throw BusinessException.of(400, "error.gl.validation.reasonTooLong");
+        }
+        return joined;
     }
 
     @Override
@@ -371,6 +414,26 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod finalizePeriod(Long periodId, String reason) {
+        String tenantId = scopeService.requireTenantId();
+        GlPeriod target = periodMapper.selectById(periodId);
+        if (target == null || !Objects.equals(tenantId, target.getTenantId())) {
+            throw BusinessException.of(404, "error.gl.period.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(target.getLegalEntityId());
+        if (yearEndService != null) {
+            com.ses.dto.gl.GlYearEndDtos.FinalizePeriodRequest req = new com.ses.dto.gl.GlYearEndDtos.FinalizePeriodRequest();
+            req.setLegalEntityId(entityId);
+            req.setPeriodId(periodId);
+            req.setReason(reason);
+            yearEndService.finalizeAndCarryForward(req);
+            return periodMapper.selectById(periodId);
+        }
+        return finalizePeriodStatusOnly(periodId, reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriod finalizePeriodStatusOnly(Long periodId, String reason) {
         String tenantId = scopeService.requireTenantId();
         GlPeriod locked = periodMapper.selectByIdForUpdate(periodId, tenantId);
         if (locked == null) {
@@ -428,6 +491,15 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         if (locked.getTaxFiledDate() != null) {
             throw BusinessException.of(409, "error.gl.period.taxFiledCannotReopen");
         }
+        // 高4・低1: 後の期が確定済みのときは前期を再開できない（番号空きでも効くよう日付で判定）
+        Long laterFinalized = periodMapper.selectCount(new LambdaQueryWrapper<GlPeriod>()
+                .eq(GlPeriod::getTenantId, tenantId)
+                .eq(GlPeriod::getLegalEntityId, entityId)
+                .gt(GlPeriod::getStartDate, locked.getEndDate())
+                .eq(GlPeriod::getStatus, "FINALIZED"));
+        if (laterFinalized != null && laterFinalized > 0) {
+            throw BusinessException.of(409, "error.gl.period.nextPeriodFinalizedCannotReopen");
+        }
         List<GlPeriodMonth> months = periodMonthMapper.lockAllByPeriod(tenantId, entityId, locked.getId());
         for (GlPeriodMonth m : months) {
             m.setStatus("CLOSED");
@@ -450,6 +522,9 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         locked.setFinalizedBy(null);
         recordEvent(tenantId, entityId, locked.getId(), null,
                 "PERIOD_REOPEN", "FINALIZED", "OPEN", reason.trim());
+        if (carryForwardReopenHook != null) {
+            carryForwardReopenHook.onPeriodReopened(tenantId, locked, reason.trim());
+        }
         return locked;
     }
 
