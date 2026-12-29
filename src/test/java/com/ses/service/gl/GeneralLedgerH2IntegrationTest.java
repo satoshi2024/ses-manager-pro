@@ -74,6 +74,8 @@ class GeneralLedgerH2IntegrationTest {
 
     @BeforeEach
     void setupOrgsAndAuth() {
+        // 他の試験がcommitした月次締めの行が残る実行順でも、締め行の登録が一意制約に当たらないようにする。
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default'");
         jdbcTemplate.update(
                 "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
                         + "VALUES (?, 'GL-A', 'テスト法人A', '事業部', '2020-01-01', '有効', 0)", ENTITY_A);
