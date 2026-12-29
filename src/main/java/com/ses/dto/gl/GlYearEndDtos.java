@@ -1,0 +1,290 @@
+package com.ses.dto.gl;
+
+import com.ses.service.gl.GlConsumptionTaxCalculator;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+/** 決算整理・決算書・消費税集計・次期繰越（AC-12 #1576）のDTO群。 */
+public final class GlYearEndDtos {
+
+    private GlYearEndDtos() {
+    }
+
+    @Data
+    public static class ChecklistItem {
+        private String code;
+        private String label;
+        private boolean ok;
+        private String level; // OK / BLOCKER / WARNING
+        private String detail;
+        private BigDecimal amount;
+        private Long count;
+        private String linkUrl;
+    }
+
+    @Data
+    public static class ChecklistView {
+        private Long legalEntityId;
+        private Long periodId;
+        private String periodName;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private String periodStatus;
+        private LocalDate taxFilingDeadline;
+        private boolean allOk;
+        private List<ChecklistItem> items;
+    }
+
+    @Data
+    public static class UnbilledRevenueCandidate {
+        private Long invoiceId;
+        private String invoiceNo;
+        private String customerName;
+        private LocalDate revenueDate;
+        private BigDecimal subtotal;
+        private BigDecimal taxAmount;
+        private BigDecimal total;
+        private String status;
+    }
+
+    @Data
+    public static class AccrualDraftRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.periodRequired")
+        private Long periodId;
+        /** ACCRUED_EXPENSE / UNBILLED_REVENUE */
+        @NotBlank(message = "error.gl.validation.typeRequired")
+        private String kind;
+        @NotNull(message = "error.gl.validation.accountRequired")
+        private Long debitAccountId;
+        @NotNull(message = "error.gl.validation.accountRequired")
+        private Long creditAccountId;
+        @NotNull(message = "error.gl.validation.amountRequired")
+        private BigDecimal amount;
+        private String partnerName;
+        @NotBlank(message = "error.gl.validation.summaryRequired")
+        @Size(max = 500, message = "error.gl.validation.summaryTooLong")
+        private String summary;
+    }
+
+    @Data
+    public static class TaxSettlementDraftRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.periodRequired")
+        private Long periodId;
+        /** 申告ソフト計算値で上書きする場合に指定（未指定時は見積または仮受-仮払差額） */
+        private BigDecimal overridePayableAmount;
+    }
+
+    @Data
+    public static class IncomeTaxDraftRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.periodRequired")
+        private Long periodId;
+        @NotNull(message = "error.gl.validation.amountRequired")
+        private BigDecimal taxAmount;
+        @Size(max = 500, message = "error.gl.validation.summaryTooLong")
+        private String summary;
+    }
+
+    @Data
+    public static class StatementLine {
+        private String accountCode;
+        private String accountName;
+        private String displaySection;
+        private BigDecimal openingBalance;
+        private BigDecimal closingBalance;
+        private BigDecimal amount;
+        private boolean contra;
+    }
+
+    @Data
+    public static class BalanceSheetView {
+        private List<StatementLine> currentAssets;
+        private BigDecimal totalCurrentAssets;
+        private List<StatementLine> fixedAssets;
+        private BigDecimal totalFixedAssets;
+        private List<StatementLine> deferredAssets;
+        private BigDecimal totalDeferredAssets;
+        private BigDecimal totalAssets;
+
+        private List<StatementLine> currentLiabilities;
+        private BigDecimal totalCurrentLiabilities;
+        private List<StatementLine> fixedLiabilities;
+        private BigDecimal totalFixedLiabilities;
+        private BigDecimal totalLiabilities;
+
+        private List<StatementLine> equityRows;
+        private BigDecimal totalEquity;
+        private BigDecimal totalLiabilitiesAndEquity;
+    }
+
+    @Data
+    public static class IncomeStatementView {
+        private String outsourcingDisplaySection;
+        private List<StatementLine> revenueRows;
+        private BigDecimal totalRevenue;
+        private List<StatementLine> costOfSalesRows;
+        private BigDecimal totalCostOfSales;
+        private BigDecimal grossProfit;
+        private List<StatementLine> sgaRows;
+        private BigDecimal totalSga;
+        private BigDecimal operatingIncome;
+        private List<StatementLine> nonOperatingIncomeRows;
+        private BigDecimal totalNonOperatingIncome;
+        private List<StatementLine> nonOperatingExpenseRows;
+        private BigDecimal totalNonOperatingExpense;
+        private BigDecimal ordinaryIncome;
+        private List<StatementLine> extraordinaryIncomeRows;
+        private BigDecimal totalExtraordinaryIncome;
+        private List<StatementLine> extraordinaryExpenseRows;
+        private BigDecimal totalExtraordinaryExpense;
+        private BigDecimal incomeBeforeTax;
+        private List<StatementLine> incomeTaxRows;
+        private BigDecimal totalIncomeTax;
+        private BigDecimal netIncome;
+    }
+
+    @Data
+    public static class EquityColumn {
+        private String accountCode;
+        private String accountName;
+    }
+
+    @Data
+    public static class EquityChangeRow {
+        private String label;
+        private Map<String, BigDecimal> values;
+        private BigDecimal total;
+    }
+
+    @Data
+    public static class EquityChangesView {
+        private List<EquityColumn> columns;
+        private List<EquityChangeRow> rows;
+        private BigDecimal netIncome;
+        private Map<String, BigDecimal> endingBalances;
+        private BigDecimal endingTotal;
+    }
+
+    @Data
+    public static class StatementNotesView {
+        private String depreciationPolicy;
+        private String deferredAssetPolicy;
+        private String consumptionTaxPolicy;
+        private String equityChangesNote;
+        private String otherNotes;
+    }
+
+    @Data
+    public static class ValidationEquation {
+        private String code;
+        private String label;
+        private boolean valid;
+        private BigDecimal leftValue;
+        private BigDecimal rightValue;
+        private BigDecimal difference;
+        private String detail;
+    }
+
+    @Data
+    public static class StatementValidationView {
+        private boolean allValid;
+        private List<ValidationEquation> equations;
+    }
+
+    @Data
+    public static class ConsumptionTaxRow {
+        private String taxCategory;
+        private String taxCode;
+        private String taxCodeName;
+        private BigDecimal taxRate;
+        private BigDecimal deductibleRatio;
+        private boolean bookOnlyException;
+        private BigDecimal baseAmount;
+        private BigDecimal taxAmount;
+        private long lineCount;
+    }
+
+    @Data
+    public static class ConsumptionTaxSummaryView {
+        private Long legalEntityId;
+        private Long periodId;
+        private String periodName;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private String taxAccountingMethod;
+        private List<ConsumptionTaxRow> rows;
+        private GlConsumptionTaxCalculator.TaxEstimate estimate;
+        private BigDecimal outputLedgerBalance;
+        private BigDecimal inputLedgerBalance;
+        private boolean matchesLedgerTotals;
+    }
+
+    @Data
+    public static class StatementsBundleView {
+        private Long statementId;
+        private Integer versionNo;
+        private String statementStatus;
+        private Long legalEntityId;
+        private Long periodId;
+        private String periodName;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private String outsourcingDisplaySection;
+        private String taxAccountingMethod;
+        private LocalDateTime generatedAt;
+        private String generatedByName;
+        private BalanceSheetView balanceSheet;
+        private IncomeStatementView incomeStatement;
+        private EquityChangesView equityChanges;
+        private StatementNotesView notes;
+        private StatementValidationView validation;
+    }
+
+    @Data
+    public static class StatementVersionView {
+        private Long id;
+        private Integer versionNo;
+        private String statementStatus;
+        private BigDecimal totalAssets;
+        private BigDecimal totalLiabilities;
+        private BigDecimal totalEquity;
+        private BigDecimal netIncome;
+        private LocalDateTime generatedAt;
+        private String generatedByName;
+    }
+
+    @Data
+    public static class CarryForwardView {
+        private Long id;
+        private Long fromPeriodId;
+        private Long toPeriodId;
+        private boolean provisional;
+        private Long closingEntryId;
+        private Long statementId;
+        private LocalDateTime executedAt;
+        private Map<String, BigDecimal> balances;
+    }
+
+    @Data
+    public static class FinalizePeriodRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.periodRequired")
+        private Long periodId;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String reason;
+    }
+}

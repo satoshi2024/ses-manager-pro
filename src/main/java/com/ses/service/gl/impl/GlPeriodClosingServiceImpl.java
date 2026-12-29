@@ -62,6 +62,11 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     private final MonthlyClosingMapper monthlyClosingMapper;
     private final Clock clock;
 
+    /** 期確定再開時の繰越仕訳取消フック（#1576）。循環参照を避けるため任意・遅延注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.ses.service.gl.GlCarryForwardReopenHook carryForwardReopenHook;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod lockAndAssertMonthOpen(String tenantId, Long legalEntityId, LocalDate txDate) {
@@ -450,6 +455,9 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         locked.setFinalizedBy(null);
         recordEvent(tenantId, entityId, locked.getId(), null,
                 "PERIOD_REOPEN", "FINALIZED", "OPEN", reason.trim());
+        if (carryForwardReopenHook != null) {
+            carryForwardReopenHook.onPeriodReopened(tenantId, locked, reason.trim());
+        }
         return locked;
     }
 

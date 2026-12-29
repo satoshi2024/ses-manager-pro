@@ -39,6 +39,16 @@ public class GlPageController {
         return "general-ledger/comparison";
     }
 
+    @GetMapping("/fixed-assets")
+    public String fixedAssets() {
+        return "general-ledger/fixed-assets";
+    }
+
+    @GetMapping("/year-end")
+    public String yearEnd() {
+        return "general-ledger/year-end";
+    }
+
     @GetMapping("/closing")
     public String closing() {
         return "general-ledger/closing";

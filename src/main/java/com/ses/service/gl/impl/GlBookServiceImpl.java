@@ -90,6 +90,7 @@ public class GlBookServiceImpl implements GlBookService {
     private final GlEntryMapper entryMapper;
     private final GlBookMapper bookMapper;
     private final GlSettingMapper settingMapper;
+    private final com.ses.mapper.gl.GlPeriodMapper periodMapper;
     private final InvoiceMapper invoiceMapper;
     private final GlRevenueDateResolver revenueDateResolver;
     private final PdfFontUtils pdfFontUtils;
@@ -162,6 +163,10 @@ public class GlBookServiceImpl implements GlBookService {
         }
         if (hasText(filter.getEntryType())) {
             w.eq(GlEntry::getEntryType, filter.getEntryType().trim());
+        }
+        if (hasText(filter.getTaxCode())) {
+            w.apply("EXISTS (SELECT 1 FROM t_gl_line fl3 WHERE fl3.entry_id = t_gl_entry.id AND fl3.tax_code = {0})",
+                    filter.getTaxCode().trim());
         }
         if (Boolean.TRUE.equals(filter.getLateOnly())) {
             w.eq(GlEntry::getLateEntryFlag, 1);
@@ -433,23 +438,58 @@ public class GlBookServiceImpl implements GlBookService {
                                                 boolean includeClosingAdj) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
-        return buildTrialBalanceInternal(tenantId, entityId, dateFrom, dateTo, includeClosingAdj);
+        return buildTrialBalanceInternal(tenantId, entityId, dateFrom, dateTo, includeClosingAdj, false);
     }
 
     private TrialBalanceResponse buildTrialBalanceInternal(String tenantId, Long entityId,
                                                            LocalDate dateFrom, LocalDate dateTo,
-                                                           boolean includeClosingAdj) {
+                                                           boolean includeClosingAdj, boolean includeCarryForward) {
         LocalDate from = dateFrom != null ? dateFrom : LocalDate.now(clock).withDayOfMonth(1);
         LocalDate to = dateTo != null ? dateTo : LocalDate.now(clock);
+
+        // 前期が未確定（CARRY_FORWARD仕訳なし）なら、前期PL累計を仮に繰越利益剰余金（3130）へ振り替えて「仮」表示する
+        boolean provisionalOpening = false;
+        if (!includeCarryForward && from.getYear() > 1970) {
+            com.ses.entity.gl.GlPeriod curPeriod = periodMapper.selectByDate(tenantId, entityId, from);
+            if (curPeriod != null && curPeriod.getPeriodNumber() != null && curPeriod.getPeriodNumber() > 1) {
+                com.ses.entity.gl.GlPeriod prevPeriod = periodMapper.selectOne(
+                        new LambdaQueryWrapper<com.ses.entity.gl.GlPeriod>()
+                                .eq(com.ses.entity.gl.GlPeriod::getTenantId, tenantId)
+                                .eq(com.ses.entity.gl.GlPeriod::getLegalEntityId, entityId)
+                                .eq(com.ses.entity.gl.GlPeriod::getPeriodNumber, curPeriod.getPeriodNumber() - 1));
+                if (prevPeriod != null && !"FINALIZED".equals(prevPeriod.getStatus())) {
+                    long cfCnt = bookMapper.countActiveCarryForwardEntries(tenantId, entityId,
+                            prevPeriod.getStartDate(), prevPeriod.getEndDate());
+                    if (cfCnt == 0) {
+                        provisionalOpening = true;
+                    }
+                }
+            }
+        }
 
         List<GlAccount> accounts = accountMapper.selectList(new LambdaQueryWrapper<GlAccount>()
                 .eq(GlAccount::getTenantId, tenantId)
                 .eq(GlAccount::getLegalEntityId, entityId)
                 .orderByAsc(GlAccount::getSortOrder)
                 .orderByAsc(GlAccount::getCode));
-        List<Map<String, Object>> agg = bookMapper.aggregateTrialBalance(tenantId, entityId, from, to, includeClosingAdj);
+        List<Map<String, Object>> agg = bookMapper.aggregateTrialBalanceWithCarryForward(
+                tenantId, entityId, from, to, includeClosingAdj, includeCarryForward);
         Map<Long, Map<String, Object>> aggByAccount = agg.stream()
                 .collect(Collectors.toMap(r -> asLong(col(r, "accountId")), r -> r));
+
+        // 仮繰越の場合、前期以前の収益・費用差額（借方-貸方）を集計して3130の期首へ合算する
+        BigDecimal provisionalPlPriorNetDebit = BigDecimal.ZERO;
+        if (provisionalOpening) {
+            for (GlAccount a : accounts) {
+                if ("REVENUE".equals(a.getCategory()) || "EXPENSE".equals(a.getCategory())) {
+                    Map<String, Object> m = aggByAccount.get(a.getId());
+                    if (m != null) {
+                        provisionalPlPriorNetDebit = provisionalPlPriorNetDebit
+                                .add(asBd(col(m, "priorDebit")).subtract(asBd(col(m, "priorCredit"))));
+                    }
+                }
+            }
+        }
 
         BigDecimal sumOpenD = BigDecimal.ZERO;
         BigDecimal sumOpenC = BigDecimal.ZERO;
@@ -466,10 +506,18 @@ public class GlBookServiceImpl implements GlBookService {
             BigDecimal perD = m == null ? BigDecimal.ZERO : asBd(col(m, "periodDebit"));
             BigDecimal perC = m == null ? BigDecimal.ZERO : asBd(col(m, "periodCredit"));
 
-            if (priorD.signum() == 0 && priorC.signum() == 0 && perD.signum() == 0 && perC.signum() == 0) {
+            BigDecimal netPrior;
+            if (provisionalOpening && ("REVENUE".equals(a.getCategory()) || "EXPENSE".equals(a.getCategory()))) {
+                netPrior = BigDecimal.ZERO;
+            } else if (provisionalOpening && GlDefaultAccounts.CODE_RETAINED_EARNINGS.equals(a.getCode())) {
+                netPrior = priorD.subtract(priorC).add(provisionalPlPriorNetDebit);
+            } else {
+                netPrior = priorD.subtract(priorC);
+            }
+
+            if (netPrior.signum() == 0 && perD.signum() == 0 && perC.signum() == 0) {
                 continue;
             }
-            BigDecimal netPrior = priorD.subtract(priorC);
             BigDecimal openD = netPrior.signum() > 0 ? netPrior : BigDecimal.ZERO;
             BigDecimal openC = netPrior.signum() < 0 ? netPrior.negate() : BigDecimal.ZERO;
 
@@ -505,6 +553,7 @@ public class GlBookServiceImpl implements GlBookService {
         res.setDateFrom(from);
         res.setDateTo(to);
         res.setIncludeClosingAdj(includeClosingAdj);
+        res.setProvisionalOpening(provisionalOpening);
         res.setRows(rows);
         res.setSumOpeningDebit(sumOpenD);
         res.setSumOpeningCredit(sumOpenC);
@@ -528,7 +577,7 @@ public class GlBookServiceImpl implements GlBookService {
         Map<String, Object> jt = bookMapper.sumJournalTotals(tenantId, entityId, to);
         BigDecimal jDebit = asBd(col(jt, "totalDebit"));
         BigDecimal jCredit = asBd(col(jt, "totalCredit"));
-        TrialBalanceResponse tb = buildTrialBalanceInternal(tenantId, entityId, epoch, to, true);
+        TrialBalanceResponse tb = buildTrialBalanceInternal(tenantId, entityId, epoch, to, true, true);
         boolean jtMatch = jDebit.compareTo(jCredit) == 0
                 && jDebit.compareTo(tb.getSumPeriodDebit()) == 0
                 && jCredit.compareTo(tb.getSumPeriodCredit()) == 0;
@@ -980,6 +1029,7 @@ public class GlBookServiceImpl implements GlBookService {
         c.setEnteredTo(src.getEnteredTo());
         c.setEnteredBy(src.getEnteredBy());
         c.setEntryType(src.getEntryType());
+        c.setTaxCode(src.getTaxCode());
         c.setLateOnly(src.getLateOnly());
         c.setIncludeClosingAdj(src.isIncludeClosingAdj());
         return c;

@@ -40,7 +40,19 @@ class GeneralLedgerSwitchOffTest {
         mockMvc.perform(get("/general-ledger/entries")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal)))
                 .andExpect(status().isNotFound());
+        mockMvc.perform(get("/general-ledger/fixed-assets")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/general-ledger/year-end")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/general-ledger/legal-entities")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/fixed-assets")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/year-end/checklist?legalEntityId=1&periodId=1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal)))
                 .andExpect(status().isNotFound());
     }

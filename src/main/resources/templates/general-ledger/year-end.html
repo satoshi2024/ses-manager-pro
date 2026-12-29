@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.ye.title}">決算・決算書・消費税集計・次期繰越</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.ye.title}">決算・決算書・消費税集計・次期繰越</h4>
+            <div class="text-muted small" th:text="#{gl.ye.subtitle}">確認 → 決算整理 → 整理後試算表 → 決算書・消費税集計 → 期の確定と次期繰越</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            <label for="glYePeriodSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.ye.period}">会計期間</label>
+            <select id="glYePeriodSelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+        </div>
+    </div>
+
+    <div id="glYePeriodMeta" class="alert alert-light border py-2 small mb-3 d-none"></div>
+
+    <!-- ステップ1: 決算前確認 -->
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span class="fw-bold" th:text="#{gl.ye.step1}">1. 決算前確認</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnReloadYe" th:text="#{gl.ye.reload}">再集計</button>
+        </div>
+        <div class="card-body table-responsive p-0">
+            <table class="table table-sm mb-0">
+                <thead><tr>
+                    <th th:text="#{gl.ye.checkItem}">確認項目</th>
+                    <th th:text="#{gl.ye.checkStatus}">結果</th>
+                    <th th:text="#{gl.ye.checkDetail}">内容</th>
+                    <th th:text="#{gl.ye.checkLink}">移動</th>
+                </tr></thead>
+                <tbody id="yeChecklistBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ステップ2: 決算整理 -->
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.ye.step2}">2. 決算整理（下書きを作成し、仕訳画面で確認・確定）</div>
+        <div class="card-body">
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                <a th:href="@{/general-ledger/fixed-assets}" class="btn btn-sm btn-outline-primary" th:text="#{gl.ye.openFixedAssets}">減価償却・前払費用・繰延資産</a>
+                <a th:href="@{/general-ledger/entries}" class="btn btn-sm btn-outline-secondary" th:text="#{gl.ye.openEntries}">下書きを確認・確定</a>
+                <button type="button" class="btn btn-sm btn-outline-dark" id="btnOpenAccrualModal" th:text="#{gl.ye.addAccrual}">未払費用・未請求売上の下書き</button>
+                <button type="button" class="btn btn-sm btn-outline-info" id="btnOpenTaxSettleModal" th:text="#{gl.ye.taxSettlement}">消費税の精算下書き</button>
+                <button type="button" class="btn btn-sm btn-outline-warning" id="btnOpenIncomeTaxModal" th:text="#{gl.ye.incomeTax}">法人税等の下書き</button>
+            </div>
+            <div class="small text-muted mb-1 fw-bold" th:text="#{gl.ye.unbilledTitle}">期末までに計上日を迎えた未送付請求書（未請求売上候補）</div>
+            <div id="yeUnbilledBox" class="small text-muted">—</div>
+        </div>
+    </div>
+
+    <!-- ステップ3: 決算整理後試算表 -->
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span class="fw-bold" th:text="#{gl.ye.step3}">3. 決算整理後試算表</span>
+            <div class="d-flex align-items-center gap-3">
+                <div class="form-check form-check-inline mb-0 small">
+                    <input class="form-check-input" type="checkbox" id="yeTbIncludeClosing" checked>
+                    <label class="form-check-label" for="yeTbIncludeClosing" th:text="#{gl.ye.includeClosing}">決算整理を含む</label>
+                </div>
+                <a id="yeCompareLink" th:href="@{/general-ledger/comparison}" class="btn btn-sm btn-outline-primary" th:text="#{gl.ye.openComparison}">freee比較で確認</a>
+            </div>
+        </div>
+        <div class="card-body table-responsive p-0">
+            <table class="table table-sm mb-0">
+                <thead><tr>
+                    <th th:text="#{gl.ye.code}">コード</th>
+                    <th th:text="#{gl.ye.account}">勘定科目</th>
+                    <th class="text-end" th:text="#{gl.ye.openD}">期首借</th>
+                    <th class="text-end" th:text="#{gl.ye.openC}">期首貸</th>
+                    <th class="text-end" th:text="#{gl.ye.perD}">期間借</th>
+                    <th class="text-end" th:text="#{gl.ye.perC}">期間貸</th>
+                    <th class="text-end" th:text="#{gl.ye.closeD}">期末借</th>
+                    <th class="text-end" th:text="#{gl.ye.closeC}">期末貸</th>
+                </tr></thead>
+                <tbody id="yeTbBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ステップ4: 決算書・4等式・版履歴 -->
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span class="fw-bold" th:text="#{gl.ye.step4}">4. 決算書（B/S・P/L・販管費・株主資本等変動計算書・個別注記表）</span>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <label for="yeVersionSelect" class="form-label mb-0 small" th:text="#{gl.ye.version}">表示版</label>
+                <select id="yeVersionSelect" class="form-select form-select-sm" style="width: auto; min-width: 170px;">
+                    <option value="">最新プレビュー</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="btnSaveSnapshot" th:text="#{gl.ye.saveSnapshot}">版を保存</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportStmtCsv">CSV</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="btnExportStmtPdf">PDF</button>
+            </div>
+        </div>
+        <div class="card-body">
+            <div id="yeValidationBox" class="mb-3"></div>
+            <ul class="nav nav-tabs mb-3" role="tablist">
+                <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-ye-bs" type="button" th:text="#{gl.ye.tab.bs}">貸借対照表（B/S）</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ye-pl" type="button" th:text="#{gl.ye.tab.pl}">損益計算書（P/L）・販管費</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ye-sce" type="button" th:text="#{gl.ye.tab.sce}">株主資本等変動計算書</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ye-notes" type="button" th:text="#{gl.ye.tab.notes}">個別注記表</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ye-tax" type="button" th:text="#{gl.ye.tab.tax}">消費税の集計表</button></li>
+            </ul>
+            <div class="tab-content">
+                <div class="tab-pane fade show active" id="tab-ye-bs"><div id="yeBsBox"></div></div>
+                <div class="tab-pane fade" id="tab-ye-pl"><div id="yePlBox"></div></div>
+                <div class="tab-pane fade" id="tab-ye-sce"><div id="yeSceBox"></div></div>
+                <div class="tab-pane fade" id="tab-ye-notes">
+                    <div class="mb-2">
+                        <label for="noteDepr" class="form-label small fw-bold" th:text="#{gl.ye.note.depr}">減価償却の方法</label>
+                        <textarea class="form-control form-control-sm" id="noteDepr" rows="2"></textarea>
+                    </div>
+                    <div class="mb-2">
+                        <label for="noteDeferred" class="form-label small fw-bold" th:text="#{gl.ye.note.deferred}">繰延資産の処理方法</label>
+                        <textarea class="form-control form-control-sm" id="noteDeferred" rows="2"></textarea>
+                    </div>
+                    <div class="mb-2">
+                        <label for="noteTax" class="form-label small fw-bold" th:text="#{gl.ye.note.tax}">消費税等の会計処理</label>
+                        <textarea class="form-control form-control-sm" id="noteTax" rows="2"></textarea>
+                    </div>
+                    <div class="mb-2">
+                        <label for="noteEquity" class="form-label small fw-bold" th:text="#{gl.ye.note.equity}">株主資本等変動計算書に関する注記</label>
+                        <textarea class="form-control form-control-sm" id="noteEquity" rows="2"></textarea>
+                    </div>
+                    <div class="mb-2">
+                        <label for="noteOther" class="form-label small fw-bold" th:text="#{gl.ye.note.other}">その他注記</label>
+                        <textarea class="form-control form-control-sm" id="noteOther" rows="2"></textarea>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" id="btnSaveNotes" th:text="#{common.save}">注記を保存</button>
+                </div>
+                <div class="tab-pane fade" id="tab-ye-tax">
+                    <div id="yeTaxEligibility" class="mb-3"></div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead><tr>
+                                <th th:text="#{gl.ye.taxCat}">区分</th>
+                                <th th:text="#{gl.ye.taxCode}">税区分</th>
+                                <th class="text-end" th:text="#{gl.ye.taxRate}">税率</th>
+                                <th class="text-end" th:text="#{gl.ye.dedRatio}">控除割合</th>
+                                <th th:text="#{gl.ye.bookOnly}">帳簿特例</th>
+                                <th class="text-end" th:text="#{gl.ye.baseAmt}">対象額</th>
+                                <th class="text-end" th:text="#{gl.ye.taxAmt}">消費税額</th>
+                                <th class="text-end" th:text="#{gl.ye.lineCnt}">件数</th>
+                            </tr></thead>
+                            <tbody id="yeTaxBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ステップ5: 期の確定・次期繰越 -->
+    <div class="card">
+        <div class="card-header fw-bold" th:text="#{gl.ye.step5}">5. 期の確定と次期への繰越</div>
+        <div class="card-body">
+            <div id="yeCfStatus" class="small mb-3"></div>
+            <div class="row g-2 align-items-end">
+                <div class="col-md-6">
+                    <label for="yeFinalizeReason" class="form-label small" th:text="#{gl.ye.finalizeReason}">確定理由・メモ</label>
+                    <input type="text" class="form-control form-control-sm" id="yeFinalizeReason" maxlength="500" placeholder="第1期決算確定">
+                </div>
+                <div class="col-md-6 d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="btnProvisionalCf" th:text="#{gl.ye.provisionalCf}">仮繰越を保存</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="btnFinalizeYe" th:text="#{gl.ye.finalizeAndCf}">期を確定して次期へ繰越</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 未払費用・未請求売上モーダル -->
+    <div class="modal fade" id="yeAccrualModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.addAccrual}">未払費用・未請求売上の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label for="accKind" class="form-label small" th:text="#{gl.ye.accKind}">種類</label>
+                        <select class="form-select form-select-sm" id="accKind">
+                            <option value="ACCRUED_EXPENSE">未払費用・未払金（給与・社保・未着請求書）</option>
+                            <option value="UNBILLED_REVENUE">未請求売上</option>
+                        </select>
+                    </div>
+                    <div class="mb-2"><label for="accDebit" class="form-label small" th:text="#{gl.ye.debitAcct}">借方科目</label><select class="form-select form-select-sm" id="accDebit"></select></div>
+                    <div class="mb-2"><label for="accCredit" class="form-label small" th:text="#{gl.ye.creditAcct}">貸方科目</label><select class="form-select form-select-sm" id="accCredit"></select></div>
+                    <div class="mb-2"><label for="accAmount" class="form-label small" th:text="#{gl.ye.amount}">金額（円）</label><input type="number" class="form-control form-control-sm" id="accAmount" min="1" step="1"></div>
+                    <div class="mb-2"><label for="accPartner" class="form-label small" th:text="#{gl.ye.partner}">相手先</label><input type="text" class="form-control form-control-sm" id="accPartner" maxlength="200"></div>
+                    <div class="mb-2"><label for="accSummary" class="form-label small" th:text="#{gl.ye.summary}">摘要</label><input type="text" class="form-control form-control-sm" id="accSummary" maxlength="500"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveAccrual" th:text="#{gl.ye.createDraft}">下書き作成</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 消費税精算モーダル -->
+    <div class="modal fade" id="yeTaxSettleModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.taxSettlement}">消費税の精算下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+                <div class="modal-body">
+                    <div id="yeTaxSettleInfo" class="small alert alert-info py-2"></div>
+                    <label for="taxSettleOverride" class="form-label small" th:text="#{gl.ye.taxOverride}">納付税額の上書き（任意・e-Tax確定額がある場合）</label>
+                    <input type="number" class="form-control form-control-sm" id="taxSettleOverride" step="1" placeholder="空欄なら自動計算額を使用">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveTaxSettle" th:text="#{gl.ye.createDraft}">下書き作成</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 法人税等モーダル -->
+    <div class="modal fade" id="yeIncomeTaxModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.incomeTax}">法人税等の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+                <div class="modal-body">
+                    <p class="small text-muted">e-Tax ソフトの別表で計算した金額（赤字期の住民税均等割を含む）を入力してください。</p>
+                    <div class="mb-2"><label for="incTaxAmount" class="form-label small" th:text="#{gl.ye.amount}">法人税等の金額（円）</label><input type="number" class="form-control form-control-sm" id="incTaxAmount" min="1" step="1"></div>
+                    <div class="mb-2"><label for="incTaxSummary" class="form-label small" th:text="#{gl.ye.summary}">摘要</label><input type="text" class="form-control form-control-sm" id="incTaxSummary" maxlength="500"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveIncomeTax" th:text="#{gl.ye.createDraft}">下書き作成</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-year-end.js}"></script>
+</div>
+</body>
+</html>

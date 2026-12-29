@@ -54,6 +54,8 @@ public class GlFoundationServiceImpl implements GlFoundationService {
 
     private static final Set<String> TAX_ACCOUNTING_METHODS = Set.of("EXCLUSIVE", "INCLUSIVE");
     private static final Set<String> TAX_PAYER_TYPES = Set.of("TAXABLE", "EXEMPT");
+    private static final Set<String> DEPRECIATION_FREQUENCIES = Set.of("YEAR_END", "MONTHLY");
+    private static final Set<String> OUTSOURCING_SECTIONS = Set.of("COST_OF_SALES", "SGA");
     private static final Set<String> ROUNDING_MODES = Set.of("DOWN", "HALF_UP", "UP");
     private static final Set<String> CATEGORIES = Set.of("ASSET", "LIABILITY", "EQUITY", "REVENUE", "EXPENSE");
     private static final Set<String> NORMAL_BALANCES = Set.of("DEBIT", "CREDIT");
@@ -122,6 +124,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             created.setCreatedBy(scopeService.currentUserId());
             created.setUpdatedBy(scopeService.currentUserId());
             settingMapper.insert(created);
+            syncOutsourcingDisplaySection(tenantId, entityId, created.getOutsourcingDisplaySection(), request.getReason());
             historyService.record(tenantId, entityId, "SETTING", created.getId(), "CREATE",
                     null, created, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
             return created;
@@ -140,6 +143,8 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                 .set("tax_payer_type", existing.getTaxPayerType())
                 .set("tax_calculation_method", existing.getTaxCalculationMethod())
                 .set("small_amount_exception_enabled", existing.getSmallAmountExceptionEnabled())
+                .set("depreciation_posting_frequency", existing.getDepreciationPostingFrequency())
+                .set("outsourcing_display_section", existing.getOutsourcingDisplaySection())
                 .set("tax_rounding_mode", existing.getTaxRoundingMode())
                 .set("normal_business_cycle_months", existing.getNormalBusinessCycleMonths())
                 .set("normal_business_cycle_days", existing.getNormalBusinessCycleDays())
@@ -149,6 +154,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         existing.setVersion(existing.getVersion() + 1);
+        syncOutsourcingDisplaySection(tenantId, entityId, existing.getOutsourcingDisplaySection(), request.getReason());
         historyService.record(tenantId, entityId, "SETTING", existing.getId(), "UPDATE",
                 before, existing, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
         return existing;
@@ -168,6 +174,16 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                 ? "GENERAL" : req.getTaxCalculationMethod();
         if (!"GENERAL".equals(calc)) {
             throw BusinessException.of(400, "error.gl.setting.onlyGeneralTaxAllowed");
+        }
+        String freq = req.getDepreciationPostingFrequency() == null || req.getDepreciationPostingFrequency().isBlank()
+                ? "YEAR_END" : req.getDepreciationPostingFrequency();
+        if (!DEPRECIATION_FREQUENCIES.contains(freq)) {
+            throw BusinessException.of(400, "error.gl.setting.invalidDepreciationFrequency");
+        }
+        String outSec = req.getOutsourcingDisplaySection() == null || req.getOutsourcingDisplaySection().isBlank()
+                ? "COST_OF_SALES" : req.getOutsourcingDisplaySection();
+        if (!OUTSOURCING_SECTIONS.contains(outSec)) {
+            throw BusinessException.of(400, "error.gl.setting.invalidOutsourcingSection");
         }
         if (!ROUNDING_MODES.contains(req.getTaxRoundingMode())) {
             throw BusinessException.of(400, "error.gl.setting.invalidRoundingMode");
@@ -190,9 +206,32 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         target.setTaxPayerType(req.getTaxPayerType());
         target.setTaxCalculationMethod("GENERAL");
         target.setSmallAmountExceptionEnabled(req.getSmallAmountExceptionEnabled() == null ? 1 : req.getSmallAmountExceptionEnabled());
+        target.setDepreciationPostingFrequency(req.getDepreciationPostingFrequency() == null || req.getDepreciationPostingFrequency().isBlank()
+                ? "YEAR_END" : req.getDepreciationPostingFrequency());
+        target.setOutsourcingDisplaySection(req.getOutsourcingDisplaySection() == null || req.getOutsourcingDisplaySection().isBlank()
+                ? "COST_OF_SALES" : req.getOutsourcingDisplaySection());
         target.setTaxRoundingMode(req.getTaxRoundingMode());
         target.setNormalBusinessCycleMonths(req.getNormalBusinessCycleMonths() == null ? 2 : req.getNormalBusinessCycleMonths());
         target.setNormalBusinessCycleDays(req.getNormalBusinessCycleDays());
+    }
+
+    /** 外注費（5110）の表示区分を会計設定に合わせて同期する（#1576）。 */
+    private void syncOutsourcingDisplaySection(String tenantId, Long entityId, String section, String reason) {
+        if (section == null || section.isBlank()) return;
+        GlAccount outsourcing = accountMapper.selectOne(new LambdaQueryWrapper<GlAccount>()
+                .eq(GlAccount::getTenantId, tenantId)
+                .eq(GlAccount::getLegalEntityId, entityId)
+                .eq(GlAccount::getCode, GlDefaultAccounts.CODE_OUTSOURCING));
+        if (outsourcing == null || Objects.equals(outsourcing.getDisplaySection(), section)) {
+            return;
+        }
+        GlAccount before = copyAccount(outsourcing);
+        outsourcing.setDisplaySection(section);
+        outsourcing.setUpdatedBy(scopeService.currentUserId());
+        accountMapper.updateById(outsourcing);
+        historyService.record(tenantId, entityId, "ACCOUNT", outsourcing.getId(), "UPDATE",
+                before, outsourcing, scopeService.currentUserId(), scopeService.currentUserName(),
+                reason != null && !reason.isBlank() ? reason : "外注費表示区分の同期");
     }
 
     @Override

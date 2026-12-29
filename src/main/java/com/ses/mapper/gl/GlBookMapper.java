@@ -18,7 +18,16 @@ public interface GlBookMapper {
 
     /**
      * 試算表用: 科目ごとの期首/開始残高（dateFrom未満）および期間内借方・貸方合計を単一SQLで集計する。
+     * 通常試算表では当期内の CARRY_FORWARD（損益振替仕訳）を除外し、照合点検では含めて集計する。
      */
+    default List<Map<String, Object>> aggregateTrialBalance(String tenantId,
+                                                            Long legalEntityId,
+                                                            LocalDate dateFrom,
+                                                            LocalDate dateTo,
+                                                            boolean includeClosingAdj) {
+        return aggregateTrialBalanceWithCarryForward(tenantId, legalEntityId, dateFrom, dateTo, includeClosingAdj, false);
+    }
+
     @Select("<script>"
             + "SELECT l.account_id AS accountId, "
             + "COALESCE(SUM(CASE WHEN e.transaction_date &lt; #{dateFrom} AND l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS priorDebit, "
@@ -38,13 +47,64 @@ public interface GlBookMapper {
             + "    AND oe.transaction_date &gt;= #{dateFrom} AND oe.transaction_date &lt;= #{dateTo}))"
             + ")) "
             + "</if>"
+            + "<if test='!includeCarryForward'>"
+            + "AND NOT (e.transaction_date &gt;= #{dateFrom} AND ("
+            + "  e.entry_type = 'CARRY_FORWARD' "
+            + "  OR (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM t_gl_entry oe2 "
+            + "    WHERE oe2.id = e.original_entry_id AND oe2.entry_type = 'CARRY_FORWARD' "
+            + "    AND oe2.transaction_date &gt;= #{dateFrom} AND oe2.transaction_date &lt;= #{dateTo}))"
+            + ")) "
+            + "</if>"
             + "GROUP BY l.account_id"
             + "</script>")
-    List<Map<String, Object>> aggregateTrialBalance(@Param("tenantId") String tenantId,
-                                                    @Param("legalEntityId") Long legalEntityId,
-                                                    @Param("dateFrom") LocalDate dateFrom,
-                                                    @Param("dateTo") LocalDate dateTo,
-                                                    @Param("includeClosingAdj") boolean includeClosingAdj);
+    List<Map<String, Object>> aggregateTrialBalanceWithCarryForward(@Param("tenantId") String tenantId,
+                                                                    @Param("legalEntityId") Long legalEntityId,
+                                                                    @Param("dateFrom") LocalDate dateFrom,
+                                                                    @Param("dateTo") LocalDate dateTo,
+                                                                    @Param("includeClosingAdj") boolean includeClosingAdj,
+                                                                    @Param("includeCarryForward") boolean includeCarryForward);
+
+    /**
+     * 消費税集計表用（#1576）: 期間内の確定仕訳明細（CARRY_FORWARD 除く）を税区分・税率・控除割合・帳簿特例別に集計する。
+     */
+    @Select("SELECT "
+            + "COALESCE(l.tax_code, '') AS taxCode, "
+            + "COALESCE(l.tax_code_name, '') AS taxCodeName, "
+            + "l.tax_rate AS taxRate, "
+            + "l.deductible_ratio AS deductibleRatio, "
+            + "l.account_category AS accountCategory, "
+            + "l.account_code AS accountCode, "
+            + "l.side AS side, "
+            + "e.source_type AS sourceType, "
+            + "e.source_id AS sourceId, "
+            + "l.amount AS amount, "
+            + "l.tax_amount AS taxAmount "
+            + "FROM t_gl_entry e "
+            + "INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} "
+            + "AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.transaction_date >= #{dateFrom} "
+            + "AND e.transaction_date <= #{dateTo} "
+            + "AND e.entry_type <> 'CARRY_FORWARD' "
+            + "AND NOT (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM t_gl_entry oe "
+            + "  WHERE oe.id = e.original_entry_id AND oe.entry_type = 'CARRY_FORWARD')) "
+            + "AND l.tax_code IS NOT NULL AND l.tax_code <> '' "
+            + "ORDER BY l.tax_code ASC, e.transaction_date ASC, e.id ASC, l.line_no ASC")
+    List<Map<String, Object>> selectTaxLinesForPeriod(@Param("tenantId") String tenantId,
+                                                      @Param("legalEntityId") Long legalEntityId,
+                                                      @Param("dateFrom") LocalDate dateFrom,
+                                                      @Param("dateTo") LocalDate dateTo);
+
+    /** 指定期間の未取消 CARRY_FORWARD 仕訳件数を返す。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry e "
+            + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.entry_type = 'CARRY_FORWARD' "
+            + "AND e.transaction_date >= #{dateFrom} AND e.transaction_date <= #{dateTo} "
+            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.reversed_target_id = e.id)")
+    long countActiveCarryForwardEntries(@Param("tenantId") String tenantId,
+                                        @Param("legalEntityId") Long legalEntityId,
+                                        @Param("dateFrom") LocalDate dateFrom,
+                                        @Param("dateTo") LocalDate dateTo);
 
     /**
      * 総勘定元帳用: 指定科目の開始前累計（借方合計・貸方合計）。
@@ -151,6 +211,21 @@ public interface GlBookMapper {
                                         @Param("legalEntityId") Long legalEntityId,
                                         @Param("accountCode") String accountCode,
                                         @Param("dateTo") LocalDate dateTo);
+
+    /** 消費税集計照合用: 指定期間内の特定科目コード発生額（借方 - 貸方、決算整理・繰越振替およびその取消を除く）。 */
+    @Select("SELECT COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END), 0) "
+            + "FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
+            + "AND l.account_code = #{accountCode} "
+            + "AND e.transaction_date >= #{dateFrom} AND e.transaction_date <= #{dateTo} "
+            + "AND e.entry_type NOT IN ('CLOSING_ADJ', 'CARRY_FORWARD') "
+            + "AND NOT (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM t_gl_entry oe "
+            + "  WHERE oe.id = e.original_entry_id AND oe.entry_type IN ('CLOSING_ADJ', 'CARRY_FORWARD')))")
+    BigDecimal sumPeriodNetDebitByAccountCodeExclClosing(@Param("tenantId") String tenantId,
+                                                         @Param("legalEntityId") Long legalEntityId,
+                                                         @Param("accountCode") String accountCode,
+                                                         @Param("dateFrom") LocalDate dateFrom,
+                                                         @Param("dateTo") LocalDate dateTo);
 
     /** 照合点検: 業務画面の請求書別売掛残高（送付済以上、および月末までの入金・会計売掛残高を持つ未送付再請求書を含む）。 */
     @Select("<script>"

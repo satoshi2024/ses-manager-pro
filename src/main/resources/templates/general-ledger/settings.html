@@ -91,6 +91,20 @@
                             <label for="setAutoPostingStart" class="form-label" th:text="#{gl.setting.autoPostingStart}">自動仕訳開始日</label>
                             <input type="date" class="form-control" id="setAutoPostingStart">
                         </div>
+                        <div class="col-md-4">
+                            <label for="setDeprFreq" class="form-label" th:text="#{gl.setting.deprFreq}">減価償却の実行頻度</label>
+                            <select class="form-select" id="setDeprFreq">
+                                <option value="YEAR_END" th:text="#{gl.setting.deprFreq.yearEnd}">期末に一括（初期値）</option>
+                                <option value="MONTHLY" th:text="#{gl.setting.deprFreq.monthly}">毎月見積もり＋期末調整</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="setOutsourcingSec" class="form-label" th:text="#{gl.setting.outsourcingSec}">外注費の表示区分</label>
+                            <select class="form-select" id="setOutsourcingSec">
+                                <option value="COST_OF_SALES" th:text="#{gl.setting.outsourcingSec.cos}">売上原価（初期値）</option>
+                                <option value="SGA" th:text="#{gl.setting.outsourcingSec.sga}">販売費及び一般管理費</option>
+                            </select>
+                        </div>
                         <div class="col-md-4 d-flex align-items-end pb-1">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" id="setSmallAmountEnabled" checked>

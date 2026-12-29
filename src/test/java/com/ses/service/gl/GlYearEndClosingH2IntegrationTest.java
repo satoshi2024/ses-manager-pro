@@ -1,0 +1,511 @@
+package com.ses.service.gl;
+
+import com.ses.common.exception.BusinessException;
+import com.ses.config.LoginUser;
+import com.ses.dto.gl.GlBookDtos.TrialBalanceResponse;
+import com.ses.dto.gl.GlClosingDtos.MonthCloseRequest;
+import com.ses.dto.gl.GlFixedAssetDtos.DisposalRequest;
+import com.ses.dto.gl.GlFixedAssetDtos.DisposalResult;
+import com.ses.dto.gl.GlFixedAssetDtos.FixedAssetSaveRequest;
+import com.ses.dto.gl.GlFixedAssetDtos.FixedAssetView;
+import com.ses.dto.gl.GlFoundationDtos.AccountView;
+import com.ses.dto.gl.GlFoundationDtos.PeriodSaveRequest;
+import com.ses.dto.gl.GlFoundationDtos.SettingSaveRequest;
+import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
+import com.ses.dto.gl.GlJournalDtos.DraftView;
+import com.ses.dto.gl.GlJournalDtos.EntryView;
+import com.ses.dto.gl.GlJournalDtos.LineRequest;
+import com.ses.dto.gl.GlYearEndDtos.CarryForwardView;
+import com.ses.dto.gl.GlYearEndDtos.ChecklistView;
+import com.ses.dto.gl.GlYearEndDtos.ConsumptionTaxSummaryView;
+import com.ses.dto.gl.GlYearEndDtos.FinalizePeriodRequest;
+import com.ses.dto.gl.GlYearEndDtos.IncomeTaxDraftRequest;
+import com.ses.dto.gl.GlYearEndDtos.StatementNotesView;
+import com.ses.dto.gl.GlYearEndDtos.StatementVersionView;
+import com.ses.dto.gl.GlYearEndDtos.StatementsBundleView;
+import com.ses.dto.gl.GlYearEndDtos.TaxSettlementDraftRequest;
+import com.ses.entity.ExpenseRequest;
+import com.ses.entity.MonthlyClosing;
+import com.ses.entity.SysUser;
+import com.ses.entity.gl.GlPeriod;
+import com.ses.mapper.ExpenseRequestMapper;
+import com.ses.mapper.MonthlyClosingMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 決算整理・決算書・4等式検証・消費税集計・次期繰越・再開（#1576）の H2 結合テスト。 */
+@SpringBootTest
+@ActiveProfiles("test")
+@TestPropertySource(properties = "app.general-ledger.enabled=true")
+@Sql(scripts = "/sql/permission-group-seed-h2.sql")
+@Transactional
+class GlYearEndClosingH2IntegrationTest {
+
+    @Autowired private GlFoundationService foundationService;
+    @Autowired private GlEntryService entryService;
+    @Autowired private GlBookService bookService;
+    @Autowired private GlFixedAssetService fixedAssetService;
+    @Autowired private GlPeriodClosingService closingService;
+    @Autowired private GlYearEndService yearEndService;
+    @Autowired private MonthlyClosingMapper monthlyClosingMapper;
+    @Autowired private ExpenseRequestMapper expenseRequestMapper;
+    @Autowired private JdbcTemplate jdbcTemplate;
+
+    private static final Long ENTITY_EXC = 9401L;
+    private static final Long ENTITY_INC = 9402L;
+    private static final Long ENTITY_LOSS = 9403L;
+    private static final Long ENTITY_ZERO = 9404L;
+    private static final Long ENTITY_TAX = 9405L;
+    private static final Long ENTITY_SHORT = 9406L;
+
+    @BeforeEach
+    void setupAuth() {
+        loginAs(1L, "管理者");
+    }
+
+    @AfterEach
+    void clearAuth() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void 利益期2期間の決算書手計算一致と外注費切替と消費税精算と繰越と管理者再開v2が通る() throws Exception {
+        GlPeriod[] ps = setupEntity(ENTITY_EXC, "架空決算EXC", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31));
+        GlPeriod p1 = ps[0];
+        GlPeriod p2 = ps[1];
+        Map<String, AccountView> a = acctMap(ENTITY_EXC);
+
+        // 資本金 1,000,000
+        post(ENTITY_EXC, a, LocalDate.of(2026, 4, 1), "OPENING", "資本金払込",
+                List.of(ln(a, "DEBIT", "1120", "1000000", null, null),
+                        ln(a, "CREDIT", "3110", "1000000", null, null)));
+
+        // 売上 1,000,000 + 仮受税 100,000（売掛金 1,100,000）
+        post(ENTITY_EXC, a, LocalDate.of(2026, 5, 31), "NORMAL", "架空売上",
+                List.of(ln(a, "DEBIT", "1130", "1100000", null, "架空顧客"),
+                        ln(a, "CREDIT", "4110", "1000000", "SALE_10", "架空顧客"),
+                        ln(a, "CREDIT", "2180", "100000", null, null)));
+
+        // 外注費 400,000 + 仮払税 40,000（普通預金 440,000）
+        post(ENTITY_EXC, a, LocalDate.of(2026, 5, 31), "NORMAL", "架空外注費",
+                List.of(ln(a, "DEBIT", "5110", "400000", "PUR_10_INV", "架空BP"),
+                        ln(a, "DEBIT", "1170", "40000", null, null),
+                        ln(a, "CREDIT", "1120", "440000", null, null)));
+
+        // 給料手当 200,000（普通預金 200,000）
+        post(ENTITY_EXC, a, LocalDate.of(2026, 6, 30), "NORMAL", "架空給与",
+                List.of(ln(a, "DEBIT", "6120", "200000", "OUT_OF_SCOPE", null),
+                        ln(a, "CREDIT", "1120", "200000", null, null)));
+
+        // 固定資産売却（PC 100,000取得 -> 0償却 -> 税抜120,000 + 税12,000で売却、売却益20,000）
+        post(ENTITY_EXC, a, LocalDate.of(2026, 4, 10), "NORMAL", "備品取得",
+                List.of(ln(a, "DEBIT", "1210", "100000", "OUT_OF_SCOPE", null),
+                        ln(a, "CREDIT", "1120", "100000", null, null)));
+        FixedAssetSaveRequest far = new FixedAssetSaveRequest();
+        far.setLegalEntityId(ENTITY_EXC);
+        far.setAssetCode("FA-YE1");
+        far.setName("架空備品");
+        far.setAssetKind("TANGIBLE");
+        far.setAssetCategory("TOOLS_EQUIPMENT");
+        far.setAcquisitionDate(LocalDate.of(2026, 4, 10));
+        far.setInServiceDate(LocalDate.of(2026, 4, 10));
+        far.setAcquisitionCost(new BigDecimal("100000"));
+        far.setAccountId(a.get("1210").getId());
+        far.setAccumDeprAccountId(a.get("1219").getId());
+        far.setExpenseAccountId(a.get("6250").getId());
+        far.setDepreciationTreatment("NORMAL");
+        far.setDepreciationMethod("DECLINING_BALANCE_200");
+        far.setUsefulLifeYears(4);
+        far.setPostingMode("INDIRECT");
+        FixedAssetView fa = fixedAssetService.createAsset(far);
+        DisposalRequest sale = new DisposalRequest();
+        sale.setDisposalType("SALE");
+        sale.setDisposalDate(LocalDate.of(2026, 7, 1));
+        sale.setSalePriceExclTax(new BigDecimal("120000"));
+        sale.setSaleTaxCode("SALE_10");
+        DisposalResult dr = fixedAssetService.disposeAsset(fa.getId(), sale);
+        entryService.postDraft(dr.getDepreciationDraftId());
+        entryService.postDraft(dr.getDisposalDraftId());
+
+        // 帳簿のみ特例経費の消費税集計確認
+        ExpenseRequest er = ExpenseRequest.builder()
+                .engineerId(9401L)
+                .expenseNo("EX-9401")
+                .expenseDate(LocalDate.of(2026, 8, 1))
+                .category("交通費")
+                .amount(new BigDecimal("1100"))
+                .ledgerOnlyReason("PUBLIC_TRANSIT")
+                .status("支払済")
+                .build();
+        expenseRequestMapper.insert(er);
+        postAuto(ENTITY_EXC, a, LocalDate.of(2026, 8, 1), "EXPENSE_REQUEST", er.getId(), "EXP_PAID",
+                List.of(lnWithTax(a, "DEBIT", "6150", "1000", "PUR_10_INV", "100"),
+                        ln(a, "DEBIT", "1170", "100", null, null),
+                        ln(a, "CREDIT", "1120", "1100", null, null)));
+
+        // 消費税集計表: 2180/1170 と一致し、固定資産売却・帳簿のみ特例が反映される
+        ConsumptionTaxSummaryView taxSum = yearEndService.getConsumptionTaxSummary(ENTITY_EXC, p1.getId());
+        assertThat(taxSum.isMatchesLedgerTotals()).isTrue();
+        assertThat(taxSum.getEstimate().fullDeductionEligible()).isTrue();
+        assertThat(taxSum.getOutputLedgerBalance()).isEqualByComparingTo("112000"); // 100,000 + 12,000
+        assertThat(taxSum.getInputLedgerBalance()).isEqualByComparingTo("40100"); // 40,000 + 100
+        assertThat(taxSum.getRows().stream().anyMatch(r -> r.isBookOnlyException())).isTrue();
+
+        // 消費税精算下書き作成 & 確定 -> 2180/1170 が 0 になり、端数差額が雑収入へ
+        TaxSettlementDraftRequest tsReq = new TaxSettlementDraftRequest();
+        tsReq.setLegalEntityId(ENTITY_EXC);
+        tsReq.setPeriodId(p1.getId());
+        DraftView tsDraft = yearEndService.createTaxSettlementDraft(tsReq);
+        entryService.postDraft(tsDraft.getId());
+        ConsumptionTaxSummaryView afterTaxSettle = yearEndService.getConsumptionTaxSummary(ENTITY_EXC, p1.getId());
+        assertThat(afterTaxSettle.getOutputLedgerBalance()).isEqualByComparingTo("0");
+        assertThat(afterTaxSettle.getInputLedgerBalance()).isEqualByComparingTo("0");
+        // 決算整理後の集計照合も一致（CLOSING_ADJ の精算仕訳を除外して比較するため）
+        assertThat(afterTaxSettle.isMatchesLedgerTotals()).isTrue();
+
+        // 法人税等 70,000円（住民税均等割等）
+        IncomeTaxDraftRequest itReq = new IncomeTaxDraftRequest();
+        itReq.setLegalEntityId(ENTITY_EXC);
+        itReq.setPeriodId(p1.getId());
+        itReq.setTaxAmount(new BigDecimal("70000"));
+        entryService.postDraft(yearEndService.createIncomeTaxDraft(itReq).getId());
+
+        // 決算書プレビュー: 外注費が売上原価区分、4等式すべて一致
+        StatementsBundleView preview = yearEndService.previewStatements(ENTITY_EXC, p1.getId());
+        assertThat(preview.getValidation().isAllValid()).isTrue();
+        assertThat(preview.getIncomeStatement().getTotalRevenue()).isEqualByComparingTo("1000000");
+        assertThat(preview.getIncomeStatement().getTotalCostOfSales()).isEqualByComparingTo("400000");
+        assertThat(preview.getIncomeStatement().getGrossProfit()).isEqualByComparingTo("600000");
+        assertThat(preview.getBalanceSheet().getTotalAssets())
+                .isEqualByComparingTo(preview.getBalanceSheet().getTotalLiabilitiesAndEquity());
+
+        // 外注費表示区分を販管費(SGA)へ切替 -> 売上原価0・販管費+400,000（営業利益は不変）
+        BigDecimal opBefore = preview.getIncomeStatement().getOperatingIncome();
+        SettingSaveRequest sgaSet = settingReq(ENTITY_EXC, "EXCLUSIVE", "SGA", LocalDate.of(2026, 4, 1));
+        foundationService.saveSetting(sgaSet);
+        StatementsBundleView sgaView = yearEndService.previewStatements(ENTITY_EXC, p1.getId());
+        assertThat(sgaView.getIncomeStatement().getTotalCostOfSales()).isEqualByComparingTo("0");
+        assertThat(sgaView.getIncomeStatement().getOperatingIncome()).isEqualByComparingTo(opBefore);
+
+        // 個別注記表編集・保存 & 版スナップショット v1
+        StatementNotesView notes = yearEndService.getNotes(ENTITY_EXC, p1.getId());
+        notes.setOtherNotes("架空注記テスト");
+        yearEndService.saveNotes(ENTITY_EXC, p1.getId(), notes);
+        StatementVersionView v1 = yearEndService.saveSnapshot(ENTITY_EXC, p1.getId());
+        assertThat(v1.getVersionNo()).isEqualTo(1);
+        assertThat(yearEndService.getStatementVersion(v1.getId()).getNotes().getOtherNotes()).isEqualTo("架空注記テスト");
+
+        // PDF / CSV 出力確認
+        byte[] pdf = yearEndService.buildStatementsPdf(ENTITY_EXC, p1.getId(), null);
+        assertThat(pdf.length).isGreaterThan(1000);
+        assertThat(new String(pdf, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+        ByteArrayOutputStream csv = new ByteArrayOutputStream();
+        yearEndService.writeStatementsCsv(ENTITY_EXC, p1.getId(), null, "utf8", csv);
+        assertThat(csv.toString(StandardCharsets.UTF_8)).contains("資産合計").contains("当期純利益");
+
+        // 第1期未確定時の第2期試算表は provisionalOpening = true
+        TrialBalanceResponse p2Prov = bookService.getTrialBalance(ENTITY_EXC, p2.getStartDate(), p2.getEndDate(), true);
+        assertThat(p2Prov.isProvisionalOpening()).isTrue();
+
+        // 月締め未完了の間はチェックリストが BLOCKER を含み、申告期限目安は期末+2か月
+        ChecklistView chkOpen = yearEndService.getChecklist(ENTITY_EXC, p1.getId());
+        assertThat(chkOpen.isAllOk()).isFalse();
+        assertThat(chkOpen.getTaxFilingDeadline()).isEqualTo(LocalDate.of(2027, 5, 31));
+
+        // 仮繰越を保存し、t_gl_carry_forward を故意に改ざん -> 第2期の検証式4が不一致になることを確認
+        CarryForwardView provCf = yearEndService.executeProvisionalCarryForward(ENTITY_EXC, p1.getId());
+        assertThat(provCf.isProvisional()).isTrue();
+        jdbcTemplate.update("UPDATE t_gl_carry_forward SET balances_json = '{\"1120\":999}' WHERE id = ?", provCf.getId());
+        StatementsBundleView p2Broken = yearEndService.previewStatements(ENTITY_EXC, p2.getId());
+        assertThat(p2Broken.getValidation().isAllValid()).isFalse();
+        assertThat(p2Broken.getValidation().getEquations().stream()
+                .filter(e -> "EQ_PRIOR_CLOSING_EQUALS_OPENING".equals(e.getCode()))
+                .findFirst().orElseThrow().isValid()).isFalse();
+
+        // 仮繰越を正常値へ戻し、全12か月を締めて第1期確定・本繰越
+        yearEndService.executeProvisionalCarryForward(ENTITY_EXC, p1.getId());
+        closeAllMonths(ENTITY_EXC, p1);
+        FinalizePeriodRequest finReq = new FinalizePeriodRequest();
+        finReq.setLegalEntityId(ENTITY_EXC);
+        finReq.setPeriodId(p1.getId());
+        finReq.setReason("第1期決算確定");
+        StatementsBundleView finV2 = yearEndService.finalizeAndCarryForward(finReq);
+        assertThat(finV2.getVersionNo()).isEqualTo(2);
+        assertThat(finV2.getStatementStatus()).isEqualTo("FINALIZED");
+
+        // 確定後は第2期の provisionalOpening = false、かつ検証4式すべて一致
+        TrialBalanceResponse p2Final = bookService.getTrialBalance(ENTITY_EXC, p2.getStartDate(), p2.getEndDate(), true);
+        assertThat(p2Final.isProvisionalOpening()).isFalse();
+        StatementsBundleView p2Stmt = yearEndService.previewStatements(ENTITY_EXC, p2.getId());
+        assertThat(p2Stmt.getValidation().isAllValid()).isTrue();
+
+        // 一般ロールの再開は 403 拒否
+        loginAs(2L, "営業");
+        assertThatThrownBy(() -> closingService.reopenPeriod(p1.getId(), "不正再開"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("adminOnlyReopen");
+
+        // 管理者の再開 -> CARRY_FORWARD 取消、is_provisional=1、closing_entry_id=null
+        loginAs(1L, "管理者");
+        closingService.reopenPeriod(p1.getId(), "期末調整修正のため再開");
+        CarryForwardView afterReopen = yearEndService.getCarryForward(ENTITY_EXC, p1.getId());
+        assertThat(afterReopen.isProvisional()).isTrue();
+        assertThat(afterReopen.getClosingEntryId()).isNull();
+
+        // 再確定 -> v3 を追記保存し、v1/v2 は不変のまま残る
+        StatementsBundleView finV3 = yearEndService.finalizeAndCarryForward(finReq);
+        assertThat(finV3.getVersionNo()).isEqualTo(3);
+        assertThat(yearEndService.listStatementVersions(ENTITY_EXC, p1.getId())).hasSize(3);
+        assertThat(yearEndService.getStatementVersion(finV2.getStatementId()).getStatementStatus()).isEqualTo("FINALIZED");
+    }
+
+    @Test
+    void 赤字期とゼロ利益期の繰越利益剰余金向きおよび税込経理精算が正しい() {
+        // 1. 赤字期（売上100,000 - 給与250,000 = -150,000）
+        GlPeriod pLoss = setupEntity(ENTITY_LOSS, "架空赤字社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aL = acctMap(ENTITY_LOSS);
+        post(ENTITY_LOSS, aL, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aL, "DEBIT", "1120", "500000", null, null),
+                        ln(aL, "CREDIT", "3110", "500000", null, null)));
+        post(ENTITY_LOSS, aL, LocalDate.of(2026, 5, 1), "NORMAL", "売上",
+                List.of(ln(aL, "DEBIT", "1120", "100000", null, null),
+                        ln(aL, "CREDIT", "4110", "100000", "OUT_OF_SCOPE", null)));
+        post(ENTITY_LOSS, aL, LocalDate.of(2026, 5, 2), "NORMAL", "給与",
+                List.of(ln(aL, "DEBIT", "6120", "250000", "OUT_OF_SCOPE", null),
+                        ln(aL, "CREDIT", "1120", "250000", null, null)));
+        closeAllMonths(ENTITY_LOSS, pLoss);
+        FinalizePeriodRequest fl = new FinalizePeriodRequest();
+        fl.setLegalEntityId(ENTITY_LOSS);
+        fl.setPeriodId(pLoss.getId());
+        StatementsBundleView lossStmt = yearEndService.finalizeAndCarryForward(fl);
+        assertThat(lossStmt.getIncomeStatement().getNetIncome()).isEqualByComparingTo("-150000");
+        assertThat(lossStmt.getBalanceSheet().getEquityRows().stream()
+                .filter(r -> "3130".equals(r.getAccountCode())).findFirst().orElseThrow().getAmount())
+                .isEqualByComparingTo("-150000");
+
+        // 2. ゼロ利益期（損益0 -> CARRY_FORWARD 仕訳は作らず確定）
+        GlPeriod pZero = setupEntity(ENTITY_ZERO, "架空ゼロ社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aZ = acctMap(ENTITY_ZERO);
+        post(ENTITY_ZERO, aZ, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aZ, "DEBIT", "1120", "300000", null, null),
+                        ln(aZ, "CREDIT", "3110", "300000", null, null)));
+        closeAllMonths(ENTITY_ZERO, pZero);
+        FinalizePeriodRequest fz = new FinalizePeriodRequest();
+        fz.setLegalEntityId(ENTITY_ZERO);
+        fz.setPeriodId(pZero.getId());
+        StatementsBundleView zeroStmt = yearEndService.finalizeAndCarryForward(fz);
+        assertThat(zeroStmt.getIncomeStatement().getNetIncome()).isEqualByComparingTo("0");
+        assertThat(yearEndService.getCarryForward(ENTITY_ZERO, pZero.getId()).getClosingEntryId()).isNull();
+
+        // 3. 税込経理方式（課税売上税込1,100,000 / 課税仕入税込440,000 -> 税抜換算と租税公課/未払消費税等）
+        GlPeriod pInc = setupEntity(ENTITY_INC, "架空税込社", "INCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aI = acctMap(ENTITY_INC);
+        post(ENTITY_INC, aI, LocalDate.of(2026, 5, 1), "NORMAL", "税込売上",
+                List.of(ln(aI, "DEBIT", "1120", "1100000", null, null),
+                        lnWithTax(aI, "CREDIT", "4110", "1100000", "SALE_10", "0")));
+        post(ENTITY_INC, aI, LocalDate.of(2026, 5, 2), "NORMAL", "税込外注",
+                List.of(lnWithTax(aI, "DEBIT", "5110", "440000", "PUR_10_INV", "0"),
+                        ln(aI, "CREDIT", "1120", "440000", null, null)));
+        ConsumptionTaxSummaryView incSum = yearEndService.getConsumptionTaxSummary(ENTITY_INC, pInc.getId());
+        assertThat(incSum.isMatchesLedgerTotals()).isTrue();
+        assertThat(incSum.getEstimate().taxableSalesExcl()).isEqualByComparingTo("1000000");
+        assertThat(incSum.getEstimate().estimatedNationalTax()).isEqualByComparingTo("46800"); // 78,000 - 31,200 = 46,800
+        assertThat(incSum.getEstimate().estimatedLocalTax()).isEqualByComparingTo("13200");   // 46,800 * 22 / 78 = 13,200
+        TaxSettlementDraftRequest incTs = new TaxSettlementDraftRequest();
+        incTs.setLegalEntityId(ENTITY_INC);
+        incTs.setPeriodId(pInc.getId());
+        DraftView incDraft = yearEndService.createTaxSettlementDraft(incTs);
+        assertThat(incDraft.getLines().stream().anyMatch(l -> "6240".equals(l.getAccountCode()))).isTrue();
+        assertThat(incDraft.getLines().stream().anyMatch(l -> "2150".equals(l.getAccountCode()))).isTrue();
+    }
+
+    @Test
+    void 消費税95パーセント境界と5億円年換算境界を厳密判定する() {
+        // 12か月期: 課税売上 95,000,000 + 非課税受取利息 5,000,000 -> 95.00% 適格
+        GlPeriod p12 = setupEntity(ENTITY_TAX, "架空税判定社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aT = acctMap(ENTITY_TAX);
+        post(ENTITY_TAX, aT, LocalDate.of(2026, 5, 1), "NORMAL", "課税売上",
+                List.of(ln(aT, "DEBIT", "1120", "104500000", null, null),
+                        ln(aT, "CREDIT", "4110", "95000000", "SALE_10", null),
+                        ln(aT, "CREDIT", "2180", "9500000", null, null)));
+        post(ENTITY_TAX, aT, LocalDate.of(2026, 5, 1), "NORMAL", "預金利息",
+                List.of(ln(aT, "DEBIT", "1120", "5000000", null, null),
+                        ln(aT, "CREDIT", "4210", "5000000", "NON_TAXABLE", null)));
+        ConsumptionTaxSummaryView ok95 = yearEndService.getConsumptionTaxSummary(ENTITY_TAX, p12.getId());
+        assertThat(ok95.getEstimate().atLeast95Percent()).isTrue();
+        assertThat(ok95.getEstimate().fullDeductionEligible()).isTrue();
+
+        // 非課税受取利息を 1円 追加 -> 95% 未満で対象外（見積税額は null）
+        post(ENTITY_TAX, aT, LocalDate.of(2026, 5, 2), "NORMAL", "預金利息追加",
+                List.of(ln(aT, "DEBIT", "1120", "1", null, null),
+                        ln(aT, "CREDIT", "4210", "1", "NON_TAXABLE", null)));
+        ConsumptionTaxSummaryView ng95 = yearEndService.getConsumptionTaxSummary(ENTITY_TAX, p12.getId());
+        assertThat(ng95.getEstimate().atLeast95Percent()).isFalse();
+        assertThat(ng95.getEstimate().fullDeductionEligible()).isFalse();
+        assertThat(ng95.getEstimate().estimatedTotalTax()).isNull();
+
+        // 6か月短期事業年度: 250,000,000円（年換算5億円）は適格、+1円は対象外
+        GlPeriod p6 = setupEntity(ENTITY_SHORT, "架空短期社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2026, 9, 30),
+                LocalDate.of(2026, 10, 1), LocalDate.of(2027, 9, 30))[0];
+        Map<String, AccountView> aS = acctMap(ENTITY_SHORT);
+        post(ENTITY_SHORT, aS, LocalDate.of(2026, 6, 1), "NORMAL", "課税売上2.5億",
+                List.of(ln(aS, "DEBIT", "1120", "275000000", null, null),
+                        ln(aS, "CREDIT", "4110", "250000000", "SALE_10", null),
+                        ln(aS, "CREDIT", "2180", "25000000", null, null)));
+        assertThat(yearEndService.getConsumptionTaxSummary(ENTITY_SHORT, p6.getId()).getEstimate().within500Million()).isTrue();
+
+        post(ENTITY_SHORT, aS, LocalDate.of(2026, 6, 2), "NORMAL", "課税売上1円",
+                List.of(ln(aS, "DEBIT", "1120", "1", null, null),
+                        ln(aS, "CREDIT", "4110", "1", "SALE_10", null)));
+        ConsumptionTaxSummaryView over500 = yearEndService.getConsumptionTaxSummary(ENTITY_SHORT, p6.getId());
+        assertThat(over500.getEstimate().within500Million()).isFalse();
+        assertThat(over500.getEstimate().estimatedTotalTax()).isNull();
+    }
+
+    private GlPeriod[] setupEntity(Long entityId, String name, String taxMethod, String outSec,
+                                   LocalDate p1s, LocalDate p1e, LocalDate p2s, LocalDate p2e) {
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, ?, ?, '事業部', '2020-01-01', '有効', 0)", entityId, "GL-" + entityId, name);
+        foundationService.saveSetting(settingReq(entityId, taxMethod, outSec, p1s));
+        foundationService.initializeDefaultAccounts(entityId);
+        PeriodSaveRequest r1 = new PeriodSaveRequest();
+        r1.setLegalEntityId(entityId);
+        r1.setPeriodNumber(1);
+        r1.setName("第1期");
+        r1.setStartDate(p1s);
+        r1.setEndDate(p1e);
+        GlPeriod p1 = foundationService.createPeriod(r1);
+        PeriodSaveRequest r2 = new PeriodSaveRequest();
+        r2.setLegalEntityId(entityId);
+        r2.setPeriodNumber(2);
+        r2.setName("第2期");
+        r2.setStartDate(p2s);
+        r2.setEndDate(p2e);
+        GlPeriod p2 = foundationService.createPeriod(r2);
+        return new GlPeriod[]{p1, p2};
+    }
+
+    private SettingSaveRequest settingReq(Long entityId, String taxMethod, String outSec, LocalDate start) {
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(entityId);
+        s.setEffectiveFrom(start);
+        s.setBookkeepingStartDate(start);
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod(taxMethod);
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setOutsourcingDisplaySection(outSec);
+        s.setNormalBusinessCycleMonths(2);
+        return s;
+    }
+
+    private Map<String, AccountView> acctMap(Long entityId) {
+        return foundationService.listAccounts(entityId, true).stream()
+                .collect(Collectors.toMap(AccountView::getCode, a -> a));
+    }
+
+    private void closeAllMonths(Long entityId, GlPeriod period) {
+        YearMonth cur = YearMonth.from(period.getStartDate());
+        YearMonth end = YearMonth.from(period.getEndDate());
+        while (!cur.isAfter(end)) {
+            String ym = cur.toString();
+            Long existing = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = ?",
+                    Long.class, ym);
+            if (existing == null || existing == 0) {
+                MonthlyClosing biz = new MonthlyClosing();
+                biz.setTenantId("default");
+                biz.setWorkMonth(ym);
+                biz.setConfirmedBy(1L);
+                biz.setConfirmedAt(LocalDateTime.now());
+                biz.setVersion(0);
+                monthlyClosingMapper.insert(biz);
+            }
+            MonthCloseRequest mc = new MonthCloseRequest();
+            mc.setLegalEntityId(entityId);
+            mc.setWorkMonth(ym);
+            closingService.closeMonth(mc);
+            cur = cur.plusMonths(1);
+        }
+    }
+
+    private EntryView post(Long entityId, Map<String, AccountView> a, LocalDate date, String type, String summary, List<LineRequest> lines) {
+        DraftSaveRequest r = new DraftSaveRequest();
+        r.setLegalEntityId(entityId);
+        r.setTransactionDate(date);
+        r.setEntryType(type);
+        r.setSummary(summary);
+        r.setLines(lines);
+        return entryService.postDirect(r);
+    }
+
+    private void postAuto(Long entityId, Map<String, AccountView> a, LocalDate date, String srcType, Long srcId, String evt, List<LineRequest> lines) {
+        entryService.postAutoEntry(new GlEntryService.AutoEntryCommand(
+                "default", entityId, date, "NORMAL", "自動テスト", srcType, srcId, evt, 0, null, lines, 1L, "管理者"));
+    }
+
+    private static LineRequest ln(Map<String, AccountView> a, String side, String code, String amt, String taxCode, String partner) {
+        LineRequest l = new LineRequest();
+        l.setSide(side);
+        l.setAccountId(a.get(code).getId());
+        l.setAmount(new BigDecimal(amt));
+        l.setTaxCode(taxCode);
+        l.setSubledgerName(partner);
+        return l;
+    }
+
+    private static LineRequest lnWithTax(Map<String, AccountView> a, String side, String code, String amt, String taxCode, String taxAmt) {
+        LineRequest l = ln(a, side, code, amt, taxCode, null);
+        l.setTaxAmount(new BigDecimal(taxAmt));
+        return l;
+    }
+
+    private static void loginAs(Long id, String role) {
+        SysUser u = new SysUser();
+        u.setId(id);
+        u.setUsername("user" + id);
+        u.setPassword("dummy");
+        u.setRole(role);
+        u.setStatus(1);
+        LoginUser lu = new LoginUser(u,
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role)),
+                "default");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(lu, null, lu.getAuthorities()));
+    }
+}
