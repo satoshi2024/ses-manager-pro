@@ -42,11 +42,12 @@ final class HoiValues {
 
     private static String amount(String s) {
         String plain = s.replace(",", "").replace("¥", "").strip();
-        try {
-            return new BigDecimal(plain).stripTrailingZeros().toPlainString();
-        } catch (NumberFormatException e) {
-            return plain;
-        }
+        return plainNumber(plain) ? new BigDecimal(plain).stripTrailingZeros().toPlainString() : plain;
+    }
+
+    /** 数字・符号・小数点だけの値か。指数の形（1e999999999 など）は、桁を展開するとmemoryを使い切るため数として扱わない。 */
+    static boolean plainNumber(String value) {
+        return value.matches("[+-]?[0-9]+(\\.[0-9]+)?");
     }
 
     /** 値の形の間違いを知らせる。args は、直す所の文言の3番目より後（項目名・値など）。 */

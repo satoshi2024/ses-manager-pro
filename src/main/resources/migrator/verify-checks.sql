@@ -132,10 +132,10 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
    AND constraint_type = 'CHECK' AND constraint_name IN ('chk_privacy_request_status',
    'chk_privacy_request_channel', 'chk_privacy_request_delivery_method', 'chk_legal_hold_kind');
 
--- 内訳: V196の27件＋V198の9件＋V225の資格番号1件＋V262の派遣の8表（#1210）＋V266〜V275の労働条件・面談・カレンダー・健康の22件
+-- 内訳: V196の27件＋V198の9件＋V225の資格番号1件＋V262の派遣の8表（#1210）＋V266〜V275の労働条件・面談・カレンダー・健康の22件＋V298の勘定科目内訳明細書の1件
 -- @title 個人情報の項目の一覧（文書の外）の件数
 -- @scope fresh
--- @expect 67
+-- @expect 68
 SELECT COUNT(*) FROM m_pii_data_element
  WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';
 
@@ -316,7 +316,7 @@ SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE
 
 -- @title trigger の件数がこの製品の件数と同じ
 -- @scope always
--- @expect 83
+-- @expect 87
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();
 
 -- @title 表ごとの trigger の件数

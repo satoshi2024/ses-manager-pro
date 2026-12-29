@@ -331,6 +331,50 @@ class HoiBuilderTest {
         return all[all.length - 1].split(":")[0];
     }
 
+    @Test
+    void 還付金は摘要が長くて内容の列が空でも金額によらず書き空にしたことを知らせる() {
+        String memo = "令和７年度　消費税及び地方消費税の確定申告に係る中間納付分の還付金";
+        Balance refund = new Balance("7130", key("7130", "架空税務署"), Map.of(HoiRules.PARTNER, "架空税務署"),
+                new BigDecimal("80000"), true, memo);
+        Balance small = new Balance("7130", key("7130", "架空商店"), Map.of(HoiRules.PARTNER, "架空商店"),
+                new BigDecimal("80000"), false, "とても長い摘要");
+        Result r = build("HOI160", List.of(refund, small), List.of(), account("7130", "雑収入", "HOI160-1"));
+        assertThat(statuses(r, 0)).containsExactly(Status.LISTED, Status.OMITTED);
+        assertThat(r.sections().get(0).rows().get(0).amount()).isEqualByComparingTo("80000");
+        assertThat(r.notices()).singleElement().satisfies(n -> {
+            assertThat(n.code()).isEqualTo(Code.DETAIL_MEMO_DROPPED);
+            assertThat(n.args()).contains("架空税務署", memo);
+        });
+        // 内容を入れれば、知らせは消える
+        int no = FORMS.get("HOI160").sections().get(0).index("取引の内容") + 1;
+        Result filled = build("HOI160", List.of(refund), List.of(new Input(1L, 0, "16-1", refund.key(),
+                Map.of(no, "消費税の還付金"), false, null)), account("7130", "雑収入", "HOI160-1"));
+        assertThat(filled.notices()).isEmpty();
+    }
+
+    @Test
+    void 当たる帳簿の行が無くなった補いは書かずに画面へ出して知らせる() {
+        Balance now = new Balance("1160", "1160|ID:7", Map.of(HoiRules.PARTNER, "架空役員"), new BigDecimal("300000"));
+        Input old = new Input(5L, 2, "4-1", key("1160", "架空役員"), Map.of(), true, null);
+        Result r = build("HOI040", List.of(now), List.of(old), account("1160", "仮払金", "HOI040-1"));
+        assertThat(r.issues()).isEmpty();
+        assertThat(r.notices()).containsExactly(EtaxIssue.of(Code.DETAIL_INPUT_UNUSED, "HOI040", "4-1", "1160", "架空役員"));
+        Row unused = r.sections().get(0).rows().stream().filter(x -> x.status() == Status.UNUSED).findFirst().orElseThrow();
+        assertThat(unused.id()).isEqualTo(5L);
+        assertThat(unused.version()).isEqualTo(2);
+        assertThat(unused.written()).isFalse();
+        assertThat(csv(r)).doesNotContain("架空役員");
+        assertThat(HoiReader.verify(r.csv(), r.form(), new BigDecimal("300000"))).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1e999999999", "1E9", "-1e-999999999", "１ｅ９９９９９９９９９", "."})
+    void 指数の形の額は展開せずに形の間違いとして知らせる(String raw) {
+        Result r = build("HOI141", List.of(), List.of(new Input(1L, 0, "14-1", null,
+                officer("01", "架空太郎", "01", raw, raw), false, null)), account("6110", "役員報酬", "HOI141-1"));
+        assertThat(r.issues()).extracting(EtaxIssue::code).contains(Code.DETAIL_FORMAT);
+    }
+
     private static Map<Integer, String> officer(String title, String name, String relation, String pay, String fixed) {
         return new HashMap<>(Map.of(3, title, 5, name, 6, relation, 8, "1", 9, pay, 11, fixed));
     }

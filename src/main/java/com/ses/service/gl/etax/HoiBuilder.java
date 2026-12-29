@@ -25,8 +25,18 @@ import java.util.Set;
  */
 public final class HoiBuilder {
 
-    /** 帳簿の、科目と相手先ごとの残高（科目の本来の側を正にする）。text は {@link HoiRules} の列名ごとの初期値。 */
-    public record Balance(String accountCode, String key, Map<String, String> text, BigDecimal amount) {
+    /**
+     * 帳簿の、科目と相手先ごとの残高（科目の本来の側を正にする）。text は {@link HoiRules} の列名ごとの初期値。
+     *
+     * @param refund 摘要に「還付」がある仕訳を含む。短くする前の全部の摘要で決める
+     * @param droppedMemo 長い・使えない文字があるため、初期値に入れなかった摘要。無ければ空
+     */
+    public record Balance(String accountCode, String key, Map<String, String> text, BigDecimal amount, boolean refund,
+                          String droppedMemo) {
+
+        public Balance(String accountCode, String key, Map<String, String> text, BigDecimal amount) {
+            this(accountCode, key, text, amount, false, "");
+        }
     }
 
     /** 対象の科目。ledger は帳簿から集めた額、statement は決算書の額。 */
@@ -50,7 +60,9 @@ public final class HoiBuilder {
         /** 一括の行。 */
         REST,
         /** 合計の行。 */
-        TOTAL
+        TOTAL,
+        /** 当たる帳簿の行が無くなった、人が入れた補い。fileには書かない。 */
+        UNUSED
     }
 
     public record Row(Status status, Long id, Integer version, String sourceKey, List<String> values,
@@ -171,8 +183,12 @@ public final class HoiBuilder {
 
         List<Row> rows = new ArrayList<>();
         Map<String, Account> byKey = new HashMap<>();
+        Map<String, Balance> sources = new HashMap<>();
         for (Account a : targets) {
             for (Balance b : balances) {
+                if (b.accountCode().equals(a.code())) {
+                    sources.put(b.key(), b);
+                }
                 Input input = supplements.get(b.key());
                 boolean zero = b.amount().signum() == 0;
                 if (!b.accountCode().equals(a.code()) || (zero && rule.interest() == null)) {
@@ -182,10 +198,14 @@ public final class HoiBuilder {
                 rows.add(candidate(s, rule, a, b, input));
             }
         }
-        List<Row> result = select(s, rule, rows);
+        List<Row> result = select(s, rule, rows, sources);
         result.stream().filter(r -> r.status() == Status.LISTED).forEach(r -> {
             check(s, rule, r);
             named(s, rule, r, byKey.get(r.sourceKey()));
+            String dropped = sources.get(r.sourceKey()).droppedMemo();
+            if (!dropped.isEmpty() && value(s, r, rule.memo()).isEmpty()) {
+                notices.add(EtaxIssue.of(Code.DETAIL_MEMO_DROPPED, form.code(), label(s, rule, r), rule.memo(), dropped));
+            }
         });
         result.sort(Comparator.comparingInt((Row r) -> r.status().ordinal())
                 .thenComparingInt(r -> targets.indexOf(byKey.get(r.sourceKey())))
@@ -205,7 +225,25 @@ public final class HoiBuilder {
             }
         });
         all.addAll(listed, rest);
+        supplements.values().stream().filter(i -> !sources.containsKey(i.sourceKey()))
+                .sorted(Comparator.comparing(Input::sourceKey)).forEach(i -> all.add(unused(s, rule, i)));
         return all;
+    }
+
+    /** 相手の番号や名前が変わると、入れた補いの当たる行が無くなる。黙って捨てず、画面に出して消せるようにする。 */
+    private Row unused(HoiForm.Section s, SectionRule rule, Input input) {
+        String[] v = blank(s, "0");
+        overlay(s, rule, v, input.values());
+        Row row = new Row(Status.UNUSED, input.id(), input.version(), input.sourceKey(), finish(s, v), BigDecimal.ZERO,
+                input.always(), input.route());
+        // 鍵は「科目|N:名前」「科目|ID:番号」「科目|S:摘要のhash」
+        String[] key = input.sourceKey().split("\\|", 2);
+        String name = value(s, row, rule.name());
+        if (name.isEmpty() && key.length == 2 && key[1].startsWith("N:")) {
+            name = key[1].substring(2);
+        }
+        notices.add(EtaxIssue.of(Code.DETAIL_INPUT_UNUSED, form.code(), s.code(), key[0], name.isEmpty() ? "-" : name));
+        return row;
     }
 
     private Row candidate(HoiForm.Section s, SectionRule rule, Account a, Balance b, Input input) {
@@ -226,7 +264,7 @@ public final class HoiBuilder {
     }
 
     /** 書く行・一括にする行・書かなくてよい行に分ける。 */
-    private List<Row> select(HoiForm.Section s, SectionRule rule, List<Row> rows) {
+    private List<Row> select(HoiForm.Section s, SectionRule rule, List<Row> rows, Map<String, Balance> sources) {
         List<Row> open = rows.stream().filter(r -> r.status() != Status.ROUTED).toList();
         Set<String> listed = new HashSet<>();
         for (Row r : open) {
@@ -234,7 +272,8 @@ public final class HoiBuilder {
             boolean list = r.always() || switch (rule.rule()) {
                 case ALL -> r.amount().signum() != 0;
                 case FIFTY, FIFTY_OR_TOP_FIVE -> size.compareTo(HoiRules.FIFTY) >= 0;
-                case TEN_ONLY -> size.compareTo(HoiRules.TEN) >= 0 || value(s, r, rule.memo()).contains("還付");
+                case TEN_ONLY -> size.compareTo(HoiRules.TEN) >= 0 || sources.get(r.sourceKey()).refund()
+                        || value(s, r, rule.memo()).contains(HoiRules.REFUND);
                 case MANUAL -> false;
             };
             if (rule.interest() != null && number(value(s, r, rule.interest())).compareTo(HoiRules.INTEREST) >= 0
@@ -523,11 +562,7 @@ public final class HoiBuilder {
     }
 
     static BigDecimal number(String value) {
-        try {
-            return value.isEmpty() ? BigDecimal.ZERO : new BigDecimal(value);
-        } catch (NumberFormatException e) {
-            return BigDecimal.ZERO;
-        }
+        return HoiValues.plainNumber(value) ? new BigDecimal(value) : BigDecimal.ZERO;
     }
 
     private static BigDecimal sum(List<Row> rows) {

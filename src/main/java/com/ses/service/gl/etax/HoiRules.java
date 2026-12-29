@@ -35,6 +35,8 @@ final class HoiRules {
     static final BigDecimal TEN = new BigDecimal("100000");
     static final BigDecimal INTEREST = new BigDecimal("30000");
     static final int TOP = 5;
+    /** 税金の還付金を見分ける語。 */
+    static final String REFUND = "還付";
 
     static final String REG_NO = "登録番号";
     static final String CORP_NO = "法人番号";

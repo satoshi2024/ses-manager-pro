@@ -86,6 +86,21 @@ public class GlEtaxDetailService {
             "HOI070", List.of("土地", "建物"),
             "HOI080", List.of("支払手形"),
             "HOI120", List.of("土地売上高")));
+    /**
+     * 作る様式に当たる科目の名前。対象を付けていない科目は決算書と比べる中に入らないため、残高があれば知らせる。
+     * 会社が足した科目もあるので、科目名か国税庁のコードの名前に含まれるかで見る。
+     */
+    private static final List<TypeHint> TYPE_HINTS = List.of(
+            new TypeHint("HOI010", "ASSET", List.of("当座預金", "普通預金", "定期預金")),
+            new TypeHint("HOI030", "ASSET", List.of("売掛金", "未収入金")),
+            new TypeHint("HOI040", "ASSET", List.of("仮払金", "前渡金", "貸付金")),
+            new TypeHint("HOI090", "LIABILITY", List.of("買掛金", "未払金", "未払費用")),
+            new TypeHint("HOI100", "LIABILITY", List.of("仮受金", "前受金", "預り金")),
+            new TypeHint("HOI110", "LIABILITY", List.of("借入金")),
+            new TypeHint("HOI141", "EXPENSE", List.of("役員報酬")),
+            new TypeHint("HOI150", "EXPENSE", List.of("地代家賃")),
+            new TypeHint("HOI160", "REVENUE", List.of("雑収入", "雑益")),
+            new TypeHint("HOI160", "EXPENSE", List.of("雑損失")));
     /** 前の期から写さない区分。期ごとに中身が変わる支払の内訳。 */
     private static final List<String> NOT_COPIED = List.of("9-2", "9-3", "10-2", "15-2");
     /** 帳簿の相手先の番号が、顧客マスタ・BP会社マスタを指す科目。 */
@@ -93,8 +108,13 @@ public class GlEtaxDetailService {
     private static final String BP_ACCOUNT = "2110";
     private static final String INTEREST_EXPENSE_ACCOUNT = "7110";
     private static final int VALUE_MAX = 500;
+    /** 摘要・取引の内容の列の長さ。 */
+    private static final int MEMO_MAX = 30;
     private static final TypeReference<TreeMap<Integer, String>> VALUES = new TypeReference<>() {
     };
+
+    private record TypeHint(String form, String category, List<String> names) {
+    }
 
     /** 全ての様式を作った結果。 */
     record Prepared(GlPeriod period, GlStatement statement, List<Result> results,
@@ -266,7 +286,7 @@ public class GlEtaxDetailService {
             Group g = groups.computeIfAbsent(key, k -> new Group(a, key, (Number) id));
             g.amount = g.amount.add(amount);
             g.name = name.isEmpty() ? g.name : name;
-            g.summary = summary.isEmpty() ? g.summary : summary;
+            g.addSummary(summary);
         }
         // 自動仕訳（番号あり）と手入力（名前だけ）が混ざる相手は、同じ名前なら1つにする
         for (Group g : List.copyOf(groups.values())) {
@@ -277,11 +297,15 @@ public class GlEtaxDetailService {
                     .filter(x -> x.id != null && x.account == g.account && x.name.equals(g.name)).toList();
             if (same.size() == 1) {
                 same.get(0).amount = same.get(0).amount.add(g.amount);
+                if (g.refund || same.get(0).summary.isEmpty()) {
+                    same.get(0).addSummary(g.summary);
+                }
                 groups.remove(g.key);
             }
         }
         return groups.values().stream()
-                .map(g -> new Balance(g.account.getCode(), g.key, text(period, g), g.amount)).toList();
+                .map(g -> new Balance(g.account.getCode(), g.key, text(period, g), g.amount, g.refund,
+                        usesMemo(rule(g), g) && !memoFits(g.summary) ? g.summary : "")).toList();
     }
 
     private static final class Group {
@@ -290,6 +314,7 @@ public class GlEtaxDetailService {
         private final Number id;
         private String name = "";
         private String summary = "";
+        private boolean refund;
         private BigDecimal amount = BigDecimal.ZERO;
 
         private Group(GlAccount account, String key, Number id) {
@@ -297,12 +322,35 @@ public class GlEtaxDetailService {
             this.key = key;
             this.id = id;
         }
+
+        /** 最後の摘要を残す。税金の還付金の摘要があれば、金額によらず書く理由になるため、そちらを優先する。 */
+        private void addSummary(String text) {
+            boolean found = text.contains(HoiRules.REFUND);
+            if (!text.isEmpty() && (found || !refund)) {
+                summary = text;
+            }
+            refund |= found;
+        }
+    }
+
+    private static SectionRule rule(Group g) {
+        return HoiRules.SECTIONS.stream().filter(r -> g.account.getDetailStatementType().equals(r.detailType()))
+                .findFirst().orElse(null);
+    }
+
+    /** 買掛金は科目名で取引が分かるため、摘要は入れない。 */
+    private static boolean usesMemo(SectionRule rule, Group g) {
+        return rule != null && rule.memo() != null && !BP_ACCOUNT.equals(g.account.getCode());
+    }
+
+    private static boolean memoFits(String summary) {
+        String wide = EtaxText.fullWidth(summary);
+        return EtaxText.length(wide) <= MEMO_MAX && EtaxText.unusable(wide).isEmpty();
     }
 
     /** 相手の名前・所在地などの初期値。マスタに無い値は推測しない。 */
     private Map<String, String> text(GlPeriod period, Group g) {
-        SectionRule rule = HoiRules.SECTIONS.stream()
-                .filter(r -> g.account.getDetailStatementType().equals(r.detailType())).findFirst().orElse(null);
+        SectionRule rule = rule(g);
         Map<String, String> text = new HashMap<>();
         if (rule == null) {
             return text;
@@ -310,10 +358,7 @@ public class GlEtaxDetailService {
         if (rule.name() != null) {
             text.put(rule.name(), g.name);
         }
-        // 買掛金は科目名で取引が分かるため、摘要は入れない
-        if (rule.memo() != null && !BP_ACCOUNT.equals(g.account.getCode())
-                && EtaxText.length(EtaxText.fullWidth(g.summary)) <= 30
-                && EtaxText.unusable(EtaxText.fullWidth(g.summary)).isEmpty()) {
+        if (usesMemo(rule, g) && memoFits(g.summary)) {
             text.put(rule.memo(), g.summary);
         }
         if (g.id == null) {
@@ -365,6 +410,12 @@ public class GlEtaxDetailService {
                             amount.toPlainString()));
                 }
             });
+            if (a.getDetailStatementType() == null) {
+                TYPE_HINTS.stream().filter(h -> h.category().equals(a.getCategory()) && h.names().stream()
+                                .anyMatch(n -> label.contains(n) || a.getName().contains(n))).findFirst()
+                        .ifPresent(h -> notices.add(EtaxIssue.of(Code.DETAIL_TYPE_MISSING, h.form(), a.getCode(),
+                                a.getName(), amount.toPlainString())));
+            }
         }
         if (b.getIncomeStatement().getTotalRevenue().signum() != 0) {
             notices.add(EtaxIssue.of(Code.DETAIL_BUSINESS_OFFICE, "HOI130"));

@@ -69,7 +69,9 @@ class SafeErrorPolicyArgumentLedgerTest {
             // 外部要員メール取込の重複（#1447）。引数は既存ジョブID（Long）だけ。
             "error.bpAvailabilityIngestion.duplicate",
             // freee比較のCSV取込（#1574）。引数は行番号（int）だけで、CSVの中身は含まない。
-            "error.gl.comparison.csvRowInvalid");
+            "error.gl.comparison.csvRowInvalid",
+            // 電子申告用のファイル（#1577 #1578）。引数は直す所の件数（int）だけ。
+            "error.gl.etax.hasIssues");
 
     /** 利用者の入力や外部の値を差し込むため、わざと「入力値」のままにするkey。 */
     private static final Set<String> DELIBERATELY_MASKED = Set.of(
@@ -107,6 +109,7 @@ class SafeErrorPolicyArgumentLedgerTest {
     void 登録した形の値は見え形に合わない値は隠れる() {
         assertThat(message("error.survey.duplicateQuestionKey", "q1_reason")).contains("q1_reason");
         assertThat(message("error.workCalendar.holidayInvalidLines", "3, 7")).contains("3, 7");
+        assertThat(message("error.document.accountingRetention", "2037-05-31")).contains("2037-05-31");
         for (String unsafe : List.of("<script>alert(1)</script>", "taro@example.invalid", "090-1111-2222 山田")) {
             assertThat(message("error.survey.duplicateQuestionKey", unsafe)).doesNotContain(unsafe);
         }

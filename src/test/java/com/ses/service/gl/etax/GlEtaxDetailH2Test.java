@@ -172,6 +172,48 @@ class GlEtaxDetailH2Test {
     }
 
     @Test
+    void 長い摘要の還付金は後の仕訳があっても書き相手が変わった補いと対象の無い科目は知らせる() {
+        String memo = "令和７年度消費税及び地方消費税の確定申告に係る中間納付分の還付金の入金";
+        jdbcTemplate.update("UPDATE m_gl_account SET detail_statement_type = 'HOI160-1' WHERE id = ?", accounts.get("4220").getId());
+        misc("2026-08-31", memo, "50000");
+        misc("2026-09-30", "端数の調整", "30000");
+        DetailFormView form = form(detailService.view(period.getId()), "HOI160");
+        assertThat(form.issues()).isEmpty();
+        assertThat(form.sections().get(0).rows()).filteredOn(r -> "LISTED".equals(r.status())).singleElement()
+                .satisfies(r -> assertThat(r.amount()).isEqualTo("80000"));
+        assertThat(form.notices()).singleElement().satisfies(n -> {
+            assertThat(n.code()).isEqualTo("DETAIL_MEMO_DROPPED");
+            assertThat(n.message()).contains(memo);
+        });
+
+        detailService.saveRow(period.getId(), request("HOI160", "16-1", "4220|N:昔の架空税務署", Map.of(3, "雑収入")));
+        DetailFormView stale = form(detailService.view(period.getId()), "HOI160");
+        assertThat(stale.notices()).extracting(n -> n.code()).contains("DETAIL_INPUT_UNUSED");
+        DetailRowView unused = stale.sections().get(0).rows().stream().filter(r -> "UNUSED".equals(r.status())).findFirst().orElseThrow();
+        detailService.deleteRow(period.getId(), unused.id());
+        assertThat(form(detailService.view(period.getId()), "HOI160").notices()).extracting(n -> n.code())
+                .containsExactly("DETAIL_MEMO_DROPPED");
+
+        jdbcTemplate.update("UPDATE m_gl_account SET detail_statement_type = NULL WHERE id = ?", accounts.get("1130").getId());
+        assertThat(detailService.view(period.getId()).notices()).anySatisfy(n -> {
+            assertThat(n.code()).isEqualTo("DETAIL_TYPE_MISSING");
+            assertThat(n.message()).contains("HOI030", "1130", "300000");
+        });
+    }
+
+    private void misc(String date, String summary, String amount) {
+        DraftSaveRequest r = new DraftSaveRequest();
+        r.setLegalEntityId(ENTITY);
+        r.setTransactionDate(LocalDate.parse(date));
+        r.setEntryType("NORMAL");
+        r.setSummary(summary);
+        LineRequest income = ln("CREDIT", "4220", amount, "OUT_OF_SCOPE");
+        income.setSubledgerName("架空税務署");
+        r.setLines(List.of(ln("DEBIT", "1120", amount, null), income));
+        entryService.postDirect(r);
+    }
+
+    @Test
     void 様式に無い区分や決まりに無い行は断り別テナントからは見えない() {
         for (DetailRowRequest r : List.of(request("HOI999", "1", null, Map.of()), request("HOI010", "3", null, Map.of()),
                 request("HOI010", "1", null, Map.of()), request("HOI090", "9-2", "x", Map.of()),
