@@ -45,6 +45,12 @@ public class AccountingReconciliationSummaryDto {
         private String externalDealId;
         private String externalRefNo;
         private BigDecimal externalAmount;
+        /**
+         * 外部取引が決済済みか（#1565）。税抜のまま送った古い取引を人が直す際、
+         * 決済済みだと決済記録の金額も書き換わるため、一覧で区別できるようにする。
+         * 外部取引が無い場合は null。
+         */
+        private Boolean externalSettled;
         private String status; // MATCHED / INTERNAL_ONLY / EXTERNAL_ONLY / AMOUNT_MISMATCH / IGNORED
         private String discrepancyReason;
         /**

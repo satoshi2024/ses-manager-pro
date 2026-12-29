@@ -55,6 +55,15 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** BP支払の税込額の解決（#1565）。実キャッシュアウトは税込のため税抜額で集計しない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmountResolver;
+
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmounts() {
+        return bpAmountResolver != null ? bpAmountResolver
+                : new com.ses.service.accounting.BpPurchaseAmountResolver(systemConfigService);
+    }
+
     @Override
     public CashFlowForecastDto forecast(YearMonth from, int months, BigDecimal openingBalance) {
         return forecast(from == null ? serverMonth() : from, months, openingBalance, null);
@@ -214,7 +223,10 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
                             boolean shouldInclude = targetPaymentYm.equals(ym) || (i == 0 && targetPaymentYm.isBefore(ym));
                             
                             if (shouldInclude && bp.getAmount() != null) {
-                                bpPaymentTotal = bpPaymentTotal.add(bp.getAmount());
+                                // 入金見込みは請求書の税込合計のため、BP支出も税込で揃える（#1565）
+                                BigDecimal taxInclusive = bpAmounts().resolve(bp).taxInclusiveAmount();
+                                bpPaymentTotal = bpPaymentTotal.add(
+                                        taxInclusive != null ? taxInclusive : bp.getAmount());
                             }
                         } catch (Exception e) {
                             log.warn("Failed to parse workMonth for BpPayment {}: {}", bp.getId(), bp.getWorkMonth());

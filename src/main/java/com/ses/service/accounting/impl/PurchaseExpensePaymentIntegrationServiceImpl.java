@@ -71,9 +71,131 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
     /** freee取引の作成を確認できたときだけ申請者へ「経費を会計へ連携しました」を通知する（自動送信と同じdedupeKey）。 */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.expense.ExpenseAccountingNotifier> expenseAccountingNotifier;
 
-    /** 自社向け会計帳簿（#1571）。スイッチOFF時は従来動作のまま。freee送信金額は #1565 回答待ちのため触らない。 */
+    /** 自社向け会計帳簿（#1571）。スイッチOFF時は従来動作のまま。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+
+    /** BP支払の税抜・税・税込の解決（#1565）。送信・プレビュー・支払同期で同じ計算を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmountResolver;
+
+    /** 税率・端数設定の読み取り（resolver未注入時のフォールバックでも同じ設定を使う）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmounts() {
+        return bpAmountResolver != null ? bpAmountResolver
+                : new com.ses.service.accounting.BpPurchaseAmountResolver(systemConfigService);
+    }
+
+    /**
+     * BP仕入の税区分マッピングは課税仕入10%用しか無いため、解決した税率が10%でない
+     * BP支払（非課税・8%等）をそのまま送ると金額と税区分が食い違う。静かに10%で
+     * 送らず、送信前に止める（#1565）。
+     */
+    private boolean isSupportedPurchaseTaxRate(BpPayment bpPayment) {
+        BigDecimal rate = bpAmounts().resolve(bpPayment).taxRate();
+        return rate != null && rate.compareTo(new BigDecimal("0.10")) == 0;
+    }
+
+    /**
+     * BP仕入送信のblocker（メッセージキー）。送信ガードとプレビューで同じ判定を使う。
+     * 税率だけでなく、請求書税額を転記した行の未確認（古い税額のまま送らない）と、
+     * 税率と税額の明らかな矛盾（税率10%・税額0円等）も止める（PR #1607 中2・中3）。
+     */
+    private List<String> bpPurchaseBlockerKeys(BpPayment bpPayment) {
+        List<String> blockers = new java.util.ArrayList<>();
+        if (!isSendableBpStatus(bpPayment.getStatus())) {
+            blockers.add("error.accounting.bpPaymentNotSendable");
+        }
+        if (!isSupportedPurchaseTaxRate(bpPayment)) {
+            blockers.add("error.accounting.bpTaxRateUnsupported");
+        }
+        if (com.ses.service.accounting.BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(bpPayment)) {
+            blockers.add(taxCheckBlockerKey("error.accounting.bpInvoiceTaxUnconfirmed", bpPayment));
+        }
+        var amounts = bpAmounts().resolve(bpPayment);
+        if (com.ses.service.accounting.BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                amounts.taxExclusiveAmount(), amounts.taxRate(), amounts.taxAmount())) {
+            blockers.add(taxCheckBlockerKey("error.accounting.bpTaxAmountMismatch", bpPayment));
+        }
+        return blockers;
+    }
+
+    /**
+     * 税確認で直すよう案内するblockerのキー（PR #1607 第2回 低2）。
+     * 支払済の行は税確認の保存が409で拒否され（GlAutoPostingServiceImpl.updateBpPaymentTax）、
+     * 会計帳簿OFFの環境では税確認ボタン自体が表示されずAPIも遮断される
+     * （invoice.jsのisGlLedgerVisible、GeneralLedgerSwitchFilter）ため、
+     * そのまま「税確認で確認してください」と案内しても実行できない。
+     * 支払状態と会計帳簿スイッチで、実行できる手順の文言へ分ける。
+     * スイッチは環境設定でしか切り替えられないため、OFF時は管理者への有効化依頼を案内する。
+     */
+    private String taxCheckBlockerKey(String baseKey, BpPayment bpPayment) {
+        boolean paid = isPaidBpStatus(bpPayment.getStatus());
+        boolean glEnabled = generalLedgerProperties != null && generalLedgerProperties.isEnabled();
+        if (paid && !glEnabled) {
+            return baseKey + "PaidGlDisabled";
+        }
+        if (paid) {
+            return baseKey + "Paid";
+        }
+        if (!glEnabled) {
+            return baseKey + "GlDisabled";
+        }
+        return baseKey;
+    }
+
+    /** BP支払が支払済みかどうか（旧行の英語表記PAIDも支払済みとして扱う）。 */
+    private static boolean isPaidBpStatus(String status) {
+        return "支払済".equals(status) || "PAID".equalsIgnoreCase(status);
+    }
+
+    /**
+     * 作成済みBP仕入送信ジョブのsnapshotが、現在のBP支払に対してまだ送れる内容かどうか
+     * （PR #1607 第2回 低3）。
+     *
+     * <p>失敗・再試行待ちのジョブを再試行すると、保存済みsnapshotをそのまま送る。
+     * 送信ガード（転記税額の未確認・税率と税額の矛盾・10%以外の税率等）が入る前に
+     * 作られたジョブや、作成後に金額・税情報が変わったジョブでは、古い税額のまま
+     * freeeへ送られてしまう。そのため実行時にも現在のBP支払で送信ガードを通し直し、
+     * snapshotの税抜・消費税・税込・税率・vatが現在の解決結果と一致することまで
+     * 確かめる。現在の行を直しただけでは古いsnapshotは直らないため、金額が食い違う
+     * ジョブも送らない。</p>
+     *
+     * <p>変わっていないジョブはそのまま通るため、通常の再試行の冪等性
+     * （前回作成済み取引の確認・採用）は壊れない。取引先・勘定科目・税区分の
+     * マッピング外部IDや発生日・備考は、プレビューで確認したsnapshotのまま送る
+     * 従来の設計どおりここでは見直さない。送信済みのfreee取引は書き換えない。</p>
+     */
+    private boolean isStaleBpPurchaseSnapshot(IntegrationJob job, CanonicalPurchaseDeal canonical,
+                                              BpPayment current) {
+        if (current.getAmount() == null || current.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            return true;
+        }
+        if (!bpPurchaseBlockerKeys(current).isEmpty()) {
+            return true;
+        }
+        if (canonical.getBpPaymentId() == null
+                || !canonical.getBpPaymentId().equals(job.getTargetId())) {
+            return true;
+        }
+        var amounts = bpAmounts().resolve(current);
+        return !amountEquals(canonical.getTaxExclusiveAmount(), amounts.taxExclusiveAmount())
+                || !amountEquals(canonical.getTaxAmount(), amounts.taxAmount())
+                || !amountEquals(canonical.getAmount(), amounts.taxInclusiveAmount())
+                || !amountEquals(canonical.getTaxRate(), amounts.taxRate())
+                || !vatEquals(canonical.getVat(), vatToSend(canonical.getTaxCode(), amounts.taxAmount()));
+    }
+
+    private static boolean amountEquals(BigDecimal left, BigDecimal right) {
+        return left != null && right != null && left.compareTo(right) == 0;
+    }
+
+    private static boolean vatEquals(BigDecimal left, BigDecimal right) {
+        return left == null ? right == null : amountEquals(left, right);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -147,9 +269,10 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
             throw BusinessException.of(400, "error.accounting.bpAmountInvalid");
         }
 
-        // ステータス適格性チェック
-        if (!isSendableBpStatus(bpPayment.getStatus())) {
-            throw BusinessException.of(400, "error.accounting.bpPaymentNotSendable");
+        // ステータス・税率・転記税額の未確認・税率と税額の矛盾はプレビューと同じ判定で止める
+        List<String> blockers = bpPurchaseBlockerKeys(bpPayment);
+        if (!blockers.isEmpty()) {
+            throw BusinessException.of(400, blockers.get(0));
         }
 
         // 口座変更未承認ガード
@@ -230,20 +353,24 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         } catch (BusinessException e) {
             issueDate = null; // 対象月未設定は送信時に error.accounting.bpWorkMonthMissing で拒否される
         }
-        // 送信ガードと同じ状態判定をプレビューでも行い、下書き等は理由付きで送信不可にする（#647）。
-        List<String> blockers = isSendableBpStatus(bpPayment.getStatus())
-                ? List.of() : List.of("error.accounting.bpPaymentNotSendable");
+        // 送信ガードと同じ判定をプレビューでも行い、理由付きで送信不可にする（#647、PR #1607 中2・中3）。
+        List<String> blockers = bpPurchaseBlockerKeys(bpPayment);
         return AccountingSendPreviewDto.of("PURCHASE", buildPurchaseCanonical(bpPayment, connectionId, issueDate),
                 checks, conn != null && "CONNECTED".equals(conn.getStatus()),
                 legalEntityResolver.check(conn, legalEntityResolver.ofBpPayment(bpPayment)), blockers);
     }
 
-    /** 送信ジョブへ保存する標準DTO。照合済みマッピングの外部ID（取引先・勘定科目・税区分）を反映する。 */
+    /**
+     * 送信ジョブへ保存する標準DTO。照合済みマッピングの外部ID（取引先・勘定科目・税区分）を反映する。
+     * 金額は税込で送る（#1565）。税抜・税も併せて保存し、プレビューで人が確かめられるようにする。
+     */
     private CanonicalPurchaseDeal buildPurchaseCanonical(BpPayment bpPayment, Long connectionId, LocalDate issueDate) {
         String bpCompanyCode = bpCompanyCode(bpPayment);
         ExternalMapping partnerMapping = mappingService.getMapping(connectionId, "BP_PARTNER", bpCompanyCode);
         ExternalMapping purchaseAccount = mappingService.getMapping(connectionId, "ACCOUNT_PURCHASE", "PURCHASE_DEFAULT");
         ExternalMapping taxMapping = mappingService.getMapping(connectionId, "TAX_PURCHASE_10", "TAX_PURCHASE_10");
+        String taxCode = taxMapping != null ? taxMapping.getExternalId() : null;
+        var amounts = bpAmounts().resolve(bpPayment);
         return CanonicalPurchaseDeal.builder()
                 .bpPaymentId(bpPayment.getId())
                 .bpCompanyId(bpPayment.getBpCompanyId())
@@ -252,11 +379,30 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 .bpCompanyName(bpPayment.getPayeeCompanyName() != null ? bpPayment.getPayeeCompanyName() : "BP会社ID:" + bpPayment.getBpCompanyId())
                 .issueDate(issueDate)
                 .dueDate(issueDate != null ? issueDate.plusMonths(1) : null)
-                .amount(bpPayment.getAmount())
+                .amount(amounts.taxInclusiveAmount())
+                .taxExclusiveAmount(amounts.taxExclusiveAmount())
+                .taxAmount(amounts.taxAmount())
+                .vat(vatToSend(taxCode, amounts.taxAmount()))
+                .taxRate(amounts.taxRate())
                 .accountItemCode(purchaseAccount != null ? purchaseAccount.getExternalId() : null)
-                .taxCode(taxMapping != null ? taxMapping.getExternalId() : null)
+                .taxCode(taxCode)
                 .remarks(bpPayment.getRemarks() != null ? bpPayment.getRemarks() : "BP外注費: " + bpPayment.getId())
                 .build();
+    }
+
+    /**
+     * freee明細のvatへ指定する税額（#1565の実測に基づく）。
+     * 全額控除の課税仕入10%（税区分コード136）で税額がある場合だけ指定する。
+     * 端数を切上げ・四捨五入する設定では、vatを指定しないとfreee側の税額が
+     * 1円ずれるためである。経過措置（控70等）では全額の税額を指定しても
+     * エラーにならず誤った税額で入ってしまい、非課税等の税の無い区分では
+     * 400になるため、それ以外の区分では指定せずfreeeの計算に任せる。
+     */
+    static BigDecimal vatToSend(String taxCode, BigDecimal taxAmount) {
+        if (taxAmount == null || taxAmount.signum() <= 0) {
+            return null;
+        }
+        return "136".equals(taxCode != null ? taxCode.trim() : null) ? taxAmount : null;
     }
 
     @Override
@@ -279,14 +425,61 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 ? latestPurchase.getLegalEntityId()
                 : legalEntityResolver.require(conn, legalEntityResolver.ofBpPayment(bpPayment));
 
-        String idempotencyKey = "PAYMENT_SYNC:" + bpPayment.getId() + ":" + latestPurchase.getExternalId();
-        String payload = "{\"bpPaymentId\":" + bpPaymentId + ",\"externalDealId\":\"" + latestPurchase.getExternalId() + "\",\"expectedAmount\":" + bpPayment.getAmount() + "}";
+        // 照合額は送信金額と同じ税込（#1565）。税抜のまま送った古い取引は
+        // 決済額が税抜額と一致するため、実行時に「税抜のままの古い取引」として区別する。
+        BigDecimal expectedAmount = bpAmounts().resolve(bpPayment).taxInclusiveAmount();
+        // キーに照合額を含める。含めないと、税抜額で作られた古いジョブが残っている
+        // BP支払で、税込額の新しいジョブが同一キー・異なるペイロードの409になる（#1565）。
+        String idempotencyKey = "PAYMENT_SYNC:" + bpPayment.getId() + ":" + latestPurchase.getExternalId()
+                + ":" + (expectedAmount != null ? expectedAmount.toPlainString() : "null");
+        String payload = "{\"bpPaymentId\":" + bpPaymentId + ",\"externalDealId\":\"" + latestPurchase.getExternalId() + "\",\"expectedAmount\":" + expectedAmount + "}";
         String payloadHash = calculateSha256(payload);
         Long orgId = organizationResolver.resolveBpPaymentOrganizationId(bpPayment);
 
+        // 同じキー（支払ID・取引ID・税込額）の既存ジョブがある場合、createJobはそのまま返す。
+        // FAILEDのまま返すと「freeeを直してから支払同期してください」という案内どおりに
+        // 押しても実行されず、画面だけ「登録しました」と出てしまう（PR #1607 中1）。
+        // 支払同期ボタンは明示的な実行指示なので、FAILED / RETRYABLEは再試行へ戻す。
+        // 同期済みでも、BP支払が現在も支払済のときだけ理由付きで拒否する。
+        // 同期後に手作業で未払へ戻した行は、取消済みと同じく世代を進めて
+        // 新しく登録し直せる（PR #1607 第2回 低1）。未払でも支払済でもない
+        // 状態は実行時のCAS（未払→支払済）を通らないため、登録せず理由を返す。
+        // 取消済みは世代を進めて新しく登録する
+        // （送信ジョブのAccountingSendKeyResolver・取消ジョブの既存判定と同じ考え方）。
+        String key = idempotencyKey;
+        for (int generation = 0; generation < 1000; generation++) {
+            IntegrationJob existing = jobService.getByIdempotencyKey(key);
+            if (existing == null) {
+                break;
+            }
+            String status = existing.getStatus() == null ? "" : existing.getStatus();
+            if ("FAILED".equals(status) || "RETRYABLE".equals(status)) {
+                jobService.resetForManualRetry(existing.getId());
+                log.info("支払同期の既存ジョブを再試行へ戻しました: jobId={} bpPaymentId={}",
+                        existing.getId(), bpPaymentId);
+                return jobService.getById(existing.getId());
+            }
+            if ("SUCCEEDED".equals(status)) {
+                if (isPaidBpStatus(bpPayment.getStatus())) {
+                    throw BusinessException.of(409, "error.accounting.paymentSyncAlreadySynced");
+                }
+                if (!"未払".equals(bpPayment.getStatus())) {
+                    throw BusinessException.of(409, "error.accounting.paymentSyncBpStatusNotUnpaid");
+                }
+                // 未払へ戻した行の再同期: 世代を進めて新しいジョブを登録する
+                key = idempotencyKey + ":g" + (generation + 1);
+                continue;
+            }
+            if ("CANCELLED".equals(status)) {
+                key = idempotencyKey + ":g" + (generation + 1);
+                continue;
+            }
+            break; // PENDING / RUNNING: 既存ジョブへ統合される（createJobの冪等性）
+        }
+
         log.info("Enqueueing payment sync job for bpPaymentId={}, externalDealId={}, orgId={}", bpPaymentId, latestPurchase.getExternalId(), orgId);
         return jobService.createJob(
-                conn.getId(), "PAYMENT_SYNC", "BP_PAYMENT", bpPayment.getId(), idempotencyKey, payloadHash,
+                conn.getId(), "PAYMENT_SYNC", "BP_PAYMENT", bpPayment.getId(), key, payloadHash,
                 payload, conn.getTenantId(), legalEntityId, orgId);
     }
 
@@ -425,6 +618,35 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
             try {
                 CanonicalPurchaseDeal canonical = objectMapper.readValue(job.getPayloadSnapshot(), CanonicalPurchaseDeal.class);
 
+                // 税込化（#1565）前に作られたジョブのsnapshotは税抜金額しか持たない。
+                // そのまま実行すると税抜の取引を作ってしまうため、金額を書き換えずに止め、
+                // 取消して再送信してもらう（前回試行で取引が作成済みの可能性もあるため）。
+                if (canonical.getTaxExclusiveAmount() == null) {
+                    jobService.markFailed(jobId, "LEGACY_TAX_EXCLUSIVE_SNAPSHOT",
+                            "error.accounting.legacyPurchaseSnapshot");
+                    return;
+                }
+
+                // 作成済みジョブの再試行はsnapshotをそのまま送るため、送信ガードが入る前に
+                // 作られたジョブや作成後に税情報が変わったジョブが、古い税額で送られてしまう
+                // （PR #1607 第2回 低3）。実行時に現在のBP支払（ジョブのtenant範囲）で
+                // 送信ガードを通し直し、snapshotの金額・税率が現在と食い違うジョブは
+                // freeeを呼ばずに失敗にする。案内は税確認のうえ取消して登録し直すこと
+                // （取消後の再送信は世代が進み、作成前に既存取引を確認する）。
+                // PENDINGの残りも、FAILEDを再試行した旧ジョブも、ここを通る。
+                BpPayment currentPayment = bpPaymentMapper.selectByIdForTenant(
+                        job.getTargetId(), job.getTenantId());
+                if (currentPayment == null) {
+                    jobService.markFailed(jobId, "BP_PAYMENT_NOT_FOUND",
+                            "error.accounting.bpPaymentNotFound");
+                    return;
+                }
+                if (isStaleBpPurchaseSnapshot(job, canonical, currentPayment)) {
+                    jobService.markFailed(jobId, "BP_PURCHASE_STALE_SNAPSHOT",
+                            "error.accounting.bpPurchaseStaleSnapshot");
+                    return;
+                }
+
                 AccountingProvider provider = providerFactory.getProvider(conn);
                 // 再試行（試行2回目以降）は前回の試行で作成済みの取引を確認してからPOSTする（再POSTで二重に作らない）
                 CanonicalDealResult result = provider.upsertPurchaseDeal(conn, canonical,
@@ -491,6 +713,25 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                     return;
                 }
 
+                // 税込化（#1565）前に作られた支払同期ジョブは照合額が税抜額のまま残る。
+                // freeeの決済額も税抜額だと「一致」と誤判定して支払済にし、会計帳簿ONでは
+                // 支払仕訳まで依頼してしまう（PR #1607 中4）。実行時に現在の税込額を計算し、
+                // ジョブの照合額と違えば実行せず失敗にする（PENDING / RETRYABLEの残りも、
+                // FAILEDを再試行した旧ジョブも、ここを通る）。送信済み取引・金額は書き換えない。
+                // 金額が後から変わったジョブも同じく古い照合額では判定しない。
+                BpPayment currentPayment = bpPaymentMapper.selectById(job.getTargetId());
+                if (currentPayment == null) {
+                    jobService.markFailed(jobId, "BP_PAYMENT_NOT_FOUND", "error.accounting.bpPaymentNotFound");
+                    return;
+                }
+                BigDecimal currentTaxInclusive = bpAmounts().resolve(currentPayment).taxInclusiveAmount();
+                if (expectedAmount == null || currentTaxInclusive == null
+                        || expectedAmount.compareTo(currentTaxInclusive) != 0) {
+                    jobService.markFailed(jobId, "PAYMENT_SYNC_STALE_EXPECTED_AMOUNT",
+                            "error.accounting.paymentSyncStaleExpectedAmount");
+                    return;
+                }
+
                 AccountingProvider provider = providerFactory.getProvider(conn);
                 CanonicalPaymentSync syncResult = provider.fetchDealPayment(conn, externalDealId);
 
@@ -505,10 +746,27 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                     return;
                 }
 
-                // 金額一致確認 (P1-08: NULL厳格チェック)
+                // 金額一致確認 (P1-08: NULL厳格チェック)。照合額は税込（#1565）。
                 if (expectedAmount == null || syncResult.getAmount() == null
                         || expectedAmount.compareTo(syncResult.getAmount()) != 0) {
-                    jobService.markFailed(jobId, "AMOUNT_MISMATCH", "決済金額が内部BP支払金額と一致しません");
+                    // 税抜のまま送った古い取引は決済額が税抜額と一致する。普通の
+                    // 不一致と区別し、freee側で人が直す対象であることを示す。
+                    // 送信済み取引を自動で書き換えることはしない。
+                    boolean taxExclusiveLegacy = false;
+                    BpPayment current = bpPaymentMapper.selectById(job.getTargetId());
+                    if (current != null && syncResult.getAmount() != null) {
+                        var amounts = bpAmounts().resolve(current);
+                        taxExclusiveLegacy = amounts.taxAmount() != null
+                                && amounts.taxAmount().signum() > 0
+                                && amounts.taxExclusiveAmount() != null
+                                && amounts.taxExclusiveAmount().compareTo(syncResult.getAmount()) == 0
+                                && expectedAmount != null
+                                && amounts.taxInclusiveAmount() != null
+                                && amounts.taxInclusiveAmount().compareTo(expectedAmount) == 0;
+                    }
+                    jobService.markFailed(jobId, "AMOUNT_MISMATCH", taxExclusiveLegacy
+                            ? "error.accounting.paymentSyncTaxExclusiveLegacy"
+                            : "error.accounting.paymentSyncAmountMismatch");
                     return;
                 }
 
@@ -533,7 +791,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                     }
                 } else if (generalLedgerProperties != null && generalLedgerProperties.isEnabled()
                         && glAutoPostingService != null) {
-                    // #1571: freee決済同期の確定時にも支払仕訳を依頼する（金額は #1565 回答待ちのため変更しない）
+                    // #1571: freee決済同期の確定時にも支払仕訳を依頼する
                     glAutoPostingService.enqueue(job.getTenantId(), job.getLegalEntityId(),
                             com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT,
                             job.getTargetId(),

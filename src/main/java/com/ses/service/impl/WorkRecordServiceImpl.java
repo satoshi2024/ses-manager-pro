@@ -896,6 +896,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                         .setSql("version = version + 1");
                 Long glEntityId = null;
                 boolean fromInvoice = Integer.valueOf(1).equals(root.getTaxAmountFromInvoice());
+                if (!isGlEnabled()) {
+                    // 税抜額が変われば保存済みの税額・税込額は古くなる。会計帳簿が
+                    // 後で有効化されても古い税込額で計上しないよう未確認に戻す（#1565）。
+                    uw.set("tax_confirmed_flag", 0);
+                }
                 if (isGlEnabled()) {
                     if (fromInvoice) {
                         // 中8: 請求書から転記した税額がある行は10%で上書きせず、未確認に戻して再確認を促す

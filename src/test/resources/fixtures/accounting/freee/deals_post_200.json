@@ -14,7 +14,7 @@
       {
         "id": 70001,
         "account_item_id": 201,
-        "tax_code": 21,
+        "tax_code": 129,
         "amount": 1100000,
         "vat": 100000,
         "description": "SES請求: INV-202608-001"

@@ -126,6 +126,9 @@ class FreeeAccountingProviderTest {
                 .subtotal(new BigDecimal("1000000"))
                 .tax(new BigDecimal("100000"))
                 .total(new BigDecimal("1100000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("1100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         String responseJson = "{\"deal\": {\"id\": 55555, \"company_id\": 99999, \"amount\": 1100000, \"status\": \"unsettled\"}}";
@@ -187,6 +190,9 @@ class FreeeAccountingProviderTest {
                 .invoiceNo("INV-202608-002")
                 .customerCode("CUST-002")
                 .total(new BigDecimal("1100000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("1100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // freee側の金額が 1,000,000 円で返ってきた場合（10万円の乖離）
@@ -210,6 +216,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(103L)
                 .invoiceNo("INV-202608-003")
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         String errorJson = "{\"errors\": [{\"type\": \"validation\", \"messages\": [\"勘定科目IDが存在しません\"]}]}";
@@ -237,6 +246,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(104L)
                 .invoiceNo("INV-202608-004")
                 .total(new BigDecimal("300000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("300000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -263,6 +275,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(105L)
                 .invoiceNo("INV-202608-005")
                 .total(new BigDecimal("200000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("200000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -284,6 +299,7 @@ class FreeeAccountingProviderTest {
         CanonicalPurchaseDeal purchase = CanonicalPurchaseDeal.builder()
                 .bpPaymentId(201L)
                 .amount(new BigDecimal("800000"))
+                .taxCode("136")
                 .build();
 
         HttpHeaders headers = new HttpHeaders();
@@ -369,6 +385,7 @@ class FreeeAccountingProviderTest {
                 .partnerExternalId("665544")
                 .issueDate(LocalDate.of(2026, 8, 31))
                 .amount(new BigDecimal("330000"))
+                .taxCode("136")
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -392,6 +409,7 @@ class FreeeAccountingProviderTest {
                 .engineerCode("ENG-15")
                 .expenseDate(LocalDate.of(2026, 8, 10))
                 .amount(new BigDecimal("15000"))
+                .taxCode("136")
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -416,6 +434,9 @@ class FreeeAccountingProviderTest {
                 .customerCode("CUST-2019")
                 .issueDate(LocalDate.of(2026, 8, 1))
                 .total(new BigDecimal("550000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("550000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -476,6 +497,7 @@ class FreeeAccountingProviderTest {
                 .expenseRequestId(301L)
                 .expenseNo("EX-301")
                 .amount(new BigDecimal("15000"))
+                .taxCode("136")
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -503,6 +525,9 @@ class FreeeAccountingProviderTest {
                 .invoiceNo("INV-SECRET-TEST")
                 .customerCode("CUST-999")
                 .total(new BigDecimal("50000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("50000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -533,6 +558,9 @@ class FreeeAccountingProviderTest {
                 .dueDate(LocalDate.of(2026, 8, 31))
                 .total(new BigDecimal("1500000"))
                 .remarks("通常請求")
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("1500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // 正常な負数 (値引き・マイナス調整)
@@ -545,6 +573,9 @@ class FreeeAccountingProviderTest {
                 .dueDate(LocalDate.of(2026, 8, 31))
                 .total(new BigDecimal("-50000"))
                 .remarks("相殺調整")
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("-50000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // 数式インジェクション攻撃 (先頭 =, +, -, @)
@@ -557,6 +588,9 @@ class FreeeAccountingProviderTest {
                 .dueDate(LocalDate.of(2026, 8, 31))
                 .total(new BigDecimal("100000"))
                 .remarks("-DANGEROUS")
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         String csv = csvProvider.exportSalesInvoicesCsv(List.of(inv1, inv2, inv3));
@@ -577,6 +611,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(777L)
                 .invoiceNo("INV-401-TEST")
                 .total(new BigDecimal("200000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("200000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // 1回目のリクエストは 401 を返す
@@ -641,7 +678,7 @@ class FreeeAccountingProviderTest {
     void listMasters_returnsNamedOptions() {
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/account_items?company_id=99999"))
                 .andExpect(method(HttpMethod.GET))
-                .andRespond(withSuccess("{\"account_items\": [{\"id\": 201, \"name\": \"売上高\"},"
+                .andRespond(withSuccess("{\"account_items\": [{\"id\": 201, \"name\": \"売上高\", \"name_ja\": \"別名\"},"
                         + " {\"id\": 202, \"name\": \"外注費\"}]}", MediaType.APPLICATION_JSON));
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/partners?company_id=99999&limit=100&offset=0"))
                 .andExpect(method(HttpMethod.GET))
@@ -649,7 +686,9 @@ class FreeeAccountingProviderTest {
                         MediaType.APPLICATION_JSON));
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
-                .andRespond(withSuccess("{\"taxes\": [{\"code\": 21, \"name\": \"課税売上10%\"}]}",
+                .andRespond(withSuccess("{\"taxes\": ["
+                                + "{\"code\": 129, \"name\": \"sales_with_tax_10\", \"name_ja\": \"課対売上10%\"},"
+                                + "{\"code\": 2, \"name\": \"not_applicable\"}]}",
                         MediaType.APPLICATION_JSON));
 
         assertThat(freeeProvider.listMasters(testConnection, "ACCOUNT_SALES"))
@@ -663,9 +702,12 @@ class FreeeAccountingProviderTest {
                     assertThat(o.externalId()).isEqualTo("101");
                     assertThat(o.name()).isEqualTo("取引先A");
                 });
+        // #1605: 税区分は日本語名称 name_ja を優先し、無い場合のみ name へ倒す
         assertThat(freeeProvider.listMasters(testConnection, "TAX_SALES_10"))
-                .singleElement()
-                .satisfies(o -> assertThat(o.externalId()).isEqualTo("21"));
+                .extracting(AccountingProvider.ExternalMasterOption::externalId,
+                        AccountingProvider.ExternalMasterOption::name)
+                .containsExactly(org.assertj.core.api.Assertions.tuple("129", "課対売上10%"),
+                        org.assertj.core.api.Assertions.tuple("2", "not_applicable"));
         // 未知種別は通信せず空（画面は手入力へ倒す）
         assertThat(freeeProvider.listMasters(testConnection, "CUSTOMER")).isEmpty();
         mockServer.verify();
@@ -678,6 +720,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(888L)
                 .invoiceNo("INV-PAGINATION-TEST")
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // 1. POST /api/1/deals が SocketTimeoutException (タイムアウト) で失敗
@@ -851,6 +896,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(invoiceId)
                 .invoiceNo(invoiceNo)
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
     }
 
@@ -1013,28 +1061,28 @@ class FreeeAccountingProviderTest {
         assertThat(freeeProvider.verifyMaster(testConnection, "ACCOUNT_EXPENSE", "203", "RYOHI")).isTrue();
         mockServer.verify();
 
-        // 6. TAX_SALES_10 (21/34: 数値 tax_code) -> true
+        // 6. TAX_SALES_10 (129: 課対売上10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(taxesJson, MediaType.APPLICATION_JSON));
-        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_SALES_10", "34", "TAX_10")).isTrue();
+        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_SALES_10", "129", "TAX_10")).isTrue();
         mockServer.verify();
 
-        // 7. TAX_PURCHASE_10 (108: 数値 tax_code) -> true
+        // 7. TAX_PURCHASE_10 (136: 課対仕入10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(taxesJson, MediaType.APPLICATION_JSON));
-        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_PURCHASE_10", "108", "TAX_PURCHASE_10")).isTrue();
+        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_PURCHASE_10", "136", "TAX_PURCHASE_10")).isTrue();
         mockServer.verify();
 
-        // 8. TAX_EXPENSE_10 (108: 数値 tax_code) -> true
+        // 8. TAX_EXPENSE_10 (136: 課対仕入10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(taxesJson, MediaType.APPLICATION_JSON));
-        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_EXPENSE_10", "108", "TAX_EXPENSE_10")).isTrue();
+        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_EXPENSE_10", "136", "TAX_EXPENSE_10")).isTrue();
         mockServer.verify();
 
         // 9. SECTION (301) -> true
@@ -1072,6 +1120,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(889L)
                 .invoiceNo("INV-STRICT-TEST")
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // 1. POST がタイムアウト
@@ -1115,6 +1166,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(891L)
                 .invoiceNo("INV-SAMEPAGE-CONFLICT")
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -1144,6 +1198,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(892L)
                 .invoiceNo("INV-PAGECROSS-CONFLICT")
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -1181,6 +1238,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(893L)
                 .invoiceNo("INV-MULTI-EXACT")
                 .total(new BigDecimal("500000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("500000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
@@ -1275,6 +1335,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(790L)
                 .invoiceNo("INV-STALE-TEST")
                 .total(new BigDecimal("100000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         // DB上の現行トークン(access-s2)に対して 401 -> observed version(2)でリフレッシュされ、リプレイ成功
@@ -1311,7 +1374,10 @@ class FreeeAccountingProviderTest {
                     .invoiceId(999L)
                     .invoiceNo("INV-ERR-TEST")
                     .total(new BigDecimal("1000000"))
-                    .build();
+                    .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("1000000"))
+                        .accountItemCode("4001").taxCode("129").build()))
+                .build();
 
             // 500 エラーに合成機密情報（トークンやメールアドレス）が含まれるレスポンスをモック
             String rawErrorJson = "{\"errors\": [{\"type\": \"system\", \"messages\": [\"Internal DB Crash with token: Bearer secret-token-abcdef123456 and email: admin@confidential.co.jp\"]}]}";
@@ -1347,6 +1413,9 @@ class FreeeAccountingProviderTest {
                 .invoiceId(777L)
                 .invoiceNo("INV-NO-REFRESH")
                 .total(new BigDecimal("100000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
 
         mockServer.reset();
@@ -1446,6 +1515,9 @@ class FreeeAccountingProviderTest {
                 .subtotal(new BigDecimal("1000000"))
                 .tax(new BigDecimal("100000"))
                 .total(new BigDecimal("1100000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("1100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
                 .build();
     }
 
@@ -1544,6 +1616,7 @@ class FreeeAccountingProviderTest {
                 .expenseNo("EX-303")
                 .expenseDate(LocalDate.of(2026, 8, 21))
                 .amount(new BigDecimal("15000"))
+                .taxCode("136")
                 .build();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99999&type=expense"
                         + "&start_issue_date=2026-08-21&end_issue_date=2026-08-21&limit=100&offset=0"))
@@ -1918,7 +1991,10 @@ class FreeeAccountingProviderTest {
             ReflectionTestUtils.setField(freeeProvider, "freeeEnabled", false);
             CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
                     .invoiceId(1183L).invoiceNo("INV-1183").customerCode("CUST-1183")
-                    .total(new BigDecimal("1100000")).build();
+                    .total(new BigDecimal("1100000")).details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("1100000"))
+                        .accountItemCode("4001").taxCode("129").build()))
+                .build();
             assertThatThrownBy(() -> freeeProvider.upsertSalesInvoice(testConnection, invoice))
                     .isInstanceOf(com.ses.common.exception.BusinessException.class)
                     .hasMessage("error.accounting.freeeDisabled");
@@ -1937,5 +2013,107 @@ class FreeeAccountingProviderTest {
         } finally {
             ReflectionTestUtils.setField(freeeProvider, "freeeEnabled", previous);
         }
+    }
+
+    @Test
+    @DisplayName("#1565: BP仕入は税込金額と税額(vat)で送信される（税抜500,000円・10%→550,000円）")
+    void upsertPurchaseDeal_sendsTaxInclusiveAmountAndVat() {
+        CanonicalPurchaseDeal purchase = CanonicalPurchaseDeal.builder()
+                .bpPaymentId(1565L)
+                .bpCompanyCode("BP-1")
+                .partnerExternalId("3001")
+                .issueDate(LocalDate.of(2026, 8, 31))
+                .amount(new BigDecimal("550000"))
+                .taxExclusiveAmount(new BigDecimal("500000"))
+                .taxAmount(new BigDecimal("50000"))
+                .vat(new BigDecimal("50000"))
+                .accountItemCode("4001")
+                .taxCode("136")
+                .build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.details[0].amount").value(550000))
+                .andExpect(jsonPath("$.details[0].vat").value(50000))
+                .andExpect(jsonPath("$.details[0].tax_code").value(136))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 156501, \"amount\": 550000, \"status\": \"unsettled\"}}",
+                        MediaType.APPLICATION_JSON));
+        CanonicalDealResult result = freeeProvider.upsertPurchaseDeal(testConnection, purchase);
+        mockServer.verify();
+        assertThat(result.isSuccess()).isTrue();
+    }
+
+    @Test
+    @DisplayName("#1565: vatが無い標準DTOではvatを送らない（経過措置・非課税で税額を誤らせない）")
+    void upsertPurchaseDeal_withoutVat_omitsVat() {
+        CanonicalPurchaseDeal purchase = CanonicalPurchaseDeal.builder()
+                .bpPaymentId(1566L)
+                .bpCompanyCode("BP-1")
+                .partnerExternalId("3001")
+                .issueDate(LocalDate.of(2026, 8, 31))
+                .amount(new BigDecimal("550000"))
+                .taxExclusiveAmount(new BigDecimal("500000"))
+                .taxAmount(new BigDecimal("50000"))
+                .accountItemCode("4001")
+                .taxCode("234")
+                .build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.details[0].amount").value(550000))
+                .andExpect(jsonPath("$.details[0].vat").doesNotExist())
+                .andExpect(jsonPath("$.details[0].tax_code").value(234))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 156601, \"amount\": 550000, \"status\": \"unsettled\"}}",
+                        MediaType.APPLICATION_JSON));
+        assertThat(freeeProvider.upsertPurchaseDeal(testConnection, purchase).isSuccess()).isTrue();
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("#1565: 税区分マッピングが無い場合は既定の税区分で送らず失敗にする")
+    void upsert_withoutTaxCode_failsWithoutSending() {
+        CanonicalPurchaseDeal purchase = CanonicalPurchaseDeal.builder()
+                .bpPaymentId(1567L).amount(new BigDecimal("550000")).build();
+        CanonicalDealResult purchaseResult = freeeProvider.upsertPurchaseDeal(testConnection, purchase);
+        assertThat(purchaseResult.isSuccess()).isFalse();
+        assertThat(purchaseResult.getErrorCode()).isEqualTo("TAX_CODE_MISSING");
+        assertThat(purchaseResult.isRetryable()).isFalse();
+
+        CanonicalExpenseDeal expense = CanonicalExpenseDeal.builder()
+                .expenseNo("EX-1567").amount(new BigDecimal("11000")).build();
+        assertThat(freeeProvider.upsertExpenseDeal(testConnection, expense).getErrorCode())
+                .isEqualTo("TAX_CODE_MISSING");
+
+        CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
+                .invoiceNo("INV-1567").total(new BigDecimal("1100000")).build();
+        assertThat(freeeProvider.upsertSalesInvoice(testConnection, invoice).getErrorCode())
+                .isEqualTo("TAX_CODE_MISSING");
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("#1565: 一部だけの決済は決済済みにせず、分割決済は合計と最後の決済日で判定する")
+    void fetchDealPayment_partialAndSplitPayments() {
+        // 税込550,000円の取引へ500,000円だけ決済（freeeはunsettled）
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals/7001?company_id=99999"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 7001, \"amount\": 550000, \"status\": \"unsettled\","
+                                + " \"payments\": [{\"id\": 1, \"date\": \"2026-09-30\", \"amount\": 500000}]}}",
+                        MediaType.APPLICATION_JSON));
+        CanonicalPaymentSync partial = freeeProvider.fetchDealPayment(testConnection, "7001");
+        assertThat(partial.isSettled()).isFalse();
+        assertThat(partial.getAmount()).isEqualByComparingTo("500000");
+
+        // 分割払い 300,000 + 250,000 = 税込全額
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals/7002?company_id=99999"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 7002, \"amount\": 550000, \"status\": \"settled\","
+                                + " \"payments\": [{\"id\": 2, \"date\": \"2026-09-15\", \"amount\": 300000},"
+                                + " {\"id\": 3, \"date\": \"2026-09-30\", \"amount\": 250000}]}}",
+                        MediaType.APPLICATION_JSON));
+        CanonicalPaymentSync split = freeeProvider.fetchDealPayment(testConnection, "7002");
+        assertThat(split.isSettled()).isTrue();
+        assertThat(split.getAmount()).isEqualByComparingTo("550000");
+        assertThat(split.getPaymentDate()).isEqualTo(LocalDate.of(2026, 9, 30));
+        mockServer.verify();
     }
 }

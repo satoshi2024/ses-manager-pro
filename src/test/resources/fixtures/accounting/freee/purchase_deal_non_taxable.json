@@ -1,0 +1,23 @@
+{
+  "bp_payment": {
+    "amount_tax_exclusive": 500000,
+    "rounding_mode": "DOWN",
+    "tax_amount": null,
+    "tax_amount_from_invoice": false,
+    "tax_inclusive_amount": null,
+    "tax_rate": "0"
+  },
+  "description": "BP仕入の金額解決契約（非課税）。金額・IDはすべて虚構。税区分37は#1565の実測（非課仕入、vat指定で400）。現在のBP送信ガードは税率10%以外を止めるため、これは送信可能を意味せず、税額0・vat指定なしの契約だけを固定する。",
+  "expected_request_detail": {
+    "account_item_id": 202,
+    "amount": 500000,
+    "tax_code": 37,
+    "vat": null
+  },
+  "expected_tax_amount": 0,
+  "mapping": {
+    "account_item_id": 202,
+    "partner_id": 101,
+    "tax_code": "37"
+  }
+}

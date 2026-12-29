@@ -91,6 +91,19 @@ public class AccountingIntegrationApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.accounting.AccountingCsvExportService csvExportService;
 
+    /** BP支払の税抜・税・税込の解決（#1565）。送信候補の金額をプレビュー・送信と同じ税込にする。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmountResolver;
+
+    /** 税率・端数設定の読み取り（resolver未注入時のフォールバックでも同じ設定を使う）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmounts() {
+        return bpAmountResolver != null ? bpAmountResolver
+                : new com.ses.service.accounting.BpPurchaseAmountResolver(systemConfigService);
+    }
+
     /**
      * scope中の連携ジョブ境界へ渡す条件（#638）。
      *
@@ -642,7 +655,8 @@ public class AccountingIntegrationApiController {
             return ApiResult.success(payments.stream()
                     .map(p -> new SendCandidate(p.getId(), "BP-PAY-" + p.getId(),
                             p.getPayeeCompanyName() != null ? p.getPayeeCompanyName() : p.getBpCompanyNameSnapshot(),
-                            p.getAmount(), null, p.getStatus()))
+                            // 一覧だけ税抜だとプレビューの税込額と食い違うため、送信と同じ解決で税込にする（#1565）
+                            bpAmounts().resolve(p).taxInclusiveAmount(), null, p.getStatus()))
                     .toList());
         }
         if ("expense".equals(kind)) {

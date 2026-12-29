@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class BpPaymentServiceImpl implements BpPaymentService {
@@ -37,6 +38,10 @@ public class BpPaymentServiceImpl implements BpPaymentService {
     private final BpCompanyMapper bpCompanyMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WorkRecordService workRecordService;
+
+    /** 自社向け会計帳簿の自動仕訳（#1571）。スイッチOFF時は enqueue 側で何もしない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
 
     private void assertWorkRecordAllowed(Long workRecordId) {
         if (workRecordService != null) {
@@ -214,10 +219,11 @@ public class BpPaymentServiceImpl implements BpPaymentService {
             throw BusinessException.of("error.bpPayment.notFound");
         }
         assertWorkRecordAllowed(existing.getWorkRecordId());
+        WorkRecord workRecord = null;
         if (existing.getWorkRecordId() != null) {
-            WorkRecord wr = workRecordMapper.selectByIdForTenant(existing.getWorkRecordId(), tenant());
-            if (wr != null) {
-                monthlyClosingService.assertOpenForUpdate(wr.getWorkMonth());
+            workRecord = workRecordMapper.selectByIdForTenant(existing.getWorkRecordId(), tenant());
+            if (workRecord != null) {
+                monthlyClosingService.assertOpenForUpdate(workRecord.getWorkMonth());
             }
         }
         if ((bpPayment.getStatus() != null && !Objects.equals(existing.getStatus(), bpPayment.getStatus()))
@@ -233,21 +239,67 @@ public class BpPaymentServiceImpl implements BpPaymentService {
             throw BusinessException.of("error.bpPayment.paidAmountEdit");
         }
 
+        // 税抜額を変えたら保存済みの税額・税込額は古くなる。税確認済みのままにすると
+        // 会計帳簿が古い税込額で計上するため、未確認に戻して再確認を促す（#1565）。
+        boolean amountChanged = bpPayment.getAmount() != null && existing.getAmount() != null
+                && existing.getAmount().compareTo(bpPayment.getAmount()) != 0;
         if (bpPayment.getAmount() != null) {
             existing.setAmount(bpPayment.getAmount());
+        }
+        if (amountChanged) {
+            existing.setTaxConfirmedFlag(0);
         }
         existing.setRemarks(bpPayment.getRemarks());
         UpdateWrapper<BpPayment> update = new UpdateWrapper<BpPayment>()
                 .eq("id", id)
                 .eq("status", existing.getStatus())
                 .set(bpPayment.getAmount() != null, "amount", bpPayment.getAmount())
+                .set(amountChanged, "tax_confirmed_flag", 0)
                 .set(bpPayment.getRemarks() != null, "remarks", bpPayment.getRemarks())
                 .setSql("version = version + 1");
         int updated = bpPaymentMapper.update(null, update);
         if (updated == 0) {
             throw BusinessException.of("error.common.optimisticLock");
         }
+        if (amountChanged) {
+            enqueueBpAccrualReplace(existing, workRecord);
+        }
         return existing;
+    }
+
+    /**
+     * 金額変更で未確認に戻した自社負担行は、計上済みの原価が古いまま残らないよう
+     * 差替（取消＋再計上）を依頼する（WorkRecordServiceImpl.syncRootBpAmount と同じ扱い）。
+     * 未確認の間は再計上が BP_TAX_UNCONFIRMED で止まり、取消も同じトランザクションで
+     * 巻き戻るため原価は消えず、止まった一覧に残って税の再確認を促す。再確認時は
+     * 税確定側の差替依頼が新しい金額で計上し、この依頼は古い依頼として無効化される。
+     * 自社負担でない階層は計上対象外（postBpAccrued がスキップする）ため依頼しない。
+     * 会計帳簿スイッチOFF時は enqueue が何もせず、従来動作のままになる。
+     * 依頼の失敗で金額変更自体は失敗させない（自動仕訳の決まり）。
+     */
+    private void enqueueBpAccrualReplace(BpPayment existing, WorkRecord workRecord) {
+        if (glAutoPostingService == null
+                || !Integer.valueOf(1).equals(existing.getCompanyBearsPaymentFlag())) {
+            return;
+        }
+        java.time.LocalDate dateHint = existing.getServiceEndDate();
+        if (dateHint == null && workRecord != null && workRecord.getWorkMonth() != null
+                && !workRecord.getWorkMonth().isBlank()) {
+            try {
+                dateHint = java.time.YearMonth.parse(workRecord.getWorkMonth().trim()).atEndOfMonth();
+            } catch (RuntimeException ignored) {
+                // 対象月が読めない行は日付なしで依頼し、計上側の判定に任せる
+            }
+        }
+        try {
+            glAutoPostingService.enqueue(tenant(), null,
+                    com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, existing.getId(),
+                    com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE,
+                    dateHint, null, com.ses.common.util.SecurityUtils.currentUserId());
+        } catch (RuntimeException ex) {
+            log.warn("[BP支払] 金額変更に伴う計上差替の依頼に失敗しました（金額変更は継続）: bpPaymentId={} err={}",
+                    existing.getId(), ex.getMessage());
+        }
     }
 
     @Override

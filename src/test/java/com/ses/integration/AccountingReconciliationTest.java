@@ -408,7 +408,8 @@ public class AccountingReconciliationTest {
         // freee API レスポンス (Page 1: 4母集団のDeal/Paymentを返却)
         String dealsResponseJson = "{\"deals\": [" +
                 "{\"id\": 10001, \"amount\": 1100000, \"status\": \"settled\", \"payments\": [{\"id\": 5001, \"date\": \"2026-11-01\", \"amount\": 1100000}]}," +
-                "{\"id\": 10002, \"amount\": 800000, \"status\": \"settled\", \"payments\": [{\"id\": 5002, \"date\": \"2026-11-05\", \"amount\": 800000}]}," +
+                // BP仕入は税抜800,000円に対する税込880,000円で一致する (#1565)
+                "{\"id\": 10002, \"amount\": 880000, \"status\": \"settled\", \"payments\": [{\"id\": 5002, \"date\": \"2026-11-05\", \"amount\": 880000}]}," +
                 "{\"id\": 10003, \"amount\": 20000, \"status\": \"settled\", \"payments\": [{\"id\": 5003, \"date\": \"2026-11-15\", \"amount\": 20000}]}," +
                 "{\"id\": 10004, \"amount\": 500000, \"status\": \"settled\", \"payments\": [{\"id\": 5004, \"date\": \"2026-11-20\", \"amount\": 500000}]}" +
                 "]}";
@@ -424,6 +425,54 @@ public class AccountingReconciliationTest {
         assertThat(summary.getAmountMismatchCount()).isEqualTo(0);
         assertThat(summary.getInternalOnlyCount()).isEqualTo(0);
         assertThat(summary.isReadyForClosing()).isTrue();
+    }
+
+    @Test
+    @DisplayName("#1565: 税抜で送った古いBP取引は差額と決済状態が分かる形で不一致になる")
+    void reconcileMonth_taxExclusiveLegacyPurchase_showsDifference() {
+        String testMonth = "2027-02";
+        WorkRecord wr = new WorkRecord();
+        wr.setContractId(1L);
+        wr.setWorkMonth(testMonth);
+        wr.setActualHours(new BigDecimal("160.00"));
+        workRecordMapper.insert(wr);
+
+        BpPayment bp = new BpPayment();
+        bp.setWorkRecordId(wr.getId());
+        bp.setAmount(new BigDecimal("500000"));
+        bp.setPayeeCompanyName("テストBP株式会社");
+        bp.setStatus("未払");
+        bpPaymentMapper.insert(bp);
+
+        IntegrationJob bpJob = jobService.createJob(connection.getId(), "BP_PURCHASE_SYNC", "BP_PAYMENT",
+                bp.getId(), "BP:LEGACY1565", "hash-legacy1565");
+        jobService.claimJob(bpJob.getId());
+        jobService.markSucceeded(bpJob.getId(), "20002", "req-legacy1565", "同期成功");
+
+        // 古い取引は税抜500,000円・未決済。自動では直さず、一覧で差が見えること
+        String dealsResponseJson = "{\"deals\": [{\"id\": 20002, \"amount\": 500000, \"status\": \"unsettled\", \"payments\": []}]}";
+        mockServer = MockRestServiceServer.bindTo(restTemplate).ignoreExpectOrder(true).build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99001&status=settled&limit=100&offset=0"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": []}", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99001&status=unsettled"
+                        + "&start_issue_date=2027-02-01&end_issue_date=2027-02-28&limit=100&offset=0"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(dealsResponseJson, MediaType.APPLICATION_JSON));
+
+        AccountingReconciliationSummaryDto summary = reconciliationService.reconcileMonth(testMonth);
+        mockServer.verify();
+
+        ReconciliationItemDto item = summary.getItems().stream()
+                .filter(i -> "PURCHASE".equals(i.getCategory()) && bp.getId().equals(i.getInternalId()))
+                .findFirst().orElseThrow();
+        assertThat(item.getStatus()).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(item.getInternalAmount()).isEqualByComparingTo("550000");
+        assertThat(item.getExternalAmount()).isEqualByComparingTo("500000");
+        assertThat(item.getExternalSettled()).isFalse();
+        assertThat(item.getDiscrepancyReasonKey())
+                .isEqualTo("accounting.reconcileReason.purchaseTaxExclusiveLegacy");
+        assertThat(item.getDiscrepancyReasonArgs()).containsExactly("550000", "500000", "50000");
     }
 
     @Test

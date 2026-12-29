@@ -143,12 +143,12 @@ class CashFlowForecastServiceTest {
         assertEquals("2026-08", m1.getMonth());
         // Inflow: 800000 (inv1) - 100500 (paid) + 200000 (overdue) = 899500
         assertEquals(new BigDecimal("899500"), m1.getInflow());
-        // Outflow: 150000 (BP 08) + 100000 (BP overdue) + 300000 (Payroll) + 200000 (Fixed) = 750000
-        assertEquals(new BigDecimal("750000"), m1.getOutflow());
-        // Net: 899500 - 750000 = 149500
-        assertEquals(new BigDecimal("149500"), m1.getNet());
-        // Balance: 1000000 + 149500 = 1149500
-        assertEquals(new BigDecimal("1149500"), m1.getBalance());
+        // Outflow: BPは税込 165000 + 110000 (#1565) + 300000 (Payroll) + 200000 (Fixed) = 775000
+        assertEquals(new BigDecimal("775000"), m1.getOutflow());
+        // Net: 899500 - 775000 = 124500
+        assertEquals(new BigDecimal("124500"), m1.getNet());
+        // Balance: 1000000 + 124500 = 1124500
+        assertEquals(new BigDecimal("1124500"), m1.getBalance());
 
         CashFlowForecastDto.CashFlowMonthDto m2 = result.getMonths().get(1);
         assertEquals("2026-09", m2.getMonth());
@@ -158,8 +158,8 @@ class CashFlowForecastServiceTest {
         assertEquals(new BigDecimal("500000"), m2.getOutflow());
         // Net: 0
         assertEquals(new BigDecimal("0"), m2.getNet());
-        // Balance: 1149500 - 0 = 1149500
-        assertEquals(new BigDecimal("1149500"), m2.getBalance());
+        // Balance: 1124500 - 0 = 1124500
+        assertEquals(new BigDecimal("1124500"), m2.getBalance());
         
         verifyNoInteractions(notificationService);
     }
@@ -267,9 +267,9 @@ class CashFlowForecastServiceTest {
 
         CashFlowForecastDto result = service.forecast(YearMonth.of(2026, 8), 1, null);
 
-        // 900,000 ではなくルートの 500,000 のみ
-        assertEquals(new BigDecimal("500000"), result.getMonths().get(0).getBpPaymentTotal());
-        assertEquals(new BigDecimal("500000"), result.getMonths().get(0).getOutflow());
+        // 900,000 ではなくルートのみ。実キャッシュアウトは税込550,000円（#1565）
+        assertEquals(new BigDecimal("550000"), result.getMonths().get(0).getBpPaymentTotal());
+        assertEquals(new BigDecimal("550000"), result.getMonths().get(0).getOutflow());
     }
 
     /**

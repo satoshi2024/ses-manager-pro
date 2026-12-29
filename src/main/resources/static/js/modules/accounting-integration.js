@@ -34,6 +34,9 @@ window.AccountingIntegration = (function () {
 
     let currentConnId = null;
 
+    /** マッピング登録モーダルで自動入力した内部キー（#1605。手入力・既存値表示では null）。 */
+    let autoInternalCode = null;
+
     const OBJECT_TYPE_LABELS = {
         CUSTOMER_PARTNER: '顧客取引先',
         BP_PARTNER: 'BP取引先',
@@ -150,6 +153,36 @@ window.AccountingIntegration = (function () {
     function getIgnoreModal() {
         let el = document.getElementById('ignoreModal');
         return el ? bootstrap.Modal.getOrCreateInstance(el) : null;
+    }
+
+    /**
+     * 送信ガードが参照する内部キーは種別ごとに固定（#1177）。
+     * 部門（SECTION）・原価部門（COST_CENTER）等は固定キーが無いため定義しない。
+     */
+    const FIXED_INTERNAL_CODES = {
+        CUSTOMER_PARTNER: 'CUST-', BP_PARTNER: 'BP-',
+        ACCOUNT_SALES: 'SALES_DEFAULT', ACCOUNT_PURCHASE: 'PURCHASE_DEFAULT', ACCOUNT_EXPENSE: 'EXPENSE_DEFAULT',
+        TAX_SALES_10: 'TAX_10', TAX_SALES_8: 'TAX_8', TAX_SALES_0: 'TAX_0', TAX_PURCHASE_10: 'TAX_PURCHASE_10'
+    };
+
+    /**
+     * マッピング登録モーダルの種別切替時に内部キー欄へ入れる値を決める（#1605）。
+     * autoFilled は前回この関数が自動入力した値（手入力・既存値の表示では null）。
+     * 現在値が自動入力のまま（または空欄）なら切替先の既定値へ差し替え、切替先に
+     * 既定値が無ければ空欄にする（前の種別の CUST- 等を残さない）。
+     * ユーザーが自分で入力・選択した値は、既定値と同じ文字列でも消さない。
+     * @returns {{value: string, autoFilled: (string|null)}} 次の欄の値と自動入力値
+     */
+    function resolveInternalCodeOnTypeChange(current, autoFilled, objectType) {
+        let value = current == null ? '' : String(current).trim();
+        let userEdited = value !== '' && value !== autoFilled;
+        if (userEdited) {
+            return { value: value, autoFilled: null };
+        }
+        let next = FIXED_INTERNAL_CODES[objectType];
+        return next !== undefined
+            ? { value: next, autoFilled: next }
+            : { value: '', autoFilled: null };
     }
 
     /** 送信種別ごとのプレビューAPI・送信APIのパス片。 */
@@ -436,6 +469,7 @@ window.AccountingIntegration = (function () {
                     $('#modalConnId').val(target.connectionId);
                     $('#modalObjectType').val(target.objectType);
                     $('#modalInternalCode').val(target.internalCode);
+                    autoInternalCode = null;
                     $('#modalExternalId').val(target.externalId);
                     $('#modalExternalCode').val(target.externalCode || '');
                     let modal = getMapModal();
@@ -562,7 +596,7 @@ window.AccountingIntegration = (function () {
                         actionBtns += `<button class="btn btn-sm btn-outline-success text-nowrap btn-payment-sync" data-target-id="${j.targetId}" title="${escapeHtml(t('btnPaymentSync'))}" aria-label="${escapeHtml(t('btnPaymentSync'))}"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>${escapeHtml(t('btnPaymentSyncShort'))}</button>`;
                     }
                 }
-                // FAILEDの送信ジョブ（取引作成系）も取消せる。取消すと内容を直して再送信できる（再送信時にfreeeの既存取引を確認する）。
+                // FAILEDの送信ジョブ（取引作成系）も取消せる。取消すとマッピング等を直して再送信できる（送付済み請求書の金額等は編集できない）（再送信時にfreeeの既存取引を確認する）。
                 // 入金消込の反映ジョブも、freeeで既に消込済み等で失敗したものは取消せる（再試行しても結果は変わらない）
                 let cancellableFailed = j.status === 'FAILED'
                     && (j.jobType === 'SALES_INVOICE_SYNC' || j.jobType === 'BP_PURCHASE_SYNC' || j.jobType === 'EXPENSE_DEAL_SYNC'
@@ -713,6 +747,9 @@ window.AccountingIntegration = (function () {
                     [t('partnerId'), p.partnerExternalId || '-'],
                     [t('issueDate'), p.issueDate || '-'],
                     [t('dueDate'), p.dueDate || '-'],
+                    // 税抜・消費税・税込を並べ、原価の税込入力等を人が確かめられるようにする（#1565）
+                    [t('subtotal'), formatYen(p.taxExclusiveAmount)],
+                    [t('taxAmount'), formatYen(p.taxAmount)],
                     [t('total'), formatYen(p.amount), true]
                 ],
                 lines: [{ description: p.remarks, amount: p.amount, account: p.accountItemCode, tax: p.taxCode }]
@@ -1040,7 +1077,7 @@ window.AccountingIntegration = (function () {
                     <td><strong>${escapeHtml(it.internalNo || '-')}</strong><br><span class="small text-muted">${escapeHtml(reconcilePartnerLabel(it))}</span></td>
                     <td class="text-end tabular-nums text-nowrap">${it.internalAmount != null ? '&yen;' + escapeHtml(Number(it.internalAmount).toLocaleString()) : '-'}</td>
                     <td><code>${escapeHtml(it.externalDealId || '-')}</code><br><span class="small text-muted">${escapeHtml(it.externalRefNo || '-')}</span></td>
-                    <td class="text-end tabular-nums text-nowrap">${it.externalAmount != null ? '&yen;' + escapeHtml(Number(it.externalAmount).toLocaleString()) : '-'}</td>
+                    <td class="text-end tabular-nums text-nowrap">${it.externalAmount != null ? '&yen;' + escapeHtml(Number(it.externalAmount).toLocaleString()) : '-'}${it.externalSettled != null ? '<br><span class="small text-muted">' + escapeHtml((window.SES && SES.i18n) ? SES.i18n.t(it.externalSettled ? 'accounting.reconcile.settled' : 'accounting.reconcile.unsettled', it.externalSettled ? '決済済' : '未決済') : (it.externalSettled ? '決済済' : '未決済')) + '</span>' : ''}</td>
                     <td>${statusBadge}</td>
                     <td class="small text-danger">${escapeHtml(reconcileReasonLabel(it))}</td>
                     <td>${actionBtn}</td>
@@ -1130,6 +1167,7 @@ window.AccountingIntegration = (function () {
                 return;
             }
             $('#mappingForm')[0].reset();
+            autoInternalCode = null;
             $('#modalConnId').val(currentConnId);
             $('#modalObjectType').trigger('change');
             let modal = getMapModal();
@@ -1137,23 +1175,26 @@ window.AccountingIntegration = (function () {
             // 候補の取得は上の trigger('change') 側で行う
         });
 
-        // 送信ガードが参照する内部キーは種別ごとに固定。空欄または既定値のときだけ補完する。
-        const FIXED_INTERNAL_CODES = {
-            CUSTOMER_PARTNER: 'CUST-', BP_PARTNER: 'BP-',
-            ACCOUNT_SALES: 'SALES_DEFAULT', ACCOUNT_PURCHASE: 'PURCHASE_DEFAULT', ACCOUNT_EXPENSE: 'EXPENSE_DEFAULT',
-            TAX_SALES_10: 'TAX_10', TAX_SALES_8: 'TAX_8', TAX_SALES_0: 'TAX_0', TAX_PURCHASE_10: 'TAX_PURCHASE_10'
-        };
+        // 種別切替では自動入力した既定値だけを差し替える。切替先に既定値が無い種別
+        // （部門等）では前の既定値を空欄にし、手入力値は残す（#1605）。
         $('#modalObjectType').on('change', function () {
             let $code = $('#modalInternalCode');
-            let current = $code.val().trim();
-            let isDefault = !current || Object.values(FIXED_INTERNAL_CODES).indexOf(current) !== -1;
-            let next = FIXED_INTERNAL_CODES[$(this).val()];
-            if (isDefault && next !== undefined) $code.val(next);
+            let resolved = resolveInternalCodeOnTypeChange($code.val(), autoInternalCode, $(this).val());
+            $code.val(resolved.value);
+            autoInternalCode = resolved.autoFilled;
             loadMappingOptions();
         });
 
+        // 手で書き換えたら自動入力ではなくなる（既定値と同じ文字列でも消さない）。
+        $('#modalInternalCode').on('input', function () {
+            if ($(this).val().trim() !== autoInternalCode) autoInternalCode = null;
+        });
+
         $('#modalInternalSelect').on('change', function () {
-            if ($(this).val()) $('#modalInternalCode').val($(this).val());
+            if ($(this).val()) {
+                $('#modalInternalCode').val($(this).val());
+                autoInternalCode = null;
+            }
         });
 
         $('#modalExternalSelect').on('change', function () {
@@ -1275,6 +1316,7 @@ window.AccountingIntegration = (function () {
         loadReconciliation: loadReconciliation,
         showJobDetail: showJobDetail,
         renderPreview: renderPreview,
+        resolveInternalCodeOnTypeChange: resolveInternalCodeOnTypeChange,
         init: init
     };
 })();

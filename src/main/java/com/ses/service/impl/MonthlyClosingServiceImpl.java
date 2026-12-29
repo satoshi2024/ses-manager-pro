@@ -236,7 +236,12 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
             // BP支払額は原価から計算した支払額そのもの。原価を見られない利用者へは件数だけを残す（#626）。
             // 同じDTOの他の金額は未請求の請求額・期限超過請求の残高（売上側）で、工数未入力の
             // 原価・支払額は上で伏せ済み、未確定・未検収・コンプライアンス明細に金額は無い。
-            dto.getUnpaidBp().forEach(row -> row.setAmount(null));
+            // 税額・税込額が残ると税抜額を逆算できるため、金額と一緒に伏せる（#1565横掃）
+            dto.getUnpaidBp().forEach(row -> {
+                row.setAmount(null);
+                row.setTaxAmount(null);
+                row.setTaxInclusiveAmount(null);
+            });
         }
 
         // (e) 期限超過請求（残高付き）: 未回収残高一覧のうち due_date<today

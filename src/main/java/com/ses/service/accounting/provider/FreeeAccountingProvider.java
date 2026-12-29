@@ -160,6 +160,10 @@ public class FreeeAccountingProvider implements AccountingProvider {
         log.info("Upserting sales invoice to freee: invoiceNo={}, customerCode={}, total={}",
                 invoice.getInvoiceNo(), invoice.getCustomerCode(), invoice.getTotal());
 
+        if (invoice.getDetails() == null || invoice.getDetails().isEmpty()
+                || invoice.getDetails().stream().anyMatch(d -> parseTaxCode(d.getTaxCode()) == null)) {
+            return taxCodeMissingResult();
+        }
         FreeeDealCreateRequest request = buildSalesDealRequest(connection, invoice);
         return executeDealCreationWithRecovery(connection, "/api/1/deals", request, invoice.getTotal(), invoice.getInvoiceNo(), guard,
                 invoice.getPriorDealScopes());
@@ -233,6 +237,9 @@ public class FreeeAccountingProvider implements AccountingProvider {
         log.info("Upserting purchase deal to freee: bpPaymentId={}, bpCompanyCode={}, amount={}",
                 purchase.getBpPaymentId(), purchase.getBpCompanyCode(), purchase.getAmount());
 
+        if (parseTaxCode(purchase.getTaxCode()) == null) {
+            return taxCodeMissingResult();
+        }
         FreeeDealCreateRequest request = buildPurchaseDealRequest(connection, purchase);
         String refNumber = "BP-" + purchase.getBpPaymentId();
         return executeDealCreationWithRecovery(connection, "/api/1/deals", request, purchase.getAmount(), refNumber, guard,
@@ -251,6 +258,9 @@ public class FreeeAccountingProvider implements AccountingProvider {
         log.info("Upserting expense deal to freee: expenseNo={}, engineerCode={}, amount={}",
                 expense.getExpenseNo(), expense.getEngineerCode(), expense.getAmount());
 
+        if (parseTaxCode(expense.getTaxCode()) == null) {
+            return taxCodeMissingResult();
+        }
         FreeeDealCreateRequest request = buildExpenseDealRequest(connection, expense);
         return executeDealCreationWithRecovery(connection, "/api/1/deals", request, expense.getAmount(), expense.getExpenseNo(), guard,
                 expense.getPriorDealScopes());
@@ -591,21 +601,42 @@ public class FreeeAccountingProvider implements AccountingProvider {
             if (deal == null) return null;
 
             String dealId = deal.has("id") ? String.valueOf(deal.get("id").asLong()) : externalDealId;
-            BigDecimal amount = deal.has("amount") && !deal.get("amount").isNull() ? BigDecimal.valueOf(deal.get("amount").asLong()) : null;
+            BigDecimal dealAmount = deal.has("amount") && !deal.get("amount").isNull()
+                    ? BigDecimal.valueOf(deal.get("amount").asLong()) : null;
             boolean settled = deal.has("status") && "settled".equalsIgnoreCase(deal.get("status").asText());
             LocalDate paymentDate = null;
+            BigDecimal amount = dealAmount;
 
             JsonNode payments = deal.get("payments");
             if (payments != null && payments.isArray() && !payments.isEmpty()) {
-                settled = true;
-                JsonNode firstP = payments.get(0);
-                if (firstP.has("amount") && !firstP.get("amount").isNull()) {
-                    amount = BigDecimal.valueOf(firstP.get("amount").asLong());
+                // 一部だけの決済を決済済みと見なさない（#1565）。決済額は
+                // payments[] の合計、決済日は最後の決済日とする（分割払い対応）。
+                BigDecimal paidTotal = BigDecimal.ZERO;
+                boolean anyAmount = false;
+                for (JsonNode p : payments) {
+                    if (p.has("amount") && !p.get("amount").isNull()) {
+                        paidTotal = paidTotal.add(BigDecimal.valueOf(p.get("amount").asLong()));
+                        anyAmount = true;
+                    }
+                    // R1-P1-08: 決済日は payments[].date のみから取得する。
+                    // 欠落時は issue_date / 現在日付へ代用せず NULL のまま返し、Worker の PAYMENT_DATE_MISSING で拒否させる。
+                    if (p.has("date") && !p.get("date").isNull()) {
+                        LocalDate date = LocalDate.parse(p.get("date").asText());
+                        if (paymentDate == null || date.isAfter(paymentDate)) {
+                            paymentDate = date;
+                        }
+                    }
                 }
-                // R1-P1-08: 決済日は payments[].date のみから取得する。
-                // 欠落時は issue_date / 現在日付へ代用せず NULL のまま返し、Worker の PAYMENT_DATE_MISSING で拒否させる。
-                if (firstP.has("date") && !firstP.get("date").isNull()) {
-                    paymentDate = LocalDate.parse(firstP.get("date").asText());
+                if (anyAmount) {
+                    amount = paidTotal;
+                }
+                if (!settled) {
+                    // statusがsettledでない場合、決済合計が取引額へ届いたときだけ
+                    // 決済済みとする。取引額が読めない旧応答だけ従来どおり
+                    // 決済記録の存在で判定する。
+                    settled = dealAmount == null
+                            ? anyAmount
+                            : anyAmount && paidTotal.compareTo(dealAmount) >= 0;
                 }
             }
 
@@ -804,8 +835,10 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 for (JsonNode item : items) {
                     JsonNode idNode = tax ? item.get("code") : item.get("id");
                     if (idNode == null || idNode.isNull()) continue;
-                    String name = textOrNull(item.get("name"));
-                    if (name == null) name = textOrNull(item.get("name_ja"));
+                    // 税区分の name は英語スラッグ（sales_with_tax_10 等）で経理担当者が選びにくいため、
+                    // 日本語名称 name_ja を優先する（#1605）。他の種別は従来どおり name を優先する。
+                    String name = tax ? textOrNull(item.get("name_ja")) : textOrNull(item.get("name"));
+                    if (name == null) name = tax ? textOrNull(item.get("name")) : textOrNull(item.get("name_ja"));
                     options.add(new ExternalMasterOption(idNode.asText(), name, textOrNull(item.get("code"))));
                 }
                 if (!paged || items.size() < 100 || options.size() >= 1000) {
@@ -1605,22 +1638,17 @@ public class FreeeAccountingProvider implements AccountingProvider {
     }
 
     private FreeeDealCreateRequest buildSalesDealRequest(IntegrationConnection connection, CanonicalSalesInvoice invoice) {
+        // 税区分はマッピングで照合済みの値だけを使う。既定値で送らない（#1565）。
+        // 以前の既定値21は課税売上10%ではなく5%の区分だった。
         List<FreeeDealDetailDto> details = new ArrayList<>();
-        if (invoice.getDetails() != null && !invoice.getDetails().isEmpty()) {
-            for (CanonicalSalesInvoice.Detail d : invoice.getDetails()) {
-                details.add(FreeeDealDetailDto.builder()
-                        .taxCode(parseInteger(d.getTaxCode(), 21)) // デフォルト課税売上10%
-                        .accountItemId(parseFreeeId(d.getAccountItemCode()))
-                        .amount(d.getAmount() != null ? d.getAmount().longValue() : 0L)
-                        .vat(d.getVat() != null ? d.getVat().longValue() : null)
-                        .description(d.getDescription())
-                        .build());
-            }
-        } else {
+        for (CanonicalSalesInvoice.Detail d : invoice.getDetails()) {
             details.add(FreeeDealDetailDto.builder()
-                    .taxCode(21)
-                    .amount(invoice.getTotal() != null ? invoice.getTotal().longValue() : 0L)
-                    .description(invoice.getRemarks() != null ? invoice.getRemarks() : "SES請求: " + invoice.getInvoiceNo())
+                    .taxCode(parseTaxCode(d.getTaxCode()))
+                    .accountItemId(parseFreeeId(d.getAccountItemCode()))
+                    .amount(d.getAmount() != null ? d.getAmount().longValue() : 0L)
+                    // 税額0のvat指定は税の無い区分で400になるため送らない（#1565の実測）
+                    .vat(d.getVat() != null && d.getVat().signum() > 0 ? d.getVat().longValue() : null)
+                    .description(d.getDescription())
                     .build());
         }
 
@@ -1638,10 +1666,15 @@ public class FreeeAccountingProvider implements AccountingProvider {
     }
 
     private FreeeDealCreateRequest buildPurchaseDealRequest(IntegrationConnection connection, CanonicalPurchaseDeal purchase) {
+        // 税区分はマッピングで照合済みの値だけを使う。既定値で送らない（#1565）。
+        // 以前の既定値108は課税仕入10%ではなく課対仕入8%だった。
+        // 金額は税込。vatは全額控除10%の場合だけ標準DTOに入っている。
         List<FreeeDealDetailDto> details = List.of(FreeeDealDetailDto.builder()
-                .taxCode(parseInteger(purchase.getTaxCode(), 108)) // 課税仕入10%
+                .taxCode(parseTaxCode(purchase.getTaxCode()))
                 .accountItemId(parseFreeeId(purchase.getAccountItemCode()))
                 .amount(purchase.getAmount() != null ? purchase.getAmount().longValue() : 0L)
+                .vat(purchase.getVat() != null && purchase.getVat().signum() > 0
+                        ? purchase.getVat().longValue() : null)
                 .description(purchase.getRemarks() != null ? purchase.getRemarks() : "BP外注費: " + purchase.getBpCompanyName())
                 .build());
 
@@ -1658,8 +1691,9 @@ public class FreeeAccountingProvider implements AccountingProvider {
     }
 
     private FreeeDealCreateRequest buildExpenseDealRequest(IntegrationConnection connection, CanonicalExpenseDeal expense) {
+        // 経費の金額は領収書の支払額（税込）。税区分の既定値は使わない（#1565）。
         List<FreeeDealDetailDto> details = List.of(FreeeDealDetailDto.builder()
-                .taxCode(parseInteger(expense.getTaxCode(), 108))
+                .taxCode(parseTaxCode(expense.getTaxCode()))
                 .accountItemId(parseFreeeId(expense.getAccountItemCode()))
                 .amount(expense.getAmount() != null ? expense.getAmount().longValue() : 0L)
                 .description(expense.getDescription() != null ? expense.getDescription() : "経費: " + expense.getCategory())
@@ -1689,13 +1723,28 @@ public class FreeeAccountingProvider implements AccountingProvider {
         }
     }
 
-    private Integer parseInteger(String str, Integer defaultVal) {
-        if (str == null || str.isBlank()) return defaultVal;
+    /**
+     * 税区分コードを数値へ変換する。欠落・数値でない場合はnullを返し、
+     * 呼び出し側で送信を止める。既定の税区分で送ると、意図しない税率で
+     * 取引が作られてしまう（#1565: 旧既定値108は8%、21は5%だった）。
+     */
+    private Integer parseTaxCode(String str) {
+        if (str == null || str.isBlank()) return null;
         try {
-            return Integer.parseInt(str.trim());
+            int code = Integer.parseInt(str.trim());
+            return code > 0 ? code : null;
         } catch (NumberFormatException e) {
-            return defaultVal;
+            return null;
         }
+    }
+
+    private CanonicalDealResult taxCodeMissingResult() {
+        return CanonicalDealResult.builder()
+                .success(false)
+                .errorCode("TAX_CODE_MISSING")
+                .errorMessageSafe("error.accounting.taxCodeMappingMissing")
+                .retryable(false)
+                .build();
     }
 
     // === Official API Schema DTOs ===
