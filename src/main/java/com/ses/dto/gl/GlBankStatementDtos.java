@@ -27,6 +27,7 @@ public final class GlBankStatementDtos {
         private String accountType;
         private String accountNumber;
         private String depositSource;
+        private Long freeeWalletableId;
         private Integer defaultFlag;
         private LocalDate lastPeriodTo;
         private BigDecimal bankBalance;
@@ -42,6 +43,8 @@ public final class GlBankStatementDtos {
         private String branchNumber;
         @NotBlank(message = "error.gl.bank.validation.depositSourceRequired")
         private String depositSource;
+        /** freeeの銀行口座ID（walletable_id。口座ごとのfreee取得で他口座を混ぜないため）。 */
+        private Long freeeWalletableId;
     }
 
     /** 取込前の確認（確定するまで何も保存しない）。 */
@@ -165,6 +168,22 @@ public final class GlBankStatementDtos {
         private Long otherLineId;
     }
 
+    /** 既存の入金行（t_invoice_payment）または確定仕訳（t_gl_entry）へつなぐだけ（二重計上しない）。 */
+    @Data
+    public static class MatchExistingRequest {
+        @NotBlank(message = "error.gl.bank.validation.linkTypeRequired")
+        private String linkType;
+        @NotNull(message = "error.gl.bank.validation.targetIdRequired")
+        private Long targetId;
+    }
+
+    /** 対応づけ解除（未処理へ戻す）。 */
+    @Data
+    public static class UnlinkRequest {
+        @Size(max = 500, message = "error.gl.bank.validation.unlinkReasonTooLong")
+        private String reason;
+    }
+
     /** 対象外にする。 */
     @Data
     public static class ExcludeRequest {
@@ -218,8 +237,10 @@ public final class GlBankStatementDtos {
         private boolean matched;
         private long bankOnlyCount;
         private long glOnlyCount;
+        private long unassignedGlCount;
         private List<LineView> bankOnly;
         private List<GlOnlyView> glOnly;
+        private List<GlOnlyView> unassignedGl;
     }
 
     /** 会計にだけある預金明細。 */

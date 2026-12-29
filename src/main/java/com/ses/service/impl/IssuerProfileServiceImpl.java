@@ -167,18 +167,49 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
             }
         }
 
-        // 口座は全件置換する（論理削除して入れ直す。既定は検証で1件以下に絞ってある）。
-        issuerBankAccountMapper.delete(new LambdaQueryWrapper<IssuerBankAccount>()
-                .eq(IssuerBankAccount::getLegalEntityId, profile.getLegalEntityId()));
+        // 口座はIDを維持する差分更新とする（銀行明細・規則・会計残高の参照IDを壊さないため）。
+        // 画面に無い項目（branch_number / deposit_source / freee_walletable_id）は既存値を残す。
+        List<IssuerBankAccount> existingAccounts = listBankAccounts(profile.getLegalEntityId());
+        Map<Long, IssuerBankAccount> existingById = new java.util.LinkedHashMap<>();
+        for (IssuerBankAccount old : existingAccounts) {
+            existingById.put(old.getId(), old);
+        }
+        java.util.Set<Long> retainedIds = new java.util.HashSet<>();
         boolean hasDefault = safeAccounts.stream().anyMatch(a -> Integer.valueOf(1).equals(a.getDefaultFlag()));
         for (int i = 0; i < safeAccounts.size(); i++) {
             IssuerBankAccount account = safeAccounts.get(i);
-            account.setId(null);
-            account.setLegalEntityId(profile.getLegalEntityId());
-            account.setSortOrder(account.getSortOrder() == null ? i : account.getSortOrder());
+            int sortOrder = account.getSortOrder() == null ? i : account.getSortOrder();
             // 既定が1件も無ければ先頭を既定にする（振込先が決まらない状態を作らない）。
-            account.setDefaultFlag(Integer.valueOf(1).equals(account.getDefaultFlag()) || (!hasDefault && i == 0) ? 1 : 0);
-            issuerBankAccountMapper.insert(account);
+            int defaultFlag = Integer.valueOf(1).equals(account.getDefaultFlag()) || (!hasDefault && i == 0) ? 1 : 0;
+            IssuerBankAccount existingAccount = account.getId() != null ? existingById.get(account.getId()) : null;
+            if (existingAccount != null && retainedIds.add(existingAccount.getId())) {
+                account.setId(existingAccount.getId());
+                account.setLegalEntityId(profile.getLegalEntityId());
+                account.setSortOrder(sortOrder);
+                account.setDefaultFlag(defaultFlag);
+                account.setBranchNumber(account.getBranchNumber() != null
+                        ? account.getBranchNumber() : existingAccount.getBranchNumber());
+                account.setDepositSource(account.getDepositSource() != null
+                        ? account.getDepositSource() : existingAccount.getDepositSource());
+                account.setFreeeWalletableId(account.getFreeeWalletableId() != null
+                        ? account.getFreeeWalletableId() : existingAccount.getFreeeWalletableId());
+                account.setDeletedFlag(0);
+                issuerBankAccountMapper.updateById(account);
+            } else {
+                account.setId(null);
+                account.setLegalEntityId(profile.getLegalEntityId());
+                account.setSortOrder(sortOrder);
+                account.setDefaultFlag(defaultFlag);
+                if (account.getDepositSource() == null) {
+                    account.setDepositSource("FREEE");
+                }
+                issuerBankAccountMapper.insert(account);
+            }
+        }
+        for (IssuerBankAccount old : existingAccounts) {
+            if (!retainedIds.contains(old.getId())) {
+                issuerBankAccountMapper.deleteById(old.getId());
+            }
         }
         return issuerProfileMapper.selectById(profile.getId());
     }

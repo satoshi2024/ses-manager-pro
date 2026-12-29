@@ -145,6 +145,7 @@ public class IssuerProfileDto {
                 continue;
             }
             IssuerBankAccount account = new IssuerBankAccount();
+            account.setId(bank.getId());
             account.setBankName(blankToNull(bank.getBankName()));
             account.setBranchName(blankToNull(bank.getBranchName()));
             account.setAccountType(blankToNull(bank.getAccountType()));

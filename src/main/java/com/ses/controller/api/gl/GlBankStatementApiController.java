@@ -7,6 +7,7 @@ import com.ses.dto.gl.GlBankStatementDtos.ExcludeRequest;
 import com.ses.dto.gl.GlBankStatementDtos.ImportView;
 import com.ses.dto.gl.GlBankStatementDtos.LineView;
 import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchExistingRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
@@ -14,6 +15,7 @@ import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
 import com.ses.dto.gl.GlBankStatementDtos.ReconciliationView;
 import com.ses.dto.gl.GlBankStatementDtos.RuleSaveRequest;
 import com.ses.dto.gl.GlBankStatementDtos.RuleView;
+import com.ses.dto.gl.GlBankStatementDtos.UnlinkRequest;
 import com.ses.service.gl.GlBankStatementService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -123,6 +125,18 @@ public class GlBankStatementApiController {
     public ApiResult<LineView> matchTransfer(@PathVariable Long lineId,
                                              @RequestBody @Valid MatchTransferRequest request) {
         return ApiResult.success(bankStatementService.matchTransfer(lineId, request));
+    }
+
+    @PostMapping("/lines/{lineId}/match-existing")
+    public ApiResult<LineView> matchExisting(@PathVariable Long lineId,
+                                             @RequestBody @Valid MatchExistingRequest request) {
+        return ApiResult.success(bankStatementService.matchExisting(lineId, request));
+    }
+
+    @PostMapping("/lines/{lineId}/unlink")
+    public ApiResult<LineView> unlink(@PathVariable Long lineId,
+                                      @RequestBody(required = false) @Valid UnlinkRequest request) {
+        return ApiResult.success(bankStatementService.unlinkLine(lineId, request));
     }
 
     @PostMapping("/lines/{lineId}/exclude")

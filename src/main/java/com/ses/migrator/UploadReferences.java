@@ -43,7 +43,9 @@ final class UploadReferences {
         CLIENT_TREATMENT("t_client_treatment_info", "file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
         TREATMENT_MATERIAL("t_treatment_explanation_history", "material_file_name", "NULL, NULL, NULL", "deleted_flag = 0"),
         /** 会計仕訳の証憑添付ファイル（#1567）。 */
-        GL_EVIDENCE("t_gl_entry_attachment", "stored_name", "NULL, file_size, NULL", "1 = 1");
+        GL_EVIDENCE("t_gl_entry_attachment", "stored_name", "NULL, file_size, NULL", "1 = 1"),
+        /** 銀行明細CSVの元ファイル（#1573。電子取引の記録保存）。 */
+        BANK_STATEMENT_IMPORT("t_bank_statement_import", "stored_name", "NULL, file_size, file_sha256", "1 = 1");
 
         private final String table;
         private final String column;

@@ -3,6 +3,7 @@ package com.ses.mapper.gl;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ses.entity.BpPayment;
 import com.ses.entity.ExpenseRequest;
+import com.ses.entity.InvoicePayment;
 import com.ses.entity.gl.BankStatementLine;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -103,7 +104,7 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
                                    @Param("bankAccountId") Long bankAccountId,
                                    @Param("asOf") LocalDate asOf);
 
-    /** 会計にだけある預金明細の候補（確定仕訳の預金行。対応づけ済みの除外は service 側）。 */
+    /** 会計にだけある預金明細の候補（基準日時点で未取消の確定仕訳の預金行。対応づけ済みの除外は service 側）。 */
     @Select("""
             SELECT e.id AS entryId, e.entry_number AS entryNumber, e.transaction_date AS txDate,
                    e.summary AS summary, e.source_type AS sourceType, e.source_id AS sourceId,
@@ -113,6 +114,10 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
             WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId}
               AND l.subledger_type = 'BANK_ACCOUNT' AND l.subledger_id = #{bankAccountId}
               AND e.transaction_date <= #{asOf}
+              AND e.entry_type <> 'REVERSAL'
+              AND NOT EXISTS (SELECT 1 FROM t_gl_entry r
+                              WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id
+                                AND r.transaction_date <= #{asOf})
             ORDER BY e.transaction_date DESC, e.id DESC
             LIMIT #{limit}
             """)
@@ -121,4 +126,126 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
                                                 @Param("bankAccountId") Long bankAccountId,
                                                 @Param("asOf") LocalDate asOf,
                                                 @Param("limit") int limit);
+
+    /** 口座未指定（subledger_id IS NULL）の普通預金確定仕訳明細（基準日時点で未取消のもの）。 */
+    @Select("""
+            SELECT e.id AS entryId, e.entry_number AS entryNumber, e.transaction_date AS txDate,
+                   e.summary AS summary, e.source_type AS sourceType, e.source_id AS sourceId,
+                   e.source_event AS sourceEvent, l.side AS side, l.amount AS amount
+            FROM t_gl_line l
+            INNER JOIN t_gl_entry e ON l.entry_id = e.id
+            WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId}
+              AND (l.subledger_type = 'BANK_ACCOUNT' OR l.account_code = '1120')
+              AND l.subledger_id IS NULL
+              AND e.transaction_date <= #{asOf}
+              AND e.entry_type <> 'REVERSAL'
+              AND NOT EXISTS (SELECT 1 FROM t_gl_entry r
+                              WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id
+                                AND r.transaction_date <= #{asOf})
+            ORDER BY e.transaction_date DESC, e.id DESC
+            LIMIT #{limit}
+            """)
+    List<Map<String, Object>> selectUnassignedGlBankLines(@Param("tenantId") String tenantId,
+                                                          @Param("legalEntityId") Long legalEntityId,
+                                                          @Param("asOf") LocalDate asOf,
+                                                          @Param("limit") int limit);
+
+    /** 口座未指定の普通預金確定仕訳明細件数。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM t_gl_line l
+            INNER JOIN t_gl_entry e ON l.entry_id = e.id
+            WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId}
+              AND (l.subledger_type = 'BANK_ACCOUNT' OR l.account_code = '1120')
+              AND l.subledger_id IS NULL
+              AND e.transaction_date <= #{asOf}
+              AND e.entry_type <> 'REVERSAL'
+              AND NOT EXISTS (SELECT 1 FROM t_gl_entry r
+                              WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id
+                                AND r.transaction_date <= #{asOf})
+            """)
+    long countUnassignedGlBankLines(@Param("tenantId") String tenantId,
+                                    @Param("legalEntityId") Long legalEntityId,
+                                    @Param("asOf") LocalDate asOf);
+
+    /** 未対応の既存入金（t_invoice_payment、取消除く）を候補として取得する。 */
+    @Select("""
+            SELECT ip.id AS paymentId, ip.invoice_id AS invoiceId, ip.paid_date AS paidDate,
+                   ip.amount AS amount, ip.fee AS fee, ip.bank_account_id AS bankAccountId,
+                   i.invoice_no AS invoiceNo, c.company_name AS customerName,
+                   c.company_name_kana AS customerNameKana
+            FROM t_invoice_payment ip
+            INNER JOIN t_invoice i ON i.id = ip.invoice_id AND i.deleted_flag = 0
+                AND i.legal_entity_id = #{legalEntityId}
+            INNER JOIN m_customer c ON c.id = i.customer_id
+                AND c.tenant_id = #{tenantId}
+            WHERE ip.cancelled_flag = 0
+              AND (ip.bank_account_id IS NULL OR ip.bank_account_id = #{bankAccountId})
+              AND NOT EXISTS (SELECT 1 FROM t_bank_statement_line_link l
+                              WHERE l.tenant_id = #{tenantId} AND l.link_type = 'INVOICE_PAYMENT'
+                                AND l.target_id = ip.id)
+            ORDER BY ip.paid_date DESC, ip.id DESC
+            LIMIT #{limit}
+            """)
+    List<Map<String, Object>> selectInvoicePaymentCandidates(@Param("tenantId") String tenantId,
+                                                             @Param("legalEntityId") Long legalEntityId,
+                                                             @Param("bankAccountId") Long bankAccountId,
+                                                             @Param("limit") int limit);
+
+    /** 既存入金1件を tenant・法人で絞って取得する。 */
+    @Select("""
+            SELECT ip.* FROM t_invoice_payment ip
+            INNER JOIN t_invoice i ON i.id = ip.invoice_id AND i.deleted_flag = 0
+                AND i.legal_entity_id = #{legalEntityId}
+            INNER JOIN m_customer c ON c.id = i.customer_id AND c.tenant_id = #{tenantId}
+            WHERE ip.id = #{id} AND ip.cancelled_flag = 0
+            """)
+    InvoicePayment selectInvoicePaymentForTenantEntity(@Param("id") Long id,
+                                                       @Param("tenantId") String tenantId,
+                                                       @Param("legalEntityId") Long legalEntityId);
+
+    /** 同じ口座・借貸・金額で未対応の既存確定仕訳候補を取得する。 */
+    @Select("""
+            SELECT e.id AS entryId, e.entry_number AS entryNumber, e.transaction_date AS txDate,
+                   e.summary AS summary, e.source_type AS sourceType, e.source_id AS sourceId,
+                   e.source_event AS sourceEvent, l.amount AS amount
+            FROM t_gl_entry e
+            INNER JOIN t_gl_line l ON l.entry_id = e.id
+            WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId}
+              AND e.entry_type <> 'REVERSAL'
+              AND NOT EXISTS (SELECT 1 FROM t_gl_entry r
+                              WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id)
+              AND l.subledger_type = 'BANK_ACCOUNT' AND l.subledger_id = #{bankAccountId}
+              AND l.side = #{side} AND l.amount = #{amount}
+              AND NOT EXISTS (SELECT 1 FROM t_bank_statement_line_link lk
+                              WHERE lk.tenant_id = #{tenantId} AND lk.link_type = 'GL_ENTRY'
+                                AND lk.target_id = e.id)
+            ORDER BY e.transaction_date DESC, e.id DESC
+            LIMIT #{limit}
+            """)
+    List<Map<String, Object>> selectExistingGlEntryCandidates(@Param("tenantId") String tenantId,
+                                                              @Param("legalEntityId") Long legalEntityId,
+                                                              @Param("bankAccountId") Long bankAccountId,
+                                                              @Param("side") String side,
+                                                              @Param("amount") BigDecimal amount,
+                                                              @Param("limit") int limit);
+
+    /** 指定確定仕訳が口座・借貸・金額と一致する預金明細行を持つか検証する。 */
+    @Select("""
+            SELECT COUNT(*) FROM t_gl_entry e
+            INNER JOIN t_gl_line l ON l.entry_id = e.id
+            WHERE e.id = #{entryId} AND e.tenant_id = #{tenantId}
+              AND e.legal_entity_id = #{legalEntityId}
+              AND e.entry_type <> 'REVERSAL'
+              AND NOT EXISTS (SELECT 1 FROM t_gl_entry r
+                              WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id)
+              AND l.subledger_type = 'BANK_ACCOUNT' AND l.subledger_id = #{bankAccountId}
+              AND l.side = #{side} AND l.amount = #{amount}
+            """)
+    long countMatchingGlEntryBankLine(@Param("tenantId") String tenantId,
+                                      @Param("legalEntityId") Long legalEntityId,
+                                      @Param("entryId") Long entryId,
+                                      @Param("bankAccountId") Long bankAccountId,
+                                      @Param("side") String side,
+                                      @Param("amount") BigDecimal amount);
 }

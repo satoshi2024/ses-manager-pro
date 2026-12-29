@@ -11,9 +11,11 @@
 -- ============================================================
 
 ALTER TABLE t_issuer_bank_account
-    ADD COLUMN branch_number  VARCHAR(10) NULL COMMENT '店番号（銀行CSVの口座一致確認用）' AFTER branch_name,
-    ADD COLUMN deposit_source VARCHAR(10) NOT NULL DEFAULT 'FREEE'
-        COMMENT '入金消込の取込元（FREEE/CSV。口座ごとにどちらか1つ）' AFTER account_holder_kana;
+    ADD COLUMN branch_number       VARCHAR(10) NULL COMMENT '店番号（銀行CSVの口座一致確認用）' AFTER branch_name,
+    ADD COLUMN deposit_source      VARCHAR(10) NOT NULL DEFAULT 'FREEE'
+        COMMENT '入金消込の取込元（FREEE/CSV。口座ごとにどちらか1つ）' AFTER account_holder_kana,
+    ADD COLUMN freee_walletable_id BIGINT NULL
+        COMMENT 'freeeの銀行口座ID（walletable_id。口座ごとのfreee取得で他口座を混ぜないため）' AFTER deposit_source;
 
 CREATE TABLE t_bank_statement_import (
     id                    BIGINT       AUTO_INCREMENT PRIMARY KEY COMMENT 'ID',

@@ -4,6 +4,7 @@ $(function () {
 
     let entityId = null;
     let accounts = [];
+    let bankAccounts = [];
     let taxCodes = [];
     let templates = [];
     let activeEntry = null;
@@ -13,6 +14,10 @@ $(function () {
 
     function loadMasters() {
         if (!entityId) return $.Deferred().resolve().promise();
+        const bankDeferred = $.Deferred();
+        GL.api('/api/general-ledger/bank-statements/accounts?legalEntityId=' + entityId)
+            .then(function (list) { bankAccounts = list || []; bankDeferred.resolve(); })
+            .fail(function () { bankAccounts = []; bankDeferred.resolve(); });
         return $.when(
             GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=false').then(function (list) { accounts = list || []; }),
             GL.api('/api/general-ledger/tax-codes').then(function (list) { taxCodes = list || []; }),
@@ -22,8 +27,45 @@ $(function () {
                 templates.forEach(function (t) {
                     $sel.append('<option value="' + t.id + '">' + GL.esc(t.name) + '</option>');
                 });
-            })
+            }),
+            bankDeferred.promise()
         );
+    }
+
+    function isBankAccount(acct) {
+        return !!acct && (acct.subledgerType === 'BANK_ACCOUNT' || acct.code === '1120');
+    }
+
+    function bankAccountLabel(a) {
+        return ((a.bankName || '') + ' ' + (a.branchName || '') + ' ' + (a.accountNumber || '')).trim();
+    }
+
+    function bankAccountOptionsHtml(selectedId) {
+        let html = '<option value="">—</option>';
+        bankAccounts.forEach(function (a) {
+            const sel = selectedId != null && String(selectedId) === String(a.bankAccountId) ? ' selected' : '';
+            html += '<option value="' + GL.esc(a.bankAccountId) + '"' + sel + '>' + GL.esc(bankAccountLabel(a)) + '</option>';
+        });
+        return html;
+    }
+
+    function findSelectedAccount($tr) {
+        const acctIdVal = $tr.find('.ln-acct-id').val();
+        if (acctIdVal) {
+            const byId = accounts.find(function (a) { return String(a.id) === String(acctIdVal); });
+            if (byId) return byId;
+        }
+        const val = ($tr.find('.ln-acct-input').val() || '').trim();
+        if (!val) return null;
+        const code = val.split(' ')[0];
+        return accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; }) || null;
+    }
+
+    function syncSubledgerControl($tr) {
+        const acct = findSelectedAccount($tr);
+        const bank = isBankAccount(acct);
+        $tr.find('.ln-bank-account').toggleClass('d-none', !bank);
+        $tr.find('.ln-partner').toggleClass('d-none', bank);
     }
 
     function loadDrafts() {
@@ -146,7 +188,8 @@ $(function () {
         $tr.append('<td><input type="number" step="1" min="1" class="form-control form-control-sm text-end ln-amount" value="' + GL.esc(d.amount || '') + '"></td>');
         $tr.append('<td><select class="form-select form-select-sm ln-tax">' + taxOptionsHtml(d.taxCode) + '</select></td>');
         $tr.append('<td><input type="number" step="1" min="0" class="form-control form-control-sm text-end ln-tax-amt" value="' + GL.esc(d.taxAmount || 0) + '"></td>');
-        $tr.append('<td><input type="text" class="form-control form-control-sm ln-partner" value="' + GL.esc(d.subledgerName || '') + '"></td>');
+        $tr.append('<td><input type="text" class="form-control form-control-sm ln-partner" value="' + GL.esc(d.subledgerName || '') + '">'
+            + '<select class="form-select form-select-sm ln-bank-account d-none">' + bankAccountOptionsHtml(d.subledgerType === 'BANK_ACCOUNT' ? d.subledgerId : null) + '</select></td>');
         $tr.append('<td><input type="text" maxlength="20" class="form-control form-control-sm ln-reg-no" value="' + GL.esc(d.counterpartyRegNo || '') + '" placeholder="T..."></td>');
         const invRegVal = (d.invoiceRegistered === 1 || d.invoiceRegistered === 0) ? String(d.invoiceRegistered) : '';
         $tr.append('<td><select class="form-select form-select-sm ln-inv-reg">'
@@ -167,6 +210,7 @@ $(function () {
                 onSelect: function (item) {
                     $tr.find('.ln-acct-id').val(item.id);
                     $tr.find('.ln-acct-input').val(item.value);
+                    syncSubledgerControl($tr);
                 }
             });
         }
@@ -174,13 +218,16 @@ $(function () {
             const val = $(this).val().trim();
             if (!val) {
                 $tr.find('.ln-acct-id').val('');
+                syncSubledgerControl($tr);
                 return;
             }
             const code = val.split(' ')[0];
             const found = accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; });
             // 候補に無い文字へ書き換えた場合は古い科目IDを残さず空にする（中9）
             $tr.find('.ln-acct-id').val(found ? found.id : '');
+            syncSubledgerControl($tr);
         });
+        syncSubledgerControl($tr);
         recalcTotals();
     }
 
@@ -215,13 +262,19 @@ $(function () {
             const invRegRaw = $tr.find('.ln-inv-reg').val();
             const qtyRaw = $tr.find('.ln-qty').val();
             const unitPriceRaw = $tr.find('.ln-unit-price').val();
+            const foundAcct = findSelectedAccount($tr);
+            const bank = isBankAccount(foundAcct);
+            const bankVal = $tr.find('.ln-bank-account').val();
+            const bankObj = bank && bankVal ? bankAccounts.find(function (a) { return String(a.bankAccountId) === String(bankVal); }) : null;
             lines.push({
                 side: $tr.find('.ln-side').val(),
                 accountId: acctId ? Number(acctId) : null,
                 amount: Number($tr.find('.ln-amount').val() || 0),
                 taxCode: $tr.find('.ln-tax').val() || null,
                 taxAmount: Number($tr.find('.ln-tax-amt').val() || 0),
-                subledgerName: $tr.find('.ln-partner').val() || null,
+                subledgerType: bank ? 'BANK_ACCOUNT' : null,
+                subledgerId: bankObj ? Number(bankObj.bankAccountId) : null,
+                subledgerName: bank ? (bankObj ? bankAccountLabel(bankObj) : null) : ($tr.find('.ln-partner').val() || null),
                 counterpartyRegNo: $tr.find('.ln-reg-no').val().trim() || null,
                 invoiceRegistered: invRegRaw === '' ? null : Number(invRegRaw),
                 quantity: qtyRaw === '' ? null : Number(qtyRaw),

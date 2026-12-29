@@ -170,8 +170,16 @@ class UploadReferencesTest {
         // 会計仕訳の証憑添付（#1567）
         jdbc.update("INSERT INTO t_gl_entry_attachment (id, tenant_id, legal_entity_id, stored_name, original_name, file_size) "
                 + "VALUES (?, ?, 1, 'p34-gl-evidence.pdf', 'receipt.pdf', 123)", BASE, TENANT);
+        // 銀行明細CSVの元file（#1573）
+        jdbc.update("INSERT INTO t_bank_statement_import (id, tenant_id, legal_entity_id, bank_account_id, format_code, "
+                + "file_name, file_sha256, stored_name, file_size, period_from, period_to, opening_balance, closing_balance, "
+                + "line_count, imported_line_count, duplicate_line_count, imported_at) "
+                + "VALUES (?, ?, 1, 1, 'TRUNK_WEB_PASSBOOK_CSV', 'bank.csv', ?, 'p34-bank-import.csv', 456, "
+                + "DATE '2026-09-01', DATE '2026-09-30', 0, 0, 0, 0, 0, TIMESTAMP '2026-10-01 00:00:00')",
+                BASE, TENANT, "b".repeat(64));
         return Set.of("p34/agreement-live", "agreement-live", "p34/wage-check-live", "wage-check-live", "p34/client-info-live", "client-info-live", "p34/material-live", "material-live",
                 "p34-photo.png", "p34-sheet.pdf", "p34-project.eml", "p34-resume.pdf", "p34-bp.eml", "p34-meta.pdf", "p34-meta-quarantined.pdf",
-                "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-package.json", "p34-gl-evidence.pdf");
+                "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-package.json", "p34-gl-evidence.pdf",
+                "p34-bank-import.csv");
     }
 }

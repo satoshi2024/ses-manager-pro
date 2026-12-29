@@ -192,7 +192,8 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
 
         List<BankDeposit> unresolved = bankDepositMapper.selectList(
-                new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
+                new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"))
+                .stream().filter(this::isStatementLineUnprocessedOrFreee).toList();
 
         // 自動消込の前（残高がまだ残っている時点）の範囲内請求書。scope中または複数法人環境では
         // この母集団と強く一致する分だけを数え、他部門・他法人の取得件数を返さない（#638 / #1537）。
@@ -252,6 +253,15 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 throw BusinessException.of(400, "error.reconciliation.csvAccountRequired");
             }
             return csvBankDepositSource.fetch(from, to, bankAccountId);
+        }
+        if (account.getFreeeWalletableId() == null) {
+            Long csvAccounts = issuerBankAccountMapper.selectCount(
+                    new LambdaQueryWrapper<com.ses.entity.IssuerBankAccount>()
+                            .eq(com.ses.entity.IssuerBankAccount::getLegalEntityId, account.getLegalEntityId())
+                            .eq(com.ses.entity.IssuerBankAccount::getDepositSource, "CSV"));
+            if (csvAccounts != null && csvAccounts > 0) {
+                throw BusinessException.of(400, "error.reconciliation.freeeWalletableIdRequired");
+            }
         }
         return bankDepositSource.fetch(from, to, bankAccountId);
     }
@@ -336,7 +346,8 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         List<BankDeposit> unresolved = bankDepositMapper.selectList(
                 new LambdaQueryWrapper<BankDeposit>()
                         .eq(BankDeposit::getStatus, "未消込")
-                        .orderByAsc(BankDeposit::getDepositDate));
+                        .orderByAsc(BankDeposit::getDepositDate))
+                .stream().filter(this::isStatementLineUnprocessedOrFreee).toList();
         if (unresolved.isEmpty()) {
             return List.of();
         }
@@ -388,6 +399,12 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         Long legalEntityId = resolveLegalEntityId();
         boolean restricted = depositRestricted(legalEntityId);
 
+        // デッドロック防止のため、銀行明細行 → 入金明細行 の固定順でロックする（GlBankStatementServiceImpl と揃える）
+        BankDeposit probe = bankDepositMapper.selectById(depositId);
+        com.ses.entity.gl.BankStatementLine lockedLine = null;
+        if (probe != null && probe.getStatementLineId() != null && bankStatementLineMapper != null) {
+            lockedLine = bankStatementLineMapper.selectByIdForUpdate(probe.getStatementLineId());
+        }
         BankDeposit deposit = bankDepositMapper.selectOne(
                 new QueryWrapper<BankDeposit>().eq("id", depositId).last("FOR UPDATE"));
         if (deposit == null) {
@@ -395,6 +412,16 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
         if ("消込済".equals(deposit.getStatus())) {
             throw BusinessException.of(409, "error.reconciliation.alreadyReconciled");
+        }
+        if (deposit.getStatementLineId() != null && bankStatementLineMapper != null) {
+            if (lockedLine == null || !deposit.getStatementLineId().equals(lockedLine.getId())) {
+                lockedLine = bankStatementLineMapper.selectByIdForUpdate(deposit.getStatementLineId());
+            }
+            if (lockedLine == null
+                    || !com.ses.entity.gl.BankStatementLine.UNPROCESSED.equals(lockedLine.getStatus())) {
+                // 銀行明細画面で科目仕訳・振替・対象外にされた行は消込を止める（二重計上防止）
+                throw BusinessException.of(409, "error.gl.bank.alreadyMatched");
+            }
         }
         if (restricted) {
             // 請求書側のscope/法人検査（addPayment）だけでは、範囲外・他法人の入金行を範囲内・自法人の請求書へ
@@ -451,17 +478,29 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
     }
 
+    /** CSV由来の入金は、対応する銀行明細が未処理の間だけ未消込一覧・自動消込へ載せる。 */
+    private boolean isStatementLineUnprocessedOrFreee(BankDeposit deposit) {
+        if (deposit == null || deposit.getStatementLineId() == null || bankStatementLineMapper == null) {
+            return true;
+        }
+        com.ses.entity.gl.BankStatementLine line = bankStatementLineMapper.selectById(deposit.getStatementLineId());
+        return line != null && com.ses.entity.gl.BankStatementLine.UNPROCESSED.equals(line.getStatus());
+    }
+
     /** CSV由来の入金を消し込んだら、銀行明細行も仕訳済にして対応づける（#1573）。 */
     private void markStatementLinePosted(BankDeposit deposit, Long paymentId) {
         if (bankStatementLineMapper == null || deposit.getStatementLineId() == null) {
             return;
         }
-        bankStatementLineMapper.update(null,
+        int updated = bankStatementLineMapper.update(null,
                 new UpdateWrapper<com.ses.entity.gl.BankStatementLine>()
                         .eq("id", deposit.getStatementLineId())
                         .eq("status", com.ses.entity.gl.BankStatementLine.UNPROCESSED)
                         .set("status", com.ses.entity.gl.BankStatementLine.POSTED)
                         .setSql("version = version + 1"));
+        if (updated == 0) {
+            throw BusinessException.of(409, "error.gl.bank.alreadyMatched");
+        }
         if (bankStatementLineLinkMapper != null) {
             com.ses.entity.gl.BankStatementLine line =
                     bankStatementLineMapper.selectById(deposit.getStatementLineId());

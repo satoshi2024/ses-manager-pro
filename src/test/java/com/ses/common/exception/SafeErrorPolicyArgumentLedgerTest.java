@@ -227,4 +227,33 @@ class SafeErrorPolicyArgumentLedgerTest {
             assertFalse(resolved.contains(unsafe), unsafe + " -> " + resolved);
         }
     }
+
+    @Test
+    void 銀行明細CSVのエラーは4言語で行番号と理由を残し自由文は隠す() {
+        BusinessException parseErr = BusinessException.of(400, "error.gl.bank.parseFailed",
+                "3:BALANCE_DISCONTINUITY,5:AMOUNT_FORMAT");
+        for (Locale locale : new Locale[]{Locale.JAPANESE, Locale.ENGLISH,
+                Locale.SIMPLIFIED_CHINESE, Locale.KOREAN}) {
+            String resolved = resolveCsv(parseErr, locale);
+            assertTrue(resolved.contains("3"), locale + ": " + resolved);
+            assertTrue(resolved.contains("5"), locale + ": " + resolved);
+            assertFalse(resolved.contains("BALANCE_DISCONTINUITY"), locale + ": " + resolved);
+            assertFalse(resolved.contains("入力値"), locale + ": " + resolved);
+        }
+        String bad = resolveCsv(BusinessException.of(400, "error.gl.bank.parseFailed",
+                "3:UNKNOWN_FREE_TEXT"), Locale.JAPANESE);
+        assertTrue(bad.contains("入力値"), bad);
+        assertFalse(bad.contains("UNKNOWN_FREE_TEXT"), bad);
+
+        String opening = resolveCsv(BusinessException.of(400, "error.gl.bank.openingBalanceMismatch",
+                "2026-09-30", "100000", "150000"), Locale.JAPANESE);
+        assertTrue(opening.contains("2026-09-30") && opening.contains("100000") && opening.contains("150000"),
+                opening);
+        String amount = resolveCsv(BusinessException.of(400, "error.gl.bank.amountMismatch",
+                "10000", "145", "10200"), Locale.JAPANESE);
+        assertTrue(amount.contains("10000") && amount.contains("145") && amount.contains("10200"), amount);
+        String acct = resolveCsv(BusinessException.of(400, "error.gl.bank.accountMismatch",
+                "211", "7654321"), Locale.JAPANESE);
+        assertTrue(acct.contains("211") && acct.contains("7654321"), acct);
+    }
 }

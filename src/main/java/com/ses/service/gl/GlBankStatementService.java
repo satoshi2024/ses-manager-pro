@@ -6,6 +6,7 @@ import com.ses.dto.gl.GlBankStatementDtos.ExcludeRequest;
 import com.ses.dto.gl.GlBankStatementDtos.ImportView;
 import com.ses.dto.gl.GlBankStatementDtos.LineView;
 import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchExistingRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
@@ -13,6 +14,7 @@ import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
 import com.ses.dto.gl.GlBankStatementDtos.ReconciliationView;
 import com.ses.dto.gl.GlBankStatementDtos.RuleSaveRequest;
 import com.ses.dto.gl.GlBankStatementDtos.RuleView;
+import com.ses.dto.gl.GlBankStatementDtos.UnlinkRequest;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -64,6 +66,12 @@ public interface GlBankStatementService {
 
     /** 口座間の振替として両方の明細を1つの仕訳にする。 */
     LineView matchTransfer(Long lineId, MatchTransferRequest request);
+
+    /** 既存の入金行・確定仕訳へつなぐだけ（二重に仕訳や入金を作らない）。 */
+    LineView matchExisting(Long lineId, MatchExistingRequest request);
+
+    /** 対応づけ・対象外を解除し、明細を未処理へ戻す。 */
+    LineView unlinkLine(Long lineId, UnlinkRequest request);
 
     /** 対象外にする（理由必須）。 */
     LineView excludeLine(Long lineId, ExcludeRequest request);
