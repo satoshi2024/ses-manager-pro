@@ -233,14 +233,22 @@ public class BpPaymentServiceImpl implements BpPaymentService {
             throw BusinessException.of("error.bpPayment.paidAmountEdit");
         }
 
+        // 税抜額を変えたら保存済みの税額・税込額は古くなる。税確認済みのままにすると
+        // 会計帳簿が古い税込額で計上するため、未確認に戻して再確認を促す（#1565）。
+        boolean amountChanged = bpPayment.getAmount() != null && existing.getAmount() != null
+                && existing.getAmount().compareTo(bpPayment.getAmount()) != 0;
         if (bpPayment.getAmount() != null) {
             existing.setAmount(bpPayment.getAmount());
+        }
+        if (amountChanged) {
+            existing.setTaxConfirmedFlag(0);
         }
         existing.setRemarks(bpPayment.getRemarks());
         UpdateWrapper<BpPayment> update = new UpdateWrapper<BpPayment>()
                 .eq("id", id)
                 .eq("status", existing.getStatus())
                 .set(bpPayment.getAmount() != null, "amount", bpPayment.getAmount())
+                .set(amountChanged, "tax_confirmed_flag", 0)
                 .set(bpPayment.getRemarks() != null, "remarks", bpPayment.getRemarks())
                 .setSql("version = version + 1");
         int updated = bpPaymentMapper.update(null, update);

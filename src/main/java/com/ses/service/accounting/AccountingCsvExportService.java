@@ -41,10 +41,15 @@ import java.util.stream.Collectors;
  * BP支払は送信可能ステータス（未払・承認済・支払済）のみ。ステータス列を付けるので、
  * 取り込み側でさらに絞れる。</p>
  *
+ * <p>金額は税抜金額・消費税・税込金額の3列に分ける（#1565）。以前は1列で、
+ * 売上・経費は税込、BP支払だけ税抜だったため、取り込み側で税額がずれた。
+ * 列数が変わるため、取込先の列対応を確認すること。</p>
+ *
  * <p>税区分は実値を使う。売上は請求書に保存された適用税率（0.10形式）から決める。
- * BP支払・経費は行ごとの税率を持たないため、設定の標準税率
- * （{@code billing.tax-rate}、既定10%）を課税仕入の税率として出す。軽減税率・
- * 非課税の経費が混ざる場合は取り込み側で税区分を直すこと。</p>
+ * BP支払は保存済みの税額列を優先し、無い行は設定の標準税率
+ * （{@code billing.tax-rate}、既定10%）で計算する。経費は領収書の支払額が税込のため、
+ * 保存済みの税額があればそれを使い、無ければ標準税率で税込から割り戻す。
+ * 軽減税率・非課税の経費が混ざる場合は取り込み側で税区分を直すこと。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -58,6 +63,15 @@ public class AccountingCsvExportService {
     private final EngineerMapper engineerMapper;
     private final MessageSource messageSource;
     private final com.ses.service.SystemConfigService systemConfigService;
+
+    /** BP支払の税抜・税・税込の解決（#1565）。送信・照合と同じ計算を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BpPurchaseAmountResolver bpAmountResolver;
+
+    private BpPurchaseAmountResolver bpAmounts() {
+        return bpAmountResolver != null ? bpAmountResolver
+                : new BpPurchaseAmountResolver(systemConfigService);
+    }
 
     private static final Set<String> BP_STATUSES = Set.of("未払", "承認済", "支払済", "CONFIRMED", "APPROVED", "PAID");
     private static final Set<String> EXPENSE_STATUSES = Set.of("承認済", "会計連携済", "支払済");
@@ -78,7 +92,8 @@ public class AccountingCsvExportService {
                 msg(locale, "accounting.csv.refNo"), msg(locale, "accounting.csv.issueDate"),
                 msg(locale, "accounting.csv.dueDate"), msg(locale, "accounting.csv.partnerCode"),
                 msg(locale, "accounting.csv.partnerName"), msg(locale, "accounting.csv.account"),
-                msg(locale, "accounting.csv.tax"), msg(locale, "accounting.csv.amount"),
+                msg(locale, "accounting.csv.tax"), msg(locale, "accounting.csv.amountExclTax"),
+                msg(locale, "accounting.csv.taxAmount"), msg(locale, "accounting.csv.amountInclTax"),
                 msg(locale, "accounting.csv.status"), msg(locale, "accounting.csv.remarks"));
 
         appendSales(csv, locale, ym);
@@ -109,7 +124,8 @@ public class AccountingCsvExportService {
                     inv.getCustomerId() != null ? "CUST-" + inv.getCustomerId() : "",
                     cust != null ? nullToEmpty(cust.getCompanyName()) : "",
                     msg(locale, "accounting.csv.accountSales"), salesTaxLabel(locale, inv.getTaxRate()),
-                    amount(inv.getTotal()), nullToEmpty(inv.getStatus()), nullToEmpty(inv.getRemarks()));
+                    amount(salesTaxExclusive(inv)), amount(salesTax(inv)), amount(inv.getTotal()),
+                    nullToEmpty(inv.getStatus()), nullToEmpty(inv.getRemarks()));
         }
     }
 
@@ -126,14 +142,17 @@ public class AccountingCsvExportService {
                 .filter(bp -> bp.getStatus() == null || BP_STATUSES.contains(bp.getStatus()))
                 .toList();
         for (BpPayment bp : payments) {
+            var amounts = bpAmounts().resolve(bp);
             CsvUtils.appendLine(csv,
                     msg(locale, "accounting.csv.expense"), msg(locale, "accounting.csv.kindPurchase"),
                     "BP-" + bp.getId(), date(ym.atEndOfMonth()), date(ym.atEndOfMonth().plusMonths(1)),
                     bp.getBpCompanyId() != null ? "BP-" + bp.getBpCompanyId() : "",
                     nullToEmpty(bp.getPayeeCompanyName() != null
                             ? bp.getPayeeCompanyName() : bp.getBpCompanyNameSnapshot()),
-                    msg(locale, "accounting.csv.accountPurchase"), purchaseTaxLabel(locale),
-                    amount(bp.getAmount()), nullToEmpty(bp.getStatus()), nullToEmpty(bp.getRemarks()));
+                    msg(locale, "accounting.csv.accountPurchase"), purchaseTaxLabel(locale, amounts.taxRate()),
+                    amount(amounts.taxExclusiveAmount()), amount(amounts.taxAmount()),
+                    amount(amounts.taxInclusiveAmount()),
+                    nullToEmpty(bp.getStatus()), nullToEmpty(bp.getRemarks()));
         }
     }
 
@@ -154,8 +173,9 @@ public class AccountingCsvExportService {
                     date(exp.getExpenseDate()), "",
                     exp.getEngineerId() != null ? "ENG-" + exp.getEngineerId() : "",
                     eng != null ? nullToEmpty(eng.getFullName()) : "",
-                    msg(locale, "accounting.csv.accountExpense"), purchaseTaxLabel(locale),
-                    amount(exp.getAmount()), nullToEmpty(exp.getStatus()),
+                    msg(locale, "accounting.csv.accountExpense"), expenseTaxLabel(locale, exp),
+                    amount(expenseTaxExclusive(exp)), amount(expenseTax(exp)), amount(exp.getAmount()),
+                    nullToEmpty(exp.getStatus()),
                     nullToEmpty(exp.getDescription() != null ? exp.getDescription() : exp.getCategory()));
         }
     }
@@ -183,15 +203,91 @@ public class AccountingCsvExportService {
         return msg(locale, "accounting.csv.taxSalesRate", percent.stripTrailingZeros().toPlainString());
     }
 
-    /** BP支払・経費は行別税率が無いため設定の標準税率を実値として出す（既定10%）。 */
+    /** 経費の税区分。保存税額が0（非課税の領収書）なら対象外、それ以外は標準税率で出す。 */
+    private String expenseTaxLabel(Locale locale, ExpenseRequest exp) {
+        if (exp.getTaxAmount() != null && exp.getTaxAmount().signum() == 0) {
+            return msg(locale, "accounting.csv.taxSales0");
+        }
+        return purchaseTaxLabel(locale);
+    }
+
+    /** 経費は行別税率が無いため設定の標準税率を実値として出す（既定10%）。 */
     private String purchaseTaxLabel(Locale locale) {
         BigDecimal configured = systemConfigService == null ? null
                 : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
-        BigDecimal percent = taxPercent(configured);
+        return purchaseTaxLabel(locale, configured);
+    }
+
+    /** BP支払は解決した税率（行の保存値優先）で税区分を出す。0%は対象外として出す。 */
+    private String purchaseTaxLabel(Locale locale, BigDecimal taxRate) {
+        BigDecimal percent = taxPercent(taxRate);
+        if (percent.signum() == 0) {
+            return msg(locale, "accounting.csv.taxSales0");
+        }
         if (percent.compareTo(BigDecimal.TEN) == 0) {
             return msg(locale, "accounting.csv.taxPurchase10");
         }
         return msg(locale, "accounting.csv.taxPurchaseRate", percent.stripTrailingZeros().toPlainString());
+    }
+
+    /** 売上の税抜金額。保存値が無い旧請求書は税込－消費税で出す。 */
+    private BigDecimal salesTaxExclusive(Invoice inv) {
+        if (inv.getSubtotal() != null) {
+            return inv.getSubtotal();
+        }
+        return inv.getTotal() != null ? inv.getTotal().subtract(salesTax(inv)) : null;
+    }
+
+    /**
+     * 売上の消費税。保存値が無い旧請求書は税込－税抜で出す。税抜も無い場合は
+     * 保存税率（無ければ10%）で税込から割り戻し、税区分列と三列を一致させる。
+     */
+    private BigDecimal salesTax(Invoice inv) {
+        if (inv.getTax() != null) {
+            return inv.getTax();
+        }
+        if (inv.getTotal() == null) {
+            return BigDecimal.ZERO;
+        }
+        if (inv.getSubtotal() != null) {
+            return inv.getTotal().subtract(inv.getSubtotal());
+        }
+        BigDecimal rate = inv.getTaxRate() == null ? new BigDecimal("0.10")
+                : BpPurchaseAmountResolver.normalizeRate(inv.getTaxRate());
+        if (rate.signum() == 0) {
+            return BigDecimal.ZERO;
+        }
+        java.math.RoundingMode mode = com.ses.service.billing.SettlementCalculator.taxRoundingMode(
+                systemConfigService == null ? null
+                        : systemConfigService.getString("billing.tax-rounding-mode", "DOWN"));
+        return inv.getTotal().multiply(rate).divide(BigDecimal.ONE.add(rate), 0, mode);
+    }
+
+    /**
+     * 経費の消費税。金額は領収書の支払額（税込）。保存済みの税額があればそれを使い、
+     * 無ければ標準税率で割り戻す（税込×税率÷(1+税率)、端数は請求と同じ設定で1回）。
+     */
+    private BigDecimal expenseTax(ExpenseRequest exp) {
+        if (exp.getTaxAmount() != null) {
+            return exp.getTaxAmount();
+        }
+        if (exp.getAmount() == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal rate = BpPurchaseAmountResolver.normalizeRate(systemConfigService == null ? null
+                : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10")));
+        if (rate.signum() == 0) {
+            return BigDecimal.ZERO;
+        }
+        java.math.RoundingMode mode = com.ses.service.billing.SettlementCalculator.taxRoundingMode(
+                systemConfigService == null ? null
+                        : systemConfigService.getString("billing.tax-rounding-mode", "DOWN"));
+        return exp.getAmount().multiply(rate)
+                .divide(BigDecimal.ONE.add(rate), 0, mode);
+    }
+
+    private BigDecimal expenseTaxExclusive(ExpenseRequest exp) {
+        return exp.getAmount() != null ? exp.getAmount().subtract(expenseTax(exp)) : null;
     }
 
     private static BigDecimal taxPercent(BigDecimal taxRate) {

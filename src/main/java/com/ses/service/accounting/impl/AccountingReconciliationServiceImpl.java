@@ -77,6 +77,19 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.MonthlyClosingMapper monthlyClosingMapper;
 
+    /** BP支払の税抜・税・税込の解決（#1565）。送信金額と同じ税込で照合する。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmountResolver;
+
+    /** 税率・端数設定の読み取り（resolver未注入時のフォールバックでも同じ設定を使う）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
+    private com.ses.service.accounting.BpPurchaseAmountResolver bpAmounts() {
+        return bpAmountResolver != null ? bpAmountResolver
+                : new com.ses.service.accounting.BpPurchaseAmountResolver(systemConfigService);
+    }
+
     private boolean isMonthClosed(String tenantId, String month) {
         if (monthlyClosingMapper == null) {
             return false;
@@ -392,6 +405,10 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             IntegrationJob latestJob = jobService.getLatestJob("BP_PAYMENT", bp.getId(), "BP_PURCHASE_SYNC");
             String itemKey = "PURCHASE:" + bp.getId();
             String ignoreReason = ignoreMap.get(itemKey);
+            // 内部金額は送信金額と同じ税込で照合する（#1565）。税抜額で比べると
+            // 正しく税込送信された取引がすべて金額不一致になる。
+            var bpAmounts = bpAmounts().resolve(bp);
+            BigDecimal internalAmount = bpAmounts.taxInclusiveAmount();
 
             if (latestJob != null && "SUCCEEDED".equals(latestJob.getStatus()) && latestJob.getExternalId() != null) {
                 String dealId = latestJob.getExternalId();
@@ -404,7 +421,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                             .internalId(bp.getId())
                             .internalNo("BP-" + bp.getId())
                             .partnerName(bp.getPayeeCompanyName())
-                            .internalAmount(bp.getAmount())
+                            .internalAmount(internalAmount)
                             .externalDealId(dealId)
                             .externalRefNo("BP-" + bp.getId())
                             .externalAmount(BigDecimal.ZERO)
@@ -421,7 +438,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 } else {
                     matchedExternalDealIds.add(dealId);
                     BigDecimal extAmount = extDeal.getAmount();
-                    boolean amountMatches = bp.getAmount() != null && extAmount != null && bp.getAmount().compareTo(extAmount) == 0;
+                    boolean amountMatches = internalAmount != null && extAmount != null
+                            && internalAmount.compareTo(extAmount) == 0;
 
                     if (amountMatches) {
                         items.add(ReconciliationItemDto.builder()
@@ -429,27 +447,51 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .internalId(bp.getId())
                                 .internalNo("BP-" + bp.getId())
                                 .partnerName(bp.getPayeeCompanyName())
-                                .internalAmount(bp.getAmount())
+                                .internalAmount(internalAmount)
                                 .externalDealId(dealId)
                                 .externalRefNo("BP-" + bp.getId())
                                 .externalAmount(extAmount)
+                                .externalSettled(extDeal.isSettled())
                                 .status(ignoreReason != null ? "IGNORED" : "MATCHED")
                                 .ignoreReason(ignoreReason)
                                 .build());
                     } else {
+                        // 税抜のまま送った古い取引は外部金額が税抜額と一致する。
+                        // 普通の不一致と区別し、差額と決済状態を一覧で分かるようにする。
+                        // 送信済み取引は自動で書き換えず、freee画面で人が直す（#1565）。
+                        boolean taxExclusiveLegacy = extAmount != null
+                                && bpAmounts.taxAmount() != null && bpAmounts.taxAmount().signum() > 0
+                                && bpAmounts.taxExclusiveAmount() != null
+                                && bpAmounts.taxExclusiveAmount().compareTo(extAmount) == 0;
+                        BigDecimal difference = internalAmount != null && extAmount != null
+                                ? internalAmount.subtract(extAmount) : null;
                         items.add(ReconciliationItemDto.builder()
                                 .category("PURCHASE")
                                 .internalId(bp.getId())
                                 .internalNo("BP-" + bp.getId())
                                 .partnerName(bp.getPayeeCompanyName())
-                                .internalAmount(bp.getAmount())
+                                .internalAmount(internalAmount)
                                 .externalDealId(dealId)
                                 .externalRefNo("BP-" + bp.getId())
                                 .externalAmount(extAmount)
+                                .externalSettled(extDeal.isSettled())
                                 .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
-                                .discrepancyReason("外部取引金額不一致 (内部: " + bp.getAmount() + ", 外部: " + extAmount + ")")
-                                .discrepancyReasonKey("accounting.reconcileReason.amountMismatch")
-                                .discrepancyReasonArgs(List.of(String.valueOf(bp.getAmount()), String.valueOf(extAmount)))
+                                .discrepancyReason(taxExclusiveLegacy
+                                        ? "税抜のまま送信された古い取引です (内部税込: " + internalAmount
+                                                + ", 外部: " + extAmount + ", 差: " + difference
+                                                + ")。freeeの画面で取引金額を税込へ直してください"
+                                                + (extDeal.isSettled()
+                                                        ? "。決済済みのため、直す前に実際の振込額を確かめてください" : "")
+                                        : "外部取引金額不一致 (内部: " + internalAmount + ", 外部: " + extAmount + ")")
+                                .discrepancyReasonKey(taxExclusiveLegacy
+                                        ? (extDeal.isSettled()
+                                                ? "accounting.reconcileReason.purchaseTaxExclusiveLegacySettled"
+                                                : "accounting.reconcileReason.purchaseTaxExclusiveLegacy")
+                                        : "accounting.reconcileReason.amountMismatch")
+                                .discrepancyReasonArgs(taxExclusiveLegacy
+                                        ? List.of(String.valueOf(internalAmount), String.valueOf(extAmount),
+                                                String.valueOf(difference))
+                                        : List.of(String.valueOf(internalAmount), String.valueOf(extAmount)))
                                 .ignoreReason(ignoreReason)
                                 .build());
                     }
@@ -460,7 +502,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(bp.getId())
                         .internalNo("BP-" + bp.getId())
                         .partnerName(bp.getPayeeCompanyName())
-                        .internalAmount(bp.getAmount())
+                        .internalAmount(internalAmount)
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
                         .discrepancyReason(monthClosed
                                 ? "締め済みの月のため送信できません。締めを解除して送信するか、除外理由を記録してください"

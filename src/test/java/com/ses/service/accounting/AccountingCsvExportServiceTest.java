@@ -52,6 +52,7 @@ class AccountingCsvExportServiceTest {
         when(messages.getMessage(any(), any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+        when(systemConfigService.getString(any(), any())).thenReturn("DOWN");
         service = new AccountingCsvExportService(invoiceMapper, bpPaymentMapper, workRecordMapper,
                 expenseRequestMapper, customerMapper, engineerMapper, messages, systemConfigService);
     }
@@ -69,6 +70,8 @@ class AccountingCsvExportServiceTest {
         Invoice unsent = invoice(4L, "INV-4", "未送付", null, "220000");
         Invoice reducedRate = invoice(5L, "INV-5", "送付済", null, "108000");
         reducedRate.setTaxRate(new BigDecimal("0.08"));
+        reducedRate.setSubtotal(new BigDecimal("100000"));
+        reducedRate.setTax(new BigDecimal("8000"));
         when(invoiceMapper.selectList(any()))
                 .thenReturn(List.of(sales, returned, creditNote, unsent, reducedRate));
         Customer customer = new Customer();
@@ -100,15 +103,48 @@ class AccountingCsvExportServiceTest {
 
         // ヘッダー + 請求2（未送付・返還・返還請求書は除く） + BP支払1（支払済も含む） + 経費1
         assertThat(lines).hasSize(5);
-        assertThat(lines.get(1)).contains("INV-1").contains("1100000").contains("\"顧客,株式会社\"")
-                .contains("accounting.csv.taxSales10");
+        // 金額は税抜・消費税・税込の3列（#1565）
+        assertThat(lines.get(0)).contains("accounting.csv.amountExclTax")
+                .contains("accounting.csv.taxAmount").contains("accounting.csv.amountInclTax");
+        assertThat(lines.get(1)).contains("INV-1").contains("1000000,100000,1100000")
+                .contains("\"顧客,株式会社\"").contains("accounting.csv.taxSales10");
         // 保存税率0.08は8%の税区分になる（10%に寄せない）
-        assertThat(lines.get(2)).contains("INV-5").contains("accounting.csv.taxSales8");
-        assertThat(lines.get(3)).contains("BP-6").contains("580000").contains("支払済")
+        assertThat(lines.get(2)).contains("INV-5").contains("100000,8000,108000")
+                .contains("accounting.csv.taxSales8");
+        // BP支払は税抜580,000円・消費税58,000円・税込638,000円（税列が無い旧データ）
+        assertThat(lines.get(3)).contains("BP-6").contains("580000,58000,638000").contains("支払済")
                 .contains("accounting.csv.taxPurchase10");
-        assertThat(lines.get(4)).contains("EX-8").contains("12000").contains("要員 太郎");
+        // 経費は税込12,000円から割り戻す（税抜10,910円・消費税1,090円、切捨て）
+        assertThat(lines.get(4)).contains("EX-8").contains("10910,1090,12000").contains("要員 太郎");
         assertThat(csv).doesNotContain("INV-2").doesNotContain("INV-3").doesNotContain("INV-4")
                 .doesNotContain("BP-7").doesNotContain("EX-9");
+    }
+
+    @Test
+    void BP支払の保存済み税額と非課税がそのまま出る() {
+        when(invoiceMapper.selectList(any())).thenReturn(List.of());
+        WorkRecord workRecord = new WorkRecord();
+        workRecord.setId(60L);
+        workRecord.setWorkMonth("2026-12");
+        when(workRecordMapper.selectByWorkMonthForTenant("2026-12", "default"))
+                .thenReturn(List.of(workRecord));
+        BpPayment stored = bp(6L, "支払済", "500000");
+        stored.setTaxRate(new BigDecimal("0.1000"));
+        stored.setTaxAmount(new BigDecimal("50000"));
+        stored.setTaxInclusiveAmount(new BigDecimal("550000"));
+        BpPayment nonTaxable = bp(7L, "未払", "300000");
+        nonTaxable.setTaxRate(BigDecimal.ZERO);
+        when(bpPaymentMapper.selectList(any())).thenReturn(List.of(stored, nonTaxable));
+        when(expenseRequestMapper.selectForReconciliationByTenant(any(), any(), eq("default")))
+                .thenReturn(List.of());
+
+        List<String> lines = service.exportMonthCsv("2026-12").lines().toList();
+        assertThat(lines).hasSize(3);
+        // 保存済みの税額へ二重に税を足さない
+        assertThat(lines.get(1)).contains("BP-6").contains("500000,50000,550000");
+        // 非課税は消費税0・税込＝税抜、税区分は対象外
+        assertThat(lines.get(2)).contains("BP-7").contains("300000,0,300000")
+                .contains("accounting.csv.taxSales0");
     }
 
     @Test
@@ -127,6 +163,10 @@ class AccountingCsvExportServiceTest {
         invoice.setInvoiceType(type);
         invoice.setTotal(new BigDecimal(total));
         invoice.setTaxRate(new BigDecimal("10"));
+        // 税抜・消費税は税込から10%で割った保存値相当（108,000円の請求書は8%で上書きする）
+        BigDecimal totalBd = new BigDecimal(total);
+        invoice.setSubtotal(totalBd.divide(new BigDecimal("1.1"), 0, java.math.RoundingMode.DOWN));
+        invoice.setTax(totalBd.subtract(invoice.getSubtotal()));
         invoice.setIssuedDate(LocalDate.of(2026, 12, 31));
         return invoice;
     }

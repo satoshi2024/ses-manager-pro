@@ -26,7 +26,21 @@ public class CanonicalPurchaseDeal {
     private String bpCompanyName;
     private LocalDate issueDate;
     private LocalDate dueDate;
+    /**
+     * freeeへ送る取引金額（税込、#1565）。freeeの明細amountは税込指定のため、
+     * 税抜の精算額（t_bp_payment.amount）をそのまま入れない。
+     */
     private BigDecimal amount;
+    /** 税抜金額（送信プレビューで税・税込と並べて人が確かめるため）。 */
+    private BigDecimal taxExclusiveAmount;
+    /** 消費税額（税込－税抜）。 */
+    private BigDecimal taxAmount;
+    /**
+     * freee明細のvatへ指定する消費税額。全額控除の課税仕入10%で税額が
+     * 分かっている場合だけ入れる。経過措置（控70等）や税の無い区分では
+     * null（指定すると税額が誤る・400になる。#1565の実測）。
+     */
+    private BigDecimal vat;
     private BigDecimal taxRate;
     private String accountItemCode;
     private String taxCode;

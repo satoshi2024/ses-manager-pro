@@ -118,6 +118,31 @@ class PurchaseExpensePreviewBlockerTest {
         assertThat(service.previewExpenseSync(7L).sendable()).isTrue();
     }
 
+    @Test
+    void プレビューは税抜と消費税と税込の三値を出す() {
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(bp("未払"));
+
+        var preview = service.previewBpPurchaseSync(6L);
+
+        assertThat(preview.payload().getTaxExclusiveAmount()).isEqualByComparingTo("500000");
+        assertThat(preview.payload().getTaxAmount()).isEqualByComparingTo("50000");
+        assertThat(preview.payload().getAmount()).isEqualByComparingTo("550000");
+    }
+
+    @Test
+    void 税率が10パーセントでないBP支払はプレビューでも送信不可になる() {
+        // 税区分マッピングは課税仕入10%用しか無いため、非課税・8%は金額と税区分が食い違う
+        BpPayment nonTaxable = bp("未払");
+        nonTaxable.setTaxRate(BigDecimal.ZERO);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(nonTaxable);
+
+        var preview = service.previewBpPurchaseSync(6L);
+
+        assertThat(preview.blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxRateUnsupported");
+        assertThat(preview.sendable()).isFalse();
+    }
+
     private BpPayment bp(String status) {
         BpPayment bp = new BpPayment();
         bp.setId(6L);
