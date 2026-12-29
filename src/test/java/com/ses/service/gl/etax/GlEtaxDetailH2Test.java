@@ -201,6 +201,88 @@ class GlEtaxDetailH2Test {
         });
     }
 
+    @Test
+    void 種類が違う同じ番号の相手は分け固定資産の名前は相手先にしない() {
+        jdbcTemplate.update("UPDATE m_gl_account SET detail_statement_type = 'HOI160-2' WHERE id = ?", accounts.get("7320").getId());
+        jdbcTemplate.update("UPDATE m_gl_account SET detail_statement_type = 'HOI160-1' WHERE id = ?", accounts.get("7210").getId());
+        post("NORMAL", "2026-08-31", sub(ln("DEBIT", "1130", "600000", null), "PARTNER", 3L, "架空商事"),
+                ln("CREDIT", "4110", "600000", "OUT_OF_SCOPE"));
+        post("NORMAL", "2026-09-30", sub(ln("DEBIT", "1130", "700000", null), "FIXED_ASSET", 3L, "開発用サーバー"),
+                sub(ln("CREDIT", "7210", "700000", "OUT_OF_SCOPE"), "FIXED_ASSET", 3L, "開発用サーバー"));
+        post("NORMAL", "2026-10-31", sub(ln("DEBIT", "7320", "200000", "OUT_OF_SCOPE"), "FIXED_ASSET", 4L, "検証用端末"),
+                ln("CREDIT", "1120", "200000", null));
+        DetailView view = detailService.view(period.getId());
+        assertThat(form(view, "HOI030").sections().get(0).rows()).filteredOn(r -> r.values().contains("架空商事")).singleElement()
+                .satisfies(r -> assertThat(r.amount()).isEqualTo("600000"));
+        assertThat(form(view, "HOI030").issues()).extracting(i -> i.code()).containsExactly("DETAIL_NAME_MISSING");
+        assertThat(form(view, "HOI160").sections()).flatExtracting(s -> s.rows())
+                .allSatisfy(r -> assertThat(r.values()).doesNotContain("開発用サーバー", "検証用端末"));
+        // 除却には相手がいないため止めないが、売却の買主の漏れに気付けるよう知らせる
+        assertThat(form(view, "HOI160").issues()).isEmpty();
+        assertThat(form(view, "HOI160").notices()).extracting(i -> i.code()).containsOnly("DETAIL_BLANK").isNotEmpty();
+
+        // 科目の補助の種類が固定資産でも、人が入れた買主の名前は残す
+        post("NORMAL", "2026-11-30", ln("DEBIT", "1120", "300000", null),
+                sub(ln("CREDIT", "7210", "300000", "OUT_OF_SCOPE"), null, null, "架空の買主"));
+        assertThat(form(detailService.view(period.getId()), "HOI160").sections().get(0).rows())
+                .anySatisfy(r -> assertThat(r.values()).contains("架空の買主", "300000"));
+    }
+
+    @Test
+    void 初期値を消すと戻らず変えていない列は帳簿の値のまま動き前の期の摘要は写さない() {
+        jdbcTemplate.update("INSERT INTO m_bp_company (id, legal_name, entity_type, invoice_registration_number, corporate_number, address) "
+                + "VALUES (98701, '架空協力', '法人', 'T1234567890123', '1234567890123', '架空県架空市1')");
+        jdbcTemplate.update("UPDATE m_gl_account SET detail_statement_type = 'HOI160-1' WHERE id = ?", accounts.get("4220").getId());
+        post("NORMAL", "2026-08-31", ln("DEBIT", "6120", "600000", "OUT_OF_SCOPE"),
+                sub(ln("CREDIT", "2110", "600000", null), "PARTNER", 98701L, "架空協力"));
+        DetailRowView bp = form(detailService.view(period.getId()), "HOI090").sections().get(0).rows().get(0);
+        assertThat(bp.values()).contains("T1234567890123".substring(1)).doesNotContain("架空県架空市1");
+        var columns = form(detailService.view(period.getId()), "HOI090").sections().get(0).columns();
+        Map<Integer, String> all = new java.util.HashMap<>();
+        int reg = -1;
+        for (int i = 0; i < columns.size(); i++) {
+            all.put(columns.get(i).no(), bp.values().get(i));
+            reg = "登録番号".equals(columns.get(i).name()) ? columns.get(i).no() : reg;
+        }
+        all.put(reg, "");
+        detailService.saveRow(period.getId(), request("HOI090", "9-1", bp.sourceKey(), all));
+        assertThat(jdbcTemplate.queryForObject("SELECT values_json FROM t_gl_etax_form_row WHERE period_id = ?", String.class,
+                period.getId())).isEqualTo("{\"" + reg + "\":\"\"}");
+        DetailRowView cleared = form(detailService.view(period.getId()), "HOI090").sections().get(0).rows().get(0);
+        assertThat(cleared.values()).contains("1234567890123");
+        int corp = columns.stream().map(c -> c.name()).toList().indexOf("法人番号");
+        assertThat(cleared.values().get(corp)).isEqualTo("1234567890123");
+
+        misc("2026-08-31", "今の期の内容", "150000");
+        DetailRowView income = form(detailService.view(period.getId()), "HOI160").sections().get(0).rows().get(0);
+        detailService.saveRow(period.getId(), request("HOI160", "16-1", income.sourceKey(),
+                Map.of(4, "前の期の還付金", 8, "架空県架空市2")));
+        Long next = jdbcTemplate.queryForObject("SELECT id FROM t_gl_period WHERE legal_entity_id = ? AND period_number = 2",
+                Long.class, ENTITY);
+        detailService.copyPrevious(next);
+        assertThat(jdbcTemplate.queryForObject("SELECT values_json FROM t_gl_etax_form_row WHERE period_id = ? AND form_code = 'HOI160'",
+                String.class, next)).contains("架空県架空市2").doesNotContain("還付");
+    }
+
+    @Test
+    void 作らない様式に当たる科目は名前が長くても知らせ似た名前の別の科目は知らせない() {
+        Long id = accounts.get("1130").getId();
+        jdbcTemplate.update("UPDATE m_gl_account SET detail_statement_type = NULL, etax_account_code = NULL WHERE id = ?", id);
+        for (Map.Entry<String, Boolean> e : Map.of("投資有価証券", true, "関係会社株式", true, "営業外受取手形", true,
+                "株式交付費", false, "建物附属設備", false).entrySet()) {
+            jdbcTemplate.update("UPDATE m_gl_account SET name = ? WHERE id = ?", e.getKey(), id);
+            assertThat(detailService.view(period.getId()).notices().stream().filter(n -> "DETAIL_NOT_APPLICABLE".equals(n.code()))
+                    .count()).as(e.getKey()).isEqualTo(e.getValue() ? 1 : 0);
+        }
+    }
+
+    private static LineRequest sub(LineRequest l, String type, Long id, String name) {
+        l.setSubledgerType(type);
+        l.setSubledgerId(id);
+        l.setSubledgerName(name);
+        return l;
+    }
+
     private void misc(String date, String summary, String amount) {
         DraftSaveRequest r = new DraftSaveRequest();
         r.setLegalEntityId(ENTITY);

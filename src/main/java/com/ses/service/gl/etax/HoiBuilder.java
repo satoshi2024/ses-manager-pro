@@ -236,7 +236,7 @@ public final class HoiBuilder {
         overlay(s, rule, v, input.values());
         Row row = new Row(Status.UNUSED, input.id(), input.version(), input.sourceKey(), finish(s, v), BigDecimal.ZERO,
                 input.always(), input.route());
-        // 鍵は「科目|N:名前」「科目|ID:番号」「科目|S:摘要のhash」
+        // 鍵は「科目|N:名前」「科目|種類:番号」「科目|S:摘要のhash」
         String[] key = input.sourceKey().split("\\|", 2);
         String name = value(s, row, rule.name());
         if (name.isEmpty() && key.length == 2 && key[1].startsWith("N:")) {
@@ -316,7 +316,11 @@ public final class HoiBuilder {
     }
 
     private void named(HoiForm.Section s, SectionRule rule, Row r, Account a) {
-        if (!identified(s, rule, r)) {
+        if (!identified(s, rule, r) && rule.rule() == Rule.TEN_ONLY && r.sourceKey().contains("|FIXED_ASSET:")) {
+            // 固定資産の除却には相手がいない。売却には買主がいるため、止めずに知らせる
+            notices.add(EtaxIssue.of(Code.DETAIL_BLANK, form.code(), value(s, r, rule.memo()).isEmpty() ? a.name()
+                    : value(s, r, rule.memo()), rule.name()));
+        } else if (!identified(s, rule, r)) {
             issues.add(EtaxIssue.of(Code.DETAIL_NAME_MISSING, form.code(), a.code(), a.name(), rule.name(),
                     r.amount().toPlainString()));
         }
@@ -350,7 +354,7 @@ public final class HoiBuilder {
             }
             for (int i = 2; i < v.length; i++) {
                 String value = input.values().get(s.columns().get(i).getColumnNo());
-                if (value != null && !value.isBlank()) {
+                if (value != null) {
                     v[i] = value;
                 }
             }
@@ -491,12 +495,12 @@ public final class HoiBuilder {
         }
     }
 
-    /** 人が入れた値を重ねる。帳簿の額の列は変えない。 */
+    /** 人が入れた値を重ねる。空の値は、初期値を消したもの。帳簿の額の列は変えない。 */
     private static void overlay(HoiForm.Section s, SectionRule rule, String[] v, Map<Integer, String> values) {
         for (int i = 2; i < v.length; i++) {
             EtaxFormColumn c = s.columns().get(i);
             String value = values.get(c.getColumnNo());
-            if (value != null && !value.isBlank() && !c.getColumnName().equals(rule.amount())) {
+            if (value != null && !c.getColumnName().equals(rule.amount())) {
                 v[i] = value;
             }
         }

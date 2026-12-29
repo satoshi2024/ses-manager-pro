@@ -62,7 +62,7 @@ public final class EtaxText {
         return row <= 8 || (row >= 16 && row <= 84);
     }
 
-    /** 文字の値を、中身を変えずにCSVへ書ける形へそろえる（改行→全角空白、半角カナ→全角、「,」「"」→全角）。 */
+    /** 文字の値を、中身を変えずにCSVへ書ける形へそろえる（改行→全角空白、半角カナ→全角、「,」「"」「'」→全角）。 */
     public static String cell(String value) {
         if (value == null) {
             return "";
@@ -91,6 +91,7 @@ public final class EtaxText {
     private static String variants(String s) {
         return s.replace('\u301C', '\uFF5E').replace('\u2212', '\uFF0D').replace('\u2014', '\u2015')
                 .replace('\u2016', '\u2225').replace('\u00A2', '\uFFE0').replace('\u00A3', '\uFFE1')
+                .replace('\'', '\u2019').replace('\uFF07', '\u2019')
                 .replace('\u00AC', '\uFFE2').replace('\u00A5', '\uFFE5').replace('\u00A0', '　');
     }
 

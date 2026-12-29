@@ -795,6 +795,87 @@ class GeneralLedgerMySqlTest {
     }
 
     @Test
+    void stage6_似た名前の相手を分け2人が同時に写しても行を二重に作らない() throws Exception {
+        Long entity = 9205L;
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, 'GL-M5', 'MySQL内訳テスト法人', '事業部', '2020-01-01', '有効', 0)", entity);
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(entity);
+        s.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        s.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod("EXCLUSIVE");
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setNormalBusinessCycleMonths(2);
+        foundationService.saveSetting(s);
+        foundationService.initializeDefaultAccounts(entity);
+        List<Long> periods = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            PeriodSaveRequest p = new PeriodSaveRequest();
+            p.setLegalEntityId(entity);
+            p.setPeriodNumber(i + 1);
+            p.setName("第" + (i + 1) + "期");
+            p.setStartDate(LocalDate.of(2026 + i, 1, 1));
+            p.setEndDate(LocalDate.of(2026 + i, 12, 31));
+            periods.add(foundationService.createPeriod(p).getId());
+        }
+        Map<String, AccountView> ac = foundationService.listAccounts(entity, true).stream()
+                .collect(Collectors.toMap(AccountView::getCode, a -> a));
+        for (String name : List.of("ハナ商事", "バナ商事", "ABC商事", "abc商事")) {
+            DraftSaveRequest dr = req(LocalDate.of(2026, 9, 1), "架空の売上", "600000");
+            dr.setLegalEntityId(entity);
+            dr.getLines().get(0).setAccountId(ac.get("1130").getId());
+            dr.getLines().get(0).setSubledgerName(name);
+            dr.getLines().get(1).setAccountId(ac.get("4110").getId());
+            dr.getLines().get(1).setTaxCode("OUT_OF_SCOPE");
+            entryService.postDirect(dr);
+        }
+        var partners = etaxDetailService.view(periods.get(0)).forms().stream().filter(f -> "HOI030".equals(f.code()))
+                .findFirst().orElseThrow().sections().get(0).rows().stream().filter(r -> "LISTED".equals(r.status())).toList();
+        assertThat(partners).hasSize(4).allSatisfy(r -> assertThat(r.amount()).isEqualTo("600000"));
+
+        var officer = new com.ses.dto.gl.GlEtaxDtos.DetailRowRequest();
+        officer.setFormCode("HOI141");
+        officer.setSectionCode("14-1");
+        officer.setValues(Map.of(5, "架空太郎"));
+        etaxDetailService.saveRow(periods.get(0), officer);
+        // 1人目が写してcommitする前に、2人目が同じ期への写しを始める
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        CountDownLatch copied = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> {
+                org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+                TransactionTemplate tx = new TransactionTemplate(txManager);
+                tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+                return tx.execute(st -> {
+                    int n = etaxDetailService.copyPrevious(periods.get(1));
+                    copied.countDown();
+                    try {
+                        Thread.sleep(2_000);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    return n;
+                });
+            });
+            var second = pool.submit(() -> {
+                org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+                assertThat(copied.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                return etaxDetailService.copyPrevious(periods.get(1));
+            });
+            assertThat(first.get(60, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(second.get(60, java.util.concurrent.TimeUnit.SECONDS)).isZero();
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_gl_etax_form_row WHERE period_id = ? AND deleted_flag = 0",
+                Integer.class, periods.get(1))).isEqualTo(1);
+    }
+
+    @Test
     void 仕訳5万件の期の試算表を3秒以内に出せる() {
         Long entity = 9204L;
         jdbcTemplate.update(

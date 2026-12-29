@@ -140,6 +140,23 @@ class Hot010Test {
     }
 
     @Test
+    void 注記が全て空なら見出しの間違いではなく注記を入れるよう知らせる() {
+        StatementsBundleView b = fullBundle("COST_OF_SALES");
+        b.setNotes(new StatementNotesView());
+        assertThat(Hot010Builder.build(TABLE, "架空システム株式会社", defaults(), b).issues())
+                .containsExactly(EtaxIssue.of(Code.NOTES_EMPTY));
+    }
+
+    @Test
+    void 会社名に半角のアポストロフィがあっても決まりどおりのfileになる() {
+        StatementsBundleView b = fullBundle("COST_OF_SALES");
+        Hot010Builder.Result r = Hot010Builder.build(TABLE, "Let's Tech株式会社", defaults(), b);
+        assertThat(r.issues()).isEmpty();
+        byte[] file = Hot010.write(r.companyName(), b.getStartDate().toString(), b.getEndDate().toString(), r.statements());
+        assertThat(lines(file)).anyMatch(l -> l.contains("Ｌｅｔ’ｓ　Ｔｅｃｈ株式会社"));
+    }
+
+    @Test
     void 名前がある各書類だけのfileはその種類のfile名になる() {
         assertThat(Hot010.fileName(List.of(Type.BS))).isEqualTo("HOT010_3.0_BS.csv");
         assertThat(Hot010.fileName(List.of(Type.values()))).isEqualTo("HOT010_3.0.csv");
@@ -335,6 +352,10 @@ class Hot010Test {
         assertThat(EtaxText.unusable("〜−—")).isNotEmpty();
         assertThat(EtaxText.unusable(EtaxText.cell("〜−—\u00A5"))).isEmpty();
         assertThat(EtaxText.fullWidth("a-1 ｶﾞ,\"")).isEqualTo("ａ－１　ガ，”");
+        // 半角の「'」は、全角にすると電子申告で使えない字になるため「’」にする
+        assertThat(EtaxText.fullWidth("Let's＇")).isEqualTo("Ｌｅｔ’ｓ’");
+        assertThat(EtaxText.unusable(EtaxText.fullWidth("Let's Tech株式会社"))).isEmpty();
+        assertThat(EtaxText.unusable(EtaxText.cell("Let's＇"))).isEmpty();
     }
 
     @Test

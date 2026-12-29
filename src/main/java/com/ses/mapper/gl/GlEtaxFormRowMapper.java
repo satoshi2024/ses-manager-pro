@@ -15,6 +15,7 @@ public interface GlEtaxFormRowMapper extends BaseMapper<GlEtaxFormRow> {
 
     /**
      * 期末までの確定した仕訳を、科目・相手先・摘要ごとに合計する。損益の科目は、呼ぶ側が dateFrom 以後だけを使う。
+     * 表の照合順序（utf8mb4_unicode_ci）は「ハナ」と「バナ」を同じとみなすため、名前と摘要はバイト列でも分ける。
      * 期の損益振替（CARRY_FORWARD）とその取消は除く。条件は
      * {@link GlBookMapper#aggregateTrialBalanceWithCarryForward} と同じ。
      */
@@ -36,7 +37,9 @@ public interface GlEtaxFormRowMapper extends BaseMapper<GlEtaxFormRow> {
             + "WHERE oe.id = e.original_entry_id AND oe.entry_type = 'CARRY_FORWARD' "
             + "AND oe.transaction_date &gt;= #{dateFrom} AND oe.transaction_date &lt;= #{dateTo})))) "
             + "GROUP BY l.account_id, l.subledger_type, l.subledger_id, COALESCE(l.subledger_name, ''), "
-            + "COALESCE(e.summary, '') "
+            + "COALESCE(e.summary, ''), "
+            + "CAST(CONCAT(COALESCE(l.subledger_name, ''), '|') AS BINARY(1024)), "
+            + "CAST(CONCAT(COALESCE(e.summary, ''), '|') AS BINARY(2048)) "
             + "ORDER BY lastDate"
             + "</script>")
     List<Map<String, Object>> aggregateByPartner(@Param("tenantId") String tenantId,

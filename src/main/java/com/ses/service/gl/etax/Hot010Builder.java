@@ -125,6 +125,9 @@ public final class Hot010Builder {
                 case SS -> equityChanges(bundle.getEquityChanges());
                 case NT -> notes(bundle.getNotes());
             }
+            if (t == Type.NT && rows.isEmpty()) {
+                issues.add(EtaxIssue.of(Code.NOTES_EMPTY));
+            }
             statements.add(new Statement(t, rows));
         }
         return new Result(name, statements, issues.stream().distinct().toList());

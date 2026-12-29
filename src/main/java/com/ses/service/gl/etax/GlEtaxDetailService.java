@@ -47,6 +47,7 @@ import com.ses.service.gl.etax.HoiRules.Rule;
 import com.ses.service.gl.etax.HoiRules.SectionRule;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
@@ -79,13 +80,15 @@ import java.util.zip.ZipOutputStream;
 public class GlEtaxDetailService {
 
     /** 作らない様式（会社に当たる取引が無い）。残高があるときに知らせる。 */
-    private static final Map<String, List<String>> NOT_MADE = new TreeMap<>(Map.of(
-            "HOI020", List.of("受取手形"),
-            "HOI050", List.of("商品", "製品", "半製品", "仕掛品", "原材料", "貯蔵品"),
-            "HOI060", List.of("有価証券"),
-            "HOI070", List.of("土地", "建物"),
-            "HOI080", List.of("支払手形"),
-            "HOI120", List.of("土地売上高")));
+    private static final List<TypeHint> NOT_MADE = List.of(
+            new TypeHint("HOI020", "ASSET", List.of("受取手形")),
+            new TypeHint("HOI050", "ASSET", List.of("商品", "製品", "仕掛品", "原材料", "貯蔵品")),
+            new TypeHint("HOI060", "ASSET", List.of("有価証券", "株式", "出資金")),
+            new TypeHint("HOI070", "ASSET", List.of("土地", "建物")),
+            new TypeHint("HOI080", "LIABILITY", List.of("支払手形")),
+            new TypeHint("HOI120", "REVENUE", List.of("土地売上", "不動産売上")));
+    /** 名前に対象の語を含んでも、その様式に書く科目ではないもの。 */
+    private static final List<String> HINT_EXCLUDED = List.of("引当金", "減価償却累計額", "株式交付費", "建物附属設備");
     /**
      * 作る様式に当たる科目の名前。対象を付けていない科目は決算書と比べる中に入らないため、残高があれば知らせる。
      * 会社が足した科目もあるので、科目名か国税庁のコードの名前に含まれるかで見る。
@@ -106,14 +109,22 @@ public class GlEtaxDetailService {
     /** 帳簿の相手先の番号が、顧客マスタ・BP会社マスタを指す科目。 */
     private static final List<String> CUSTOMER_ACCOUNTS = List.of("1130", "1135");
     private static final String BP_ACCOUNT = "2110";
+    private static final String SUBLEDGER_ASSET = "FIXED_ASSET";
     private static final String INTEREST_EXPENSE_ACCOUNT = "7110";
     private static final int VALUE_MAX = 500;
+    private static final List<String> MEMO_COLUMNS = List.of("摘要", "取引の内容");
     /** 摘要・取引の内容の列の長さ。 */
     private static final int MEMO_MAX = 30;
     private static final TypeReference<TreeMap<Integer, String>> VALUES = new TypeReference<>() {
     };
 
+    /** 科目名か、国税庁のコードの名前に names のどれかを含む科目。 */
     private record TypeHint(String form, String category, List<String> names) {
+
+        private boolean matches(GlAccount a, String label) {
+            return category.equals(a.getCategory()) && Stream.of(a.getName(), label).anyMatch(n ->
+                    names.stream().anyMatch(n::contains) && HINT_EXCLUDED.stream().noneMatch(n::contains));
+        }
     }
 
     /** 全ての様式を作った結果。 */
@@ -276,14 +287,24 @@ public class GlEtaxDetailService {
                 continue;
             }
             Object id = value(raw, "subledgerId");
-            String name = String.valueOf(value(raw, "subledgerName")).strip();
+            String type = String.valueOf(value(raw, "subledgerType"));
+            // 固定資産の売却・除却の仕訳は、補助の番号が資産を指す。資産の名前は相手先ではない。
+            // 売却益などの科目は補助の種類が固定資産のため、番号の無い行の名前は、人が入れた相手先として使う
+            boolean asset = SUBLEDGER_ASSET.equals(type) && id != null;
+            String name = asset ? "" : String.valueOf(value(raw, "subledgerName")).strip();
             String summary = String.valueOf(value(raw, "summary")).strip();
+            boolean misc = a.getDetailStatementType().startsWith("HOI160");
+            if (asset && !misc) {
+                // 売却代金の行。口座や相手を選んだ仕訳へ振り替えれば消えるよう、相手の無い残高にまとめる
+                id = null;
+            }
             // 雑益・雑損失は、相手の名前が無いとき、取引の内容ごとに分ける
-            boolean byContent = a.getDetailStatementType().startsWith("HOI160") && id == null && name.isEmpty();
-            String key = a.getCode() + "|" + (id != null ? "ID:" + id : byContent
+            boolean byContent = misc && id == null && name.isEmpty();
+            Number number = (Number) id;
+            String key = a.getCode() + "|" + (id != null ? type + ":" + id : byContent
                     ? "S:" + GlEtaxStatementService.sha256(summary.getBytes(StandardCharsets.UTF_8)).substring(0, 32)
                     : "N:" + name);
-            Group g = groups.computeIfAbsent(key, k -> new Group(a, key, (Number) id));
+            Group g = groups.computeIfAbsent(key, k -> new Group(a, key, type, number));
             g.amount = g.amount.add(amount);
             g.name = name.isEmpty() ? g.name : name;
             g.addSummary(summary);
@@ -311,15 +332,18 @@ public class GlEtaxDetailService {
     private static final class Group {
         private final GlAccount account;
         private final String key;
+        /** 番号が指すマスタの種類。違う種類の同じ番号は別の相手。 */
+        private final String type;
         private final Number id;
         private String name = "";
         private String summary = "";
         private boolean refund;
         private BigDecimal amount = BigDecimal.ZERO;
 
-        private Group(GlAccount account, String key, Number id) {
+        private Group(GlAccount account, String key, String type, Number id) {
             this.account = account;
             this.key = key;
+            this.type = type;
             this.id = id;
         }
 
@@ -364,7 +388,7 @@ public class GlEtaxDetailService {
         if (g.id == null) {
             return text;
         }
-        if ("BANK_ACCOUNT".equals(g.account.getSubledgerType())) {
+        if ("BANK_ACCOUNT".equals(g.type)) {
             IssuerBankAccount bank = bankAccountMapper.selectById(g.id.longValue());
             if (bank != null && period.getLegalEntityId().equals(bank.getLegalEntityId())) {
                 text.put("金融機関名", bank.getBankName());
@@ -372,6 +396,8 @@ public class GlEtaxDetailService {
                 text.put("種類", bank.getAccountType());
                 text.put("口座番号", bank.getAccountNumber());
             }
+        } else if (!"PARTNER".equals(g.type)) {
+            return text;
         } else if (BP_ACCOUNT.equals(g.account.getCode())) {
             BpCompany bp = bpCompanyMapper.selectById(g.id.longValue());
             if (bp != null) {
@@ -403,16 +429,15 @@ public class GlEtaxDetailService {
             EtaxCodeTable.Parsed code = a.getEtaxAccountCode() == null ? null
                     : EtaxCodeTable.parse(a.getEtaxAccountCode());
             String label = code == null ? "" : labels.getOrDefault(code.base(), "");
-            NOT_MADE.forEach((form, names) -> {
-                if (form.equals(a.getDetailStatementType()) || a.getDetailStatementType() == null
-                        && (names.contains(label) || names.contains(a.getName()))) {
-                    notices.add(EtaxIssue.of(Code.DETAIL_NOT_APPLICABLE, form, a.getCode(), a.getName(),
+            NOT_MADE.forEach(h -> {
+                if (h.form().equals(a.getDetailStatementType()) || a.getDetailStatementType() == null
+                        && h.matches(a, label)) {
+                    notices.add(EtaxIssue.of(Code.DETAIL_NOT_APPLICABLE, h.form(), a.getCode(), a.getName(),
                             amount.toPlainString()));
                 }
             });
             if (a.getDetailStatementType() == null) {
-                TYPE_HINTS.stream().filter(h -> h.category().equals(a.getCategory()) && h.names().stream()
-                                .anyMatch(n -> label.contains(n) || a.getName().contains(n))).findFirst()
+                TYPE_HINTS.stream().filter(h -> h.matches(a, label)).findFirst()
                         .ifPresent(h -> notices.add(EtaxIssue.of(Code.DETAIL_TYPE_MISSING, h.form(), a.getCode(),
                                 a.getName(), amount.toPlainString())));
             }
@@ -436,7 +461,7 @@ public class GlEtaxDetailService {
 
     // ---- 人が入れる値 ----
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void saveRow(Long periodId, DetailRowRequest request) {
         GlPeriod period = locked(periodId);
         HoiForm form = forms(period.getEndDate()).get(request.getFormCode());
@@ -464,6 +489,7 @@ public class GlEtaxDetailService {
             row = own(period, request.getId());
         }
         boolean insert = row == null;
+        Map<Integer, String> saved = insert ? Map.of() : values(row);
         if (insert) {
             row = new GlEtaxFormRow();
             row.setTenantId(period.getTenantId());
@@ -478,7 +504,8 @@ public class GlEtaxDetailService {
                 || !Objects.equals(row.getSourceKey(), key)) {
             throw BusinessException.of(400, "error.gl.etax.rowInvalid");
         }
-        row.setValuesJson(json(clean(section, rule, key != null, request.getValues())));
+        row.setValuesJson(json(clean(section, rule, key != null, request.getValues(), saved,
+                shown(period, form, section, key, request.getId()))));
         row.setAlwaysList(key != null && request.isAlways() ? 1 : 0);
         row.setRouteSection(route);
         row.setUpdatedBy(scopeService.currentUserId());
@@ -502,35 +529,71 @@ public class GlEtaxDetailService {
                 : "15-1".equals(rule.section()) ? List.of("15-1") : List.of();
     }
 
-    /** 知らない項番と、人が変えられない帳簿の額を除く。長すぎる値は検査で知らせるため、ここでは切らない。 */
+    /** 保存する前に画面に出ている、その行の値（項番ごと）。まだ無い行は null。 */
+    private Map<Integer, String> shown(GlPeriod period, HoiForm form, HoiForm.Section section, String key, Long rowId) {
+        if (key == null && rowId == null) {
+            return null;
+        }
+        List<GlAccount> targets = accountMapper.selectList(new LambdaQueryWrapper<GlAccount>()
+                .eq(GlAccount::getTenantId, period.getTenantId())
+                .eq(GlAccount::getLegalEntityId, period.getLegalEntityId())
+                .likeRight(GlAccount::getDetailStatementType, form.code()));
+        List<Account> list = targets.stream().map(a -> new Account(a.getCode(), a.getName(), a.getDetailStatementType(),
+                BigDecimal.ZERO, BigDecimal.ZERO)).toList();
+        List<Input> inputs = rows(period).stream().filter(r -> r.getFormCode().equals(form.code())).map(this::input).toList();
+        return HoiBuilder.build(form, list, balances(period, targets), inputs, period.getStartDate(), period.getEndDate())
+                .sections().stream().filter(s -> s.section().code().equals(section.code())).flatMap(s -> s.rows().stream())
+                .filter(r -> key != null ? key.equals(r.sourceKey()) : rowId.equals(r.id())).findFirst().map(r -> {
+                    Map<Integer, String> values = new HashMap<>();
+                    for (int i = 0; i < r.values().size(); i++) {
+                        values.put(section.columns().get(i).getColumnNo(), r.values().get(i));
+                    }
+                    return values;
+                }).orElse(null);
+    }
+
+    /**
+     * 人が変えた列だけを残す。帳簿・マスタからの初期値を空にしたときは、空の値を残して初期値が戻らないようにする。
+     * 知らない項番と、人が変えられない帳簿の額は除く。長すぎる値は検査で知らせるため、ここでは切らない。
+     *
+     * @param saved 今まで保存していた値
+     * @param shown 画面に出ていた値。行がまだ無いときは null
+     */
     private static Map<Integer, String> clean(HoiForm.Section section, SectionRule rule, boolean supplement,
-                                              Map<Integer, String> values) {
+                                              Map<Integer, String> values, Map<Integer, String> saved,
+                                              Map<Integer, String> shown) {
         Map<Integer, String> result = new TreeMap<>();
         for (EtaxFormColumn c : section.columns()) {
             String value = values == null ? null : values.get(c.getColumnNo());
-            if (c.getColumnNo() <= 2 || value == null || value.isBlank()
+            if (c.getColumnNo() <= 2 || value == null || (shown == null && value.isBlank())
                     || (supplement && c.getColumnName().equals(rule.amount()))) {
                 continue;
             }
             if (value.length() > VALUE_MAX) {
                 throw BusinessException.of(400, "error.gl.etax.rowInvalid");
             }
-            result.put(c.getColumnNo(), value.strip());
+            if (shown != null && HoiValues.normalize(c, value).equals(shown.get(c.getColumnNo()))) {
+                if (saved.containsKey(c.getColumnNo())) {
+                    result.put(c.getColumnNo(), saved.get(c.getColumnNo()));
+                }
+            } else {
+                result.put(c.getColumnNo(), value.strip());
+            }
         }
         return result;
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void deleteRow(Long periodId, Long rowId) {
         GlPeriod period = locked(periodId);
         rowMapper.deleteById(own(period, rowId).getId());
     }
 
     /**
-     * 前の期に入れた値を写す。今の期に値がある区分は変えない。額・支払の年月は期ごとに違うため写さない
+     * 前の期に入れた値を写す。今の期に値がある区分は変えない。額・支払の年月・摘要は期ごとに違うため写さない
      * （役員給与の額だけは写し、役員報酬の科目と合わなければ検査で止まる）。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public int copyPrevious(Long periodId) {
         GlPeriod period = locked(periodId);
         GlPeriod previous = periodMapper.selectOne(new LambdaQueryWrapper<GlPeriod>()
@@ -553,6 +616,10 @@ public class GlEtaxDetailService {
             Map<Integer, String> values = values(old);
             section.columns().stream().filter(c -> perPeriod(section.code(), c))
                     .forEach(c -> values.remove(c.getColumnNo()));
+            if (old.getSourceKey() != null && values.isEmpty() && !Integer.valueOf(1).equals(old.getAlwaysList())
+                    && old.getRouteSection() == null) {
+                continue;
+            }
             GlEtaxFormRow row = new GlEtaxFormRow();
             row.setTenantId(period.getTenantId());
             row.setLegalEntityId(period.getLegalEntityId());
@@ -575,6 +642,10 @@ public class GlEtaxDetailService {
     private static boolean perPeriod(String section, EtaxFormColumn c) {
         if ("AMOUNT".equals(c.getDataType())) {
             return !List.of("14-1", "14-2").contains(section);
+        }
+        // 取引の内容は期ごとに違う。写すと、今の期の帳簿の摘要を前の期の文で隠してしまう
+        if (MEMO_COLUMNS.contains(c.getColumnName())) {
+            return true;
         }
         return List.of("ERA", "YEAR", "MONTH", "DAY").contains(c.getDataType())
                 && !c.getColumnName().startsWith("契約期間");
@@ -656,6 +727,10 @@ public class GlEtaxDetailService {
         return period;
     }
 
+    /**
+     * 期の行をlockする。lockを待つ間にほかの人が足した行を後の読取りで見るため、呼ぶ側は READ COMMITTED で動かす
+     * （既定の REPEATABLE READ では、lockの前の読取りの時点の行しか見えず、同じ行を二重に作る）。
+     */
     private GlPeriod locked(Long id) {
         GlPeriod period = period(id);
         return periodMapper.selectByIdForUpdate(period.getId(), period.getTenantId());
