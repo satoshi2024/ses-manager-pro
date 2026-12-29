@@ -53,4 +53,9 @@ public class GlPageController {
     public String closing() {
         return "general-ledger/closing";
     }
+
+    @GetMapping("/documents")
+    public String documents() {
+        return "general-ledger/documents";
+    }
 }

@@ -103,6 +103,10 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.ScopeVersionRegistry scopeVersionRegistry;
 
+    /** 帳簿に関わる変更前後の記録（#1579）。会計帳簿のスイッチが OFF なら何もしない。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBusinessMasterHistoryRecorder masterHistoryRecorder;
+
     /**
      * 可視範囲が変わったことをキャッシュ層へ知らせる。
      *
@@ -142,6 +146,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
             recordRelation(entity.getId(), entity.getParentId(), entity.getStatus(), entity.getValidFrom());
             advanceOrganizations(lockedOrganizations.keySet());
             markScopeChanged();
+            if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+                masterHistoryRecorder.organization(null, entity);
+            }
         }
         return saved;
     }
@@ -194,6 +201,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
             advanceOrganizations(lockedOrganizations.keySet());
         }
         markScopeChanged();
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.organization(current, baseMapper.selectById(entity.getId()));
+        }
         return true;
     }
 
@@ -252,6 +262,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                 throw BusinessException.of(409, "error.organization.versionConflict");
             }
             changed = true;
+            if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+                masterHistoryRecorder.organization(locked, baseMapper.selectById(locked.getId()));
+            }
         }
         if (changed) {
             markScopeChanged();
@@ -696,6 +709,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         boolean removed = super.removeById(id);
         if (removed) {
             advanceOrganizations(lockedOrganizations.keySet());
+            if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+                masterHistoryRecorder.organization(lockedOrganizations.get(organizationId), null);
+            }
         }
         return removed;
     }

@@ -59,6 +59,7 @@
                         <option value="BP_ORDER" th:text="#{document.type.bpOrder}">注文書 (BP向け)</option>
                         <option value="BP_ORDER_ACK" th:text="#{document.type.bpOrderAck}">注文請書 (BP受領)</option>
                         <option value="ISSUER_IMAGE" th:text="#{document.type.issuerImage}">発行法人ロゴ・角印画像</option>
+                        <option value="GL_PERIOD_ARCHIVE" th:text="#{document.type.glPeriodArchive}" th:if="${generalLedgerEnabled}">会計帳簿の期別保存ZIP</option>
                     </select>
                 </div>
                 <div class="col-md-3">

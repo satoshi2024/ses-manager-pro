@@ -722,7 +722,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         // 保存期限未経過の文書は廃棄申請できない（#791）。廃棄候補の定義
         // （retention_until <= 当日）と揃え、期限日当日は申請可とする。
-        if (doc.getRetentionUntil().isAfter(LocalDate.now())) {
+        if (doc.getRetentionUntil().isAfter(today())) {
             throw BusinessException.of(400, "error.document.retentionNotExpired");
         }
         if (!List.of("CONFIRMED", "AMENDED", "CANCELLED").contains(doc.getStatus())) {
@@ -744,6 +744,14 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         recordAccessLog(documentId, null, "DISPOSE_REQUEST");
         log.info("[文書台帳] 廃棄申請: documentId={} requestedBy={}", documentId, currentUserId);
         return req;
+    }
+
+    /** 保存期限の判定に使う時計。直接生成する試験では未配線で、その場合は system の時計を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock;
+
+    private LocalDate today() {
+        return clock == null ? LocalDate.now() : LocalDate.now(clock);
     }
 
     private void assertAdminUser() {
@@ -828,7 +836,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (doc.getRetentionUntil() == null) {
             throw BusinessException.of(400, "error.document.retentionUndetermined");
         }
-        if (doc.getRetentionUntil().isAfter(LocalDate.now())) {
+        if (doc.getRetentionUntil().isAfter(today())) {
             throw BusinessException.of(400, "error.document.retentionNotExpired");
         }
 
@@ -1611,7 +1619,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     ? com.ses.common.enums.FileKind.CONTRACT_PDF
                     : "ISSUER_IMAGE".equals(documentType)
                             ? com.ses.common.enums.FileKind.PHOTO
-                            : com.ses.common.enums.FileKind.SKILL_SHEET;
+                            : "GL_PERIOD_ARCHIVE".equals(documentType)
+                                    ? com.ses.common.enums.FileKind.GL_EVIDENCE
+                                    : com.ses.common.enums.FileKind.SKILL_SHEET;
             return scanner.scan(path, kind);
         } catch (Exception e) {
             log.warn("[文書台帳] スキャン実行中例外: exceptionClass={} detail={}",
@@ -1904,6 +1914,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             Map.entry("BP_ORDER", "bpOrder"),
             Map.entry("BP_ORDER_ACK", "bpOrderAck"),
             Map.entry("ISSUER_IMAGE", "issuerImage"),
+            Map.entry("GL_PERIOD_ARCHIVE", "glPeriodArchive"),
             Map.entry("HIRING_TREATMENT_STATEMENT", "hiringTreatmentStatement"),
             Map.entry("DISPATCH_TREATMENT_STATEMENT", "dispatchTreatmentStatement"),
             Map.entry("LABOR_AGREEMENT", "laborAgreement"),

@@ -188,7 +188,7 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"ISSUER_IMAGE, ISSUER_PROFILE", "CERTIFICATION_EVIDENCE, CERTIFICATION_RECORD", "MANAGEMENT_REPORT,"})
+    @CsvSource({"ISSUER_IMAGE, ISSUER_PROFILE", "CERTIFICATION_EVIDENCE, CERTIFICATION_RECORD", "MANAGEMENT_REPORT,", "GL_PERIOD_ARCHIVE,"})
     void 専用の画面で開く文書は管理者以外の一覧に出さない(String documentType, String targetType) throws Exception {
         Long id = document(documentType, targetType, targetType == null ? null : 1L);
         for (String role : List.of("営業", "HR", "マネージャー")) {

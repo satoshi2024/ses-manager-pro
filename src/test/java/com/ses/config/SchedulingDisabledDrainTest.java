@@ -168,6 +168,8 @@ class SchedulingDisabledDrainTest {
                     + "同じticketは1回だけで、同時の起動も一意のkeyで1つになる）。周期の実行は無い",
             // RB-QUIESCE BWQ-003: 静止応答の起動と停止の hook（design.md §6.8・§6.11）。登録・有効な要求の読取り・startup permit の
             // 取得は SmartInitializingSingleton（port を開く前）、破棄は DisposableBean（状態機械の thread を止める）で行う
+            "com.ses.service.gl.audit.GlAuditExportService#onPeriodFinalized:EventListener",
+            "期の確定のcommit後に、確定した人のrequest threadで帳簿一式を文書台帳へ登録する（起動時には動かない）。uploadsの変更は登録側のassertが止め、画面からやり直せる",
             "com.ses.backup.quiesce.BackupQuiesceResponder#onApplicationReady:EventListener",
             "ApplicationReadyEvent。instance を RUNNING にし（次の heartbeat で書く）、起動の startup permit を返す",
             "com.ses.backup.quiesce.BackupQuiesceResponder#onContextClosed:EventListener",

@@ -84,6 +84,7 @@ class GeneralLedgerMySqlTest {
     @Autowired private GlAutoPostingService autoPostingService;
     @Autowired private GlPeriodClosingService closingService;
     @Autowired private GlYearEndService yearEndService;
+    @Autowired private com.ses.service.gl.audit.GlAuditExportService auditExportService;
     @Autowired private MonthlyClosingService monthlyClosingService;
     @Autowired private MonthlyClosingMapper monthlyClosingMapper;
     @Autowired private GlPeriodMonthMapper periodMonthMapper;
@@ -644,6 +645,117 @@ class GeneralLedgerMySqlTest {
 
         StatementsBundleView v2 = yearEndService.finalizeAndCarryForward(fin);
         assertThat(v2.getVersionNo()).isEqualTo(2);
+    }
+
+    @Test
+    void stage5_期の確定がcommitされると帳簿一式が文書台帳へ保存され再確定で新しい保存ができる() throws Exception {
+        Long entity = 9203L;
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, 'GL-M3', 'MySQL保存テスト法人', '事業部', '2020-01-01', '有効', 0)", entity);
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(entity);
+        s.setEffectiveFrom(LocalDate.of(2027, 2, 1));
+        s.setBookkeepingStartDate(LocalDate.of(2027, 2, 1));
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod("EXCLUSIVE");
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setNormalBusinessCycleMonths(2);
+        foundationService.saveSetting(s);
+        foundationService.initializeDefaultAccounts(entity);
+        PeriodSaveRequest pReq = new PeriodSaveRequest();
+        pReq.setLegalEntityId(entity);
+        pReq.setPeriodNumber(1);
+        pReq.setName("第1期");
+        pReq.setStartDate(LocalDate.of(2027, 2, 1));
+        pReq.setEndDate(LocalDate.of(2027, 2, 28));
+        Long periodId = foundationService.createPeriod(pReq).getId();
+        Map<String, AccountView> ac = foundationService.listAccounts(entity, true).stream()
+                .collect(Collectors.toMap(AccountView::getCode, a -> a));
+        DraftSaveRequest dr = new DraftSaveRequest();
+        dr.setLegalEntityId(entity);
+        dr.setTransactionDate(LocalDate.of(2027, 2, 15));
+        dr.setEntryType("NORMAL");
+        dr.setSummary("MySQL保存売上");
+        LineRequest d = new LineRequest();
+        d.setSide("DEBIT");
+        d.setAccountId(ac.get("1120").getId());
+        d.setAmount(new BigDecimal("70000"));
+        LineRequest c = new LineRequest();
+        c.setSide("CREDIT");
+        c.setAccountId(ac.get("4110").getId());
+        c.setAmount(new BigDecimal("70000"));
+        c.setTaxCode("OUT_OF_SCOPE");
+        dr.setLines(List.of(d, c));
+        entryService.postDirect(dr);
+        MonthlyClosing biz = new MonthlyClosing();
+        biz.setTenantId("default");
+        biz.setWorkMonth("2027-02");
+        biz.setConfirmedBy(1L);
+        biz.setConfirmedAt(LocalDateTime.now());
+        biz.setVersion(0);
+        monthlyClosingMapper.insert(biz);
+        MonthCloseRequest mc = new MonthCloseRequest();
+        mc.setLegalEntityId(entity);
+        mc.setWorkMonth("2027-02");
+        closingService.closeMonth(mc);
+
+        FinalizePeriodRequest fin = new FinalizePeriodRequest();
+        fin.setLegalEntityId(entity);
+        fin.setPeriodId(periodId);
+        fin.setReason("MySQL保存テスト確定");
+        yearEndService.finalizeAndCarryForward(fin);
+
+        var first = auditExportService.overview(entity).getPeriods().get(0).getArchive();
+        assertThat(first).as("確定のcommitの後に自動で保存される").isNotNull();
+        // 売上70,000と、損益振替70,000
+        assertThat(first.getEntryCount()).isEqualTo(2);
+        assertThat(first.getTotalDebit()).isEqualByComparingTo("140000");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT CONCAT(document_type, '/', status, '/', retention_until, '/', legal_entity_id) FROM t_document WHERE id = ?",
+                String.class, first.getDocumentId()))
+                .startsWith("GL_PERIOD_ARCHIVE/CONFIRMED/").endsWith("/" + entity);
+        java.time.LocalDate retentionUntil = jdbcTemplate.queryForObject(
+                "SELECT retention_until FROM t_document WHERE id = ?", java.time.LocalDate.class, first.getDocumentId());
+        assertThat(retentionUntil).isAfterOrEqualTo(LocalDate.of(2037, 5, 1));
+        byte[] zip;
+        try (var in = auditExportService.openArchive(auditExportService.requireArchive(first.getId()))) {
+            zip = in.readAllBytes();
+        }
+        assertThat(java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(zip))).isEqualTo(first.getFileSha256());
+        // 同じ確定の保存は1つだけ
+        assertThat(auditExportService.archive(periodId).getId()).isEqualTo(first.getId());
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE t_gl_audit_export SET entry_count = 0 WHERE id = ?", first.getId()))
+                .hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbcTemplate.update("DELETE FROM t_gl_audit_export WHERE id = ?", first.getId()))
+                .hasMessageContaining("append-only");
+
+        // 再開して確定し直すと、前の保存を残したまま新しい保存ができる
+        closingService.reopenPeriod(periodId, "MySQL保存テスト再開");
+        assertThat(auditExportService.overview(entity).getPeriods()).isEmpty();
+        yearEndService.finalizeAndCarryForward(fin);
+        var second = auditExportService.overview(entity).getPeriods().get(0).getArchive();
+        assertThat(second.getId()).isNotEqualTo(first.getId());
+        assertThat(second.getDocumentId()).isNotEqualTo(first.getDocumentId());
+        assertThat(auditExportService.overview(entity).getExports()).hasSize(2);
+    }
+
+    @Test
+    void stage5_マスタ履歴のV295で足した対象を保存でき知らない対象は拒否する() {
+        for (String type : List.of("CUSTOMER", "BP_COMPANY", "LEGAL_ENTITY", "ISSUER_BANK_ACCOUNT", "BP_BANK_ACCOUNT",
+                "FIXED_ASSET", "TEMPLATE")) {
+            assertThat(insertHistory(type)).as(type).isEqualTo(1);
+        }
+        assertThatThrownBy(() -> insertHistory("UNKNOWN")).hasMessageContaining("chk_gl_master_history_type");
+    }
+
+    private int insertHistory(String type) {
+        return jdbcTemplate.update("INSERT INTO m_gl_master_history (tenant_id, legal_entity_id, master_type, master_id, "
+                + "operation, after_json, changed_at) VALUES ('default', NULL, ?, 1, 'CREATE', '{}', NOW(3))", type);
     }
 
     private DraftSaveRequest req(LocalDate date, String summary, String amount) {

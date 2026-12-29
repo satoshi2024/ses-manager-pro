@@ -88,11 +88,11 @@ public class LinkedDocumentAccess {
     }
 
     /**
-     * 台帳では管理者以外に見せない種別。発行元の画像は設定画面、管理レポートは配布の画面、資格証憑は資格の画面が
-     * それぞれ専用の経路で開く。
+     * 台帳では管理者以外に見せない種別。発行元の画像は設定画面、管理レポートは配布の画面、資格証憑は資格の画面、
+     * 会計帳簿の期別保存ZIPは「会計帳簿 → 書類・調査用出力」（法人の範囲と会計の閲覧権限を確かめる）が、それぞれ専用の経路で開く。
      */
     private static final Set<String> DEDICATED_ROUTE_TYPES =
-            Set.of("ISSUER_IMAGE", "MANAGEMENT_REPORT", "CERTIFICATION_EVIDENCE");
+            Set.of("ISSUER_IMAGE", "MANAGEMENT_REPORT", "CERTIFICATION_EVIDENCE", "GL_PERIOD_ARCHIVE");
     /** 台帳の規則を持たず、上の種別として一覧から隠す紐付け先。 */
     private static final Set<String> DEDICATED_ROUTE_TARGETS = Set.of("ISSUER_PROFILE", "CERTIFICATION_RECORD");
 

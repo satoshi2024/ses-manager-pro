@@ -988,3 +988,40 @@ CREATE TABLE IF NOT EXISTS t_gl_carry_forward (
     version          INT          NOT NULL DEFAULT 0,
     UNIQUE (tenant_id, legal_entity_id, from_period_id)
 );
+
+-- V295（#1579）: 調査用ZIPの出力・期ごとの保存の記録（追記専用）
+CREATE TABLE IF NOT EXISTS t_gl_audit_export (
+    id                BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id         VARCHAR(100)  NOT NULL,
+    legal_entity_id   BIGINT        NOT NULL,
+    export_kind       VARCHAR(20)   NOT NULL,
+    period_id         BIGINT        NULL,
+    finalize_event_id BIGINT        NULL,
+    date_from         DATE          NOT NULL,
+    date_to           DATE          NOT NULL,
+    file_name         VARCHAR(255)  NOT NULL,
+    file_sha256       CHAR(64)      NOT NULL,
+    file_size         BIGINT        NOT NULL,
+    entry_count       BIGINT        NOT NULL,
+    line_count        BIGINT        NOT NULL,
+    total_debit       DECIMAL(18,0) NOT NULL,
+    total_credit      DECIMAL(18,0) NOT NULL,
+    document_id       BIGINT        NULL,
+    manual_version    VARCHAR(20)   NOT NULL,
+    exported_by       BIGINT        NULL,
+    exported_by_name  VARCHAR(100)  NULL,
+    exported_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, finalize_event_id)
+);
+
+-- V295（#1579）: 期ごとの帳簿ZIPの文書種別と catalog 行
+INSERT INTO m_document_type (code, name, direction, retention_years, retention_start_rule, legal_hold_supported)
+SELECT 'GL_PERIOD_ARCHIVE', '会計帳簿の期別保存ZIP', 'INTERNAL', 10, 'TRANSACTION_DATE', 1
+WHERE NOT EXISTS (SELECT 1 FROM m_document_type WHERE code = 'GL_PERIOD_ARCHIVE');
+INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
+                                subject_attribution, inventory_ref)
+SELECT t.tenant_id, 'DOCUMENT:GL_PERIOD_ARCHIVE', 'FILE_OBJECT', 't_document_version.storage_key', 'document-file',
+       'NOT_ATTRIBUTABLE', 'pii-inventory.md#DB-017'
+FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
+                  WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'DOCUMENT:GL_PERIOD_ARCHIVE');

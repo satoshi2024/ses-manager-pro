@@ -431,6 +431,9 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         return finalizePeriodStatusOnly(periodId, reason);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod finalizePeriodStatusOnly(Long periodId, String reason) {
@@ -467,6 +470,11 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         periodMapper.updateById(locked);
         recordEvent(tenantId, entityId, locked.getId(), null,
                 "PERIOD_FINALIZE", fromStatus, "FINALIZED", reason);
+        // commitした後に、期の帳簿一式を文書台帳へ保存する（#1579）。
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(
+                    new com.ses.service.gl.audit.GlAuditExportService.PeriodFinalizedEvent(locked.getId()));
+        }
         return locked;
     }
 

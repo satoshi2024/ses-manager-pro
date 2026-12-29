@@ -163,6 +163,71 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    /** 変更前後のJSONから、変わった項目だけを「項目: 前 → 後」で出す。 */
+    function historyDiff(h) {
+        const labels = {
+            companyName: SES.i18n.t('gl.historyField.name', '名称'), legalName: SES.i18n.t('gl.historyField.name', '名称'), name: SES.i18n.t('gl.historyField.name', '名称'),
+            companyNameKana: SES.i18n.t('gl.historyField.kana', 'カナ'), nameKana: SES.i18n.t('gl.historyField.kana', 'カナ'),
+            address: SES.i18n.t('gl.historyField.address', '住所'), addressLine1: SES.i18n.t('gl.historyField.address', '住所'),
+            addressLine2: SES.i18n.t('gl.historyField.address2', '住所2'),
+            postalCode: SES.i18n.t('gl.historyField.postalCode', '郵便番号'),
+            corporateNumber: SES.i18n.t('gl.historyField.corporateNumber', '法人番号'),
+            registrationNumber: SES.i18n.t('gl.historyField.registrationNumber', '登録番号'), invoiceRegistrationNumber: SES.i18n.t('gl.historyField.registrationNumber', '登録番号'),
+            invoiceRegDate: SES.i18n.t('gl.historyField.registrationDate', '登録日'),
+            invoiceCancelDate: SES.i18n.t('gl.historyField.cancelDate', '取消日'),
+            bankName: SES.i18n.t('gl.historyField.bankName', '銀行'), bankNameOverride: SES.i18n.t('gl.historyField.bankName', '銀行'),
+            branchName: SES.i18n.t('gl.historyField.branchName', '支店'), branchNameOverride: SES.i18n.t('gl.historyField.branchName', '支店'),
+            branchNumber: SES.i18n.t('gl.historyField.branchNumber', '支店番号'),
+            accountType: SES.i18n.t('gl.historyField.accountType', '口座種別'), accountTypeOverride: SES.i18n.t('gl.historyField.accountType', '口座種別'),
+            accountNumber: SES.i18n.t('gl.historyField.accountNumber', '口座番号'), accountNumberOverride: SES.i18n.t('gl.historyField.accountNumber', '口座番号'), maskedLabel: SES.i18n.t('gl.historyField.accountNumber', '口座番号'),
+            accountHolder: SES.i18n.t('gl.historyField.accountHolder', '口座名義'), accountHolderKana: SES.i18n.t('gl.historyField.accountHolder', '口座名義'), accountHolderKanaOverride: SES.i18n.t('gl.historyField.accountHolder', '口座名義'),
+            assetCode: SES.i18n.t('gl.historyField.assetCode', '管理番号'),
+            entityType: SES.i18n.t('gl.historyField.entityType', '事業者の種別'),
+            depreciationTreatment: SES.i18n.t('gl.historyField.depreciationTreatment', '償却の扱い'),
+            depreciationMethod: SES.i18n.t('gl.historyField.depreciationMethod', '償却方法'),
+            assetKind: SES.i18n.t('gl.historyField.assetKind', '資産区分'),
+            source: SES.i18n.t('gl.historyField.source', '登録元'),
+            legalEntityId: SES.i18n.t('gl.historyField.legalEntityId', '法人の番号'),
+            bpCompanyId: SES.i18n.t('gl.historyField.bpCompanyId', 'BP会社の番号'),
+            defaultFlag: SES.i18n.t('gl.historyField.defaultFlag', '既定の口座'),
+            depositSource: SES.i18n.t('gl.historyField.depositSource', '入金の取込方法'),
+            disposalType: SES.i18n.t('gl.historyField.disposalType', '除却・売却の種別'),
+            salePriceExclTax: SES.i18n.t('gl.historyField.salePrice', '売却価額（税抜）'),
+            deleted: SES.i18n.t('gl.historyField.deleted', '削除'),
+            assetCategory: SES.i18n.t('gl.historyField.assetCategory', '細分類'),
+            acquisitionDate: SES.i18n.t('gl.historyField.acquisitionDate', '取得日'),
+            inServiceDate: SES.i18n.t('gl.historyField.inServiceDate', '供用日'),
+            acquisitionCost: SES.i18n.t('gl.historyField.acquisitionCost', '取得価額'),
+            usefulLifeYears: SES.i18n.t('gl.historyField.usefulLifeYears', '耐用年数'),
+            location: SES.i18n.t('gl.historyField.location', '設置場所'),
+            disposalDate: SES.i18n.t('gl.historyField.disposalDate', '除却・売却日'),
+            status: SES.i18n.t('gl.historyField.status', '状態'), approvalStatus: SES.i18n.t('gl.historyField.status', '状態'),
+            validFrom: SES.i18n.t('gl.historyField.validFrom', '適用の始まり'), effectiveFrom: SES.i18n.t('gl.historyField.validFrom', '適用の始まり'),
+            validTo: SES.i18n.t('gl.historyField.validTo', '適用の終わり'), effectiveTo: SES.i18n.t('gl.historyField.validTo', '適用の終わり')
+        };
+        function parse(json) {
+            try {
+                return JSON.parse(json || '{}') || {};
+            } catch (e) {
+                return {};
+            }
+        }
+        function shown(v) {
+            return v === null || v === undefined || v === '' ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+        }
+        const before = parse(h.beforeJson);
+        const after = parse(h.afterJson);
+        return Object.keys(Object.assign({}, before, after)).filter(function (key) {
+            return shown(before[key]) !== shown(after[key]);
+        }).map(function (key) {
+            return GL.esc((labels[key] || key) + ': ' + shown(before[key]) + ' → ' + shown(after[key]));
+        }).join('<br>') || '—';
+    }
+
+    function historyTypeLabel(type) {
+        return $('#glHistoryType option').filter(function () { return this.value === type; }).text() || type;
+    }
+
     function loadHistory() {
         const type = $('#glHistoryType').val() || '';
         const url = '/api/general-ledger/master-history?legalEntityId=' + entityId + (type ? '&masterType=' + encodeURIComponent(type) : '');
@@ -174,10 +239,10 @@ $(function () {
             }
             list.forEach(function (h) {
                 $b.append('<tr><td class="small text-nowrap">' + GL.esc((h.changedAt || '').replace('T', ' ').slice(0, 19)) + '</td>'
-                    + '<td>' + GL.esc(h.masterType) + '</td><td>' + GL.esc(h.operation) + '</td>'
+                    + '<td>' + GL.esc(historyTypeLabel(h.masterType)) + '</td><td>' + GL.esc(h.operation) + '</td>'
                     + '<td>' + GL.esc(h.changedByName || '') + '</td><td>' + GL.esc(h.reason || '') + '</td>'
-                    + '<td class="small" style="max-width:320px;word-break:break-all;">'
-                    + GL.esc((h.beforeJson || '—').slice(0, 120)) + ' → ' + GL.esc((h.afterJson || '').slice(0, 120)) + '</td></tr>');
+                    + '<td class="small" style="max-width:480px;word-break:break-all;">'
+                    + historyDiff(h) + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }

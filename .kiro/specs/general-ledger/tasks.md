@@ -74,3 +74,17 @@
   - [x] `GlBookMapper` 繰越仕訳除外・`provisionalOpening`・`taxCode` ドリルダウン
   - [x] 画面 `/general-ledger/year-end` + 設定画面 `outsourcingDisplaySection` + 4言語メッセージ
   - [x] 単体・H2・実MySQL・グローバルガード・実ブラウザ確認（単体・H2・実MySQL・グローバルガード全通過。実ブラウザは決算整理〜決算書・4等式・消費税集計・版保存・仮繰越まで確認済。期確定の本実行はdevシードの月次締め前提により409ガード動作を確認、確定→繰越→再開v2はH2・実MySQLで検証済）
+
+---
+
+# 会計帳簿（段5）タスク一覧
+
+- [x] `#1579` (`AC-15`) 電子帳簿保存
+  - [x] V295（履歴の対象の追加・`t_gl_audit_export`・文書種別 `GL_PERIOD_ARCHIVE`）と H2 schema
+  - [x] 4つの書類と要件の表（画面・PDF）
+  - [x] 調査用ZIPと期の確定の後の自動保存
+  - [x] マスタ履歴・固定資産台帳の訂正の履歴
+  - [x] 削除の拒否と、削除する所の台帳test
+  - [x] 10年の保存期間（時計を進めるtest）
+  - [x] 年1回の復元の確認の手順（事務処理の手続7章）
+  - [x] 書類に書いたことを画面で1つずつ確認（`docs/accounting/verification.md`）

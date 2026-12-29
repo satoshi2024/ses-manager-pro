@@ -59,6 +59,20 @@ public interface GlEntryMapper extends AppendOnlyMapper<GlEntry> {
     List<Long> selectReversedTargetIdsForUpdate(@Param("tenantId") String tenantId,
                                                 @Param("targetIds") List<Long> targetIds);
 
+    /** 業務データに紐付く、取消仕訳でなく取り消されてもいない確定仕訳の件数（業務の行の削除ガード用）。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry e WHERE e.tenant_id = #{tenantId} "
+            + "AND e.source_type = #{sourceType} AND e.source_id = #{sourceId} AND e.entry_type <> 'REVERSAL' "
+            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.reversed_target_id = e.id)")
+    long countLiveBySource(@Param("tenantId") String tenantId, @Param("sourceType") String sourceType,
+                           @Param("sourceId") Long sourceId);
+
+    /** {@link #countLiveBySource} と同じ数え方で、source_event が一致するもの。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry e WHERE e.tenant_id = #{tenantId} "
+            + "AND e.source_type = #{sourceType} AND e.source_event = #{sourceEvent} AND e.entry_type <> 'REVERSAL' "
+            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.reversed_target_id = e.id)")
+    long countLiveBySourceEvent(@Param("tenantId") String tenantId, @Param("sourceType") String sourceType,
+                                @Param("sourceEvent") String sourceEvent);
+
     /** 指定期内の確定仕訳件数（期の日付変更ガード用）。 */
     @Select("SELECT COUNT(*) FROM t_gl_entry WHERE tenant_id = #{tenantId} AND period_id = #{periodId}")
     long countByPeriod(@Param("tenantId") String tenantId, @Param("periodId") Long periodId);

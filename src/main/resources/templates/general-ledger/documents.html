@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.documents.title}">書類・調査用出力</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.documents.title}">書類・調査用出力</h4>
+            <div class="text-muted small" th:text="#{gl.documents.subtitle}">電子帳簿保存法で備える書類、税務調査で渡すZIP、期ごとの保存</div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.documents.list}">備え付けの書類</div>
+        <div class="card-body table-responsive p-0">
+            <table class="table table-sm table-hover mb-0 align-middle">
+                <thead><tr>
+                    <th th:text="#{gl.documents.name}">書類</th>
+                    <th th:text="#{gl.documents.version}">版</th>
+                    <th th:text="#{gl.documents.date}">日付</th>
+                    <th th:text="#{common.actions}">操作</th>
+                </tr></thead>
+                <tbody id="glDocumentsBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.audit.export}">税務調査のための出力</div>
+        <div class="card-body">
+            <p class="small text-muted mb-2" th:text="#{gl.audit.export.help}">取引日の範囲を選ぶと、仕訳帳・元帳・補助簿・試算表・固定資産台帳・決算書・マスタと履歴・業務データ・書類を1つのZIPにします。出した人と日時を残します。</p>
+            <form id="glAuditExportForm" class="d-flex flex-wrap align-items-end gap-2">
+                <div>
+                    <label for="glAuditFrom" class="form-label small mb-1" th:text="#{gl.audit.from}">取引日（始まり）</label>
+                    <input type="date" id="glAuditFrom" class="form-control form-control-sm" required>
+                </div>
+                <div>
+                    <label for="glAuditTo" class="form-label small mb-1" th:text="#{gl.audit.to}">取引日（終わり）</label>
+                    <input type="date" id="glAuditTo" class="form-control form-control-sm" required>
+                </div>
+                <button type="submit" class="btn btn-sm btn-primary" id="btnGlAuditExport" th:text="#{gl.audit.download}">ZIPを出力</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.audit.periods}">確定した期の保存</div>
+        <div class="card-body table-responsive p-0">
+            <table class="table table-sm table-hover mb-0 align-middle">
+                <thead><tr>
+                    <th th:text="#{gl.closing.period}">会計期間</th>
+                    <th th:text="#{gl.audit.finalizedAt}">確定日時</th>
+                    <th th:text="#{gl.audit.archive}">保存</th>
+                    <th th:text="#{gl.audit.disposableFrom}">この日まで廃棄できない</th>
+                    <th th:text="#{common.actions}">操作</th>
+                </tr></thead>
+                <tbody id="glArchivePeriodsBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header fw-bold" th:text="#{gl.audit.log}">出力の記録（追記専用）</div>
+        <div class="card-body table-responsive p-0">
+            <table class="table table-sm table-hover mb-0 align-middle">
+                <thead><tr>
+                    <th th:text="#{gl.history.changedAt}">日時</th>
+                    <th th:text="#{gl.history.actor}">実行者</th>
+                    <th th:text="#{gl.history.type}">種別</th>
+                    <th th:text="#{gl.audit.range}">取引日</th>
+                    <th class="text-end" th:text="#{gl.audit.entryCount}">仕訳の件数</th>
+                    <th class="text-end" th:text="#{gl.audit.total}">借方合計</th>
+                    <th>SHA-256</th>
+                </tr></thead>
+                <tbody id="glAuditLogBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="modal fade" id="glDocumentModal" tabindex="-1" aria-labelledby="glDocumentModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="glDocumentModalTitle"></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body" id="glDocumentModalBody"></div>
+            </div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/lib/marked/marked.min.js}"></script>
+    <script th:src="@{/lib/dompurify/purify.min.js}"></script>
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-documents.js}"></script>
+</div>
+</body>
+</html>

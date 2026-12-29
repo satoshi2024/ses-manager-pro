@@ -84,6 +84,8 @@ class GlYearEndClosingH2IntegrationTest {
 
     @BeforeEach
     void setupAuth() {
+        // 先に走ったtestがcommitした業務の締めの行に左右されないようにする（このtestのtransactionと一緒に戻る）。
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default'");
         loginAs(1L, "管理者");
     }
 

@@ -64,6 +64,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/general-ledger/fixed-assets", "/general-ledger/fixed-assets"),
             new NavRoute("/general-ledger/year-end", "/general-ledger/year-end"),
             new NavRoute("/general-ledger/closing", "/general-ledger/closing"),
+            new NavRoute("/general-ledger/documents", "/general-ledger/documents"),
             new NavRoute("/general-ledger", "/general-ledger/entries"),
             new NavRoute("/ai/evaluation", "/ai/evaluation"),
             new NavRoute("/ai/matching", "/ai/matching"),

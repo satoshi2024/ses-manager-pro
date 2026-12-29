@@ -135,3 +135,21 @@
 - 期再開（`GlPeriodClosingServiceImpl.reopenPeriod`）は `GlCarryForwardReopenHook` 経由で `CARRY_FORWARD` 仕訳を反対仕訳により自動取消し、`t_gl_carry_forward.is_provisional=1` へ戻す。
 - 計算部品 `GlConsumptionTaxCalculator`: No.6401 の 5 億円・95% 判定を浮動小数なしの整数比較で実装し、No.6351 の 1,000 円/100 円未満切捨て・22/78 地方消費税計算を行う。
 - API: `/api/general-ledger/year-end/**`（既存根 `general-ledger.*` を共用）。画面: `/general-ledger/year-end`。
+
+## 10. 段 5 設計追記（V295、`#1579`）
+
+### AC-15 電子帳簿保存
+
+- **法定の書類**: 正本は `src/main/resources/accounting-docs/*.md`（概要書・仕様書・操作説明書・事務処理の手続・優良な電子帳簿の要件の表）。`GlAccountingDocumentService` が画面とPDFで出す。版は各ファイルの3行目と `BUNDLE_VERSION`。
+- **調査用ZIP**: `GlAuditExportService` が範囲を1つの読取り専用transaction（REPEATABLE READ）で読み、`GlAuditZipWriter` が一時ファイルへ書く。出力する表と列は `GlAuditExportDataset` に1か所だけ書き、`columns.csv` も同じ定義から作る。書いた `journal.csv` を読み直して件数と合計を数え、試算表（＋除いた損益振替）と違えば 409 `error.gl.audit.totalMismatch` で止める。出力は `t_gl_audit_export`（追記専用）に残す。
+- **期の保存**: `GlPeriodClosingServiceImpl.finalizePeriodStatusOnly` が `PeriodFinalizedEvent` を出し、commitの後に全期間のZIPを文書台帳（種別 `GL_PERIOD_ARCHIVE`）へ登録する。失敗しても期の確定は戻さず、画面に「未作成」と出してやり直せる。同じ確定の保存は1つ。再開して確定し直すと、前の保存を残して新しく作る。
+- **マスタ履歴**: `GlBusinessMasterHistoryRecorder` が顧客・BP会社・BP口座・自社（発行者情報と組織名）・自社口座・固定資産台帳の、帳簿に関係する項目だけを `m_gl_master_history` に残す。変わっていなければ書かない。スイッチOFFでは書かない。顧客には登録番号の列が無い（適格請求書の登録番号は売手のもの）ため、登録番号の履歴はBP会社と自社で持つ。
+- **削除の拒否**: `GlSourceDeletionGuard` が、取り消していない仕訳を持つ請求書・BP支払・経費の行の削除を 409 で断る。取消の仕訳がまだ作られていない間も断る（先に「止まった一覧」を片付ける）。削除する所の台帳は `AccountingRowDeletionGuardTest.ALLOWED`。
+- **保存期間**: `GlRetentionPolicy` が会計の文書種別に、期の (a) 申告期限の翌日にあたる日 (b) 確定日の翌日 (c) 申告日の翌日 の最も遅い日から10年の下限を付ける。`DocumentEligibilityService` の申請・執行・定時の候補登録の全てで見る。取引日の期が無い文書は、取引日から1年の期だったとして長い側に倒し、取引日も無い文書は廃棄できない。設定で短くできない。
+- **個人情報の削除との関係**: 保存の義務がある会計の資料は、削除の依頼があっても残す。文書台帳の廃棄の申請は、廃棄できる日付を付けて断る。追記専用の表と期のZIPは S-NF の自動の消去の対象に入れない（`DocumentFileProvider` の残存規則、`m_privacy_data_element` のV295の行）。
+
+| 操作 | 対応する画面 |
+|---|---|
+| `GET /api/general-ledger/documents`・`/{code}`・`/{code}/pdf` | 書類・調査用出力 → 備え付けの書類 |
+| `GET /api/general-ledger/audit-exports/download` | 同 → ZIPを出力 |
+| `POST /api/general-ledger/audit-exports/archive` | 同 → 保存を作る |

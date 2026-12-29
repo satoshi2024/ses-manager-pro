@@ -302,6 +302,10 @@ public class BpPaymentServiceImpl implements BpPaymentService {
         }
     }
 
+    /** 取り消されていない仕訳がある行を消させない（#1579）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlSourceDeletionGuard glSourceDeletionGuard;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteLayer(Long id) {
@@ -323,6 +327,9 @@ public class BpPaymentServiceImpl implements BpPaymentService {
                 .eq(BpPayment::getParentPaymentId, id));
         if (childCount > 0) {
             throw BusinessException.of("error.bpPayment.hasChildren");
+        }
+        if (glSourceDeletionGuard != null) {
+            glSourceDeletionGuard.assertBpPaymentDeletable(id);
         }
         bpPaymentMapper.deleteById(id);
     }
