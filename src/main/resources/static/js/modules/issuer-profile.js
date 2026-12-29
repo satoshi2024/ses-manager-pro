@@ -205,7 +205,7 @@ function bankAccountRowHtml(legalEntityId, a) {
         return `<td><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light"
                     data-bank-field="${name}" value="${value != null ? escapeHtml(value) : ''}"></td>`;
     };
-    return `<tr class="bank-account-row">
+    return `<tr class="bank-account-row" data-bank-id="${a.id != null ? escapeHtml(a.id) : ''}">
         <td class="text-center"><input type="radio" class="form-check-input" name="defaultAccount-${escapeHtml(legalEntityId)}"
                 data-bank-field="defaultFlag" ${a.defaultFlag === 1 ? 'checked' : ''}></td>
         ${cell('bankName', a.bankName)}
@@ -252,7 +252,9 @@ function saveIssuerProfile(button) {
             const value = $row.find('[data-bank-field="' + name + '"]').val();
             return value != null && String(value).trim() !== '' ? String(value).trim() : null;
         };
+        const rawId = $row.attr('data-bank-id');
         bankAccounts.push({
+            id: rawId ? Number(rawId) : null,
             bankName: bankText('bankName'),
             branchName: bankText('branchName'),
             accountType: bankText('accountType'),

@@ -35,6 +35,17 @@ public class IssuerBankAccount extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String accountNumber;
 
+    /** 店番号（銀行CSVの口座一致確認用、#1573） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String branchNumber;
+
+    /** 入金消込の取込元（FREEE/CSV、#1573。口座ごとにどちらか1つ） */
+    private String depositSource;
+
+    /** freeeの銀行口座ID（walletable_id。口座ごとのfreee取得で他口座を混ぜないため、#1573） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long freeeWalletableId;
+
     /** 口座名義カナ */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String accountHolderKana;

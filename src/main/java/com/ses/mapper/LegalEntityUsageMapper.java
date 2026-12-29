@@ -133,6 +133,16 @@ public interface LegalEntityUsageMapper {
                WHERE legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_freee_diff_reason
                WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_bank_statement_import
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_bank_statement_line
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_bank_statement_line_link
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_bank_rule
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_bank_deposit
+               WHERE legal_entity_id IS NOT NULL AND legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

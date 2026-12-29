@@ -87,4 +87,48 @@ class FreeeBankDepositSourceTest {
         assertEquals(400, ex.getCode());
         assertEquals("error.reconciliation.invalidPeriod", ex.getMessage());
     }
+
+    @Test
+    void 口座指定時はwalletableIdでfreeeから取得する() {
+        IntegrationConnection c = connection("CONNECTED", 123L);
+        com.ses.mapper.IssuerBankAccountMapper accountMapper =
+                mock(com.ses.mapper.IssuerBankAccountMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(source, "issuerBankAccountMapper", accountMapper);
+        com.ses.entity.IssuerBankAccount account = new com.ses.entity.IssuerBankAccount();
+        account.setId(10L);
+        account.setLegalEntityId(1L);
+        account.setDepositSource("FREEE");
+        account.setFreeeWalletableId(555L);
+        account.setDeletedFlag(0);
+        when(accountMapper.selectById(10L)).thenReturn(account);
+        BankDepositDto dto = new BankDepositDto();
+        when(provider.fetchBankDeposits(c, FROM, TO, 555L)).thenReturn(List.of(dto));
+
+        List<BankDepositDto> result = source.fetch(FROM, TO, 10L);
+        assertEquals(1, result.size());
+        assertEquals(10L, result.get(0).getBankAccountId());
+        assertEquals(1L, result.get(0).getLegalEntityId());
+        verify(provider).fetchBankDeposits(c, FROM, TO, 555L);
+    }
+
+    @Test
+    void CSV口座がある法人でfreee口座ID未設定なら拒否する() {
+        connection("CONNECTED", 123L);
+        com.ses.mapper.IssuerBankAccountMapper accountMapper =
+                mock(com.ses.mapper.IssuerBankAccountMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(source, "issuerBankAccountMapper", accountMapper);
+        com.ses.entity.IssuerBankAccount account = new com.ses.entity.IssuerBankAccount();
+        account.setId(10L);
+        account.setLegalEntityId(1L);
+        account.setDepositSource("FREEE");
+        account.setFreeeWalletableId(null);
+        account.setDeletedFlag(0);
+        when(accountMapper.selectById(10L)).thenReturn(account);
+        when(accountMapper.selectCount(any())).thenReturn(1L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> source.fetch(FROM, TO, 10L));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.reconciliation.freeeWalletableIdRequired", ex.getMessage());
+        verify(provider, never()).fetchBankDeposits(any(), any(), any(), any());
+    }
 }

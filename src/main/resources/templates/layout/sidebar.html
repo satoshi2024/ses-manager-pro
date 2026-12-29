@@ -529,6 +529,12 @@
                             </a>
                         </li>
                         <li class="nav-item">
+                            <a th:href="@{/general-ledger/bank-statements}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/bank-statements' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-bank me-2"></i>
+                                <span th:text="#{menu.gl.bankStatements}">銀行明細・残高照合</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
                             <a th:href="@{/general-ledger/comparison}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/comparison' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-arrow-left-right me-2"></i>
                                 <span th:text="#{menu.gl.comparison}">freeeとの比較</span>

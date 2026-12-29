@@ -37,7 +37,11 @@
                     <label for="toDate" class="form-label text-light small fw-bold" th:text="#{reconciliation.fetchTo}">取得期間（終了）</label>
                     <input type="date" id="toDate" name="toDate" class="form-control bg-dark text-white border-secondary">
                 </div>
-                <div class="col-md-6 text-md-end">
+                <div class="col-md-3">
+                    <label for="depositAccountId" class="form-label text-light small fw-bold" th:text="#{gl.bank.account}">口座</label>
+                    <select id="depositAccountId" class="form-select bg-dark text-white border-secondary"></select>
+                </div>
+                <div class="col-md-3 text-md-end">
                     <button type="button" id="btnFetch" class="btn btn-primary bg-gradient-blue border-0">
                         <i class="bi bi-cloud-download me-1"></i><span th:text="#{reconciliation.fetchButton}">freeeから入金取得</span>
                     </button>

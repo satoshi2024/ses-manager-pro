@@ -70,7 +70,9 @@ class GlobalControllerAdviceTest {
         request.setRequestURI("/compliance");
         assertEquals("/compliance", advice.currentNavKey(request));
 
-        // #1574: freeeとの比較は仕訳・下書きではなく比較の項目を選択中にする
+        // #1573 / #1574: 銀行明細・freeeとの比較は仕訳・下書きではなくそれぞれの項目を選択中にする
+        request.setRequestURI("/general-ledger/bank-statements");
+        assertEquals("/general-ledger/bank-statements", advice.currentNavKey(request));
         request.setRequestURI("/general-ledger/comparison");
         assertEquals("/general-ledger/comparison", advice.currentNavKey(request));
         request.setRequestURI("/general-ledger");

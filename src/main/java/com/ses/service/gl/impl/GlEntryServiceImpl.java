@@ -102,6 +102,14 @@ public class GlEntryServiceImpl implements GlEntryService {
     private final FileStorageService fileStorageService;
     private final Clock clock;
 
+    /** 仕訳取消時に銀行明細の対応づけを解除する（#1573）。循環参照を避けるため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlBankStatementUnlinkService glBankStatementUnlinkService;
+
+    /** 口座補助ID（BANK_ACCOUNT）の法人整合検証用（#1573）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
+
     @Override
     public List<DraftView> listDrafts(Long legalEntityId) {
         String tenantId = scopeService.requireTenantId();
@@ -563,7 +571,7 @@ public class GlEntryServiceImpl implements GlEntryService {
         }).toList();
 
         try {
-            return postInternal(
+            GlEntry reversal = postInternal(
                     tenantId,
                     entityId,
                     reversalDate,
@@ -586,6 +594,11 @@ public class GlEntryServiceImpl implements GlEntryService {
                     actorId,
                     actorName
             );
+            if (glBankStatementUnlinkService != null) {
+                glBankStatementUnlinkService.releaseByReversedEntry(tenantId, original.getId(),
+                        original.getSourceType(), original.getSourceId(), original.getSourceEvent());
+            }
+            return reversal;
         } catch (DuplicateKeyException ex) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
@@ -687,8 +700,17 @@ public class GlEntryServiceImpl implements GlEntryService {
                 line.setAccountCategory(account.getCategory());
                 line.setDisplaySection(account.getDisplaySection());
                 line.setNormalBalance(account.getNormalBalance());
-                line.setSubledgerType(req.getSubledgerType() == null || req.getSubledgerType().isBlank()
-                        ? account.getSubledgerType() : req.getSubledgerType());
+                String resolvedSubledgerType = req.getSubledgerType() == null || req.getSubledgerType().isBlank()
+                        ? account.getSubledgerType() : req.getSubledgerType();
+                line.setSubledgerType(resolvedSubledgerType);
+                if ("BANK_ACCOUNT".equals(resolvedSubledgerType) && req.getSubledgerId() != null
+                        && issuerBankAccountMapper != null) {
+                    com.ses.entity.IssuerBankAccount bank = issuerBankAccountMapper.selectById(req.getSubledgerId());
+                    if (bank == null || Integer.valueOf(1).equals(bank.getDeletedFlag())
+                            || !Objects.equals(entityId, bank.getLegalEntityId())) {
+                        throw BusinessException.of(400, "error.gl.bank.accountNotFound");
+                    }
+                }
                 line.setSubledgerId(req.getSubledgerId());
                 line.setSubledgerName(blankToNull(req.getSubledgerName()));
                 line.setAmount(amount);

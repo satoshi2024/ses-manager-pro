@@ -419,6 +419,16 @@ public class FreeeAccountingProvider implements AccountingProvider {
      */
     public List<com.ses.dto.reconciliation.BankDepositDto> fetchBankDeposits(IntegrationConnection connection,
                                                                             LocalDate fromDate, LocalDate toDate) {
+        return fetchBankDeposits(connection, fromDate, toDate, null);
+    }
+
+    /**
+     * FR-09 入金消込: 指定口座（walletable_id）の freee 口座明細（wallet_txns）の入金を取得する。
+     * walletableId が null の場合は全銀行口座の入金を返す。
+     */
+    public List<com.ses.dto.reconciliation.BankDepositDto> fetchBankDeposits(IntegrationConnection connection,
+                                                                            LocalDate fromDate, LocalDate toDate,
+                                                                            Long walletableId) {
         connection = requireAuthoritativeConnection(connection);
         Long companyId = connection.getExternalCompanyId();
         List<com.ses.dto.reconciliation.BankDepositDto> deposits = new ArrayList<>();
@@ -426,6 +436,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
         for (int page = 0; page < DEPOSIT_MAX_PAGES; page++) {
             String url = apiBaseUrl + "/api/1/wallet_txns?company_id=" + companyId
                     + "&walletable_type=bank_account&entry_side=income"
+                    + (walletableId != null ? "&walletable_id=" + walletableId : "")
                     + "&start_date=" + fromDate + "&end_date=" + toDate
                     + "&limit=" + DEPOSIT_PAGE_LIMIT + "&offset=" + (page * DEPOSIT_PAGE_LIMIT);
             JsonNode txns;
@@ -448,6 +459,10 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 if (!t.hasNonNull("id") || !t.hasNonNull("date") || !t.hasNonNull("amount")) {
                     continue; // 識別できない明細は消込対象にしない
                 }
+                if (walletableId != null && t.hasNonNull("walletable_id")
+                        && t.get("walletable_id").asLong() != walletableId) {
+                    continue; // 防御的に別口座の明細を混ぜない
+                }
                 String id = String.valueOf(t.get("id").asLong());
                 if (!seenIds.add(id)) {
                     continue; // ページ跨ぎの重複は1件として扱う（t_bank_deposit側もfreee_deposit_idで一意）
@@ -463,7 +478,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 break;
             }
         }
-        log.info("freee入金明細を取得しました: companyId={} from={} to={} count={}", companyId, fromDate, toDate, deposits.size());
+        log.info("freee入金明細を取得しました: companyId={} walletableId={} from={} to={} count={}",
+                companyId, walletableId, fromDate, toDate, deposits.size());
         return deposits;
     }
 

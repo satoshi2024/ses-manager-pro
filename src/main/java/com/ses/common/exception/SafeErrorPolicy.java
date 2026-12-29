@@ -72,7 +72,9 @@ public final class SafeErrorPolicy {
             "error.crm.leadStatusTransitionInvalid", "error.interview.invalidTransition",
             // 面談メール種類と状態の食い違い（#1388）。引数は面談の状態codeと、
             // 検証済みのメール種類（INVITE/CHANGE/CANCEL）だけ。
-            "error.interview.mailKindStatusMismatch");
+            "error.interview.mailKindStatusMismatch",
+            // 銀行明細CSV（#1573）。BP支払・経費の状態値。
+            "error.gl.bank.bpPaymentStatusInvalid", "error.gl.bank.expenseStatusInvalid");
 
     /**
      * 差し込みを許可する既知の状態語彙。文字種・長さだけで判定すると、利用者が送った
@@ -95,7 +97,7 @@ public final class SafeErrorPolicy {
             "一部入金", "入金済", "支払済", "未払", "未消込", "未送付", "送付済", "発行済", "一部返還", "返還済",
             "受注", "失注", "交渉", "提案準備", "要件確認", "見積提出", "見込", "新規",
             // 勤怠・休暇・経費・変更申請・1on1・配賦
-            "承認済", "取消済", "締め済", "申請中", "会計連携済", "反映済", "取下げ",
+            "承認済", "取消済", "締め済", "申請中", "会計連携済", "反映済", "取下げ", "却下",
             "申請", "日程確定", "実施済", "破棄", "未対応", "対応中", "転換済",
             // サーベイ（英語コード）
             "DRAFT", "ACTIVE", "CLOSED",
@@ -287,7 +289,27 @@ public final class SafeErrorPolicy {
     private static final Pattern ARG_LABEL = Pattern.compile("(?!.*[0-9]{8,})[^\\p{Cntrl}@<>]{1,500}");
     private static final Pattern ARG_VARIABLE_LIST = Pattern.compile(
             "\\{?[\\p{L}\\p{N}_.]{1,64}}?(?:, \\{?[\\p{L}\\p{N}_.]{1,64}}?){0,49}");
+    private static final Pattern ARG_YEN = Pattern.compile("-?[0-9]{1,18}");
+    private static final Pattern ARG_BANK_DIGITS = Pattern.compile("-|[0-9]{1,10}");
+    private static final Pattern ARG_BANK_PARSE_LIST = Pattern.compile(
+            "[0-9]{1,7}:[A-Z0-9_]{1,40}(?:,[0-9]{1,7}:[A-Z0-9_]{1,40}){0,9}");
+    private static final Pattern ARG_BANK_PARSE_ITEM = Pattern.compile("^([0-9]{1,7}):([A-Z0-9_]{1,40})$");
+    private static final Set<String> KNOWN_BANK_PARSE_REASON_CODES = Set.of(
+            "ENCODING", "EMPTY", "UNKNOWN_FORMAT", "TOO_MANY_ROWS", "NO_OPENING_BALANCE",
+            "COLUMN_COUNT", "ACCOUNT_MIXED", "PERIOD_MIXED", "BALANCE_MISSING",
+            "OPENING_ROW_POSITION", "OPENING_ROW_AMOUNT", "BOTH_DIRECTIONS", "AMOUNT_MISSING",
+            "AMOUNT_NOT_POSITIVE", "BALANCE_DISCONTINUITY", "PERIOD_INVALID", "ACCOUNT_MISSING",
+            "ACCOUNT_TYPE", "PERIOD_DATE", "TX_DATE", "TX_DATE_OUT_OF_PERIOD", "AMOUNT_FORMAT");
     private static final Map<String, java.util.List<Pattern>> SHAPED_ARGS_BY_KEY = Map.ofEntries(
+            // 銀行明細CSV（#1573）。数値・日付・コード・行番号:理由コードのみ。
+            Map.entry("error.gl.bank.accountMismatch", java.util.List.of(ARG_BANK_DIGITS, ARG_BANK_DIGITS)),
+            Map.entry("error.gl.bank.amountMismatch", java.util.List.of(ARG_YEN, ARG_YEN, ARG_YEN)),
+            Map.entry("error.gl.bank.openingBalanceMismatch", java.util.List.of(ARG_DATE_RANGE, ARG_YEN, ARG_YEN)),
+            Map.entry("error.gl.bank.closingBalanceMismatch", java.util.List.of(ARG_DATE_RANGE, ARG_YEN, ARG_YEN)),
+            Map.entry("error.gl.bank.glAccountNotFound", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.gl.bank.taxCodeNotFound", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.gl.bank.taxDirectionMismatch", java.util.List.of(ARG_CODE_LIST)),
+            Map.entry("error.gl.bank.parseFailed", java.util.List.of(ARG_BANK_PARSE_LIST)),
             Map.entry("error.lifecycle.duplicateActiveCaseSameDate", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
             Map.entry("error.lifecycle.resignationRequiredTasks", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.contract.quotationDraftNotReusable",
@@ -565,6 +587,9 @@ public final class SafeErrorPolicy {
                 if (safeArgs == null) {
                     safeArgs = fieldTooLongArgs(exception.getMessageKey(), exception.getArgs(),
                             source, locale);
+                }
+                if (safeArgs == null) {
+                    safeArgs = bankParseErrorArgs(exception, source, locale);
                 }
                 if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
@@ -984,6 +1009,42 @@ public final class SafeErrorPolicy {
             max = parseNumericArg(max);
         }
         return new Object[]{label == null || label.isBlank() ? "入力値" : label, max};
+    }
+
+    /**
+     * 銀行明細CSVの読取失敗（#1573）。「行番号:理由コード」の列だけを検証し、
+     * 4言語の {@code error.gl.bank.parseReason.<CODE>} へ解決して返す。自由文や生CSV値は通さない。
+     */
+    private static Object[] bankParseErrorArgs(BusinessException exception,
+                                               org.springframework.context.MessageSource source,
+                                               java.util.Locale locale) {
+        if (!"error.gl.bank.parseFailed".equals(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String encoded)
+                || !ARG_BANK_PARSE_LIST.matcher(encoded).matches()) {
+            return new Object[]{"入力値"};
+        }
+        java.util.Locale target = locale == null ? java.util.Locale.getDefault() : locale;
+        java.util.List<String> formatted = new java.util.ArrayList<>();
+        for (String token : encoded.split(",")) {
+            java.util.regex.Matcher m = ARG_BANK_PARSE_ITEM.matcher(token);
+            if (!m.matches()) {
+                return new Object[]{"入力値"};
+            }
+            int row = Integer.parseInt(m.group(1));
+            String reasonCode = m.group(2);
+            if (!KNOWN_BANK_PARSE_REASON_CODES.contains(reasonCode)) {
+                return new Object[]{"入力値"};
+            }
+            String reason = source.getMessage("error.gl.bank.parseReason." + reasonCode,
+                    null, reasonCode, target);
+            String item = source.getMessage("error.gl.bank.parseRowDetail",
+                    new Object[]{row, reason}, row + ": " + reason, target);
+            formatted.add(item);
+        }
+        return new Object[]{formatted.isEmpty() ? "入力値" : String.join(" / ", formatted)};
     }
 
     private static Object[] safeArgs(String messageKey, Object[] args) {

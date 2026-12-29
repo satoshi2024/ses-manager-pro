@@ -95,6 +95,10 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.gl.GlScopeService glScopeService;
 
+    /** 銀行明細CSVの元fileの照合用（#1573）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.BankStatementImportMapper bankStatementImportMapper;
+
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);
     }
@@ -247,6 +251,20 @@ public class FileScopeValidationService {
                     throw BusinessException.of(403, "error.forbidden");
                 }
                 glScopeService.assertEntityAccess(glAtt.getTenantId(), glAtt.getLegalEntityId());
+                return;
+            }
+        }
+
+        // 5.7 銀行明細CSVの元ファイル（#1573）。general-ledger.view 権限と法人一致を要求する。
+        if (bankStatementImportMapper != null) {
+            com.ses.entity.gl.BankStatementImport bankImport = bankStatementImportMapper.selectOne(
+                    new QueryWrapper<com.ses.entity.gl.BankStatementImport>().eq("stored_name", storedName));
+            if (bankImport != null) {
+                assertMenuAllowed("general-ledger");
+                if (glScopeService == null) {
+                    throw BusinessException.of(403, "error.forbidden");
+                }
+                glScopeService.assertEntityAccess(bankImport.getTenantId(), bankImport.getLegalEntityId());
                 return;
             }
         }

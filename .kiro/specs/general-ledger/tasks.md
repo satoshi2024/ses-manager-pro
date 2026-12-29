@@ -42,6 +42,11 @@
   - [x] `V288__gl_expense_tax_and_categories.sql` + H2 スキーマ同期
   - [x] `GlExpenseTaxResolver` / `LedgerExpenseAccountingSender` / `ExpenseRequestServiceImpl` / `PwaMutationApiController` / 画面 UI
   - [x] 単体・H2・ブラウザ確認（管理詳細モーダルの会計情報欄・4言語ドロップダウンを確認）
+- [x] `#1573` (`AC-09`) Trunk Web通帳CSV取込・対応づけ・残高照合
+  - [x] `V291__gl_bank_statement_csv.sql` + H2 スキーマ同期（`schema-general-ledger-h2.sql` / `engineer-schema-h2.sql`）
+  - [x] `BankStatementParser` / `TrunkWebPassbookCsvParser` / `GlBankStatementService` / `CsvBankDepositSource`
+  - [x] 取込前確認画面・明細対応づけ・残高照合・摘要規則・元file再取得・入金消込の口座選択 + 4言語メッセージ
+  - [x] 単体・H2結合・グローバルガード確認（ブラウザ確認は統合側）
 
 # 会計帳簿（段3）タスク一覧
 

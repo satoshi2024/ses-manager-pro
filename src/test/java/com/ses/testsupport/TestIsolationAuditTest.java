@@ -81,7 +81,8 @@ class TestIsolationAuditTest {
             entry("com.ses.config.LocalEmployeeLoginProductionIntegrationTest", "LOCAL の一般の利用者の login（通知の別 thread と commit の後の行を読む。テストTXの外）", true, "専用H2 DB（local_employee_login）とテスト固有のuser・session・MFA・監査行を@AfterEachでdelete", "local-employee-login"),
             entry("com.ses.config.LocalLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読み、緊急の入口が起動の最後にcommitする（テストTXの外）・login・設定コード・commitの後の通知", true, "専用H2 DB（ent_auth_f1_local_mode）を@DirtiesContextで破棄し、試験の時計をresetする。緊急の口座の認証アプリはDELETE FROMで登録し直す", "ent-auth-f1-local-mode"),
             entry("com.ses.config.OidcLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読む・OIDCのloginの完了（永続session・監査）と機能の開放のcommit", true, "専用H2 DB（ent_auth_f1_oidc_mode）を@DirtiesContextで破棄し、試験の時計をresetする", "ent-auth-f1-oidc-mode"),
-            entry("com.ses.service.gl.GlAutoPostingH2IntegrationTest", "REQUIRES_NEWによる自動仕訳のcommit可視性と再試行検証", true, "テスト固有のGL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-auto-posting-h2")
+            entry("com.ses.service.gl.GlAutoPostingH2IntegrationTest", "REQUIRES_NEWによる自動仕訳のcommit可視性と再試行検証", true, "テスト固有のGL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-auto-posting-h2"),
+            entry("com.ses.service.gl.GlBankStatementH2IntegrationTest", "入金・支払対応づけの自動仕訳はcommit後のafterCommitで作られるため実commitで検証", true, "テスト固有の銀行明細・GL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-bank-statement-h2")
     );
 
     /** テストTXの外でcommitする経路の目印。これらで確定した行はテストTXのrollbackでは消えない。 */

@@ -43,7 +43,12 @@ class Issue516AccountTermContractTest {
             "gl.sub.bank", "error.gl.bankAccount.invalid",
             "invoice.payment.bankAccount", "invoice.bpTax.title",
             "invoice.bpTax.btn", "invoice.bpTax.bankAccount",
-            "expense.field.paidBank");
+            "expense.field.paidBank",
+            // #1573 で追加した銀行明細CSV取込・対応づけ・残高照合の銀行口座文言（いずれも銀行口座を指す）
+            "gl.bank.", "error.gl.bank.",
+            "error.reconciliation.accountSelectionRequired",
+            "error.reconciliation.csvAccountRequired",
+            "error.reconciliation.freeeWalletableIdRequired");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

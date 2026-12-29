@@ -1,0 +1,480 @@
+/* 銀行明細CSV・対応づけ・残高照合（#1573） */
+(function () {
+    'use strict';
+
+    var accounts = [];
+    var previewedFile = null;
+
+    function t(key, fallback) {
+        return (window.SES && SES.i18n) ? SES.i18n.t(key, fallback) : fallback;
+    }
+
+    function accountId() {
+        var v = $('#glBankAccountSelect').val();
+        return v ? Number(v) : null;
+    }
+
+    function currentAccount() {
+        var id = accountId();
+        return accounts.filter(function (a) { return a.bankAccountId === id; })[0] || null;
+    }
+
+    function directionLabel(direction) {
+        return direction === 'DEPOSIT' ? t('gl.bank.deposit', '入金') : t('gl.bank.withdrawal', '出金');
+    }
+
+    function statusLabel(status) {
+        if (status === 'POSTED') return t('gl.bank.statusPosted', '仕訳済');
+        if (status === 'EXCLUDED') return t('gl.bank.statusExcluded', '対象外');
+        return t('gl.bank.statusUnprocessed', '未処理');
+    }
+
+    function candidateHtml(candidates) {
+        if (!candidates || candidates.length === 0) {
+            return '<span class="text-muted">' + GL.esc(t('gl.bank.noCandidates', '候補なし')) + '</span>';
+        }
+        return candidates.map(function (c) {
+            var label = GL.esc(c.label || c.type) + ' ' + GL.yen(c.amount);
+            if (c.alreadyPaid) label += '（' + GL.esc(t('gl.bank.alreadyPaid', '支払済（つなぐだけ）')) + '）';
+            return '<div class="small">' + label + '</div>';
+        }).join('');
+    }
+
+    function loadAccounts(entityId) {
+        var prevId = accountId();
+        return GL.api('/api/general-ledger/bank-statements/accounts?legalEntityId=' + entityId)
+            .then(function (list) {
+                accounts = list || [];
+                var $sel = $('#glBankAccountSelect');
+                $sel.empty();
+                accounts.forEach(function (a) {
+                    var label = (a.bankName || '') + ' ' + (a.branchName || '') + ' ' + (a.accountNumber || '');
+                    $sel.append('<option value="' + GL.esc(a.bankAccountId) + '">' + GL.esc(label.trim()) + '</option>');
+                });
+                if (prevId != null && accounts.some(function (a) { return a.bankAccountId === prevId; })) {
+                    $sel.val(String(prevId));
+                }
+                renderAccountSummary();
+                return reloadAll();
+            })
+            .catch(GL.notifyError);
+    }
+
+    function renderAccountSummary() {
+        var a = currentAccount();
+        if (!a) {
+            $('#glBankAccountSummary').text(t('gl.bank.selectAccountFirst', '口座を選んでください'));
+            return;
+        }
+        $('#glBankBranchNumber').val(a.branchNumber || '');
+        $('#glBankDepositSource').val(a.depositSource || 'FREEE');
+        $('#glBankFreeeWalletableId').val(a.freeeWalletableId != null ? a.freeeWalletableId : '');
+        $('#glBankAccountSummary').html(
+            GL.esc(t('gl.bank.bankBalance', '銀行の残高')) + ': ' + GL.yen(a.bankBalance)
+            + ' / ' + GL.esc(t('gl.bank.glBalance', '会計の預金残高')) + ': ' + GL.yen(a.glBalance)
+            + ' / ' + GL.esc(t('gl.bank.diff', '差')) + ': ' + GL.yen(a.balanceDiff)
+            + ' / ' + GL.esc(t('gl.bank.unprocessedCount', '未処理件数')) + ': ' + GL.esc(a.unprocessedCount || 0)
+            + ' / ' + GL.esc(t('gl.bank.lastPeriodTo', '取込済み対象日の終わり')) + ': ' + GL.esc(a.lastPeriodTo || '-'));
+    }
+
+    function reloadAll() {
+        if (!accountId()) return $.Deferred().resolve().promise();
+        return $.when(loadLines(), loadImports(), loadRules(), loadReconciliation());
+    }
+
+    function loadLines() {
+        var status = $('#glBankStatusFilter').val() || '';
+        var url = '/api/general-ledger/bank-statements/lines?bankAccountId=' + accountId()
+            + (status ? '&status=' + encodeURIComponent(status) : '');
+        return GL.api(url).then(function (lines) {
+            var $body = $('#glBankLinesBody');
+            $body.empty();
+            if (!lines || lines.length === 0) {
+                $body.append('<tr><td colspan="8" class="text-muted">' + GL.esc(t('gl.bank.noLines', '明細がありません')) + '</td></tr>');
+                return;
+            }
+            lines.forEach(function (line) {
+                $body.append(lineRow(line));
+            });
+        }).catch(GL.notifyError);
+    }
+
+    function lineRow(line) {
+        var actions = '';
+        if (line.status === 'UNPROCESSED') {
+            (line.candidates || []).forEach(function (c) {
+                if (c.type === 'INVOICE') {
+                    actions += '<button type="button" class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-invoice" data-line="'
+                        + line.lineId + '" data-invoice="' + c.targetId + '">'
+                        + GL.esc(t('gl.bank.matchInvoice', '請求書へ対応づける')) + ' #' + GL.esc(c.targetId) + '</button>';
+                } else if (c.type === 'INVOICE_PAYMENT') {
+                    actions += '<button type="button" class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-existing" data-line="'
+                        + line.lineId + '" data-link-type="INVOICE_PAYMENT" data-target="' + c.targetId + '">'
+                        + GL.esc(t('gl.bank.matchExistingPayment', '既存入金につなぐ')) + ' #' + GL.esc(c.targetId) + '</button>';
+                } else if (c.type === 'GL_ENTRY') {
+                    actions += '<button type="button" class="btn btn-sm btn-outline-secondary me-1 mb-1 btn-match-existing" data-line="'
+                        + line.lineId + '" data-link-type="GL_ENTRY" data-target="' + c.targetId + '">'
+                        + GL.esc(t('gl.bank.matchExistingEntry', '既存仕訳につなぐ')) + ' #' + GL.esc(c.targetId) + '</button>';
+                } else if (c.type === 'BP_PAYMENT' || c.type === 'EXPENSE_REQUEST') {
+                    actions += '<label class="small me-2"><input type="checkbox" class="bank-pay-check" data-line="'
+                        + line.lineId + '" data-type="' + c.type + '" data-id="' + c.targetId
+                        + '" data-amount="' + GL.esc(c.amount || 0)
+                        + '" data-label="' + GL.esc(c.label || '')
+                        + '" data-already-paid="' + (c.alreadyPaid ? '1' : '0') + '"> '
+                        + GL.esc(c.label) + ' ' + GL.yen(c.amount) + '</label>';
+                } else if (c.type === 'ACCOUNT') {
+                    actions += '<button type="button" class="btn btn-sm btn-outline-success me-1 mb-1 btn-match-account" data-line="'
+                        + line.lineId + '" data-code="' + GL.esc(c.accountCode) + '" data-tax="' + GL.esc(c.taxCode || '') + '">'
+                        + GL.esc(c.label) + '</button>';
+                } else if (c.type === 'TRANSFER') {
+                    actions += '<button type="button" class="btn btn-sm btn-outline-info me-1 mb-1 btn-match-transfer" data-line="'
+                        + line.lineId + '" data-other="' + c.targetId + '">'
+                        + GL.esc(t('gl.bank.matchTransfer', '口座間振替にする')) + '</button>';
+                }
+            });
+            if (line.direction === 'WITHDRAWAL') {
+                actions += '<button type="button" class="btn btn-sm btn-primary me-1 mb-1 btn-match-payments" data-line="'
+                    + line.lineId + '" data-amount="' + GL.esc(line.amount || 0) + '">'
+                    + GL.esc(t('gl.bank.matchPayments', 'BP支払・経費へ対応づける')) + '</button>';
+            }
+            actions += '<span class="d-inline-flex gap-1 mb-1"><input class="form-control form-control-sm bank-account-code" data-line="'
+                + line.lineId + '" style="width:90px;" placeholder="6200">'
+                + '<button type="button" class="btn btn-sm btn-outline-secondary btn-match-account-manual" data-line="'
+                + line.lineId + '">' + GL.esc(t('gl.bank.matchAccount', '科目を選んで仕訳にする')) + '</button></span>'
+                + '<button type="button" class="btn btn-sm btn-outline-warning ms-1 mb-1 btn-exclude-line" data-line="'
+                + line.lineId + '">' + GL.esc(t('gl.bank.exclude', '対象外にする')) + '</button>';
+        } else {
+            actions += '<button type="button" class="btn btn-sm btn-outline-danger mb-1 btn-unlink-line" data-line="'
+                + line.lineId + '">' + GL.esc(t('gl.bank.unlink', '解除（未処理へ戻す）')) + '</button>';
+        }
+        return '<tr><td>' + GL.esc(line.txDate) + '</td>'
+            + '<td>' + GL.esc(directionLabel(line.direction)) + '</td>'
+            + '<td class="text-end">' + GL.yen(line.amount) + '</td>'
+            + '<td class="text-end">' + GL.yen(line.balanceAfter) + '</td>'
+            + '<td>' + GL.esc(line.description || '') + '</td>'
+            + '<td>' + GL.esc(statusLabel(line.status)) + '</td>'
+            + '<td>' + candidateHtml(line.candidates) + '</td>'
+            + '<td>' + actions + '</td></tr>';
+    }
+
+    function loadImports() {
+        return GL.api('/api/general-ledger/bank-statements/imports?bankAccountId=' + accountId())
+            .then(function (imports) {
+                var $body = $('#glBankImportsBody');
+                $body.empty();
+                (imports || []).forEach(function (imp) {
+                    $body.append('<tr><td>' + GL.esc(imp.periodFrom) + '〜' + GL.esc(imp.periodTo) + '</td>'
+                        + '<td>' + GL.esc(imp.fileName) + '</td>'
+                        + '<td class="text-end">' + GL.yen(imp.openingBalance) + '</td>'
+                        + '<td class="text-end">' + GL.yen(imp.closingBalance) + '</td>'
+                        + '<td class="text-end">' + GL.esc(imp.lineCount) + '</td>'
+                        + '<td>' + GL.esc(imp.importedAt || '') + '</td>'
+                        + '<td><a class="btn btn-sm btn-outline-secondary" href="/api/general-ledger/bank-statements/imports/'
+                        + imp.importId + '/original">' + GL.esc(t('gl.bank.downloadOriginal', '元のfileを落とす')) + '</a></td></tr>');
+                });
+            }).catch(GL.notifyError);
+    }
+
+    function loadRules() {
+        var entityId = GL.currentEntityId();
+        if (!entityId) return $.Deferred().resolve().promise();
+        return GL.api('/api/general-ledger/bank-statements/rules?legalEntityId=' + entityId)
+            .then(function (rules) {
+                var html = (rules || []).map(function (r) {
+                    return '<div class="d-flex justify-content-between border-bottom py-1"><span>'
+                        + GL.esc(r.pattern) + ' → ' + GL.esc(r.accountCode) + ' ' + GL.esc(r.accountName || '')
+                        + '（' + GL.esc(r.direction) + '）</span>'
+                        + '<button type="button" class="btn btn-sm btn-outline-danger btn-delete-rule" data-id="'
+                        + r.ruleId + '">' + GL.esc(t('common.delete', '削除')) + '</button></div>';
+                }).join('');
+                $('#glBankRulesList').html(html);
+            }).catch(GL.notifyError);
+    }
+
+    function loadReconciliation() {
+        var asOf = $('#glBankAsOf').val() || GL.today();
+        return GL.api('/api/general-ledger/bank-statements/reconciliation?bankAccountId=' + accountId()
+            + '&asOf=' + encodeURIComponent(asOf))
+            .then(function (r) {
+                $('#glBankReconcileSummary').html(
+                    GL.esc(t('gl.bank.bankBalance', '銀行の残高')) + ': ' + GL.yen(r.bankBalance)
+                    + ' / ' + GL.esc(t('gl.bank.glBalance', '会計の預金残高')) + ': ' + GL.yen(r.glBalance)
+                    + ' / ' + GL.esc(t('gl.bank.diff', '差')) + ': ' + GL.yen(r.diff)
+                    + ' <span class="badge ' + (r.matched ? 'bg-success' : 'bg-danger') + '">'
+                    + GL.esc(r.matched ? t('gl.bank.matched', '一致') : t('gl.bank.notMatched', '不一致')) + '</span>');
+                $('#glBankOnlyList').html((r.bankOnly || []).map(function (l) {
+                    return '<div>' + GL.esc(l.txDate) + ' ' + GL.esc(directionLabel(l.direction)) + ' '
+                        + GL.yen(l.amount) + ' ' + GL.esc(l.description || '')
+                        + '（' + GL.esc(statusLabel(l.status)) + '）</div>';
+                }).join(''));
+                $('#glGlOnlyList').html((r.glOnly || []).map(function (g) {
+                    return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
+                        + ' ' + GL.esc(g.side) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
+                }).join(''));
+                var unassigned = r.unassignedGl || [];
+                $('#glUnassignedGlWrap').toggleClass('d-none', !(r.unassignedGlCount > 0));
+                $('#glUnassignedGlList').html(unassigned.map(function (g) {
+                    return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
+                        + ' ' + GL.esc(g.side) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
+                }).join(''));
+            }).catch(GL.notifyError);
+    }
+
+    function selectedFile() {
+        var input = document.getElementById('glBankCsvFile');
+        return input && input.files && input.files.length > 0 ? input.files[0] : null;
+    }
+
+    function postFile(url, file) {
+        var form = new FormData();
+        form.append('file', file);
+        return GL.api(url + '?bankAccountId=' + accountId(), {
+            method: 'POST', data: form, processData: false, contentType: false
+        });
+    }
+
+    function preview() {
+        var file = selectedFile();
+        if (!file || !accountId()) {
+            GL.notifyWarn(t('gl.bank.selectAccountFirst', '口座を選んでください'));
+            return;
+        }
+        postFile('/api/general-ledger/bank-statements/preview', file).then(function (p) {
+            previewedFile = file;
+            $('#btnBankImport').prop('disabled', false);
+            var warnings = (p.warnings || []).map(function (w) {
+                return '<div class="text-warning">' + GL.esc(t('gl.bank.gapWarning', '前回取込との間に空白期間があります: {0}').replace('{0}', w)) + '</div>';
+            }).join('');
+            $('#glBankPreviewSummary').html(
+                GL.esc(t('gl.bank.period', '対象日')) + ': ' + GL.esc(p.periodFrom) + '〜' + GL.esc(p.periodTo)
+                + ' / ' + GL.esc(t('gl.bank.openingBalance', '始まりの残高')) + ': ' + GL.yen(p.openingBalance)
+                + ' / ' + GL.esc(t('gl.bank.closingBalance', '終わりの残高')) + ': ' + GL.yen(p.closingBalance)
+                + ' / ' + GL.esc(t('gl.bank.lineCount', '明細件数')) + ': ' + GL.esc(p.lineCount)
+                + '（' + GL.esc(t('gl.bank.newLines', '新規')) + ' ' + GL.esc(p.newLineCount)
+                + ' / ' + GL.esc(t('gl.bank.duplicateLines', '重なり（除く）')) + ' ' + GL.esc(p.duplicateLineCount) + '）'
+                + warnings);
+            var $body = $('#glBankPreviewBody');
+            $body.empty();
+            (p.lines || []).forEach(function (line) {
+                $body.append('<tr><td>' + GL.esc(line.txDate) + '</td>'
+                    + '<td>' + GL.esc(directionLabel(line.direction)) + '</td>'
+                    + '<td class="text-end">' + GL.yen(line.amount) + '</td>'
+                    + '<td class="text-end">' + GL.yen(line.balanceAfter) + '</td>'
+                    + '<td>' + GL.esc(line.description || '')
+                    + (line.duplicate ? ' <span class="badge bg-secondary">' + GL.esc(t('gl.bank.duplicateBadge', '重なり')) + '</span>' : '')
+                    + '</td><td>' + candidateHtml(line.candidates) + '</td></tr>');
+            });
+        }).catch(GL.notifyError);
+    }
+
+    function importFile() {
+        if (!previewedFile) return;
+        postFile('/api/general-ledger/bank-statements/import', previewedFile).then(function () {
+            GL.notifyOk(t('gl.bank.imported', '取り込みました'));
+            previewedFile = null;
+            $('#btnBankImport').prop('disabled', true);
+            $('#glBankPreviewBody').empty();
+            $('#glBankPreviewSummary').empty();
+            loadAccounts(GL.currentEntityId());
+        }).catch(GL.notifyError);
+    }
+
+    function askAmount(title, initialValue) {
+        var init = initialValue == null ? 0 : initialValue;
+        if (!window.Swal) return $.Deferred().resolve(init).promise();
+        return Swal.fire({
+            title: title, input: 'number', inputValue: init,
+            showCancelButton: true, confirmButtonText: t('common.confirm', '確認'),
+            cancelButtonText: t('common.cancel', 'キャンセル')
+        }).then(function (r) {
+            return r.isConfirmed ? Number(r.value || 0) : null;
+        });
+    }
+
+    function afterMatch() {
+        GL.notifyOk(t('gl.bank.done', '対応づけました'));
+        loadAccounts(GL.currentEntityId());
+    }
+
+    $(function () {
+        $('#glBankAsOf').val(GL.today());
+        GL.loadLegalEntities('#glLegalEntitySelect', function (entityId) { loadAccounts(entityId); })
+            .then(function (entityId) { if (entityId) loadAccounts(entityId); })
+            .catch(GL.notifyError);
+
+        $('#glBankAccountSelect').on('change', function () {
+            renderAccountSummary();
+            previewedFile = null;
+            $('#btnBankImport').prop('disabled', true);
+            reloadAll();
+        });
+        $('#glBankStatusFilter').on('change', loadLines);
+        $('#btnBankPreview').on('click', preview);
+        $('#btnBankImport').on('click', importFile);
+        $('#btnBankReconcile').on('click', loadReconciliation);
+
+        $('#btnSaveBankSetting').on('click', function () {
+            var walletRaw = ($('#glBankFreeeWalletableId').val() || '').trim();
+            GL.api('/api/general-ledger/bank-statements/accounts/' + accountId() + '/setting', {
+                method: 'PUT',
+                json: {
+                    branchNumber: $('#glBankBranchNumber').val(),
+                    depositSource: $('#glBankDepositSource').val(),
+                    freeeWalletableId: walletRaw === '' ? null : Number(walletRaw)
+                }
+            }).then(function () {
+                GL.notifyOk(t('gl.bank.settingSaved', '口座設定を保存しました'));
+                loadAccounts(GL.currentEntityId());
+            }).catch(GL.notifyError);
+        });
+
+        $('#btnAddBankRule').on('click', function () {
+            GL.api('/api/general-ledger/bank-statements/rules', {
+                method: 'POST',
+                json: {
+                    legalEntityId: GL.currentEntityId(),
+                    bankAccountId: accountId(),
+                    direction: $('#glBankRuleDirection').val(),
+                    matchType: 'CONTAINS',
+                    pattern: $('#glBankRulePattern').val(),
+                    accountCode: $('#glBankRuleAccount').val(),
+                    taxCode: $('#glBankRuleTax').val() || null
+                }
+            }).then(function () {
+                GL.notifyOk(t('gl.bank.ruleSaved', '規則を足しました'));
+                loadRules();
+                loadLines();
+            }).catch(GL.notifyError);
+        });
+
+        $(document).on('click', '.btn-delete-rule', function () {
+            GL.api('/api/general-ledger/bank-statements/rules/' + $(this).data('id'), { method: 'DELETE' })
+                .then(function () { loadRules(); loadLines(); })
+                .catch(GL.notifyError);
+        });
+
+        $(document).on('click', '.btn-match-invoice', function () {
+            var lineId = $(this).data('line');
+            var invoiceId = $(this).data('invoice');
+            askAmount(t('gl.bank.fee', '差し引かれた振込手数料')).then(function (fee) {
+                if (fee === null) return;
+                GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-invoice', {
+                    method: 'POST', json: { invoiceId: invoiceId, fee: fee }
+                }).then(afterMatch).catch(GL.notifyError);
+            });
+        });
+
+        $(document).on('click', '.btn-match-payments', function () {
+            var lineId = $(this).data('line');
+            var lineAmount = Number($(this).data('amount') || 0);
+            var bpIds = [];
+            var expenseIds = [];
+            var unpaidExpenses = [];
+            var selectedTotal = 0;
+            $('.bank-pay-check[data-line="' + lineId + '"]:checked').each(function () {
+                var amt = Number($(this).data('amount') || 0);
+                if ($(this).data('type') === 'BP_PAYMENT') {
+                    bpIds.push(Number($(this).data('id')));
+                } else {
+                    expenseIds.push(Number($(this).data('id')));
+                    if (String($(this).data('already-paid')) !== '1') {
+                        unpaidExpenses.push({ label: String($(this).data('label') || ''), amount: amt });
+                    }
+                }
+                selectedTotal += amt;
+            });
+            var proceed = function () {
+                var defaultFee = Math.max(0, lineAmount - selectedTotal);
+                askAmount(t('gl.bank.feeAmount', '振込手数料（差額）'), defaultFee).then(function (fee) {
+                    if (fee === null) return;
+                    GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-payments', {
+                        method: 'POST', json: { bpPaymentIds: bpIds, expenseIds: expenseIds, feeAmount: fee }
+                    }).then(afterMatch).catch(GL.notifyError);
+                });
+            };
+            if (unpaidExpenses.length > 0 && window.Swal) {
+                var listHtml = '<ul class="text-start small mb-0 mt-2">' + unpaidExpenses.map(function (item) {
+                    return '<li>' + GL.esc(item.label) + ' ' + GL.yen(item.amount) + '</li>';
+                }).join('') + '</ul>';
+                Swal.fire({
+                    icon: 'warning',
+                    title: t('gl.bank.expenseConfirmTitle', '経費の対応づけ確認'),
+                    html: GL.esc(t('gl.bank.expenseConfirmWarning', '未払の経費を支払済にすると、後からこの画面では未処理へ戻せません。経費番号と金額を確認して続行しますか？')) + listHtml,
+                    showCancelButton: true,
+                    confirmButtonText: t('common.confirm', '確認'),
+                    cancelButtonText: t('common.cancel', 'キャンセル')
+                }).then(function (r) {
+                    if (r.isConfirmed) proceed();
+                });
+                return;
+            }
+            proceed();
+        });
+
+        $(document).on('click', '.btn-match-existing', function () {
+            var lineId = $(this).data('line');
+            GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-existing', {
+                method: 'POST',
+                json: {
+                    linkType: $(this).data('link-type'),
+                    targetId: Number($(this).data('target'))
+                }
+            }).then(afterMatch).catch(GL.notifyError);
+        });
+
+        $(document).on('click', '.btn-unlink-line', function () {
+            var lineId = $(this).data('line');
+            if (!window.Swal) return;
+            Swal.fire({
+                title: t('gl.bank.unlinkConfirm', 'この明細の対応づけを解除しますか？'),
+                input: 'text',
+                showCancelButton: true, confirmButtonText: t('common.confirm', '確認'),
+                cancelButtonText: t('common.cancel', 'キャンセル')
+            }).then(function (r) {
+                if (!r.isConfirmed) return;
+                GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/unlink', {
+                    method: 'POST', json: { reason: r.value || '' }
+                }).then(function () {
+                    GL.notifyOk(t('gl.bank.unlinked', '解除しました'));
+                    loadAccounts(GL.currentEntityId());
+                }).catch(GL.notifyError);
+            });
+        });
+
+        $(document).on('click', '.btn-match-account', function () {
+            GL.api('/api/general-ledger/bank-statements/lines/' + $(this).data('line') + '/match-account', {
+                method: 'POST',
+                json: { accountCode: $(this).data('code'), taxCode: $(this).data('tax') || null }
+            }).then(afterMatch).catch(GL.notifyError);
+        });
+
+        $(document).on('click', '.btn-match-account-manual', function () {
+            var lineId = $(this).data('line');
+            var code = $('.bank-account-code[data-line="' + lineId + '"]').val();
+            GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-account', {
+                method: 'POST', json: { accountCode: code, saveRule: true }
+            }).then(afterMatch).catch(GL.notifyError);
+        });
+
+        $(document).on('click', '.btn-match-transfer', function () {
+            GL.api('/api/general-ledger/bank-statements/lines/' + $(this).data('line') + '/match-transfer', {
+                method: 'POST', json: { otherLineId: Number($(this).data('other')) }
+            }).then(afterMatch).catch(GL.notifyError);
+        });
+
+        $(document).on('click', '.btn-exclude-line', function () {
+            var lineId = $(this).data('line');
+            if (!window.Swal) return;
+            Swal.fire({
+                title: t('gl.bank.exclude', '対象外にする'), input: 'text',
+                showCancelButton: true, confirmButtonText: t('common.confirm', '確認'),
+                cancelButtonText: t('common.cancel', 'キャンセル')
+            }).then(function (r) {
+                if (!r.isConfirmed) return;
+                GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/exclude', {
+                    method: 'POST', json: { reason: r.value }
+                }).then(afterMatch).catch(GL.notifyError);
+            });
+        });
+    });
+})();

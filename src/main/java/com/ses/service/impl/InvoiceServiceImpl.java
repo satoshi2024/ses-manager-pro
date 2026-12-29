@@ -105,6 +105,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired(required = false)
     private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
 
+    /** 入金取消・BP未払戻し時に銀行明細の対応づけを外す（#1573）。循環参照を避けるため任意注入。 */
+    @Autowired(required = false)
+    private com.ses.service.gl.GlBankStatementUnlinkService glBankStatementUnlinkService;
+
     /** 振込先口座（入金時の既定口座補完・検証用。#1570）。 */
     @Autowired(required = false)
     private com.ses.mapper.IssuerBankAccountMapper issuerBankAccountMapper;
@@ -1288,9 +1292,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 .set("cancelled_by", actorId)
                 .set("cancel_reason", trimmedReason));
         recalcPaymentStatus(invoice);
+        String paymentTenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        if (glBankStatementUnlinkService != null) {
+            glBankStatementUnlinkService.releaseByTarget(paymentTenantId,
+                    com.ses.entity.gl.BankStatementLineLink.INVOICE_PAYMENT, paymentId);
+        }
         if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
-            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
-            glAutoPostingService.enqueue(tenantId, invoice.getLegalEntityId(),
+            glAutoPostingService.enqueue(paymentTenantId, invoice.getLegalEntityId(),
                     com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT,
                     paymentId,
                     com.ses.service.gl.GlAutoPostingService.EVT_INVOICE_PAYMENT_CANCELLED,
@@ -1907,6 +1915,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     .setSql("version = version + 1"));
             if (updated == 0) {
                 throw BusinessException.of("error.common.optimisticLock");
+            }
+            if (glBankStatementUnlinkService != null) {
+                glBankStatementUnlinkService.releaseByTarget(tenantId,
+                        com.ses.entity.gl.BankStatementLineLink.BP_PAYMENT, id);
             }
             if (glAutoPostingService != null && generalLedgerProperties != null && generalLedgerProperties.isEnabled()) {
                 glAutoPostingService.enqueue(tenantId, bpEntityId,

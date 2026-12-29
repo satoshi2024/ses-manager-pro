@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var tableBody = document.getElementById('pendingTableBody');
     var invoiceOptionsHtml = '';
 
+    loadDepositAccounts();
     loadInvoiceOptions(function () {
         loadPending();
     });
@@ -63,10 +64,33 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    // 口座ごとの取込元（freee/CSV）で取得経路を切り替える（#1573）
+    function loadDepositAccounts() {
+        var select = document.getElementById('depositAccountId');
+        if (!select) return;
+        $.ajax({
+            url: '/api/reconciliation/accounts',
+            type: 'GET',
+            success: function (res) {
+                select.innerHTML = '<option value=""></option>';
+                if (res && res.code === 200) {
+                    (res.data || []).forEach(function (account) {
+                        var option = document.createElement('option');
+                        option.value = account.bankAccountId;
+                        option.textContent = (account.label || '') + ' (' + (account.depositSource || 'FREEE') + ')';
+                        select.appendChild(option);
+                    });
+                }
+            }
+        });
+    }
+
     function fetchDeposits() {
         var body = {};
         if (fromDate.value) body.from = fromDate.value;
         if (toDate.value) body.to = toDate.value;
+        var accountSelect = document.getElementById('depositAccountId');
+        if (accountSelect && accountSelect.value) body.bankAccountId = Number(accountSelect.value);
 
         btnFetch.disabled = true;
         $.ajax({

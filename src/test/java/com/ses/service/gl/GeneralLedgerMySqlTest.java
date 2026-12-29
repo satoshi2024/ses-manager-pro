@@ -484,6 +484,22 @@ class GeneralLedgerMySqlTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(included_report_types) FROM t_gl_freee_trial_snapshot", Integer.class))
                 .isNotNull();
+        // V291（#1573 銀行明細CSV）の新テーブル・列が MySQL 8.4 で存在すること
+        for (String table : List.of("t_bank_statement_import", "t_bank_statement_line",
+                "t_bank_statement_line_link", "m_bank_rule")) {
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
+                    .as(table).isNotNull();
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(branch_number) FROM t_issuer_bank_account", Integer.class)).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(deposit_source) FROM t_issuer_bank_account", Integer.class)).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(freee_walletable_id) FROM t_issuer_bank_account", Integer.class)).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(statement_line_id) FROM t_bank_deposit", Integer.class)).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(created_by_statement) FROM t_bank_statement_line_link", Integer.class)).isNotNull();
 
         jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
                 + "VALUES (99201, 'default', ?, 'MySQL架空顧客', 0)", ENTITY_ID);

@@ -243,4 +243,38 @@ class IssuerProfileServiceImplTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> issuerProfileService.save(profile, List.of()))
                 .hasMessage("error.bpCompany.validation.invoiceRegistrationNumberCheckDigit");
     }
+
+    @Test
+    void 住所変更で再保存しても口座IDと店番号と取込元とfreee口座IDが維持される() {
+        IssuerProfile profile = new IssuerProfile();
+        profile.setLegalEntityId(LEGAL_ENTITY_ID);
+        profile.setLegalName("株式会社テスト発行");
+        profile.setAddressLine1("東京都千代田区1-1");
+        IssuerBankAccount initial = account("維持銀行", 1);
+        initial.setBranchNumber("211");
+        initial.setDepositSource("CSV");
+        initial.setFreeeWalletableId(888777L);
+        issuerProfileService.save(profile, List.of(initial));
+
+        Long originalAccountId = issuerProfileService.listBankAccounts(LEGAL_ENTITY_ID).get(0).getId();
+
+        IssuerProfile update = new IssuerProfile();
+        update.setLegalEntityId(LEGAL_ENTITY_ID);
+        update.setLegalName("株式会社テスト発行");
+        update.setAddressLine1("東京都中央区2-2");
+        IssuerBankAccount fromScreen = account("維持銀行", 1);
+        fromScreen.setId(originalAccountId);
+        // 画面に無い項目は null のまま送られる想定
+        fromScreen.setBranchNumber(null);
+        fromScreen.setDepositSource(null);
+        fromScreen.setFreeeWalletableId(null);
+        issuerProfileService.save(update, List.of(fromScreen));
+
+        List<IssuerBankAccount> after = issuerProfileService.listBankAccounts(LEGAL_ENTITY_ID);
+        assertThat(after).hasSize(1);
+        assertThat(after.get(0).getId()).isEqualTo(originalAccountId);
+        assertThat(after.get(0).getBranchNumber()).isEqualTo("211");
+        assertThat(after.get(0).getDepositSource()).isEqualTo("CSV");
+        assertThat(after.get(0).getFreeeWalletableId()).isEqualTo(888777L);
+    }
 }
