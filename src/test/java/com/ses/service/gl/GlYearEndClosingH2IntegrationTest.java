@@ -254,6 +254,9 @@ class GlYearEndClosingH2IntegrationTest {
         finReq.setLegalEntityId(ENTITY_EXC);
         finReq.setPeriodId(p1.getId());
         finReq.setReason("第1期決算確定");
+        assertThat(yearEndService.getChecklist(ENTITY_EXC, p1.getId()).getItems().stream()
+                .filter(i -> "BLOCKER".equals(i.getLevel()) && !i.isOk())
+                .map(i -> i.getCode() + ":" + i.getDetail()).toList()).isEmpty();
         StatementsBundleView finV2 = yearEndService.finalizeAndCarryForward(finReq);
         assertThat(finV2.getVersionNo()).isEqualTo(2);
         assertThat(finV2.getStatementStatus()).isEqualTo("FINALIZED");
@@ -422,16 +425,14 @@ class GlYearEndClosingH2IntegrationTest {
         TrialBalanceResponse mayTb = bookService.getTrialBalance(entityRv,
                 LocalDate.of(2027, 5, 1), LocalDate.of(2027, 5, 31), true);
         assertThat(mayTb.isProvisionalOpening()).isTrue();
-        assertThat(mayTb.getRows()).anySatisfy(r -> {
-            if ("3130".equals(r.getAccountCode())) {
-                assertThat(r.getOpeningCredit()).isEqualByComparingTo("100000");
-            }
-        });
-        assertThat(mayTb.getRows()).anySatisfy(r -> {
-            if ("4110".equals(r.getAccountCode())) {
-                assertThat(r.getOpeningCredit()).isEqualByComparingTo("50000");
-            }
-        });
+        assertThat(mayTb.getRows().stream()
+                .filter(r -> "3130".equals(r.getAccountCode()))
+                .findFirst().orElseThrow()
+                .getOpeningCredit()).isEqualByComparingTo("100000");
+        assertThat(mayTb.getRows().stream()
+                .filter(r -> "4110".equals(r.getAccountCode()))
+                .findFirst().orElseThrow()
+                .getOpeningCredit()).isEqualByComparingTo("50000");
 
         // 高4: 前期繰越がない/仮繰越の間、第2期の検証式4は不一致
         StatementsBundleView p2NoCf = yearEndService.previewStatements(entityRv, p2.getId());
@@ -457,26 +458,24 @@ class GlYearEndClosingH2IntegrationTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("checklistFailed");
 
-        // 中7: 仮払金・異常残高・前期未確定が BLOCKER になること
+        // 中7・中3: 仮払金(1160)・前期未確定が BLOCKER になること（立替金1150ではない）
         post(entityRv, a, LocalDate.of(2026, 6, 1), "NORMAL", "仮払テスト",
-                List.of(ln(a, "DEBIT", "1150", "1000", null, null),
+                List.of(ln(a, "DEBIT", "1160", "1000", null, null),
                         ln(a, "CREDIT", "1120", "1000", null, null)));
         ChecklistView chkSusp = yearEndService.getChecklist(entityRv, p1.getId());
-        assertThat(chkSusp.getItems()).anySatisfy(i -> {
-            if ("SUSPENSE_ZERO".equals(i.getCode())) {
-                assertThat(i.getLevel()).isEqualTo("BLOCKER");
-            }
-        });
+        assertThat(chkSusp.getItems().stream()
+                .filter(i -> "SUSPENSE_ZERO".equals(i.getCode()))
+                .findFirst().orElseThrow()
+                .getLevel()).isEqualTo("BLOCKER");
         ChecklistView chkP2 = yearEndService.getChecklist(entityRv, p2.getId());
-        assertThat(chkP2.getItems()).anySatisfy(i -> {
-            if ("PREV_PERIOD_FINALIZED".equals(i.getCode())) {
-                assertThat(i.getLevel()).isEqualTo("BLOCKER");
-            }
-        });
+        assertThat(chkP2.getItems().stream()
+                .filter(i -> "PREV_PERIOD_FINALIZED".equals(i.getCode()))
+                .findFirst().orElseThrow()
+                .getLevel()).isEqualTo("BLOCKER");
         // 仮払金精算して0に戻す
         post(entityRv, a, LocalDate.of(2026, 6, 2), "NORMAL", "仮払精算",
                 List.of(ln(a, "DEBIT", "1120", "1000", null, null),
-                        ln(a, "CREDIT", "1150", "1000", null, null)));
+                        ln(a, "CREDIT", "1160", "1000", null, null)));
 
         // 中5: 消費税精算・法人税等の二重下書き作成は409
         TaxSettlementDraftRequest tsReq = new TaxSettlementDraftRequest();
@@ -559,6 +558,199 @@ class GlYearEndClosingH2IntegrationTest {
                 LocalDate.of(2026, 12, 1), LocalDate.of(2027, 11, 30))[0];
         assertThat(yearEndService.getChecklist(9410L, pNov.getId()).getTaxFilingDeadline())
                 .isEqualTo(LocalDate.of(2027, 1, 31));
+    }
+
+    @Test
+    void 第2回レビュー指摘_中2_中4_中5_低1_低5_回帰テスト() {
+        // 中2: 課税仕入(1170含む)の手動 CLOSING_ADJ があっても消費税精算下書きは作成でき、集計照合も一致する
+        Long eTaxAdj = 9411L;
+        GlPeriod pTaxAdj = setupEntity(eTaxAdj, "架空手動決算税", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aTax = acctMap(eTaxAdj);
+        post(eTaxAdj, aTax, LocalDate.of(2026, 5, 1), "NORMAL", "売上",
+                List.of(ln(aTax, "DEBIT", "1120", "1100000", null, null),
+                        ln(aTax, "CREDIT", "4110", "1000000", "SALE_10", null),
+                        ln(aTax, "CREDIT", "2180", "100000", null, null)));
+        post(eTaxAdj, aTax, LocalDate.of(2027, 3, 31), "CLOSING_ADJ", "手動の未着外注費決算整理",
+                List.of(lnWithTax(aTax, "DEBIT", "5110", "100000", "PUR_10_INV", "10000"),
+                        ln(aTax, "DEBIT", "1170", "10000", null, null),
+                        ln(aTax, "CREDIT", "1120", "110000", null, null)));
+        TaxSettlementDraftRequest tsReq = new TaxSettlementDraftRequest();
+        tsReq.setLegalEntityId(eTaxAdj);
+        tsReq.setPeriodId(pTaxAdj.getId());
+        DraftView tsDraft = yearEndService.createTaxSettlementDraft(tsReq);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT source_type FROM t_gl_draft WHERE id = ?", String.class, tsDraft.getId()))
+                .isEqualTo("YEAR_END_TAX_SETTLEMENT");
+        EntryView tsPosted = entryService.postDraft(tsDraft.getId());
+        assertThat(tsPosted.getSourceType()).isEqualTo("YEAR_END_TAX_SETTLEMENT");
+        ConsumptionTaxSummaryView tsSum = yearEndService.getConsumptionTaxSummary(eTaxAdj, pTaxAdj.getId());
+        assertThat(tsSum.isMatchesLedgerTotals()).isTrue();
+        assertThatThrownBy(() -> yearEndService.createTaxSettlementDraft(tsReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("taxSettlementAlreadyExists");
+
+        // 中4: 未取込の銀行口座は残高0ならOK、残高ありなら「未取込」+残高でBLOCKER、理由付きなら確定可
+        Long eBank = 9412L;
+        GlPeriod pBank = setupEntity(eBank, "架空銀行未取込", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aBank = acctMap(eBank);
+        jdbcTemplate.update(
+                "INSERT INTO t_issuer_bank_account (id, legal_entity_id, bank_name, branch_name, account_type, account_number, account_holder_kana, deleted_flag) "
+                        + "VALUES (941201, ?, '架空未使用銀行', '本店', '普通', '0001111', 'カブシキガイシャカクー', 0)", eBank);
+        var zeroBankChk = yearEndService.getChecklist(eBank, pBank.getId()).getItems().stream()
+                .filter(i -> "BANK_RECONCILED".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(zeroBankChk.isOk()).isTrue();
+        assertThat(zeroBankChk.getLevel()).isEqualTo("OK");
+
+        LineRequest bankLine = ln(aBank, "DEBIT", "1120", "50000", null, null);
+        bankLine.setSubledgerType("BANK_ACCOUNT");
+        bankLine.setSubledgerId(941201L);
+        post(eBank, aBank, LocalDate.of(2026, 4, 1), "OPENING", "口座開始残高",
+                List.of(bankLine, ln(aBank, "CREDIT", "3110", "50000", null, null)));
+        var nonZeroBankChk = yearEndService.getChecklist(eBank, pBank.getId()).getItems().stream()
+                .filter(i -> "BANK_RECONCILED".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(nonZeroBankChk.isOk()).isFalse();
+        assertThat(nonZeroBankChk.getLevel()).isEqualTo("BLOCKER");
+        assertThat(nonZeroBankChk.isOverridable()).isTrue();
+        assertThat(nonZeroBankChk.getDetail()).contains("未取込").contains("50,000").doesNotContain("差額 ¥0");
+        closeAllMonths(eBank, pBank);
+        FinalizePeriodRequest finBankNoReason = new FinalizePeriodRequest();
+        finBankNoReason.setLegalEntityId(eBank);
+        finBankNoReason.setPeriodId(pBank.getId());
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finBankNoReason))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("checklistFailed");
+        FinalizePeriodRequest finBankOk = new FinalizePeriodRequest();
+        finBankOk.setLegalEntityId(eBank);
+        finBankOk.setPeriodId(pBank.getId());
+        finBankOk.setBankOverrideReason("残高証明書で確認済");
+        assertThat(yearEndService.finalizeAndCarryForward(finBankOk).getStatementStatus()).isEqualTo("FINALIZED");
+
+        // 中5: 取引先未設定の買掛金残高は BLOCKER、取引先設定済なら OK
+        Long eAp = 9413L;
+        GlPeriod pAp = setupEntity(eAp, "架空買掛補助", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aAp = acctMap(eAp);
+        post(eAp, aAp, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aAp, "DEBIT", "1120", "500000", null, null),
+                        ln(aAp, "CREDIT", "3110", "500000", null, null)));
+        post(eAp, aAp, LocalDate.of(2026, 5, 1), "NORMAL", "取引先なし買掛",
+                List.of(ln(aAp, "DEBIT", "5110", "100000", "OUT_OF_SCOPE", null),
+                        ln(aAp, "CREDIT", "2110", "100000", null, null)));
+        var apNg = yearEndService.getChecklist(eAp, pAp.getId()).getItems().stream()
+                .filter(i -> "SUBLEDGER_MATCH".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(apNg.isOk()).isFalse();
+        assertThat(apNg.getLevel()).isEqualTo("BLOCKER");
+        assertThat(apNg.getDetail()).contains("取引先未設定残高あり").contains("100,000");
+        FinalizePeriodRequest finAp = new FinalizePeriodRequest();
+        finAp.setLegalEntityId(eAp);
+        finAp.setPeriodId(pAp.getId());
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finAp))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("checklistFailed");
+        // 未設定買掛を消して取引先設定済の買掛を計上 -> OK
+        entryService.reverseEntry(
+                jdbcTemplate.queryForObject(
+                        "SELECT id FROM t_gl_entry WHERE tenant_id='default' AND legal_entity_id=? AND summary='取引先なし買掛'",
+                        Long.class, eAp),
+                new com.ses.dto.gl.GlJournalDtos.ReverseRequest() {{ setReason("取引先設定し直し"); }});
+        post(eAp, aAp, LocalDate.of(2026, 5, 2), "NORMAL", "取引先あり買掛",
+                List.of(ln(aAp, "DEBIT", "5110", "80000", "OUT_OF_SCOPE", "架空BP"),
+                        ln(aAp, "CREDIT", "2110", "80000", null, "架空BP")));
+        var apOk = yearEndService.getChecklist(eAp, pAp.getId()).getItems().stream()
+                .filter(i -> "SUBLEDGER_MATCH".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(apOk.isOk()).isTrue();
+        closeAllMonths(eAp, pAp);
+        assertThat(yearEndService.finalizeAndCarryForward(finAp).getStatementStatus()).isEqualTo("FINALIZED");
+
+        // 低1: 期番号に空きがある（第1期の次が第3期）場合でも、日付順に順序制御・式4・仮期首・再開拒否が効く
+        Long eGap = 9414L;
+        jdbcTemplate.update(
+                "INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                        + "VALUES (?, 'GL-9414', '架空番号空き社', '事業部', '2020-01-01', '有効', 0)", eGap);
+        foundationService.saveSetting(settingReq(eGap, "EXCLUSIVE", "COST_OF_SALES", LocalDate.of(2026, 4, 1)));
+        foundationService.initializeDefaultAccounts(eGap);
+        PeriodSaveRequest g1 = new PeriodSaveRequest();
+        g1.setLegalEntityId(eGap);
+        g1.setPeriodNumber(1);
+        g1.setName("第1期");
+        g1.setStartDate(LocalDate.of(2026, 4, 1));
+        g1.setEndDate(LocalDate.of(2027, 3, 31));
+        GlPeriod gp1 = foundationService.createPeriod(g1);
+        PeriodSaveRequest g3 = new PeriodSaveRequest();
+        g3.setLegalEntityId(eGap);
+        g3.setPeriodNumber(3);
+        g3.setName("第3期");
+        g3.setStartDate(LocalDate.of(2027, 4, 1));
+        g3.setEndDate(LocalDate.of(2028, 3, 31));
+        GlPeriod gp3 = foundationService.createPeriod(g3);
+        Map<String, AccountView> aGap = acctMap(eGap);
+        post(eGap, aGap, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aGap, "DEBIT", "1120", "500000", null, null),
+                        ln(aGap, "CREDIT", "3110", "500000", null, null)));
+        post(eGap, aGap, LocalDate.of(2026, 5, 1), "NORMAL", "第1期売上",
+                List.of(ln(aGap, "DEBIT", "1120", "100000", null, null),
+                        ln(aGap, "CREDIT", "4110", "100000", "OUT_OF_SCOPE", null)));
+        post(eGap, aGap, LocalDate.of(2027, 4, 10), "NORMAL", "第3期4月売上",
+                List.of(ln(aGap, "DEBIT", "1120", "50000", null, null),
+                        ln(aGap, "CREDIT", "4110", "50000", "OUT_OF_SCOPE", null)));
+        TrialBalanceResponse gapMay = bookService.getTrialBalance(eGap, LocalDate.of(2027, 5, 1), LocalDate.of(2027, 5, 31), true);
+        assertThat(gapMay.isProvisionalOpening()).isTrue();
+        assertThat(gapMay.getRows().stream().filter(r -> "3130".equals(r.getAccountCode())).findFirst().orElseThrow().getOpeningCredit())
+                .isEqualByComparingTo("100000");
+        assertThat(yearEndService.getChecklist(eGap, gp3.getId()).getItems().stream()
+                .filter(i -> "PREV_PERIOD_FINALIZED".equals(i.getCode())).findFirst().orElseThrow().getLevel())
+                .isEqualTo("BLOCKER");
+        FinalizePeriodRequest finG3 = new FinalizePeriodRequest();
+        finG3.setLegalEntityId(eGap);
+        finG3.setPeriodId(gp3.getId());
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finG3))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("prevPeriodNotFinalized");
+        assertThat(yearEndService.previewStatements(eGap, gp3.getId()).getValidation().getEquations().stream()
+                .filter(e -> "EQ_PRIOR_CLOSING_EQUALS_OPENING".equals(e.getCode())).findFirst().orElseThrow().isValid())
+                .isFalse();
+        closeAllMonths(eGap, gp1);
+        closingService.finalizePeriod(gp1.getId(), "第1期確定");
+        closeAllMonths(eGap, gp3);
+        yearEndService.finalizeAndCarryForward(finG3);
+        assertThatThrownBy(() -> closingService.reopenPeriod(gp1.getId(), "逆順再開"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("nextPeriodFinalizedCannotReopen");
+
+        // 低5: 逆残高（例: 未払法人税等の借方残＝還付）は理由なしで409、理由付きで確定可
+        Long eAbn = 9415L;
+        GlPeriod pAbn = setupEntity(eAbn, "架空逆残高社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aAbn = acctMap(eAbn);
+        post(eAbn, aAbn, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aAbn, "DEBIT", "1120", "500000", null, null),
+                        ln(aAbn, "CREDIT", "3110", "500000", null, null)));
+        post(eAbn, aAbn, LocalDate.of(2026, 6, 1), "NORMAL", "中間納税還付予定",
+                List.of(ln(aAbn, "DEBIT", "2140", "20000", null, null),
+                        ln(aAbn, "CREDIT", "1120", "20000", null, null)));
+        var abnChk = yearEndService.getChecklist(eAbn, pAbn.getId()).getItems().stream()
+                .filter(i -> "NO_ABNORMAL_BALANCE".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(abnChk.isOk()).isFalse();
+        assertThat(abnChk.getLevel()).isEqualTo("BLOCKER");
+        assertThat(abnChk.isOverridable()).isTrue();
+        closeAllMonths(eAbn, pAbn);
+        FinalizePeriodRequest finAbnNo = new FinalizePeriodRequest();
+        finAbnNo.setLegalEntityId(eAbn);
+        finAbnNo.setPeriodId(pAbn.getId());
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finAbnNo))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("checklistFailed");
+        FinalizePeriodRequest finAbnOk = new FinalizePeriodRequest();
+        finAbnOk.setLegalEntityId(eAbn);
+        finAbnOk.setPeriodId(pAbn.getId());
+        finAbnOk.setAbnormalBalanceOverrideReason("中間納税の還付予定のため");
+        assertThat(yearEndService.finalizeAndCarryForward(finAbnOk).getStatementStatus()).isEqualTo("FINALIZED");
     }
 
     private GlPeriod[] setupEntity(Long entityId, String name, String taxMethod, String outSec,

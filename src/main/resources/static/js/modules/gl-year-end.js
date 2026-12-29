@@ -70,15 +70,20 @@ $(function () {
     function loadChecklist() {
         GL.api('/api/general-ledger/year-end/checklist?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (c) {
             const isFinal = c.periodStatus === 'FINALIZED';
-            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnSaveNotes')
+            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason')
                 .prop('disabled', isFinal);
+            const items = c.items || [];
+            const bankOver = items.some(function (it) { return it.code === 'BANK_RECONCILED' && !it.ok && it.overridable; });
+            const abnOver = items.some(function (it) { return it.code === 'NO_ABNORMAL_BALANCE' && !it.ok && it.overridable; });
+            $('#yeBankOverrideWrap').toggleClass('d-none', !bankOver || isFinal);
+            $('#yeAbnormalOverrideWrap').toggleClass('d-none', !abnOver || isFinal);
             $('#glYePeriodMeta').removeClass('d-none').html(
                 '<strong>' + GL.esc(c.periodName) + '</strong> (' + GL.esc(c.startDate) + '〜' + GL.esc(c.endDate) + ') / '
                 + '状態: <span class="badge bg-secondary">' + GL.esc(c.periodStatus) + '</span> / '
                 + '確定申告期限目安（法人税法74条）: <strong>' + GL.esc(c.taxFilingDeadline) + '</strong>'
             );
             const $b = $('#yeChecklistBody').empty();
-            (c.items || []).forEach(function (it) {
+            items.forEach(function (it) {
                 const badge = it.ok ? '<span class="badge bg-success">OK</span>'
                     : (it.level === 'BLOCKER' ? '<span class="badge bg-danger">必須</span>' : '<span class="badge bg-warning text-dark">注意</span>');
                 $b.append('<tr><td>' + GL.esc(it.label) + '</td><td>' + badge + '</td><td class="small">' + GL.esc(it.detail) + '</td>'
@@ -403,7 +408,9 @@ $(function () {
                 json: {
                     legalEntityId: entityId,
                     periodId: Number(periodId),
-                    reason: $('#yeFinalizeReason').val() || '決算確定・繰越'
+                    reason: $('#yeFinalizeReason').val() || '決算確定・繰越',
+                    bankOverrideReason: $('#yeBankOverrideReason').val() || null,
+                    abnormalBalanceOverrideReason: $('#yeAbnormalOverrideReason').val() || null
                 }
             }).then(function (stmt) {
                 GL.notifyOk('期を確定しました（決算書 v' + stmt.versionNo + '）');

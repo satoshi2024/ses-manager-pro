@@ -28,6 +28,7 @@ public final class GlYearEndDtos {
         private BigDecimal amount;
         private Long count;
         private String linkUrl;
+        private boolean overridable;
     }
 
     @Data
@@ -286,5 +287,9 @@ public final class GlYearEndDtos {
         private Long periodId;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String reason;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String bankOverrideReason;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String abnormalBalanceOverrideReason;
     }
 }

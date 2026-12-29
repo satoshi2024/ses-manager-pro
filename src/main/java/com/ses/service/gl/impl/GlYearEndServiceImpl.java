@@ -19,6 +19,8 @@ import com.ses.common.util.CsvUtils;
 import com.ses.common.util.PdfFontUtils;
 import com.ses.dto.gl.GlBankStatementDtos;
 import com.ses.dto.gl.GlBookDtos.ReconciliationDiagnostics;
+import com.ses.dto.gl.GlBookDtos.SubledgerGroup;
+import com.ses.dto.gl.GlBookDtos.SubledgerResponse;
 import com.ses.dto.gl.GlFixedAssetDtos.BsReconciliationView;
 import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
 import com.ses.dto.gl.GlJournalDtos.DraftView;
@@ -131,6 +133,9 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
 
     private static final Charset MS932 = Charset.forName("MS932");
     private static final Set<String> BOOK_ONLY_REASONS = Set.of("PUBLIC_TRANSIT", "BUSINESS_TRIP", "SMALL_AMOUNT");
+    private static final String SRC_YEAR_END_TAX_SETTLEMENT = "YEAR_END_TAX_SETTLEMENT";
+    private static final String SRC_YEAR_END_INCOME_TAX = "YEAR_END_INCOME_TAX";
+    private static final String UNASSIGNED_SUBLEDGER_LABEL = "（補助未設定）";
 
     private final GlScopeService scopeService;
     private final GlPeriodMapper periodMapper;
@@ -165,8 +170,8 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         GlPeriod period = requirePeriod(tenantId, entityId, periodId);
 
         List<ChecklistItem> items = new ArrayList<>();
-        // 0. 前期が確定済みであること（高4）
-        GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period.getPeriodNumber());
+        // 0. 前期が確定済みであること（高4・低1: 日付で前期を特定）
+        GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period);
         if (prevPeriod != null) {
             boolean prevFinal = "FINALIZED".equals(prevPeriod.getStatus());
             items.add(chk("PREV_PERIOD_FINALIZED", "前期の確定・繰越完了", prevFinal,
@@ -203,21 +208,28 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 "止まった一覧 " + pendingTotal + " 件 / 下書き " + drafts + " 件",
                 null, pendingTotal + drafts, "/general-ledger/entries"));
 
-        // 3. 銀行残高照合
+        // 3. 銀行残高照合（中4: 明細未取込かつ残高0はOK、未取込で残高ありは理由を明記し理由承認可とする）
         List<GlBankStatementDtos.AccountView> banks = bankStatementService.listAccounts(entityId);
         List<String> bankDiffs = new ArrayList<>();
         for (GlBankStatementDtos.AccountView b : banks) {
             if (b.getBankAccountId() == null) continue;
             GlBankStatementDtos.ReconciliationView rec = bankStatementService.reconcile(b.getBankAccountId(), period.getEndDate());
-            if (rec != null && !rec.isMatched()) {
-                bankDiffs.add((b.getBankName() == null ? "口座#" + b.getBankAccountId() : b.getBankName())
-                        + " 差額 ¥" + formatYen(rec.getDiff()));
+            if (rec == null) continue;
+            String acctLabel = (b.getBankName() == null ? "口座#" + b.getBankAccountId() : b.getBankName());
+            if (rec.getBankBalance() == null) {
+                if (nz(rec.getGlBalance()).signum() != 0) {
+                    bankDiffs.add(acctLabel + " 未取込（帳簿残高 ¥" + formatYen(rec.getGlBalance()) + "）");
+                }
+            } else if (!rec.isMatched()) {
+                bankDiffs.add(acctLabel + " 差額 ¥" + formatYen(rec.getDiff()));
             }
         }
-        items.add(chk("BANK_RECONCILED", "銀行残高の照合一致", bankDiffs.isEmpty(),
+        ChecklistItem bankItem = chk("BANK_RECONCILED", "銀行残高の照合一致", bankDiffs.isEmpty(),
                 bankDiffs.isEmpty() ? "OK" : "BLOCKER",
                 bankDiffs.isEmpty() ? (banks.isEmpty() ? "登録口座なし" : "全口座一致") : String.join(" / ", bankDiffs),
-                null, (long) bankDiffs.size(), "/general-ledger/bank-statements"));
+                null, (long) bankDiffs.size(), "/general-ledger/bank-statements");
+        bankItem.setOverridable(!bankDiffs.isEmpty());
+        items.add(bankItem);
 
         // 4. 仮払金・仮受金 = 0
         BigDecimal advPay = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_ADVANCE_PAYMENT, period.getEndDate()));
@@ -245,24 +257,51 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 abnormal.add(a.getCode() + " " + a.getName() + " (¥" + formatYen(signedNormal) + ")");
             }
         }
-        items.add(chk("NO_ABNORMAL_BALANCE", "残高の向きが逆の科目なし", abnormal.isEmpty(),
+        ChecklistItem abnormalItem = chk("NO_ABNORMAL_BALANCE", "残高の向きが逆の科目なし", abnormal.isEmpty(),
                 abnormal.isEmpty() ? "OK" : "BLOCKER",
                 abnormal.isEmpty() ? "正常" : String.join(" / ", abnormal),
-                null, (long) abnormal.size(), "/general-ledger/books"));
+                null, (long) abnormal.size(), "/general-ledger/books");
+        abnormalItem.setOverridable(!abnormal.isEmpty());
+        items.add(abnormalItem);
 
-        // 6. 売掛金・買掛金補助合計と総勘定元帳の一致（中7）
+        // 6. 売掛金・買掛金補助合計（取引先未設定残高なし）と総勘定元帳・業務売掛残高の一致（中5）
         ReconciliationDiagnostics diag = bookService.diagnose(entityId, period.getEndDate());
         BigDecimal glAp = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_AP, period.getEndDate())).negate()
                 .add(nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_ACCOUNTS_PAYABLE_OTHER, period.getEndDate())).negate());
-        BigDecimal subAp = nz(bookService.getSubledger(entityId, "AP", LocalDate.of(1970, 1, 1), period.getEndDate(), null).getClosingBalance());
-        boolean apMatch = glAp.compareTo(subAp) == 0;
-        boolean subOk = diag.isJournalTrialBalanceMatch() && diag.isSubledgerGlMatch() && apMatch;
+        SubledgerResponse arSub = bookService.getSubledger(entityId, "AR", LocalDate.of(1970, 1, 1), period.getEndDate(), null);
+        SubledgerResponse apSub = bookService.getSubledger(entityId, "AP", LocalDate.of(1970, 1, 1), period.getEndDate(), null);
+        BigDecimal assignedAr = sumAssignedSubledger(arSub);
+        BigDecimal assignedAp = sumAssignedSubledger(apSub);
+        BigDecimal unassignedAr = diag.getGlArBalance().subtract(assignedAr);
+        BigDecimal unassignedAp = glAp.subtract(assignedAp);
+        boolean hasAutoInv = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
+        boolean businessArOk = !hasAutoInv || diag.isBusinessArMatch();
+        boolean subOk = diag.isJournalTrialBalanceMatch() && diag.isSubledgerGlMatch()
+                && unassignedAr.signum() == 0 && unassignedAp.signum() == 0 && businessArOk;
+        String subDetail;
+        if (subOk) {
+            subDetail = "一致（売掛金 ¥" + formatYen(diag.getGlArBalance()) + " / 買掛・未払金 ¥" + formatYen(glAp) + "）";
+        } else {
+            List<String> parts = new ArrayList<>();
+            if (!diag.isJournalTrialBalanceMatch()) {
+                parts.add("仕訳帳と試算表が不一致");
+            }
+            if (!diag.isSubledgerGlMatch()) {
+                parts.add("売掛 元帳¥" + formatYen(diag.getGlArBalance()) + "/補助¥" + formatYen(diag.getSubledgerArBalance()));
+            }
+            if (unassignedAr.signum() != 0 || unassignedAp.signum() != 0) {
+                parts.add("取引先未設定残高あり（売掛 ¥" + formatYen(unassignedAr) + " / 買掛・未払 ¥" + formatYen(unassignedAp) + "）");
+            }
+            if (!businessArOk) {
+                parts.add("業務売掛差あり（差額 ¥" + formatYen(diag.getBusinessArTotal().subtract(diag.getGlArBalance())) + "）");
+            }
+            subDetail = String.join(" ・ ", parts);
+        }
         items.add(chk("SUBLEDGER_MATCH", "仕訳帳・試算表・売掛/買掛補助の一致", subOk,
                 subOk ? "OK" : "BLOCKER",
-                subOk ? "一致（売掛金 ¥" + formatYen(diag.getGlArBalance()) + " / 買掛金 ¥" + formatYen(glAp) + "）"
-                        : "不一致（売掛 元帳¥" + formatYen(diag.getGlArBalance()) + "/補助¥" + formatYen(diag.getSubledgerArBalance())
-                        + " ・ 買掛 元帳¥" + formatYen(glAp) + "/補助¥" + formatYen(subAp) + "）",
-                diag.getGlArBalance().subtract(diag.getSubledgerArBalance()).abs().add(glAp.subtract(subAp).abs()),
+                subDetail,
+                diag.getGlArBalance().subtract(diag.getSubledgerArBalance()).abs()
+                        .add(unassignedAr.abs()).add(unassignedAp.abs()),
                 null, "/general-ledger/books"));
 
         // 7. 固定資産・繰延資産台帳と貸借対照表の一致
@@ -362,16 +401,9 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
         GlPeriod period = requirePeriod(tenantId, entityId, req.getPeriodId());
         assertNotFinalized(period);
-        // 中5: 同一期に有効な消費税精算の下書きまたは確定仕訳があれば二重作成を拒否する
-        List<String> taxSettleCodes = List.of(
-                GlDefaultAccounts.CODE_CONSUMPTION_TAX_PAYABLE,
-                GlDefaultAccounts.CODE_TAX_REFUND_RECEIVABLE,
-                GlDefaultAccounts.CODE_OUTPUT_TAX,
-                GlDefaultAccounts.CODE_INPUT_TAX);
-        if (bookMapper.countActiveClosingAdjDraftsByAccountCodes(
-                tenantId, entityId, period.getStartDate(), period.getEndDate(), taxSettleCodes) > 0
-                || bookMapper.countActiveClosingAdjEntriesByAccountCodes(
-                tenantId, entityId, period.getStartDate(), period.getEndDate(), taxSettleCodes) > 0) {
+        // 中2: 消費税精算は科目ではなく source_type で二重作成を判定する（税行を含む手動の決算整理仕訳を阻害しない）
+        if (bookMapper.countActiveDraftsBySourceType(tenantId, entityId, SRC_YEAR_END_TAX_SETTLEMENT, period.getId()) > 0
+                || bookMapper.countActiveEntriesBySourceType(tenantId, entityId, SRC_YEAR_END_TAX_SETTLEMENT, period.getId()) > 0) {
             throw BusinessException.of(409, "error.gl.yearEnd.taxSettlementAlreadyExists");
         }
         GlSetting setting = settingMapper.selectEffective(tenantId, entityId, period.getEndDate());
@@ -445,7 +477,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         dr.setEntryType("CLOSING_ADJ");
         dr.setSummary("消費税等の決算精算（" + period.getName() + "）");
         dr.setLines(lines);
-        return entryService.createDraft(dr);
+        return entryService.createDraftWithSource(dr, SRC_YEAR_END_TAX_SETTLEMENT, period.getId(), "TAX_SETTLEMENT");
     }
 
     @Override
@@ -455,12 +487,9 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
         GlPeriod period = requirePeriod(tenantId, entityId, req.getPeriodId());
         assertNotFinalized(period);
-        // 中5: 同一期に有効な法人税等の下書きまたは確定仕訳があれば二重作成を拒否する
-        List<String> incTaxCodes = List.of(GlDefaultAccounts.CODE_INCOME_TAX_EXPENSE);
-        if (bookMapper.countActiveClosingAdjDraftsByAccountCodes(
-                tenantId, entityId, period.getStartDate(), period.getEndDate(), incTaxCodes) > 0
-                || bookMapper.countActiveClosingAdjEntriesByAccountCodes(
-                tenantId, entityId, period.getStartDate(), period.getEndDate(), incTaxCodes) > 0) {
+        // 中2: 法人税等も source_type で二重作成を判定する
+        if (bookMapper.countActiveDraftsBySourceType(tenantId, entityId, SRC_YEAR_END_INCOME_TAX, period.getId()) > 0
+                || bookMapper.countActiveEntriesBySourceType(tenantId, entityId, SRC_YEAR_END_INCOME_TAX, period.getId()) > 0) {
             throw BusinessException.of(409, "error.gl.yearEnd.incomeTaxAlreadyExists");
         }
         if (!GlTaxCalculator.isPositiveWholeYen(req.getTaxAmount())) {
@@ -479,7 +508,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 line("DEBIT", reqByCode(byCode, GlDefaultAccounts.CODE_INCOME_TAX_EXPENSE).getId(), amt, null, "OUT_OF_SCOPE", "法人税等"),
                 line("CREDIT", reqByCode(byCode, GlDefaultAccounts.CODE_INCOME_TAX_PAYABLE).getId(), amt, null, "OUT_OF_SCOPE", "未払法人税等")
         ));
-        return entryService.createDraft(dr);
+        return entryService.createDraftWithSource(dr, SRC_YEAR_END_INCOME_TAX, period.getId(), "INCOME_TAX");
     }
 
     @Override
@@ -800,7 +829,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         assertNotFinalized(period);
         StatementsBundleView bundle = buildBundleInternal(tenantId, entityId, period, null, "PREVIEW", null, null);
         Map<String, BigDecimal> bsBalances = extractClosingBsBalances(bundle);
-        GlPeriod nextPeriod = findNextPeriod(tenantId, entityId, period.getPeriodNumber());
+        GlPeriod nextPeriod = findNextPeriod(tenantId, entityId, period);
         GlCarryForward cf = upsertCarryForward(tenantId, entityId, period.getId(),
                 nextPeriod == null ? null : nextPeriod.getId(), 1, null, null, bsBalances);
         return toCarryForwardView(cf);
@@ -815,15 +844,26 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         if ("FINALIZED".equals(period.getStatus())) {
             throw BusinessException.of(409, "error.gl.period.finalized");
         }
-        // 高4: 前期が未確定のまま後期を先に確定させない（損益の二重繰越防止）
-        GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period.getPeriodNumber());
+        // 高4・低1: 前期を日付で特定し、前期が未確定のまま後期を先に確定させない（損益の二重繰越防止）
+        GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period);
         if (prevPeriod != null && !"FINALIZED".equals(prevPeriod.getStatus())) {
             throw BusinessException.of(409, "error.gl.yearEnd.prevPeriodNotFinalized");
         }
 
-        // 1. 全月締め・下書き0・止まった仕訳0・4等式検証
+        // 1. 全月締め・下書き0・止まった仕訳0・4等式検証（中4・低5: 銀行未取込・不一致と逆残高は理由付きで通過可）
+        String bankReason = blankToNull(req.getBankOverrideReason());
+        String abnormalReason = blankToNull(req.getAbnormalBalanceOverrideReason());
         ChecklistView checklist = getChecklist(entityId, period.getId());
-        if (!checklist.isAllOk()) {
+        for (ChecklistItem item : checklist.getItems()) {
+            if (!"BLOCKER".equals(item.getLevel())) {
+                continue;
+            }
+            if ("BANK_RECONCILED".equals(item.getCode()) && bankReason != null) {
+                continue;
+            }
+            if ("NO_ABNORMAL_BALANCE".equals(item.getCode()) && abnormalReason != null) {
+                continue;
+            }
             throw BusinessException.of(409, "error.gl.yearEnd.checklistFailed");
         }
         StatementsBundleView preview = buildBundleInternal(tenantId, entityId, period, null, "FINALIZED", null, null);
@@ -838,11 +878,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         ConsumptionTaxSummaryView taxSummary = getConsumptionTaxSummary(entityId, period.getId());
         GlStatement saved = insertStatementSnapshot(tenantId, entityId, period, preview, taxSummary, "FINALIZED");
 
-        // 4. 期確定（検証・繰越完了後に状態のみ FINALIZED へ遷移）
-        periodClosingService.finalizePeriodStatusOnly(period.getId(), req.getReason());
+        // 4. 期確定（検証・繰越完了後に状態のみ FINALIZED へ遷移。承認理由を履歴へ残す）
+        String combinedReason = buildCombinedFinalizeReason(req.getReason(), bankReason, abnormalReason);
+        periodClosingService.finalizePeriodStatusOnly(period.getId(), combinedReason);
 
         // 5. 次期繰越（is_provisional=0）を記録
-        GlPeriod nextPeriod = findNextPeriod(tenantId, entityId, period.getPeriodNumber());
+        GlPeriod nextPeriod = findNextPeriod(tenantId, entityId, period);
         upsertCarryForward(tenantId, entityId, period.getId(),
                 nextPeriod == null ? null : nextPeriod.getId(),
                 0, closingEntryId, saved.getId(), extractClosingBsBalances(preview));
@@ -1084,7 +1125,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
 
         // 期首の PL 累計（前期未確定で CARRY_FORWARD 未登録の場合に 3130 期首へ繰り入れるため）
         long prevCfCount = 0;
-        GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period.getPeriodNumber());
+        GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period);
         if (prevPeriod != null) {
             prevCfCount = bookMapper.countActiveCarryForwardEntries(tenantId, entityId,
                     prevPeriod.getStartDate(), prevPeriod.getEndDate());
@@ -1619,20 +1660,45 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         }
     }
 
-    private GlPeriod findPrevPeriod(String tenantId, Long entityId, Integer periodNumber) {
-        if (periodNumber == null || periodNumber <= 1) return null;
+    private GlPeriod findPrevPeriod(String tenantId, Long entityId, GlPeriod current) {
+        if (current == null || current.getStartDate() == null) return null;
         return periodMapper.selectOne(new LambdaQueryWrapper<GlPeriod>()
                 .eq(GlPeriod::getTenantId, tenantId)
                 .eq(GlPeriod::getLegalEntityId, entityId)
-                .eq(GlPeriod::getPeriodNumber, periodNumber - 1));
+                .lt(GlPeriod::getEndDate, current.getStartDate())
+                .orderByDesc(GlPeriod::getEndDate)
+                .last("LIMIT 1"));
     }
 
-    private GlPeriod findNextPeriod(String tenantId, Long entityId, Integer periodNumber) {
-        if (periodNumber == null) return null;
+    private GlPeriod findNextPeriod(String tenantId, Long entityId, GlPeriod current) {
+        if (current == null || current.getEndDate() == null) return null;
         return periodMapper.selectOne(new LambdaQueryWrapper<GlPeriod>()
                 .eq(GlPeriod::getTenantId, tenantId)
                 .eq(GlPeriod::getLegalEntityId, entityId)
-                .eq(GlPeriod::getPeriodNumber, periodNumber + 1));
+                .gt(GlPeriod::getStartDate, current.getEndDate())
+                .orderByAsc(GlPeriod::getStartDate)
+                .last("LIMIT 1"));
+    }
+
+    private static BigDecimal sumAssignedSubledger(SubledgerResponse sub) {
+        if (sub == null || sub.getGroups() == null) return BigDecimal.ZERO;
+        BigDecimal sum = BigDecimal.ZERO;
+        for (SubledgerGroup g : sub.getGroups()) {
+            if (!UNASSIGNED_SUBLEDGER_LABEL.equals(g.getPartnerName())) {
+                sum = sum.add(nz(g.getClosingBalance()));
+            }
+        }
+        return sum;
+    }
+
+    private static String buildCombinedFinalizeReason(String baseReason, String bankReason, String abnormalReason) {
+        List<String> parts = new ArrayList<>();
+        if (blankToNull(baseReason) != null) parts.add(baseReason.trim());
+        if (bankReason != null) parts.add("銀行照合例外: " + bankReason);
+        if (abnormalReason != null) parts.add("逆残高例外: " + abnormalReason);
+        if (parts.isEmpty()) return null;
+        String joined = String.join(" / ", parts);
+        return joined.length() > 500 ? joined.substring(0, 500) : joined;
     }
 
     private List<GlAccount> listAccounts(String tenantId, Long entityId) {

@@ -256,6 +256,30 @@ $(function () {
         if (!$('#faId').val()) applyDefaultAccountsForKind($(this).val());
     });
 
+    $('#faTreatment').on('change', function () {
+        if ($('#faId').val()) return;
+        const treat = $(this).val();
+        if (treat === 'LUMP_SUM_3Y') {
+            $('#faMethod').val('LUMP_SUM_3Y');
+            const lump = findAccountByCode('1220');
+            if (lump) $('#faAccountId').val(String(lump.id));
+            $('#faAccumAccountId').val('');
+            $('#faPostingMode').val('DIRECT');
+        } else if (treat === 'SME_IMMEDIATE' || treat === 'EXPENSE') {
+            $('#faMethod').val('IMMEDIATE');
+        } else if (treat === 'DEFERRED_ARBITRARY') {
+            $('#faMethod').val('ARBITRARY');
+            $('#faAccumAccountId').val('');
+            $('#faPostingMode').val('DIRECT');
+        }
+    });
+
+    $('#faPostingMode').on('change', function () {
+        if ($(this).val() === 'DIRECT') {
+            $('#faAccumAccountId').val('');
+        }
+    });
+
     $('#btnEvalTreatments').on('click', function () {
         const cost = $('#faCost').val();
         const acq = $('#faAcqDate').val();

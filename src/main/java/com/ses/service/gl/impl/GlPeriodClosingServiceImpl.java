@@ -458,16 +458,14 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         if (locked.getTaxFiledDate() != null) {
             throw BusinessException.of(409, "error.gl.period.taxFiledCannotReopen");
         }
-        // 高4: 後の期が確定済みのときは前期を再開できない
-        if (locked.getPeriodNumber() != null) {
-            Long laterFinalized = periodMapper.selectCount(new LambdaQueryWrapper<GlPeriod>()
-                    .eq(GlPeriod::getTenantId, tenantId)
-                    .eq(GlPeriod::getLegalEntityId, entityId)
-                    .gt(GlPeriod::getPeriodNumber, locked.getPeriodNumber())
-                    .eq(GlPeriod::getStatus, "FINALIZED"));
-            if (laterFinalized != null && laterFinalized > 0) {
-                throw BusinessException.of(409, "error.gl.period.nextPeriodFinalizedCannotReopen");
-            }
+        // 高4・低1: 後の期が確定済みのときは前期を再開できない（番号空きでも効くよう日付で判定）
+        Long laterFinalized = periodMapper.selectCount(new LambdaQueryWrapper<GlPeriod>()
+                .eq(GlPeriod::getTenantId, tenantId)
+                .eq(GlPeriod::getLegalEntityId, entityId)
+                .gt(GlPeriod::getStartDate, locked.getEndDate())
+                .eq(GlPeriod::getStatus, "FINALIZED"));
+        if (laterFinalized != null && laterFinalized > 0) {
+            throw BusinessException.of(409, "error.gl.period.nextPeriodFinalizedCannotReopen");
         }
         List<GlPeriodMonth> months = periodMonthMapper.lockAllByPeriod(tenantId, entityId, locked.getId());
         for (GlPeriodMonth m : months) {

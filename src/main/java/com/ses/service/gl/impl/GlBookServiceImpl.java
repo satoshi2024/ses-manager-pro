@@ -452,13 +452,15 @@ public class GlBookServiceImpl implements GlBookService {
         LocalDate currentPeriodStart = null;
         if (!includeCarryForward && from.getYear() > 1970) {
             com.ses.entity.gl.GlPeriod curPeriod = periodMapper.selectByDate(tenantId, entityId, from);
-            if (curPeriod != null && curPeriod.getPeriodNumber() != null && curPeriod.getPeriodNumber() > 1) {
+            if (curPeriod != null) {
                 currentPeriodStart = curPeriod.getStartDate();
                 com.ses.entity.gl.GlPeriod prevPeriod = periodMapper.selectOne(
                         new LambdaQueryWrapper<com.ses.entity.gl.GlPeriod>()
                                 .eq(com.ses.entity.gl.GlPeriod::getTenantId, tenantId)
                                 .eq(com.ses.entity.gl.GlPeriod::getLegalEntityId, entityId)
-                                .eq(com.ses.entity.gl.GlPeriod::getPeriodNumber, curPeriod.getPeriodNumber() - 1));
+                                .lt(com.ses.entity.gl.GlPeriod::getEndDate, curPeriod.getStartDate())
+                                .orderByDesc(com.ses.entity.gl.GlPeriod::getEndDate)
+                                .last("LIMIT 1"));
                 if (prevPeriod != null && !"FINALIZED".equals(prevPeriod.getStatus())) {
                     long cfCnt = bookMapper.countActiveCarryForwardEntries(tenantId, entityId,
                             prevPeriod.getStartDate(), prevPeriod.getEndDate());

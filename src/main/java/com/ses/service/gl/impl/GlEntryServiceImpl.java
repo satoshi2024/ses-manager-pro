@@ -142,6 +142,12 @@ public class GlEntryServiceImpl implements GlEntryService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public DraftView createDraft(DraftSaveRequest request) {
+        return createDraftWithSource(request, "MANUAL", null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DraftView createDraftWithSource(DraftSaveRequest request, String sourceType, Long sourceId, String sourceEvent) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
         validateDraftHeader(request);
@@ -155,7 +161,9 @@ public class GlEntryServiceImpl implements GlEntryService {
         draft.setSummary(request.getSummary().trim());
         draft.setPriorMonthFlag(Boolean.TRUE.equals(Integer.valueOf(1).equals(request.getPriorMonthFlag())) ? 1 : 0);
         draft.setTemplateId(request.getTemplateId());
-        draft.setSourceType("MANUAL");
+        draft.setSourceType(sourceType == null || sourceType.isBlank() ? "MANUAL" : sourceType.trim());
+        draft.setSourceId(sourceId);
+        draft.setSourceEvent(blankToNull(sourceEvent));
         draft.setCreatedBy(scopeService.currentUserId());
         draft.setUpdatedBy(scopeService.currentUserId());
         draft.setVersion(0);
@@ -250,15 +258,16 @@ public class GlEntryServiceImpl implements GlEntryService {
 
         Long enteredBy = draft.getCreatedBy() != null ? draft.getCreatedBy() : scopeService.currentUserId();
         String enteredByName = resolveUserName(enteredBy, scopeService.currentUserName());
+        String srcType = (draft.getSourceType() == null || draft.getSourceType().isBlank()) ? "MANUAL" : draft.getSourceType();
         GlEntry entry = postInternal(
                 tenantId,
                 entityId,
                 draft.getTransactionDate(),
                 draft.getEntryType(),
                 draft.getSummary(),
-                "MANUAL",
-                null,
-                null,
+                srcType,
+                draft.getSourceId(),
+                draft.getSourceEvent(),
                 null,
                 null,
                 null,

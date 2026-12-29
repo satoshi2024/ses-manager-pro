@@ -172,6 +172,14 @@
                     <button type="button" class="btn btn-sm btn-outline-primary" id="btnProvisionalCf" th:text="#{gl.ye.provisionalCf}">仮繰越を保存</button>
                     <button type="button" class="btn btn-sm btn-danger" id="btnFinalizeYe" th:text="#{gl.ye.finalizeAndCf}">期を確定して次期へ繰越</button>
                 </div>
+                <div class="col-md-6 d-none" id="yeBankOverrideWrap">
+                    <label for="yeBankOverrideReason" class="form-label small text-warning-emphasis" th:text="#{gl.ye.bankOverrideReason}">銀行照合の例外理由（未取込・残高確認済等）</label>
+                    <input type="text" class="form-control form-control-sm" id="yeBankOverrideReason" maxlength="500" placeholder="残高証明書と一致確認済" th:placeholder="#{gl.ye.bankOverridePlaceholder}">
+                </div>
+                <div class="col-md-6 d-none" id="yeAbnormalOverrideWrap">
+                    <label for="yeAbnormalOverrideReason" class="form-label small text-warning-emphasis" th:text="#{gl.ye.abnormalOverrideReason}">逆残高科目の確認理由（還付・当座貸越等）</label>
+                    <input type="text" class="form-control form-control-sm" id="yeAbnormalOverrideReason" maxlength="500" placeholder="還付予定・当座貸越契約あり" th:placeholder="#{gl.ye.abnormalOverridePlaceholder}">
+                </div>
             </div>
         </div>
     </div>

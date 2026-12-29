@@ -132,39 +132,24 @@ public interface GlBookMapper {
                                                     @Param("legalEntityId") Long legalEntityId,
                                                     @Param("beforeDate") LocalDate beforeDate);
 
-    /** 指定期間に指定科目コードを含む未削除の決算整理下書き件数を返す（消費税精算・法人税等の二重作成防止）。 */
-    @Select("<script>"
-            + "SELECT COUNT(DISTINCT d.id) FROM t_gl_draft d "
-            + "INNER JOIN t_gl_draft_line dl ON dl.draft_id = d.id "
-            + "INNER JOIN m_gl_account a ON a.id = dl.account_id "
-            + "WHERE d.tenant_id = #{tenantId} AND d.legal_entity_id = #{legalEntityId} "
-            + "AND d.deleted_flag = 0 AND d.entry_type = 'CLOSING_ADJ' "
-            + "AND d.transaction_date &gt;= #{dateFrom} AND d.transaction_date &lt;= #{dateTo} "
-            + "AND a.code IN "
-            + "<foreach collection='accountCodes' item='c' open='(' separator=',' close=')'>#{c}</foreach>"
-            + "</script>")
-    long countActiveClosingAdjDraftsByAccountCodes(@Param("tenantId") String tenantId,
-                                                   @Param("legalEntityId") Long legalEntityId,
-                                                   @Param("dateFrom") LocalDate dateFrom,
-                                                   @Param("dateTo") LocalDate dateTo,
-                                                   @Param("accountCodes") List<String> accountCodes);
+    /** 指定 source_type・source_id に一致する未削除下書き件数を返す（消費税精算・法人税等の二重作成防止）。 */
+    @Select("SELECT COUNT(*) FROM t_gl_draft "
+            + "WHERE tenant_id = #{tenantId} AND legal_entity_id = #{legalEntityId} "
+            + "AND deleted_flag = 0 AND source_type = #{sourceType} AND source_id = #{sourceId}")
+    long countActiveDraftsBySourceType(@Param("tenantId") String tenantId,
+                                       @Param("legalEntityId") Long legalEntityId,
+                                       @Param("sourceType") String sourceType,
+                                       @Param("sourceId") Long sourceId);
 
-    /** 指定期間に指定科目コードを含む未取消の決算整理仕訳件数を返す（消費税精算・法人税等の二重作成防止）。 */
-    @Select("<script>"
-            + "SELECT COUNT(DISTINCT e.id) FROM t_gl_entry e "
-            + "INNER JOIN t_gl_line l ON l.entry_id = e.id "
+    /** 指定 source_type・source_id に一致する未取消の確定仕訳件数を返す（消費税精算・法人税等の二重作成防止）。 */
+    @Select("SELECT COUNT(*) FROM t_gl_entry e "
             + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
-            + "AND e.entry_type = 'CLOSING_ADJ' "
-            + "AND e.transaction_date &gt;= #{dateFrom} AND e.transaction_date &lt;= #{dateTo} "
-            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.reversed_target_id = e.id) "
-            + "AND l.account_code IN "
-            + "<foreach collection='accountCodes' item='c' open='(' separator=',' close=')'>#{c}</foreach>"
-            + "</script>")
-    long countActiveClosingAdjEntriesByAccountCodes(@Param("tenantId") String tenantId,
-                                                    @Param("legalEntityId") Long legalEntityId,
-                                                    @Param("dateFrom") LocalDate dateFrom,
-                                                    @Param("dateTo") LocalDate dateTo,
-                                                    @Param("accountCodes") List<String> accountCodes);
+            + "AND e.source_type = #{sourceType} AND e.source_id = #{sourceId} "
+            + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.reversed_target_id = e.id)")
+    long countActiveEntriesBySourceType(@Param("tenantId") String tenantId,
+                                        @Param("legalEntityId") Long legalEntityId,
+                                        @Param("sourceType") String sourceType,
+                                        @Param("sourceId") Long sourceId);
 
     /**
      * 総勘定元帳用: 指定科目の開始前累計（借方合計・貸方合計）。
@@ -272,15 +257,17 @@ public interface GlBookMapper {
                                         @Param("accountCode") String accountCode,
                                         @Param("dateTo") LocalDate dateTo);
 
-    /** 消費税集計照合用: 指定期間内の特定科目コード発生額（借方 - 貸方、決算整理・繰越振替およびその取消を除く）。 */
+    /** 消費税集計照合用: 指定期間内の特定科目コード発生額（借方 - 貸方、繰越振替・消費税精算仕訳およびその取消を除く）。 */
     @Select("SELECT COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END), 0) "
             + "FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
             + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
             + "AND l.account_code = #{accountCode} "
             + "AND e.transaction_date >= #{dateFrom} AND e.transaction_date <= #{dateTo} "
-            + "AND e.entry_type NOT IN ('CLOSING_ADJ', 'CARRY_FORWARD') "
+            + "AND e.entry_type <> 'CARRY_FORWARD' "
+            + "AND COALESCE(e.source_type, '') <> 'YEAR_END_TAX_SETTLEMENT' "
             + "AND NOT (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM t_gl_entry oe "
-            + "  WHERE oe.id = e.original_entry_id AND oe.entry_type IN ('CLOSING_ADJ', 'CARRY_FORWARD')))")
+            + "  WHERE oe.id = e.original_entry_id "
+            + "    AND (oe.entry_type = 'CARRY_FORWARD' OR COALESCE(oe.source_type, '') = 'YEAR_END_TAX_SETTLEMENT')))")
     BigDecimal sumPeriodNetDebitByAccountCodeExclClosing(@Param("tenantId") String tenantId,
                                                          @Param("legalEntityId") Long legalEntityId,
                                                          @Param("accountCode") String accountCode,

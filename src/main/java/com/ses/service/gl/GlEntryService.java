@@ -61,6 +61,8 @@ public interface GlEntryService {
 
     DraftView createDraft(DraftSaveRequest request);
 
+    DraftView createDraftWithSource(DraftSaveRequest request, String sourceType, Long sourceId, String sourceEvent);
+
     DraftView updateDraft(Long draftId, DraftSaveRequest request);
 
     void deleteDraft(Long draftId);
