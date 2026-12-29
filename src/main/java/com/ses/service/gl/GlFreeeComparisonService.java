@@ -34,6 +34,12 @@ public interface GlFreeeComparisonService {
 
     ComparisonView getComparison(Long legalEntityId, String targetMonth);
 
+    /**
+     * accountId を付けると、その科目の取込済み freee 明細の一覧
+     * （journal.accountLines、対応済み・片方のみの両方）も返す（GL-39）。
+     */
+    ComparisonView getComparison(Long legalEntityId, String targetMonth, Long accountId);
+
     /** 差の理由とメモを保存する。数値が変わると理由は効かなくなる（指紋で判定）。 */
     ComparisonView saveReason(ReasonSaveRequest request);
 

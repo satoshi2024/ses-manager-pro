@@ -59,12 +59,21 @@ class FreeeTrialBalanceProviderTest {
 
     @Test
     void trialBsとtrialPlを日付範囲で取り科目行だけを返す() throws IOException {
+        // breakdown_display_type は account_item_display_type=group の時だけ指定でき、
+        // 既定（account_item）との組み合わせは validation error になる（PR #1586 review）。
+        // 科目単位は account_item_display_type=account_item で指定する。
         mockServer.expect(requestTo(org.hamcrest.Matchers.containsString("/api/1/reports/trial_bs")))
                 .andExpect(requestTo(org.hamcrest.Matchers.containsString("company_id=99001")))
                 .andExpect(requestTo(org.hamcrest.Matchers.containsString("start_date=2026-08-01")))
                 .andExpect(requestTo(org.hamcrest.Matchers.containsString("end_date=2026-08-31")))
+                .andExpect(requestTo(org.hamcrest.Matchers.containsString("account_item_display_type=account_item")))
+                .andExpect(requestTo(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("breakdown_display_type"))))
                 .andRespond(withSuccess(fixture("trial_bs_200.json"), MediaType.APPLICATION_JSON));
         mockServer.expect(requestTo(org.hamcrest.Matchers.containsString("/api/1/reports/trial_pl")))
+                .andExpect(requestTo(org.hamcrest.Matchers.containsString("account_item_display_type=account_item")))
+                .andExpect(requestTo(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("breakdown_display_type"))))
                 .andRespond(withSuccess(fixture("trial_pl_200.json"), MediaType.APPLICATION_JSON));
 
         CanonicalTrialBalance result = provider.fetchTrialBalance(

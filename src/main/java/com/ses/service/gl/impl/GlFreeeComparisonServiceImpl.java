@@ -13,6 +13,7 @@ import com.ses.dto.gl.GlComparisonDtos.JournalLineView;
 import com.ses.dto.gl.GlComparisonDtos.MappingSaveRequest;
 import com.ses.dto.gl.GlComparisonDtos.MappingView;
 import com.ses.dto.gl.GlComparisonDtos.ReasonSaveRequest;
+import com.ses.dto.gl.GlComparisonDtos.SnapshotTypeView;
 import com.ses.dto.gl.GlComparisonDtos.UnmappedAccount;
 import com.ses.entity.IntegrationConnection;
 import com.ses.entity.gl.GlAccount;
@@ -85,6 +86,11 @@ import java.util.Objects;
  *   <li>差の理由は付けた時点の数値の指紋と一緒に保存し、数値が変わると効かなくなる。</li>
  *   <li>理由の無い差が0件で「一致」を記録できる。記録後に freee 側か自社側の数値が
  *       変わると指紋が合わなくなり「もう一度確認」に戻る。</li>
+ *   <li>仕訳明細の理由と指紋は行IDではなく内容の安定キーで持つため、同じCSVを
+ *       取り込み直しても理由と一致記録は消えない。自社・freee とも4数字が0の科目は
+ *       指紋に入れない（科目を足しただけで「もう一度確認」に戻らない）。</li>
+ *   <li>試算表は区分（BS / PL）ごとに最新の取込を組み合わせる。片方だけ取り込み直すと、
+ *       もう片方は前の取込の値・取込日時のまま「引き継ぎ」として表示する。</li>
  * </ul>
  * 金額はすべて {@link BigDecimal}。確定仕訳は読むだけで、変更・削除はしない。
  */
@@ -128,7 +134,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public MappingView saveMapping(MappingSaveRequest request) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
@@ -171,7 +177,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void deleteMapping(Long mappingId) {
         GlFreeeAccountMapping m = mappingMapper.selectById(mappingId);
         if (m == null) {
@@ -247,6 +253,11 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                     connection.getExternalCompanyId());
             snapshotMapper.insert(snapshot);
             for (CanonicalTrialBalance.Row row : fetched.getRows()) {
+                // 合計・利益の行は科目ではないため取り込まない（CSV取込と同じ扱い）
+                if (row.getAccountItemName() == null || row.getAccountItemName().isBlank()
+                        || isTotalRow(row.getAccountItemName())) {
+                    continue;
+                }
                 GlFreeeTrialRow r = new GlFreeeTrialRow();
                 r.setTenantId(tenantId);
                 r.setSnapshotId(snapshot.getId());
@@ -260,12 +271,12 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                 trialRowMapper.insert(r);
             }
             ensureComparisonRecord(tenantId, entityId, month);
-            return buildComparison(tenantId, entityId, month);
+            return buildComparison(tenantId, entityId, month, null);
         });
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ComparisonView importTrialFromCsv(Long legalEntityId, String targetMonth, InputStream csv) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
@@ -276,7 +287,8 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         }
         Map<String, Integer> header = headerIndex(rows.get(0));
         int nameCol = requireColumn(header, "勘定科目名", "科目名", "account_item_name");
-        int reportCol = column(header, "区分", "report_type", "貸借/損益");
+        // 区分列が無いと BS / PL を判別できず、別ファイル取込で片方が消えるため必須にする
+        int reportCol = requireColumn(header, "区分", "report_type", "貸借/損益");
         int itemIdCol = column(header, "勘定科目ID", "account_item_id", "freee勘定科目ID");
         int openingCol = requireColumn(header, "期首残高", "開始残高", "opening_balance");
         int debitCol = requireColumn(header, "借方金額", "借方", "debit_amount");
@@ -292,7 +304,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             }
             GlFreeeTrialRow r = new GlFreeeTrialRow();
             r.setTenantId(tenantId);
-            r.setReportType(parseReportType(cell(row, reportCol)));
+            r.setReportType(parseReportType(cell(row, reportCol), i + 1));
             r.setFreeeAccountItemId(parseLongOrNull(cell(row, itemIdCol)));
             r.setFreeeAccountName(name.trim());
             r.setOpeningBalance(parseAmount(cell(row, openingCol), i + 1));
@@ -305,52 +317,20 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             throw BusinessException.of("error.gl.comparison.csvEmpty");
         }
         // freee の画面出力は BS と PL が別ファイルになるため、今回取り込んだ区分だけを
-        // 差し替え、もう一方の区分は前回の取込値を引き継ぐ（両区分入りCSVなら全差し替え）。
-        java.util.Set<String> importedTypes = parsed.stream()
-                .map(GlFreeeTrialRow::getReportType).collect(java.util.stream.Collectors.toSet());
-        GlFreeeTrialSnapshot previous = latestSnapshot(tenantId, entityId, month);
-        List<GlFreeeTrialRow> carried = new ArrayList<>();
-        int upToDate = 1;
-        String reasons = null;
-        if (previous != null && importedTypes.size() < 2) {
-            for (GlFreeeTrialRow row : trialRowMapper.selectList(new LambdaQueryWrapper<GlFreeeTrialRow>()
-                    .eq(GlFreeeTrialRow::getTenantId, tenantId)
-                    .eq(GlFreeeTrialRow::getSnapshotId, previous.getId()))) {
-                if (!importedTypes.contains(row.getReportType())) {
-                    GlFreeeTrialRow copy = new GlFreeeTrialRow();
-                    copy.setTenantId(tenantId);
-                    copy.setReportType(row.getReportType());
-                    copy.setFreeeAccountItemId(row.getFreeeAccountItemId());
-                    copy.setFreeeAccountName(row.getFreeeAccountName());
-                    copy.setOpeningBalance(row.getOpeningBalance());
-                    copy.setDebitAmount(row.getDebitAmount());
-                    copy.setCreditAmount(row.getCreditAmount());
-                    copy.setClosingBalance(row.getClosingBalance());
-                    carried.add(copy);
-                }
-            }
-            if (!carried.isEmpty() && (previous.getUpToDate() == null || previous.getUpToDate() != 1)) {
-                // 引き継いだ区分が集計途中の値なら、全体も最新とは判定しない
-                upToDate = 0;
-                reasons = previous.getUpToDateReasons();
-            }
-        }
-        GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", upToDate, reasons, null);
+        // 保存する。もう一方の区分は比較の組み立て時に前の取込から引き継ぎ、その区分の
+        // 取込日時のまま表示する（新しい取込日時の値に見せない）。
+        GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", 1, null, null);
         snapshotMapper.insert(snapshot);
         for (GlFreeeTrialRow r : parsed) {
             r.setSnapshotId(snapshot.getId());
             trialRowMapper.insert(r);
         }
-        for (GlFreeeTrialRow r : carried) {
-            r.setSnapshotId(snapshot.getId());
-            trialRowMapper.insert(r);
-        }
         ensureComparisonRecord(tenantId, entityId, month);
-        return buildComparison(tenantId, entityId, month);
+        return buildComparison(tenantId, entityId, month, null);
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ComparisonView importJournalFromCsv(Long legalEntityId, String targetMonth, InputStream csv) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
@@ -372,12 +352,18 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         int debitAmountCol = column(header, "借方金額", "借方金額（円）", "借方");
         int creditNameCol = column(header, "貸方勘定科目名", "貸方勘定科目", "貸方科目名", "貸方科目");
         int creditAmountCol = column(header, "貸方金額", "貸方金額（円）", "貸方");
-        boolean splitForm = debitNameCol >= 0 && creditNameCol >= 0;
-        if (!splitForm && (sideCol < 0 || nameCol < 0 || amountCol < 0)) {
+        boolean splitForm = debitNameCol >= 0 || creditNameCol >= 0;
+        if (splitForm) {
+            // 金額列が無いとその側の明細が黙って全部捨てられるため、4列すべて必須にする
+            if (debitNameCol < 0 || creditNameCol < 0 || debitAmountCol < 0 || creditAmountCol < 0) {
+                throw BusinessException.of("error.gl.comparison.csvHeaderMissing");
+            }
+        } else if (sideCol < 0 || nameCol < 0 || amountCol < 0) {
             throw BusinessException.of("error.gl.comparison.csvHeaderMissing");
         }
 
         List<GlFreeeJournalLine> parsed = new ArrayList<>();
+        int excludedOutOfMonth = 0;
         for (int i = 1; i < rows.size(); i++) {
             List<String> row = rows.get(i);
             String dateText = cell(row, dateCol);
@@ -385,6 +371,11 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                 continue;
             }
             LocalDate date = parseDate(dateText.trim(), i + 1);
+            if (!YearMonth.from(date).equals(month)) {
+                // 対象月以外の明細（年度分の仕訳帳など）は取り込まず、除外件数を画面に出す
+                excludedOutOfMonth++;
+                continue;
+            }
             String summary = truncate(trimOrNull(cell(row, summaryCol)), 500);
             if (splitForm) {
                 addJournalLine(parsed, tenantId, i + 1, date, "DEBIT",
@@ -403,6 +394,9 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             }
         }
         if (parsed.isEmpty()) {
+            if (excludedOutOfMonth > 0) {
+                throw BusinessException.of("error.gl.comparison.journalAllOutOfMonth");
+            }
             throw BusinessException.of("error.gl.comparison.csvEmpty");
         }
         GlFreeeJournalImport imp = new GlFreeeJournalImport();
@@ -419,7 +413,9 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             journalLineMapper.insert(line);
         }
         ensureComparisonRecord(tenantId, entityId, month);
-        return buildComparison(tenantId, entityId, month);
+        ComparisonView view = buildComparison(tenantId, entityId, month, null);
+        view.getJournal().setExcludedOutOfMonthCount(excludedOutOfMonth);
+        return view;
     }
 
     private void addJournalLine(List<GlFreeeJournalLine> parsed, String tenantId, int lineNo,
@@ -479,15 +475,21 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     // ------------------------------------------------------------ 比較の組み立て
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ComparisonView getComparison(Long legalEntityId, String targetMonth) {
-        String tenantId = scopeService.requireTenantId();
-        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
-        return buildComparison(tenantId, entityId, parseMonth(targetMonth));
+        return getComparison(legalEntityId, targetMonth, null);
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
+    public ComparisonView getComparison(Long legalEntityId, String targetMonth, Long accountId) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        return buildComparison(tenantId, entityId, parseMonth(targetMonth), accountId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public ComparisonView saveReason(ReasonSaveRequest request) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
@@ -495,7 +497,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         if (!GlComparisonDtos.REASON_CODES.contains(request.getReasonCode())) {
             throw BusinessException.of("error.gl.validation.diffReasonRequired");
         }
-        ComparisonView view = buildComparison(tenantId, entityId, month);
+        ComparisonView view = buildComparison(tenantId, entityId, month, null);
         String fingerprint = diffFingerprintOf(view, request.getTargetType(), request.getTargetKey());
         if (fingerprint == null) {
             throw BusinessException.of("error.gl.comparison.diffNotFound");
@@ -530,16 +532,16 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             existing.setUpdatedAt(now);
             reasonMapper.updateById(existing);
         }
-        return buildComparison(tenantId, entityId, month);
+        return buildComparison(tenantId, entityId, month, null);
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ComparisonView agree(Long legalEntityId, String targetMonth) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         YearMonth month = parseMonth(targetMonth);
-        ComparisonView view = buildComparison(tenantId, entityId, month);
+        ComparisonView view = buildComparison(tenantId, entityId, month, null);
         if (!view.isCanAgree()) {
             throw BusinessException.of("error.gl.comparison.cannotAgree");
         }
@@ -552,10 +554,10 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         record.setAgreedFingerprint(fingerprint(view));
         record.setUpdatedAt(LocalDateTime.now(clock));
         comparisonMapper.updateById(record);
-        return buildComparison(tenantId, entityId, month);
+        return buildComparison(tenantId, entityId, month, null);
     }
 
-    private ComparisonView buildComparison(String tenantId, Long entityId, YearMonth month) {
+    private ComparisonView buildComparison(String tenantId, Long entityId, YearMonth month, Long accountId) {
         Map<Long, GlAccount> accounts = accountsById(tenantId, entityId);
         List<GlFreeeAccountMapping> mappings = mappingMapper.selectList(
                 new LambdaQueryWrapper<GlFreeeAccountMapping>()
@@ -570,32 +572,85 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             mappingsByName.computeIfAbsent(m.getFreeeAccountName(), k -> new ArrayList<>()).add(m);
         }
 
-        GlFreeeTrialSnapshot snapshot = latestSnapshot(tenantId, entityId, month);
+        // 区分（BS / PL）ごとに、その区分を含む最新の取込を使う。片方だけ取り込み直した
+        // とき、もう片方は前の取込の値・取込日時のまま引き継ぎとして扱う。
+        List<GlFreeeTrialSnapshot> snapshots = snapshotMapper.selectList(
+                new LambdaQueryWrapper<GlFreeeTrialSnapshot>()
+                        .eq(GlFreeeTrialSnapshot::getTenantId, tenantId)
+                        .eq(GlFreeeTrialSnapshot::getLegalEntityId, entityId)
+                        .eq(GlFreeeTrialSnapshot::getTargetMonth, month.toString())
+                        .orderByDesc(GlFreeeTrialSnapshot::getFetchedAt)
+                        .orderByDesc(GlFreeeTrialSnapshot::getId));
+        GlFreeeTrialSnapshot snapshot = snapshots.isEmpty() ? null : snapshots.get(0);
+        Map<String, GlFreeeTrialSnapshot> snapshotByType = new LinkedHashMap<>();
+        List<GlFreeeTrialRow> trialRows = new ArrayList<>();
+        for (GlFreeeTrialSnapshot candidate : snapshots) {
+            if (snapshotByType.size() >= 2) {
+                break;
+            }
+            List<GlFreeeTrialRow> rows = trialRowMapper.selectList(new LambdaQueryWrapper<GlFreeeTrialRow>()
+                    .eq(GlFreeeTrialRow::getTenantId, tenantId)
+                    .eq(GlFreeeTrialRow::getSnapshotId, candidate.getId())
+                    .orderByAsc(GlFreeeTrialRow::getId));
+            for (GlFreeeTrialRow row : rows) {
+                if (!snapshotByType.containsKey(row.getReportType())) {
+                    snapshotByType.put(row.getReportType(), candidate);
+                }
+                if (snapshotByType.get(row.getReportType()) == candidate) {
+                    trialRows.add(row);
+                }
+            }
+        }
+        List<SnapshotTypeView> snapshotTypes = new ArrayList<>();
+        for (String reportType : List.of("BS", "PL")) {
+            GlFreeeTrialSnapshot typeSnapshot = snapshotByType.get(reportType);
+            if (typeSnapshot == null) {
+                continue;
+            }
+            SnapshotTypeView typeView = new SnapshotTypeView();
+            typeView.setReportType(reportType);
+            typeView.setSource(typeSnapshot.getSource());
+            typeView.setFetchedAt(typeSnapshot.getFetchedAt());
+            typeView.setUpToDate(typeSnapshot.getUpToDate() != null && typeSnapshot.getUpToDate() == 1);
+            typeView.setCarried(snapshot == null || !typeSnapshot.getId().equals(snapshot.getId()));
+            snapshotTypes.add(typeView);
+        }
+        boolean allTypesUpToDate = !snapshotTypes.isEmpty()
+                && snapshotTypes.stream().allMatch(SnapshotTypeView::isUpToDate);
+        String upToDateReasons = snapshotByType.values().stream()
+                .filter(s -> s.getUpToDate() == null || s.getUpToDate() != 1)
+                .map(GlFreeeTrialSnapshot::getUpToDateReasons)
+                .filter(Objects::nonNull)
+                .distinct()
+                .reduce((a, b) -> a + " / " + b)
+                .orElse(null);
+
         Map<Long, Amounts> freeeByAccount = new HashMap<>();
         Map<Long, List<String>> freeeNamesByAccount = new HashMap<>();
         List<UnmappedAccount> unmapped = new ArrayList<>();
-        if (snapshot != null) {
-            List<GlFreeeTrialRow> rows = trialRowMapper.selectList(new LambdaQueryWrapper<GlFreeeTrialRow>()
-                    .eq(GlFreeeTrialRow::getTenantId, tenantId)
-                    .eq(GlFreeeTrialRow::getSnapshotId, snapshot.getId())
-                    .orderByAsc(GlFreeeTrialRow::getId));
-            for (GlFreeeTrialRow row : rows) {
-                Amounts amounts = amounts(row.getOpeningBalance(), row.getDebitAmount(),
-                        row.getCreditAmount(), row.getClosingBalance());
-                GlFreeeAccountMapping mapping = resolveMapping(mappingByItemId, mappingsByName,
-                        row.getFreeeAccountItemId(), row.getFreeeAccountName());
-                if (mapping == null || !accounts.containsKey(mapping.getGlAccountId())) {
-                    UnmappedAccount u = new UnmappedAccount();
-                    u.setFreeeAccountItemId(row.getFreeeAccountItemId());
-                    u.setFreeeAccountName(row.getFreeeAccountName());
-                    u.setReportType(row.getReportType());
-                    u.setFreee(amounts);
-                    unmapped.add(u);
-                } else {
-                    addInto(freeeByAccount.computeIfAbsent(mapping.getGlAccountId(), k -> new Amounts()), amounts);
-                    freeeNamesByAccount.computeIfAbsent(mapping.getGlAccountId(), k -> new ArrayList<>())
-                            .add(row.getFreeeAccountName());
+        for (GlFreeeTrialRow row : trialRows) {
+            Amounts amounts = amounts(row.getOpeningBalance(), row.getDebitAmount(),
+                    row.getCreditAmount(), row.getClosingBalance());
+            GlFreeeAccountMapping mapping = resolveMapping(mappingByItemId, mappingsByName,
+                    row.getFreeeAccountItemId(), row.getFreeeAccountName());
+            if (mapping == null || !accounts.containsKey(mapping.getGlAccountId())) {
+                UnmappedAccount u = new UnmappedAccount();
+                u.setFreeeAccountItemId(row.getFreeeAccountItemId());
+                u.setFreeeAccountName(row.getFreeeAccountName());
+                u.setReportType(row.getReportType());
+                u.setFreee(amounts);
+                unmapped.add(u);
+            } else {
+                // 控除科目（区分の通常側と正常残高側が逆）は freee が控除としてマイナスで
+                // 返すため、期首・期末の符号を反転して自社側（正常残高側を正）にそろえる。
+                // 期間の借方・貸方金額はそのまま比べる。
+                if (isContraAccount(accounts.get(mapping.getGlAccountId()))) {
+                    amounts.setOpening(amounts.getOpening().negate());
+                    amounts.setClosing(amounts.getClosing().negate());
                 }
+                addInto(freeeByAccount.computeIfAbsent(mapping.getGlAccountId(), k -> new Amounts()), amounts);
+                freeeNamesByAccount.computeIfAbsent(mapping.getGlAccountId(), k -> new ArrayList<>())
+                        .add(row.getFreeeAccountName());
             }
         }
 
@@ -647,7 +702,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         }
 
         JournalComparison journal = buildJournalComparison(tenantId, entityId, month, accounts,
-                mappingByItemId, mappingsByName, reasons);
+                mappingByItemId, mappingsByName, reasons, accountId);
         if (journal.isImported()) {
             unexplained += countUnexplained(journal.getFreeeOnly()) + countUnexplained(journal.getLocalOnly());
             if (!journal.getFreeeOnly().isEmpty() || !journal.getLocalOnly().isEmpty()) {
@@ -659,11 +714,13 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         view.setLegalEntityId(entityId);
         view.setTargetMonth(month.toString());
         view.setSnapshotImported(snapshot != null);
+        view.setSnapshotTypes(snapshotTypes);
         if (snapshot != null) {
             view.setSnapshotSource(snapshot.getSource());
             view.setSnapshotFetchedAt(snapshot.getFetchedAt());
-            view.setUpToDate(snapshot.getUpToDate() != null && snapshot.getUpToDate() == 1);
-            view.setUpToDateReasons(snapshot.getUpToDateReasons());
+            // 引き継いだ区分が集計途中の値なら、全体も最新とは判定しない
+            view.setUpToDate(allTypesUpToDate);
+            view.setUpToDateReasons(upToDateReasons);
         }
         view.setRows(rows);
         view.setUnmappedAccounts(unmapped);
@@ -715,10 +772,19 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                                                      Map<Long, GlAccount> accounts,
                                                      Map<Long, GlFreeeAccountMapping> mappingByItemId,
                                                      Map<String, List<GlFreeeAccountMapping>> mappingsByName,
-                                                     Map<String, GlFreeeDiffReason> reasons) {
+                                                     Map<String, GlFreeeDiffReason> reasons, Long accountId) {
         JournalComparison result = new JournalComparison();
         result.setFreeeOnly(new ArrayList<>());
         result.setLocalOnly(new ArrayList<>());
+        if (accountId != null) {
+            result.setAccountId(accountId);
+            GlAccount filterAccount = accounts.get(accountId);
+            if (filterAccount != null) {
+                result.setAccountCode(filterAccount.getCode());
+                result.setAccountName(filterAccount.getName());
+            }
+            result.setAccountLines(new ArrayList<>());
+        }
         GlFreeeJournalImport imp = journalImportMapper.selectOne(new LambdaQueryWrapper<GlFreeeJournalImport>()
                 .eq(GlFreeeJournalImport::getTenantId, tenantId)
                 .eq(GlFreeeJournalImport::getLegalEntityId, entityId)
@@ -758,6 +824,23 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                         .orderByAsc(GlLine::getEntryId)
                         .orderByAsc(GlLine::getLineNo));
 
+        // 理由の対象キーは行IDではなく内容の安定キー（日付・借貸・科目・金額・摘要＋
+        // 同一内容内の連番）。同じCSVを取り込み直して行IDが変わっても理由が残る。
+        // 連番は対応付けの結果ではなく全明細の中で数える（対応が付いてもずれない）。
+        Map<Long, String> localTargetKeys = new HashMap<>();
+        Map<String, Integer> localSeq = new HashMap<>();
+        for (GlLine line : localLines) {
+            GlEntry entry = entryById.get(line.getEntryId());
+            if (entry == null) {
+                continue;
+            }
+            String content = entry.getTransactionDate() + "|" + line.getSide() + "|" + line.getAccountId()
+                    + "|" + nz(line.getAmount()).stripTrailingZeros().toPlainString()
+                    + "|" + Objects.toString(entry.getSummary(), "");
+            int seq = localSeq.merge(content, 1, Integer::sum);
+            localTargetKeys.put(line.getId(), sha256("JOURNAL_LOCAL|" + content + "|" + seq));
+        }
+
         // 日付・借貸・科目・金額で1件ずつ対応させる（同額が複数あれば件数で対応）
         Map<String, Deque<GlLine>> localByKey = new LinkedHashMap<>();
         for (GlLine line : localLines) {
@@ -770,13 +853,23 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         }
         int matched = 0;
         int unmappedLines = 0;
+        Map<String, Integer> freeeSeq = new HashMap<>();
         for (GlFreeeJournalLine freeeLine : freeeLines) {
+            String content = freeeLine.getTransactionDate() + "|" + freeeLine.getSide()
+                    + "|" + freeeLine.getFreeeAccountName()
+                    + "|" + nz(freeeLine.getAmount()).stripTrailingZeros().toPlainString()
+                    + "|" + Objects.toString(freeeLine.getSummary(), "");
+            int seq = freeeSeq.merge(content, 1, Integer::sum);
+            String targetKey = sha256("JOURNAL_FREEE|" + content + "|" + seq);
             GlFreeeAccountMapping mapping = resolveMapping(mappingByItemId, mappingsByName,
                     freeeLine.getFreeeAccountItemId(), freeeLine.getFreeeAccountName());
             Long glAccountId = mapping == null ? null : mapping.getGlAccountId();
-            if (glAccountId == null || !accounts.containsKey(glAccountId)) {
+            boolean mapped = glAccountId != null && accounts.containsKey(glAccountId);
+            JournalLineView view = toJournalView(freeeLine, mapped ? glAccountId : null, accounts, targetKey);
+            if (!mapped) {
                 unmappedLines++;
-                result.getFreeeOnly().add(toJournalView(freeeLine, null, accounts, reasons));
+                applyReason(view, reasons.get("JOURNAL_FREEE:" + targetKey));
+                result.getFreeeOnly().add(view);
                 continue;
             }
             String key = journalKey(freeeLine.getTransactionDate(), freeeLine.getSide(),
@@ -785,8 +878,13 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             if (queue != null && !queue.isEmpty()) {
                 queue.poll();
                 matched++;
+                view.setMatched(true);
             } else {
-                result.getFreeeOnly().add(toJournalView(freeeLine, glAccountId, accounts, reasons));
+                applyReason(view, reasons.get("JOURNAL_FREEE:" + targetKey));
+                result.getFreeeOnly().add(view);
+            }
+            if (accountId != null && accountId.equals(glAccountId)) {
+                result.getAccountLines().add(view);
             }
         }
         for (Deque<GlLine> queue : localByKey.values()) {
@@ -794,6 +892,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                 GlEntry entry = entryById.get(line.getEntryId());
                 JournalLineView v = new JournalLineView();
                 v.setId(line.getId());
+                v.setTargetKey(localTargetKeys.get(line.getId()));
                 v.setTransactionDate(entry.getTransactionDate());
                 v.setSide(line.getSide());
                 v.setGlAccountId(line.getAccountId());
@@ -802,7 +901,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                 v.setAmount(line.getAmount());
                 v.setSummary(entry.getSummary());
                 v.setEntryNumber(entry.getEntryNumber());
-                applyReason(v, reasons.get("JOURNAL_LOCAL:" + line.getId()));
+                applyReason(v, reasons.get("JOURNAL_LOCAL:" + v.getTargetKey()));
                 result.getLocalOnly().add(v);
             }
         }
@@ -814,10 +913,10 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     }
 
     private JournalLineView toJournalView(GlFreeeJournalLine line, Long glAccountId,
-                                          Map<Long, GlAccount> accounts,
-                                          Map<String, GlFreeeDiffReason> reasons) {
+                                          Map<Long, GlAccount> accounts, String targetKey) {
         JournalLineView v = new JournalLineView();
         v.setId(line.getId());
+        v.setTargetKey(targetKey);
         v.setTransactionDate(line.getTransactionDate());
         v.setSide(line.getSide());
         v.setGlAccountId(glAccountId);
@@ -829,7 +928,6 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         v.setFreeeAccountName(line.getFreeeAccountName());
         v.setAmount(line.getAmount());
         v.setSummary(line.getSummary());
-        applyReason(v, reasons.get("JOURNAL_FREEE:" + line.getId()));
         return v;
     }
 
@@ -883,6 +981,19 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             result.put(accountId, amounts(opening, periodDebit, periodCredit, closing));
         }
         return result;
+    }
+
+    /** 控除科目か（区分の通常側と正常残高側が逆。例: 資産区分で貸方が正常残高の減価償却累計額）。 */
+    private static boolean isContraAccount(GlAccount account) {
+        if (account == null || account.getCategory() == null || account.getNormalBalance() == null) {
+            return false;
+        }
+        String categoryNormalSide = switch (account.getCategory()) {
+            case "ASSET", "EXPENSE" -> "DEBIT";
+            case "LIABILITY", "EQUITY", "REVENUE" -> "CREDIT";
+            default -> null;
+        };
+        return categoryNormalSide != null && !categoryNormalSide.equals(account.getNormalBalance());
     }
 
     private GlFreeeAccountMapping resolveMapping(Map<Long, GlFreeeAccountMapping> byItemId,
@@ -957,6 +1068,10 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         StringBuilder sb = new StringBuilder();
         sb.append(view.getTargetMonth()).append('|').append(view.getUpToDate()).append('\n');
         for (ComparisonRow row : view.getRows()) {
+            // 自社・freee とも4数字が0の科目は入れない（科目を足しただけで一致が戻らない）
+            if (isZero(row.getLocal()) && isZero(row.getFreee())) {
+                continue;
+            }
             sb.append("A|").append(row.getGlAccountId())
                     .append('|').append(amountsText(row.getLocal()))
                     .append('|').append(amountsText(row.getFreee()))
@@ -990,14 +1105,14 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             }
             case "JOURNAL_FREEE" -> {
                 for (JournalLineView line : view.getJournal().getFreeeOnly()) {
-                    if (targetKey.equals(String.valueOf(line.getId()))) {
+                    if (targetKey.equals(line.getTargetKey())) {
                         return journalDiffFingerprint(line);
                     }
                 }
             }
             case "JOURNAL_LOCAL" -> {
                 for (JournalLineView line : view.getJournal().getLocalOnly()) {
-                    if (targetKey.equals(String.valueOf(line.getId()))) {
+                    if (targetKey.equals(line.getTargetKey())) {
                         return journalDiffFingerprint(line);
                     }
                 }
@@ -1019,7 +1134,8 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     }
 
     private static String journalLineText(JournalLineView line) {
-        return line.getId() + "|" + line.getTransactionDate() + "|" + line.getSide()
+        // 行IDは使わない（取込のたびに変わるため）。targetKey が内容＋連番の安定キー。
+        return line.getTargetKey() + "|" + line.getTransactionDate() + "|" + line.getSide()
                 + "|" + line.getGlAccountId() + "|" + nz(line.getAmount()).stripTrailingZeros().toPlainString()
                 + "|" + Objects.toString(line.getFreeeAccountName(), "")
                 + "|" + Objects.toString(line.getSummary(), "");
@@ -1110,17 +1226,31 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         return row.get(col);
     }
 
+    /** 合計・小計・利益の行（科目ではない）。取り込むと対応なし科目や二重計上になるため除外する。 */
     private static boolean isTotalRow(String name) {
         String n = name.trim();
-        return n.equals("合計") || n.endsWith("合計") && (n.contains("資産") || n.contains("負債") || n.contains("純資産"));
+        if (n.equals("合計") || n.endsWith("合計") || n.endsWith("小計")) {
+            return true;
+        }
+        // PLの利益・損失の行（freeeの実際の行名は実データで未確認のため、一般的な名称を並べる）
+        return switch (n) {
+            case "売上総利益", "売上総損失", "営業利益", "営業損失",
+                 "経常利益", "経常損失", "税引前当期純利益", "税引前当期純損失",
+                 "当期純利益", "当期純損失" -> true;
+            default -> false;
+        };
     }
 
-    private static String parseReportType(String text) {
-        if (text == null) {
+    /** 区分は BS / PL と判別できる値だけを受ける。判別できない値は黙ってBSにせず拒否する。 */
+    private static String parseReportType(String text, int lineNo) {
+        String t = text == null ? "" : text.trim().toUpperCase();
+        if (t.equals("BS") || t.contains("貸借")) {
             return "BS";
         }
-        String t = text.trim().toUpperCase();
-        return (t.equals("PL") || t.contains("損益")) ? "PL" : "BS";
+        if (t.equals("PL") || t.contains("損益")) {
+            return "PL";
+        }
+        throw BusinessException.of("error.gl.comparison.csvRowInvalid", lineNo);
     }
 
     private static BigDecimal parseAmount(String text, int lineNo) {
@@ -1149,9 +1279,12 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     }
 
     private static LocalDate parseDate(String text, int lineNo) {
-        for (String pattern : List.of("yyyy-MM-dd", "yyyy/MM/dd", "yyyyMMdd")) {
+        // Excelで開いて保存し直すと月日が1桁（2026/8/1）になるため、1桁も読める形式にする。
+        // STRICT で 2026/2/30 のような無い日付は繰り上げずに拒否する。
+        for (String pattern : List.of("uuuu-M-d", "uuuu/M/d", "uuuuMMdd")) {
             try {
-                return LocalDate.parse(text, DateTimeFormatter.ofPattern(pattern));
+                return LocalDate.parse(text, DateTimeFormatter.ofPattern(pattern)
+                        .withResolverStyle(java.time.format.ResolverStyle.STRICT));
             } catch (DateTimeParseException ignored) {
                 // 次の形式を試す
             }

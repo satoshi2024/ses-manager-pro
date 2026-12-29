@@ -66,7 +66,9 @@ class SafeErrorPolicyArgumentLedgerTest {
             "error.health.stressCsvTakenDateRequired", "error.health.stressCsvTakenDateNotAllowed",
             "error.health.stressCsvTakenDateFuture", "error.health.stressCsvTakenDateOutsidePeriod",
             // 外部要員メール取込の重複（#1447）。引数は既存ジョブID（Long）だけ。
-            "error.bpAvailabilityIngestion.duplicate");
+            "error.bpAvailabilityIngestion.duplicate",
+            // freee比較のCSV取込（#1574）。引数は行番号（int）だけで、CSVの中身は含まない。
+            "error.gl.comparison.csvRowInvalid");
 
     /** 利用者の入力や外部の値を差し込むため、わざと「入力値」のままにするkey。 */
     private static final Set<String> DELIBERATELY_MASKED = Set.of(

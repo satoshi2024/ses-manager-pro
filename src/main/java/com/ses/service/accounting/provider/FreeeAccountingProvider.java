@@ -822,11 +822,14 @@ public class FreeeAccountingProvider implements AccountingProvider {
         boolean upToDate = true;
         List<String> reasons = new ArrayList<>();
         for (String[] report : new String[][]{{"BS", "trial_bs"}, {"PL", "trial_pl"}}) {
+            // breakdown_display_type は account_item_display_type=group の時だけ指定できる
+            // （freee 公開 API スキーマ）。科目単位の行は account_item_display_type=account_item
+            // で得る。実 freee での応答は未確認（接続しない方針のため fixture のみ）。
             String url = apiBaseUrl + "/api/1/reports/" + report[1]
                     + "?company_id=" + companyId
                     + "&start_date=" + startDate
                     + "&end_date=" + endDate
-                    + "&breakdown_display_type=account_item";
+                    + "&account_item_display_type=account_item";
             ResponseEntity<String> res;
             try {
                 res = executeWith401Recovery(authoritative, headers -> {

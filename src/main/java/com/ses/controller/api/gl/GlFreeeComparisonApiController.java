@@ -36,8 +36,9 @@ public class GlFreeeComparisonApiController {
     @GetMapping
     public ApiResult<ComparisonView> comparison(
             @RequestParam(required = false) Long legalEntityId,
-            @RequestParam String targetMonth) {
-        return ApiResult.success(comparisonService.getComparison(legalEntityId, targetMonth));
+            @RequestParam String targetMonth,
+            @RequestParam(required = false) Long accountId) {
+        return ApiResult.success(comparisonService.getComparison(legalEntityId, targetMonth, accountId));
     }
 
     @GetMapping("/mappings")
