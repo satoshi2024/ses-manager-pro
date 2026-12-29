@@ -175,6 +175,11 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(404, "error.gl.draft.notFound");
         }
         scopeService.assertEntityAccess(draft.getTenantId(), draft.getLegalEntityId());
+        if (draftLifecycleListeners != null) {
+            for (com.ses.service.gl.GlDraftLifecycleListener l : draftLifecycleListeners) {
+                l.beforeDraftUpdated(tenantId, draftId);
+            }
+        }
         validateDraftHeader(request);
         validateDraftLines(tenantId, draft.getLegalEntityId(), request.getLines(), true);
         if (request.getVersion() != null && !Objects.equals(draft.getVersion(), request.getVersion())) {

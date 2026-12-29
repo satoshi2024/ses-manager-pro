@@ -447,11 +447,13 @@ public class GlBookServiceImpl implements GlBookService {
         LocalDate from = dateFrom != null ? dateFrom : LocalDate.now(clock).withDayOfMonth(1);
         LocalDate to = dateTo != null ? dateTo : LocalDate.now(clock);
 
-        // 前期が未確定（CARRY_FORWARD仕訳なし）なら、前期PL累計を仮に繰越利益剰余金（3130）へ振り替えて「仮」表示する
+        // 前期が未確定（CARRY_FORWARD仕訳なし）なら、当期の開始日より前のPL累計だけを仮に繰越利益剰余金（3130）へ振り替えて「仮」表示する
         boolean provisionalOpening = false;
+        LocalDate currentPeriodStart = null;
         if (!includeCarryForward && from.getYear() > 1970) {
             com.ses.entity.gl.GlPeriod curPeriod = periodMapper.selectByDate(tenantId, entityId, from);
             if (curPeriod != null && curPeriod.getPeriodNumber() != null && curPeriod.getPeriodNumber() > 1) {
+                currentPeriodStart = curPeriod.getStartDate();
                 com.ses.entity.gl.GlPeriod prevPeriod = periodMapper.selectOne(
                         new LambdaQueryWrapper<com.ses.entity.gl.GlPeriod>()
                                 .eq(com.ses.entity.gl.GlPeriod::getTenantId, tenantId)
@@ -477,17 +479,16 @@ public class GlBookServiceImpl implements GlBookService {
         Map<Long, Map<String, Object>> aggByAccount = agg.stream()
                 .collect(Collectors.toMap(r -> asLong(col(r, "accountId")), r -> r));
 
-        // 仮繰越の場合、前期以前の収益・費用差額（借方-貸方）を集計して3130の期首へ合算する
+        // 仮繰越の場合、当期開始日より前（前期以前）の収益・費用差額だけを集計し、当期前月までのPLは損益科目に残す
         BigDecimal provisionalPlPriorNetDebit = BigDecimal.ZERO;
-        if (provisionalOpening) {
-            for (GlAccount a : accounts) {
-                if ("REVENUE".equals(a.getCategory()) || "EXPENSE".equals(a.getCategory())) {
-                    Map<String, Object> m = aggByAccount.get(a.getId());
-                    if (m != null) {
-                        provisionalPlPriorNetDebit = provisionalPlPriorNetDebit
-                                .add(asBd(col(m, "priorDebit")).subtract(asBd(col(m, "priorCredit"))));
-                    }
-                }
+        Map<Long, BigDecimal> prevPeriodPlNetDebitByAccount = new LinkedHashMap<>();
+        if (provisionalOpening && currentPeriodStart != null) {
+            List<Map<String, Object>> prevPlAgg = bookMapper.aggregatePlBeforeDate(tenantId, entityId, currentPeriodStart);
+            for (Map<String, Object> pm : prevPlAgg) {
+                Long aid = asLong(col(pm, "accountId"));
+                BigDecimal net = asBd(col(pm, "priorDebit")).subtract(asBd(col(pm, "priorCredit")));
+                prevPeriodPlNetDebitByAccount.put(aid, net);
+                provisionalPlPriorNetDebit = provisionalPlPriorNetDebit.add(net);
             }
         }
 
@@ -508,7 +509,8 @@ public class GlBookServiceImpl implements GlBookService {
 
             BigDecimal netPrior;
             if (provisionalOpening && ("REVENUE".equals(a.getCategory()) || "EXPENSE".equals(a.getCategory()))) {
-                netPrior = BigDecimal.ZERO;
+                netPrior = priorD.subtract(priorC)
+                        .subtract(prevPeriodPlNetDebitByAccount.getOrDefault(a.getId(), BigDecimal.ZERO));
             } else if (provisionalOpening && GlDefaultAccounts.CODE_RETAINED_EARNINGS.equals(a.getCode())) {
                 netPrior = priorD.subtract(priorC).add(provisionalPlPriorNetDebit);
             } else {

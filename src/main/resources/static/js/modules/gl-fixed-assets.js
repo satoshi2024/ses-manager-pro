@@ -7,6 +7,7 @@ $(function () {
     let periodId = null;
     let accounts = [];
     let assets = [];
+    let deferrals = [];
     let lastPreview = [];
 
     const KIND_LABELS = { TANGIBLE: '有形', INTANGIBLE: '無形', DEFERRED: '繰延' };
@@ -192,22 +193,28 @@ $(function () {
 
     function loadDeferrals() {
         GL.api('/api/general-ledger/fixed-assets/deferrals?legalEntityId=' + entityId).then(function (list) {
+            deferrals = list || [];
             const $c = $('#glDeferralContainer').empty();
-            if (!list || list.length === 0) {
+            if (deferrals.length === 0) {
                 $c.append('<div class="text-center text-muted py-3">ありません</div>');
                 return;
             }
-            list.forEach(function (s) {
+            deferrals.forEach(function (s) {
                 const warn = s.consistencyWarningNote
                     ? '<div class="alert alert-warning py-1 px-2 small mb-2">' + GL.esc(s.consistencyWarningNote) + '</div>' : '';
                 const badge = s.shortTermExpenseFlag === 1
                     ? '<span class="badge bg-info text-dark">短期前払（一括損金）</span>'
                     : '<span class="badge bg-secondary">' + GL.esc(s.status) + '</span>';
+                const hasActive = (s.lines || []).some(function (l) { return l.status === 'DRAFT' || l.status === 'POSTED'; });
+                const btns = '<div class="btn-group btn-group-sm">'
+                    + '<button type="button" class="btn btn-outline-primary btn-edit-def" data-id="' + s.id + '">編集</button>'
+                    + (hasActive ? '' : '<button type="button" class="btn btn-outline-danger btn-del-def" data-id="' + s.id + '">削除</button>')
+                    + '</div>';
                 let html = '<div class="border rounded p-2 mb-3">'
-                    + '<div class="d-flex flex-wrap justify-content-between align-items-center mb-1">'
+                    + '<div class="d-flex flex-wrap justify-content-between align-items-center mb-1 gap-2">'
                     + '<div><strong>' + GL.esc(s.name) + '</strong> ' + badge
                     + ' <span class="text-muted small">(' + GL.esc(s.startMonth) + '〜' + GL.esc(s.endMonth) + ' / 総額 ¥' + GL.yen(s.totalAmount) + ' / 残高 ¥' + GL.yen(s.remainingBalance) + ')</span></div>'
-                    + '</div>' + warn;
+                    + btns + '</div>' + warn;
                 if (s.lines && s.lines.length > 0) {
                     html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>対象月</th><th class="text-end">振替額</th><th class="text-end">残高</th><th>状態</th><th>下書き/仕訳</th></tr></thead><tbody>';
                     s.lines.forEach(function (l) {
@@ -276,7 +283,11 @@ $(function () {
     $('#btnNewFixedAsset').on('click', function () {
         $('#faId').val('');
         $('#faVersion').val('');
-        $('#faCode').val('FA-' + (assets.length + 1).toString().padStart(3, '0'));
+        const maxNo = assets.reduce(function (m, a) {
+            const match = /^FA-(\d+)$/.exec(a.assetCode || '');
+            return match ? Math.max(m, Number(match[1])) : m;
+        }, 0);
+        $('#faCode').val('FA-' + String(maxNo + 1).padStart(3, '0'));
         $('#faName').val('');
         $('#faKind').val('TANGIBLE');
         $('#faCategory').val('TOOLS_EQUIPMENT');
@@ -478,7 +489,15 @@ $(function () {
         }).fail(GL.notifyError);
     });
 
+    function setDeferralCoreDisabled(disabled) {
+        $('#defPrepaidAcct, #defExpenseAcct, #defTotal, #defStartMonth, #defEndMonth, #defPayDate, #defShortTerm')
+            .prop('disabled', disabled);
+    }
+
     $('#btnNewDeferral').on('click', function () {
+        $('#defId').val('');
+        $('#defVersion').val('');
+        setDeferralCoreDisabled(false);
         const prepaid = findAccountByCode('1140');
         const ins = findAccountByCode('6230');
         if (prepaid) $('#defPrepaidAcct').val(String(prepaid.id));
@@ -494,9 +513,43 @@ $(function () {
         new bootstrap.Modal('#glDeferralModal').show();
     });
 
+    $(document).on('click', '.btn-edit-def', function () {
+        const id = Number($(this).data('id'));
+        const s = deferrals.find(function (x) { return x.id === id; });
+        if (!s) return;
+        const hasActive = (s.lines || []).some(function (l) { return l.status === 'DRAFT' || l.status === 'POSTED'; });
+        $('#defId').val(s.id);
+        $('#defVersion').val(s.version);
+        $('#defName').val(s.name);
+        $('#defPrepaidAcct').val(String(s.prepaidAccountId));
+        $('#defExpenseAcct').val(String(s.expenseAccountId));
+        $('#defTotal').val(s.totalAmount);
+        $('#defPayDate').val(s.paymentDate || '');
+        $('#defStartMonth').val(s.startMonth);
+        $('#defEndMonth').val(s.endMonth);
+        $('#defGroupKey').val(s.contractGroupKey || '');
+        $('#defShortTerm').prop('checked', s.shortTermExpenseFlag === 1);
+        $('#defNote').val(s.note || '');
+        setDeferralCoreDisabled(hasActive);
+        new bootstrap.Modal('#glDeferralModal').show();
+    });
+
+    $(document).on('click', '.btn-del-def', function () {
+        const id = Number($(this).data('id'));
+        Swal.fire({ title: '削除しますか？', icon: 'warning', showCancelButton: true, confirmButtonText: '削除' })
+            .then(function (r) {
+                if (!r.isConfirmed) return;
+                GL.api('/api/general-ledger/fixed-assets/deferrals/' + id, { method: 'DELETE' }).then(function () {
+                    GL.notifyOk('削除しました');
+                    loadDeferrals();
+                }).fail(GL.notifyError);
+            });
+    });
+
     $('#btnSaveDeferral').on('click', function () {
-        GL.api('/api/general-ledger/fixed-assets/deferrals', {
-            method: 'POST',
+        const id = $('#defId').val();
+        GL.api(id ? '/api/general-ledger/fixed-assets/deferrals/' + id : '/api/general-ledger/fixed-assets/deferrals', {
+            method: id ? 'PUT' : 'POST',
             json: {
                 legalEntityId: entityId,
                 name: $('#defName').val(),
@@ -508,12 +561,13 @@ $(function () {
                 paymentDate: $('#defPayDate').val() || null,
                 shortTermExpenseFlag: $('#defShortTerm').is(':checked') ? 1 : 0,
                 contractGroupKey: $('#defGroupKey').val() || null,
-                note: $('#defNote').val() || null
+                note: $('#defNote').val() || null,
+                version: $('#defVersion').val() ? Number($('#defVersion').val()) : null
             }
         }).then(function (res) {
             bootstrap.Modal.getInstance(document.getElementById('glDeferralModal')).hide();
             if (res.consistencyWarningNote) GL.notifyWarn(res.consistencyWarningNote);
-            else GL.notifyOk('前払費用スケジュールを登録しました');
+            else GL.notifyOk(id ? '更新しました' : '前払費用スケジュールを登録しました');
             loadDeferrals();
         }).fail(GL.notifyError);
     });

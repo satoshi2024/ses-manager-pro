@@ -429,6 +429,238 @@ class GlFixedAssetH2IntegrationTest {
         assertThat(shortDef.getConsistencyWarningNote()).isNotBlank().contains("No.5380");
     }
 
+    @Test
+    void レビュー指摘_高5_高6_中1_中2_中4_中6_低_回帰テスト() {
+        // 第3期を追加（一括償却3年検証用）
+        PeriodSaveRequest r3 = new PeriodSaveRequest();
+        r3.setLegalEntityId(ENTITY_ID);
+        r3.setPeriodNumber(3);
+        r3.setName("第3期");
+        r3.setStartDate(LocalDate.of(2028, 4, 1));
+        r3.setEndDate(LocalDate.of(2029, 3, 31));
+        GlPeriod p3 = foundationService.createPeriod(r3);
+
+        // 高5: 未確定の月次下書きがあると期末一括はスキップされ除売却は409、期末確定後は月次スキップ＆除売却409
+        FixedAssetView pc = fixedAssetService.createAsset(assetReq("FA-RV1", "レビューPC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null));
+
+        DepreciationRunRequest mReq = new DepreciationRunRequest();
+        mReq.setLegalEntityId(ENTITY_ID);
+        mReq.setPeriodId(p1.getId());
+        mReq.setRunScope("MONTHLY");
+        mReq.setTargetMonth("2026-04");
+        DepreciationRunResult mDraftRes = fixedAssetService.runDepreciation(mReq);
+        assertThat(mDraftRes.getCreatedCount()).isEqualTo(1);
+        Long mDraftId = mDraftRes.getCreatedDraftIds().get(0);
+
+        // 中6: DRAFT償却だけでも主要項目変更（assetKind/acquisitionDate/accumDeprAccountId/expenseAccountId/residualValue/postingMode）は409
+        FixedAssetSaveRequest draftEdit = assetReq("FA-RV1", "レビューPC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 3, 31),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        draftEdit.setInServiceDate(LocalDate.of(2026, 4, 1));
+        draftEdit.setVersion(pc.getVersion());
+        assertThatThrownBy(() -> fixedAssetService.updateAsset(pc.getId(), draftEdit))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("depreciatedCannotChangeCore");
+        FixedAssetSaveRequest draftEditExp = assetReq("FA-RV1", "レビューPC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "7120", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        draftEditExp.setVersion(pc.getVersion());
+        assertThatThrownBy(() -> fixedAssetService.updateAsset(pc.getId(), draftEditExp))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("depreciatedCannotChangeCore");
+
+        // 中4: 連携下書きの直接編集は409
+        DraftSaveRequest editDraftReq = new DraftSaveRequest();
+        editDraftReq.setLegalEntityId(ENTITY_ID);
+        editDraftReq.setTransactionDate(LocalDate.of(2026, 4, 30));
+        editDraftReq.setEntryType("NORMAL");
+        editDraftReq.setSummary("改ざん");
+        editDraftReq.setLines(List.of(
+                simpleLine("DEBIT", "6250", "99999"),
+                simpleLine("CREDIT", "1219", "99999")));
+        assertThatThrownBy(() -> entryService.updateDraft(mDraftId, editDraftReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("linkedDraftCannotEdit");
+
+        // 高5: 月次下書き存在中は期末一括がスキップされ、除売却は409
+        DepreciationRunRequest yReq = new DepreciationRunRequest();
+        yReq.setLegalEntityId(ENTITY_ID);
+        yReq.setPeriodId(p1.getId());
+        yReq.setRunScope("YEAR_END");
+        assertThat(fixedAssetService.runDepreciation(yReq).getCreatedCount()).isZero();
+        DisposalRequest disp = new DisposalRequest();
+        disp.setDisposalType("RETIREMENT");
+        disp.setDisposalDate(LocalDate.of(2026, 9, 30));
+        assertThatThrownBy(() -> fixedAssetService.disposeAsset(pc.getId(), disp))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("pendingDraftExists");
+
+        // 月次下書きを確定→期末一括下書き作成中は除売却409→期末一括確定後は翌月月次スキップ＆除売却409
+        entryService.postDraft(mDraftId);
+        DepreciationRunResult yRes = fixedAssetService.runDepreciation(yReq);
+        assertThat(yRes.getCreatedCount()).isEqualTo(1);
+        assertThatThrownBy(() -> fixedAssetService.disposeAsset(pc.getId(), disp))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("pendingDraftExists");
+        entryService.postDraft(yRes.getCreatedDraftIds().get(0));
+
+        DepreciationRunRequest mMay = new DepreciationRunRequest();
+        mMay.setLegalEntityId(ENTITY_ID);
+        mMay.setPeriodId(p1.getId());
+        mMay.setRunScope("MONTHLY");
+        mMay.setTargetMonth("2026-05");
+        assertThat(fixedAssetService.runDepreciation(mMay).getCreatedCount()).isZero();
+        assertThatThrownBy(() -> fixedAssetService.disposeAsset(pc.getId(), disp))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("yearEndDeprAlreadyPosted");
+
+        // 高6: 一括償却資産150,000円（1年目に月次見積+期末一括の2行あっても、3年間で 50,000/50,000/50,000）
+        FixedAssetView lump = fixedAssetService.createAsset(assetReq("FA-LMP3", "一括3年テスト",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "150000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "LUMP_SUM_3Y", "LUMP_SUM_3Y", null, "DIRECT", null));
+        // pc は p1 の期末一括が確定済のためスキップされ、lump のみ月次見積が1件作成される
+        DepreciationRunResult lm1 = fixedAssetService.runDepreciation(mReq);
+        assertThat(lm1.getCreatedCount()).isEqualTo(1);
+        assertThat(lm1.getItems().get(0).getFixedAssetId()).isEqualTo(lump.getId());
+        entryService.postDraft(lm1.getItems().get(0).getDraftId());
+        // 期末一括 -> 合計50,000（月次見積+期末一括の2行あっても翌年以降は月数を期間単位で加算）
+        DepreciationRunResult ly1 = fixedAssetService.runDepreciation(yReq);
+        Long ly1Draft = ly1.getItems().stream()
+                .filter(i -> i.getFixedAssetId().equals(lump.getId())).findFirst().orElseThrow().getDraftId();
+        entryService.postDraft(ly1Draft);
+        assertThat(fixedAssetService.getAsset(lump.getId()).getAccumulatedDepreciation()).isEqualByComparingTo("50000");
+
+        DepreciationRunRequest y2 = new DepreciationRunRequest();
+        y2.setLegalEntityId(ENTITY_ID);
+        y2.setPeriodId(p2.getId());
+        y2.setRunScope("YEAR_END");
+        DepreciationRunResult ly2 = fixedAssetService.runDepreciation(y2);
+        DepreciationHistoryView l2Item = ly2.getItems().stream()
+                .filter(i -> i.getFixedAssetId().equals(lump.getId())).findFirst().orElseThrow();
+        assertThat(l2Item.getDepreciationAmount()).isEqualByComparingTo("50000");
+        entryService.postDraft(l2Item.getDraftId());
+
+        DepreciationRunRequest y3 = new DepreciationRunRequest();
+        y3.setLegalEntityId(ENTITY_ID);
+        y3.setPeriodId(p3.getId());
+        y3.setRunScope("YEAR_END");
+        DepreciationRunResult ly3 = fixedAssetService.runDepreciation(y3);
+        DepreciationHistoryView l3Item = ly3.getItems().stream()
+                .filter(i -> i.getFixedAssetId().equals(lump.getId())).findFirst().orElseThrow();
+        assertThat(l3Item.getDepreciationAmount()).isEqualByComparingTo("50000");
+        assertThat(l3Item.getClosingBookValue()).isEqualByComparingTo("0");
+        entryService.postDraft(l3Item.getDraftId());
+
+        // 中1: REVERSEDでないDISPOSAL記録が存在すると上書きせず409
+        FixedAssetView dTest = fixedAssetService.createAsset(assetReq("FA-MD1", "除却競合テスト",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "100000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null));
+        DisposalRequest dispOk = new DisposalRequest();
+        dispOk.setDisposalType("RETIREMENT");
+        dispOk.setDisposalDate(LocalDate.of(2026, 9, 30));
+        DisposalResult dr1 = fixedAssetService.disposeAsset(dTest.getId(), dispOk);
+        // 擬似的にdisposal_draft_idのみ外れた状態でPOSTEDなDISPOSAL償却行が残る状況を再現
+        entryService.postDraft(dr1.getDepreciationDraftId());
+        jdbcTemplate.update("UPDATE t_fixed_asset SET disposal_draft_id = NULL, disposal_entry_id = NULL, status = 'ACTIVE' WHERE id = ?", dTest.getId());
+        assertThatThrownBy(() -> fixedAssetService.disposeAsset(dTest.getId(), dispOk))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("disposalDeprAlreadyExists");
+
+        // 中2: 直接法・期中償却で簿価0円になる除却は下書き確定まで ACTIVE のまま、確定で RETIRED
+        FixedAssetView dirZero = fixedAssetService.createAsset(assetReq("FA-MD2", "直接0円除却テスト",
+                "INTANGIBLE", "SOFTWARE", "80000", LocalDate.of(2026, 4, 1),
+                "1230", null, "6250", "EXPENSE", "IMMEDIATE", null, "DIRECT", null));
+        DisposalRequest dirRet = new DisposalRequest();
+        dirRet.setDisposalType("RETIREMENT");
+        dirRet.setDisposalDate(LocalDate.of(2026, 9, 30));
+        DisposalResult dzRes = fixedAssetService.disposeAsset(dirZero.getId(), dirRet);
+        assertThat(dzRes.getDepreciationDraftId()).isNotNull();
+        assertThat(dzRes.getDisposalDraftId()).isEqualTo(dzRes.getDepreciationDraftId());
+        assertThat(fixedAssetService.getAsset(dirZero.getId()).getStatus()).isEqualTo("ACTIVE");
+        entryService.postDraft(dzRes.getDepreciationDraftId());
+        assertThat(fixedAssetService.getAsset(dirZero.getId()).getStatus()).isEqualTo("RETIRED");
+
+        // 低: updateDeferral の全項目更新・再生成・nullクリアと、DRAFT/POSTED明細あり時の変更拒否
+        DeferralSaveRequest defReq = new DeferralSaveRequest();
+        defReq.setLegalEntityId(ENTITY_ID);
+        defReq.setName("初期保険");
+        defReq.setPrepaidAccountId(accts.get("1140").getId());
+        defReq.setExpenseAccountId(accts.get("6230").getId());
+        defReq.setTotalAmount(new BigDecimal("120000"));
+        defReq.setStartMonth("2026-04");
+        defReq.setEndMonth("2027-03");
+        defReq.setPaymentDate(LocalDate.of(2026, 4, 1));
+        defReq.setContractGroupKey("GRP-UPD");
+        defReq.setNote("メモ");
+        defReq.setShortTermExpenseFlag(0);
+        DeferralView def = fixedAssetService.createDeferral(defReq);
+        assertThat(def.getLines()).hasSize(12);
+
+        DeferralSaveRequest defUpd = new DeferralSaveRequest();
+        defUpd.setLegalEntityId(ENTITY_ID);
+        defUpd.setName("更新保険");
+        defUpd.setPrepaidAccountId(accts.get("1140").getId());
+        defUpd.setExpenseAccountId(accts.get("6230").getId());
+        defUpd.setTotalAmount(new BigDecimal("60000"));
+        defUpd.setStartMonth("2026-04");
+        defUpd.setEndMonth("2026-09");
+        defUpd.setPaymentDate(null);
+        defUpd.setContractGroupKey(null);
+        defUpd.setNote(null);
+        defUpd.setShortTermExpenseFlag(0);
+        defUpd.setVersion(def.getVersion());
+        DeferralView updatedDef = fixedAssetService.updateDeferral(def.getId(), defUpd);
+        assertThat(updatedDef.getLines()).hasSize(6);
+        assertThat(updatedDef.getTotalAmount()).isEqualByComparingTo("60000");
+        assertThat(updatedDef.getPaymentDate()).isNull();
+        assertThat(updatedDef.getContractGroupKey()).isNull();
+        assertThat(updatedDef.getNote()).isNull();
+
+        // 振替下書き作成後は中核項目の変更を409で拒否
+        fixedAssetService.generateDeferralDrafts(ENTITY_ID, "2026-04");
+        DeferralSaveRequest defBlocked = new DeferralSaveRequest();
+        defBlocked.setLegalEntityId(ENTITY_ID);
+        defBlocked.setName("更新保険");
+        defBlocked.setPrepaidAccountId(accts.get("1140").getId());
+        defBlocked.setExpenseAccountId(accts.get("6230").getId());
+        defBlocked.setTotalAmount(new BigDecimal("90000"));
+        defBlocked.setStartMonth("2026-04");
+        defBlocked.setEndMonth("2026-09");
+        defBlocked.setShortTermExpenseFlag(0);
+        defBlocked.setVersion(updatedDef.getVersion());
+        assertThatThrownBy(() -> fixedAssetService.updateDeferral(updatedDef.getId(), defBlocked))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("hasActiveLinesCannotChangeCore");
+    }
+
+    @Test
+    void 連携下書きの金額改ざんは確定時に409で拒否される() {
+        FixedAssetView pc = fixedAssetService.createAsset(assetReq("FA-TAMP1", "改ざん検証PC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null));
+        DepreciationRunRequest mReq = new DepreciationRunRequest();
+        mReq.setLegalEntityId(ENTITY_ID);
+        mReq.setPeriodId(p1.getId());
+        mReq.setRunScope("MONTHLY");
+        mReq.setTargetMonth("2026-04");
+        DepreciationRunResult mDraftRes = fixedAssetService.runDepreciation(mReq);
+        Long mDraftId = mDraftRes.getCreatedDraftIds().get(0);
+        jdbcTemplate.update("UPDATE t_gl_draft_line SET amount = 99999 WHERE draft_id = ?", mDraftId);
+        assertThatThrownBy(() -> entryService.postDraft(mDraftId))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("linkedDraftAmountMismatch");
+    }
+
+    private LineRequest simpleLine(String side, String acctCode, String amount) {
+        LineRequest l = new LineRequest();
+        l.setSide(side);
+        l.setAccountId(accts.get(acctCode).getId());
+        l.setAmount(new BigDecimal(amount));
+        return l;
+    }
+
     private FixedAssetSaveRequest assetReq(String code, String name, String kind, String cat,
                                            String cost, LocalDate date, String acct, String accum, String exp,
                                            String treatment, String method, Integer life, String postingMode,

@@ -9,6 +9,9 @@ import com.ses.entity.gl.GlEntry;
  */
 public interface GlDraftLifecycleListener {
 
+    default void beforeDraftUpdated(String tenantId, Long draftId) {
+    }
+
     default void onDraftPosted(String tenantId, Long draftId, GlEntry entry) {
     }
 

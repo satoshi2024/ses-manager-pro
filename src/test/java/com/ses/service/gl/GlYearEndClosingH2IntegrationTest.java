@@ -396,6 +396,171 @@ class GlYearEndClosingH2IntegrationTest {
         assertThat(over500.getEstimate().estimatedTotalTax()).isNull();
     }
 
+    @Test
+    void レビュー指摘_高2_高3_高4_中3_中5_中7_低_回帰テスト() {
+        final Long entityRv = 9407L;
+        GlPeriod[] ps = setupEntity(entityRv, "架空レビュー社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31));
+        GlPeriod p1 = ps[0];
+        GlPeriod p2 = ps[1];
+        Map<String, AccountView> a = acctMap(entityRv);
+
+        post(entityRv, a, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(a, "DEBIT", "1120", "500000", null, null),
+                        ln(a, "CREDIT", "3110", "500000", null, null)));
+        post(entityRv, a, LocalDate.of(2026, 5, 1), "NORMAL", "第1期売上",
+                List.of(ln(a, "DEBIT", "1120", "110000", null, null),
+                        ln(a, "CREDIT", "4110", "100000", "SALE_10", null),
+                        ln(a, "CREDIT", "2180", "10000", null, null)));
+        // 第2期 4月売上（中3: 期中仮期首残高では 3130 ではなく 4110 期首残に残る）
+        post(entityRv, a, LocalDate.of(2027, 4, 15), "NORMAL", "第2期4月売上",
+                List.of(ln(a, "DEBIT", "1120", "50000", null, null),
+                        ln(a, "CREDIT", "4110", "50000", "OUT_OF_SCOPE", null)));
+
+        // 中3: 第1期未確定時に第2期5月で試算表を開くと、第1期損益(100,000)のみ3130へ、第2期4月(50,000)は4110期首へ入る
+        TrialBalanceResponse mayTb = bookService.getTrialBalance(entityRv,
+                LocalDate.of(2027, 5, 1), LocalDate.of(2027, 5, 31), true);
+        assertThat(mayTb.isProvisionalOpening()).isTrue();
+        assertThat(mayTb.getRows()).anySatisfy(r -> {
+            if ("3130".equals(r.getAccountCode())) {
+                assertThat(r.getOpeningCredit()).isEqualByComparingTo("100000");
+            }
+        });
+        assertThat(mayTb.getRows()).anySatisfy(r -> {
+            if ("4110".equals(r.getAccountCode())) {
+                assertThat(r.getOpeningCredit()).isEqualByComparingTo("50000");
+            }
+        });
+
+        // 高4: 前期繰越がない/仮繰越の間、第2期の検証式4は不一致
+        StatementsBundleView p2NoCf = yearEndService.previewStatements(entityRv, p2.getId());
+        assertThat(p2NoCf.getValidation().getEquations().stream()
+                .filter(e -> "EQ_PRIOR_CLOSING_EQUALS_OPENING".equals(e.getCode()))
+                .findFirst().orElseThrow().isValid()).isFalse();
+        yearEndService.executeProvisionalCarryForward(entityRv, p1.getId());
+        StatementsBundleView p2ProvCf = yearEndService.previewStatements(entityRv, p2.getId());
+        assertThat(p2ProvCf.getValidation().getEquations().stream()
+                .filter(e -> "EQ_PRIOR_CLOSING_EQUALS_OPENING".equals(e.getCode()))
+                .findFirst().orElseThrow().isValid()).isFalse();
+
+        // 高4: 前期(p1)未確定のまま後期(p2)確定は409
+        FinalizePeriodRequest finP2 = new FinalizePeriodRequest();
+        finP2.setLegalEntityId(entityRv);
+        finP2.setPeriodId(p2.getId());
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finP2))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("prevPeriodNotFinalized");
+
+        // 高2: closingService.finalizePeriod は月締め未完時にチェックリストで拒否する
+        assertThatThrownBy(() -> closingService.finalizePeriod(p1.getId(), "バイパス試行"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("checklistFailed");
+
+        // 中7: 仮払金・異常残高・前期未確定が BLOCKER になること
+        post(entityRv, a, LocalDate.of(2026, 6, 1), "NORMAL", "仮払テスト",
+                List.of(ln(a, "DEBIT", "1150", "1000", null, null),
+                        ln(a, "CREDIT", "1120", "1000", null, null)));
+        ChecklistView chkSusp = yearEndService.getChecklist(entityRv, p1.getId());
+        assertThat(chkSusp.getItems()).anySatisfy(i -> {
+            if ("SUSPENSE_ZERO".equals(i.getCode())) {
+                assertThat(i.getLevel()).isEqualTo("BLOCKER");
+            }
+        });
+        ChecklistView chkP2 = yearEndService.getChecklist(entityRv, p2.getId());
+        assertThat(chkP2.getItems()).anySatisfy(i -> {
+            if ("PREV_PERIOD_FINALIZED".equals(i.getCode())) {
+                assertThat(i.getLevel()).isEqualTo("BLOCKER");
+            }
+        });
+        // 仮払金精算して0に戻す
+        post(entityRv, a, LocalDate.of(2026, 6, 2), "NORMAL", "仮払精算",
+                List.of(ln(a, "DEBIT", "1120", "1000", null, null),
+                        ln(a, "CREDIT", "1150", "1000", null, null)));
+
+        // 中5: 消費税精算・法人税等の二重下書き作成は409
+        TaxSettlementDraftRequest tsReq = new TaxSettlementDraftRequest();
+        tsReq.setLegalEntityId(entityRv);
+        tsReq.setPeriodId(p1.getId());
+        DraftView ts1 = yearEndService.createTaxSettlementDraft(tsReq);
+        assertThatThrownBy(() -> yearEndService.createTaxSettlementDraft(tsReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("taxSettlementAlreadyExists");
+        entryService.postDraft(ts1.getId());
+        assertThatThrownBy(() -> yearEndService.createTaxSettlementDraft(tsReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("taxSettlementAlreadyExists");
+
+        IncomeTaxDraftRequest itReq = new IncomeTaxDraftRequest();
+        itReq.setLegalEntityId(entityRv);
+        itReq.setPeriodId(p1.getId());
+        itReq.setTaxAmount(new BigDecimal("70000"));
+        DraftView it1 = yearEndService.createIncomeTaxDraft(itReq);
+        assertThatThrownBy(() -> yearEndService.createIncomeTaxDraft(itReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("incomeTaxAlreadyExists");
+        entryService.postDraft(it1.getId());
+        assertThatThrownBy(() -> yearEndService.createIncomeTaxDraft(itReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("incomeTaxAlreadyExists");
+
+        // 高2: closingService.finalizePeriod 経由で正規の決算書・繰越が作成される
+        closeAllMonths(entityRv, p1);
+        closingService.finalizePeriod(p1.getId(), "正規確定");
+        assertThat(yearEndService.listStatementVersions(entityRv, p1.getId())).hasSize(1);
+        CarryForwardView cfP1 = yearEndService.getCarryForward(entityRv, p1.getId());
+        assertThat(cfP1.isProvisional()).isFalse();
+        assertThat(cfP1.getClosingEntryId()).isNotNull();
+
+        // 高3: 確定済み期への仮繰越は409
+        assertThatThrownBy(() -> yearEndService.executeProvisionalCarryForward(entityRv, p1.getId()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("finalized");
+
+        // 高3: closing_entry_id が NULL に改ざんされても reopen で CARRY_FORWARD が取り消され、再確定で3130が二重計上されない
+        jdbcTemplate.update("UPDATE t_gl_carry_forward SET closing_entry_id = NULL WHERE id = ?", cfP1.getId());
+        closingService.reopenPeriod(p1.getId(), "高3二重防御確認");
+        BigDecimal reAfterReopen = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE -l.amount END), 0) "
+                        + "FROM t_gl_line l JOIN t_gl_entry e ON e.id = l.entry_id "
+                        + "JOIN m_gl_account ac ON ac.id = l.account_id "
+                        + "WHERE e.tenant_id = 'default' AND e.legal_entity_id = ? AND ac.code = '3130'",
+                BigDecimal.class, entityRv);
+        assertThat(reAfterReopen).isEqualByComparingTo("0");
+        closingService.finalizePeriod(p1.getId(), "高3再確定");
+        BigDecimal reAfterRefin = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE -l.amount END), 0) "
+                        + "FROM t_gl_line l JOIN t_gl_entry e ON e.id = l.entry_id "
+                        + "JOIN m_gl_account ac ON ac.id = l.account_id "
+                        + "WHERE e.tenant_id = 'default' AND e.legal_entity_id = ? AND ac.code = '3130'",
+                BigDecimal.class, entityRv);
+        assertThat(reAfterRefin).isEqualByComparingTo("30000"); // 100,000 - 70,000
+
+        // 高4: p2 確定後は p1 の再開を409で拒否
+        closeAllMonths(entityRv, p2);
+        yearEndService.finalizeAndCarryForward(finP2);
+        assertThatThrownBy(() -> closingService.reopenPeriod(p1.getId(), "逆順再開試行"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("nextPeriodFinalizedCannotReopen");
+
+        // 低: 申告期限目安は月末基準（期末+2か月の月末）
+        GlPeriod pJun = setupEntity(9408L, "架空6月決算", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 7, 1), LocalDate.of(2027, 6, 30),
+                LocalDate.of(2027, 7, 1), LocalDate.of(2028, 6, 30))[0];
+        assertThat(yearEndService.getChecklist(9408L, pJun.getId()).getTaxFilingDeadline())
+                .isEqualTo(LocalDate.of(2027, 8, 31));
+        GlPeriod pFeb = setupEntity(9409L, "架空2月決算", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 3, 1), LocalDate.of(2027, 2, 28),
+                LocalDate.of(2027, 3, 1), LocalDate.of(2028, 2, 29))[0];
+        assertThat(yearEndService.getChecklist(9409L, pFeb.getId()).getTaxFilingDeadline())
+                .isEqualTo(LocalDate.of(2027, 4, 30));
+        GlPeriod pNov = setupEntity(9410L, "架空11月決算", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2025, 12, 1), LocalDate.of(2026, 11, 30),
+                LocalDate.of(2026, 12, 1), LocalDate.of(2027, 11, 30))[0];
+        assertThat(yearEndService.getChecklist(9410L, pNov.getId()).getTaxFilingDeadline())
+                .isEqualTo(LocalDate.of(2027, 1, 31));
+    }
+
     private GlPeriod[] setupEntity(Long entityId, String name, String taxMethod, String outSec,
                                    LocalDate p1s, LocalDate p1e, LocalDate p2s, LocalDate p2e) {
         jdbcTemplate.update(

@@ -67,6 +67,11 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     @org.springframework.context.annotation.Lazy
     private com.ses.service.gl.GlCarryForwardReopenHook carryForwardReopenHook;
 
+    /** 期確定の検証・損益振替・決算書保存・繰越を一本化するため遅延注入（#1576 高2）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.ses.service.gl.GlYearEndService yearEndService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod lockAndAssertMonthOpen(String tenantId, Long legalEntityId, LocalDate txDate) {
@@ -377,6 +382,26 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod finalizePeriod(Long periodId, String reason) {
         String tenantId = scopeService.requireTenantId();
+        GlPeriod target = periodMapper.selectById(periodId);
+        if (target == null || !Objects.equals(tenantId, target.getTenantId())) {
+            throw BusinessException.of(404, "error.gl.period.notFound");
+        }
+        Long entityId = scopeService.requireLegalEntityAccess(target.getLegalEntityId());
+        if (yearEndService != null) {
+            com.ses.dto.gl.GlYearEndDtos.FinalizePeriodRequest req = new com.ses.dto.gl.GlYearEndDtos.FinalizePeriodRequest();
+            req.setLegalEntityId(entityId);
+            req.setPeriodId(periodId);
+            req.setReason(reason);
+            yearEndService.finalizeAndCarryForward(req);
+            return periodMapper.selectById(periodId);
+        }
+        return finalizePeriodStatusOnly(periodId, reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public GlPeriod finalizePeriodStatusOnly(Long periodId, String reason) {
+        String tenantId = scopeService.requireTenantId();
         GlPeriod locked = periodMapper.selectByIdForUpdate(periodId, tenantId);
         if (locked == null) {
             throw BusinessException.of(404, "error.gl.period.notFound");
@@ -432,6 +457,17 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         }
         if (locked.getTaxFiledDate() != null) {
             throw BusinessException.of(409, "error.gl.period.taxFiledCannotReopen");
+        }
+        // 高4: 後の期が確定済みのときは前期を再開できない
+        if (locked.getPeriodNumber() != null) {
+            Long laterFinalized = periodMapper.selectCount(new LambdaQueryWrapper<GlPeriod>()
+                    .eq(GlPeriod::getTenantId, tenantId)
+                    .eq(GlPeriod::getLegalEntityId, entityId)
+                    .gt(GlPeriod::getPeriodNumber, locked.getPeriodNumber())
+                    .eq(GlPeriod::getStatus, "FINALIZED"));
+            if (laterFinalized != null && laterFinalized > 0) {
+                throw BusinessException.of(409, "error.gl.period.nextPeriodFinalizedCannotReopen");
+            }
         }
         List<GlPeriodMonth> months = periodMonthMapper.lockAllByPeriod(tenantId, entityId, locked.getId());
         for (GlPeriodMonth m : months) {

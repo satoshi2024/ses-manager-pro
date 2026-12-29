@@ -69,6 +69,9 @@ $(function () {
 
     function loadChecklist() {
         GL.api('/api/general-ledger/year-end/checklist?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (c) {
+            const isFinal = c.periodStatus === 'FINALIZED';
+            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnSaveNotes')
+                .prop('disabled', isFinal);
             $('#glYePeriodMeta').removeClass('d-none').html(
                 '<strong>' + GL.esc(c.periodName) + '</strong> (' + GL.esc(c.startDate) + '〜' + GL.esc(c.endDate) + ') / '
                 + '状態: <span class="badge bg-secondary">' + GL.esc(c.periodStatus) + '</span> / '

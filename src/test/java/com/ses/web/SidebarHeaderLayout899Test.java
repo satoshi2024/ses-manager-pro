@@ -49,7 +49,8 @@ class SidebarHeaderLayout899Test {
             "/ai/matching", "/ai/evaluation", "/email/template/list", "/organization",
             "/management-accounting", "/accounting/integration", "/compliance-gate",
             "/general-ledger/entries", "/general-ledger/books", "/general-ledger/bank-statements",
-            "/general-ledger/comparison", "/general-ledger/closing",
+            "/general-ledger/comparison", "/general-ledger/fixed-assets", "/general-ledger/year-end",
+            "/general-ledger/closing",
             "/general-ledger/settings", "/portal-admin", "/user/list", "/work-calendar", "/system-config",
             "/system-config/issuer-profile", "/file-quarantine", "/audit-log", "/privacy/holds",
             "/document/disposal", "/privacy/policies");
@@ -70,7 +71,7 @@ class SidebarHeaderLayout899Test {
     }
 
     @Test
-    @DisplayName("左ナビ項目は87件（#1536 で人事・育成の自分の健康を外し要員向けのみ、#1566 で会計帳簿4件、#1573 で銀行明細1件、#1574 でfreeeとの比較1件追加）、「よく使う」は重ね出し11件だけ")
+    @DisplayName("左ナビ項目は89件（#1536 で人事・育成の自分の健康を外し要員向けのみ、#1566 で会計帳簿4件、#1573 で銀行明細1件、#1574 でfreeeとの比較1件、#1575/#1576 で固定資産・決算2件追加）、「よく使う」は重ね出し11件だけ")
     void navItemsAreUnchanged71() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         List<NavItem> all = navItems(sidebar);
@@ -79,7 +80,7 @@ class SidebarHeaderLayout899Test {
         List<NavItem> favorites = all.stream()
                 .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
 
-        assertThat(base).hasSize(87);
+        assertThat(base).hasSize(89);
         assertThat(new TreeSet<>(base.stream().map(NavItem::href).toList()))
                 .isEqualTo(new TreeSet<>(EXPECTED_HREFS));
         // 営業4件・マネージャー3件（#1536で承認を外す）・HR4件。管理者・要員には出さない条件が付く
@@ -110,7 +111,9 @@ class SidebarHeaderLayout899Test {
                 "menu.section.billing", "/invoice", "/reconciliation", "/expenses",
                 "/monthly-closing", "/payroll", "/accounting/integration",
                 "menu.section.generalLedger", "/general-ledger/entries", "/general-ledger/books",
-                "/general-ledger/bank-statements", "/general-ledger/comparison", "/general-ledger/closing", "/general-ledger/settings",
+                "/general-ledger/bank-statements", "/general-ledger/comparison",
+                "/general-ledger/fixed-assets", "/general-ledger/year-end",
+                "/general-ledger/closing", "/general-ledger/settings",
                 "menu.section.hrDevelopment", "/lifecycle", "/labor-contract-deadlines", "/certification-learning-skill-gap", "/one-on-ones", "/surveys",
                 "/health", "/health/checkups", "/health/doctor-interviews", "/health/stress-checks",
                 "/asset/list",
@@ -231,6 +234,8 @@ class SidebarHeaderLayout899Test {
             Map.entry("/general-ledger/books", "|"),
             Map.entry("/general-ledger/bank-statements", "|"),
             Map.entry("/general-ledger/comparison", "|"),
+            Map.entry("/general-ledger/fixed-assets", "|"),
+            Map.entry("/general-ledger/year-end", "|"),
             Map.entry("/general-ledger/closing", "|"),
             Map.entry("/general-ledger/settings", "|"),
             Map.entry("/lifecycle", "|${allowedMenus != null and allowedMenus.contains('lifecycle')}"),
@@ -264,7 +269,7 @@ class SidebarHeaderLayout899Test {
             Map.entry("/health/stress-checks", "|${allowedMenus != null and allowedMenus.contains('health-stress-check')}"));
 
     @Test
-    @DisplayName("87項目の可視条件（ロール・menu key）が変わっていない")
+    @DisplayName("89項目の可視条件（ロール・menu key）が変わっていない")
     void navItemConditionsAreUnchanged() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         Map<String, String> actual = navItems(sidebar).stream()

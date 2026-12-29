@@ -69,6 +69,7 @@ import com.ses.service.gl.GlFoundationService;
 import com.ses.service.gl.GlScopeService;
 import com.ses.service.gl.GlTaxCalculator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -210,7 +211,11 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         entity.setUpdatedBy(scopeService.currentUserId());
         entity.setVersion(0);
         entity.setDeletedFlag(0);
-        assetMapper.insert(entity);
+        try {
+            assetMapper.insert(entity);
+        } catch (DuplicateKeyException ex) {
+            throw BusinessException.of(409, "error.gl.fixedAsset.duplicateCode");
+        }
         return toAssetViews(tenantId, entityId, List.of(entity)).get(0);
     }
 
@@ -223,19 +228,30 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         if (req.getVersion() != null && !Objects.equals(target.getVersion(), req.getVersion())) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        boolean hasPosted = hasPostedDepreciation(tenantId, id) || target.getDisposalEntryId() != null;
-        if (hasPosted) {
-            if (!Objects.equals(target.getAcquisitionCost().setScale(0, RoundingMode.UNNECESSARY),
-                    req.getAcquisitionCost().setScale(0, RoundingMode.DOWN))
+        validateAssetRequest(tenantId, entityId, req, id);
+        boolean hasActiveHistory = hasNonReversedDepreciation(tenantId, id)
+                || target.getDisposalEntryId() != null
+                || target.getDisposalDraftId() != null;
+        if (hasActiveHistory) {
+            BigDecimal newResidual = GlDepreciationCalculator.defaultResidualValue(
+                    req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue());
+            String newPostingMode = resolveEffectivePostingMode(req);
+            Integer newLife = "NORMAL".equals(req.getDepreciationTreatment()) ? req.getUsefulLifeYears() : null;
+            if (!Objects.equals(target.getAssetKind(), req.getAssetKind())
+                    || target.getAcquisitionCost().compareTo(req.getAcquisitionCost()) != 0
+                    || !Objects.equals(target.getAcquisitionDate(), req.getAcquisitionDate())
+                    || !Objects.equals(target.getInServiceDate(), req.getInServiceDate())
+                    || !Objects.equals(target.getAccountId(), req.getAccountId())
+                    || !Objects.equals(target.getAccumDeprAccountId(), req.getAccumDeprAccountId())
+                    || !Objects.equals(target.getExpenseAccountId(), req.getExpenseAccountId())
                     || !Objects.equals(target.getDepreciationTreatment(), req.getDepreciationTreatment())
                     || !Objects.equals(target.getDepreciationMethod(), req.getDepreciationMethod())
-                    || !Objects.equals(target.getUsefulLifeYears(), req.getUsefulLifeYears())
-                    || !Objects.equals(target.getInServiceDate(), req.getInServiceDate())
-                    || !Objects.equals(target.getAccountId(), req.getAccountId())) {
+                    || !Objects.equals(target.getUsefulLifeYears(), newLife)
+                    || nz(target.getResidualValue()).compareTo(newResidual) != 0
+                    || !Objects.equals(target.getPostingMode(), newPostingMode)) {
                 throw BusinessException.of(409, "error.gl.fixedAsset.depreciatedCannotChangeCore");
             }
         }
-        validateAssetRequest(tenantId, entityId, req, id);
         if (!Objects.equals(target.getAssetCode(), req.getAssetCode().trim())) {
             Long dup = assetMapper.selectCount(new LambdaQueryWrapper<GlFixedAsset>()
                     .eq(GlFixedAsset::getTenantId, tenantId)
@@ -371,16 +387,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         e.setDeferredAmortYears(req.getDeferredAmortYears() == null ? 5 : req.getDeferredAmortYears());
         e.setResidualValue(GlDepreciationCalculator.defaultResidualValue(
                 req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue()));
-        String postingMode = req.getPostingMode();
-        if (postingMode == null || postingMode.isBlank()) {
-            postingMode = ("TANGIBLE".equals(req.getAssetKind()) && req.getAccumDeprAccountId() != null)
-                    ? "INDIRECT" : "DIRECT";
-        }
-        if ("DEFERRED".equals(req.getAssetKind()) || "INTANGIBLE".equals(req.getAssetKind())
-                || req.getAccumDeprAccountId() == null) {
-            postingMode = "DIRECT";
-        }
-        e.setPostingMode(postingMode);
+        e.setPostingMode(resolveEffectivePostingMode(req));
         e.setLocation(blankToNull(req.getLocation()));
         e.setMAssetId(req.getMAssetId());
         e.setAcquisitionEntryId(req.getAcquisitionEntryId());
@@ -434,6 +441,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 continue;
             }
 
+            String conflict = findSkipConflict(tenantId, a, period.getId(), runScope);
             BigDecimal custom = req.getCustomDeferredAmounts() == null ? null : req.getCustomDeferredAmounts().get(a.getId());
             CalculationResult calc = computeForSlice(tenantId, a, period, runScope, sliceStart, sliceEnd, null, custom);
             item.setOpeningBookValue(calc.openingBookValue());
@@ -445,7 +453,10 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             item.setRevisedRateApplied(calc.revisedRateApplied());
             item.setPeriodMonths(calc.periodMonths());
             item.setUsedMonths(calc.usedMonths());
-            if (calc.depreciationAmount().signum() <= 0) {
+            if (conflict != null) {
+                item.setAlreadyExists(true);
+                item.setSkipReason(conflict);
+            } else if (calc.depreciationAmount().signum() <= 0) {
                 item.setSkipReason("当期の償却額が0円のため対象外");
             }
             items.add(item);
@@ -486,7 +497,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 continue;
             }
             GlFixedAssetDepreciation existing = findActiveRunRecord(tenantId, a.getId(), period.getId(), runScope, targetKey);
-            if (existing != null) {
+            if (existing != null || findSkipConflict(tenantId, a, period.getId(), runScope) != null) {
                 skipped++;
                 continue;
             }
@@ -595,6 +606,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         BigDecimal priorRevisedAcq = null;
         boolean priorRevisedApplied = false;
         int priorLumpSumMonths = 0;
+        Set<Long> priorLumpSumPeriodIds = new HashSet<>();
 
         for (GlFixedAssetDepreciation d : priorPosted) {
             totalPostedAll = totalPostedAll.add(nz(d.getDepreciationAmount()));
@@ -606,8 +618,13 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     priorRevisedAcq = d.getRevisedAcquisitionCost();
                 }
                 if ("LUMP_SUM_3Y".equals(a.getDepreciationTreatment())) {
-                    priorLumpSumMonths += d.getPeriodMonths() == null ? 0 : d.getPeriodMonths();
+                    priorLumpSumPeriodIds.add(d.getPeriodId());
                 }
+            }
+        }
+        if ("LUMP_SUM_3Y".equals(a.getDepreciationTreatment()) && !priorLumpSumPeriodIds.isEmpty()) {
+            for (GlPeriod pp : periodMapper.selectBatchIds(priorLumpSumPeriodIds)) {
+                priorLumpSumMonths += GlDepreciationCalculator.countCalendarMonths(pp.getStartDate(), pp.getEndDate());
             }
         }
 
@@ -692,6 +709,31 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         if ("FINALIZED".equals(period.getStatus())) {
             throw BusinessException.of(409, "error.gl.period.finalized");
         }
+        long pendingDrafts = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getFixedAssetId, asset.getId())
+                .eq(GlFixedAssetDepreciation::getStatus, "DRAFT"));
+        if (pendingDrafts > 0) {
+            throw BusinessException.of(409, "error.gl.fixedAsset.pendingDraftExists");
+        }
+        long postedYearEnd = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getFixedAssetId, asset.getId())
+                .eq(GlFixedAssetDepreciation::getPeriodId, period.getId())
+                .eq(GlFixedAssetDepreciation::getRunScope, "YEAR_END")
+                .eq(GlFixedAssetDepreciation::getStatus, "POSTED"));
+        if (postedYearEnd > 0 && req.getDisposalDate().isBefore(period.getEndDate())) {
+            throw BusinessException.of(409, "error.gl.fixedAsset.yearEndDeprAlreadyPosted");
+        }
+        GlFixedAssetDepreciation existingDispDepr = deprMapper.selectOne(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getFixedAssetId, asset.getId())
+                .eq(GlFixedAssetDepreciation::getPeriodId, period.getId())
+                .eq(GlFixedAssetDepreciation::getRunScope, "DISPOSAL")
+                .eq(GlFixedAssetDepreciation::getTargetMonthKey, "DISPOSAL"));
+        if (existingDispDepr != null && !"REVERSED".equals(existingDispDepr.getStatus())) {
+            throw BusinessException.of(409, "error.gl.fixedAsset.disposalDeprAlreadyExists");
+        }
 
         // 1) 除売却日までの期中償却下書きを計算・作成
         CalculationResult midCalc = computeForSlice(tenantId, asset, period, "DISPOSAL",
@@ -711,12 +753,6 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             DraftView d = entryService.createDraft(dr);
             deprDraftId = d.getId();
 
-            GlFixedAssetDepreciation existingDispDepr = deprMapper.selectOne(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
-                    .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
-                    .eq(GlFixedAssetDepreciation::getFixedAssetId, asset.getId())
-                    .eq(GlFixedAssetDepreciation::getPeriodId, period.getId())
-                    .eq(GlFixedAssetDepreciation::getRunScope, "DISPOSAL")
-                    .eq(GlFixedAssetDepreciation::getTargetMonthKey, "DISPOSAL"));
             GlFixedAssetDepreciation rec = existingDispDepr != null ? existingDispDepr : new GlFixedAssetDepreciation();
             rec.setTenantId(tenantId);
             rec.setLegalEntityId(entityId);
@@ -785,17 +821,29 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 }
                 dispLines.add(line("CREDIT", asset.getAccountId(), asset.getAcquisitionCost(), "FIXED_ASSET", asset.getId(), asset.getName(), "OUT_OF_SCOPE", "資産除却"));
             } else {
-                // 直接法で残存簿価0円（無形・一括償却済等）の場合は0円仕訳を作らず台帳のみ除却済へ更新する
+                // 直接法で残存簿価0円（無形・一括償却済等）の場合は0円仕訳を作らず、期中償却がなければ即除却済・あれば確定待ちにする
                 if (bookVal.signum() == 0) {
-                    assetMapper.update(null, new UpdateWrapper<GlFixedAsset>()
-                            .eq("id", asset.getId())
-                            .eq("tenant_id", tenantId)
-                            .set("status", "RETIRED")
-                            .set("disposal_date", req.getDisposalDate())
-                            .set("disposal_type", "RETIREMENT")
-                            .set("disposal_note", blankToNull(req.getNote()))
-                            .set("updated_by", scopeService.currentUserId())
-                            .setSql("version = version + 1"));
+                    if (deprDraftId == null) {
+                        assetMapper.update(null, new UpdateWrapper<GlFixedAsset>()
+                                .eq("id", asset.getId())
+                                .eq("tenant_id", tenantId)
+                                .set("status", "RETIRED")
+                                .set("disposal_date", req.getDisposalDate())
+                                .set("disposal_type", "RETIREMENT")
+                                .set("disposal_note", blankToNull(req.getNote()))
+                                .set("updated_by", scopeService.currentUserId())
+                                .setSql("version = version + 1"));
+                    } else {
+                        assetMapper.update(null, new UpdateWrapper<GlFixedAsset>()
+                                .eq("id", asset.getId())
+                                .eq("tenant_id", tenantId)
+                                .set("disposal_date", req.getDisposalDate())
+                                .set("disposal_type", "RETIREMENT")
+                                .set("disposal_draft_id", deprDraftId)
+                                .set("disposal_note", blankToNull(req.getNote()))
+                                .set("updated_by", scopeService.currentUserId())
+                                .setSql("version = version + 1"));
+                    }
                     DisposalResult zeroOut = new DisposalResult();
                     zeroOut.setFixedAssetId(asset.getId());
                     zeroOut.setDisposalType("RETIREMENT");
@@ -806,7 +854,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     zeroOut.setSaleTaxAmount(BigDecimal.ZERO);
                     zeroOut.setGainOrLoss(BigDecimal.ZERO);
                     zeroOut.setDepreciationDraftId(deprDraftId);
-                    zeroOut.setDisposalDraftId(null);
+                    zeroOut.setDisposalDraftId(deprDraftId);
                     return zeroOut;
                 }
                 dispLines.add(line("DEBIT", lossAcct.getId(), bookVal, "FIXED_ASSET", asset.getId(), asset.getName(), "OUT_OF_SCOPE", "除却損"));
@@ -1130,15 +1178,81 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             throw BusinessException.of(404, "error.gl.deferral.notFound");
         }
         scopeService.assertEntityAccess(s.getTenantId(), s.getLegalEntityId());
+        if (req.getVersion() != null && !Objects.equals(s.getVersion(), req.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        Long entityId = s.getLegalEntityId();
+        requireAccount(tenantId, entityId, req.getPrepaidAccountId());
+        requireAccount(tenantId, entityId, req.getExpenseAccountId());
+        YearMonth startYm = YearMonth.parse(req.getStartMonth());
+        YearMonth endYm = YearMonth.parse(req.getEndMonth());
+        if (endYm.isBefore(startYm)) {
+            throw BusinessException.of(400, "error.gl.period.invalidDateRange");
+        }
+        if (!GlTaxCalculator.isPositiveWholeYen(req.getTotalAmount())) {
+            throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
+        }
+        BigDecimal totalYen = req.getTotalAmount().setScale(0, RoundingMode.UNNECESSARY);
         int shortTerm = Integer.valueOf(1).equals(req.getShortTermExpenseFlag()) ? 1 : 0;
-        String warning = checkShortTermConsistency(tenantId, s.getLegalEntityId(), req.getContractGroupKey(), shortTerm, id);
-        s.setName(req.getName().trim());
-        s.setContractGroupKey(blankToNull(req.getContractGroupKey()));
-        s.setConsistencyWarningNote(warning);
-        s.setNote(blankToNull(req.getNote()));
-        s.setUpdatedBy(scopeService.currentUserId());
-        deferralMapper.updateById(s);
-        return toDeferralView(tenantId, s, loadAccountsMap(tenantId, s.getLegalEntityId()));
+
+        boolean coreChanged = !Objects.equals(s.getPrepaidAccountId(), req.getPrepaidAccountId())
+                || !Objects.equals(s.getExpenseAccountId(), req.getExpenseAccountId())
+                || s.getTotalAmount().compareTo(totalYen) != 0
+                || !Objects.equals(s.getStartMonth(), startYm.toString())
+                || !Objects.equals(s.getEndMonth(), endYm.toString())
+                || !Objects.equals(s.getShortTermExpenseFlag(), shortTerm)
+                || !Objects.equals(s.getPaymentDate(), req.getPaymentDate());
+        long activeLines = deferralLineMapper.selectCount(new LambdaQueryWrapper<GlDeferralScheduleLine>()
+                .eq(GlDeferralScheduleLine::getTenantId, tenantId)
+                .eq(GlDeferralScheduleLine::getScheduleId, id)
+                .in(GlDeferralScheduleLine::getStatus, List.of("DRAFT", "POSTED")));
+        if (activeLines > 0 && coreChanged) {
+            throw BusinessException.of(409, "error.gl.deferral.hasActiveLinesCannotChangeCore");
+        }
+
+        String warning = checkShortTermConsistency(tenantId, entityId, req.getContractGroupKey(), shortTerm, id);
+        String nextStatus = coreChanged ? (shortTerm == 1 ? "COMPLETED" : "ACTIVE") : s.getStatus();
+        int updated = deferralMapper.update(null, new UpdateWrapper<GlDeferralSchedule>()
+                .eq("id", id)
+                .eq("tenant_id", tenantId)
+                .eq("version", s.getVersion())
+                .set("name", req.getName().trim())
+                .set("prepaid_account_id", req.getPrepaidAccountId())
+                .set("expense_account_id", req.getExpenseAccountId())
+                .set("total_amount", totalYen)
+                .set("start_month", startYm.toString())
+                .set("end_month", endYm.toString())
+                .set("payment_date", req.getPaymentDate())
+                .set("short_term_expense_flag", shortTerm)
+                .set("contract_group_key", blankToNull(req.getContractGroupKey()))
+                .set("consistency_warning_note", warning)
+                .set("status", nextStatus)
+                .set("note", blankToNull(req.getNote()))
+                .set("updated_by", scopeService.currentUserId())
+                .setSql("version = version + 1"));
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        if (coreChanged && activeLines == 0) {
+            deferralLineMapper.delete(new LambdaQueryWrapper<GlDeferralScheduleLine>()
+                    .eq(GlDeferralScheduleLine::getTenantId, tenantId)
+                    .eq(GlDeferralScheduleLine::getScheduleId, id));
+            if (shortTerm == 0) {
+                List<DeferralMonthItem> plan = GlDepreciationCalculator.buildMonthlyDeferralPlan(totalYen, startYm, endYm);
+                for (DeferralMonthItem item : plan) {
+                    GlDeferralScheduleLine line = new GlDeferralScheduleLine();
+                    line.setTenantId(tenantId);
+                    line.setScheduleId(id);
+                    line.setWorkMonth(item.workMonth());
+                    line.setAmount(item.amount());
+                    line.setRemainingAfter(item.remainingAfter());
+                    line.setStatus("PLANNED");
+                    deferralLineMapper.insert(line);
+                }
+            }
+        }
+        GlDeferralSchedule reloaded = deferralMapper.selectById(id);
+        return toDeferralView(tenantId, reloaded, loadAccountsMap(tenantId, entityId));
     }
 
     @Override
@@ -1283,12 +1397,31 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
     // ------------------------------------------------------------ GlDraftLifecycleListener
 
     @Override
+    public void beforeDraftUpdated(String tenantId, Long draftId) {
+        long linkedDepr = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getDraftId, draftId));
+        long linkedDisp = assetMapper.selectCount(new LambdaQueryWrapper<GlFixedAsset>()
+                .eq(GlFixedAsset::getTenantId, tenantId)
+                .eq(GlFixedAsset::getDisposalDraftId, draftId));
+        long linkedDef = deferralLineMapper.selectCount(new LambdaQueryWrapper<GlDeferralScheduleLine>()
+                .eq(GlDeferralScheduleLine::getTenantId, tenantId)
+                .eq(GlDeferralScheduleLine::getDraftId, draftId));
+        if (linkedDepr > 0 || linkedDisp > 0 || linkedDef > 0) {
+            throw BusinessException.of(409, "error.gl.fixedAsset.linkedDraftCannotEdit");
+        }
+    }
+
+    @Override
     public void onDraftPosted(String tenantId, Long draftId, GlEntry entry) {
         // 償却下書き確定
         GlFixedAssetDepreciation depr = deprMapper.selectOne(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
                 .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
                 .eq(GlFixedAssetDepreciation::getDraftId, draftId));
         if (depr != null) {
+            if (entry.getTotalDebit() == null || entry.getTotalDebit().compareTo(nz(depr.getDepreciationAmount())) != 0) {
+                throw BusinessException.of(409, "error.gl.fixedAsset.linkedDraftAmountMismatch");
+            }
             depr.setEntryId(entry.getId());
             depr.setStatus("POSTED");
             deprMapper.updateById(depr);
@@ -1314,6 +1447,9 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 .eq(GlDeferralScheduleLine::getTenantId, tenantId)
                 .eq(GlDeferralScheduleLine::getDraftId, draftId));
         if (dLine != null) {
+            if (entry.getTotalDebit() == null || entry.getTotalDebit().compareTo(nz(dLine.getAmount())) != 0) {
+                throw BusinessException.of(409, "error.gl.fixedAsset.linkedDraftAmountMismatch");
+            }
             dLine.setEntryId(entry.getId());
             dLine.setStatus("POSTED");
             deferralLineMapper.updateById(dLine);
@@ -1487,6 +1623,61 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 .eq(GlFixedAssetDepreciation::getRunScope, runScope)
                 .eq(GlFixedAssetDepreciation::getTargetMonthKey, targetKey)
                 .ne(GlFixedAssetDepreciation::getStatus, "REVERSED"));
+    }
+
+    private String findSkipConflict(String tenantId, GlFixedAsset a, Long periodId, String runScope) {
+        if (a.getDisposalDraftId() != null) {
+            return "除売却処理中のため対象外";
+        }
+        long activeDisposalDepr = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getFixedAssetId, a.getId())
+                .eq(GlFixedAssetDepreciation::getPeriodId, periodId)
+                .eq(GlFixedAssetDepreciation::getRunScope, "DISPOSAL")
+                .ne(GlFixedAssetDepreciation::getStatus, "REVERSED"));
+        if (activeDisposalDepr > 0) {
+            return "同期間の除売却償却が存在するため対象外";
+        }
+        long pendingDrafts = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getFixedAssetId, a.getId())
+                .eq(GlFixedAssetDepreciation::getPeriodId, periodId)
+                .eq(GlFixedAssetDepreciation::getStatus, "DRAFT"));
+        if (pendingDrafts > 0) {
+            return "同期間に未確定の償却下書きがあるため対象外";
+        }
+        if ("MONTHLY".equals(runScope)) {
+            long activeYearEnd = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                    .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                    .eq(GlFixedAssetDepreciation::getFixedAssetId, a.getId())
+                    .eq(GlFixedAssetDepreciation::getPeriodId, periodId)
+                    .eq(GlFixedAssetDepreciation::getRunScope, "YEAR_END")
+                    .ne(GlFixedAssetDepreciation::getStatus, "REVERSED"));
+            if (activeYearEnd > 0) {
+                return "同期間の期末一括償却がすでに存在するため対象外";
+            }
+        }
+        return null;
+    }
+
+    private boolean hasNonReversedDepreciation(String tenantId, Long assetId) {
+        return deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
+                .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
+                .eq(GlFixedAssetDepreciation::getFixedAssetId, assetId)
+                .ne(GlFixedAssetDepreciation::getStatus, "REVERSED")) > 0;
+    }
+
+    private static String resolveEffectivePostingMode(FixedAssetSaveRequest req) {
+        String postingMode = req.getPostingMode();
+        if (postingMode == null || postingMode.isBlank()) {
+            postingMode = ("TANGIBLE".equals(req.getAssetKind()) && req.getAccumDeprAccountId() != null)
+                    ? "INDIRECT" : "DIRECT";
+        }
+        if ("DEFERRED".equals(req.getAssetKind()) || "INTANGIBLE".equals(req.getAssetKind())
+                || req.getAccumDeprAccountId() == null) {
+            postingMode = "DIRECT";
+        }
+        return postingMode;
     }
 
     private boolean hasPostedDepreciation(String tenantId, Long assetId) {

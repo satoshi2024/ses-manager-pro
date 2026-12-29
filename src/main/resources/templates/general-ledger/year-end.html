@@ -93,7 +93,7 @@
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <label for="yeVersionSelect" class="form-label mb-0 small" th:text="#{gl.ye.version}">表示版</label>
                 <select id="yeVersionSelect" class="form-select form-select-sm" style="width: auto; min-width: 170px;">
-                    <option value="">最新プレビュー</option>
+                    <option value="" th:text="#{gl.ye.latestPreview}">最新プレビュー</option>
                 </select>
                 <button type="button" class="btn btn-sm btn-outline-primary" id="btnSaveSnapshot" th:text="#{gl.ye.saveSnapshot}">版を保存</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportStmtCsv">CSV</button>
@@ -166,7 +166,7 @@
             <div class="row g-2 align-items-end">
                 <div class="col-md-6">
                     <label for="yeFinalizeReason" class="form-label small" th:text="#{gl.ye.finalizeReason}">確定理由・メモ</label>
-                    <input type="text" class="form-control form-control-sm" id="yeFinalizeReason" maxlength="500" placeholder="第1期決算確定">
+                    <input type="text" class="form-control form-control-sm" id="yeFinalizeReason" maxlength="500" placeholder="第1期決算確定" th:placeholder="#{gl.ye.finalizeReasonPlaceholder}">
                 </div>
                 <div class="col-md-6 d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-sm btn-outline-primary" id="btnProvisionalCf" th:text="#{gl.ye.provisionalCf}">仮繰越を保存</button>
@@ -180,13 +180,13 @@
     <div class="modal fade" id="yeAccrualModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.addAccrual}">未払費用・未請求売上の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.addAccrual}">未払費用・未請求売上の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button></div>
                 <div class="modal-body">
                     <div class="mb-2">
                         <label for="accKind" class="form-label small" th:text="#{gl.ye.accKind}">種類</label>
                         <select class="form-select form-select-sm" id="accKind">
-                            <option value="ACCRUED_EXPENSE">未払費用・未払金（給与・社保・未着請求書）</option>
-                            <option value="UNBILLED_REVENUE">未請求売上</option>
+                            <option value="ACCRUED_EXPENSE" th:text="#{gl.ye.opt.accrual.expense}">未払費用・未払金（給与・社保・未着請求書）</option>
+                            <option value="UNBILLED_REVENUE" th:text="#{gl.ye.opt.accrual.revenue}">未請求売上</option>
                         </select>
                     </div>
                     <div class="mb-2"><label for="accDebit" class="form-label small" th:text="#{gl.ye.debitAcct}">借方科目</label><select class="form-select form-select-sm" id="accDebit"></select></div>
@@ -207,11 +207,11 @@
     <div class="modal fade" id="yeTaxSettleModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.taxSettlement}">消費税の精算下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.taxSettlement}">消費税の精算下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button></div>
                 <div class="modal-body">
                     <div id="yeTaxSettleInfo" class="small alert alert-info py-2"></div>
                     <label for="taxSettleOverride" class="form-label small" th:text="#{gl.ye.taxOverride}">納付税額の上書き（任意・e-Tax確定額がある場合）</label>
-                    <input type="number" class="form-control form-control-sm" id="taxSettleOverride" step="1" placeholder="空欄なら自動計算額を使用">
+                    <input type="number" class="form-control form-control-sm" id="taxSettleOverride" step="1" placeholder="空欄なら自動計算額を使用" th:placeholder="#{gl.ye.taxOverridePlaceholder}">
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
@@ -225,9 +225,9 @@
     <div class="modal fade" id="yeIncomeTaxModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-scrollable">
             <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.incomeTax}">法人税等の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.incomeTax}">法人税等の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button></div>
                 <div class="modal-body">
-                    <p class="small text-muted">e-Tax ソフトの別表で計算した金額（赤字期の住民税均等割を含む）を入力してください。</p>
+                    <p class="small text-muted" th:text="#{gl.ye.incomeTaxHint}">e-Tax ソフトの別表で計算した金額（赤字期の住民税均等割を含む）を入力してください。</p>
                     <div class="mb-2"><label for="incTaxAmount" class="form-label small" th:text="#{gl.ye.amount}">法人税等の金額（円）</label><input type="number" class="form-control form-control-sm" id="incTaxAmount" min="1" step="1"></div>
                     <div class="mb-2"><label for="incTaxSummary" class="form-label small" th:text="#{gl.ye.summary}">摘要</label><input type="text" class="form-control form-control-sm" id="incTaxSummary" maxlength="500"></div>
                 </div>

@@ -32,7 +32,6 @@ $(function () {
         $('#glPeriodSummary').html('<strong>' + GL.esc(currentPeriod.name) + '</strong> '
             + GL.esc(currentPeriod.startDate) + ' 〜 ' + GL.esc(currentPeriod.endDate)
             + ' <span class="badge bg-secondary ms-1">' + GL.esc(currentPeriod.status) + '</span>' + filedText);
-        $('#btnFinalizePeriod').prop('disabled', currentPeriod.status === 'FINALIZED');
         $('#btnReopenPeriod').prop('disabled', currentPeriod.status !== 'FINALIZED' || Boolean(currentPeriod.taxFiledDate));
         $('#btnRecordTaxFiled').prop('disabled', currentPeriod.status !== 'FINALIZED' || Boolean(currentPeriod.taxFiledDate));
 
@@ -118,22 +117,6 @@ $(function () {
                 loadPeriodDetail();
             }).fail(GL.notifyError);
         });
-    });
-
-    $('#btnFinalizePeriod').on('click', function () {
-        if (!currentPeriod) return;
-        Swal.fire({ title: currentPeriod.name + ' を確定しますか？', icon: 'warning', showCancelButton: true, confirmButtonText: '確定', cancelButtonText: 'キャンセル' })
-            .then(function (r) {
-                if (!r.isConfirmed) return;
-                GL.api('/api/general-ledger/closing/periods/' + currentPeriod.id + '/finalize', {
-                    method: 'POST',
-                    json: { reason: '決算確定' }
-                }).then(function (updated) {
-                    currentPeriod = updated;
-                    GL.notifyOk('期を確定しました');
-                    loadPeriods();
-                }).fail(GL.notifyError);
-            });
     });
 
     $('#btnReopenPeriod').on('click', function () {

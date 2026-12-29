@@ -41,6 +41,9 @@ public interface GlPeriodClosingService {
 
     GlPeriod finalizePeriod(Long periodId, String reason);
 
+    /** 決算確定サービス（{@code finalizeAndCarryForward}）の内部専用: 検証・繰越完了後に期と全月の状態だけを FINALIZED へ遷移する。 */
+    GlPeriod finalizePeriodStatusOnly(Long periodId, String reason);
+
     GlPeriod reopenPeriod(Long periodId, String reason);
 
     GlPeriod recordTaxFiledDate(Long periodId, LocalDate taxFiledDate, String reason);

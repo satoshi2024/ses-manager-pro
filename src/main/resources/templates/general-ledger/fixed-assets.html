@@ -190,7 +190,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{gl.fa.modal.title}">固定資産・繰延資産</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="faId">
@@ -207,20 +207,20 @@
                         <div class="col-md-4">
                             <label for="faKind" class="form-label small" th:text="#{gl.fa.kind}">資産区分</label>
                             <select class="form-select form-select-sm" id="faKind">
-                                <option value="TANGIBLE">有形固定資産（工具器具備品等）</option>
-                                <option value="INTANGIBLE">無形固定資産（ソフトウェア等）</option>
-                                <option value="DEFERRED">繰延資産（創立費・開業費）</option>
+                                <option value="TANGIBLE" th:text="#{gl.fa.opt.kind.tangible}">有形固定資産（工具器具備品等）</option>
+                                <option value="INTANGIBLE" th:text="#{gl.fa.opt.kind.intangible}">無形固定資産（ソフトウェア等）</option>
+                                <option value="DEFERRED" th:text="#{gl.fa.opt.kind.deferred}">繰延資産（創立費・開業費）</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <label for="faCategory" class="form-label small" th:text="#{gl.fa.category}">細分類</label>
                             <select class="form-select form-select-sm" id="faCategory">
-                                <option value="TOOLS_EQUIPMENT">工具器具備品（PC=4年・サーバー=5年）</option>
-                                <option value="SOFTWARE">ソフトウェア（自社利用=5年）</option>
-                                <option value="FACILITIES">建物附属設備</option>
-                                <option value="FOUNDING_COST">創立費</option>
-                                <option value="OPENING_COST">開業費</option>
-                                <option value="OTHER">その他</option>
+                                <option value="TOOLS_EQUIPMENT" th:text="#{gl.fa.opt.cat.tools}">工具器具備品（PC=4年・サーバー=5年）</option>
+                                <option value="SOFTWARE" th:text="#{gl.fa.opt.cat.software}">ソフトウェア（自社利用=5年）</option>
+                                <option value="FACILITIES" th:text="#{gl.fa.opt.cat.facilities}">建物附属設備</option>
+                                <option value="FOUNDING_COST" th:text="#{gl.fa.opt.cat.founding}">創立費</option>
+                                <option value="OPENING_COST" th:text="#{gl.fa.opt.cat.opening}">開業費</option>
+                                <option value="OTHER" th:text="#{gl.fa.opt.cat.other}">その他</option>
                             </select>
                         </div>
                         <div class="col-md-4">
@@ -242,21 +242,21 @@
                         <div class="col-md-6">
                             <label for="faTreatment" class="form-label small" th:text="#{gl.fa.treatmentLabel}">償却の扱い（人が選択）</label>
                             <select class="form-select form-select-sm" id="faTreatment">
-                                <option value="NORMAL">通常償却</option>
-                                <option value="LUMP_SUM_3Y">一括償却資産（20万円未満・3年）</option>
-                                <option value="SME_IMMEDIATE">少額減価償却資産の特例（No.5408）</option>
-                                <option value="EXPENSE">少額費用化（10万円未満）</option>
-                                <option value="DEFERRED_ARBITRARY">繰延資産（任意償却）</option>
+                                <option value="NORMAL" th:text="#{gl.fa.opt.treat.normal}">通常償却</option>
+                                <option value="LUMP_SUM_3Y" th:text="#{gl.fa.opt.treat.lumpSum}">一括償却資産（20万円未満・3年）</option>
+                                <option value="SME_IMMEDIATE" th:text="#{gl.fa.opt.treat.sme}">少額減価償却資産の特例（No.5408）</option>
+                                <option value="EXPENSE" th:text="#{gl.fa.opt.treat.expense}">少額費用化（10万円未満）</option>
+                                <option value="DEFERRED_ARBITRARY" th:text="#{gl.fa.opt.treat.deferred}">繰延資産（任意償却）</option>
                             </select>
                         </div>
                         <div class="col-md-6">
                             <label for="faMethod" class="form-label small" th:text="#{gl.fa.methodLabel}">償却方法</label>
                             <select class="form-select form-select-sm" id="faMethod">
-                                <option value="DECLINING_BALANCE_200">200%定率法（器具備品の法定）</option>
-                                <option value="STRAIGHT_LINE">定額法（ソフトウェアの法定）</option>
-                                <option value="LUMP_SUM_3Y">一括償却（月数÷36）</option>
-                                <option value="IMMEDIATE">即時全額</option>
-                                <option value="ARBITRARY">任意償却（既定5年均等）</option>
+                                <option value="DECLINING_BALANCE_200" th:text="#{gl.fa.opt.method.db200}">200%定率法（器具備品の法定）</option>
+                                <option value="STRAIGHT_LINE" th:text="#{gl.fa.opt.method.sl}">定額法（ソフトウェアの法定）</option>
+                                <option value="LUMP_SUM_3Y" th:text="#{gl.fa.opt.method.lumpSum}">一括償却（月数÷36）</option>
+                                <option value="IMMEDIATE" th:text="#{gl.fa.opt.method.immediate}">即時全額</option>
+                                <option value="ARBITRARY" th:text="#{gl.fa.opt.method.arbitrary}">任意償却（既定5年均等）</option>
                             </select>
                         </div>
                         <div class="col-md-4">
@@ -270,8 +270,8 @@
                         <div class="col-md-4">
                             <label for="faPostingMode" class="form-label small" th:text="#{gl.fa.postingMode}">記帳方法</label>
                             <select class="form-select form-select-sm" id="faPostingMode">
-                                <option value="INDIRECT">間接法（累計額使用）</option>
-                                <option value="DIRECT">直接法</option>
+                                <option value="INDIRECT" th:text="#{gl.fa.opt.posting.indirect}">間接法（累計額使用）</option>
+                                <option value="DIRECT" th:text="#{gl.fa.opt.posting.direct}">直接法</option>
                             </select>
                         </div>
                         <div class="col-md-4">
@@ -314,7 +314,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{gl.fa.dispose.title}">除却・売却</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="dispAssetId">
@@ -322,8 +322,8 @@
                     <div class="mb-2">
                         <label for="dispType" class="form-label small" th:text="#{gl.fa.dispose.type}">区分</label>
                         <select class="form-select form-select-sm" id="dispType">
-                            <option value="RETIREMENT">除却</option>
-                            <option value="SALE">売却</option>
+                            <option value="RETIREMENT" th:text="#{gl.fa.opt.dispose.retirement}">除却</option>
+                            <option value="SALE" th:text="#{gl.fa.opt.dispose.sale}">売却</option>
                         </select>
                     </div>
                     <div class="mb-2">
@@ -338,8 +338,8 @@
                         <div class="mb-2">
                             <label for="dispTaxCode" class="form-label small" th:text="#{gl.fa.dispose.taxCode}">税区分</label>
                             <select class="form-select form-select-sm" id="dispTaxCode">
-                                <option value="SALE_10">課税売上 10%（SALE_10）</option>
-                                <option value="NON_TAXABLE">非課税（NON_TAXABLE）</option>
+                                <option value="SALE_10" th:text="#{gl.fa.opt.tax.sale10}">課税売上 10%（SALE_10）</option>
+                                <option value="NON_TAXABLE" th:text="#{gl.fa.opt.tax.nonTaxable}">非課税（NON_TAXABLE）</option>
                             </select>
                         </div>
                         <div class="mb-2">
@@ -366,9 +366,11 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{gl.fa.deferral.title}">前払費用スケジュール登録</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button>
                 </div>
                 <div class="modal-body">
+                    <input type="hidden" id="defId">
+                    <input type="hidden" id="defVersion">
                     <div class="mb-2">
                         <label for="defName" class="form-label small" th:text="#{gl.fa.deferral.name}">名称（例: 年払保険料）</label>
                         <input type="text" class="form-control form-control-sm" id="defName" maxlength="200" required>
