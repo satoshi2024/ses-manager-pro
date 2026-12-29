@@ -65,6 +65,16 @@ class PurchaseExpensePreviewBlockerTest {
                 mock(AccountingProviderFactory.class), mock(AccountingOrganizationResolver.class),
                 mock(AccountingTimezoneResolver.class), new ObjectMapper(), legal,
                 mock(AccountingSendKeyResolver.class), notifier);
+        // 既存ケースは会計帳簿ON（税確認ボタンが表示される環境）を前提にする。
+        // OFF時の案内分岐は専用テストで切り替えて確認する。
+        setGeneralLedgerEnabled(true);
+    }
+
+    private void setGeneralLedgerEnabled(boolean enabled) {
+        var properties = new com.ses.config.gl.GeneralLedgerProperties();
+        properties.setEnabled(enabled);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "generalLedgerProperties", properties);
     }
 
     @AfterEach
@@ -233,6 +243,84 @@ class PurchaseExpensePreviewBlockerTest {
         when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(nonTaxable);
         assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
                 .containsExactly("error.accounting.bpTaxRateUnsupported");
+    }
+
+    @Test
+    void 税確認できない状態の案内は支払状態と会計帳簿スイッチで分ける() {
+        // PR #1607 第2回 低2: 支払済は税確認の保存が409、会計帳簿OFFは
+        // 税確認ボタン自体が表示されないため、「税確認で確認」だけでは実行できない。
+        BpPayment stale = bp("支払済");
+        stale.setAmount(new BigDecimal("300000"));
+        stale.setTaxRate(new BigDecimal("0.1000"));
+        stale.setTaxAmount(new BigDecimal("50000"));
+        stale.setTaxInclusiveAmount(new BigDecimal("550000"));
+        stale.setTaxAmountFromInvoice(1);
+        stale.setTaxConfirmedFlag(0);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(stale);
+
+        // 支払済 × 会計帳簿ON: 未払へ戻してから税確認するよう案内する
+        setGeneralLedgerEnabled(true);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpInvoiceTaxUnconfirmedPaid");
+        assertThatThrownBy(() -> service.triggerBpPurchaseSync(6L, 1L))
+                .hasMessageContaining("bpInvoiceTaxUnconfirmedPaid");
+
+        // 支払済 × 会計帳簿OFF: 未払戻しと会計帳簿の有効化依頼の両方を案内する
+        setGeneralLedgerEnabled(false);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpInvoiceTaxUnconfirmedPaidGlDisabled");
+        assertThatThrownBy(() -> service.triggerBpPurchaseSync(6L, 1L))
+                .hasMessageContaining("bpInvoiceTaxUnconfirmedPaidGlDisabled");
+
+        // 未払 × 会計帳簿OFF: 会計帳簿の有効化依頼を案内する
+        stale.setStatus("未払");
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpInvoiceTaxUnconfirmedGlDisabled");
+
+        // 未払 × 会計帳簿ON: 従来どおり税確認を案内する
+        setGeneralLedgerEnabled(true);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpInvoiceTaxUnconfirmed");
+
+        // 横掃: 税率・税額の矛盾も同じく税確認を案内するため、同じ分岐を使う
+        BpPayment mismatch = bp("支払済");
+        mismatch.setTaxRate(new BigDecimal("0.1000"));
+        mismatch.setTaxAmount(BigDecimal.ZERO);
+        mismatch.setTaxInclusiveAmount(new BigDecimal("500000"));
+        mismatch.setTaxConfirmedFlag(1);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(mismatch);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxAmountMismatchPaid");
+        setGeneralLedgerEnabled(false);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxAmountMismatchPaidGlDisabled");
+        mismatch.setStatus("未払");
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxAmountMismatchGlDisabled");
+        setGeneralLedgerEnabled(true);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxAmountMismatch");
+    }
+
+    @Test
+    void 状態分岐の案内キーは四言語すべてに存在する() throws Exception {
+        java.util.List<String> keys = java.util.List.of(
+                "error.accounting.bpInvoiceTaxUnconfirmedPaid",
+                "error.accounting.bpInvoiceTaxUnconfirmedGlDisabled",
+                "error.accounting.bpInvoiceTaxUnconfirmedPaidGlDisabled",
+                "error.accounting.bpTaxAmountMismatchPaid",
+                "error.accounting.bpTaxAmountMismatchGlDisabled",
+                "error.accounting.bpTaxAmountMismatchPaidGlDisabled",
+                "error.accounting.paymentSyncBpStatusNotUnpaid");
+        for (String bundle : java.util.List.of("messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties")) {
+            String text = java.nio.file.Files.readString(
+                    java.nio.file.Path.of("src/main/resources", bundle));
+            for (String key : keys) {
+                assertThat(text).as(bundle + " に " + key + " があること")
+                        .contains("\n" + key + "=");
+            }
+        }
     }
 
     private BpPayment bp(String status) {

@@ -893,6 +893,63 @@ class PurchaseExpenseIntegrationTest {
     }
 
     @Test
+    @DisplayName("PR #1607 第2回 低1: 同期済みでも未払へ戻した支払は世代を進めて再同期でき、支払済のままなら拒否される")
+    void triggerPaymentSync_succeededJob_unpaidAgainResyncsAndPaidRejected() {
+        IntegrationJob purchaseJob = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+        jobService.claimJob(purchaseJob.getId());
+        jobService.markSucceeded(purchaseJob.getId(), "88906", "req-bp-resync", "仕入登録完了");
+
+        IntegrationJob syncJob = purchaseIntegrationService.triggerPaymentSync(bpPayment.getId(), 1L);
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals/88906?company_id=99001"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 88906, \"amount\": 880000, \"status\": \"settled\", \"payments\": [{\"id\": 5506, \"date\": \"2026-08-25\", \"amount\": 880000}]}}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processPaymentSyncJob(syncJob.getId());
+        mockServer.verify();
+        assertThat(jobService.getById(syncJob.getId()).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(bpPaymentMapper.selectById(bpPayment.getId()).getStatus()).isEqualTo("支払済");
+
+        // 現在も支払済: 同期済みとして理由付きで拒否する（文言どおりの状態）
+        assertThatThrownBy(() -> purchaseIntegrationService.triggerPaymentSync(bpPayment.getId(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.accounting.paymentSyncAlreadySynced");
+
+        // 未払戻し（InvoiceServiceImpl.changeBpPaymentStatus相当の状態）後は
+        // 409にせず、取消済みと同じく世代を進めて新しいジョブを登録できる
+        jdbcTemplate.update("UPDATE t_bp_payment SET status = '未払', paid_date = NULL WHERE id = ?",
+                bpPayment.getId());
+        IntegrationJob resyncJob = purchaseIntegrationService.triggerPaymentSync(bpPayment.getId(), 1L);
+        assertThat(resyncJob.getId()).isNotEqualTo(syncJob.getId());
+        assertThat(resyncJob.getStatus()).isEqualTo("PENDING");
+        assertThat(resyncJob.getIdempotencyKey()).endsWith(":g1");
+
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals/88906?company_id=99001"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 88906, \"amount\": 880000, \"status\": \"settled\", \"payments\": [{\"id\": 5506, \"date\": \"2026-08-25\", \"amount\": 880000}]}}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processPaymentSyncJob(resyncJob.getId());
+        mockServer.verify();
+        assertThat(jobService.getById(resyncJob.getId()).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(bpPaymentMapper.selectById(bpPayment.getId()).getStatus()).isEqualTo("支払済");
+        assertThat(bpPaymentMapper.selectById(bpPayment.getId()).getPaidDate())
+                .isEqualTo(LocalDate.of(2026, 8, 25));
+
+        // 未払でも支払済でもない状態は、実行時のCASを通らないジョブを作らず理由を返す
+        // （「支払済として反映されています」という事実と違う文言も出さない）
+        jdbcTemplate.update("UPDATE t_bp_payment SET status = '承認済' WHERE id = ?", bpPayment.getId());
+        assertThatThrownBy(() -> purchaseIntegrationService.triggerPaymentSync(bpPayment.getId(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.accounting.paymentSyncBpStatusNotUnpaid");
+
+        // 再び未払へ戻すと、成功済みの世代をすべて飛ばして次の世代で再登録できる
+        jdbcTemplate.update("UPDATE t_bp_payment SET status = '未払', paid_date = NULL WHERE id = ?",
+                bpPayment.getId());
+        IntegrationJob resyncJob2 = purchaseIntegrationService.triggerPaymentSync(bpPayment.getId(), 1L);
+        assertThat(resyncJob2.getId()).isNotEqualTo(resyncJob.getId());
+        assertThat(resyncJob2.getStatus()).isEqualTo("PENDING");
+        assertThat(resyncJob2.getIdempotencyKey()).endsWith(":g2");
+    }
+
+    @Test
     @DisplayName("PR #1607 中4: 税抜照合額の古い支払同期ジョブは決済額が税抜額と一致しても支払済にしない")
     void processPaymentSyncJob_legacyTaxExclusiveExpectedAmount_failed() throws Exception {
         // 税込化前に作られたジョブ: 照合額は税抜800,000円（現在の税込額は880,000円）
@@ -969,6 +1026,126 @@ class PurchaseExpenseIntegrationTest {
     }
 
     @Test
+    @DisplayName("PR #1607 第2回 低3: 転記税額が未確認になったBP支払の作成済みジョブは再試行でも送らず失敗にする")
+    void processBpPurchaseJob_invoiceTaxUnconfirmedAfterEnqueue_failed() {
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+
+        // ジョブ作成後に税抜額が変わり、転記税額が古いまま未確認に戻った状態（中2）
+        bpPayment.setAmount(new BigDecimal("300000"));
+        bpPayment.setTaxRate(new BigDecimal("0.1000"));
+        bpPayment.setTaxAmount(new BigDecimal("50000"));
+        bpPayment.setTaxInclusiveAmount(new BigDecimal("550000"));
+        bpPayment.setTaxAmountFromInvoice(1);
+        bpPayment.setTaxConfirmedFlag(0);
+        bpPaymentMapper.updateById(bpPayment);
+
+        // freeeを呼べばmockの期待が無いためRETRYABLEになり、この検証で落ちる
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        IntegrationJob after = jobService.getById(job.getId());
+        assertThat(after.getStatus()).isEqualTo("FAILED");
+        assertThat(after.getErrorCode()).isEqualTo("BP_PURCHASE_STALE_SNAPSHOT");
+        assertThat(after.getErrorMessageSafe()).isEqualTo("error.accounting.bpPurchaseStaleSnapshot");
+        mockServer.verify();
+
+        // FAILEDを手動再試行しても同じく止まる（古いsnapshotを重放しない）
+        jobService.resetForManualRetry(job.getId());
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        assertThat(jobService.getById(job.getId()).getStatus()).isEqualTo("FAILED");
+        assertThat(jobService.getById(job.getId()).getErrorCode())
+                .isEqualTo("BP_PURCHASE_STALE_SNAPSHOT");
+        mockServer.verify();
+
+        // 案内どおり取消できる（取消後は世代を進めて登録し直せる）
+        jobService.cancelJob(job.getId(), "税確認後に登録し直すため取消");
+        assertThat(jobService.getById(job.getId()).getStatus()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    @DisplayName("PR #1607 第2回 低3: 税率10%・税額0円になったBP支払の作成済みジョブは送らず失敗にする")
+    void processBpPurchaseJob_zeroTaxContradictionAfterEnqueue_failed() {
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+
+        // 税率10%なのに税額0円の矛盾行（中3）
+        bpPayment.setTaxRate(new BigDecimal("0.1000"));
+        bpPayment.setTaxAmount(BigDecimal.ZERO);
+        bpPayment.setTaxInclusiveAmount(new BigDecimal("800000"));
+        bpPayment.setTaxConfirmedFlag(1);
+        bpPaymentMapper.updateById(bpPayment);
+
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        IntegrationJob after = jobService.getById(job.getId());
+        assertThat(after.getStatus()).isEqualTo("FAILED");
+        assertThat(after.getErrorCode()).isEqualTo("BP_PURCHASE_STALE_SNAPSHOT");
+        assertThat(after.getErrorMessageSafe()).isEqualTo("error.accounting.bpPurchaseStaleSnapshot");
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("PR #1607 第2回 低3: 税率が10%でなくなったBP支払の作成済みジョブは送らず失敗にする")
+    void processBpPurchaseJob_nonStandardTaxRateAfterEnqueue_failed() {
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+
+        bpPayment.setTaxRate(new BigDecimal("0.0800"));
+        bpPaymentMapper.updateById(bpPayment);
+
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        IntegrationJob after = jobService.getById(job.getId());
+        assertThat(after.getStatus()).isEqualTo("FAILED");
+        assertThat(after.getErrorCode()).isEqualTo("BP_PURCHASE_STALE_SNAPSHOT");
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("PR #1607 第2回 低3: 現在のBP支払を直しても古い税額のsnapshotは送らず失敗にする")
+    void processBpPurchaseJob_staleSnapshotWithFixedPayment_failed() throws Exception {
+        // ガードが入る前に作られたジョブ: 税率10%・税額0円・税込800,000円のsnapshot。
+        // 現在のBP支払（税抜800,000円・税80,000円・税込880,000円）は正しくても、
+        // snapshot自体が古いため送らない。
+        String payload = "{\"bpPaymentId\":" + bpPayment.getId()
+                + ",\"amount\":800000,\"taxExclusiveAmount\":800000,\"taxAmount\":0,"
+                + "\"taxRate\":0.1,\"taxCode\":\"41\"}";
+        String hash = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        IntegrationJob stale = jobService.createJob(connection.getId(), "BP_PURCHASE_SYNC", "BP_PAYMENT",
+                bpPayment.getId(), "BP-STALE-TAX-SNAPSHOT", hash, payload,
+                connection.getTenantId(), connection.getLegalEntityId(), null);
+
+        purchaseIntegrationService.processBpPurchaseJob(stale.getId());
+        IntegrationJob after = jobService.getById(stale.getId());
+        assertThat(after.getStatus()).isEqualTo("FAILED");
+        assertThat(after.getErrorCode()).isEqualTo("BP_PURCHASE_STALE_SNAPSHOT");
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("PR #1607 第2回 低3: 変わっていないBP仕入ジョブの再試行は従来どおり送信できる")
+    void processBpPurchaseJob_unchangedRetry_succeeds() {
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+        jobService.claimJob(job.getId()); // 1回目の試行: 5xxで取引は作成されなかった
+        jobService.markRetryable(job.getId(), "HTTP_503", "一時的な障害", 0);
+        jdbcTemplate.update("UPDATE t_integration_job SET next_retry_at = NULL WHERE id = ?", job.getId());
+
+        // 2回目の試行は既存取引の確認（採用・拒否）のうえで作成する冪等性を壊さない
+        mockServer.expect(requestTo(org.hamcrest.Matchers.containsString("/api/1/deals?")))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": []}", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(
+                        "{\"deal\": {\"id\": 88906, \"company_id\": 99001, \"amount\": 880000, \"status\": \"unsettled\"}}",
+                        MediaType.APPLICATION_JSON));
+
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+
+        mockServer.verify();
+        IntegrationJob after = jobService.getById(job.getId());
+        assertThat(after.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(after.getExternalId()).isEqualTo("88906");
+        assertThat(after.getAttemptCount()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("テナント別タイムゾーン解決とWorkerコンテキスト解除・NULL金額/日付のfail-closed (R1-P1-08)")
     void tenantTimezoneResolution_contextClearedAfterWorker_nullRejected() {
         // 1. m_system_config のテナント別タイムゾーン解決
@@ -984,7 +1161,7 @@ class PurchaseExpenseIntegrationTest {
         IntegrationJob src = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
 
         // BP 連携は冪等キーにより同一ジョブへ収束し、payload_hash が再実行で変動しない (翌日 retry でも不変)
-        // （下のny-tenantジョブで取引が作成された後は「送信済み」として拒否されるため、その前に確認する）
+        // （下で取引が作成された後は「送信済み」として拒否されるため、その前に確認する）
         IntegrationJob again = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
         assertThat(again.getId()).isEqualTo(src.getId());
         assertThat(again.getPayloadHash()).isEqualTo(src.getPayloadHash());
@@ -993,11 +1170,12 @@ class PurchaseExpenseIntegrationTest {
         IntegrationJob nyJob = jobService.createJob(connection.getId(), "BP_PURCHASE_SYNC", "BP_PAYMENT",
                 bpPayment.getId(), "BP-TENANT-NY-1", src.getPayloadHash(), src.getPayloadSnapshot(),
                 "ny-tenant", null, null);
-        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
-                .andExpect(method(HttpMethod.POST))
-                .andRespond(withSuccess("{\"deal\": {\"id\": 654321, \"amount\": 880000}}", MediaType.APPLICATION_JSON));
+        // BP支払はdefaultテナントの行のため、実行時の送信ガード再確認（PR #1607 第2回 低3）で
+        // ジョブのtenant範囲から見つからず、freeeへ送らずに失敗する（fail-closed）
         purchaseIntegrationService.processBpPurchaseJob(nyJob.getId());
         mockServer.verify();
+        assertThat(jobService.getById(nyJob.getId()).getStatus()).isEqualTo("FAILED");
+        assertThat(jobService.getById(nyJob.getId()).getErrorCode()).isEqualTo("BP_PAYMENT_NOT_FOUND");
 
         // Worker 完了後は tenant/zone とも既定へ戻っている (スレッドプール再利用時のリーク防止)
         assertThat(AccountingTenantContextHolder.getCurrentTenantId()).isEqualTo("default");
@@ -1013,6 +1191,12 @@ class PurchaseExpenseIntegrationTest {
         //    -> 専用テストクラス AccountingNullGuardTest で検証 (DB制約上、NULL行は本来存在しない防御的ガード)
 
         // 4. 取引が作成された後の再送信は、既存ジョブへ黙って統合せず「送信済み」として理由付きで拒否する
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 654321, \"amount\": 880000}}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processBpPurchaseJob(src.getId());
+        mockServer.verify();
+        assertThat(jobService.getById(src.getId()).getStatus()).isEqualTo("SUCCEEDED");
         assertThatThrownBy(() -> purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("error.accounting.alreadySyncedNoCancel");

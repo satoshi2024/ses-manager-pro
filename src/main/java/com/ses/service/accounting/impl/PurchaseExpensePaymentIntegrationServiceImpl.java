@@ -112,14 +112,88 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
             blockers.add("error.accounting.bpTaxRateUnsupported");
         }
         if (com.ses.service.accounting.BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(bpPayment)) {
-            blockers.add("error.accounting.bpInvoiceTaxUnconfirmed");
+            blockers.add(taxCheckBlockerKey("error.accounting.bpInvoiceTaxUnconfirmed", bpPayment));
         }
         var amounts = bpAmounts().resolve(bpPayment);
         if (com.ses.service.accounting.BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
                 amounts.taxExclusiveAmount(), amounts.taxRate(), amounts.taxAmount())) {
-            blockers.add("error.accounting.bpTaxAmountMismatch");
+            blockers.add(taxCheckBlockerKey("error.accounting.bpTaxAmountMismatch", bpPayment));
         }
         return blockers;
+    }
+
+    /**
+     * 税確認で直すよう案内するblockerのキー（PR #1607 第2回 低2）。
+     * 支払済の行は税確認の保存が409で拒否され（GlAutoPostingServiceImpl.updateBpPaymentTax）、
+     * 会計帳簿OFFの環境では税確認ボタン自体が表示されずAPIも遮断される
+     * （invoice.jsのisGlLedgerVisible、GeneralLedgerSwitchFilter）ため、
+     * そのまま「税確認で確認してください」と案内しても実行できない。
+     * 支払状態と会計帳簿スイッチで、実行できる手順の文言へ分ける。
+     * スイッチは環境設定でしか切り替えられないため、OFF時は管理者への有効化依頼を案内する。
+     */
+    private String taxCheckBlockerKey(String baseKey, BpPayment bpPayment) {
+        boolean paid = isPaidBpStatus(bpPayment.getStatus());
+        boolean glEnabled = generalLedgerProperties != null && generalLedgerProperties.isEnabled();
+        if (paid && !glEnabled) {
+            return baseKey + "PaidGlDisabled";
+        }
+        if (paid) {
+            return baseKey + "Paid";
+        }
+        if (!glEnabled) {
+            return baseKey + "GlDisabled";
+        }
+        return baseKey;
+    }
+
+    /** BP支払が支払済みかどうか（旧行の英語表記PAIDも支払済みとして扱う）。 */
+    private static boolean isPaidBpStatus(String status) {
+        return "支払済".equals(status) || "PAID".equalsIgnoreCase(status);
+    }
+
+    /**
+     * 作成済みBP仕入送信ジョブのsnapshotが、現在のBP支払に対してまだ送れる内容かどうか
+     * （PR #1607 第2回 低3）。
+     *
+     * <p>失敗・再試行待ちのジョブを再試行すると、保存済みsnapshotをそのまま送る。
+     * 送信ガード（転記税額の未確認・税率と税額の矛盾・10%以外の税率等）が入る前に
+     * 作られたジョブや、作成後に金額・税情報が変わったジョブでは、古い税額のまま
+     * freeeへ送られてしまう。そのため実行時にも現在のBP支払で送信ガードを通し直し、
+     * snapshotの税抜・消費税・税込・税率・vatが現在の解決結果と一致することまで
+     * 確かめる。現在の行を直しただけでは古いsnapshotは直らないため、金額が食い違う
+     * ジョブも送らない。</p>
+     *
+     * <p>変わっていないジョブはそのまま通るため、通常の再試行の冪等性
+     * （前回作成済み取引の確認・採用）は壊れない。取引先・勘定科目・税区分の
+     * マッピング外部IDや発生日・備考は、プレビューで確認したsnapshotのまま送る
+     * 従来の設計どおりここでは見直さない。送信済みのfreee取引は書き換えない。</p>
+     */
+    private boolean isStaleBpPurchaseSnapshot(IntegrationJob job, CanonicalPurchaseDeal canonical,
+                                              BpPayment current) {
+        if (current.getAmount() == null || current.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            return true;
+        }
+        if (!bpPurchaseBlockerKeys(current).isEmpty()) {
+            return true;
+        }
+        if (canonical.getBpPaymentId() == null
+                || !canonical.getBpPaymentId().equals(job.getTargetId())) {
+            return true;
+        }
+        var amounts = bpAmounts().resolve(current);
+        return !amountEquals(canonical.getTaxExclusiveAmount(), amounts.taxExclusiveAmount())
+                || !amountEquals(canonical.getTaxAmount(), amounts.taxAmount())
+                || !amountEquals(canonical.getAmount(), amounts.taxInclusiveAmount())
+                || !amountEquals(canonical.getTaxRate(), amounts.taxRate())
+                || !vatEquals(canonical.getVat(), vatToSend(canonical.getTaxCode(), amounts.taxAmount()));
+    }
+
+    private static boolean amountEquals(BigDecimal left, BigDecimal right) {
+        return left != null && right != null && left.compareTo(right) == 0;
+    }
+
+    private static boolean vatEquals(BigDecimal left, BigDecimal right) {
+        return left == null ? right == null : amountEquals(left, right);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -366,7 +440,11 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         // FAILEDのまま返すと「freeeを直してから支払同期してください」という案内どおりに
         // 押しても実行されず、画面だけ「登録しました」と出てしまう（PR #1607 中1）。
         // 支払同期ボタンは明示的な実行指示なので、FAILED / RETRYABLEは再試行へ戻す。
-        // 同期済みは理由付きで拒否し、取消済みは世代を進めて新しく登録する
+        // 同期済みでも、BP支払が現在も支払済のときだけ理由付きで拒否する。
+        // 同期後に手作業で未払へ戻した行は、取消済みと同じく世代を進めて
+        // 新しく登録し直せる（PR #1607 第2回 低1）。未払でも支払済でもない
+        // 状態は実行時のCAS（未払→支払済）を通らないため、登録せず理由を返す。
+        // 取消済みは世代を進めて新しく登録する
         // （送信ジョブのAccountingSendKeyResolver・取消ジョブの既存判定と同じ考え方）。
         String key = idempotencyKey;
         for (int generation = 0; generation < 1000; generation++) {
@@ -382,7 +460,15 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 return jobService.getById(existing.getId());
             }
             if ("SUCCEEDED".equals(status)) {
-                throw BusinessException.of(409, "error.accounting.paymentSyncAlreadySynced");
+                if (isPaidBpStatus(bpPayment.getStatus())) {
+                    throw BusinessException.of(409, "error.accounting.paymentSyncAlreadySynced");
+                }
+                if (!"未払".equals(bpPayment.getStatus())) {
+                    throw BusinessException.of(409, "error.accounting.paymentSyncBpStatusNotUnpaid");
+                }
+                // 未払へ戻した行の再同期: 世代を進めて新しいジョブを登録する
+                key = idempotencyKey + ":g" + (generation + 1);
+                continue;
             }
             if ("CANCELLED".equals(status)) {
                 key = idempotencyKey + ":g" + (generation + 1);
@@ -538,6 +624,26 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 if (canonical.getTaxExclusiveAmount() == null) {
                     jobService.markFailed(jobId, "LEGACY_TAX_EXCLUSIVE_SNAPSHOT",
                             "error.accounting.legacyPurchaseSnapshot");
+                    return;
+                }
+
+                // 作成済みジョブの再試行はsnapshotをそのまま送るため、送信ガードが入る前に
+                // 作られたジョブや作成後に税情報が変わったジョブが、古い税額で送られてしまう
+                // （PR #1607 第2回 低3）。実行時に現在のBP支払（ジョブのtenant範囲）で
+                // 送信ガードを通し直し、snapshotの金額・税率が現在と食い違うジョブは
+                // freeeを呼ばずに失敗にする。案内は税確認のうえ取消して登録し直すこと
+                // （取消後の再送信は世代が進み、作成前に既存取引を確認する）。
+                // PENDINGの残りも、FAILEDを再試行した旧ジョブも、ここを通る。
+                BpPayment currentPayment = bpPaymentMapper.selectByIdForTenant(
+                        job.getTargetId(), job.getTenantId());
+                if (currentPayment == null) {
+                    jobService.markFailed(jobId, "BP_PAYMENT_NOT_FOUND",
+                            "error.accounting.bpPaymentNotFound");
+                    return;
+                }
+                if (isStaleBpPurchaseSnapshot(job, canonical, currentPayment)) {
+                    jobService.markFailed(jobId, "BP_PURCHASE_STALE_SNAPSHOT",
+                            "error.accounting.bpPurchaseStaleSnapshot");
                     return;
                 }
 

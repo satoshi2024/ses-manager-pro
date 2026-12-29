@@ -328,10 +328,11 @@ class AccountingIntegrationBrowserDemoTest {
         jobService.markSucceeded(expJob.getId(), "1003", "req-demo-c", "同期成功");
 
         // freee stub 応答: 4母集団に一致する deal (401復旧後の2回目以降に返る)。
+        // BP仕入 (1002) は税抜800,000円に対する税込880,000円で一致する (#1565)。
         // 入金 (1004) は payment 単位 (payments[]) を返し、内部入金 (1000000+手数料20000=1020000) と1:1照合させる (R1-P1-09)
         dealsJson = "{\"deals\": ["
                 + "{\"id\": 1001, \"issue_date\": \"" + today + "\", \"amount\": 1100000, \"ref_number\": \"INV-DEMO-A\", \"status\": \"settled\"},"
-                + "{\"id\": 1002, \"issue_date\": \"" + today + "\", \"amount\": 800000, \"ref_number\": \"BP-" + bpPayment.getId() + "\", \"status\": \"settled\"},"
+                + "{\"id\": 1002, \"issue_date\": \"" + today + "\", \"amount\": 880000, \"ref_number\": \"BP-" + bpPayment.getId() + "\", \"status\": \"settled\"},"
                 + "{\"id\": 1003, \"issue_date\": \"" + today + "\", \"amount\": 15000, \"ref_number\": \"EX-DEMO-A\", \"status\": \"settled\"},"
                 + "{\"id\": 1004, \"issue_date\": \"" + today + "\", \"amount\": 1020000, \"ref_number\": \"PAY-DEMO-1004\", \"status\": \"settled\","
                 + "\"payments\": [{\"id\": 9004, \"date\": \"" + today + "\", \"amount\": 1020000}]}"
