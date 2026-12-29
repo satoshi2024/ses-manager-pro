@@ -5984,6 +5984,7 @@ CREATE TABLE IF NOT EXISTS m_gl_expense_category (
 -- V291（#1573）: 銀行明細CSV取込・対応づけ・摘要規則
 ALTER TABLE t_issuer_bank_account ADD COLUMN IF NOT EXISTS branch_number VARCHAR(10);
 ALTER TABLE t_issuer_bank_account ADD COLUMN IF NOT EXISTS deposit_source VARCHAR(10) NOT NULL DEFAULT 'FREEE';
+ALTER TABLE t_issuer_bank_account ADD COLUMN IF NOT EXISTS freee_walletable_id BIGINT NULL;
 ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(100);
 ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS legal_entity_id BIGINT;
 ALTER TABLE t_bank_deposit ADD COLUMN IF NOT EXISTS bank_account_id BIGINT;
@@ -6086,7 +6087,7 @@ CREATE TABLE IF NOT EXISTS m_gl_freee_account_mapping (
 CREATE TABLE IF NOT EXISTS t_gl_freee_trial_snapshot (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
     target_month VARCHAR(7) NOT NULL, source VARCHAR(20) NOT NULL, up_to_date TINYINT NOT NULL DEFAULT 1,
-    up_to_date_reasons VARCHAR(1000) NULL, freee_company_id BIGINT NULL,
+    up_to_date_reasons VARCHAR(1000) NULL, included_report_types VARCHAR(10) NULL, freee_company_id BIGINT NULL,
     fetched_at DATETIME(3) NOT NULL, fetched_by BIGINT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );

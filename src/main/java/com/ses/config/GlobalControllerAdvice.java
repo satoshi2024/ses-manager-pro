@@ -59,6 +59,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/general-ledger/settings", "/general-ledger/settings"),
             new NavRoute("/general-ledger/entries", "/general-ledger/entries"),
             new NavRoute("/general-ledger/books", "/general-ledger/books"),
+            new NavRoute("/general-ledger/comparison", "/general-ledger/comparison"),
             new NavRoute("/general-ledger/closing", "/general-ledger/closing"),
             new NavRoute("/general-ledger", "/general-ledger/entries"),
             new NavRoute("/ai/evaluation", "/ai/evaluation"),

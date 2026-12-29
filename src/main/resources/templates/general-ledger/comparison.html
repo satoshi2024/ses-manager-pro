@@ -88,6 +88,7 @@
         <div class="card-header py-2 small fw-bold" th:text="#{gl.comparison.journalTitle}">仕訳1件ずつの比較</div>
         <div class="card-body">
             <div class="small mb-2" id="cmpJournalInfo"></div>
+            <div id="cmpAccountLines"></div>
             <h6 class="small fw-bold" th:text="#{gl.comparison.freeeOnly}">freeeにだけある明細</h6>
             <div class="table-responsive mb-3">
                 <table class="table table-sm mb-0">
@@ -133,7 +134,7 @@
                 </div>
                 <div class="col-md-4">
                     <label for="cmpMapAccount" class="form-label small" th:text="#{gl.comparison.account}">自社科目</label>
-                    <select id="cmpMapAccount" class="form-select form-select-sm"></select>
+                    <select id="cmpMapAccount" class="form-select form-select-sm" required></select>
                 </div>
                 <div class="col-md-2">
                     <button type="submit" class="btn btn-sm btn-primary" th:text="#{gl.comparison.mappingAdd}">対応を追加</button>

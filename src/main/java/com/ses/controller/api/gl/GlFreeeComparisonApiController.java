@@ -2,6 +2,7 @@ package com.ses.controller.api.gl;
 
 import com.ses.common.result.ApiResult;
 import com.ses.dto.gl.GlComparisonDtos.ComparisonView;
+import com.ses.dto.gl.GlComparisonDtos.EmptyTrialRequest;
 import com.ses.dto.gl.GlComparisonDtos.ImportRequest;
 import com.ses.dto.gl.GlComparisonDtos.MappingSaveRequest;
 import com.ses.dto.gl.GlComparisonDtos.MappingView;
@@ -36,8 +37,9 @@ public class GlFreeeComparisonApiController {
     @GetMapping
     public ApiResult<ComparisonView> comparison(
             @RequestParam(required = false) Long legalEntityId,
-            @RequestParam String targetMonth) {
-        return ApiResult.success(comparisonService.getComparison(legalEntityId, targetMonth));
+            @RequestParam String targetMonth,
+            @RequestParam(required = false) Long accountId) {
+        return ApiResult.success(comparisonService.getComparison(legalEntityId, targetMonth, accountId));
     }
 
     @GetMapping("/mappings")
@@ -69,6 +71,12 @@ public class GlFreeeComparisonApiController {
             @RequestParam("file") MultipartFile file) throws IOException {
         return ApiResult.success(comparisonService.importTrialFromCsv(
                 legalEntityId, targetMonth, file.getInputStream()));
+    }
+
+    @PostMapping("/import-trial-empty")
+    public ApiResult<ComparisonView> recordEmptyTrial(@Valid @RequestBody EmptyTrialRequest request) {
+        return ApiResult.success(comparisonService.recordEmptyTrial(
+                request.getLegalEntityId(), request.getTargetMonth(), request.getReportType()));
     }
 
     @PostMapping("/import-journal-csv")

@@ -29,10 +29,19 @@ public interface GlFreeeComparisonService {
     /** freee から出した試算表 CSV（BS・PL を1ファイル、区分列で判別）を取り込む。 */
     ComparisonView importTrialFromCsv(Long legalEntityId, String targetMonth, InputStream csv);
 
+    /** freee 側に科目行が無い区分（BS または PL）を「0件」として記録する（CSV 運用用）。 */
+    ComparisonView recordEmptyTrial(Long legalEntityId, String targetMonth, String reportType);
+
     /** freee 仕訳帳 CSV を取り込み、仕訳1件ずつの対応付けに使う。 */
     ComparisonView importJournalFromCsv(Long legalEntityId, String targetMonth, InputStream csv);
 
     ComparisonView getComparison(Long legalEntityId, String targetMonth);
+
+    /**
+     * accountId を付けると、その科目の取込済み freee 明細の一覧
+     * （journal.accountLines、対応済み・片方のみの両方）も返す（GL-39）。
+     */
+    ComparisonView getComparison(Long legalEntityId, String targetMonth, Long accountId);
 
     /** 差の理由とメモを保存する。数値が変わると理由は効かなくなる（指紋で判定）。 */
     ComparisonView saveReason(ReasonSaveRequest request);

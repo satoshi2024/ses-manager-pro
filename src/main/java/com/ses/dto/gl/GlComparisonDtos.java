@@ -50,6 +50,15 @@ public final class GlComparisonDtos {
     }
 
     @Data
+    public static class EmptyTrialRequest {
+        private Long legalEntityId;
+        @NotBlank(message = "error.gl.validation.targetMonthRequired")
+        private String targetMonth;
+        @NotBlank(message = "error.gl.validation.reportTypeRequired")
+        private String reportType;
+    }
+
+    @Data
     public static class ReasonSaveRequest {
         private Long legalEntityId;
         @NotBlank(message = "error.gl.validation.targetMonthRequired")
@@ -106,6 +115,12 @@ public final class GlComparisonDtos {
     @Data
     public static class JournalLineView {
         private Long id;
+        /**
+         * 差の理由の対象キー。行IDではなく内容（日付・借貸・科目・金額・摘要＋同一内容内の連番）
+         * から作る安定キーなので、同じCSVを取り込み直しても理由が引き継がれる。
+         * 理由保存（ReasonSaveRequest.targetKey）にはこの値をそのまま送る。
+         */
+        private String targetKey;
         private LocalDate transactionDate;
         private String side;
         private Long glAccountId;
@@ -115,6 +130,8 @@ public final class GlComparisonDtos {
         private BigDecimal amount;
         private String summary;
         private Integer entryNumber;
+        /** 本システム側の明細と対応が付いたか（科目絞り込み一覧で使う）。 */
+        private boolean matched;
         private String reasonCode;
         private String memo;
         private boolean reasonEffective;
@@ -129,6 +146,34 @@ public final class GlComparisonDtos {
         private List<JournalLineView> localOnly;
         /** 対応表に無い freee 科目の明細（対応付けできないため片方のみとして数える）。 */
         private int unmappedLineCount;
+        /**
+         * 仕訳帳CSV取込の応答でのみ入る、対象月以外の取引日で除外した行数。
+         * 通常の取得（GET）では0。
+         */
+        private int excludedOutOfMonthCount;
+        /** accountId で絞り込んだときの対象科目（GL-39）。絞り込み無しでは null。 */
+        private Long accountId;
+        private String accountCode;
+        private String accountName;
+        /**
+         * accountId で絞り込んだ科目の取込済み freee 明細の一覧（対応済み・片方のみの両方）。
+         * 絞り込み無しでは null。
+         */
+        private List<JournalLineView> accountLines;
+    }
+
+    /** 区分（BS / PL）ごとの取込情報。片方だけ取り込み直したとき、もう片方が古い値だと分かるようにする。 */
+    @Data
+    public static class SnapshotTypeView {
+        /** BS / PL */
+        private String reportType;
+        private String source;
+        private LocalDateTime fetchedAt;
+        private boolean upToDate;
+        /** 最新の取込ではなく、前の取込から引き継いだ区分か。 */
+        private boolean carried;
+        /** この区分で取り込まれた科目行数（0件として記録した場合やfreeeが0行を返した場合は0）。 */
+        private int rowCount;
     }
 
     @Data
@@ -142,6 +187,10 @@ public final class GlComparisonDtos {
         private LocalDateTime snapshotFetchedAt;
         private Boolean upToDate;
         private String upToDateReasons;
+        /** BS と PL の両方の区分がそろっているか。そろうまでは INCOMPLETE とし一致を記録できない。 */
+        private boolean bothTypesImported;
+        /** 区分（BS / PL）ごとの取込日時・引き継ぎかどうか。取り込んだ区分だけ入る。 */
+        private List<SnapshotTypeView> snapshotTypes;
         private List<ComparisonRow> rows;
         private List<UnmappedAccount> unmappedAccounts;
         private int unexplainedDiffCount;

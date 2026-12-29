@@ -20,6 +20,8 @@ public class GlFreeeTrialSnapshot {
     private String source;
     private Integer upToDate;
     private String upToDateReasons;
+    /** この取込が対象にした区分（BS / PL / BS,PL。NULL時はAPIなら両方・CSVなら行のある区分）。 */
+    private String includedReportTypes;
     private Long freeeCompanyId;
     private LocalDateTime fetchedAt;
     private Long fetchedBy;
