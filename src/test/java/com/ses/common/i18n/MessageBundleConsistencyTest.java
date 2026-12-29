@@ -282,6 +282,47 @@ public class MessageBundleConsistencyTest {
         }
     }
 
+    /**
+     * PR #1607 第3回レビュー低1: 古いBP仕入送信ジョブの案内は、会計帳簿OFFで
+     * 税確認ボタンが表示されない環境でも実行できる手順でなければならない。
+     * 税確認画面への案内を含めず、金額・税情報の確認とジョブ取消後の再登録を案内する。
+     */
+    @Test
+    public void testBpPurchaseStaleSnapshotGuidanceDoesNotRequireTaxCheckScreen() throws Exception {
+        Map<String, List<String>> forbiddenByBundle = Map.of(
+                "messages.properties", List.of("税確認で", "税確認画面"),
+                "messages_en.properties", List.of("tax check"),
+                "messages_zh_CN.properties", List.of("税务确认中", "税务确认画面"),
+                "messages_ko.properties", List.of("세무 확인에서", "세무 확인 화면"));
+        Map<String, List<String>> requiredByBundle = Map.of(
+                "messages.properties", List.of("金額と税情報を確認", "取消してから送信を登録し直して"),
+                "messages_en.properties", List.of("amount and tax details", "cancel this job, and register the send again"),
+                "messages_zh_CN.properties", List.of("金额与税务信息", "取消此任务后再重新登记发送"),
+                "messages_ko.properties", List.of("금액과 세무 정보", "취소한 후 전송을 다시 등록"));
+        for (String bundle : EXPECTED_BUNDLES) {
+            // PropertiesLoaderUtils は ISO-8859-1 で読むため、文言そのものは UTF-8 の生行で確認する
+            String value = null;
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                    new ClassPathResource(bundle).getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.startsWith("error.accounting.bpPurchaseStaleSnapshot=")) {
+                        value = line.substring(line.indexOf('=') + 1);
+                    }
+                }
+            }
+            assertNotNull(value, bundle + " に bpPurchaseStaleSnapshot がありません");
+            for (String forbidden : forbiddenByBundle.get(bundle)) {
+                assertFalse(value.contains(forbidden),
+                        bundle + " の案内が税確認画面の存在を前提にしています: " + value);
+            }
+            for (String required : requiredByBundle.get(bundle)) {
+                assertTrue(value.contains(required),
+                        bundle + " の案内に取消・再登録の手順がありません: " + value);
+            }
+        }
+    }
+
     private Set<String> extractArgs(Pattern p, String val) {
         Set<String> args = new HashSet<>();
         Matcher m = p.matcher(val);
