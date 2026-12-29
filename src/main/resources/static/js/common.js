@@ -2530,7 +2530,15 @@ if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 
             setTimeout(function() { escapeModal = null; }, 0);
         }, true);
         document.addEventListener('hide.bs.modal', function(e) {
-            if (escapeModal && e.target === escapeModal) e.preventDefault();
+            if (escapeModal && e.target === escapeModal) {
+                e.preventDefault();
+                return;
+            }
+            // 確認の窓を残したままモーダルを閉じると、display:none で窓の閉じる動きが終わらず、
+            // 窓と body の swal2-shown（スクロール不可）が残る。先に body へ移して最後まで閉じさせる。
+            const swal = e.target && e.target.querySelector
+                ? e.target.querySelector(':scope > .swal2-container') : null;
+            if (swal) document.body.appendChild(swal);
         });
     }
 }

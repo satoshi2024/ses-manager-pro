@@ -32,6 +32,8 @@ class SetupAndStatusRequestH2Test {
     @Autowired
     private ContractStatusRequestQuery statusRequestQuery;
     @Autowired
+    private com.ses.controller.api.DashboardApiController dashboardController;
+    @Autowired
     private JdbcTemplate jdbc;
 
     @BeforeEach
@@ -72,10 +74,17 @@ class SetupAndStatusRequestH2Test {
     @Test
     void 全社の休日の表は済みにせず法人の表で済みになる() {
         jdbc.update("UPDATE m_work_calendar SET deleted_flag = 1");
+        jdbc.update("UPDATE m_organization_unit SET deleted_flag = 1");
+        jdbc.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                + "VALUES (1602, 'SETUP-CAL-1', '法人Aの組織', '事業部', '2020-01-01', '有効', 0), "
+                + "(1603, 'SETUP-CAL-2', '法人Bの組織', '事業部', '2020-01-01', '有効', 0)");
         jdbc.update("INSERT INTO m_work_calendar (name, valid_from, status, deleted_flag) VALUES ('全社', '2020-01-01', '有効', 0)");
         assertFalse(byKey().get("calendar").done());
         jdbc.update("INSERT INTO m_work_calendar (legal_entity_id, name, valid_from, status, deleted_flag) "
-                + "VALUES (1, '法人', '2020-01-01', '有効', 0)");
+                + "VALUES (1602, '法人A', '2020-01-01', '有効', 0)");
+        assertEquals(1, byKey().get("calendar").missingCount(), "ほかの法人の組織はまだ使えない");
+        jdbc.update("INSERT INTO m_work_calendar (legal_entity_id, name, valid_from, status, deleted_flag) "
+                + "VALUES (1603, '法人B', '2020-01-01', '有効', 0)");
         assertTrue(byKey().get("calendar").done());
     }
 
@@ -98,6 +107,27 @@ class SetupAndStatusRequestH2Test {
         assertEquals("解約", result.get(990002L).requestedStatus());
         assertFalse(result.containsKey(990003L), "承認が済んだ申請は状態に反映されているので返さない");
         assertTrue(statusRequestQuery.latest(List.of(990001L), "other-tenant").isEmpty());
+    }
+
+    /** 件数だけでも設定の状況が分かるため、管理者以外には返さない。 */
+    @Test
+    void チェックリストは管理者だけが取得できる() {
+        try {
+            loginAs("HR");
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    org.springframework.security.access.AccessDeniedException.class,
+                    () -> dashboardController.getSetupChecklist());
+            loginAs("管理者");
+            assertEquals(9, dashboardController.getSetupChecklist().getData().size());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static void loginAs(String role) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("u", "n/a",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role))));
     }
 
     private Map<String, SetupChecklistItemDto> byKey() {

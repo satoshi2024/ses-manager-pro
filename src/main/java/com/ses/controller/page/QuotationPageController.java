@@ -24,7 +24,7 @@ public class QuotationPageController {
         try {
             return !issuer.hasEffectiveProfile(context.requireCurrentLegalEntityId());
         } catch (com.ses.common.exception.BusinessException e) {
-            return com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_KEY.equals(e.getMessageKey());
+            return com.ses.service.security.LegalEntityContextService.isSetupMissing(e.getMessageKey());
         }
     }
 

@@ -76,6 +76,12 @@ function slice(source, from, to) {
     window.Swal.fire('題', '文', 'info');
     assert.strictEqual(fired[4].target, 'front');
 
+    // 確認の窓を残したままモーダルが閉じる時は、窓を body へ移す（残骸で画面が動かなくなるのを防ぐ）
+    const moved = [];
+    document.body = { appendChild: el => moved.push(el) };
+    listeners['document:hide.bs.modal']({ target: { querySelector: () => 'swal' }, preventDefault() { assert.fail(); } });
+    assert.deepStrictEqual(moved, ['swal']);
+
     // Esc は手前の窓だけを閉じる
     const hide = target => {
         let prevented = false;

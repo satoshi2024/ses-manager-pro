@@ -59,6 +59,9 @@ class OrganizationScopeServiceImplTest {
     private com.ses.mapper.CustomerMapper customerMapper;
 
     @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @Autowired
     private EngineerAccountLinkMapper engineerAccountLinkMapper;
 
     @BeforeEach
@@ -121,6 +124,13 @@ class OrganizationScopeServiceImplTest {
         assertTrue(dataScopeService.allowedCustomerIds().contains(customer.getId()));
 
         authenticate(other);
+        assertFalse(scopeService.allowedCustomerIds(LocalDate.of(2026, 7, 1)).contains(customer.getId()));
+
+        // 契約ができた後は、登録者という理由では見えない（契約からたどる範囲に戻る）。
+        jdbcTemplate.update("INSERT INTO t_contract (tenant_id, contract_no, engineer_id, project_id, customer_id, "
+                + "start_date, selling_price, cost_price, status) VALUES ('default', 'C-1599', 1599001, 1599001, ?, "
+                + "'2026-07-01', 0, 0, '準備中')", customer.getId());
+        authenticate(manager);
         assertFalse(scopeService.allowedCustomerIds(LocalDate.of(2026, 7, 1)).contains(customer.getId()));
     }
 

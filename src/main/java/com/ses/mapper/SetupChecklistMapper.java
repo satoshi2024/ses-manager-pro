@@ -49,14 +49,22 @@ public interface SetupChecklistMapper {
             """)
     long countUnlinkedEmployeeAccounts(@Param("tenantId") String tenantId);
 
-    /** 今日有効な、勤怠・休暇に使われる休日の表（法人・組織・個人の範囲）の数。全社の表は数えない。 */
+    /**
+     * 今日有効な組織のうち、勤怠・休暇に使える休日の表（その組織か、その法人の範囲）が無い数。
+     * 全社の表は勤怠に使われないため、あっても足りないものとして数える。
+     */
     @Select("""
-            SELECT COUNT(*) FROM m_work_calendar c
-            WHERE c.deleted_flag = 0 AND c.status IN ('有効', 'ACTIVE') AND c.valid_from <= #{today}
-              AND (c.valid_to IS NULL OR c.valid_to >= #{today})
-              AND (c.legal_entity_id IS NOT NULL OR c.organization_id IS NOT NULL)
+            SELECT COUNT(*) FROM m_organization_unit ou
+            WHERE ou.deleted_flag = 0 AND ou.valid_from <= #{today}
+              AND (ou.valid_to IS NULL OR ou.valid_to >= #{today})
+              AND NOT EXISTS (
+                SELECT 1 FROM m_work_calendar c
+                WHERE c.deleted_flag = 0 AND c.status IN ('有効', 'ACTIVE') AND c.valid_from <= #{today}
+                  AND (c.valid_to IS NULL OR c.valid_to >= #{today}) AND c.engineer_id IS NULL
+                  AND (c.organization_id = ou.id
+                       OR (c.organization_id IS NULL AND c.legal_entity_id = ou.legal_entity_id)))
             """)
-    long countAttendanceCalendars(@Param("today") LocalDate today);
+    long countOrganizationsWithoutCalendar(@Param("today") LocalDate today);
 
     /** 今日有効な承認ルートの数（申請種別ごと）。 */
     @Select("""

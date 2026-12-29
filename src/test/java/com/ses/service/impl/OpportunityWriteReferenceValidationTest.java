@@ -79,6 +79,7 @@ class OpportunityWriteReferenceValidationTest {
         Opportunity converted = opportunity(1L, 100L, "受注", 3);
         converted.setConvertedProjectId(55L);
         when(opportunityMapper.selectByIdForUpdate(1L)).thenReturn(converted);
+        when(projectMapper.selectById(55L)).thenReturn(new com.ses.entity.Project());
         assertEquals("error.opportunity.deleteConverted",
                 assertThrows(BusinessException.class, () -> service.deleteOpportunity(1L, 3)).getMessageKey());
 
@@ -94,6 +95,12 @@ class OpportunityWriteReferenceValidationTest {
         service.deleteOpportunity(2L, 1);
         verify(opportunityMapper).deleteById(2L);
         verify(opportunityMapper, never()).deleteById(1L);
+
+        // 作った案件が削除済みなら、変換済みでも消せる。
+        when(projectMapper.selectById(55L)).thenReturn(null);
+        when(opportunityMapper.deleteById(1L)).thenReturn(1);
+        service.deleteOpportunity(1L, 3);
+        verify(opportunityMapper).deleteById(1L);
         verify(customerMapper, never()).selectById(anyLong());
     }
 

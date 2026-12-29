@@ -82,6 +82,22 @@ class LeadServiceIntegrationTest {
         assertEquals(20, candidates.size(), "重複候補はSQL境界で最大20件に制限するはず");
     }
 
+    /** #1594: 転換済のリードも削除でき、作った顧客は残る。版が違えば拒否する。 */
+    @Test
+    void 転換済リードを削除しても顧客は残る() {
+        Lead lead = leadService.create(request("削除対象社", "delete@lead.example"));
+        LeadConversionDto converted = leadService.convert(lead.getId(), lead.getVersion());
+        Integer version = leadService.getVisible(lead.getId()).getVersion();
+        org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> leadService.delete(lead.getId(), version + 1));
+
+        leadService.delete(lead.getId(), version);
+
+        org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> leadService.getVisible(lead.getId()));
+        org.junit.jupiter.api.Assertions.assertNotNull(customerMapper.selectById(converted.getCustomerId()));
+    }
+
     @Test
     void conversionCreatesCustomerContactAndOpportunityIdempotently() {
         Lead lead = leadService.create(request("転換対象社", "sales@convert.example"));

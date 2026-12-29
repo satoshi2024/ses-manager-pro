@@ -128,7 +128,7 @@ public class OpportunityServiceImpl extends ServiceImpl<OpportunityMapper, Oppor
     }
 
     /**
-     * 画面からの削除（#1594）。案件・見積へ変換した商機と、提案がたどっている商機は、
+     * 画面からの削除（#1594）。作った案件・見積が残っている商機と、提案がたどっている商機は、
      * 元の記録が分からなくなるため消さない。顧客が先に削除された商機も片付けられるよう、
      * 顧客の存在は条件にしない（閲覧範囲と法人は loadVisibleForUpdate で確かめる）。
      */
@@ -137,7 +137,11 @@ public class OpportunityServiceImpl extends ServiceImpl<OpportunityMapper, Oppor
     public void deleteOpportunity(Long id, Integer expectedVersion) {
         Opportunity current = loadVisibleForUpdate(id);
         assertExpectedVersion(current, expectedVersion);
-        if (current.getConvertedProjectId() != null || current.getConvertedQuotationId() != null) {
+        // 作った案件・見積が両方とも削除済みなら、たどる先が無いので消せる（顧客の片付けを行き止まりにしない）。
+        if ((current.getConvertedProjectId() != null
+                    && projectMapper.selectById(current.getConvertedProjectId()) != null)
+                || (current.getConvertedQuotationId() != null
+                    && quotationMapper.selectById(current.getConvertedQuotationId()) != null)) {
             throw BusinessException.of(400, "error.opportunity.deleteConverted");
         }
         if (proposalMapper != null && proposalMapper.selectCount(

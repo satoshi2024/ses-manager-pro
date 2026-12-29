@@ -30,24 +30,31 @@ public class SetupChecklistService {
         LocalDate today = LocalDate.now(clock);
         long organizations = mapper.countOrganizations(today);
         long withoutLegalEntity = mapper.countOrganizationsWithoutLegalEntity(today);
+        long withoutCalendar = mapper.countOrganizationsWithoutCalendar(today);
         return List.of(
                 new SetupChecklistItemDto("legalEntity", organizations > 0 && withoutLegalEntity == 0,
                         withoutLegalEntity, "/organization", false),
                 counted("affiliation", mapper.countStaffWithoutOrganization(tenantId, today), "/organization"),
                 counted("employeeLink", mapper.countUnlinkedEmployeeAccounts(tenantId), "/user/list"),
-                present("calendar", mapper.countAttendanceCalendars(today), "/work-calendar", false),
+                new SetupChecklistItemDto("calendar", organizations > 0 && withoutCalendar == 0,
+                        withoutCalendar, "/work-calendar", false),
                 present("expenseRoute", mapper.countApprovalRoutes(tenantId,
                         ExpenseRequestApprovalAdapter.REQUEST_TYPE, today), "/approval/routes", false),
                 present("leaveRoute", mapper.countApprovalRoutes(tenantId,
                         LeaveApprovalAdapter.REQUEST_TYPE, today), "/approval/routes", false),
                 present("lifecycleTemplate", mapper.countLifecycleTemplates("JOIN", today),
                         "/lifecycle/templates", false),
-                counted("paidLeave", mapper.countEmployeesWithoutPaidLeave(tenantId), "/leave"),
+                // 入社直後などまだ付与の対象でない人も含むため、これだけでは「未完了」として残さない。
+                optional("paidLeave", mapper.countEmployeesWithoutPaidLeave(tenantId), "/leave"),
                 present("payroll", mapper.countPayrollConnections(), "/payroll", true));
     }
 
     private static SetupChecklistItemDto counted(String key, long missing, String link) {
         return new SetupChecklistItemDto(key, missing == 0, missing, link, false);
+    }
+
+    private static SetupChecklistItemDto optional(String key, long missing, String link) {
+        return new SetupChecklistItemDto(key, missing == 0, missing, link, true);
     }
 
     private static SetupChecklistItemDto present(String key, long count, String link, boolean optional) {
