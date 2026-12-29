@@ -680,8 +680,8 @@ class FlywayProdFreshInstallMySqlTest {
                         + "WHERE trigger_schema = DATABASE() AND event_object_table LIKE 't\\_feature\\_%' "
                         + "AND action_timing = 'BEFORE' ORDER BY event_object_table, CAST(event_manipulation AS CHAR)"),
                 "追記専用の履歴の BEFORE UPDATE・DELETE の trigger");
-        assertEquals(85L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
-                "trigger の総数（deploy-runbook §1.2・§3.4。V283〜V285 の8件、V294 の2件、V295 の2件を含む）");
+        assertEquals(87L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
+                "trigger の総数（deploy-runbook §1.2・§3.4。V283〜V285 の8件、V294 の2件、V295 の2件、V296 の2件を含む）");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.referential_constraints "
                 + "WHERE constraint_schema = DATABASE() AND table_name LIKE 't\\_feature\\_%'"), "機能の開放の表は FK を持たない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "

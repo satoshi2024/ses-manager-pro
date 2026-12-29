@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.etax.title}">電子申告用のファイル</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.etax.title}">電子申告用のファイル</h4>
+            <div class="text-muted small" th:text="#{gl.etax.subtitle}">決算書と勘定科目内訳明細書を、e-Taxに付けるCSVにします。このシステムから送信はしません。</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            <label for="etaxPeriod" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
+            <select id="etaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+        </div>
+    </div>
+
+    <div class="alert alert-warning py-2 d-none" id="etaxNotFinalized" th:text="#{gl.etax.notFinalizedHelp}">この期はまだ確定していません。ファイルは、期を確定した後に出せます。</div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item"><button type="button" class="nav-link active" data-bs-toggle="tab" data-bs-target="#etaxTabStatements" role="tab" th:text="#{gl.etax.tab.statements}">財務諸表</button></li>
+        <li class="nav-item"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#etaxTabMapping" role="tab" th:text="#{gl.etax.tab.mapping}">科目の対応</button></li>
+        <li class="nav-item"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#etaxTabLog" role="tab" th:text="#{gl.etax.tab.log}">出した記録</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="etaxTabStatements" role="tabpanel">
+            <div class="card mb-3">
+                <div class="card-header fw-bold" th:text="#{gl.etax.steps}">手順</div>
+                <div class="card-body small">
+                    <ol class="mb-0">
+                        <li th:text="#{gl.etax.step1}">「検査する」を押し、直す所が無いことを確かめます。</li>
+                        <li th:text="#{gl.etax.step2}">CSVを落とします。ファイル名の頭（HOT010_3.0）は変えないでください。</li>
+                        <li><span th:text="#{gl.etax.step3}">国税庁の「CSVファイルチェックコーナー」で、エラーが0になることを確かめます。</span>
+                            <a href="https://www.e-tax.nta.go.jp/csvcheck/csvcheck.htm" target="_blank" rel="noopener noreferrer" th:text="#{gl.etax.checkCorner}">CSVファイルチェックコーナーを開く</a></li>
+                        <li th:text="#{gl.etax.step4}">e-Taxソフトで法人税の申告書に付け、帳票の表示を決算書のPDFと見比べます。</li>
+                        <li th:text="#{gl.etax.step5}">税理士が確かめてから、e-Taxソフトで送信します。</li>
+                    </ol>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.etax.check}">作る前の検査</span>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <label for="etaxVersion" class="form-label mb-0 small" th:text="#{gl.etax.version}">決算書の版</label>
+                        <select id="etaxVersion" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+                        <button type="button" class="btn btn-sm btn-primary" id="btnEtaxCheck" th:text="#{gl.etax.runCheck}">検査する</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div id="etaxNoVersion" class="text-muted small d-none" th:text="#{gl.etax.noVersion}">決算書の版がありません。「決算・決算書・消費税」で版を保存してください。</div>
+                    <div id="etaxCheckResult" class="d-none">
+                        <div id="etaxCheckSummary" class="mb-2"></div>
+                        <div class="alert alert-info py-2 small d-none" id="etaxMappingChanged">
+                            <span th:text="#{gl.etax.mappingChanged}">前に出した後で、会社名か科目の対応が変わりました。今は、前に出したときの値で同じ中身を作ります。</span>
+                            <div class="form-check mt-1">
+                                <input class="form-check-input" type="checkbox" id="etaxRenew">
+                                <label class="form-check-label" for="etaxRenew" th:text="#{gl.etax.renew}">今の値で作り直す</label>
+                            </div>
+                        </div>
+                        <ul class="list-group list-group-flush mb-3" id="etaxIssues"></ul>
+                        <div class="d-flex flex-wrap gap-2 mb-3" id="etaxDownloads"></div>
+                        <div id="etaxPreview"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="etaxTabMapping" role="tabpanel">
+            <div class="card mb-3">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold" th:text="#{gl.etax.mapping}">科目と国税庁のコードの対応</span>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" id="etaxOnlyMissing">
+                            <label class="form-check-label small" for="etaxOnlyMissing" th:text="#{gl.etax.onlyMissing}">コードの無い科目だけ</label>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnEtaxDefaults" th:text="#{gl.etax.applyDefaults}">空の初期科目に初期値を入れる</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted" th:text="#{gl.etax.mappingHelp}">表に近い科目が無いときは、見出しのコードに枝番を付けます（例: 10A100010-1）。枝番は、出すときに並び順で1から振り直します。</p>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle mb-0">
+                            <thead><tr>
+                                <th th:text="#{gl.etax.account}">科目</th>
+                                <th th:text="#{gl.etax.code}">国税庁のコード</th>
+                                <th th:text="#{gl.etax.codeLabel}">国税庁の科目名</th>
+                                <th th:text="#{gl.etax.detailType}">内訳明細書</th>
+                                <th th:text="#{common.actions}">操作</th>
+                            </tr></thead>
+                            <tbody id="etaxMappingBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="etaxTabLog" role="tabpanel">
+            <div class="card">
+                <div class="card-header fw-bold" th:text="#{gl.etax.log}">出した記録</div>
+                <div class="card-body table-responsive p-0">
+                    <table class="table table-sm table-hover mb-0 align-middle">
+                        <thead><tr>
+                            <th th:text="#{gl.etax.exportedAt}">日時</th>
+                            <th th:text="#{gl.etax.exportedBy}">出した人</th>
+                            <th th:text="#{gl.closing.period}">会計期間</th>
+                            <th th:text="#{gl.etax.version}">決算書の版</th>
+                            <th th:text="#{gl.etax.fileName}">ファイル名</th>
+                            <th>SHA-256</th>
+                        </tr></thead>
+                        <tbody id="etaxLogBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="etaxMappingModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="etaxMappingTitle"></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-6">
+                            <label for="etaxCodeInput" class="form-label small" th:text="#{gl.etax.code}">国税庁のコード</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="etaxCodeInput" maxlength="20" autocomplete="off">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="etaxDetailInput" class="form-label small" th:text="#{gl.etax.detailType}">内訳明細書</label>
+                            <select class="form-select form-select-sm" id="etaxDetailInput"></select>
+                        </div>
+                    </div>
+                    <label for="etaxCodeSearch" class="form-label small" th:text="#{gl.etax.searchCode}">科目名かコードで探す</label>
+                    <input type="search" class="form-control form-control-sm mb-2" id="etaxCodeSearch" autocomplete="off">
+                    <div class="table-responsive" style="max-height: 320px;">
+                        <table class="table table-sm table-hover mb-0"><tbody id="etaxCodeResults"></tbody></table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnEtaxSaveMapping" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-etax.js}"></script>
+</div>
+</body>
+</html>

@@ -50,7 +50,7 @@ class SidebarHeaderLayout899Test {
             "/management-accounting", "/accounting/integration", "/compliance-gate",
             "/general-ledger/entries", "/general-ledger/books", "/general-ledger/bank-statements",
             "/general-ledger/comparison", "/general-ledger/fixed-assets", "/general-ledger/year-end",
-            "/general-ledger/closing", "/general-ledger/documents",
+            "/general-ledger/etax", "/general-ledger/closing", "/general-ledger/documents",
             "/general-ledger/settings", "/portal-admin", "/user/list", "/work-calendar", "/system-config",
             "/system-config/issuer-profile", "/file-quarantine", "/audit-log", "/privacy/holds",
             "/document/disposal", "/privacy/policies");
@@ -80,7 +80,7 @@ class SidebarHeaderLayout899Test {
         List<NavItem> favorites = all.stream()
                 .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
 
-        assertThat(base).hasSize(90);
+        assertThat(base).hasSize(91);
         assertThat(new TreeSet<>(base.stream().map(NavItem::href).toList()))
                 .isEqualTo(new TreeSet<>(EXPECTED_HREFS));
         // 営業4件・マネージャー3件（#1536で承認を外す）・HR4件。管理者・要員には出さない条件が付く
@@ -113,7 +113,7 @@ class SidebarHeaderLayout899Test {
                 "menu.section.generalLedger", "/general-ledger/entries", "/general-ledger/books",
                 "/general-ledger/bank-statements", "/general-ledger/comparison",
                 "/general-ledger/fixed-assets", "/general-ledger/year-end",
-                "/general-ledger/closing", "/general-ledger/documents", "/general-ledger/settings",
+                "/general-ledger/etax", "/general-ledger/closing", "/general-ledger/documents", "/general-ledger/settings",
                 "menu.section.hrDevelopment", "/lifecycle", "/labor-contract-deadlines", "/certification-learning-skill-gap", "/one-on-ones", "/surveys",
                 "/health", "/health/checkups", "/health/doctor-interviews", "/health/stress-checks",
                 "/asset/list",
@@ -236,6 +236,7 @@ class SidebarHeaderLayout899Test {
             Map.entry("/general-ledger/comparison", "|"),
             Map.entry("/general-ledger/fixed-assets", "|"),
             Map.entry("/general-ledger/year-end", "|"),
+            Map.entry("/general-ledger/etax", "|"),
             Map.entry("/general-ledger/closing", "|"),
             Map.entry("/general-ledger/documents", "|"),
             Map.entry("/general-ledger/settings", "|"),

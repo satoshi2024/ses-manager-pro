@@ -29,6 +29,7 @@ import com.ses.service.gl.GlDefaultAccounts;
 import com.ses.service.gl.GlFoundationService;
 import com.ses.service.gl.GlMasterHistoryService;
 import com.ses.service.gl.GlScopeService;
+import com.ses.service.gl.etax.GlEtaxDefaults;
 import com.ses.service.gl.GlTaxCalculator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -402,6 +403,8 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             account.setNormalBalance(def.normalBalance());
             account.setSubledgerType(def.subledgerType());
             account.setDefaultTaxCode(def.defaultTaxCode());
+            account.setEtaxAccountCode(GlEtaxDefaults.ACCOUNT_CODES.get(def.code()));
+            account.setDetailStatementType(GlEtaxDefaults.DETAIL_TYPES.get(def.code()));
             account.setValidFrom(LocalDate.of(2000, 1, 1));
             account.setSortOrder(def.sortOrder());
             account.setEnabled(1);

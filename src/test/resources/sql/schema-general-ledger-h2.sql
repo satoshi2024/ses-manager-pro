@@ -1025,3 +1025,37 @@ SELECT t.tenant_id, 'DOCUMENT:GL_PERIOD_ARCHIVE', 'FILE_OBJECT', 't_document_ver
 FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'DOCUMENT:GL_PERIOD_ARCHIVE');
+
+-- V296（#1577）: 国税庁の勘定科目コード表と、電子申告用のファイルを出した記録（追記専用）。コード表の行は V297 を使うtestだけが入れる
+CREATE TABLE IF NOT EXISTS m_gl_etax_code (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    table_version   VARCHAR(10)  NOT NULL,
+    industry_code   CHAR(2)      NOT NULL,
+    statement_type  VARCHAR(2)   NOT NULL,
+    code            VARCHAR(20)  NOT NULL,
+    label           VARCHAR(200) NOT NULL,
+    level_no        INT          NOT NULL,
+    title_flag      TINYINT      NOT NULL DEFAULT 0,
+    total_flag      TINYINT      NOT NULL DEFAULT 0,
+    repeat_kind     VARCHAR(10)  NULL,
+    section_name    VARCHAR(100) NOT NULL,
+    sort_no         INT          NOT NULL,
+    UNIQUE (table_version, statement_type, code)
+);
+CREATE TABLE IF NOT EXISTS t_gl_etax_export (
+    id               BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100)  NOT NULL,
+    legal_entity_id  BIGINT        NOT NULL,
+    period_id        BIGINT        NOT NULL,
+    statement_id     BIGINT        NOT NULL,
+    export_kind      VARCHAR(20)   NOT NULL,
+    target_code      VARCHAR(20)   NOT NULL,
+    format_version   VARCHAR(20)   NOT NULL,
+    file_name        VARCHAR(125)  NOT NULL,
+    file_sha256      CHAR(64)      NOT NULL,
+    file_size        BIGINT        NOT NULL,
+    input_json       LONGTEXT      NULL,
+    exported_by      BIGINT        NULL,
+    exported_by_name VARCHAR(100)  NULL,
+    exported_at      DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);

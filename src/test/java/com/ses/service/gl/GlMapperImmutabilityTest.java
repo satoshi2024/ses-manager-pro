@@ -33,6 +33,7 @@ class GlMapperImmutabilityTest {
     @Autowired private GlPeriodEventMapper eventMapper;
     @Autowired private GlStatementMapper statementMapper;
     @Autowired private GlAuditExportMapper auditExportMapper;
+    @Autowired private com.ses.mapper.gl.GlEtaxExportMapper etaxExportMapper;
 
     @Test
     void 追記専用mapperはAppendOnlyMapperを継承し更新と削除を拒否する() {
@@ -42,6 +43,11 @@ class GlMapperImmutabilityTest {
         assertThat(eventMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThat(statementMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThat(auditExportMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThat(etaxExportMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThatThrownBy(() -> etaxExportMapper.updateById(new com.ses.entity.gl.GlEtaxExport()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> etaxExportMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> auditExportMapper.updateById(new com.ses.entity.gl.GlAuditExport()))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> auditExportMapper.deleteById(1L))
