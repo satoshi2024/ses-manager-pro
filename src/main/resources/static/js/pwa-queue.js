@@ -1062,6 +1062,10 @@
         return labels[screen] || uiText('pwa.offline.screen.draft', '下書き');
     }
 
+    // __PWA_CONFLICT_PURE_START__
+    // 競合の項目名・値表示・値比較の純粋な判定（node回帰テストがこの範囲を取り出して実行する）。
+    // 文言はpwa.*のkeyだけを使う（端末へ写してoffline.htmlでも同じ言語で出すため）。
+
     /** 競合の項目名。内部の項目名（startTime等）は利用者向けの名前に置き換える（#1241）。 */
     function conflictFieldLabel(name) {
         const labels = {
@@ -1079,6 +1083,14 @@
             category: uiText('pwa.offline.field.category', '費目'),
             amount: uiText('pwa.offline.field.amount', '金額'),
             description: uiText('pwa.queue.field.description', '内容'),
+            // 経費の支払先・インボイス項目（#1603で許可項目に入った）。名前が無いと
+            // 競合画面から隠れ、サーバー側の値を気付かず上書きできてしまう（PR #1606中1）。
+            counterpartyName: uiText('pwa.queue.field.counterpartyName', '支払先'),
+            hasInvoiceReg: uiText('pwa.queue.field.hasInvoiceReg', 'インボイス登録有無'),
+            invoiceRegNo: uiText('pwa.queue.field.invoiceRegNo', '登録番号'),
+            // 経費の任意項目。値はIDのまま出るが、違うこと自体は隠さない。
+            customerId: uiText('pwa.queue.field.customerId', '顧客'),
+            projectId: uiText('pwa.queue.field.projectId', '案件'),
             fullName: uiText('pwa.queue.field.fullName', '氏名'),
             phone: uiText('pwa.queue.field.phone', '電話番号'),
             email: uiText('pwa.queue.field.email', 'メールアドレス'),
@@ -1094,7 +1106,20 @@
     }
 
     /** 競合の値をそのまま読める形にする（JSONは出さない。#1241）。 */
-    function conflictValueText(value) {
+    function conflictValueText(value, name) {
+        // インボイス登録有無は1/0/nullのまま出さず、経費画面の選択肢
+        // （ある／ない／わからない）と同じ言葉で出す。nullは未回答＝「わからない」。
+        if (name === 'hasInvoiceReg') {
+            if (value === 1 || value === '1' || value === true) {
+                return uiText('pwa.queue.value.hasInvoiceRegYes', 'ある');
+            }
+            if (value === 0 || value === '0' || value === false) {
+                return uiText('pwa.queue.value.hasInvoiceRegNo', 'ない');
+            }
+            if (value === null || value === undefined || value === '') {
+                return uiText('pwa.queue.value.hasInvoiceRegUnknown', 'わからない');
+            }
+        }
         if (value === null || value === undefined || value === '') {
             return uiText('pwa.queue.emptyValue', '（未入力）');
         }
@@ -1103,7 +1128,7 @@
             return value.map(item => {
                 if (item && typeof item === 'object') {
                     const parts = Object.keys(item)
-                        .map(key => conflictValueText(item[key]))
+                        .map(key => conflictValueText(item[key], key))
                         .filter(text => text !== uiText('pwa.queue.emptyValue', '（未入力）'));
                     return parts.join('〜');
                 }
@@ -1114,13 +1139,117 @@
             const parts = Object.keys(value)
                 .map(key => {
                     const label = conflictFieldLabel(key);
-                    return label ? `${label}: ${conflictValueText(value[key])}` : null;
+                    return label ? `${label}: ${conflictValueText(value[key], key)}` : null;
                 })
                 .filter(Boolean);
             return parts.length ? parts.join('、') : uiText('pwa.queue.emptyValue', '（未入力）');
         }
         return String(value);
     }
+
+    /** 未入力（null・未設定・空文字・空白だけ・空の配列）か。0とfalseは未入力ではない。 */
+    function isBlankConflictValue(value) {
+        return value === null || value === undefined
+            || (typeof value === 'string' && value.trim() === '')
+            || (Array.isArray(value) && value.length === 0);
+    }
+
+    // 文字列同士でも数値として比べる項目。電話番号のような先頭0に意味がある
+    // 文字列項目は入れない（"090…"と"90…"を同じにしない）。
+    const CONFLICT_NUMERIC_FIELDS = new Set([
+        'amount', 'breakMinutes', 'experienceYears', 'expectedUnitPrice',
+        'hasInvoiceReg', 'customerId', 'projectId', 'id', 'version',
+        'workedHours', 'actualHours', 'teamSize', 'skillId'
+    ]);
+    const CONFLICT_TIME_FIELDS = new Set(['clockIn', 'clockOut', 'startTime', 'endTime']);
+
+    /**
+     * 数値として読める値だけを数値にする（読めなければundefined）。
+     * 空文字は0にしない（未入力と0を混同しない）。true/falseの文字列は
+     * 相手が真偽値のとき（allowBooleanWord）だけ1/0として読む。
+     */
+    function conflictNumericValue(value, name, allowBooleanWord) {
+        if (typeof value === 'boolean') return value ? 1 : 0;
+        if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+        if (typeof value !== 'string') return undefined;
+        const text = value.trim();
+        if (allowBooleanWord && /^(?:true|false)$/i.test(text)) {
+            return text.toLowerCase() === 'true' ? 1 : 0;
+        }
+        // 金額・単価は桁区切りのカンマ付きで来ても同じ金額として比べる。
+        const plain = (name === 'amount' || name === 'expectedUnitPrice')
+            ? text.replace(/,/g, '') : text;
+        return /^-?\d+(?:\.\d+)?$/.test(plain) ? Number(plain) : undefined;
+    }
+
+    /** 時刻の表記差（9:00／09:00／09:00:00）をそろえる。時刻でなければnull。 */
+    function conflictTimeText(value) {
+        if (typeof value !== 'string') return null;
+        const time = value.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+        if (!time) return null;
+        const base = time[1].padStart(2, '0') + ':' + time[2];
+        return time[3] && time[3] !== '00' ? base + ':' + time[3] : base;
+    }
+
+    /**
+     * 競合のサーバー値と端末値が同じ内容か。
+     * 金額はサーバーが数値・端末が文字列（入力欄の値）で来るため、そのまま比べると
+     * 同じ金額が違いとして出る（PR #1606中1）。数値・真偽値・時刻・登録番号は
+     * 表記差をそろえて比べ、未入力と0／falseの区別は残す。
+     */
+    function conflictValuesEqual(serverValue, clientValue, name) {
+        const serverBlank = isBlankConflictValue(serverValue);
+        const clientBlank = isBlankConflictValue(clientValue);
+        if (serverBlank || clientBlank) return serverBlank && clientBlank;
+        if (Array.isArray(serverValue) || Array.isArray(clientValue)) {
+            if (!Array.isArray(serverValue) || !Array.isArray(clientValue)) return false;
+            if (serverValue.length !== clientValue.length) return false;
+            // 休憩区間は並び順の違いだけで競合にしない。
+            const order = items => name === 'breaks'
+                ? items.slice().sort((a, b) =>
+                    String(a && a.startTime).localeCompare(String(b && b.startTime))
+                    || String(a && a.endTime).localeCompare(String(b && b.endTime)))
+                : items;
+            const serverItems = order(serverValue);
+            const clientItems = order(clientValue);
+            return serverItems.every((item, index) =>
+                conflictValuesEqual(item, clientItems[index], undefined));
+        }
+        const serverObject = typeof serverValue === 'object';
+        const clientObject = typeof clientValue === 'object';
+        if (serverObject || clientObject) {
+            if (!serverObject || !clientObject) return false;
+            const keys = new Set([...Object.keys(serverValue), ...Object.keys(clientValue)]);
+            return [...keys].every(key =>
+                conflictValuesEqual(serverValue[key], clientValue[key], key));
+        }
+        // 登録番号はサーバー保存時にNFKC・trim・大文字化される（ExpenseRequestServiceImpl）。
+        if (name === 'invoiceRegNo'
+            && typeof serverValue === 'string' && typeof clientValue === 'string') {
+            const normalize = text => text.normalize('NFKC').trim().toUpperCase();
+            return normalize(serverValue) === normalize(clientValue);
+        }
+        if (CONFLICT_TIME_FIELDS.has(name)) {
+            const serverTime = conflictTimeText(serverValue);
+            const clientTime = conflictTimeText(clientValue);
+            if (serverTime !== null && clientTime !== null) return serverTime === clientTime;
+        }
+        // 片方が数値・真偽値、または数値項目なら、数値として読める範囲で比べる
+        // （1000と"1000"、1とtrue、60と"60"を同じにする）。
+        if (typeof serverValue === 'number' || typeof serverValue === 'boolean'
+            || typeof clientValue === 'number' || typeof clientValue === 'boolean'
+            || CONFLICT_NUMERIC_FIELDS.has(name)) {
+            const allowBooleanWord = typeof serverValue === 'boolean'
+                || typeof clientValue === 'boolean' || name === 'hasInvoiceReg';
+            const serverNumber = conflictNumericValue(serverValue, name, allowBooleanWord);
+            const clientNumber = conflictNumericValue(clientValue, name, allowBooleanWord);
+            if (serverNumber !== undefined && clientNumber !== undefined) {
+                return serverNumber === clientNumber;
+            }
+        }
+        return serverValue === clientValue;
+    }
+    // __PWA_CONFLICT_PURE_END__
 
     function renderConflict(record) {
         const targetDate = record.payload && (record.payload.workDate || record.payload.expenseDate);
@@ -1137,13 +1266,13 @@
         // clientRequestId・resource・version・JSON全体は利用者に出さない（#1241）。
         const fields = (Array.isArray(conflict.fields) ? conflict.fields : [])
             .filter(field => conflictFieldLabel(field.name)
-                && JSON.stringify(field.serverValue ?? null) !== JSON.stringify(field.clientValue ?? null));
+                && !conflictValuesEqual(field.serverValue, field.clientValue, field.name));
         const fieldMarkup = fields.length
             ? `<div class="small mt-1">${escapeHtml(uiText('pwa.queue.diffFields', 'サーバーと端末で違う項目'))}</div>` +
               `<ul class="small">${fields.map(field =>
                 `<li>${escapeHtml(conflictFieldLabel(field.name))}: ` +
-                `${escapeHtml(uiText('pwa.queue.serverVersion', 'サーバー（現在）'))}「${escapeHtml(conflictValueText(field.serverValue))}」 / ` +
-                `${escapeHtml(uiText('pwa.queue.deviceVersion', '端末（あなたの入力）'))}「${escapeHtml(conflictValueText(field.clientValue))}」</li>`).join('')}</ul>`
+                `${escapeHtml(uiText('pwa.queue.serverVersion', 'サーバー（現在）'))}「${escapeHtml(conflictValueText(field.serverValue, field.name))}」 / ` +
+                `${escapeHtml(uiText('pwa.queue.deviceVersion', '端末（あなたの入力）'))}「${escapeHtml(conflictValueText(field.clientValue, field.name))}」</li>`).join('')}</ul>`
             : `<div class="small mt-1">${escapeHtml(uiText('pwa.queue.conflictGuide', 'サーバーの内容が変わっています。どちらを残すか選んでください。'))}</div>`;
         const refreshed = conflict.serverRefreshAt
             ? `<div class="small text-muted">${escapeHtml(uiText('pwa.queue.serverRefreshed', 'サーバーの最新内容を確認済みです'))}</div>` : '';
