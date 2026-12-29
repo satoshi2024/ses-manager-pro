@@ -1,5 +1,6 @@
 package com.ses.config;
 
+import com.ses.common.util.RequestPaths;
 import com.ses.controller.page.ContractPageController;
 import com.ses.controller.page.CrmPageController;
 import com.ses.controller.page.CustomerPageController;
@@ -31,7 +32,7 @@ public class LegalEntityNoticeAdvice {
 
     @ModelAttribute("legalEntityNoticeKey")
     public String legalEntityNoticeKey(HttpServletRequest request) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
+        String path = RequestPaths.pathWithinApplication(request);
         if (!CREATE_PATHS.contains(path)) {
             return null;
         }
