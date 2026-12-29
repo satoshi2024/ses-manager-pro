@@ -602,6 +602,72 @@
         }
     }
 
+    /** 指定した日・月へ直接移る。範囲外なら、移る向きの反対側へ1日（1か月）ずつ戻して選べる所を探す。 */
+    function jumpFocus(date, back) {
+        var isMonth = current.type === 'month';
+        for (var i = 0; i < 366; i++) {
+            var y = date.getFullYear();
+            var m = date.getMonth() + 1;
+            var value = isMonth ? fmtMonth(y, m) : fmtDate(y, m, date.getDate());
+            if (candidateValid(current.type, isMonth ? value : dayCandidate(value))) {
+                current.viewYear = y;
+                current.viewMonth = m;
+                render();
+                var btn = popup.querySelector('[data-dp-key="' + (isMonth ? 'month-' : 'day-') + value + '"]');
+                if (btn) {
+                    setRoving(popup.querySelectorAll(isMonth ? '.ses-dp-month' : '.ses-dp-day'), btn);
+                    btn.focus();
+                }
+                return;
+            }
+            date = isMonth ? makeDate(y, m + back, 1) : makeDate(y, m, date.getDate() + back);
+        }
+    }
+
+    /**
+     * カレンダーの中のキー操作（#1588。W3C ARIA APG の Date Picker Dialog に合わせる）。
+     * Tab / Shift+Tab は中を回る。Home / End は週の初め / 終わり、PageUp / PageDown は前月 / 翌月、
+     * Shift を足すと前年 / 翌年。年月の選択では Home / End は1月 / 12月、PageUp / PageDown は前年 / 翌年。
+     */
+    function onPopupKeydown(e) {
+        if (!popup || !current) return;
+        if (e.key === 'Tab') {
+            var stops = Array.prototype.filter.call(popup.querySelectorAll('button, select'), function (item) {
+                return !item.disabled && item.tabIndex >= 0 && item.getClientRects().length > 0;
+            });
+            if (!stops.length) return;
+            var at = stops.indexOf(document.activeElement);
+            e.preventDefault();
+            e.stopPropagation();
+            stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+            return;
+        }
+        var active = document.activeElement;
+        if (!active || !active.dataset || !active.dataset.value) return;
+        if (['Home', 'End', 'PageUp', 'PageDown'].indexOf(e.key) < 0) return;
+        e.preventDefault();
+        var forward = e.key === 'End' || e.key === 'PageDown';
+        var sign = forward ? 1 : -1;
+        var target;
+        if (current.type === 'month') {
+            var pm = parseValue('month', active.dataset.value);
+            target = e.key.indexOf('Page') === 0 ? makeDate(pm.year + sign, pm.month, 1)
+                : makeDate(pm.year, forward ? 12 : 1, 1);
+        } else {
+            var p = parseValue('date', active.dataset.value);
+            if (e.key.indexOf('Page') === 0) {
+                // 31日から翌月へ移る時など、無い日は月末にそろえる。
+                var months = sign * (e.shiftKey ? 12 : 1);
+                var last = makeDate(p.year, p.month + months + 1, 0).getDate();
+                target = makeDate(p.year, p.month + months, Math.min(p.day, last));
+            } else {
+                var weekday = (makeDate(p.year, p.month, p.day).getDay() - weekStart() + 7) % 7;
+                target = makeDate(p.year, p.month, p.day + (forward ? 6 - weekday : -weekday));
+            }
+        }
+        jumpFocus(target, -sign);
+    }
+
     function setRoving(buttons, active) {
         Array.prototype.forEach.call(buttons, function (btn) {
             btn.tabIndex = btn === active ? 0 : -1;
@@ -872,6 +938,7 @@
         popup.id = POPUP_ID;
         popup.setAttribute('role', 'dialog');
         popup.setAttribute('aria-label', dialogLabel(input, type));
+        popup.addEventListener('keydown', onPopupKeydown);
         // モーダル・Swal の中ではその中へ入れる。フォーカストラップの内側で
         // Tab 到達でき、モーダルより背面に隠れない。位置は fixed のまま。
         var host = input.closest('.swal2-container') || input.closest('.modal') || document.body;
@@ -997,8 +1064,9 @@
     function onKeydownCapture(e) {
         if (e.key === 'Escape' && popup) {
             // ピッカーだけ閉じ、背後のモーダル・Swal まで閉じない。
+            // 同じ document の後続（入力途中の確認）にも渡さない（#1588 C）。
             e.preventDefault();
-            e.stopPropagation();
+            e.stopImmediatePropagation();
             close();
             currentInputFocus();
             return;

@@ -330,7 +330,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                     "業務売掛残高 ¥" + formatYen(diag.getBusinessArTotal())
                             + " / 会計売掛金 ¥" + formatYen(diag.getGlArBalance())
                             + "（差額 ¥" + formatYen(arDiff) + "）",
-                    arDiff.abs(), (long) diag.getArMismatches().size(), "/general-ledger/books");
+                    arDiff, (long) diag.getArMismatches().size(), "/general-ledger/books");
             arItem.setOverridable(true);
             items.add(arItem);
         }
@@ -886,6 +886,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         String abnormalReason = blankToNull(req.getAbnormalBalanceOverrideReason());
         String businessArReason = blankToNull(req.getBusinessArOverrideReason());
         ChecklistView checklist = getChecklist(entityId, period.getId());
+        BigDecimal arDiff = null;
         for (ChecklistItem item : checklist.getItems()) {
             if (!"BLOCKER".equals(item.getLevel())) {
                 continue;
@@ -897,6 +898,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 continue;
             }
             if ("BUSINESS_AR_MATCH".equals(item.getCode()) && businessArReason != null) {
+                arDiff = item.getAmount();
                 continue;
             }
             throw BusinessException.of(409, "error.gl.yearEnd.checklistFailed");
@@ -906,8 +908,8 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             throw BusinessException.of(409, "error.gl.yearEnd.equationFailed");
         }
 
-        // 低2: 例外理由を先頭に連結し、500文字超なら切り捨てず 400 を返す（仕訳・スナップショット作成前に検査）
-        String combinedReason = buildCombinedFinalizeReason(req.getReason(), bankReason, abnormalReason, businessArReason);
+        // 低2・第4回低1: 例外理由（業務売掛差額を含む）を先頭に連結し、500文字超なら切り捨てず 400 を返す（仕訳・スナップショット作成前に検査）
+        String combinedReason = buildCombinedFinalizeReason(req.getReason(), bankReason, abnormalReason, businessArReason, arDiff);
 
         // 2. 損益振替（CARRY_FORWARD）仕訳を期末日付で登録（収益・費用を 3130 繰越利益剰余金へ集約）
         Long closingEntryId = postCarryForwardEntryIfNeeded(tenantId, entityId, period);
@@ -1730,12 +1732,15 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     private static String buildCombinedFinalizeReason(String baseReason, String bankReason,
-                                                      String abnormalReason, String businessArReason) {
+                                                      String abnormalReason, String businessArReason, BigDecimal arDiff) {
         List<String> parts = new ArrayList<>();
-        // 第3回低2: 例外を認めた根拠が欠落しないよう例外理由を先頭に配置し、500文字超は切り捨てず拒否する
+        // 第3回低2・第4回低1: 例外を認めた根拠（差額を含む）が欠落しないよう先頭に配置し、500文字超は切り捨てず拒否する
         if (bankReason != null) parts.add("銀行照合例外: " + bankReason);
         if (abnormalReason != null) parts.add("逆残高例外: " + abnormalReason);
-        if (businessArReason != null) parts.add("業務売掛差例外: " + businessArReason);
+        if (businessArReason != null) {
+            String diffSuffix = arDiff == null ? "" : "(差額 ¥" + formatYen(arDiff) + ")";
+            parts.add("業務売掛差例外" + diffSuffix + ": " + businessArReason);
+        }
         if (blankToNull(baseReason) != null) parts.add(baseReason.trim());
         if (parts.isEmpty()) return null;
         String joined = String.join(" / ", parts);

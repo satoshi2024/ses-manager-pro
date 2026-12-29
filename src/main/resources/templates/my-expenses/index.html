@@ -157,7 +157,9 @@
                         <dt class="col-4 text-muted small" th:text="#{my.expense.amount}">金額</dt><dd class="col-8" id="detail-expense-amount">-</dd>
                         <dt class="col-4 text-muted small" th:text="#{common.status}">状態</dt><dd class="col-8" id="detail-expense-status">-</dd>
                         <dt class="col-4 text-muted small" th:text="#{my.expense.description}">理由・内容</dt><dd class="col-8" id="detail-expense-description">-</dd>
-                        <dt class="col-4 text-muted small" th:text="#{my.expense.approvalComment}">却下・差戻しの理由</dt><dd class="col-8" id="detail-expense-approval-comment">-</dd>
+                        <dt class="col-4 text-muted small" th:text="#{my.expense.approver}">承認者</dt><dd class="col-8" id="detail-expense-approver">-</dd>
+                        <dt class="col-4 text-muted small" th:text="#{my.expense.decidedAt}">承認・却下の日時</dt><dd class="col-8" id="detail-expense-decided-at">-</dd>
+                        <dt class="col-4 text-muted small" id="detail-expense-approval-comment-label" th:text="#{my.expense.approvalComment}">却下・差戻しの理由</dt><dd class="col-8" id="detail-expense-approval-comment">-</dd>
                         <dt class="col-4 text-muted small" th:text="#{my.expense.paidAt}">支払日時</dt><dd class="col-8" id="detail-expense-paid-at">-</dd>
                     </dl>
                 </div>
@@ -179,6 +181,7 @@
                 <div class="modal-body p-4">
                     <form id="expense-form">
                         <input type="hidden" id="expense-id">
+                        <div class="alert alert-info small py-2" th:text="#{my.expense.receiptHint}">申請には領収書が必要です</div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" for="expense-date"><th:block th:text="#{my.expense.date}">経費発生日</th:block> <span class="text-danger">*</span></label>
                             <input type="date" id="expense-date" class="form-control form-control-dark bg-secondary text-white border-dark" required>

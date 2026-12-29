@@ -78,11 +78,15 @@ document.addEventListener('DOMContentLoaded', function () {
             api.copy(secret.textContent.replace(/ /g, ''), event.currentTarget, root.dataset.msgCopied);
         });
 
+        api.prepareCodeInput(code);
         form.addEventListener('submit', async function (event) {
             event.preventDefault();
+            if (submit.disabled) {
+                return;
+            }
             message.textContent = '';
             submit.disabled = true;
-            var result = await api.callWithStepUp('POST', '/api/security/mfa/enable', { code: code.value });
+            var result = await api.callWithStepUp('POST', '/api/security/mfa/enable', { code: api.normalizeCode(code.value) });
             submit.disabled = false;
             if (result === null) {
                 return;
@@ -125,12 +129,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
         useRecovery.addEventListener('click', function () { switchTo(true); });
         useApp.addEventListener('click', function () { switchTo(false); });
+        api.prepareCodeInput(appCode);
+        api.prepareCodeInput(recoveryCode);
         form.addEventListener('submit', async function (event) {
             event.preventDefault();
+            if (submit.disabled) {
+                return;
+            }
             message.textContent = '';
             submit.disabled = true;
             var input = recovery ? recoveryCode : appCode;
-            var body = { code: input.value };
+            var body = { code: api.normalizeCode(input.value) };
             if (!recovery && remember && remember.checked) {
                 body.rememberDevice = true;
             }

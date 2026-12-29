@@ -44,8 +44,9 @@
         </details>
         <form id="mfa-enable-form" novalidate>
             <label for="mfa-enable-code" class="form-label small" th:text="#{mfaSetup.step3.description}">認証アプリに表示された6桁の確認コードを入力してください。</label>
-            <input id="mfa-enable-code" type="text" class="form-control account-security-code mb-3" inputmode="numeric"
+            <input id="mfa-enable-code" type="text" class="form-control account-security-code" inputmode="numeric"
                    autocomplete="one-time-code" maxlength="7" required>
+            <div class="form-text mb-3" th:text="#{mfa.code.halfWidthHint}">半角の数字で入力してください（全角は自動で半角に直します）</div>
             <button type="submit" class="btn btn-primary w-100" id="mfa-enable-button" th:text="#{mfaSetup.confirm}">確認して登録する</button>
         </form>
         <p class="small text-muted mt-3 mb-0" th:text="#{mfaSetup.expires(${setupMinutes})}">登録は、あと約10分以内に終えてください。確認が終わるまでは、今までの認証アプリがそのまま使えます。</p>

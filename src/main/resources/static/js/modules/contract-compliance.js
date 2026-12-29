@@ -851,6 +851,9 @@ const ContractCompliance = (function () {
             '直接指定': 'contract.settlementMethod.direct'
         };
         $('#cd-basic-status').text(statusKeys[c.status] ? SES.i18n.t(statusKeys[c.status]) : (c.status || '-'));
+        // 状態変更の申請が反映されていない理由（#1595）。
+        const statusRequest = SES.contractStatusRequest ? SES.contractStatusRequest.text(c.statusRequest) : null;
+        $('#cd-basic-status-request').text(statusRequest || '').toggleClass('d-none', !statusRequest);
         $('#cd-basic-period').text((c.startDate || '-') + ' 〜 ' + (c.endDate || ''));
         $('#cd-basic-sellingPrice').text(yen(c.sellingPrice));
         $('#cd-basic-costPrice').text(yen(c.costPrice)).parent().toggleClass('d-none', !c.canViewCost);

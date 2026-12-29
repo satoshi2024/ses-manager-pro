@@ -167,6 +167,20 @@ class ReferentialIntegrityGuardTest {
         assertTrue(ex.getMessage().contains("error.customer.delete.hasProjects"));
     }
 
+    /** #1594: 商機が残る顧客は削除できず、商機を削除した後は削除できる。 */
+    @Test
+    void customerGuard_hasOpportunity() {
+        Customer c = createCustomer();
+        jdbcTemplate.update("INSERT INTO t_opportunity (customer_id, legal_entity_id, title, stage) "
+                + "VALUES (?, 1, '削除ガードの商機', '見込')", c.getId());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> customerService.removeById(c.getId()));
+        assertTrue(ex.getMessage().contains("error.customer.delete.hasOpportunities"));
+
+        jdbcTemplate.update("UPDATE t_opportunity SET deleted_flag = 1 WHERE customer_id = ?", c.getId());
+        assertTrue(customerService.removeById(c.getId()));
+    }
+
     @Test
     void customerGuard_deletedInvoiceOnly() {
         Customer c = createCustomer();

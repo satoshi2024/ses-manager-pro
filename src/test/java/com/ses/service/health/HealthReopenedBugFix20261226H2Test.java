@@ -87,6 +87,10 @@ class HealthReopenedBugFix20261226H2Test {
                             + "SELECT 'default', ?, ?, 1, ? WHERE NOT EXISTS "
                             + "(SELECT 1 FROM m_health_checkup_item WHERE tenant_id = 'default' AND item_code = ?)",
                     def[0], def[1], def[2], def[0]);
+            // 初期データの行（尿検査・血圧は省略不可）が先に入る実行順でも、前提をそろえる。
+            jdbc.update("UPDATE m_health_checkup_item SET omittable_flag = 1, omit_min_age = NULL, "
+                            + "omit_max_age = NULL, omit_always_ages = NULL, deleted_flag = 0 "
+                            + "WHERE tenant_id = 'default' AND item_code = ?", def[0]);
         }
         worker = worker(LocalDate.now().minusYears(2));
     }

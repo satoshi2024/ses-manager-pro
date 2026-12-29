@@ -52,6 +52,8 @@ public class ContractDetailDto {
     // サーバが必須として400を返すのに入力できない（PR #663 review）。原価そのものは
     // 権限が無ければ null のままなので、この項目で金額は漏れない。
     private boolean canViewCost;
+    /** 状態変更の申請のうち、まだ反映されていない最新のもの（#1595）。無ければnull。 */
+    private ContractStatusRequestDto statusRequest;
     // #283: 編集モーダルが再表示・再送信する項目。欠けると空欄表示→次保存で
     // fractionRule が明示 null 送信され消える（ALWAYS 列）。quotationId は見積リンク用。
     private Long costCenterId;

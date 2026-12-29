@@ -148,6 +148,10 @@
             
             <!-- Page Content -->
             <main class="content-area p-4">
+                <!-- 新規登録に必要な設定（法人・所属）の不足の案内（#1589。LegalEntityNoticeAdvice） -->
+                <div th:if="${legalEntityNoticeKey != null}" id="legalEntityNotice" class="alert alert-warning no-print" role="alert">
+                    <i class="bi bi-exclamation-triangle me-2" aria-hidden="true"></i><span th:text="#{${legalEntityNoticeKey}}">組織に法人が割り当てられていません</span>
+                </div>
                 <div layout:fragment="content">
                     <!-- Page specific content goes here -->
                 </div>

@@ -36,6 +36,25 @@ public class OneOnOneApiController {
         return ApiResult.success(oneOnOneService.pageManagement(engineerName, status, current, size));
     }
 
+    /** 管理側からの登録（#1597）。本人の申請は /api/my/one-on-ones。 */
+    @PostMapping
+    public ApiResult<OneOnOneRequestService.OneOnOneDto> create(@RequestBody CreateRequest request) {
+        return ApiResult.success(oneOnOneService.createByManagement(
+                request == null ? null : request.engineerId(),
+                request == null ? null : request.counterpartUserId(),
+                request == null ? null : request.candidateDates()));
+    }
+
+    @GetMapping("/counterparts")
+    public ApiResult<java.util.List<OneOnOneRequestService.CounterpartDto>> counterparts(
+            @RequestParam Long engineerId) {
+        return ApiResult.success(oneOnOneService.counterpartCandidatesForManagement(engineerId));
+    }
+
+    public record CreateRequest(Long engineerId, Long counterpartUserId,
+                                java.util.List<java.time.LocalDate> candidateDates) {
+    }
+
     @GetMapping("/{id}")
     public ApiResult<OneOnOneRequestService.OneOnOneDto> detail(@PathVariable Long id) {
         return ApiResult.success(oneOnOneService.detailManagement(id));

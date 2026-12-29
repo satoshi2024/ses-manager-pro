@@ -149,6 +149,68 @@ async function main() {
     assert.ok(queueJs.includes('dailyWorkDate(candidate) !== dailyWorkDate(record)'),
         '付け替えはぶつかっていない別日だけ（同日は黙って上書きしない）');
 
+    // PR #1606中1: 経費の支払先・インボイス項目が競合画面に出ることと、
+    // 同じ金額（サーバー数値／端末文字列）を違いとして出さないこと。
+    // 純粋な判定だけを取り出し、文言は日本語の既定文言で実行する。
+    const conflictStart = queueJs.indexOf('// __PWA_CONFLICT_PURE_START__');
+    const conflictEnd = queueJs.indexOf('// __PWA_CONFLICT_PURE_END__');
+    assert.ok(conflictStart >= 0 && conflictEnd > conflictStart, '競合判定の純粋関数範囲がある');
+    const conflictSandbox = { console, uiText: (key, fallback) => fallback };
+    conflictSandbox.globalThis = conflictSandbox;
+    vm.createContext(conflictSandbox);
+    vm.runInContext(queueJs.slice(conflictStart, conflictEnd)
+        + '\n;globalThis.__label = conflictFieldLabel;'
+        + 'globalThis.__valueText = conflictValueText;'
+        + 'globalThis.__equal = conflictValuesEqual;',
+        conflictSandbox, { filename: 'pwa-queue-conflict-pure.js' });
+    const conflictLabel = conflictSandbox.__label;
+    const conflictText = conflictSandbox.__valueText;
+    const conflictEqual = conflictSandbox.__equal;
+    assert.strictEqual(conflictLabel('counterpartyName'), '支払先', '支払先の項目名がある');
+    assert.strictEqual(conflictLabel('hasInvoiceReg'), 'インボイス登録有無', '登録有無の項目名がある');
+    assert.strictEqual(conflictLabel('invoiceRegNo'), '登録番号', '登録番号の項目名がある');
+    assert.strictEqual(conflictLabel('customerId'), '顧客', '顧客の項目名がある');
+    assert.strictEqual(conflictLabel('projectId'), '案件', '案件の項目名がある');
+    assert.strictEqual(conflictText(1, 'hasInvoiceReg'), 'ある', '登録有無1は「ある」');
+    assert.strictEqual(conflictText(0, 'hasInvoiceReg'), 'ない', '登録有無0は「ない」');
+    assert.strictEqual(conflictText(null, 'hasInvoiceReg'), 'わからない', '登録有無nullは「わからない」');
+    assert.strictEqual(conflictText('', 'hasInvoiceReg'), 'わからない', '登録有無空は「わからない」');
+    // 金額・数値・真偽値の表記差は違いにしない。
+    assert.strictEqual(conflictEqual(1000, '1000', 'amount'), true, '同じ金額（数値/文字列）は同じ');
+    assert.strictEqual(conflictEqual(1000, '1000.00', 'amount'), true, '同じ金額（小数表記）は同じ');
+    assert.strictEqual(conflictEqual(1000, '1,000', 'amount'), true, '同じ金額（桁区切り）は同じ');
+    assert.strictEqual(conflictEqual(1000, '1001', 'amount'), false, '違う金額は違う');
+    assert.strictEqual(conflictEqual(60, '60', 'breakMinutes'), true, '休憩分（数値/文字列）は同じ');
+    assert.strictEqual(conflictEqual('500000', '500000.00', 'expectedUnitPrice'), true,
+        '希望単価（文字列同士の数値表記差）は同じ');
+    assert.strictEqual(conflictEqual(1, true, 'hasInvoiceReg'), true, '登録有無1とtrueは同じ');
+    assert.strictEqual(conflictEqual(0, false, 'hasInvoiceReg'), true, '登録有無0とfalseは同じ');
+    assert.strictEqual(conflictEqual(1, '1', 'hasInvoiceReg'), true, '登録有無1と"1"は同じ');
+    assert.strictEqual(conflictEqual(1, 0, 'hasInvoiceReg'), false, '登録有無1と0は違う');
+    assert.strictEqual(conflictEqual(12, '12', 'customerId'), true, '顧客ID（数値/文字列）は同じ');
+    // 未入力と0・falseは混同しない。未入力同士（null/空文字）は同じ。
+    assert.strictEqual(conflictEqual(null, 0, 'amount'), false, '未入力と0は違う');
+    assert.strictEqual(conflictEqual('', 0, 'amount'), false, '空文字と0は違う');
+    assert.strictEqual(conflictEqual(null, false, 'hasInvoiceReg'), false, '未回答と「ない」は違う');
+    assert.strictEqual(conflictEqual(null, '', 'description'), true, '未入力同士は同じ');
+    assert.strictEqual(conflictEqual(null, [], 'breaks'), true, '休憩なし（null/空配列）は同じ');
+    assert.strictEqual(conflictEqual(null, [{ startTime: '12:00', endTime: '13:00' }], 'breaks'),
+        false, '休憩なしと休憩ありは違う');
+    assert.strictEqual(conflictEqual(null, '店', 'counterpartyName'), false, '未入力と支払先は違う');
+    // 文字列項目は数値化しない（電話番号の先頭0を落とさない）。
+    assert.strictEqual(conflictEqual('09000000000', '9000000000', 'phone'), false,
+        '電話番号は文字列として比べる');
+    // 登録番号・時刻の表記差は違いにしない。
+    assert.strictEqual(conflictEqual('T1234567890123', 't1234567890123', 'invoiceRegNo'), true,
+        '登録番号の大文字小文字差は同じ');
+    assert.strictEqual(conflictEqual('T1234567890123', 'T1234567890124', 'invoiceRegNo'), false,
+        '違う登録番号は違う');
+    assert.strictEqual(conflictEqual('09:00', '9:00:00', 'clockIn'), true, '時刻の表記差は同じ');
+    assert.strictEqual(conflictEqual(
+        [{ startTime: '12:00', endTime: '13:00' }, { startTime: '15:00', endTime: '15:15' }],
+        [{ startTime: '15:00:00', endTime: '15:15' }, { startTime: '12:00', endTime: '13:00' }],
+        'breaks'), true, '休憩区間は並び順の違いだけでは競合にしない');
+
     // #1241自review P1: 別日の付け替えはサーバーの現在値を確認できた場合だけ。
     // PC側で別日も直されていたら付け替えず、旧い版のまま送って競合にする（黙って上書きしない）。
     // pwa-queue.js全体はIndexedDB等のブラウザ前提で読み込めないため、純粋な判定だけを取り出して実行する。
@@ -378,7 +440,11 @@ async function main() {
     bundles.forEach((keys, i) => assert.deepStrictEqual([...keys].sort(), [...bundles[0]].sort(),
         'bundle ' + i + ' のキーが一致する'));
     ['my.changeRequest.submitted', 'my.changeRequest.queuedNotSubmitted',
-        'pwa.queue.emptyValue', 'pwa.offline.headingOnline', 'pwa.offline.leaveWarning']
+        'pwa.queue.emptyValue', 'pwa.offline.headingOnline', 'pwa.offline.leaveWarning',
+        'pwa.queue.field.counterpartyName', 'pwa.queue.field.hasInvoiceReg',
+        'pwa.queue.field.invoiceRegNo', 'pwa.queue.field.customerId',
+        'pwa.queue.field.projectId', 'pwa.queue.value.hasInvoiceRegYes',
+        'pwa.queue.value.hasInvoiceRegNo', 'pwa.queue.value.hasInvoiceRegUnknown']
         .forEach(key => assert.ok(bundles[0].has(key), key + ' がある'));
 
     console.log('ok - #1239/#1240/#1241 スマートフォン/PWA回帰');

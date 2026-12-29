@@ -550,8 +550,8 @@ class GeneralLedgerMySqlTest {
     }
 
     @Test
-    void stage4_V292償却率99行とV293決算書triggerと繰越確定再開v2が実MySQLで動作する() {
-        // V292 償却率表（2〜100年 全99行）および新テーブル確認
+    void stage4_V293償却率99行とV294決算書triggerと繰越確定再開v2が実MySQLで動作する() {
+        // V293 償却率表（2〜100年 全99行）および新テーブル確認
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_depreciation_rate", Integer.class))
                 .isEqualTo(99);
         for (String table : List.of("t_fixed_asset", "t_fixed_asset_depreciation",
@@ -560,7 +560,7 @@ class GeneralLedgerMySqlTest {
             assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
                     .as(table).isNotNull();
         }
-        // V292/V293 補完科目（1135/1180/7210/7310/7320）が初期法人へ存在すること
+        // V293/V294 補完科目（1135/1180/7210/7310/7320）が初期法人へ存在すること
         for (String code : List.of("1135", "1180", "7210", "7310", "7320")) {
             assertThat(jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM m_gl_account WHERE legal_entity_id = ? AND code = ?",

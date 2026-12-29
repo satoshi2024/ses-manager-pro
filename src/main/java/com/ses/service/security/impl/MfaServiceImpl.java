@@ -454,12 +454,13 @@ public class MfaServiceImpl implements MfaService {
 
     /** 6桁の入力の空白を除く（認証アプリは「123 456」と表示する）。 */
     private static String normalizeTotp(String code) {
-        return code == null ? null : code.replaceAll("[\\s\\u3000]", "");
+        return TotpUtil.normalizeCode(code);
     }
 
     /** 回復コードは空白とハイフンを除いて大文字で比べる。 */
     private static String normalizeRecoveryCode(String code) {
-        return code == null ? "" : code.replaceAll("[\\s\\u3000-]", "").toUpperCase(Locale.ROOT);
+        return code == null ? "" : java.text.Normalizer.normalize(code, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
     }
 
     /** 旧い形式の code（{@code 1234-ABCDEF12}）の、登録した時と同じ正規化。 */

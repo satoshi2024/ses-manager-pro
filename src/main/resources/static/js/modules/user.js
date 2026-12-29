@@ -138,6 +138,58 @@ function renderUsers(records) {
     });
 }
 
+// 要員アカウントを作る時だけ、紐付ける要員を選べるようにする（#1601）。編集では要員詳細で行う。
+function toggleUserEngineer() {
+    const creating = !$('#user-id').val();
+    const shown = creating && $('#user-role').val() === '要員';
+    $('#user-engineer-area').toggleClass('d-none', !shown);
+    $('#user-engineer').val('');
+    if (shown) {
+        loadUnlinkedEngineers();
+    }
+}
+
+// 候補は、まだアカウントに紐付いていない要員（退社済みは一覧に出ない）。
+function loadUnlinkedEngineers() {
+    const select = document.getElementById('user-engineer');
+    while (select.options.length > 1) {
+        select.remove(1);
+    }
+    SES.api.get('/api/engineers', { accountLinked: false, size: 500 }).then(function (page) {
+        while (select.options.length > 1) {
+            select.remove(1);
+        }
+        ((page && page.records) || []).forEach(function (engineer) {
+            const option = document.createElement('option');
+            option.value = engineer.id;
+            option.textContent = engineer.fullName || ('ID ' + engineer.id);
+            select.appendChild(option);
+        });
+    }).catch(function (error) { console.error(error); });
+}
+
+// 作成しただけでは使えないアカウントについて、次にする設定と画面を伝える（#1601・#1589）。
+function showNextStepAfterCreate(role, linked) {
+    if (role === '管理者' || (role === '要員' && linked)) {
+        return;
+    }
+    const employee = role === '要員';
+    Swal.fire({
+        icon: 'info',
+        title: SES.i18n.t('user.nextStep.title'),
+        text: SES.i18n.t(employee ? 'user.nextStep.employee' : 'user.nextStep.staff'),
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t(employee ? 'user.nextStep.openEngineers' : 'user.nextStep.openOrganization'),
+        cancelButtonText: SES.i18n.t('common.close')
+    }).then(function (result) {
+        if (result.isConfirmed) {
+            window.location.href = employee ? '/engineer/list' : '/organization';
+        }
+    });
+}
+
+$(document).on('change', '#user-role', toggleUserEngineer);
+
 function editUser(id) {
     $.ajax({
         url: '/api/users/' + id,
@@ -149,6 +201,7 @@ function editUser(id) {
                 $('#user-username').val(user.username);
                 $('#user-realName').val(user.realName);
                 $('#user-role').val(user.role);
+                toggleUserEngineer();
                 $('#user-email').val(user.email);
                 $('#user-password').val('');
                 $('#user-password-required, #user-password-create-hint').hide();
@@ -199,6 +252,11 @@ function saveUser() {
     if (id) {
         data.id = parseInt(id);
     }
+    const role = data.role;
+    const engineerId = !id && role === '要員' ? $('#user-engineer').val() : '';
+    if (engineerId) {
+        data.engineerId = Number(engineerId);
+    }
 
     adminOperation(function (reason) {
         return $.ajax({
@@ -217,6 +275,9 @@ function saveUser() {
             $('#user-form')[0].reset();
             $('#user-id').val('');
             loadUsers(1);
+            if (!id) {
+                showNextStepAfterCreate(role, !!engineerId);
+            }
         } else {
             Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
         }

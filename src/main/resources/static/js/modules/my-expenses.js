@@ -230,7 +230,16 @@ function openDetailModal(id) {
     document.getElementById('detail-expense-amount').textContent = SES.util.formatCurrency(row.amount);
     document.getElementById('detail-expense-status').textContent = displayStatus(row);
     document.getElementById('detail-expense-description').textContent = row.description || '-';
-    document.getElementById('detail-expense-approval-comment').textContent = row.approvalComment || '-';
+    // 承認・却下した人、日時、コメント（#1593。承認画面を開けない要員のため）。
+    const decision = row.approvalDecision || {};
+    const rejected = decision.action === 'REJECT' || decision.action === 'RETURN';
+    document.getElementById('detail-expense-approver').textContent = decision.approverName || '-';
+    document.getElementById('detail-expense-decided-at').textContent = decision.actedAt
+        ? String(decision.actedAt).replace('T', ' ').slice(0, 16) : '-';
+    document.getElementById('detail-expense-approval-comment-label').textContent = decision.action && !rejected
+        ? SES.i18n.t('my.expense.decisionComment', '承認コメント')
+        : SES.i18n.t('my.expense.approvalComment', '却下・差戻しの理由');
+    document.getElementById('detail-expense-approval-comment').textContent = decision.comment || row.approvalComment || '-';
     document.getElementById('detail-expense-paid-at').textContent = row.paidAt
         ? String(row.paidAt).replace('T', ' ').slice(0, 16) : '-';
     new bootstrap.Modal(document.getElementById('expenseDetailModal')).show();
@@ -305,7 +314,9 @@ function saveExpense() {
         if (result && result.queued) {
             SES.toast.info(SES.i18n.t('pwa.queued', '端末に保存しました。オンライン復帰後に同期します'));
         } else {
-            SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+            // 領収書が無いと申請できないことを、申請の時ではなく保存した時に知らせる（#1602）。
+            if (row && row.receiptDocumentId) SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+            else SES.toast.info(SES.i18n.t('my.expense.savedNeedsReceipt', '下書きを保存しました。申請するには、一覧から領収書を添付してください'));
             loadExpenses(expensePage.current);
         }
     }).catch(error => {

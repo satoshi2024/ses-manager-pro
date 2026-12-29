@@ -54,10 +54,12 @@
         <p th:text="#{portal.mfa.setupGuide}">認証アプリ（Google Authenticator等）で下のQRコードまたは秘密鍵を登録してください。</p>
         <div id="mfaQr" class="portal-qr" aria-hidden="true"></div>
         <p class="text-break" id="mfaSecretLabel"></p>
-        <div class="mb-3">
-            <label for="mfaSetupCode" class="form-label" th:text="#{portal.mfa.code}">6桁コード</label>
-            <input type="text" class="form-control" id="mfaSetupCode" inputmode="numeric">
-        </div>
+        <form id="mfaSetupForm" novalidate>
+            <div class="mb-3">
+                <label for="mfaSetupCode" class="form-label" th:text="#{portal.mfa.code}">6桁コード</label>
+                <input type="text" class="form-control" id="mfaSetupCode" inputmode="numeric" autocomplete="one-time-code">
+            </div>
+        </form>
         <div class="alert alert-warning d-none" id="mfaRecovery" role="alert">
             <strong th:text="#{portal.mfa.recoveryTitle}">復旧コード（1回限り）</strong>
             <div id="mfaRecoveryCode" class="portal-recovery"></div>
@@ -70,7 +72,7 @@
             <button type="button" class="btn btn-primary w-100 mt-2" id="mfaRecoveryContinue" disabled
                     th:text="#{portal.mfa.continueButton}">ポータルへ進む</button>
         </div>
-        <button type="button" class="btn btn-primary w-100" id="mfaSetupButton"
+        <button type="submit" form="mfaSetupForm" class="btn btn-primary w-100" id="mfaSetupButton"
                 th:text="#{portal.mfa.enableButton}">有効化</button>
         <button type="button" class="btn btn-link w-100" id="mfaSetupBack"
                 th:text="#{portal.mfa.back}">戻る</button>

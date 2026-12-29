@@ -562,6 +562,13 @@ const SES = {
             const query = params.toString();
             window.history.replaceState(null, '',
                 window.location.pathname + (query ? '?' + query : '') + window.location.hash);
+            // 法人・所属の設定が足りない間は、登録の窓を開かずに理由を伝える（#1589）。
+            const setupMessage = window.SES && window.SES.legalEntityNotice
+                ? window.SES.legalEntityNotice.message() : null;
+            if (setupMessage) {
+                Toast.error(setupMessage);
+                return false;
+            }
             return true;
         },
 
@@ -1811,10 +1818,13 @@ const SES = {
         // 予約中の失敗がすべて「法人が未割当」か。別の失敗が混ざれば汎用文言へ戻す
         _reasonCode: null,
 
-        /** 失敗の理由。直し方が分かるもの（法人の未割当）だけを返し、それ以外は null。 */
+        /** 失敗の理由。直し方が分かるもの（法人の未割当・所属の未登録）だけを返し、それ以外は null。 */
         reasonOf: function(errorCode) {
-            return errorCode === 'LEGAL_ENTITY_NOT_ASSIGNED'
-                ? SES.i18n.t('error.legalEntity.notAssigned') : null;
+            const keys = {
+                LEGAL_ENTITY_NOT_ASSIGNED: 'error.legalEntity.notAssigned',
+                USER_ORGANIZATION_NOT_ASSIGNED: 'error.legalEntity.userNotAffiliated'
+            };
+            return Object.prototype.hasOwnProperty.call(keys, errorCode) ? SES.i18n.t(keys[errorCode]) : null;
         },
 
         /** fetch の応答から失敗の理由を読む。 */
@@ -2496,10 +2506,101 @@ if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 
                 icon: arguments[2]
             });
         }
+        // Bootstrap のモーダルは、自分の外へフォーカスが出ると引き戻す。確認の窓を body に置くと
+        // Tab でもクリックでも入力欄に入れないため、開いているモーダルの中へ置く（#1588 C）。
+        // toast は操作を奪わないので従来どおり body に出す。
+        if (!options.toast && options.target === undefined
+                && typeof document !== 'undefined' && document.querySelectorAll) {
+            const openModals = document.querySelectorAll('.modal.show');
+            if (openModals.length) options.target = openModals[openModals.length - 1];
+        }
         return originalSwalFire.call(window.Swal, options);
     };
     window.Swal._sesI18nWrapped = true;
+
+    // モーダルの中に出した確認の窓で Esc を押した時は、手前の確認の窓だけを閉じる（#1588 C）。
+    // Esc は窓を通ってモーダルにも届くため、その1回だけモーダルが閉じるのを止める。
+    if (typeof document !== 'undefined' && document.addEventListener && window.addEventListener) {
+        let escapeModal = null;
+        window.addEventListener('keydown', function(e) {
+            if (e.key !== 'Escape') return;
+            const swal = document.querySelector('.modal.show > .swal2-container');
+            if (!swal) return;
+            escapeModal = swal.parentNode;
+            setTimeout(function() { escapeModal = null; }, 0);
+        }, true);
+        document.addEventListener('hide.bs.modal', function(e) {
+            if (escapeModal && e.target === escapeModal) {
+                e.preventDefault();
+                return;
+            }
+            // 確認の窓を残したままモーダルを閉じると、display:none で窓の閉じる動きが終わらず、
+            // 窓と body の swal2-shown（スクロール不可）が残る。先に body へ移して最後まで閉じさせる。
+            const swal = e.target && e.target.querySelector
+                ? e.target.querySelector(':scope > .swal2-container') : null;
+            if (swal) document.body.appendChild(swal);
+        });
+    }
 }
+
+// ================== 契約の状態変更の申請の状況（#1595） ==================
+// 一覧と詳細で同じ文言を出す。承認が済んで反映されたものはサーバーが返さない。
+SES.contractStatusRequest = {
+    text: function(request) {
+        if (!request) return null;
+        const keys = {
+            requested: 'contract.statusRequest.pending', in_review: 'contract.statusRequest.pending',
+            returned: 'contract.statusRequest.returned', rejected: 'contract.statusRequest.rejected',
+            withdrawn: 'contract.statusRequest.withdrawn', conflict: 'contract.statusRequest.conflict'
+        };
+        const key = keys[request.approvalStatus];
+        if (!key) return null;
+        const status = SES.i18n.e('contractStatus', request.requestedStatus)
+            || SES.i18n.t('contract.statusRequest.unknownStatus');
+        const text = SES.i18n.t(key, [status]);
+        return request.comment ? text + ' ' + SES.i18n.t('contract.statusRequest.reason', [request.comment]) : text;
+    }
+};
+
+// ================== 法人・所属の設定漏れの案内（#1589） ==================
+// 設定が足りない間は、入力し終えてから保存で失敗しないよう、新規登録の窓を開く前に止めて理由を伝える。
+// 案内の文はサーバーが layout/base の #legalEntityNotice に出す。設定が足りていれば要素自体が無い。
+SES.legalEntityNotice = {
+    message: function() {
+        const notice = document.getElementById('legalEntityNotice');
+        return notice ? notice.textContent.trim() : null;
+    },
+    init: function() {
+        // Bootstrap は document の capture で窓を開くため、それより先の window で受ける。
+        window.addEventListener('click', function(e) {
+            const button = e.target && e.target.closest
+                ? e.target.closest('[data-legal-entity-required]') : null;
+            const message = button ? SES.legalEntityNotice.message() : null;
+            if (!message) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            Toast.error(message);
+        }, true);
+    }
+};
+
+// ================== Enter の扱い（#1588 D-3） ==================
+// 送信先を持たないフォームで Enter を押すと、ブラウザの既定の送信で画面が読み直され入力が消える。
+// data-enter-action に「押したことにするボタンの selector」か none（何もしない）を書いて止める。
+// 請求書の作成や登録の解除のように取り消しにくい操作は none にする。
+SES.enterAction = {
+    init: function() {
+        document.addEventListener('submit', function(e) {
+            const form = e.target;
+            const action = form && form.getAttribute ? form.getAttribute('data-enter-action') : null;
+            if (!action) return;
+            e.preventDefault();
+            if (action === 'none') return;
+            const button = document.querySelector(action);
+            if (button && !button.disabled) button.click();
+        });
+    }
+};
 
 // ================== PWA shell / user-scope cleanup ==================
 SES.pwa = {
@@ -3216,6 +3317,8 @@ SES.unsavedGuard = {
             if (e.key !== 'Escape') return;
             // 確認ダイアログ自体への Esc はダイアログ側に任せる（二重に開かない）。
             if (document.querySelector('.swal2-container')) return;
+            // 日付のカレンダーが開いている間は、カレンダーだけを閉じる（#1588 C）。
+            if (document.querySelector('.ses-date-picker')) return;
             const open = document.querySelectorAll('.modal.show');
             const modal = open[open.length - 1];
             if (!modal || !self.isDirty(modal)) return;
@@ -3257,4 +3360,6 @@ $(function() {
     SES.globalSearch.init();
     SES.a11y.init();
     SES.unsavedGuard.init();
+    SES.enterAction.init();
+    SES.legalEntityNotice.init();
 });

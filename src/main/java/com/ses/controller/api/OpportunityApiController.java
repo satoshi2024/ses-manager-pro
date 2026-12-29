@@ -60,6 +60,12 @@ public class OpportunityApiController {
         return ApiResult.success(opportunityService.updateBasic(id, request));
     }
 
+    @DeleteMapping("/{id}")
+    public ApiResult<Boolean> delete(@PathVariable Long id, @RequestParam Integer version) {
+        opportunityService.deleteOpportunity(id, version);
+        return ApiResult.success(true);
+    }
+
     @PostMapping("/{id}/convert")
     public ApiResult<OpportunityConversionDto> convert(@PathVariable Long id) {
         return ApiResult.success(opportunityService.convertToProjectAndQuotation(id));

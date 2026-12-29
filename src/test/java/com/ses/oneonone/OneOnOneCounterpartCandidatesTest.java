@@ -99,4 +99,48 @@ class OneOnOneCounterpartCandidatesTest {
         assertEquals(List.of(11L, 12L, 13L), candidates.stream().map(c -> c.userId()).toList());
         assertEquals(List.of("営業", "HR", "マネージャー"), candidates.stream().map(c -> c.role()).toList());
     }
+
+    /** #1597: 管理側の登録は、自分の閲覧範囲の要員だけ。営業は自分が相手の時だけ。 */
+    @Test
+    void 管理側の登録は範囲外の要員と他人名義の営業を拒否する() {
+        OneOnOneRequestServiceImpl service = new OneOnOneRequestServiceImpl(oneOnOneMapper, engineerMapper,
+                sysUserMapper, userOrganizationMapper, accountLinkService, engineerSalesService,
+                organizationScopeService, authorizationService, documentService, new ObjectMapper(),
+                Clock.fixed(Instant.parse("2026-12-13T03:00:00Z"), ZoneId.of("Asia/Tokyo")));
+        List<java.time.LocalDate> dates = List.of(java.time.LocalDate.of(2026, 12, 20));
+        try {
+            login(13L, "マネージャー");
+            when(organizationScopeService.hasFullAccess()).thenReturn(false);
+            when(organizationScopeService.allowedEngineerIds(any())).thenReturn(java.util.Set.of(42L));
+            assertEquals(404, org.junit.jupiter.api.Assertions.assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.createByManagement(43L, 13L, dates)).getCode());
+            assertEquals(404, org.junit.jupiter.api.Assertions.assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.counterpartCandidatesForManagement(43L)).getCode());
+
+            login(11L, "営業");
+            EngineerSales assignment = new EngineerSales();
+            assignment.setEngineerId(42L);
+            assignment.setSalesUserId(11L);
+            when(engineerSalesService.list(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class)))
+                    .thenReturn(List.of(assignment));
+            when(engineerMapper.selectById(42L)).thenReturn(new Engineer());
+            assertEquals("error.oneOnOne.notCounterpart", org.junit.jupiter.api.Assertions.assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.createByManagement(42L, 12L, dates)).getMessageKey());
+            org.mockito.Mockito.verify(oneOnOneMapper, org.mockito.Mockito.never())
+                    .insert(any(com.ses.entity.OneOnOneRequest.class));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private void login(Long id, String role) {
+        com.ses.config.LoginUser principal = new com.ses.config.LoginUser(user(id, "利用者", role),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role)), "default");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        principal, null, principal.getAuthorities()));
+    }
 }

@@ -112,10 +112,10 @@
 - 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎは段8（未実装）。決算後の BS/PL 比較は #1576。
 
 
-## 9. 段 4 設計追記（V292〜V293、#1575 / #1576）
+## 9. 段 4 設計追記（V293〜V294、#1575 / #1576）
 
-### AC-11 固定資産・前払費用・繰延資産（`#1575`、V292）
-- `V292__gl_fixed_assets_and_deferrals.sql`:
+### AC-11 固定資産・前払費用・繰延資産（`#1575`、V293）
+- `V293__gl_fixed_assets_and_deferrals.sql`:
   - `m_gl_setting.depreciation_posting_frequency`（`YEAR_END` 既定 / `MONTHLY`）。
   - `m_gl_depreciation_rate`: 耐用年数省令 別表第八・別表第十の全99行（2〜100年）。
   - `t_fixed_asset` / `t_fixed_asset_depreciation`（`uk_fa_depr_once`: `tenant_id, fixed_asset_id, period_id, run_scope, target_month_key`）。
@@ -125,8 +125,8 @@
 - 計算部品 `GlDepreciationCalculator`: DB 非依存・`BigDecimal` 専用。
 - API: `/api/general-ledger/fixed-assets/**`（既存根 `general-ledger.*` を共用）。画面: `/general-ledger/fixed-assets`。
 
-### AC-12 決算整理・決算書・消費税集計・繰越（`#1576`、V293）
-- `V293__gl_year_end_closing.sql`:
+### AC-12 決算整理・決算書・消費税集計・繰越（`#1576`、V294）
+- `V294__gl_year_end_closing.sql`:
   - `m_gl_setting.outsourcing_display_section`（`COST_OF_SALES` 既定 / `SGA`）。変更時に `5110 外注費` の表示区分を同期。
   - `t_gl_statement`: **追記専用**（`AppendOnlyMapper` + `trg_gl_statement_no_update` / `trg_gl_statement_no_delete`。trigger 総数 81 → 83）。
   - `t_gl_statement_note`: 個別注記表の編集内容。

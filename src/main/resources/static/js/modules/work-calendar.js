@@ -246,6 +246,8 @@
         var token = ++scopeRequest;
         var target = $('#createScopeTarget').empty();
         $('#createScopeTargetColumn').toggleClass('d-none', scope === 'COMPANY');
+        // 全社の表だけでは勤怠・休暇に使えないことを、作る時点で知らせる（#1602）。
+        $('#createScopeCompanyHint').toggleClass('d-none', scope !== 'COMPANY');
         var urls = {
             LEGAL_ENTITY: '/api/autocomplete/legal-entities',
             ORGANIZATION: '/api/autocomplete/organizations',

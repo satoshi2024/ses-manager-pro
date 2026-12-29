@@ -32,6 +32,11 @@ public class LegalEntityContextService {
     /** 同じ状態を画面が見分けるための {@code X-SES-Error-Code} の値。 */
     public static final String NOT_ASSIGNED_CODE = "LEGAL_ENTITY_NOT_ASSIGNED";
 
+    /** 利用者がどの組織にも所属していない（所属の登録漏れ）ことを示す文言キー（#1589）。 */
+    public static final String NOT_AFFILIATED_KEY = "error.legalEntity.userNotAffiliated";
+    /** 同じ状態を画面が見分けるための {@code X-SES-Error-Code} の値。 */
+    public static final String NOT_AFFILIATED_CODE = "USER_ORGANIZATION_NOT_ASSIGNED";
+
     private final Clock clock;
     private final AttendanceScopeMapper attendanceScopeMapper;
     private final AccountingTimezoneResolver timezoneResolver;
@@ -127,7 +132,31 @@ public class LegalEntityContextService {
         List<Long> ids = "管理者".equals(role)
                 ? attendanceScopeMapper.selectAllLegalEntityIds()
                 : attendanceScopeMapper.selectLegalEntityIdsByUser(userId, asOf);
+        if (!"管理者".equals(role) && (ids == null || ids.stream().noneMatch(Objects::nonNull))
+                && attendanceScopeMapper.isUserWithoutOrganization(userId, asOf)) {
+            // #1589: 組織に法人があっても、本人の所属が無ければ法人は決まらない。
+            // 「組織に法人が無い」と伝えると管理者が別の設定を直してしまうため、原因を分ける。
+            throw BusinessException.of(403, NOT_AFFILIATED_KEY);
+        }
         return requireUniqueLegalEntity(ids);
+    }
+
+    /** 導入時の設定漏れ（法人の未割当・所属の未登録）で法人が決まらなかったことを表すキーか。 */
+    public static boolean isSetupMissing(String messageKey) {
+        return NOT_ASSIGNED_KEY.equals(messageKey) || NOT_AFFILIATED_KEY.equals(messageKey);
+    }
+
+    /**
+     * 新規登録の画面を開いた時点で知らせる、足りない設定の文言キー（#1589）。設定が足りていれば null。
+     * 設定漏れ以外の理由の失敗は、画面の表示を妨げないよう null にする（保存時の判定は変わらない）。
+     */
+    public String missingSetupNoticeKey() {
+        try {
+            requireCurrentLegalEntityId();
+            return null;
+        } catch (BusinessException e) {
+            return isSetupMissing(e.getMessageKey()) ? e.getMessageKey() : null;
+        }
     }
 
     private Long requireUniqueLegalEntity(List<Long> ids) {

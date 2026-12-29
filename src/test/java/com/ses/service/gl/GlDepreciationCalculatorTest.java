@@ -29,9 +29,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class GlDepreciationCalculatorTest {
 
-    private static Map<Integer, GlDepreciationRate> loadRatesFromV292() throws Exception {
+    private static Map<Integer, GlDepreciationRate> loadRatesFromV293() throws Exception {
         String sql = Files.readString(
-                Path.of("src/main/resources/db/migration/V292__gl_fixed_assets_and_deferrals.sql"),
+                Path.of("src/main/resources/db/migration/V293__gl_fixed_assets_and_deferrals.sql"),
                 StandardCharsets.UTF_8);
         Pattern p = Pattern.compile(
                 "\\(\\s*(\\d+)\\s*,\\s*([0-9.]+)\\s*,\\s*([0-9.]+)\\s*,\\s*(NULL|[0-9.]+)\\s*,\\s*(NULL|[0-9.]+)\\s*\\)");
@@ -51,8 +51,8 @@ class GlDepreciationCalculatorTest {
     }
 
     @Test
-    void 償却率表V292は2年から100年の全99行を持ちeGov原文主要値と一致する() throws Exception {
-        Map<Integer, GlDepreciationRate> rates = loadRatesFromV292();
+    void 償却率表V293は2年から100年の全99行を持ちeGov原文主要値と一致する() throws Exception {
+        Map<Integer, GlDepreciationRate> rates = loadRatesFromV293();
         assertThat(rates).hasSize(99);
         for (int y = 2; y <= 100; y++) {
             assertThat(rates).containsKey(y);
@@ -99,7 +99,7 @@ class GlDepreciationCalculatorTest {
 
     @Test
     void 耐用年数2年から20年の定額法と200パーセント定率法で備忘1円と0円に着地する() throws Exception {
-        Map<Integer, GlDepreciationRate> rates = loadRatesFromV292();
+        Map<Integer, GlDepreciationRate> rates = loadRatesFromV293();
         BigDecimal cost = new BigDecimal("1000000");
 
         for (int life = 2; life <= 20; life++) {
@@ -162,7 +162,7 @@ class GlDepreciationCalculatorTest {
 
     @Test
     void 国税庁No5410の200パーセント定率法100万円10年例と改定償却率切替が一致する() throws Exception {
-        GlDepreciationRate rate10 = loadRatesFromV292().get(10);
+        GlDepreciationRate rate10 = loadRatesFromV293().get(10);
         BigDecimal cost = new BigDecimal("1000000");
         BigDecimal[] expectedDepr = {
                 bd("200000"), bd("160000"), bd("128000"), bd("102400"), bd("81920"),
@@ -250,7 +250,7 @@ class GlDepreciationCalculatorTest {
                 LocalDate.of(2026, 7, 15), LocalDate.of(2026, 9, 30))).isEqualTo(3);
 
         // 期中供用（12か月期で10/15〜12/31 -> 3か月）
-        GlDepreciationRate rate4 = loadRatesFromV292().get(4);
+        GlDepreciationRate rate4 = loadRatesFromV293().get(4);
         CalculationResult mid = GlDepreciationCalculator.calculatePeriodDepreciation(
                 new CalculationInput("TANGIBLE", "NORMAL", "DECLINING_BALANCE_200",
                         bd("400000"), bd("400000"), null, false, 0, 4, null, BigDecimal.ONE,

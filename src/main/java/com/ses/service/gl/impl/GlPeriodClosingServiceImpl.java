@@ -328,8 +328,14 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             };
         }
 
-        // 低2: 例外理由を先頭に配置し、500文字超の場合は切り捨てずエラーにする
-        String eventReason = buildCombinedCloseReason(request.getReason(), arOverride);
+        // 低2・第4回低1: 例外理由（業務売掛差額を含む）を先頭に配置し、500文字超の場合は切り捨てずエラーにする
+        BigDecimal arDiff = check.getBlockers().stream()
+                .filter(b -> "BUSINESS_AR_MISMATCH".equals(b.getCode()))
+                .map(CheckItem::getAmount)
+                .filter(java.util.Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        String eventReason = buildCombinedCloseReason(request.getReason(), arOverride, arDiff);
 
         String fromStatus = locked.getStatus();
         locked.setStatus("CLOSED");
@@ -345,10 +351,11 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         return locked;
     }
 
-    private static String buildCombinedCloseReason(String baseReason, String arOverride) {
+    private static String buildCombinedCloseReason(String baseReason, String arOverride, BigDecimal arDiff) {
         List<String> parts = new ArrayList<>();
         if (arOverride != null) {
-            parts.add("業務売掛差例外: " + arOverride);
+            String diffSuffix = arDiff == null ? "" : "(差額 ¥" + String.format("%,d", arDiff.longValue()) + ")";
+            parts.add("業務売掛差例外" + diffSuffix + ": " + arOverride);
         }
         String base = blankToNull(baseReason);
         if (base != null) {

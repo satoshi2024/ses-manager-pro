@@ -236,6 +236,34 @@ SES.lifecycle = {
         }
         const modal = new bootstrap.Modal(document.getElementById('createCaseModal'));
         modal.show();
+        this.checkCreateTemplate();
+    },
+
+    // 有効なテンプレートが無い種別は、入力し終える前に知らせて起票を止める（#1597）。
+    // 取得できない時は止めない（起票時にサーバーが同じ条件で判定する）。
+    checkCreateTemplate: async function() {
+        const type = document.getElementById('createLifecycleType');
+        const date = document.getElementById('createAnchorDate');
+        const notice = document.getElementById('createNoTemplateNotice');
+        if (!type || !date || !notice) return;
+        if (!type.dataset.templateCheck) {
+            type.dataset.templateCheck = 'true';
+            [type, date].forEach(el => el.addEventListener('change', () => this.checkCreateTemplate()));
+        }
+        const sequence = this._templateCheckSequence = (this._templateCheckSequence || 0) + 1;
+        let missing = false;
+        try {
+            const templates = await SES.api.get('/api/lifecycle/templates', { templateType: type.value, status: 'ACTIVE' });
+            const anchor = date.value;
+            missing = !(templates || []).some(item => !anchor
+                || (item.validFrom <= anchor && (!item.validTo || item.validTo >= anchor)));
+        } catch (e) {
+            console.error(e);
+        }
+        if (sequence !== this._templateCheckSequence) return;
+        notice.classList.toggle('d-none', !missing);
+        const submit = document.querySelector('#createCaseForm button[type="submit"]');
+        if (submit) submit.disabled = missing;
     },
 
     submitCreateCase: async function() {

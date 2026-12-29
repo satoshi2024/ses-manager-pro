@@ -334,6 +334,8 @@ class Issues1488To1500H2Test {
     @Test
     void 健康の保存年数は古い版や版なしでの更新を409で断る_1495() {
         // 初期行を登録し（version=0）、同じ版で先に保存された後に古い版／版なしで更新すると409になる。
+        // 権限グループが残った状態でschemaが流れると初期行が先に入るため、無い状態にそろえる。
+        jdbc.update("DELETE FROM t_health_retention_setting WHERE tenant_id = 'default' AND record_kind = 'ACCESS_LOG'");
         HealthRetentionSetting seed = new HealthRetentionSetting();
         seed.setRecordKind("ACCESS_LOG");
         seed.setRetentionYears(5);

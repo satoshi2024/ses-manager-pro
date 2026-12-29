@@ -26,6 +26,17 @@ public class DashboardApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.AuthorizationService authorizationService;
 
+    /** 初期設定のチェックリスト（#1602）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SetupChecklistService setupChecklistService;
+
+    /** 運用を始める前に要る設定の不足（管理者だけ）。 */
+    @GetMapping("/setup-checklist")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('管理者')")
+    public ApiResult<List<com.ses.dto.dashboard.SetupChecklistItemDto>> getSetupChecklist() {
+        return ApiResult.success(setupChecklistService == null ? List.of() : setupChecklistService.list());
+    }
+
     @GetMapping("/summary")
     public ApiResult<DashboardSummaryDto> getSummary(
             @RequestParam(required = false) Integer year) {

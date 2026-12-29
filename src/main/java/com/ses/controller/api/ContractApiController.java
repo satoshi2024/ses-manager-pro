@@ -44,6 +44,9 @@ public class ContractApiController {
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.compliance.LimitationDateService limitationDateService;
+    /** 状態変更の申請の状況（#1595）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.ContractStatusRequestQuery contractStatusRequestQuery;
 
     /**
      * 契約一覧取得
@@ -89,6 +92,12 @@ public class ContractApiController {
                 contractNo, endDateFrom, endDateTo, salesUserId, salesUnassigned, periodFrom, periodTo, allowedIds, tenantId);
         if (!authorizationService.isAllowed(authentication, "contract.cost.view")) {
             result.getRecords().forEach(row -> row.setCostPrice(null));
+        }
+        if (contractStatusRequestQuery != null) {
+            java.util.Map<Long, com.ses.dto.contract.ContractStatusRequestDto> requests =
+                    contractStatusRequestQuery.latest(result.getRecords().stream()
+                            .map(ContractListDto::getId).toList(), tenantId);
+            result.getRecords().forEach(row -> row.setStatusRequest(requests.get(row.getId())));
         }
         return ApiResult.success(result);
     }
@@ -162,6 +171,9 @@ public class ContractApiController {
         ContractDetailDto dto = new ContractDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(c, dto);
         dto.setCanViewCost(canViewCost);
+        if (contractStatusRequestQuery != null) {
+            dto.setStatusRequest(contractStatusRequestQuery.latest(java.util.List.of(c.getId()), tenantId).get(c.getId()));
+        }
         // #1236: 現在の要員の表示名・退社済み印。tenant境界の中でだけ解決し、
         // 他tenantの要員名は返さない（見つからなければ名前なし＝画面は削除済み表示）。
         if (c.getEngineerId() != null) {

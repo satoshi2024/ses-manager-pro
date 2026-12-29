@@ -384,6 +384,16 @@
         }).then(result => result.isConfirmed);
     }
 
+    // 取消は元に戻せないので、実行の前に確かめる（#1592）。ほかの操作はそのまま進める。
+    function confirmCancel(action) {
+        if (action !== 'cancel') return Promise.resolve(true);
+        return Swal.fire({
+            icon: 'warning', title: t('interview.cancelConfirmTitle'), text: t('interview.cancelConfirmText'),
+            showCancelButton: true, confirmButtonColor: '#dc3545',
+            confirmButtonText: t('interview.cancelConfirmButton'), cancelButtonText: t('interview.cancelConfirmBack')
+        }).then(result => result.isConfirmed);
+    }
+
     // 通信中はボタンを止めて二重登録を防ぐ（#1332・#1474）。
     // 送信は関数で受け取り、ボタンを止めた後にだけ始める。Promiseを先に作ると
     // 止める前に送信が始まり、二度押しの2通目を止められない。
@@ -460,6 +470,7 @@
             btn.classList.toggle('d-none', !allowedActions.includes(btn.dataset.action)));
         showResigned(r);
         showWarnings(r.warnings);
+        showMailNotice(r);
         loadSlots();
         loadMailHistory();
         snapshotForm();
@@ -490,6 +501,7 @@
         preview.classList.add('d-none');
         document.getElementById('interview-mail-history').innerHTML = '';
         showWarnings([]);
+        showMailNotice(null);
         document.getElementById('interview-detail-actions').classList.add('d-none');
         byId('iv-modal-title').textContent = t('interview.register');
         byId('iv-status-badge').classList.add('d-none');
@@ -536,6 +548,21 @@
         CHANGE: 'emailTemplate.type.interviewChange',
         CANCEL: 'emailTemplate.type.interviewCancel'
     };
+
+    // 参加者・場所が未入力のことは、送信内容の確認や送信より前に知らせる（#1592）。
+    // 文面に使うのは保存済みの内容なので、保存済みの値で判定する。
+    function showMailNotice(r) {
+        const box = byId('iv-mail-notice');
+        const lines = [];
+        if (r) {
+            const participants = r.participants || [];
+            if (!participants.length) lines.push(t('interview.mailNotice.noParticipants'));
+            else if (!participants.some(p => p.email && p.email.includes('@'))) lines.push(t('interview.mailNotice.noEmail'));
+            if (!(r.locationText || '').trim() && !(r.meetingUrl || '').trim()) lines.push(t('interview.mailNotice.noLocation'));
+        }
+        box.innerHTML = lines.map(line => `<div>${esc(line)}</div>`).join('');
+        box.classList.toggle('d-none', !lines.length);
+    }
 
     function mailBody(kind, participantIds) {
         return {
@@ -645,7 +672,7 @@
                 // 未保存の変更として確かめる（黙って消さない。#1347）。
                 const exclude = action === 'reschedule' ? ['startAt', 'endAt']
                     : action === 'complete' ? ['resultMemo'] : [];
-                confirmDiscardIfDirty(exclude).then(ok => {
+                confirmDiscardIfDirty(exclude).then(ok => ok && confirmCancel(action)).then(ok => {
                     if (!ok) return;
                     const body = action === 'reschedule'
                         ? { startAt: document.getElementById('iv-start').value,

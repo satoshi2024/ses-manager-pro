@@ -154,6 +154,7 @@
                 </div>
                 <form id="createCaseForm" onsubmit="event.preventDefault(); SES.lifecycle.submitCreateCase();">
                     <div class="modal-body">
+                        <div class="alert alert-warning small d-none" id="createNoTemplateNotice" role="alert" th:text="#{lifecycle.create.noTemplate}">この種別の有効なテンプレートが無いため、起票できません</div>
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label text-light required" for="createEngineerId"><th:block th:text="#{lifecycle.engineer}">対象要員</th:block> <span class="text-danger">*</span></label>

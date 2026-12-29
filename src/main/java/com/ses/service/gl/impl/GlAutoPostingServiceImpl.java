@@ -1381,6 +1381,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT_TRANSFER, req.getSourceEvent()).isEmpty()) {
             return PostOutcome.skipped("ALREADY_POSTED", "この入金振替は仕訳計上済みです");
         }
+        assertNoUnresolvedPriorSplit(req, paymentId);
         // 元の入金仕訳が存在しない（開始日前など）場合は振替仕訳・分割仕訳を作らない
         List<GlEntry> origPayments = entryService.findActiveEntriesBySourceEvent(
                 req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT, "PAYMENT:" + paymentId);
@@ -1507,6 +1508,46 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 req.getTenantId(), req.getLegalEntityId(), txDate, "NORMAL", summary,
                 SRC_INVOICE_PAYMENT_TRANSFER, newInvoiceId, req.getSourceEvent(), 0, null, lines, req.getCreatedBy(), null));
         return PostOutcome.posted(entry.getId(), txDate);
+    }
+
+    /**
+     * 同じ入金の前の一部振替が未処理なら止める（#1584）。
+     * 一部振替の残額（remainderPaymentId）の仕訳はその依頼でしか作られないため、飛ばして後の振替を計上すると
+     * 残額の入金が会計から抜ける。前の全額振替は残額を持たず、後の分割計上で置き換わるため対象外。
+     */
+    private void assertNoUnresolvedPriorSplit(GlPostingRequest req, long paymentId) {
+        String prefix = "XFER:" + paymentId + ":";
+        List<GlPostingRequest> priors = requestMapper.selectList(new LambdaQueryWrapper<GlPostingRequest>()
+                .eq(GlPostingRequest::getTenantId, req.getTenantId())
+                .eq(GlPostingRequest::getSourceType, SRC_INVOICE_PAYMENT_TRANSFER)
+                .likeRight(GlPostingRequest::getSourceEvent, prefix)
+                .in(GlPostingRequest::getStatus, "PENDING", "PROCESSING", "STOPPED")
+                .lt(GlPostingRequest::getId, req.getId())
+                .orderByAsc(GlPostingRequest::getId));
+        if (priors == null) {
+            return;
+        }
+        for (GlPostingRequest prior : priors) {
+            if (prior.getSourceEvent() != null && prior.getSourceEvent().startsWith(prefix)
+                    && isPartialTransferPayload(prior.getPayloadJson())) {
+                throw new PostingStopException("PRIOR_TRANSFER_UNRESOLVED",
+                        "同じ入金の前の一部振替（依頼 #" + prior.getId()
+                                + "）が未処理です。先にその依頼を再実行してから、この依頼を再実行してください");
+            }
+        }
+    }
+
+    /** 残額の入金行を持つ一部振替の依頼か。読めない内容は安全側（一部振替）とみなす。 */
+    private boolean isPartialTransferPayload(String payloadJson) {
+        if (payloadJson == null || payloadJson.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(payloadJson);
+            return node.path("isPartial").asBoolean(false) && node.path("remainderPaymentId").asLong(0) > 0;
+        } catch (Exception ex) {
+            return true;
+        }
     }
 
     private PostOutcome reverseInvoicePayment(GlPostingRequest req) {

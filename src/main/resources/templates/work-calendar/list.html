@@ -90,6 +90,7 @@
                             <option value="ORGANIZATION" th:text="#{workCalendar.scope.organization}">組織</option>
                             <option value="ENGINEER" th:text="#{workCalendar.scope.engineer}">個人</option>
                         </select>
+                        <div class="form-text d-none" id="createScopeCompanyHint" th:text="#{workCalendar.create.companyHint}">全社の表は勤怠・休暇の計算に使いません</div>
                     </div>
                     <div class="col-md-8" id="createScopeTargetColumn">
                         <label for="createScopeTarget" class="form-label" th:text="#{workCalendar.scopeTarget}">対象</label>

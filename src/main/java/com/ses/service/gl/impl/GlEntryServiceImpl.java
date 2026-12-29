@@ -497,6 +497,12 @@ public class GlEntryServiceImpl implements GlEntryService {
         if (entryMapper.findReversalId(tenantId, entryId) != null) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
+        // 第4回中1: 消費税精算・法人税等の取消は元の月が開いている時のみ許可（翌期への取消漏れ防止）
+        if (original.getSourceType() != null
+                && YEAR_END_REVERSIBLE_SOURCES.contains(original.getSourceType())
+                && !periodClosingService.isMonthOpen(tenantId, entityId, original.getTransactionDate())) {
+            throw BusinessException.of(409, "error.gl.entry.yearEndReverseRequiresOpenMonth");
+        }
         GlEntry reversal = createReversalInternal(tenantId, entityId, original,
                 request.getReversalDate(), request.getReason().trim(),
                 "MANUAL", null, null, scopeService.currentUserId(), scopeService.currentUserName());

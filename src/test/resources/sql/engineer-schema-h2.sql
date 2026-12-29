@@ -55,6 +55,8 @@ CREATE TABLE m_customer (
   basic_contract_name VARCHAR(200),
   basic_contract_date DATE,
   related_dispatch_client_flag TINYINT NOT NULL DEFAULT 0,
+  -- V292（#1599）: 登録者
+  created_by        BIGINT,
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag      TINYINT DEFAULT 0,
@@ -6130,7 +6132,7 @@ CREATE TABLE IF NOT EXISTS t_gl_freee_diff_reason (
     UNIQUE (tenant_id, legal_entity_id, target_month, target_type, target_key)
 );
 
--- V292（#1575）: 固定資産台帳・償却率表・前払費用・繰延資産
+-- V293（#1575）: 固定資産台帳・償却率表・前払費用・繰延資産
 CREATE TABLE IF NOT EXISTS m_gl_depreciation_rate (
     useful_life          INT          PRIMARY KEY,
     sl_rate              DECIMAL(6,3) NOT NULL,
@@ -6349,7 +6351,7 @@ CREATE TABLE IF NOT EXISTS t_deferral_schedule_line (
     UNIQUE (schedule_id, work_month)
 );
 
--- V293（#1576）: 決算書スナップショット（追記専用）・個別注記表・繰越管理
+-- V294（#1576）: 決算書スナップショット（追記専用）・個別注記表・繰越管理
 CREATE TABLE IF NOT EXISTS t_gl_statement (
     id                          BIGINT        AUTO_INCREMENT PRIMARY KEY,
     tenant_id                   VARCHAR(100)  NOT NULL,
