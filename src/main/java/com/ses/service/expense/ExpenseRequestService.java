@@ -110,7 +110,7 @@ public interface ExpenseRequestService {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0, false,
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -123,7 +123,7 @@ public interface ExpenseRequestService {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0, false,
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
     }
 
