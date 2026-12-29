@@ -38,12 +38,14 @@ CREATE TABLE t_gl_freee_trial_snapshot (
     source            VARCHAR(20)  NOT NULL COMMENT 'API / CSV',
     up_to_date        TINYINT      NOT NULL DEFAULT 1 COMMENT 'freee 集計が最新か（CSV取込は1）',
     up_to_date_reasons VARCHAR(1000) NULL COMMENT 'up_to_date=false の理由（code: message を連結）',
+    included_report_types VARCHAR(10)  NULL COMMENT 'この取込が対象にした区分（BS / PL / BS,PL。NULL時はAPIなら両方・CSVなら行のある区分）',
     freee_company_id  BIGINT       NULL COMMENT 'freee 事業所ID（API取込時）',
     fetched_at        DATETIME(3)  NOT NULL COMMENT '取込日時（後で freee 側が直されたときに分かるよう残す）',
     fetched_by        BIGINT       NULL COMMENT '取込実行者',
     created_at        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '作成日時',
     INDEX idx_gl_freee_trial_snap (tenant_id, legal_entity_id, target_month, fetched_at),
-    CONSTRAINT chk_gl_freee_trial_source CHECK (source IN ('API', 'CSV'))
+    CONSTRAINT chk_gl_freee_trial_source CHECK (source IN ('API', 'CSV')),
+    CONSTRAINT chk_gl_freee_trial_included CHECK (included_report_types IS NULL OR included_report_types IN ('BS', 'PL', 'BS,PL'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='freee 試算表の取込スナップショット（月ごと・取込のたびに追記）';
 

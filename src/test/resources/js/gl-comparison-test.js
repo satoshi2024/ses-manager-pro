@@ -72,9 +72,10 @@ function view(rowA, rowB) {
     status: 'DIFF', unexplainedDiffCount: 2, canAgree: false, agreedAt: null,
     snapshotImported: true, snapshotSource: 'CSV',
     snapshotFetchedAt: '2026-09-01T00:00:00', upToDate: true, upToDateReasons: null,
+    bothTypesImported: true,
     snapshotTypes: [
-      { reportType: 'BS', source: 'CSV', fetchedAt: '2026-09-01T00:00:00', upToDate: true, carried: false },
-      { reportType: 'PL', source: 'API', fetchedAt: '2026-08-20T00:00:00', upToDate: true, carried: true }
+      { reportType: 'BS', source: 'CSV', fetchedAt: '2026-09-01T00:00:00', upToDate: true, carried: false, rowCount: 1 },
+      { reportType: 'PL', source: 'API', fetchedAt: '2026-08-20T00:00:00', upToDate: true, carried: true, rowCount: 1 }
     ],
     unmappedAccounts: [{
       freeeAccountName: '未対応科目', freeeAccountItemId: 999, reportType: 'BS', freee: amounts
@@ -123,6 +124,19 @@ const GL = {
     if (path === '/api/general-ledger/comparison/import-journal-csv') {
       const v = JSON.parse(JSON.stringify(currentView));
       v.journal.excludedOutOfMonthCount = 3;
+      return chain(Promise.resolve(v));
+    }
+    if (path === '/api/general-ledger/comparison/import-trial-empty') {
+      const v = JSON.parse(JSON.stringify(currentView));
+      v.bothTypesImported = true;
+      v.snapshotTypes = [
+        v.snapshotTypes[0],
+        {
+          reportType: options.json.reportType, source: 'CSV',
+          fetchedAt: '2026-09-02T00:00:00', upToDate: true, carried: false, rowCount: 0
+        }
+      ];
+      currentView = v;
       return chain(Promise.resolve(v));
     }
     if (path.startsWith('/api/general-ledger/comparison?')) {
@@ -253,13 +267,28 @@ function fakeCell(targetKey, code, memo) {
   assert(element('#cmpAccountLines').html().includes('この科目のfreee明細'),
     '取込後に科目明細が消えた');
 
-  // 組A連携3: 欠けた区分は未取込と出す
+  // 組A連携3: 欠けた区分は未取込と出し、BS/PL揃うまで未完了の文言と「0件として記録」ボタンを出す
   currentView = JSON.parse(JSON.stringify(currentView));
+  currentView.bothTypesImported = false;
   currentView.snapshotTypes = [currentView.snapshotTypes[0]];
   element('#cmpReload').handlers.click();
   await settle();
-  assert(element('#cmpSnapshotInfo').html().includes('PL: 未取込'),
-    element('#cmpSnapshotInfo').html());
+  const incompleteHtml = element('#cmpSnapshotInfo').html();
+  assert(incompleteHtml.includes('PL: 未取込'), incompleteHtml);
+  assert(incompleteHtml.includes('BSとPLの両方がそろうまで比較は未完了です'), incompleteHtml);
+  assert(incompleteHtml.includes('data-report-type="PL"'), incompleteHtml);
+
+  // 「0件として記録」を押すと import-trial-empty を呼び、0件と表示される
+  const emptyButton = { __jq: { data: k => (k === 'report-type' ? 'PL' : undefined) } };
+  delegated['click .cmp-record-empty'].call(emptyButton);
+  await settle();
+  const emptyCalls = apiCalls.filter(c => c.path === '/api/general-ledger/comparison/import-trial-empty');
+  assert.strictEqual(emptyCalls.length, 1);
+  assert.strictEqual(emptyCalls[0].options.json.legalEntityId, 1);
+  assert.strictEqual(emptyCalls[0].options.json.targetMonth, '2026-08');
+  assert.strictEqual(emptyCalls[0].options.json.reportType, 'PL');
+  const emptyHtml = element('#cmpSnapshotInfo').html();
+  assert(emptyHtml.includes('PL: CSV / 2026-09-02 00:00:00 / 0件'), emptyHtml);
 
   // 15: 選択すれば保存できる
   element('#cmpMapAccount').val('22');

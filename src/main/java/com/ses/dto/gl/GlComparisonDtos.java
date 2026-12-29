@@ -50,6 +50,15 @@ public final class GlComparisonDtos {
     }
 
     @Data
+    public static class EmptyTrialRequest {
+        private Long legalEntityId;
+        @NotBlank(message = "error.gl.validation.targetMonthRequired")
+        private String targetMonth;
+        @NotBlank(message = "error.gl.validation.reportTypeRequired")
+        private String reportType;
+    }
+
+    @Data
     public static class ReasonSaveRequest {
         private Long legalEntityId;
         @NotBlank(message = "error.gl.validation.targetMonthRequired")
@@ -163,6 +172,8 @@ public final class GlComparisonDtos {
         private boolean upToDate;
         /** 最新の取込ではなく、前の取込から引き継いだ区分か。 */
         private boolean carried;
+        /** この区分で取り込まれた科目行数（0件として記録した場合やfreeeが0行を返した場合は0）。 */
+        private int rowCount;
     }
 
     @Data
@@ -176,6 +187,8 @@ public final class GlComparisonDtos {
         private LocalDateTime snapshotFetchedAt;
         private Boolean upToDate;
         private String upToDateReasons;
+        /** BS と PL の両方の区分がそろっているか。そろうまでは INCOMPLETE とし一致を記録できない。 */
+        private boolean bothTypesImported;
         /** 区分（BS / PL）ごとの取込日時・引き継ぎかどうか。取り込んだ区分だけ入る。 */
         private List<SnapshotTypeView> snapshotTypes;
         private List<ComparisonRow> rows;

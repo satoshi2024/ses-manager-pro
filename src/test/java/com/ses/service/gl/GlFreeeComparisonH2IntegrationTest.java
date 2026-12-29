@@ -173,8 +173,19 @@ class GlFreeeComparisonH2IntegrationTest {
                 BS,401,仮受消費税等,0,0,10000,10000
                 """;
         ComparisonView bsOnly = importTrial(bsCsv);
-        // PL未取込の間は売上高に差が出る
-        assertThat(bsOnly.getStatus()).isEqualTo("DIFF");
+        // PL未取込の間は、差の有無にかかわらず比較未完了とし一致を記録できない
+        assertThat(bsOnly.getStatus()).isEqualTo("INCOMPLETE");
+        assertThat(bsOnly.isBothTypesImported()).isFalse();
+        assertThat(bsOnly.isCanAgree()).isFalse();
+        // PL側の差に理由を付けても、PLが未取込のあいだは一致にできない
+        comparisonService.saveReason(reason("ACCOUNT", String.valueOf(accounts.get("4110").getId()),
+                "FREEE_MISSING", "PL未取込確認中"));
+        ComparisonView bsOnlyReasoned = comparisonService.getComparison(ENTITY_A, MONTH);
+        assertThat(bsOnlyReasoned.getStatus()).isEqualTo("INCOMPLETE");
+        assertThat(bsOnlyReasoned.isCanAgree()).isFalse();
+        assertThatThrownBy(() -> comparisonService.agree(ENTITY_A, MONTH))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannotAgree");
 
         String plCsv = """
                 区分,勘定科目ID,勘定科目名,期首残高,借方金額,貸方金額,期末残高
@@ -182,6 +193,7 @@ class GlFreeeComparisonH2IntegrationTest {
                 """;
         ComparisonView both = importTrial(plCsv);
         assertThat(both.getStatus()).isEqualTo("NO_DIFF");
+        assertThat(both.isBothTypesImported()).isTrue();
         assertThat(both.isCanAgree()).isTrue();
     }
 
@@ -545,6 +557,126 @@ class GlFreeeComparisonH2IntegrationTest {
         assertThat(bs.getFetchedAt()).isEqualTo(java.time.LocalDateTime.of(2026, 9, 1, 10, 0));
         assertThat(pl.isCarried()).isFalse();
         assertThat(pl.getFetchedAt()).isAfter(bs.getFetchedAt());
+    }
+
+    @Test
+    void 最新API取込がup_to_date0かつ0行のとき前の取込で差なしにしない() {
+        ComparisonView initial = importTrial(trialCsv("100000"));
+        assertThat(initial.getStatus()).isEqualTo("NO_DIFF");
+        assertThat(initial.isCanAgree()).isTrue();
+        jdbcTemplate.update("UPDATE t_gl_freee_trial_snapshot SET fetched_at = '2026-09-01 10:00:00' "
+                + "WHERE legal_entity_id = ? AND target_month = ?", ENTITY_A, MONTH);
+
+        // 最新のAPI取込が up_to_date=0 かつ 0行
+        jdbcTemplate.update("INSERT INTO t_gl_freee_trial_snapshot "
+                + "(tenant_id, legal_entity_id, target_month, source, up_to_date, up_to_date_reasons, "
+                + "included_report_types, freee_company_id, fetched_at, fetched_by, created_at) "
+                + "VALUES ('default', ?, ?, 'API', 0, 'depreciation_creating: 償却仕訳作成中', "
+                + "'BS,PL', 99001, '2026-09-02 10:00:00', 9100, '2026-09-02 10:00:00')", ENTITY_A, MONTH);
+
+        ComparisonView view = comparisonService.getComparison(ENTITY_A, MONTH);
+        assertThat(view.getStatus()).isEqualTo("INCOMPLETE");
+        assertThat(view.getUpToDate()).isFalse();
+        assertThat(view.getUpToDateReasons()).contains("depreciation_creating");
+        assertThat(view.isCanAgree()).isFalse();
+        assertThatThrownBy(() -> comparisonService.agree(ENTITY_A, MONTH))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannotAgree");
+
+        // すでに一致済みの月でも、後から up_to_date=0 かつ 0行のAPI取込が入れば「もう一度確認」に戻る
+        jdbcTemplate.update("DELETE FROM t_gl_freee_trial_snapshot "
+                + "WHERE legal_entity_id = ? AND target_month = ? AND source = 'API'", ENTITY_A, MONTH);
+        assertThat(comparisonService.agree(ENTITY_A, MONTH).getStatus()).isEqualTo("AGREED");
+        jdbcTemplate.update("INSERT INTO t_gl_freee_trial_snapshot "
+                + "(tenant_id, legal_entity_id, target_month, source, up_to_date, up_to_date_reasons, "
+                + "included_report_types, freee_company_id, fetched_at, fetched_by, created_at) "
+                + "VALUES ('default', ?, ?, 'API', 0, 'depreciation_creating: 償却仕訳作成中', "
+                + "'BS,PL', 99001, '2026-09-03 10:00:00', 9100, '2026-09-03 10:00:00')", ENTITY_A, MONTH);
+        ComparisonView recheck = comparisonService.getComparison(ENTITY_A, MONTH);
+        assertThat(recheck.getStatus()).isEqualTo("RECHECK");
+        assertThat(recheck.getUpToDate()).isFalse();
+        assertThat(recheck.isCanAgree()).isFalse();
+    }
+
+    @Test
+    void 最新API取込がBS行のみでPL0行のとき前のPL行を引き継がない() {
+        assertThat(importTrial(trialCsv("100000")).getStatus()).isEqualTo("NO_DIFF");
+        jdbcTemplate.update("UPDATE t_gl_freee_trial_snapshot SET fetched_at = '2026-09-01 10:00:00' "
+                + "WHERE legal_entity_id = ? AND target_month = ?", ENTITY_A, MONTH);
+
+        // 最新のAPI取込（up_to_date=1）にBS行だけあり、PL行は0件（freee側でPL仕訳を消した場合など）
+        jdbcTemplate.update("INSERT INTO t_gl_freee_trial_snapshot "
+                + "(tenant_id, legal_entity_id, target_month, source, up_to_date, up_to_date_reasons, "
+                + "included_report_types, freee_company_id, fetched_at, fetched_by, created_at) "
+                + "VALUES ('default', ?, ?, 'API', 1, NULL, 'BS,PL', 99001, '2026-09-02 10:00:00', 9100, '2026-09-02 10:00:00')",
+                ENTITY_A, MONTH);
+        Long apiSnapId = jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM t_gl_freee_trial_snapshot WHERE legal_entity_id = ? AND source = 'API'",
+                Long.class, ENTITY_A);
+        jdbcTemplate.update("INSERT INTO t_gl_freee_trial_row "
+                + "(tenant_id, snapshot_id, report_type, freee_account_item_id, freee_account_name, "
+                + "opening_balance, debit_amount, credit_amount, closing_balance) VALUES "
+                + "('default', ?, 'BS', 101, '普通預金', 1000000, 110000, 0, 1110000),"
+                + "('default', ?, 'BS', 201, '資本金', 1000000, 0, 0, 1000000),"
+                + "('default', ?, 'BS', 401, '仮受消費税等', 0, 0, 10000, 10000)",
+                apiSnapId, apiSnapId, apiSnapId);
+
+        ComparisonView view = comparisonService.getComparison(ENTITY_A, MONTH);
+        assertThat(view.getStatus()).isEqualTo("DIFF");
+        assertThat(view.isCanAgree()).isFalse();
+        assertThat(view.isBothTypesImported()).isTrue();
+        var sales = view.getRows().stream()
+                .filter(r -> "4110".equals(r.getGlAccountCode())).findFirst().orElseThrow();
+        assertThat(sales.getFreee().getClosing()).isEqualByComparingTo("0");
+        assertThat(sales.isHasDiff()).isTrue();
+        var pl = view.getSnapshotTypes().stream()
+                .filter(t -> "PL".equals(t.getReportType())).findFirst().orElseThrow();
+        assertThat(pl.isCarried()).isFalse();
+        assertThat(pl.getRowCount()).isZero();
+    }
+
+    @Test
+    void BSのみ取込では損益が無い月も未完了となりPLを0件記録すると差なしになる() {
+        // 2026-07 は資本金払込のみで損益仕訳が無い
+        String bsJuly = """
+                区分,勘定科目ID,勘定科目名,期首残高,借方金額,貸方金額,期末残高
+                BS,101,普通預金,0,1000000,0,1000000
+                BS,201,資本金,0,0,1000000,1000000
+                """;
+        ComparisonView bsOnly = comparisonService.importTrialFromCsv(ENTITY_A, "2026-07",
+                new ByteArrayInputStream(bsJuly.getBytes(StandardCharsets.UTF_8)));
+        assertThat(bsOnly.getStatus()).isEqualTo("INCOMPLETE");
+        assertThat(bsOnly.isBothTypesImported()).isFalse();
+        assertThat(bsOnly.isCanAgree()).isFalse();
+        assertThatThrownBy(() -> comparisonService.agree(ENTITY_A, "2026-07"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannotAgree");
+
+        ComparisonView withEmptyPl = comparisonService.recordEmptyTrial(ENTITY_A, "2026-07", "PL");
+        assertThat(withEmptyPl.getStatus()).isEqualTo("NO_DIFF");
+        assertThat(withEmptyPl.isBothTypesImported()).isTrue();
+        assertThat(withEmptyPl.isCanAgree()).isTrue();
+        var pl = withEmptyPl.getSnapshotTypes().stream()
+                .filter(t -> "PL".equals(t.getReportType())).findFirst().orElseThrow();
+        assertThat(pl.getRowCount()).isZero();
+        assertThat(pl.isCarried()).isFalse();
+        assertThat(comparisonService.agree(ENTITY_A, "2026-07").getStatus()).isEqualTo("AGREED");
+    }
+
+    @Test
+    void PLを0件として記録すると前のPL行を上書きし不正区分は拒否する() {
+        assertThat(importTrial(trialCsv("100000")).getStatus()).isEqualTo("NO_DIFF");
+        ComparisonView cleared = comparisonService.recordEmptyTrial(ENTITY_A, MONTH, "PL");
+        assertThat(cleared.getStatus()).isEqualTo("DIFF");
+        assertThat(cleared.isCanAgree()).isFalse();
+        var sales = cleared.getRows().stream()
+                .filter(r -> "4110".equals(r.getGlAccountCode())).findFirst().orElseThrow();
+        assertThat(sales.getFreee().getClosing()).isEqualByComparingTo("0");
+        assertThat(sales.isHasDiff()).isTrue();
+
+        assertThatThrownBy(() -> comparisonService.recordEmptyTrial(ENTITY_A, MONTH, "XX"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("reportTypeInvalid");
     }
 
     private ComparisonView importJournal(String csv) {

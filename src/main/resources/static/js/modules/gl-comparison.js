@@ -160,44 +160,61 @@ $(function () {
         $('#cmpAgree').prop('disabled', !view.canAgree);
 
         const info = $('#cmpSnapshotInfo').empty();
+        const snapshotTypes = view.snapshotTypes || [];
+        const hasBoth = view.bothTypesImported !== undefined
+            ? view.bothTypesImported
+            : (snapshotTypes.some(function (st) { return st.reportType === 'BS'; })
+                && snapshotTypes.some(function (st) { return st.reportType === 'PL'; }));
         if (!view.snapshotImported) {
             info.text(t('gl.comparison.snapshotNone', 'この月のfreee試算表はまだ取り込まれていません。'));
         } else {
             let text = t('gl.comparison.snapshot', '取込値') + ': ' + view.snapshotSource + ' / '
                 + String(view.snapshotFetchedAt).replace('T', ' ').slice(0, 19);
-            if (view.upToDate) {
-                text += ' / ' + t('gl.comparison.upToDate', '集計は最新です');
-            } else {
+            if (!view.upToDate) {
                 text += ' / ' + t('gl.comparison.notUpToDate',
                     'freeeの集計が最新ではないため、「差なし」とは判定しません。時間を空けて取り直してください。');
                 if (view.upToDateReasons) text += ' (' + view.upToDateReasons + ')';
+            } else if (!hasBoth) {
+                text += ' / ' + t('gl.comparison.incompleteReportTypes',
+                    'BSとPLの両方がそろうまで比較は未完了です。未取込の区分を取り込むか、行が無い場合は「0件として記録」してください。');
+            } else {
+                text += ' / ' + t('gl.comparison.upToDate', '集計は最新です');
             }
             info.text(text);
         }
-        // 区分（BS / PL）ごとの取込日時。片方だけ取り込み直したとき、
-        // もう片方が前の取込から引き継いだ古い値だと分かるようにする
-        const snapshotTypes = view.snapshotTypes || [];
-        if (view.snapshotImported || snapshotTypes.length > 0) {
-            const typeLines = ['BS', 'PL'].map(function (type) {
-                const label = t(REPORT_TYPE_KEYS[type], type);
-                const found = snapshotTypes.filter(function (st) {
-                    return st.reportType === type;
-                })[0];
-                if (!found) {
-                    return label + ': ' + t('gl.comparison.snapshotTypeNotImported', '未取込');
-                }
-                let line = label + ': ' + found.source + ' / '
+        // 区分（BS / PL）ごとの取込日時・0件記録。片方だけ取り込み直したとき、
+        // もう片方が前の取込から引き継いだ古い値だと分かるようにする。
+        const typeLines = ['BS', 'PL'].map(function (type) {
+            const label = t(REPORT_TYPE_KEYS[type], type);
+            const found = snapshotTypes.filter(function (st) {
+                return st.reportType === type;
+            })[0];
+            let line;
+            if (!found) {
+                line = label + ': ' + t('gl.comparison.snapshotTypeNotImported', '未取込');
+            } else {
+                line = label + ': ' + found.source + ' / '
                     + String(found.fetchedAt).replace('T', ' ').slice(0, 19);
+                if (found.rowCount === 0) {
+                    line += ' / ' + t('gl.comparison.snapshotEmptyRows', '0件');
+                }
+                if (!found.upToDate) {
+                    line += ' / ' + t('gl.comparison.snapshotNotUpToDate', '集計途中');
+                }
                 if (found.carried) {
                     line += ' / ' + t('gl.comparison.snapshotCarried',
                         '引き継いだ区分です（今回の取込より前の値です。取り込み直すと最新になります）');
                 }
-                return line;
-            });
-            info.html(GL.esc(info.text()) + typeLines.map(function (line) {
-                return '<br>' + GL.esc(line);
-            }).join(''));
-        }
+            }
+            const showEmptyBtn = !found || found.rowCount !== 0 || found.carried || !found.upToDate;
+            const btn = showEmptyBtn
+                ? ' <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-2 cmp-record-empty"'
+                    + ' data-report-type="' + type + '">'
+                    + GL.esc(t('gl.comparison.recordEmpty', '0件として記録')) + '</button>'
+                : '';
+            return '<br>' + GL.esc(line) + btn;
+        });
+        info.html(GL.esc(info.text()) + typeLines.join(''));
 
         const unmapped = view.unmappedAccounts || [];
         $('#cmpUnmappedCard').toggleClass('d-none', unmapped.length === 0);
@@ -396,6 +413,14 @@ $(function () {
     $(document).on('change', '.cmp-unmapped-account', function () {
         const u = (view && view.unmappedAccounts || [])[Number($(this).data('index'))];
         if (u) unmappedDrafts[unmappedDraftKey(u)] = $(this).val();
+    });
+
+    $(document).on('click', '.cmp-record-empty', function () {
+        const reportType = $(this).data('report-type');
+        GL.api('/api/general-ledger/comparison/import-trial-empty', {
+            method: 'POST',
+            json: { legalEntityId: entityId, targetMonth: month(), reportType: reportType }
+        }).then(function (data) { return applyView(data); }).then(loadMappings).fail(GL.notifyError);
     });
 
     $(document).on('click', '.cmp-save-reason', function () {

@@ -481,6 +481,9 @@ class GeneralLedgerMySqlTest {
             assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
                     .as(table).isNotNull();
         }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(included_report_types) FROM t_gl_freee_trial_snapshot", Integer.class))
+                .isNotNull();
 
         jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
                 + "VALUES (99201, 'default', ?, 'MySQL架空顧客', 0)", ENTITY_ID);

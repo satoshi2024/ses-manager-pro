@@ -72,9 +72,11 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * freee との月次比較（AC-10 #1574 比較部分）の実装。
@@ -83,9 +85,13 @@ import java.util.Objects;
  * <ul>
  *   <li>freee の集計が最新でない（{@code up_to_date=false}）取込では「差なし」としない。</li>
  *   <li>対応表に無い freee 科目が取込値にあれば比較は未完了（一致を記録できない）。</li>
+ *   <li>BS と PL の両方の区分がそろうまでは比較未完了（一致を記録できない）。
+ *       freee 側に科目行が無い区分は CSV 運用で「0件として記録」できる。</li>
+ *   <li>API 取込（{@code source=API}）は行の有無にかかわらず BS と PL の両方を含むもの
+ *       として扱い、0行や片方のみの応答で前の取込の古い値・{@code up_to_date=1} を引き継がない。</li>
  *   <li>差の理由は付けた時点の数値の指紋と一緒に保存し、数値が変わると効かなくなる。</li>
- *   <li>理由の無い差が0件で「一致」を記録できる。記録後に freee 側か自社側の数値が
- *       変わると指紋が合わなくなり「もう一度確認」に戻る。</li>
+ *   <li>理由の無い差が0件（かつ両区分が揃い・対応なし科目なし・集計が最新）で「一致」を記録できる。
+ *       記録後に freee 側か自社側の数値・揃い状態が変わると「もう一度確認」に戻る。</li>
  *   <li>仕訳明細の理由と指紋は行IDではなく内容の安定キーで持つため、同じCSVを
  *       取り込み直しても理由と一致記録は消えない。自社・freee とも4数字が0の科目は
  *       指紋に入れない（科目を足しただけで「もう一度確認」に戻らない）。</li>
@@ -248,27 +254,30 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             throw BusinessException.of("error.gl.comparison.freeeFetchFailed");
         }
         return new TransactionTemplate(transactionManager).execute(status -> {
+            // API 取込は常に trial_bs と trial_pl の両方を取るため、行が0件でも両区分を含む
             GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "API",
                     fetched.isUpToDate() ? 1 : 0, truncate(fetched.getUpToDateReasons(), 1000),
-                    connection.getExternalCompanyId());
+                    connection.getExternalCompanyId(), "BS,PL");
             snapshotMapper.insert(snapshot);
-            for (CanonicalTrialBalance.Row row : fetched.getRows()) {
-                // 合計・利益の行は科目ではないため取り込まない（CSV取込と同じ扱い）
-                if (row.getAccountItemName() == null || row.getAccountItemName().isBlank()
-                        || isTotalRow(row.getAccountItemName())) {
-                    continue;
+            if (fetched.getRows() != null) {
+                for (CanonicalTrialBalance.Row row : fetched.getRows()) {
+                    // 合計・利益の行は科目ではないため取り込まない（CSV取込と同じ扱い）
+                    if (row.getAccountItemName() == null || row.getAccountItemName().isBlank()
+                            || isTotalRow(row.getAccountItemName())) {
+                        continue;
+                    }
+                    GlFreeeTrialRow r = new GlFreeeTrialRow();
+                    r.setTenantId(tenantId);
+                    r.setSnapshotId(snapshot.getId());
+                    r.setReportType(row.getReportType());
+                    r.setFreeeAccountItemId(row.getAccountItemId());
+                    r.setFreeeAccountName(row.getAccountItemName() == null ? "" : row.getAccountItemName());
+                    r.setOpeningBalance(nz(row.getOpeningBalance()));
+                    r.setDebitAmount(nz(row.getDebitAmount()));
+                    r.setCreditAmount(nz(row.getCreditAmount()));
+                    r.setClosingBalance(nz(row.getClosingBalance()));
+                    trialRowMapper.insert(r);
                 }
-                GlFreeeTrialRow r = new GlFreeeTrialRow();
-                r.setTenantId(tenantId);
-                r.setSnapshotId(snapshot.getId());
-                r.setReportType(row.getReportType());
-                r.setFreeeAccountItemId(row.getAccountItemId());
-                r.setFreeeAccountName(row.getAccountItemName() == null ? "" : row.getAccountItemName());
-                r.setOpeningBalance(nz(row.getOpeningBalance()));
-                r.setDebitAmount(nz(row.getDebitAmount()));
-                r.setCreditAmount(nz(row.getCreditAmount()));
-                r.setClosingBalance(nz(row.getClosingBalance()));
-                trialRowMapper.insert(r);
             }
             ensureComparisonRecord(tenantId, entityId, month);
             return buildComparison(tenantId, entityId, month, null);
@@ -319,12 +328,28 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         // freee の画面出力は BS と PL が別ファイルになるため、今回取り込んだ区分だけを
         // 保存する。もう一方の区分は比較の組み立て時に前の取込から引き継ぎ、その区分の
         // 取込日時のまま表示する（新しい取込日時の値に見せない）。
-        GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", 1, null, null);
+        boolean hasBs = parsed.stream().anyMatch(r -> "BS".equals(r.getReportType()));
+        boolean hasPl = parsed.stream().anyMatch(r -> "PL".equals(r.getReportType()));
+        String includedTypes = (hasBs && hasPl) ? "BS,PL" : (hasBs ? "BS" : "PL");
+        GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", 1, null, null, includedTypes);
         snapshotMapper.insert(snapshot);
         for (GlFreeeTrialRow r : parsed) {
             r.setSnapshotId(snapshot.getId());
             trialRowMapper.insert(r);
         }
+        ensureComparisonRecord(tenantId, entityId, month);
+        return buildComparison(tenantId, entityId, month, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ComparisonView recordEmptyTrial(Long legalEntityId, String targetMonth, String reportType) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        YearMonth month = parseMonth(targetMonth);
+        String normalized = normalizeReportType(reportType);
+        GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", 1, null, null, normalized);
+        snapshotMapper.insert(snapshot);
         ensureComparisonRecord(tenantId, entityId, month);
         return buildComparison(tenantId, entityId, month, null);
     }
@@ -457,7 +482,8 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     }
 
     private GlFreeeTrialSnapshot newSnapshot(String tenantId, Long entityId, YearMonth month, String source,
-                                             int upToDate, String reasons, Long companyId) {
+                                             int upToDate, String reasons, Long companyId,
+                                             String includedReportTypes) {
         GlFreeeTrialSnapshot s = new GlFreeeTrialSnapshot();
         s.setTenantId(tenantId);
         s.setLegalEntityId(entityId);
@@ -465,11 +491,54 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         s.setSource(source);
         s.setUpToDate(upToDate);
         s.setUpToDateReasons(reasons);
+        s.setIncludedReportTypes(includedReportTypes);
         s.setFreeeCompanyId(companyId);
         s.setFetchedAt(LocalDateTime.now(clock));
         s.setFetchedBy(scopeService.currentUserId());
         s.setCreatedAt(s.getFetchedAt());
         return s;
+    }
+
+    /**
+     * その取込がどの区分（BS / PL）を対象にしたかを返す。
+     * API 取込は毎回 trial_bs と trial_pl の両方を取るため、行が0件でも両区分を返す。
+     * CSV 取込は included_report_types を優先し、NULL の既存行だけ行の有無から判定する。
+     */
+    private static Set<String> includedTypesOf(GlFreeeTrialSnapshot candidate, List<GlFreeeTrialRow> rows) {
+        if ("API".equals(candidate.getSource())) {
+            return Set.of("BS", "PL");
+        }
+        String included = candidate.getIncludedReportTypes();
+        if (included != null && !included.isBlank()) {
+            Set<String> result = new LinkedHashSet<>();
+            for (String token : included.split(",")) {
+                String t = token.trim().toUpperCase();
+                if ("BS".equals(t) || "PL".equals(t)) {
+                    result.add(t);
+                }
+            }
+            if (!result.isEmpty()) {
+                return result;
+            }
+        }
+        Set<String> fromRows = new LinkedHashSet<>();
+        for (GlFreeeTrialRow row : rows) {
+            if ("BS".equals(row.getReportType()) || "PL".equals(row.getReportType())) {
+                fromRows.add(row.getReportType());
+            }
+        }
+        return fromRows;
+    }
+
+    private static String normalizeReportType(String reportType) {
+        if (reportType == null || reportType.isBlank()) {
+            throw BusinessException.of("error.gl.validation.reportTypeRequired");
+        }
+        String normalized = reportType.trim().toUpperCase();
+        if ("BS".equals(normalized) || "PL".equals(normalized)) {
+            return normalized;
+        }
+        throw BusinessException.of("error.gl.validation.reportTypeInvalid");
     }
 
     // ------------------------------------------------------------ 比較の組み立て
@@ -583,6 +652,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                         .orderByDesc(GlFreeeTrialSnapshot::getId));
         GlFreeeTrialSnapshot snapshot = snapshots.isEmpty() ? null : snapshots.get(0);
         Map<String, GlFreeeTrialSnapshot> snapshotByType = new LinkedHashMap<>();
+        Map<String, Integer> rowCountByType = new HashMap<>();
         List<GlFreeeTrialRow> trialRows = new ArrayList<>();
         for (GlFreeeTrialSnapshot candidate : snapshots) {
             if (snapshotByType.size() >= 2) {
@@ -592,12 +662,22 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                     .eq(GlFreeeTrialRow::getTenantId, tenantId)
                     .eq(GlFreeeTrialRow::getSnapshotId, candidate.getId())
                     .orderByAsc(GlFreeeTrialRow::getId));
-            for (GlFreeeTrialRow row : rows) {
-                if (!snapshotByType.containsKey(row.getReportType())) {
-                    snapshotByType.put(row.getReportType(), candidate);
+            if (rows == null) {
+                rows = List.of();
+            }
+            Set<String> coveredTypes = includedTypesOf(candidate, rows);
+            Set<String> adoptedTypes = new LinkedHashSet<>();
+            for (String type : coveredTypes) {
+                if (!snapshotByType.containsKey(type)) {
+                    snapshotByType.put(type, candidate);
+                    rowCountByType.put(type, 0);
+                    adoptedTypes.add(type);
                 }
-                if (snapshotByType.get(row.getReportType()) == candidate) {
+            }
+            for (GlFreeeTrialRow row : rows) {
+                if (adoptedTypes.contains(row.getReportType())) {
                     trialRows.add(row);
+                    rowCountByType.merge(row.getReportType(), 1, Integer::sum);
                 }
             }
         }
@@ -612,9 +692,12 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             typeView.setSource(typeSnapshot.getSource());
             typeView.setFetchedAt(typeSnapshot.getFetchedAt());
             typeView.setUpToDate(typeSnapshot.getUpToDate() != null && typeSnapshot.getUpToDate() == 1);
-            typeView.setCarried(snapshot == null || !typeSnapshot.getId().equals(snapshot.getId()));
+            typeView.setCarried(snapshot == null
+                    || (typeSnapshot != snapshot && !Objects.equals(typeSnapshot.getId(), snapshot.getId())));
+            typeView.setRowCount(rowCountByType.getOrDefault(reportType, 0));
             snapshotTypes.add(typeView);
         }
+        boolean bothTypesImported = snapshotByType.containsKey("BS") && snapshotByType.containsKey("PL");
         boolean allTypesUpToDate = !snapshotTypes.isEmpty()
                 && snapshotTypes.stream().allMatch(SnapshotTypeView::isUpToDate);
         String upToDateReasons = snapshotByType.values().stream()
@@ -714,6 +797,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         view.setLegalEntityId(entityId);
         view.setTargetMonth(month.toString());
         view.setSnapshotImported(snapshot != null);
+        view.setBothTypesImported(bothTypesImported);
         view.setSnapshotTypes(snapshotTypes);
         if (snapshot != null) {
             view.setSnapshotSource(snapshot.getSource());
@@ -732,12 +816,13 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                 .eq(GlFreeeComparison::getLegalEntityId, entityId)
                 .eq(GlFreeeComparison::getTargetMonth, month.toString()));
         boolean upToDate = snapshot != null && Boolean.TRUE.equals(view.getUpToDate());
-        boolean canAgree = snapshot != null && upToDate && unmapped.isEmpty() && unexplained == 0;
+        boolean canAgree = snapshot != null && bothTypesImported && upToDate && unmapped.isEmpty() && unexplained == 0;
         String status;
         if (record != null && record.getAgreedFingerprint() != null
                 && ("AGREED".equals(record.getStatus()) || "RECHECK".equals(record.getStatus()))) {
             view.setAgreedAt(record.getAgreedAt());
-            if (record.getAgreedFingerprint().equals(fingerprint(view))) {
+            if (bothTypesImported && upToDate && unmapped.isEmpty()
+                    && record.getAgreedFingerprint().equals(fingerprint(view))) {
                 status = "AGREED";
                 canAgree = false;
                 if (!"AGREED".equals(record.getStatus())) {
@@ -746,7 +831,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                     comparisonMapper.updateById(record);
                 }
             } else {
-                // 一致記録の後に freee 側か自社側の数値が変わった
+                // 一致記録の後に freee 側か自社側の数値・揃い状態が変わった
                 status = "RECHECK";
                 if (!"RECHECK".equals(record.getStatus())) {
                     record.setStatus("RECHECK");
@@ -756,7 +841,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             }
         } else if (snapshot == null) {
             status = "NOT_IMPORTED";
-        } else if (!upToDate || !unmapped.isEmpty()) {
+        } else if (!bothTypesImported || !upToDate || !unmapped.isEmpty()) {
             status = "INCOMPLETE";
         } else if (anyDiff) {
             status = "DIFF";
@@ -1066,7 +1151,8 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
     /** 比較全体の指紋。一致記録後に数値（自社・freee・対応なし・片方のみ仕訳）が変われば合わなくなる。 */
     static String fingerprint(ComparisonView view) {
         StringBuilder sb = new StringBuilder();
-        sb.append(view.getTargetMonth()).append('|').append(view.getUpToDate()).append('\n');
+        sb.append(view.getTargetMonth()).append('|').append(view.getUpToDate())
+                .append('|').append(view.isBothTypesImported()).append('\n');
         for (ComparisonRow row : view.getRows()) {
             // 自社・freee とも4数字が0の科目は入れない（科目を足しただけで一致が戻らない）
             if (isZero(row.getLocal()) && isZero(row.getFreee())) {
