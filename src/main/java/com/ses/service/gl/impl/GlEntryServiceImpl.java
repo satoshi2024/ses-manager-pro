@@ -595,7 +595,8 @@ public class GlEntryServiceImpl implements GlEntryService {
                     actorName
             );
             if (glBankStatementUnlinkService != null) {
-                glBankStatementUnlinkService.releaseByReversedEntry(tenantId, original.getId());
+                glBankStatementUnlinkService.releaseByReversedEntry(tenantId, original.getId(),
+                        original.getSourceType(), original.getSourceId(), original.getSourceEvent());
             }
             return reversal;
         } catch (DuplicateKeyException ex) {

@@ -244,12 +244,14 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         view.setDuplicateLineCount(parsed.lines().size() - check.newLines().size());
         view.setWarnings(check.warnings());
         // 読み取れなかった摘要（規則にも候補にも当たらないもの）を上に出す
+        CandidateContext ctx = new CandidateContext(scopeService.requireTenantId(), account,
+                parsed.periodFrom(), parsed.periodTo());
         List<LineView> lines = new ArrayList<>();
         Set<ParsedLine> newSet = new HashSet<>(check.newLines());
         for (ParsedLine line : parsed.lines()) {
             LineView lv = toLineView(null, account, line);
             lv.setDuplicate(!newSet.contains(line));
-            lv.setCandidates(candidatesFor(account, line.txDate(), line.direction(), line.amount(),
+            lv.setCandidates(candidatesFor(ctx, line.txDate(), line.direction(), line.amount(),
                     line.description(), line.counterpartyName()));
             lines.add(lv);
         }
@@ -563,33 +565,177 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             query.le(BankStatementLine::getTxDate, to);
         }
         List<BankStatementLine> lines = lineMapper.selectList(query);
-        List<LineView> views = new ArrayList<>();
+        if (lines.isEmpty()) {
+            return List.of();
+        }
+        LocalDate minDate = null;
+        LocalDate maxDate = null;
+        List<Long> nonUnprocessedIds = new ArrayList<>();
         for (BankStatementLine line : lines) {
-            views.add(toLineView(line, account, true));
+            if (BankStatementLine.UNPROCESSED.equals(line.getStatus())) {
+                if (line.getTxDate() != null) {
+                    if (minDate == null || line.getTxDate().isBefore(minDate)) {
+                        minDate = line.getTxDate();
+                    }
+                    if (maxDate == null || line.getTxDate().isAfter(maxDate)) {
+                        maxDate = line.getTxDate();
+                    }
+                }
+            } else {
+                nonUnprocessedIds.add(line.getId());
+            }
+        }
+        Map<Long, List<BankStatementLineLink>> linksByLine = new HashMap<>();
+        if (!nonUnprocessedIds.isEmpty()) {
+            List<BankStatementLineLink> loadedLinks = linkMapper.selectList(
+                    new LambdaQueryWrapper<BankStatementLineLink>()
+                            .in(BankStatementLineLink::getLineId, nonUnprocessedIds)
+                            .orderByAsc(BankStatementLineLink::getId));
+            if (loadedLinks != null) {
+                for (BankStatementLineLink link : loadedLinks) {
+                    linksByLine.computeIfAbsent(link.getLineId(), k -> new ArrayList<>()).add(link);
+                }
+            }
+        }
+        CandidateContext ctx = minDate == null ? null : new CandidateContext(tenantId, account, minDate, maxDate);
+        List<LineView> views = new ArrayList<>(lines.size());
+        for (BankStatementLine line : lines) {
+            List<BankStatementLineLink> preloaded = BankStatementLine.UNPROCESSED.equals(line.getStatus())
+                    ? List.of() : linksByLine.getOrDefault(line.getId(), List.of());
+            views.add(toLineView(line, account, true, preloaded, ctx));
         }
         return views;
+    }
+
+    /** 一覧・取込前確認の1回あたり候補計算キャッシュ（N+1防止、#1573）。 */
+    private final class CandidateContext {
+        private final String tenantId;
+        private final Long entityId;
+        private final IssuerBankAccount account;
+        private final LocalDate minDate;
+        private final LocalDate maxDate;
+        private Map<String, GlPostingRule> postingRules;
+        private List<BankRule> enabledRules;
+        private final Map<String, String> accountNames = new HashMap<>();
+        private List<InvoiceBalanceDto> outstandingInvoices;
+        private List<Map<String, Object>> invoicePaymentCandidates;
+        private List<BpPayment> bpCandidates;
+        private List<ExpenseRequest> expenseCandidates;
+        private List<BankStatementLine> transferPool;
+        private final Map<String, List<Map<String, Object>>> existingGlCandidates = new HashMap<>();
+
+        private CandidateContext(String tenantId, IssuerBankAccount account, LocalDate minDate, LocalDate maxDate) {
+            this.tenantId = tenantId;
+            this.entityId = account.getLegalEntityId();
+            this.account = account;
+            this.minDate = minDate;
+            this.maxDate = maxDate;
+        }
+
+        private Map<String, GlPostingRule> postingRules() {
+            if (postingRules == null) {
+                postingRules = loadPostingRules(tenantId, entityId);
+            }
+            return postingRules;
+        }
+
+        private List<BankRule> enabledRules() {
+            if (enabledRules == null) {
+                List<BankRule> rows = ruleMapper.selectList(new LambdaQueryWrapper<BankRule>()
+                        .eq(BankRule::getTenantId, tenantId)
+                        .eq(BankRule::getLegalEntityId, entityId)
+                        .eq(BankRule::getEnabled, 1)
+                        .in(BankRule::getBankAccountId, 0L, account.getId())
+                        .orderByAsc(BankRule::getPriority).orderByAsc(BankRule::getId));
+                enabledRules = rows == null ? List.of() : rows;
+            }
+            return enabledRules;
+        }
+
+        private String cachedAccountName(String code) {
+            return accountNames.computeIfAbsent(code, c -> accountName(tenantId, entityId, c));
+        }
+
+        private List<InvoiceBalanceDto> outstandingInvoices() {
+            if (outstandingInvoices == null) {
+                List<InvoiceBalanceDto> rows = invoiceMapper.selectOutstandingBalancesForTenant(tenantId, entityId);
+                outstandingInvoices = rows == null ? List.of() : rows;
+            }
+            return outstandingInvoices;
+        }
+
+        private List<Map<String, Object>> invoicePaymentCandidates() {
+            if (invoicePaymentCandidates == null) {
+                List<Map<String, Object>> rows = lineMapper.selectInvoicePaymentCandidates(
+                        tenantId, entityId, account.getId(), 100);
+                invoicePaymentCandidates = rows == null ? List.of() : rows;
+            }
+            return invoicePaymentCandidates;
+        }
+
+        private List<BpPayment> bpCandidates() {
+            if (bpCandidates == null) {
+                List<BpPayment> rows = lineMapper.selectBpCandidates(tenantId, entityId, 200);
+                bpCandidates = rows == null ? List.of() : rows;
+            }
+            return bpCandidates;
+        }
+
+        private List<ExpenseRequest> expenseCandidates() {
+            if (expenseCandidates == null) {
+                List<ExpenseRequest> rows = lineMapper.selectExpenseCandidates(tenantId, entityId, 200);
+                expenseCandidates = rows == null ? List.of() : rows;
+            }
+            return expenseCandidates;
+        }
+
+        private List<BankStatementLine> transferPool() {
+            if (transferPool == null) {
+                if (minDate == null || maxDate == null) {
+                    transferPool = List.of();
+                } else {
+                    List<BankStatementLine> rows = lineMapper.selectList(new LambdaQueryWrapper<BankStatementLine>()
+                            .eq(BankStatementLine::getTenantId, tenantId)
+                            .eq(BankStatementLine::getLegalEntityId, entityId)
+                            .ne(BankStatementLine::getBankAccountId, account.getId())
+                            .eq(BankStatementLine::getStatus, BankStatementLine.UNPROCESSED)
+                            .ge(BankStatementLine::getTxDate, minDate.minusDays(5))
+                            .le(BankStatementLine::getTxDate, maxDate.plusDays(5))
+                            .last("LIMIT 500"));
+                    transferPool = rows == null ? List.of() : rows;
+                }
+            }
+            return transferPool;
+        }
+
+        private List<Map<String, Object>> existingGlCandidates(String side, BigDecimal amount) {
+            String key = side + ":" + amount.stripTrailingZeros().toPlainString();
+            return existingGlCandidates.computeIfAbsent(key, k -> {
+                List<Map<String, Object>> rows = lineMapper.selectExistingGlEntryCandidates(
+                        tenantId, entityId, account.getId(), side, amount, 50);
+                return rows == null ? List.of() : rows;
+            });
+        }
     }
 
     /**
      * 対応づけ候補。入金は未入金請求書（金額・名前カナ・日付）、出金は未払BP・経費、
      * どちらも摘要規則と口座間振替の相手明細を出す。候補は提示だけで自動確定しない。
      */
-    private List<CandidateView> candidatesFor(IssuerBankAccount account, LocalDate txDate, String direction,
+    private List<CandidateView> candidatesFor(CandidateContext ctx, LocalDate txDate, String direction,
                                               BigDecimal amount, String description, String counterparty) {
-        String tenantId = scopeService.requireTenantId();
-        Long entityId = account.getLegalEntityId();
         List<CandidateView> candidates = new ArrayList<>();
 
         // 45円の手数料戻り（初期値: 戻った日に支払手数料を減らす。m_gl_posting_rule の BANK_FEE_REFUND から読む）
         if (BankStatementLine.DEPOSIT.equals(direction) && amount.compareTo(FEE_REFUND_AMOUNT) == 0
                 && isFeeRefund(description)) {
-            Map<String, GlPostingRule> postingRules = loadPostingRules(tenantId, entityId);
+            Map<String, GlPostingRule> postingRules = ctx.postingRules();
             String refundAccountCode = ruleCredit(postingRules, "BANK_FEE_REFUND", FEE_ACCOUNT_CODE);
             String refundTaxCode = ruleTaxCode(postingRules, "BANK_FEE_REFUND", "PUR_RETURN_10");
             CandidateView c = new CandidateView();
             c.setType("ACCOUNT");
             c.setAccountCode(refundAccountCode);
-            c.setAccountName(accountName(tenantId, entityId, refundAccountCode));
+            c.setAccountName(ctx.cachedAccountName(refundAccountCode));
             c.setTaxCode(refundTaxCode);
             c.setLabel("振込手数料の戻り（" + c.getAccountName() + "の減額）");
             c.setAmount(amount);
@@ -601,12 +747,12 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             candidates.add(c);
         }
         // 摘要規則
-        for (BankRule rule : matchingRules(tenantId, entityId, account.getId(), direction, description)) {
+        for (BankRule rule : matchingRules(ctx, direction, description)) {
             CandidateView c = new CandidateView();
             c.setType("ACCOUNT");
             c.setTargetId(rule.getId());
             c.setAccountCode(rule.getAccountCode());
-            c.setAccountName(accountName(tenantId, entityId, rule.getAccountCode()));
+            c.setAccountName(ctx.cachedAccountName(rule.getAccountCode()));
             c.setTaxCode(rule.getTaxCode());
             c.setLabel("規則「" + rule.getPattern() + "」→ " + c.getAccountName());
             c.setAmount(amount);
@@ -622,7 +768,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             probe.setDepositDate(txDate);
             probe.setAmount(amount);
             probe.setPayerName(counterparty != null ? counterparty : description);
-            for (InvoiceBalanceDto inv : invoiceMapper.selectOutstandingBalancesForTenant(tenantId, entityId)) {
+            for (InvoiceBalanceDto inv : ctx.outstandingInvoices()) {
                 ReconciliationCandidateDto scored = PaymentReconciliationServiceImpl.score(probe, inv);
                 if (scored == null) {
                     continue;
@@ -640,8 +786,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             }
             // 既に登録済みの未対応入金（t_invoice_payment）はリンクだけを作る候補に出す
             Set<Long> candidatePaymentIds = new HashSet<>();
-            for (Map<String, Object> rawRow : lineMapper.selectInvoicePaymentCandidates(
-                    tenantId, entityId, account.getId(), 100)) {
+            for (Map<String, Object> rawRow : ctx.invoicePaymentCandidates()) {
                 Map<String, Object> row = lowerKeys(rawRow);
                 BigDecimal payAmt = new BigDecimal(row.get("amount").toString());
                 String custName = (String) row.get("customername");
@@ -667,10 +812,11 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setAlreadyPaid(true);
                 candidates.add(c);
             }
-            addExistingGlEntryCandidates(candidates, tenantId, entityId, account, txDate, "DEBIT", amount,
-                    candidatePaymentIds);
+            addExistingGlEntryCandidates(candidates, ctx, txDate, "DEBIT", amount,
+                    candidatePaymentIds, Set.of(), Set.of());
         } else {
-            for (BpPayment bp : lineMapper.selectBpCandidates(tenantId, entityId, 200)) {
+            Set<Long> candidateBpIds = new HashSet<>();
+            for (BpPayment bp : ctx.bpCandidates()) {
                 BigDecimal gross = bpGross(bp);
                 boolean exactAmountMatch = gross.compareTo(amount) == 0
                         || gross.add(nz(bp.getBankTransferFee())).compareTo(amount) == 0;
@@ -682,6 +828,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 if (!exactAmountMatch && !nameMatch && !withinAmount) {
                     continue;
                 }
+                candidateBpIds.add(bp.getId());
                 int amountScore = exactAmountMatch ? 50
                         : (withinAmount ? (amount.subtract(gross).compareTo(new BigDecimal("2000")) <= 0 ? 25 : 10) : 0);
                 CandidateView c = new CandidateView();
@@ -696,7 +843,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setAlreadyPaid("支払済".equals(bp.getStatus()));
                 candidates.add(c);
             }
-            for (ExpenseRequest ex : lineMapper.selectExpenseCandidates(tenantId, entityId, 200)) {
+            Set<Long> candidateExpenseIds = new HashSet<>();
+            for (ExpenseRequest ex : ctx.expenseCandidates()) {
                 BigDecimal exAmt = nz(ex.getAmount());
                 boolean exactAmountMatch = exAmt.compareTo(amount) == 0;
                 boolean withinAmount = exAmt.signum() > 0 && exAmt.compareTo(amount) <= 0;
@@ -705,6 +853,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 if (!exactAmountMatch && !nameMatch && !withinAmount) {
                     continue;
                 }
+                candidateExpenseIds.add(ex.getId());
                 int amountScore = exactAmountMatch ? 50
                         : (withinAmount ? (amount.subtract(exAmt).compareTo(new BigDecimal("2000")) <= 0 ? 25 : 10) : 0);
                 CandidateView c = new CandidateView();
@@ -719,23 +868,21 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setAlreadyPaid("支払済".equals(ex.getStatus()));
                 candidates.add(c);
             }
-            addExistingGlEntryCandidates(candidates, tenantId, entityId, account, txDate, "CREDIT", amount, Set.of());
+            addExistingGlEntryCandidates(candidates, ctx, txDate, "CREDIT", amount,
+                    Set.of(), candidateBpIds, candidateExpenseIds);
         }
 
         // 口座間振替の相手明細（別口座・逆向き・同額・±5日・未処理）
         String opposite = BankStatementLine.DEPOSIT.equals(direction)
                 ? BankStatementLine.WITHDRAWAL : BankStatementLine.DEPOSIT;
-        List<BankStatementLine> transfers = lineMapper.selectList(new LambdaQueryWrapper<BankStatementLine>()
-                .eq(BankStatementLine::getTenantId, tenantId)
-                .eq(BankStatementLine::getLegalEntityId, entityId)
-                .ne(BankStatementLine::getBankAccountId, account.getId())
-                .eq(BankStatementLine::getDirection, opposite)
-                .eq(BankStatementLine::getAmount, amount)
-                .eq(BankStatementLine::getStatus, BankStatementLine.UNPROCESSED)
-                .ge(BankStatementLine::getTxDate, txDate.minusDays(5))
-                .le(BankStatementLine::getTxDate, txDate.plusDays(5))
-                .last("LIMIT 10"));
-        for (BankStatementLine other : transfers) {
+        int transferAdded = 0;
+        for (BankStatementLine other : ctx.transferPool()) {
+            if (!opposite.equals(other.getDirection())
+                    || other.getAmount() == null || other.getAmount().compareTo(amount) != 0
+                    || other.getTxDate() == null
+                    || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(txDate, other.getTxDate())) > 5) {
+                continue;
+            }
             CandidateView c = new CandidateView();
             c.setType("TRANSFER");
             c.setTargetId(other.getId());
@@ -745,6 +892,9 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             c.setScore(80);
             c.setAmountMatch(true);
             candidates.add(c);
+            if (++transferAdded >= 10) {
+                break;
+            }
         }
 
         candidates.sort(Comparator.comparingInt(CandidateView::getScore).reversed());
@@ -752,30 +902,64 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     }
 
     /** 同じ口座・借貸・金額の既存確定仕訳をリンク専用候補として追加する（#1573）。 */
-    private void addExistingGlEntryCandidates(List<CandidateView> candidates, String tenantId, Long entityId,
-                                              IssuerBankAccount account, LocalDate txDate, String side,
-                                              BigDecimal amount, Set<Long> candidatePaymentIds) {
-        Set<Long> linked = linkedEntryIds(tenantId, account);
-        for (Map<String, Object> rawRow : lineMapper.selectExistingGlEntryCandidates(
-                tenantId, entityId, account.getId(), side, amount, 50)) {
+    private void addExistingGlEntryCandidates(List<CandidateView> candidates, CandidateContext ctx,
+                                              LocalDate txDate, String side, BigDecimal amount,
+                                              Set<Long> candidatePaymentIds,
+                                              Set<Long> candidateBpIds,
+                                              Set<Long> candidateExpenseIds) {
+        List<Map<String, Object>> filteredRows = new ArrayList<>();
+        Map<String, Set<Long>> targetIdsByType = new HashMap<>();
+        for (Map<String, Object> rawRow : ctx.existingGlCandidates(side, amount)) {
             Map<String, Object> row = lowerKeys(rawRow);
-            Long entryId = ((Number) row.get("entryid")).longValue();
-            if (linked.contains(entryId)) {
+            CanonicalTarget canonical = resolveCanonicalTarget(
+                    (String) row.get("sourcetype"),
+                    row.get("sourceid") == null ? null : ((Number) row.get("sourceid")).longValue(),
+                    (String) row.get("sourceevent"));
+            if (canonical != null) {
+                boolean alreadyInCandidates = switch (canonical.linkType()) {
+                    case BankStatementLineLink.INVOICE_PAYMENT -> candidatePaymentIds.contains(canonical.targetId());
+                    case BankStatementLineLink.BP_PAYMENT -> candidateBpIds.contains(canonical.targetId());
+                    case BankStatementLineLink.EXPENSE_REQUEST -> candidateExpenseIds.contains(canonical.targetId());
+                    default -> false;
+                };
+                if (alreadyInCandidates) {
+                    continue; // 入金・BP・経費候補と重複させない
+                }
+                targetIdsByType.computeIfAbsent(canonical.linkType(), k -> new HashSet<>()).add(canonical.targetId());
+            }
+            filteredRows.add(row);
+        }
+        if (filteredRows.isEmpty()) {
+            return;
+        }
+        // 見つかった仕訳の元データ（最大50件）のみ種別ごとに1回ずつ既リンク確認する
+        Map<String, Set<Long>> linkedTargetsByType = new HashMap<>();
+        for (Map.Entry<String, Set<Long>> e : targetIdsByType.entrySet()) {
+            if (e.getValue().isEmpty()) {
                 continue;
             }
-            String sourceType = (String) row.get("sourcetype");
-            String sourceEvent = (String) row.get("sourceevent");
-            if (GlAutoPostingService.SRC_INVOICE_PAYMENT.equals(sourceType)
-                    && sourceEvent != null && sourceEvent.startsWith("PAYMENT:")) {
-                try {
-                    Long payId = Long.parseLong(sourceEvent.substring("PAYMENT:".length()));
-                    if (candidatePaymentIds.contains(payId)) {
-                        continue; // 既存入金候補と重複させない
-                    }
-                } catch (NumberFormatException ignored) {
-                    // そのまま仕訳候補として表示
+            List<BankStatementLineLink> hits = linkMapper.selectList(
+                    new LambdaQueryWrapper<BankStatementLineLink>()
+                            .eq(BankStatementLineLink::getTenantId, ctx.tenantId)
+                            .eq(BankStatementLineLink::getLinkType, e.getKey())
+                            .in(BankStatementLineLink::getTargetId, e.getValue()));
+            if (hits != null && !hits.isEmpty()) {
+                Set<Long> ids = linkedTargetsByType.computeIfAbsent(e.getKey(), k -> new HashSet<>());
+                for (BankStatementLineLink hit : hits) {
+                    ids.add(hit.getTargetId());
                 }
             }
+        }
+        for (Map<String, Object> row : filteredRows) {
+            CanonicalTarget canonical = resolveCanonicalTarget(
+                    (String) row.get("sourcetype"),
+                    row.get("sourceid") == null ? null : ((Number) row.get("sourceid")).longValue(),
+                    (String) row.get("sourceevent"));
+            if (canonical != null && linkedTargetsByType
+                    .getOrDefault(canonical.linkType(), Set.of()).contains(canonical.targetId())) {
+                continue;
+            }
+            Long entryId = ((Number) row.get("entryid")).longValue();
             LocalDate entryDate = toLocalDate(row.get("txdate"));
             boolean near = entryDate != null && txDate != null
                     && Math.abs(java.time.temporal.ChronoUnit.DAYS.between(entryDate, txDate)) <= 7;
@@ -850,7 +1034,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 .set("status", "消込済")
                 .set("matched_invoice_id", request.getInvoiceId())
                 .set("matched_payment_id", payment.getId()));
-        insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), line.getAmount(), fee, null);
+        insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), line.getAmount(), fee, null, true);
         markPosted(line, null);
         return toLineView(reloadLine(line.getId()), account, true);
     }
@@ -915,9 +1099,14 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 }
             }
             assertNotLinked(tenantId, BankStatementLineLink.BP_PAYMENT, bpId);
-            if ("支払済".equals(bp.getStatus()) && bp.getPaidBankAccountId() != null
-                    && !bp.getPaidBankAccountId().equals(account.getId())) {
-                throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+            if ("支払済".equals(bp.getStatus())) {
+                if (bp.getPaidBankAccountId() != null && !bp.getPaidBankAccountId().equals(account.getId())) {
+                    throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+                }
+                for (Long eid : entryService.findActiveEntryIdsBySource(tenantId, line.getLegalEntityId(),
+                        GlAutoPostingService.SRC_BP_PAYMENT, bpId, List.of(GlAutoPostingService.EVT_BP_PAID))) {
+                    assertGlEntryNotLinked(tenantId, eid);
+                }
             }
             bps.add(bp);
             total = total.add(bpGross(bp));
@@ -933,9 +1122,15 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 throw BusinessException.of(400, "error.gl.bank.expenseStatusInvalid", ex.getStatus());
             }
             assertNotLinked(tenantId, BankStatementLineLink.EXPENSE_REQUEST, expenseId);
-            if ("支払済".equals(ex.getStatus()) && ex.getPaidBankAccountId() != null
-                    && !ex.getPaidBankAccountId().equals(account.getId())) {
-                throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+            if ("支払済".equals(ex.getStatus())) {
+                if (ex.getPaidBankAccountId() != null && !ex.getPaidBankAccountId().equals(account.getId())) {
+                    throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+                }
+                for (Long eid : entryService.findActiveEntryIdsBySource(tenantId, line.getLegalEntityId(),
+                        GlAutoPostingService.SRC_EXPENSE_REQUEST, expenseId,
+                        List.of(GlAutoPostingService.EVT_EXPENSE_PAID))) {
+                    assertGlEntryNotLinked(tenantId, eid);
+                }
             }
             expenses.add(ex);
             total = total.add(nz(ex.getAmount()));
@@ -952,7 +1147,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         // 未払分は既存の支払済遷移を経由する（自動仕訳ができる）。支払済分はつなぐだけ（二重に作らない）
         BpPayment firstUnpaidBp = bps.stream().filter(bp -> "未払".equals(bp.getStatus())).findFirst().orElse(null);
         for (BpPayment bp : bps) {
-            if ("未払".equals(bp.getStatus())) {
+            boolean created = "未払".equals(bp.getStatus());
+            if (created) {
                 BigDecimal assignFee = bp == firstUnpaidBp && feeRemainder.signum() > 0
                         ? nz(bp.getBankTransferFee()).add(feeRemainder) : null;
                 log.info("[銀行明細] 出金実績によりBP支払を支払済へ遷移します lineId={} bpPaymentId={} actorId={}",
@@ -964,20 +1160,21 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             BigDecimal linkFee = bp == firstUnpaidBp && feeRemainder.signum() > 0
                     ? nz(bp.getBankTransferFee()).add(feeRemainder) : nz(bp.getBankTransferFee());
             insertLink(line, BankStatementLineLink.BP_PAYMENT, bp.getId(), bpGross(bp),
-                    linkFee, null);
+                    linkFee, null, created);
         }
         for (ExpenseRequest ex : expenses) {
-            if ("会計連携済".equals(ex.getStatus())) {
+            boolean created = "会計連携済".equals(ex.getStatus());
+            if (created) {
                 expenseRequestService.markPaid(ex.getId(), line.getTxDate(), account.getId());
             }
             insertLink(line, BankStatementLineLink.EXPENSE_REQUEST, ex.getId(), nz(ex.getAmount()),
-                    BigDecimal.ZERO, null);
+                    BigDecimal.ZERO, null, created);
         }
         // 手数料の残り（経費だけ・支払済だけのとき）は手数料行の仕訳を足す
         Long feeEntryId = null;
         if (feeRemainder.signum() > 0 && firstUnpaidBp == null) {
             feeEntryId = postFeeEntry(line, account, feeRemainder).getId();
-            insertLink(line, BankStatementLineLink.GL_ENTRY, feeEntryId, feeRemainder, feeRemainder, feeEntryId);
+            insertLink(line, BankStatementLineLink.GL_ENTRY, feeEntryId, feeRemainder, feeRemainder, feeEntryId, true);
         }
         markPosted(line, feeEntryId);
         return toLineView(reloadLine(line.getId()), account, true);
@@ -999,7 +1196,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         requireUnprocessed(line);
         GlEntry entry = postAccountEntry(line, account, request.getAccountCode(), request.getTaxCode());
         insertLink(line, BankStatementLineLink.GL_ENTRY, entry.getId(), line.getAmount(),
-                BigDecimal.ZERO, entry.getId());
+                BigDecimal.ZERO, entry.getId(), true);
         markPosted(line, entry.getId());
         removeUnmatchedCsvDeposit(line.getId());
         if (Boolean.TRUE.equals(request.getSaveRule())
@@ -1073,9 +1270,9 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 "TRANSFER:" + withdrawal.getId() + ":" + deposit.getId(),
                 0, null, lines, scopeService.currentUserId(), scopeService.currentUserName()));
         insertLink(line, BankStatementLineLink.TRANSFER_LINE, other.getId(), line.getAmount(),
-                BigDecimal.ZERO, entry.getId());
+                BigDecimal.ZERO, entry.getId(), true);
         insertLink(other, BankStatementLineLink.TRANSFER_LINE, line.getId(), other.getAmount(),
-                BigDecimal.ZERO, entry.getId());
+                BigDecimal.ZERO, entry.getId(), true);
         markPosted(line, entry.getId());
         markPosted(other, entry.getId());
         removeUnmatchedCsvDeposit(line.getId());
@@ -1096,9 +1293,12 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             throw BusinessException.of(400, "error.gl.bank.linkTypeInvalid");
         }
         if (BankStatementLine.POSTED.equals(line.getStatus())) {
-            BankStatementLineLink existing = findLink(line.getId(), linkType);
-            if (existing != null && targetId.equals(existing.getTargetId())) {
-                return toLineView(line, account, true);
+            for (BankStatementLineLink existing : linksOf(line.getId())) {
+                if ((linkType.equals(existing.getLinkType()) && targetId.equals(existing.getTargetId()))
+                        || (BankStatementLineLink.GL_ENTRY.equals(linkType)
+                                && targetId.equals(existing.getGlEntryId()))) {
+                    return toLineView(line, account, true);
+                }
             }
             throw BusinessException.of(409, "error.gl.bank.alreadyMatched");
         }
@@ -1122,27 +1322,16 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                         nz(payment.getAmount()).toPlainString(), "0", line.getAmount().toPlainString());
             }
             assertNotLinked(tenantId, BankStatementLineLink.INVOICE_PAYMENT, targetId);
-            // 既存の入金行へつなぐだけ（addPayment は呼ばない）
-            BankDeposit depositForPayment = bankDepositMapper.selectOne(
-                    new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getMatchedPaymentId, targetId));
-            BankDeposit depositForLine = depositForLine(line);
-            if (depositForPayment != null) {
-                removeUnmatchedCsvDeposit(line.getId());
-            } else if (depositForLine != null) {
-                bankDepositMapper.update(null, new UpdateWrapper<BankDeposit>()
-                        .eq("id", depositForLine.getId())
-                        .eq("status", "未消込")
-                        .set("status", "消込済")
-                        .set("matched_invoice_id", payment.getInvoiceId())
-                        .set("matched_payment_id", payment.getId()));
+            for (GlEntry e : entryService.findActiveEntriesBySourceEvent(tenantId, line.getLegalEntityId(),
+                    GlAutoPostingService.SRC_INVOICE_PAYMENT, "PAYMENT:" + targetId)) {
+                assertGlEntryNotLinked(tenantId, e.getId());
             }
-            insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), line.getAmount(),
-                    nz(payment.getFee()), null);
-            markPosted(line, null);
+            linkExistingInvoicePayment(line, payment, null);
         } else {
             String side = BankStatementLine.DEPOSIT.equals(line.getDirection()) ? "DEBIT" : "CREDIT";
+            GlEntry entry = null;
             if (entryMapper != null) {
-                GlEntry entry = entryMapper.selectById(targetId);
+                entry = entryMapper.selectById(targetId);
                 if (entry == null || !tenantId.equals(entry.getTenantId())
                         || !line.getLegalEntityId().equals(entry.getLegalEntityId())) {
                     throw BusinessException.of(404, "error.gl.entry.notFound");
@@ -1158,15 +1347,106 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 throw BusinessException.of(400, "error.gl.bank.glEntryMismatch");
             }
             assertNotLinked(tenantId, BankStatementLineLink.GL_ENTRY, targetId);
-            if (linkedEntryIds(tenantId, account).contains(targetId)) {
-                throw BusinessException.of(409, "error.gl.bank.targetAlreadyLinked");
+            assertGlEntryNotLinked(tenantId, targetId);
+
+            // 元データが業務データ（入金・BP支払・経費）の自動仕訳なら、その正規種別としてリンク保存して二重対応を防ぐ
+            CanonicalTarget canonical = entry == null ? null
+                    : resolveCanonicalTarget(entry.getSourceType(), entry.getSourceId(), entry.getSourceEvent());
+            if (canonical != null) {
+                switch (canonical.linkType()) {
+                    case BankStatementLineLink.INVOICE_PAYMENT -> {
+                        if (!BankStatementLine.DEPOSIT.equals(line.getDirection())) {
+                            throw BusinessException.of(400, "error.gl.bank.notDeposit");
+                        }
+                        InvoicePayment payment = lineMapper.selectInvoicePaymentForTenantEntity(
+                                canonical.targetId(), tenantId, line.getLegalEntityId());
+                        if (payment == null) {
+                            throw BusinessException.of(404, "error.gl.bank.invoicePaymentNotFound");
+                        }
+                        if (payment.getBankAccountId() != null && !payment.getBankAccountId().equals(account.getId())) {
+                            throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+                        }
+                        assertNotLinked(tenantId, BankStatementLineLink.INVOICE_PAYMENT, payment.getId());
+                        linkExistingInvoicePayment(line, payment, entry.getId());
+                    }
+                    case BankStatementLineLink.BP_PAYMENT -> {
+                        if (!BankStatementLine.WITHDRAWAL.equals(line.getDirection())) {
+                            throw BusinessException.of(400, "error.gl.bank.notWithdrawal");
+                        }
+                        BpPayment bp = lineMapper.selectBpForTenantEntity(
+                                canonical.targetId(), tenantId, line.getLegalEntityId());
+                        if (bp == null) {
+                            throw BusinessException.of(404, "error.gl.bank.bpPaymentNotFound");
+                        }
+                        if (bpPaymentService != null) {
+                            bpPaymentService.assertAllowed(bp.getId());
+                        }
+                        if (!"支払済".equals(bp.getStatus())) {
+                            throw BusinessException.of(400, "error.gl.bank.bpPaymentStatusInvalid", bp.getStatus());
+                        }
+                        if (bp.getPaidBankAccountId() != null && !bp.getPaidBankAccountId().equals(account.getId())) {
+                            throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+                        }
+                        assertNotLinked(tenantId, BankStatementLineLink.BP_PAYMENT, bp.getId());
+                        insertLink(line, BankStatementLineLink.BP_PAYMENT, bp.getId(), bpGross(bp),
+                                nz(bp.getBankTransferFee()), entry.getId(), false);
+                        markPosted(line, null);
+                    }
+                    case BankStatementLineLink.EXPENSE_REQUEST -> {
+                        if (!BankStatementLine.WITHDRAWAL.equals(line.getDirection())) {
+                            throw BusinessException.of(400, "error.gl.bank.notWithdrawal");
+                        }
+                        ExpenseRequest ex = lineMapper.selectExpenseForTenantEntity(
+                                canonical.targetId(), tenantId, line.getLegalEntityId());
+                        if (ex == null) {
+                            throw BusinessException.of(404, "error.gl.bank.expenseNotFound");
+                        }
+                        if (!"支払済".equals(ex.getStatus())) {
+                            throw BusinessException.of(400, "error.gl.bank.expenseStatusInvalid", ex.getStatus());
+                        }
+                        if (ex.getPaidBankAccountId() != null && !ex.getPaidBankAccountId().equals(account.getId())) {
+                            throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+                        }
+                        assertNotLinked(tenantId, BankStatementLineLink.EXPENSE_REQUEST, ex.getId());
+                        insertLink(line, BankStatementLineLink.EXPENSE_REQUEST, ex.getId(), nz(ex.getAmount()),
+                                BigDecimal.ZERO, entry.getId(), false);
+                        markPosted(line, null);
+                    }
+                    default -> {
+                        removeUnmatchedCsvDeposit(line.getId());
+                        insertLink(line, BankStatementLineLink.GL_ENTRY, targetId, line.getAmount(),
+                                BigDecimal.ZERO, targetId, false);
+                        markPosted(line, targetId);
+                    }
+                }
+            } else {
+                removeUnmatchedCsvDeposit(line.getId());
+                insertLink(line, BankStatementLineLink.GL_ENTRY, targetId, line.getAmount(),
+                        BigDecimal.ZERO, targetId, false);
+                markPosted(line, targetId);
             }
-            removeUnmatchedCsvDeposit(line.getId());
-            insertLink(line, BankStatementLineLink.GL_ENTRY, targetId, line.getAmount(),
-                    BigDecimal.ZERO, targetId);
-            markPosted(line, targetId);
         }
         return toLineView(reloadLine(line.getId()), account, true);
+    }
+
+    /** 既存の t_invoice_payment へリンクだけを張る共通処理（addPayment は呼ばない）。 */
+    private void linkExistingInvoicePayment(BankStatementLine line, InvoicePayment payment, Long glEntryId) {
+        BankDeposit depositForPayment = bankDepositMapper.selectOne(
+                new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getMatchedPaymentId, payment.getId()));
+        BankDeposit depositForLine = depositForLine(line);
+        if (depositForPayment != null) {
+            removeUnmatchedCsvDeposit(line.getId());
+        } else if (depositForLine != null) {
+            bankDepositMapper.update(null, new UpdateWrapper<BankDeposit>()
+                    .eq("id", depositForLine.getId())
+                    .eq("status", "未消込")
+                    .set("status", "消込済")
+                    .set("matched_invoice_id", payment.getInvoiceId())
+                    .set("matched_payment_id", payment.getId()));
+        }
+        insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), line.getAmount(),
+                nz(payment.getFee()), glEntryId, false);
+        markPosted(line, null);
     }
 
     @Override
@@ -1210,6 +1490,21 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         String reason = (request != null && request.getReason() != null && !request.getReason().isBlank())
                 ? request.getReason().trim() : "銀行明細の対応づけ解除";
         List<BankStatementLineLink> links = linksOf(line.getId());
+        // この明細から作成・支払済にした業務データがある場合は、ここでの解除を止めて業務画面へ案内する（二重計上防止）
+        for (BankStatementLineLink link : links) {
+            if (!Integer.valueOf(1).equals(link.getCreatedByStatement())) {
+                continue;
+            }
+            if (BankStatementLineLink.INVOICE_PAYMENT.equals(link.getLinkType())) {
+                throw BusinessException.of(409, "error.gl.bank.unlinkRequiresPaymentCancel");
+            }
+            if (BankStatementLineLink.BP_PAYMENT.equals(link.getLinkType())) {
+                throw BusinessException.of(409, "error.gl.bank.unlinkRequiresBpRevert");
+            }
+            if (BankStatementLineLink.EXPENSE_REQUEST.equals(link.getLinkType())) {
+                throw BusinessException.of(409, "error.gl.bank.unlinkRequiresExpenseAdjustment");
+            }
+        }
         Set<Long> entryIdsToCheck = new java.util.LinkedHashSet<>();
         if (line.getGlEntryId() != null) {
             entryIdsToCheck.add(line.getGlEntryId());
@@ -1496,20 +1791,13 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         ruleMapper.deleteById(ruleId);
     }
 
-    private List<BankRule> matchingRules(String tenantId, Long entityId, Long bankAccountId,
-                                         String direction, String description) {
+    private List<BankRule> matchingRules(CandidateContext ctx, String direction, String description) {
         if (description == null || description.isBlank()) {
             return List.of();
         }
         String normalized = normalizeForRule(description);
-        return ruleMapper.selectList(new LambdaQueryWrapper<BankRule>()
-                        .eq(BankRule::getTenantId, tenantId)
-                        .eq(BankRule::getLegalEntityId, entityId)
-                        .eq(BankRule::getEnabled, 1)
-                        .in(BankRule::getDirection, direction, "BOTH")
-                        .in(BankRule::getBankAccountId, 0L, bankAccountId)
-                        .orderByAsc(BankRule::getPriority).orderByAsc(BankRule::getId))
-                .stream()
+        return ctx.enabledRules().stream()
+                .filter(rule -> direction.equals(rule.getDirection()) || "BOTH".equals(rule.getDirection()))
                 .filter(rule -> {
                     String pattern = normalizeForRule(rule.getPattern());
                     return switch (rule.getMatchType()) {
@@ -1782,43 +2070,37 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 ? r.getTaxCode() : fallback;
     }
 
-    /** 明細へ対応づいた確定仕訳IDの集合（自動仕訳分は元データから解決する）。 */
-    private Set<Long> linkedEntryIds(String tenantId, IssuerBankAccount account) {
-        Set<Long> entryIds = new HashSet<>();
-        List<BankStatementLine> posted = lineMapper.selectList(new LambdaQueryWrapper<BankStatementLine>()
-                .eq(BankStatementLine::getTenantId, tenantId)
-                .eq(BankStatementLine::getBankAccountId, account.getId())
-                .eq(BankStatementLine::getStatus, BankStatementLine.POSTED));
-        for (BankStatementLine line : posted) {
-            if (line.getGlEntryId() != null) {
-                entryIds.add(line.getGlEntryId());
+    /** 確定仕訳の元データ情報から正規の業務リンク種別を解決する（二重対応防止、#1573）。 */
+    private record CanonicalTarget(String linkType, Long targetId) {
+    }
+
+    private static CanonicalTarget resolveCanonicalTarget(String sourceType, Long sourceId, String sourceEvent) {
+        if (GlAutoPostingService.SRC_INVOICE_PAYMENT.equals(sourceType)
+                && sourceEvent != null && sourceEvent.startsWith("PAYMENT:")) {
+            try {
+                return new CanonicalTarget(BankStatementLineLink.INVOICE_PAYMENT,
+                        Long.parseLong(sourceEvent.substring("PAYMENT:".length())));
+            } catch (NumberFormatException ignored) {
+                return null;
             }
         }
-        List<BankStatementLineLink> links = linkMapper.selectList(new LambdaQueryWrapper<BankStatementLineLink>()
-                .eq(BankStatementLineLink::getTenantId, tenantId)
-                .eq(BankStatementLineLink::getLegalEntityId, account.getLegalEntityId()));
-        for (BankStatementLineLink link : links) {
-            if (link.getGlEntryId() != null) {
-                entryIds.add(link.getGlEntryId());
-            }
-            switch (link.getLinkType()) {
-                case BankStatementLineLink.INVOICE_PAYMENT -> entryService
-                        .findActiveEntriesBySourceEvent(tenantId, account.getLegalEntityId(),
-                                GlAutoPostingService.SRC_INVOICE_PAYMENT, "PAYMENT:" + link.getTargetId())
-                        .forEach(e -> entryIds.add(e.getId()));
-                case BankStatementLineLink.BP_PAYMENT -> entryIds.addAll(entryService
-                        .findActiveEntryIdsBySource(tenantId, account.getLegalEntityId(),
-                                GlAutoPostingService.SRC_BP_PAYMENT, link.getTargetId(),
-                                List.of(GlAutoPostingService.EVT_BP_PAID)));
-                case BankStatementLineLink.EXPENSE_REQUEST -> entryIds.addAll(entryService
-                        .findActiveEntryIdsBySource(tenantId, account.getLegalEntityId(),
-                                GlAutoPostingService.SRC_EXPENSE_REQUEST, link.getTargetId(),
-                                List.of(GlAutoPostingService.EVT_EXPENSE_PAID)));
-                default -> {
-                }
-            }
+        if (GlAutoPostingService.SRC_BP_PAYMENT.equals(sourceType)
+                && GlAutoPostingService.EVT_BP_PAID.equals(sourceEvent)
+                && sourceId != null) {
+            return new CanonicalTarget(BankStatementLineLink.BP_PAYMENT, sourceId);
         }
-        return entryIds;
+        if (GlAutoPostingService.SRC_EXPENSE_REQUEST.equals(sourceType)
+                && GlAutoPostingService.EVT_EXPENSE_PAID.equals(sourceEvent)
+                && sourceId != null) {
+            return new CanonicalTarget(BankStatementLineLink.EXPENSE_REQUEST, sourceId);
+        }
+        return null;
+    }
+
+    private void assertGlEntryNotLinked(String tenantId, Long entryId) {
+        if (entryId != null && lineMapper.countLinksForGlEntry(tenantId, entryId) > 0) {
+            throw BusinessException.of(409, "error.gl.bank.targetAlreadyLinked");
+        }
     }
 
     /**
@@ -1919,7 +2201,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     }
 
     private void insertLink(BankStatementLine line, String linkType, Long targetId,
-                            BigDecimal amount, BigDecimal feeAmount, Long glEntryId) {
+                            BigDecimal amount, BigDecimal feeAmount, Long glEntryId,
+                            boolean createdByStatement) {
         BankStatementLineLink link = new BankStatementLineLink();
         link.setTenantId(line.getTenantId());
         link.setLegalEntityId(line.getLegalEntityId());
@@ -1929,6 +2212,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         link.setAmount(amount);
         link.setFeeAmount(nz(feeAmount));
         link.setGlEntryId(glEntryId);
+        link.setCreatedByStatement(createdByStatement ? 1 : 0);
         link.setCreatedBy(scopeService.currentUserId());
         link.setCreatedAt(LocalDateTime.now(clock));
         try {
@@ -2071,6 +2355,16 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     }
 
     private LineView toLineView(BankStatementLine line, IssuerBankAccount account, boolean withCandidates) {
+        List<BankStatementLineLink> links = BankStatementLine.UNPROCESSED.equals(line.getStatus())
+                ? List.of() : linksOf(line.getId());
+        CandidateContext ctx = withCandidates && BankStatementLine.UNPROCESSED.equals(line.getStatus())
+                ? new CandidateContext(scopeService.requireTenantId(), account, line.getTxDate(), line.getTxDate())
+                : null;
+        return toLineView(line, account, withCandidates, links, ctx);
+    }
+
+    private LineView toLineView(BankStatementLine line, IssuerBankAccount account, boolean withCandidates,
+                                List<BankStatementLineLink> links, CandidateContext ctx) {
         LineView view = new LineView();
         view.setLineId(line.getId());
         view.setBankAccountId(line.getBankAccountId());
@@ -2085,17 +2379,18 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         view.setStatus(line.getStatus());
         view.setExcludeReason(line.getExcludeReason());
         view.setGlEntryId(line.getGlEntryId());
-        view.setLinks(linksOf(line.getId()).stream().map(link -> {
+        view.setLinks(links.stream().map(link -> {
             LinkView lv = new LinkView();
             lv.setLinkType(link.getLinkType());
             lv.setTargetId(link.getTargetId());
             lv.setAmount(link.getAmount());
             lv.setFeeAmount(link.getFeeAmount());
             lv.setGlEntryId(link.getGlEntryId());
+            lv.setCreatedByStatement(link.getCreatedByStatement());
             return lv;
         }).toList());
-        if (withCandidates && BankStatementLine.UNPROCESSED.equals(line.getStatus())) {
-            view.setCandidates(candidatesFor(account, line.getTxDate(), line.getDirection(),
+        if (withCandidates && ctx != null && BankStatementLine.UNPROCESSED.equals(line.getStatus())) {
+            view.setCandidates(candidatesFor(ctx, line.getTxDate(), line.getDirection(),
                     line.getAmount(), line.getDescription(), line.getCounterpartyName()));
         } else {
             view.setCandidates(List.of());

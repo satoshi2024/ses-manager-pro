@@ -765,6 +765,275 @@ class GlBankStatementH2IntegrationTest {
                 postedFeeLine.getGlEntryId())).isZero();
     }
 
+    @Test
+    void この明細から作った入金とBPと経費は解除を409で拒否し既存リンクと手数料仕訳だけ解除できる() {
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("unlink-guard.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥500,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "5", "¥30,000", "", "入金テスト", "¥530,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "8", "", "¥50,000", "BP未払テスト", "¥480,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "", "¥22,000", "経費テスト", "¥458,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "12", "", "¥40,145", "支払済BP手数料", "¥417,855"),
+                mainRow("2026-9-1", "2026-9-30", "9", "15", "¥15,000", "", "既存入金リンク", "¥432,855")));
+        UnlinkRequest unlinkReq = new UnlinkRequest();
+        unlinkReq.setReason("誤選択テスト");
+
+        // 1. matchInvoice で作成した入金は解除を 409 で拒み、t_bank_deposit も消込済のまま維持する
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, "
+                + "status, subtotal, tax, total, issued_date, due_date, sent_at, invoice_type, deleted_flag) "
+                + "VALUES (9450, ?, 9401, 'INV-9450', '2026-08', '送付済', 27273, 2727, 30000, '2026-08-31', '2026-09-30', "
+                + "TIMESTAMP '2026-08-31 10:00:00', 'NORMAL', 0)", ENTITY_ID);
+        Long depLine = lineId("DEPOSIT", "30000", "2026-09-05");
+        MatchInvoiceRequest invReq = new MatchInvoiceRequest();
+        invReq.setInvoiceId(9450L);
+        bankService.matchInvoice(depLine, invReq);
+        assertThatThrownBy(() -> bankService.unlinkLine(depLine, unlinkReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.unlinkRequiresPaymentCancel");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_statement_line WHERE id = ?", String.class, depLine)).isEqualTo("POSTED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_deposit WHERE statement_line_id = ?", String.class, depLine)).isEqualTo("消込済");
+        Long createdPaymentId = jdbcTemplate.queryForObject(
+                "SELECT target_id FROM t_bank_statement_line_link WHERE line_id = ? AND link_type = 'INVOICE_PAYMENT'",
+                Long.class, depLine);
+        invoiceService.deletePayment(9450L, createdPaymentId, "入金取消");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_statement_line WHERE id = ?", String.class, depLine)).isEqualTo("UNPROCESSED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_deposit WHERE statement_line_id = ?", String.class, depLine)).isEqualTo("未消込");
+
+        // 2. matchPayments で支払済にした未払BPは解除を 409 で拒み、未払戻しで UNPROCESSED へ戻る
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, "
+                + "layer_order, amount, tax_rate, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, bank_transfer_fee, status, deleted_flag) "
+                + "VALUES (9450, 9401, 1, '未払BP', 1, 50000, 0.1000, 0, 50000, 1, 1, 0, '未払', 0)");
+        Long bpLine = lineId("WITHDRAWAL", "50000", "2026-09-08");
+        MatchPaymentsRequest bpReq = new MatchPaymentsRequest();
+        bpReq.setBpPaymentIds(List.of(9450L));
+        bankService.matchPayments(bpLine, bpReq);
+        assertThatThrownBy(() -> bankService.unlinkLine(bpLine, unlinkReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.unlinkRequiresBpRevert");
+        invoiceService.changeBpPaymentStatus(9450L, "未払", null);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_statement_line WHERE id = ?", String.class, bpLine)).isEqualTo("UNPROCESSED");
+
+        // 3. matchPayments で支払済にした経費は解除を 409 で拒み、EXPENSE_PAID 仕訳取消で UNPROCESSED へ戻る
+        jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, "
+                + "amount, status, deleted_flag, version) "
+                + "VALUES (9451, 9401, 'EX-9451', '2026-09-01', '立替経費', 22000, '会計連携済', 0, 0)");
+        Long exLine = lineId("WITHDRAWAL", "22000", "2026-09-10");
+        MatchPaymentsRequest exReq = new MatchPaymentsRequest();
+        exReq.setExpenseIds(List.of(9451L));
+        bankService.matchPayments(exLine, exReq);
+        assertThatThrownBy(() -> bankService.unlinkLine(exLine, unlinkReq))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.unlinkRequiresExpenseAdjustment");
+        Long exPaidEntryId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_gl_entry WHERE source_type = 'EXPENSE_REQUEST' AND source_id = 9451 "
+                        + "AND source_event = 'EXPENSE_PAID'", Long.class);
+        entryService.reverseAutoEntry("default", ENTITY_ID, exPaidEntryId,
+                GlAutoPostingService.SRC_EXPENSE_REQUEST, 9451L,
+                GlAutoPostingService.EVT_EXPENSE_PAID_CANCELLED,
+                LocalDate.of(2026, 9, 10), "経費支払仕訳取消テスト", 9000L, "管理者テスト");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_statement_line WHERE id = ?", String.class, exLine)).isEqualTo("UNPROCESSED");
+
+        // 4. 支払済BP＋残余手数料（created_by_statement = 0 + 手数料 BANK_STATEMENT_LINE）は解除でき、手数料仕訳だけ取り消される
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, "
+                + "layer_order, amount, tax_rate, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, bank_transfer_fee, status, deleted_flag) "
+                + "VALUES (9452, 9401, 1, '支払済BP', 2, 40000, 0.1000, 0, 40000, 1, 1, 0, '支払済', 0)");
+        jdbcTemplate.update("UPDATE t_bp_payment SET paid_date = DATE '2026-09-12', paid_bank_account_id = ? WHERE id = 9452",
+                MAIN_ACCOUNT);
+        Long paidBpFeeLine = lineId("WITHDRAWAL", "40145", "2026-09-12");
+        MatchPaymentsRequest paidBpFeeReq = new MatchPaymentsRequest();
+        paidBpFeeReq.setBpPaymentIds(List.of(9452L));
+        paidBpFeeReq.setFeeAmount(new BigDecimal("145"));
+        LineView paidBpFeeView = bankService.matchPayments(paidBpFeeLine, paidBpFeeReq);
+        assertThat(paidBpFeeView.getGlEntryId()).isNotNull();
+        LineView unlinkedPaidBp = bankService.unlinkLine(paidBpFeeLine, unlinkReq);
+        assertThat(unlinkedPaidBp.getStatus()).isEqualTo("UNPROCESSED");
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE reversed_target_id = ?", paidBpFeeView.getGlEntryId()))
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bp_payment WHERE id = 9452", String.class)).isEqualTo("支払済");
+
+        // 5. matchExisting（既存 t_invoice_payment、created_by_statement = 0）は解除でき、既存入金は残る
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, "
+                + "status, subtotal, tax, total, issued_date, due_date, sent_at, invoice_type, deleted_flag) "
+                + "VALUES (9453, ?, 9401, 'INV-9453', '2026-08', '送付済', 13636, 1364, 15000, '2026-08-31', '2026-09-30', "
+                + "TIMESTAMP '2026-08-31 10:00:00', 'NORMAL', 0)", ENTITY_ID);
+        InvoicePaymentCreateRequest existPayCreate = new InvoicePaymentCreateRequest();
+        existPayCreate.setPaidDate(LocalDate.of(2026, 9, 15));
+        existPayCreate.setAmount(new BigDecimal("15000"));
+        existPayCreate.setFee(BigDecimal.ZERO);
+        existPayCreate.setBankAccountId(MAIN_ACCOUNT);
+        InvoicePaymentResponse existPay = invoiceService.addPayment(9453L, existPayCreate);
+        Long existPayLine = lineId("DEPOSIT", "15000", "2026-09-15");
+        MatchExistingRequest existPayReq = new MatchExistingRequest();
+        existPayReq.setLinkType("INVOICE_PAYMENT");
+        existPayReq.setTargetId(existPay.getId());
+        bankService.matchExisting(existPayLine, existPayReq);
+        LineView unlinkedExistPay = bankService.unlinkLine(existPayLine, unlinkReq);
+        assertThat(unlinkedExistPay.getStatus()).isEqualTo("UNPROCESSED");
+        assertThat(count("SELECT COUNT(*) FROM t_invoice_payment WHERE id = ? AND cancelled_flag = 0",
+                existPay.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void BPと経費の自動仕訳をGL_ENTRYでつないでも正規種別に保存し二重リンクを409で防ぐ() {
+        Long apId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '2110'", Long.class, ENTITY_ID);
+        Long apOtherId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '2120'", Long.class, ENTITY_ID);
+        Long bankGlId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '1120'", Long.class, ENTITY_ID);
+
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("canonical-link.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥600,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "5", "", "¥110,000", "BP重複1", "¥490,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "6", "", "¥110,000", "BP重複2", "¥380,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "8", "", "¥18,000", "経費重複1", "¥362,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "9", "", "¥18,000", "経費重複2", "¥344,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "12", "", "¥33,000", "防御BP1", "¥311,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "13", "", "¥33,000", "防御BP2", "¥278,000")));
+
+        // 1. 支払済BP 9460 の自動仕訳
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, "
+                + "layer_order, amount, tax_rate, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, bank_transfer_fee, status, deleted_flag) "
+                + "VALUES (9460, 9401, 1, '重複検査BP', 1, 100000, 0.1000, 10000, 110000, 1, 1, 0, '支払済', 0)");
+        jdbcTemplate.update("UPDATE t_bp_payment SET paid_date = DATE '2026-09-05', paid_bank_account_id = ? WHERE id = 9460",
+                MAIN_ACCOUNT);
+        DraftSaveRequest bpDraft = new DraftSaveRequest();
+        bpDraft.setLegalEntityId(ENTITY_ID);
+        bpDraft.setTransactionDate(LocalDate.of(2026, 9, 5));
+        bpDraft.setEntryType("NORMAL");
+        bpDraft.setSummary("BP支払 9460");
+        bpDraft.setLines(List.of(
+                lineReq("DEBIT", apId, "110000", null, null, null),
+                lineReq("CREDIT", bankGlId, "110000", "BANK_ACCOUNT", MAIN_ACCOUNT, "架空銀行")));
+        Long bpEntryId = entryService.postDirect(bpDraft).getId();
+        jdbcTemplate.update("UPDATE t_gl_entry SET source_type = 'BP_PAYMENT', source_id = 9460, source_event = 'BP_PAYMENT_PAID' "
+                + "WHERE id = ?", bpEntryId);
+
+        Long bpLine1 = lineId("WITHDRAWAL", "110000", "2026-09-05");
+        Long bpLine2 = lineId("WITHDRAWAL", "110000", "2026-09-06");
+        LineView bpView1 = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED",
+                        LocalDate.of(2026, 9, 5), LocalDate.of(2026, 9, 5), 10)
+                .stream().filter(l -> l.getLineId().equals(bpLine1)).findFirst().orElseThrow();
+        assertThat(bpView1.getCandidates()).anyMatch(c -> "BP_PAYMENT".equals(c.getType()) && Long.valueOf(9460L).equals(c.getTargetId()));
+        assertThat(bpView1.getCandidates()).noneMatch(c -> "GL_ENTRY".equals(c.getType()) && bpEntryId.equals(c.getTargetId()));
+
+        MatchExistingRequest linkBpEntry = new MatchExistingRequest();
+        linkBpEntry.setLinkType("GL_ENTRY");
+        linkBpEntry.setTargetId(bpEntryId);
+        bankService.matchExisting(bpLine1, linkBpEntry);
+        // 同じ明細への再送は冪等
+        bankService.matchExisting(bpLine1, linkBpEntry);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT link_type FROM t_bank_statement_line_link WHERE line_id = ?", String.class, bpLine1))
+                .isEqualTo("BP_PAYMENT");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT target_id FROM t_bank_statement_line_link WHERE line_id = ?", Long.class, bpLine1))
+                .isEqualTo(9460L);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT created_by_statement FROM t_bank_statement_line_link WHERE line_id = ?", Integer.class, bpLine1))
+                .isZero();
+
+        LineView bpView2 = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED",
+                        LocalDate.of(2026, 9, 6), LocalDate.of(2026, 9, 6), 10)
+                .stream().filter(l -> l.getLineId().equals(bpLine2)).findFirst().orElseThrow();
+        assertThat(bpView2.getCandidates()).noneMatch(c -> "BP_PAYMENT".equals(c.getType()) && Long.valueOf(9460L).equals(c.getTargetId()));
+        assertThat(bpView2.getCandidates()).noneMatch(c -> "GL_ENTRY".equals(c.getType()) && bpEntryId.equals(c.getTargetId()));
+
+        MatchPaymentsRequest dupBpPay = new MatchPaymentsRequest();
+        dupBpPay.setBpPaymentIds(List.of(9460L));
+        assertThatThrownBy(() -> bankService.matchPayments(bpLine2, dupBpPay))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.targetAlreadyLinked");
+        assertThatThrownBy(() -> bankService.matchExisting(bpLine2, linkBpEntry))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.targetAlreadyLinked");
+
+        // 2. 支払済経費 9461 の自動仕訳も EXPENSE_REQUEST へ正規化され、別明細への二重リンクを 409 で防ぐ
+        jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, "
+                + "amount, status, deleted_flag, version) "
+                + "VALUES (9461, 9401, 'EX-9461', '2026-09-01', '立替経費', 18000, '支払済', 0, 0)");
+        jdbcTemplate.update("UPDATE t_expense_request SET paid_date = DATE '2026-09-08', paid_bank_account_id = ? WHERE id = 9461",
+                MAIN_ACCOUNT);
+        DraftSaveRequest exDraft = new DraftSaveRequest();
+        exDraft.setLegalEntityId(ENTITY_ID);
+        exDraft.setTransactionDate(LocalDate.of(2026, 9, 8));
+        exDraft.setEntryType("NORMAL");
+        exDraft.setSummary("経費支払 9461");
+        exDraft.setLines(List.of(
+                lineReq("DEBIT", apOtherId, "18000", null, null, null),
+                lineReq("CREDIT", bankGlId, "18000", "BANK_ACCOUNT", MAIN_ACCOUNT, "架空銀行")));
+        Long exEntryId = entryService.postDirect(exDraft).getId();
+        jdbcTemplate.update("UPDATE t_gl_entry SET source_type = 'EXPENSE_REQUEST', source_id = 9461, source_event = 'EXPENSE_PAID' "
+                + "WHERE id = ?", exEntryId);
+
+        Long exLine1 = lineId("WITHDRAWAL", "18000", "2026-09-08");
+        Long exLine2 = lineId("WITHDRAWAL", "18000", "2026-09-09");
+        LineView exView1 = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED",
+                        LocalDate.of(2026, 9, 8), LocalDate.of(2026, 9, 8), 10)
+                .stream().filter(l -> l.getLineId().equals(exLine1)).findFirst().orElseThrow();
+        assertThat(exView1.getCandidates()).anyMatch(c -> "EXPENSE_REQUEST".equals(c.getType()) && Long.valueOf(9461L).equals(c.getTargetId()));
+        assertThat(exView1.getCandidates()).noneMatch(c -> "GL_ENTRY".equals(c.getType()) && exEntryId.equals(c.getTargetId()));
+
+        MatchExistingRequest linkExEntry = new MatchExistingRequest();
+        linkExEntry.setLinkType("GL_ENTRY");
+        linkExEntry.setTargetId(exEntryId);
+        bankService.matchExisting(exLine1, linkExEntry);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT link_type FROM t_bank_statement_line_link WHERE line_id = ?", String.class, exLine1))
+                .isEqualTo("EXPENSE_REQUEST");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT target_id FROM t_bank_statement_line_link WHERE line_id = ?", Long.class, exLine1))
+                .isEqualTo(9461L);
+
+        MatchPaymentsRequest dupExPay = new MatchPaymentsRequest();
+        dupExPay.setExpenseIds(List.of(9461L));
+        assertThatThrownBy(() -> bankService.matchPayments(exLine2, dupExPay))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.targetAlreadyLinked");
+        assertThatThrownBy(() -> bankService.matchExisting(exLine2, linkExEntry))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.targetAlreadyLinked");
+
+        // 3. 防御検査: 既存GL_ENTRYリンク（旧状態再現）が別明細に残っていても matchPayments が 409 で止める
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, "
+                + "layer_order, amount, tax_rate, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, bank_transfer_fee, status, deleted_flag) "
+                + "VALUES (9462, 9401, 1, '防御BP', 2, 30000, 0.1000, 3000, 33000, 1, 1, 0, '支払済', 0)");
+        jdbcTemplate.update("UPDATE t_bp_payment SET paid_date = DATE '2026-09-12', paid_bank_account_id = ? WHERE id = 9462",
+                MAIN_ACCOUNT);
+        DraftSaveRequest defBpDraft = new DraftSaveRequest();
+        defBpDraft.setLegalEntityId(ENTITY_ID);
+        defBpDraft.setTransactionDate(LocalDate.of(2026, 9, 12));
+        defBpDraft.setEntryType("NORMAL");
+        defBpDraft.setSummary("BP支払 9462");
+        defBpDraft.setLines(List.of(
+                lineReq("DEBIT", apId, "33000", null, null, null),
+                lineReq("CREDIT", bankGlId, "33000", "BANK_ACCOUNT", MAIN_ACCOUNT, "架空銀行")));
+        Long defBpEntryId = entryService.postDirect(defBpDraft).getId();
+        jdbcTemplate.update("UPDATE t_gl_entry SET source_type = 'BP_PAYMENT', source_id = 9462, source_event = 'BP_PAYMENT_PAID' "
+                + "WHERE id = ?", defBpEntryId);
+        Long defBpLine1 = lineId("WITHDRAWAL", "33000", "2026-09-12");
+        Long defBpLine2 = lineId("WITHDRAWAL", "33000", "2026-09-13");
+        jdbcTemplate.update("INSERT INTO t_bank_statement_line_link (tenant_id, legal_entity_id, line_id, link_type, "
+                + "target_id, amount, fee_amount, gl_entry_id, created_by_statement) "
+                + "VALUES ('default', ?, ?, 'GL_ENTRY', ?, 33000, 0, ?, 0)",
+                ENTITY_ID, defBpLine1, defBpEntryId, defBpEntryId);
+        MatchPaymentsRequest defBpPay = new MatchPaymentsRequest();
+        defBpPay.setBpPaymentIds(List.of(9462L));
+        assertThatThrownBy(() -> bankService.matchPayments(defBpLine2, defBpPay))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.gl.bank.targetAlreadyLinked");
+    }
+
     private static LineRequest lineReq(String side, Long accountId, String amount,
                                        String subledgerType, Long subledgerId, String subledgerName) {
         LineRequest lr = new LineRequest();

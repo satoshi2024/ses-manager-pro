@@ -217,9 +217,12 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
                               WHERE r.tenant_id = e.tenant_id AND r.reversed_target_id = e.id)
               AND l.subledger_type = 'BANK_ACCOUNT' AND l.subledger_id = #{bankAccountId}
               AND l.side = #{side} AND l.amount = #{amount}
+              AND NOT EXISTS (SELECT 1 FROM t_bank_statement_line bl
+                              WHERE bl.tenant_id = e.tenant_id AND bl.gl_entry_id = e.id)
               AND NOT EXISTS (SELECT 1 FROM t_bank_statement_line_link lk
-                              WHERE lk.tenant_id = #{tenantId} AND lk.link_type = 'GL_ENTRY'
-                                AND lk.target_id = e.id)
+                              WHERE lk.tenant_id = e.tenant_id
+                                AND (lk.gl_entry_id = e.id
+                                     OR (lk.link_type = 'GL_ENTRY' AND lk.target_id = e.id)))
             ORDER BY e.transaction_date DESC, e.id DESC
             LIMIT #{limit}
             """)
@@ -229,6 +232,20 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
                                                               @Param("side") String side,
                                                               @Param("amount") BigDecimal amount,
                                                               @Param("limit") int limit);
+
+    /** 指定確定仕訳IDが、いずれかの銀行明細またはリンクに既に対応づいているか確認する。 */
+    @Select("""
+            SELECT COALESCE(SUM(cnt), 0) FROM (
+                SELECT COUNT(*) AS cnt FROM t_bank_statement_line
+                 WHERE tenant_id = #{tenantId} AND gl_entry_id = #{entryId}
+                UNION ALL
+                SELECT COUNT(*) AS cnt FROM t_bank_statement_line_link
+                 WHERE tenant_id = #{tenantId}
+                   AND (gl_entry_id = #{entryId}
+                        OR (link_type = 'GL_ENTRY' AND target_id = #{entryId}))
+            ) t
+            """)
+    long countLinksForGlEntry(@Param("tenantId") String tenantId, @Param("entryId") Long entryId);
 
     /** 指定確定仕訳が口座・借貸・金額と一致する預金明細行を持つか検証する。 */
     @Select("""

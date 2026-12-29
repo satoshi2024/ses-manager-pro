@@ -28,6 +28,7 @@ public class BankStatementLineLink {
     private BigDecimal amount;
     private BigDecimal feeAmount;
     private Long glEntryId;
+    private Integer createdByStatement;
     private Long createdBy;
     private LocalDateTime createdAt;
 }

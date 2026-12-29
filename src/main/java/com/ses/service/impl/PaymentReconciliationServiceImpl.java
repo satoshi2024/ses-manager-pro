@@ -514,6 +514,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 link.setTargetId(paymentId);
                 link.setAmount(deposit.getAmount());
                 link.setFeeAmount(BigDecimal.ZERO);
+                link.setCreatedByStatement(1);
                 link.setCreatedAt(java.time.LocalDateTime.now());
                 try {
                     bankStatementLineLinkMapper.insert(link);

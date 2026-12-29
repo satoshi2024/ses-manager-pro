@@ -498,6 +498,8 @@ class GeneralLedgerMySqlTest {
                 "SELECT COUNT(freee_walletable_id) FROM t_issuer_bank_account", Integer.class)).isNotNull();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(statement_line_id) FROM t_bank_deposit", Integer.class)).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(created_by_statement) FROM t_bank_statement_line_link", Integer.class)).isNotNull();
 
         jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
                 + "VALUES (99201, 'default', ?, 'MySQL架空顧客', 0)", ENTITY_ID);

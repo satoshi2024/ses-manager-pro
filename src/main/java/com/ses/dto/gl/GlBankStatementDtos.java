@@ -132,6 +132,7 @@ public final class GlBankStatementDtos {
         private BigDecimal amount;
         private BigDecimal feeAmount;
         private Long glEntryId;
+        private Integer createdByStatement;
     }
 
     /** 入金を請求書へ対応づける（既存 addPayment 経由で仕訳ができる）。 */

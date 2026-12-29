@@ -6046,6 +6046,7 @@ CREATE TABLE IF NOT EXISTS t_bank_statement_line_link (
     amount DECIMAL(18,0) NOT NULL,
     fee_amount DECIMAL(18,0) NOT NULL DEFAULT 0,
     gl_entry_id BIGINT,
+    created_by_statement TINYINT NOT NULL DEFAULT 0,
     created_by BIGINT,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE (line_id, link_type, target_id),

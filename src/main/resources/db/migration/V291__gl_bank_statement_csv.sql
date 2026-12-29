@@ -68,6 +68,7 @@ CREATE TABLE t_bank_statement_line (
     INDEX idx_bank_stmt_line_account_date (tenant_id, bank_account_id, tx_date, id),
     INDEX idx_bank_stmt_line_status (tenant_id, legal_entity_id, status, tx_date),
     INDEX idx_bank_stmt_line_dedupe (tenant_id, bank_account_id, tx_date, direction, amount, balance_after),
+    INDEX idx_bank_stmt_line_gl_entry (tenant_id, gl_entry_id),
     CONSTRAINT chk_bank_stmt_line_direction CHECK (direction IN ('DEPOSIT', 'WITHDRAWAL')),
     CONSTRAINT chk_bank_stmt_line_status CHECK (status IN ('UNPROCESSED', 'POSTED', 'EXCLUDED')),
     CONSTRAINT chk_bank_stmt_line_amount CHECK (amount > 0)
@@ -84,14 +85,17 @@ CREATE TABLE t_bank_statement_line_link (
     target_id       BIGINT       NOT NULL COMMENT '対応先ID（入金行/BP支払/経費/仕訳/相手明細行）',
     amount          DECIMAL(18,0) NOT NULL COMMENT '対応づけた金額（円）',
     fee_amount      DECIMAL(18,0) NOT NULL DEFAULT 0 COMMENT 'この対応に含む振込手数料（円）',
-    gl_entry_id     BIGINT       NULL COMMENT '対応する確定仕訳（分かる場合）',
-    created_by      BIGINT       NULL COMMENT '対応づけた人',
-    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '作成日時',
+    gl_entry_id          BIGINT       NULL COMMENT '対応する確定仕訳（分かる場合）',
+    created_by_statement TINYINT      NOT NULL DEFAULT 0 COMMENT '1=この明細の対応づけで業務データを作成/支払済にした / 0=既存へつないだだけ',
+    created_by           BIGINT       NULL COMMENT '対応づけた人',
+    created_at           DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '作成日時',
     UNIQUE KEY uk_bank_stmt_link_line_target (line_id, link_type, target_id),
     UNIQUE KEY uk_bank_stmt_link_target (tenant_id, link_type, target_id),
     INDEX idx_bank_stmt_link_line (line_id),
+    INDEX idx_bank_stmt_link_gl_entry (tenant_id, gl_entry_id),
     CONSTRAINT chk_bank_stmt_link_type CHECK (link_type IN
-        ('INVOICE_PAYMENT', 'BP_PAYMENT', 'EXPENSE_REQUEST', 'GL_ENTRY', 'TRANSFER_LINE'))
+        ('INVOICE_PAYMENT', 'BP_PAYMENT', 'EXPENSE_REQUEST', 'GL_ENTRY', 'TRANSFER_LINE')),
+    CONSTRAINT chk_bank_stmt_link_created CHECK (created_by_statement IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='銀行明細と業務データ・仕訳の対応づけ（同じ業務データを2つの明細へつけない）';
 

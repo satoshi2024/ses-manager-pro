@@ -54,6 +54,16 @@ public class GlBankStatementUnlinkService {
     /** 取り消された仕訳（originalEntryId）に紐づく明細（口座間振替は両側）を解除して未処理へ戻す。 */
     @Transactional(rollbackFor = Exception.class)
     public void releaseByReversedEntry(String tenantId, Long reversedEntryId) {
+        releaseByReversedEntry(tenantId, reversedEntryId, null, null, null);
+    }
+
+    /**
+     * 取り消された仕訳に紐づく明細を解除して未処理へ戻す。
+     * 経費の支払仕訳（EXPENSE_PAID）は未払戻しAPIが無いため、元データ種別のリンク（EXPENSE_REQUEST）も解放する。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void releaseByReversedEntry(String tenantId, Long reversedEntryId,
+                                       String sourceType, Long sourceId, String sourceEvent) {
         if (tenantId == null || reversedEntryId == null) {
             return;
         }
@@ -68,6 +78,22 @@ public class GlBankStatementUnlinkService {
             for (BankStatementLineLink link : links) {
                 if (link.getLineId() != null) {
                     lineIds.add(link.getLineId());
+                }
+            }
+        }
+        if (GlAutoPostingService.SRC_EXPENSE_REQUEST.equals(sourceType)
+                && GlAutoPostingService.EVT_EXPENSE_PAID.equals(sourceEvent)
+                && sourceId != null) {
+            List<BankStatementLineLink> expenseLinks = linkMapper.selectList(
+                    new LambdaQueryWrapper<BankStatementLineLink>()
+                            .eq(BankStatementLineLink::getTenantId, tenantId)
+                            .eq(BankStatementLineLink::getLinkType, BankStatementLineLink.EXPENSE_REQUEST)
+                            .eq(BankStatementLineLink::getTargetId, sourceId));
+            if (expenseLinks != null) {
+                for (BankStatementLineLink link : expenseLinks) {
+                    if (link.getLineId() != null) {
+                        lineIds.add(link.getLineId());
+                    }
                 }
             }
         }
