@@ -43,6 +43,10 @@ public interface ExpenseRequestService {
         }
     }
 
+    /** 承認の結果。actionは APPROVE / REJECT / RETURN。 */
+    record ApprovalDecision(String action, String approverName, LocalDateTime actedAt, String comment) {
+    }
+
     /** 一覧・詳細のレスポンス。approvalStatusはapproval engineのstatusを導出した値。 */
     record ExpenseRequestDto(
             Long id, String expenseNo, LocalDate expenseDate, String category, BigDecimal amount,
@@ -76,7 +80,9 @@ public interface ExpenseRequestService {
             /** 支払日（#1572）。 */
             LocalDate paidDate,
             /** 支払元銀行口座ID（#1572）。 */
-            Long paidBankAccountId) {
+            Long paidBankAccountId,
+            /** 今の申請に対する最新の承認・却下・差戻し（#1593）。まだ無ければnull。 */
+            ApprovalDecision approvalDecision) {
 
         /** 会計情報追加前の組み立て互換（#1572）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -91,7 +97,7 @@ public interface ExpenseRequestService {
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, customerName, projectName,
                     approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable,
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
@@ -104,7 +110,7 @@ public interface ExpenseRequestService {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0, false,
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -117,7 +123,7 @@ public interface ExpenseRequestService {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0, false,
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
     }
 

@@ -22,7 +22,7 @@
             <button class="btn btn-outline-secondary text-muted hover-text-white border-dark me-2" onclick="exportContracts()">
                 <i class="bi bi-file-earmark-excel me-1"></i><th:block th:text="#{contract.excel.btn}">Excel出力</th:block>
             </button>
-            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="openNewContract()">
+            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" data-legal-entity-required onclick="openNewContract()">
                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{contract.new}">新規契約</th:block>
             </button>
         </div>
@@ -182,7 +182,7 @@
                         <div id="complianceWarning" class="alert alert-warning d-none"></div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.startDate}" for="cont-startDate">開始日</label>
+                                <label class="form-label text-muted small" for="cont-startDate"><th:block th:text="#{contract.startDate}">開始日</th:block> <span class="text-danger">*</span></label>
                                 <input type="date" id="cont-startDate" class="form-control form-control-dark bg-secondary text-white border-dark" required>
                             </div>
                             <div class="col-md-6">
@@ -192,7 +192,7 @@
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{contract.sellingPrice}" for="cont-sellingPrice">売上単価 (円)</label>
+                                <label class="form-label text-muted small" for="cont-sellingPrice"><th:block th:text="#{contract.sellingPrice}">売上単価 (円)</th:block> <span class="text-danger">*</span></label>
                                 <input type="number" id="cont-sellingPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.sellingPrice}" placeholder="例: 800000" min="0" max="9999999999" step="1" required>
                             </div>
                             <div class="col-md-6" id="cont-costPrice-wrap">

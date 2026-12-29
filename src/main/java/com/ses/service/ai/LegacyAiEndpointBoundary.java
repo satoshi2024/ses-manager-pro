@@ -153,8 +153,8 @@ public class LegacyAiEndpointBoundary {
             // #836 システム側503を、権限不足・対象なしの404に隠蔽しない。
             // 対象の存在を伏せる必要があるのはscope・法人contextの403系だけ。
             // 法人が1つも割り当てられていない設定漏れも、対象の有無とは関係がないため理由を返す。
-            if (e.getCode() >= 500 || com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_KEY
-                    .equals(e.getMessageKey())) {
+            if (e.getCode() >= 500 || com.ses.service.security.LegalEntityContextService
+                    .isSetupMissing(e.getMessageKey())) {
                 throw e;
             }
             throw denied();

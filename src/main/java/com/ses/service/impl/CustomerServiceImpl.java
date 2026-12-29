@@ -52,6 +52,8 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         entity.setTenantId(tenantId);
         entity.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
+        // 登録者は必ずログイン中の利用者にする（画面から受け取った値は使わない。#1599）。
+        entity.setCreatedBy(com.ses.common.util.SecurityUtils.currentUserId());
         boolean saved = super.save(entity);
         auditBankOverrideChange(null, entity);
         return saved;
@@ -59,6 +61,10 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.CustomerContactService customerContactService;
+
+    /** 削除前の商機の確認（#1594）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.OpportunityMapper opportunityMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -259,6 +265,13 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         long invoices = invoiceMapper.selectCount(new LambdaQueryWrapper<Invoice>().eq(Invoice::getCustomerId, customerId));
         if (invoices > 0) {
             throw BusinessException.of("error.customer.delete.hasInvoices", invoices);
+        }
+        // 商機だけが残ると、顧客の無い商機が一覧に残り続ける（#1594）。先に商機を片付けてもらう。
+        long opportunities = opportunityMapper == null ? 0 : opportunityMapper.selectCount(
+                new LambdaQueryWrapper<com.ses.entity.Opportunity>()
+                        .eq(com.ses.entity.Opportunity::getCustomerId, customerId));
+        if (opportunities > 0) {
+            throw BusinessException.of("error.customer.delete.hasOpportunities", opportunities);
         }
         int deleted = baseMapper.deleteByIdForTenant(customerId, tenantId, expectedVersion);
         if (deleted == 0) {

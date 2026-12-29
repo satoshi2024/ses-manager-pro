@@ -15,5 +15,7 @@ public interface LeadService {
     Lead create(LeadSaveRequest request);
     Lead update(Long id, LeadSaveRequest request);
     List<Lead> duplicateCandidates(String companyName, String contactEmail, String contactPhone, Long excludeId);
+    /** 削除（#1594）。転換済・破棄のリードも消せる。作った顧客・商機は残る。 */
+    void delete(Long id, Integer expectedVersion);
     LeadConversionDto convert(Long id, Integer expectedVersion);
 }

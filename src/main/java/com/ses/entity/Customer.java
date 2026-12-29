@@ -26,6 +26,10 @@ public class Customer extends BaseEntity {
     /** 法人境界。独立DB内で複数法人を混在させる場合も必ず設定する。 */
     private Long legalEntityId;
 
+    /** 登録者（#1599）。登録した本人の閲覧範囲に加えるために使う。更新では変えない。 */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER)
+    private Long createdBy;
+
     /**
      * 会社名
      */

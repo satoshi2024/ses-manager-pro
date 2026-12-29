@@ -78,6 +78,8 @@ public class OpportunityServiceImpl extends ServiceImpl<OpportunityMapper, Oppor
     private CrmScopeService crmScopeService;
     @Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.ai.AiOutcomeService> aiOutcomeService;
+    @Autowired(required = false)
+    private com.ses.mapper.ProposalMapper proposalMapper;
 
     /** generic saveも顧客の権威法人へ束縛し、clientの法人値を採用しない。 */
     @Override
@@ -123,6 +125,32 @@ public class OpportunityServiceImpl extends ServiceImpl<OpportunityMapper, Oppor
         requireVisibleCustomer(current.getCustomerId());
         bindLegalEntity(current, customerMapper.selectById(current.getCustomerId()), current);
         return super.removeById(id);
+    }
+
+    /**
+     * 画面からの削除（#1594）。作った案件・見積が残っている商機と、提案がたどっている商機は、
+     * 元の記録が分からなくなるため消さない。顧客が先に削除された商機も片付けられるよう、
+     * 顧客の存在は条件にしない（閲覧範囲と法人は loadVisibleForUpdate で確かめる）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteOpportunity(Long id, Integer expectedVersion) {
+        Opportunity current = loadVisibleForUpdate(id);
+        assertExpectedVersion(current, expectedVersion);
+        // 作った案件・見積が両方とも削除済みなら、たどる先が無いので消せる（顧客の片付けを行き止まりにしない）。
+        if ((current.getConvertedProjectId() != null
+                    && projectMapper.selectById(current.getConvertedProjectId()) != null)
+                || (current.getConvertedQuotationId() != null
+                    && quotationMapper.selectById(current.getConvertedQuotationId()) != null)) {
+            throw BusinessException.of(400, "error.opportunity.deleteConverted");
+        }
+        if (proposalMapper != null && proposalMapper.selectCount(
+                new QueryWrapper<com.ses.entity.Proposal>().eq("source_opportunity_id", id)) > 0) {
+            throw BusinessException.of(400, "error.opportunity.deleteHasProposals");
+        }
+        if (baseMapper.deleteById(id) != 1) {
+            throw BusinessException.of(409, "error.opportunity.versionConflict");
+        }
     }
 
     @Override

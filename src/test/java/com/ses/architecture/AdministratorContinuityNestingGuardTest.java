@@ -37,6 +37,7 @@ class AdministratorContinuityNestingGuardTest {
     private static final String RESIGNATION = "com/ses/service/lifecycle/ResignationGateChecker.java";
     private static final String GROUP_API = "com/ses/controller/api/PermissionGroupApiController.java";
     private static final String USER_API = "com/ses/controller/api/UserApiController.java";
+    private static final String EMPLOYEE_ACCOUNTS = "com/ses/service/EmployeeAccountCreationService.java";
     private static final String EXTERNAL_IDENTITIES = "com/ses/service/impl/ExternalIdentityProvisioningServiceImpl.java";
 
     @Test
@@ -70,7 +71,10 @@ class AdministratorContinuityNestingGuardTest {
         // 画面の API は、対象が管理者かどうかで、確認と理由を通す経路（AdministratorOperationService）と通常の経路に分けて同じ操作を呼ぶ
         // （ENT-AUTH-E。作成 2・更新 3・停止 3・削除 1）。どれも画面の API の中だけで、guard を開いた操作の中ではない
         assertThat(calls("\\bsysUserService\\s*\\.\\s*((?:createUser|updateUser|updateUserStatus|deleteUser)\\s*\\([^;]*?)\\);"))
-                .containsExactlyEntriesOf(Map.of(USER_API, List.of(
+                // 要員アカウントの作成と紐付け（#1601）は、画面の API から呼ばれ、guard を開かずに作成を1回呼ぶだけ。
+                // 後に続く要員の紐付けは利用者の管理の操作を呼ばない
+                .containsExactlyInAnyOrderEntriesOf(Map.of(EMPLOYEE_ACCOUNTS, List.of("createUser(user, authentication"),
+                        USER_API, List.of(
                         "createUser(created, authentication", "createUser(created, authentication",
                         "updateUser(id, changed, authentication", "updateUser(id, changed, authentication",
                         "updateUser(id, changed, authentication",

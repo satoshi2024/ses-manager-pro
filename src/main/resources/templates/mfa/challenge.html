@@ -12,8 +12,9 @@
     <form id="mfa-verify-form" novalidate>
         <div id="mfa-verify-app">
             <label for="mfa-verify-code" class="form-label" th:text="#{mfaChallenge.app.label}">認証アプリに表示された6桁の確認コードを入力してください。</label>
-            <input id="mfa-verify-code" type="text" class="form-control account-security-code mb-3" inputmode="numeric"
+            <input id="mfa-verify-code" type="text" class="form-control account-security-code" inputmode="numeric"
                    autocomplete="one-time-code" maxlength="7" autofocus>
+            <div class="form-text mb-3" th:text="#{mfa.code.halfWidthHint}">半角の数字で入力してください（全角は自動で半角に直します）</div>
             <!-- 省略を選べる人にだけ出す（既定は印なし）。受けるかは server が決める（#1527） -->
             <div class="form-check mb-3" th:if="${rememberDays != null}">
                 <input id="mfa-remember-device" type="checkbox" class="form-check-input" aria-describedby="mfa-remember-note">

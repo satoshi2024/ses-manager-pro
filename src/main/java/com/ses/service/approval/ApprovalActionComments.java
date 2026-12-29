@@ -41,4 +41,25 @@ public final class ApprovalActionComments {
         }
         return result;
     }
+
+    /** 承認申請ID → 最新の APPROVE / REJECT / RETURN（#1593。承認者・日時・コメントの表示用）。 */
+    public static Map<Long, ApprovalAction> latestDecisions(ApprovalActionMapper mapper, String tenantId,
+                                                            Collection<Long> approvalRequestIds) {
+        Map<Long, ApprovalAction> result = new HashMap<>();
+        if (mapper == null || approvalRequestIds == null || approvalRequestIds.isEmpty()) {
+            return result;
+        }
+        LambdaQueryWrapper<ApprovalAction> query = new LambdaQueryWrapper<ApprovalAction>()
+                .in(ApprovalAction::getRequestId, approvalRequestIds)
+                .in(ApprovalAction::getAction, "APPROVE", "REJECT", "RETURN")
+                .orderByAsc(ApprovalAction::getId);
+        if (tenantId != null) {
+            query.eq(ApprovalAction::getTenantId, tenantId);
+        }
+        java.util.List<ApprovalAction> actions = mapper.selectList(query);
+        for (ApprovalAction action : actions == null ? java.util.List.<ApprovalAction>of() : actions) {
+            result.put(action.getRequestId(), action);
+        }
+        return result;
+    }
 }

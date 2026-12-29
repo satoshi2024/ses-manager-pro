@@ -188,7 +188,7 @@ class Issue917To924LayoutContractTest {
                 .contains("pointer-events: none;")
                 .contains("opacity: 0;")
                 .contains("z-index: 3;");
-        assertThat(css).contains("color-mix(in srgb, var(--text-primary) 22%, transparent)")
+        assertThat(css).contains("color-mix(in srgb, var(--text-muted) 24%, transparent)")
                 .contains(".table-scroll-wrap.can-scroll-left::before,\n"
                         + ".table-scroll-wrap.can-scroll-right::after {\n    opacity: 1;");
         int printStart = css.indexOf("@media print");

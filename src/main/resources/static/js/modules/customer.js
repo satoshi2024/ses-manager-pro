@@ -48,6 +48,8 @@ function loadCustomers(page = 1, refreshFollowUps = true) {
     });
 }
 
+let customerListSequence = 0;
+
 function fetchCustomerList(page) {
     const data = {
         current: page,
@@ -56,23 +58,33 @@ function fetchCustomerList(page) {
         commercialFlow: $('#searchFlow').val(),
         trustLevel: $('#searchRank').val()
     };
+    // 読み込みが終わるまで、前の条件の件数・ページ番号を出したままにしない（#1593）。
+    // 後から出した検索の結果を、遅れて届いた前の応答で上書きもしない。
+    const sequence = ++customerListSequence;
+    $('#customer-list-footer').html(`<div class="text-muted small ps-2">${SES.escapeHtml(SES.i18n.t('common.loading'))}</div>`);
+    const showFailed = () => $('#customer-list-footer').html(
+        `<div class="text-muted small ps-2">${SES.escapeHtml(SES.i18n.t('common.listLoadFailed', '読み込めませんでした'))}</div>`);
 
     $.ajax({
         url: '/api/customers',
         method: 'GET',
         data: data,
         success: function(res) {
+            if (sequence !== customerListSequence) return;
             if (res.code === 200 && res.data) {
                 renderCustomers(res.data.records || res.data);
                 if (res.data.total !== undefined) {
                     renderPagination(res.data, 'fetchCustomerList');
                 }
             } else {
+                showFailed();
                 Toast.error(SES.i18n.t('error.getDataFailed'));
             }
         },
         error: function(err) {
+            if (sequence !== customerListSequence) return;
             console.error(err);
+            showFailed();
             if (!err || !err.status) {
                 Toast.error(SES.i18n.t('error.networkError'));
             }
@@ -81,7 +93,7 @@ function fetchCustomerList(page) {
 }
 
 function renderPagination(pageData, loadFuncName) {
-    const paginationContainer = $('.card-footer');
+    const paginationContainer = $('#customer-list-footer');
     if (pageData.total === 0) {
         paginationContainer.html(`<div class="text-muted small ps-2">${SES.i18n.t('common.page.totalZero')}</div>`);
         return;
@@ -184,12 +196,6 @@ function setCustomerContactEditable(editable) {
 }
 
 function editCustomer(id) {
-    // 法人未割当のまま入力させると保存時に初めて失敗するため、開く前に知らせる。
-    const legalEntityNotice = document.getElementById('customerLegalEntityNotice');
-    if (!id && legalEntityNotice) {
-        Toast.error(legalEntityNotice.textContent.trim());
-        return;
-    }
     setCustomerContactEditable(!id);
     if (id) {
         SES.api.get(`/api/customers/${encodeURIComponent(id)}`).then(cust => {

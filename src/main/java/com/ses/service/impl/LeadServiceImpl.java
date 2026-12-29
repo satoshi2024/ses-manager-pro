@@ -196,6 +196,17 @@ public class LeadServiceImpl implements LeadService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void delete(Long id, Integer expectedVersion) {
+        Lead lead = leadMapper.selectByIdForUpdate(id);
+        if (lead == null || !isVisible(lead)) throw BusinessException.of(404, "error.crm.leadNotFound");
+        requireLegalEntityContext();
+        legalEntityContextService.assertCurrent(lead.getLegalEntityId());
+        assertVersion(lead, expectedVersion);
+        if (leadMapper.deleteById(id) != 1) throw BusinessException.of(409, "error.crm.leadVersionConflict");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public LeadConversionDto convert(Long id, Integer expectedVersion) {
         Lead lead = leadMapper.selectByIdForUpdate(id);
         if (lead == null || !isVisible(lead)) throw BusinessException.of(404, "error.crm.leadNotFound");

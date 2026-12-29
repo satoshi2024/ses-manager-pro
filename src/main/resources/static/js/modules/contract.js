@@ -329,7 +329,7 @@ function renderContracts(list) {
                     <div class="small text-muted">¥${c.costPrice != null ? c.costPrice.toLocaleString() : '---'}</div>
                 </td>
                 <td class="py-3">
-                    ${getStatusBadge(c.status)}
+                    ${getStatusBadge(c.status)}${statusRequestNote(c.statusRequest)}
                 </td>
                 <td class="px-2 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                     <a class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('contract.action.detail')}" aria-label="${SES.i18n.t('contract.action.detail')}" href="/contract/detail/${encodeURIComponent(c.id)}"><i class="bi bi-eye" aria-hidden="true"></i></a>
@@ -350,6 +350,12 @@ function getStatusBadge(status) {
     if(status === '終了') bg = 'status-secondary';
     if(status === '解約') bg = 'status-danger';
     return `<span class="status-badge ${bg}">${statusLabel(status || '準備中')}</span>`;
+}
+
+// 状態変更の申請が反映されていない間、申請中・却下などの状況を状態の下に出す（#1595）。
+function statusRequestNote(request) {
+    const text = SES.contractStatusRequest ? SES.contractStatusRequest.text(request) : null;
+    return text ? `<div class="small text-warning mt-1">${SES.escapeHtml(text)}</div>` : '';
 }
 
 // 新規登録モーダルを開く(フォームをリセットし hidden id をクリア)
@@ -594,6 +600,7 @@ function changeContractStatus(id, currentStatus, currentEndDate) {
 
     Swal.fire({
         title: SES.i18n.t('contract.action.changeStatus'),
+        text: SES.i18n.t('contract.statusRequest.guide'),
         input: 'select',
         inputOptions: inputOptions,
         inputPlaceholder: '...',

@@ -500,7 +500,7 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
-                    <form id="generateForm">
+                    <form id="generateForm" data-enter-action="none">
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.modal.customerId}">顧客</label>
                             <select class="form-select" name="customerId" required th:aria-label="#{invoice.modal.customerId}">

@@ -52,6 +52,32 @@
         }
     }
 
+    // 全角で入力した数字・英字を半角にし、空白を除く（日本語入力のままでも確認コードを通す。#1588 B）。
+    function normalizeCode(value) {
+        return String(value || '').normalize('NFKC').replace(/\s/g, '');
+    }
+
+    // 確認コードの欄の共通の動き。変換中は触らず、確定した時に半角へそろえる。
+    // 変換を確定する Enter では送信しない（ブラウザの既定どおり）。次の Enter で送る。
+    function prepareCodeInput(input) {
+        if (!input || input.dataset.codePrepared) {
+            return;
+        }
+        input.dataset.codePrepared = 'true';
+        function convert() {
+            var next = input.value.normalize('NFKC');
+            if (next !== input.value) {
+                input.value = next;
+            }
+        }
+        input.addEventListener('compositionend', convert);
+        input.addEventListener('input', function (event) {
+            if (!event.isComposing) {
+                convert();
+            }
+        });
+    }
+
     function stepUp() {
         var dialog = document.getElementById('step-up-dialog');
         if (!dialog || typeof dialog.showModal !== 'function') {
@@ -65,6 +91,7 @@
         var signOutAll = document.getElementById('step-up-sign-out-all');
         input.value = '';
         message.textContent = '';
+        prepareCodeInput(input);
         return new Promise(function (resolve) {
             function finish(confirmed) {
                 form.removeEventListener('submit', onSubmit);
@@ -77,8 +104,11 @@
             }
             async function onSubmit(event) {
                 event.preventDefault();
+                if (submit.disabled) {
+                    return;
+                }
                 submit.disabled = true;
-                var result = await call('POST', '/api/security/step-up', { code: input.value });
+                var result = await call('POST', '/api/security/step-up', { code: normalizeCode(input.value) });
                 submit.disabled = false;
                 if (result.ok) {
                     finish(true);
@@ -163,6 +193,8 @@
         callWithStepUp: callWithStepUp,
         stepUp: stepUp,
         copy: copy,
+        normalizeCode: normalizeCode,
+        prepareCodeInput: prepareCodeInput,
         showRecoveryCodes: showRecoveryCodes,
         groupByFour: groupByFour
     };

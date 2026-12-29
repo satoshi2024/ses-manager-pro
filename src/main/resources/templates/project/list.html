@@ -9,7 +9,7 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-briefcase me-2 text-success"></i><th:block th:text="#{project.list.header}">案件管理</th:block></h2>
-        <button class="btn btn-primary shadow-sm" id="project-new-button" data-bs-toggle="modal" data-bs-target="#projectModal" onclick="openNewProject()">
+        <button class="btn btn-primary shadow-sm" id="project-new-button" data-legal-entity-required data-bs-toggle="modal" data-bs-target="#projectModal" onclick="openNewProject()">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{common.register_new}">新規登録</th:block>
         </button>
     </div>

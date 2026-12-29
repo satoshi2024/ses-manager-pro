@@ -55,6 +55,8 @@ CREATE TABLE m_customer (
   basic_contract_name VARCHAR(200),
   basic_contract_date DATE,
   related_dispatch_client_flag TINYINT NOT NULL DEFAULT 0,
+  -- V292（#1599）: 登録者
+  created_by        BIGINT,
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag      TINYINT DEFAULT 0,

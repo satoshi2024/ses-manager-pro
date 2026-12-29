@@ -58,6 +58,8 @@ function loadOpportunities() {
     opportunityStageLoading = {};
     $('#opportunity-board [data-stage] .crm-kanban-list').empty();
     renderOpportunityPagination(null);
+    // 件数が届くまでは 0 と出さない（#1593）。
+    updateOpportunityCounts();
     // ステージ絞り込み時も、他列の件数バッジは実数を示す（カードは絞り込み列だけ）。
     const requests = stages.map(stageName => fetchOpportunityStage(
         stageName, 1, params, sequence, !stage || stageName === stage));
@@ -209,8 +211,81 @@ function submitOpportunityStageChange(card, from, to, lostReason) {
 }
 
 function rollbackOpportunityCard(card, from, to) { $(`#opportunity-board .crm-kanban-list[data-stage="${CSS.escape(from)}"]`).append(card); card.dataset.stage = from; updateOpportunityCounts(); renderOpportunityLoadMore(from); if (to) renderOpportunityLoadMore(to); }
-function updateOpportunityCounts() { $('#opportunity-board .crm-kanban-column').each(function () { const stageName = $(this).attr('data-stage'); const total = opportunityStageTotals[stageName]; $(this).find('[data-count]').text(total != null ? total : $(this).find('.crm-opportunity-card').length); const list = $(this).find('.crm-kanban-list'); list.find('[data-empty]').remove(); if (total === 0 && !list.find('.crm-opportunity-card').length) list.append(`<div class="small text-muted text-center py-3" data-empty>${SES.escapeHtml(SES.i18n.t('common.noData', 'データがありません'))}</div>`); }); }
-function openOpportunityModal(item) { window._editingOpportunityId = item ? item.id : null; $('#opportunity-form')[0].reset(); $('#opportunity-id').val(item ? item.id : ''); $('#opportunity-version').val(item ? item.version : ''); $('#opportunity-count').val(item && item.requiredCount || 1); $('#opportunity-probability').val(item && item.probability != null ? item.probability : 20); $('#opportunity-owner').val(item && item.ownerUserId || ''); $('#opportunity-create-proposal').toggleClass('d-none', !item); if (item) { $('#opportunity-customer').val(item.customerId); $('#opportunity-title').val(item.title); $('#opportunity-month').val(item.expectedStartMonth || ''); $('#opportunity-duration').val(item.durationMonths || ''); $('#opportunity-price').val(item.unitPrice || ''); $('#opportunity-amount').val(item.expectedAmount || ''); $('#opportunity-next-action').val(item.nextActionDate || ''); $('#opportunity-competitor').val(item.competitor || ''); $('#opportunity-override-reason').val(item.probabilityOverrideReason || ''); } bootstrap.Modal.getOrCreateInstance(document.getElementById('opportunityModal')).show(); }
+function updateOpportunityCounts() { $('#opportunity-board .crm-kanban-column').each(function () { const stageName = $(this).attr('data-stage'); const total = opportunityStageTotals[stageName]; $(this).find('[data-count]').text(total != null ? total : '…'); const list = $(this).find('.crm-kanban-list'); list.find('[data-empty]').remove(); if (total === 0 && !list.find('.crm-opportunity-card').length) list.append(`<div class="small text-muted text-center py-3" data-empty>${SES.escapeHtml(SES.i18n.t('common.noData', 'データがありません'))}</div>`); }); }
+function openOpportunityModal(item) { window._editingOpportunityId = item ? item.id : null; $('#opportunity-form')[0].reset(); $('#opportunity-id').val(item ? item.id : ''); $('#opportunity-version').val(item ? item.version : ''); $('#opportunity-count').val(item && item.requiredCount || 1); $('#opportunity-probability').val(item && item.probability != null ? item.probability : 20); $('#opportunity-owner').val(item && item.ownerUserId || ''); $('#opportunity-create-proposal').toggleClass('d-none', !item); renderOpportunityStageControls(item); if (item) { $('#opportunity-customer').val(item.customerId); $('#opportunity-title').val(item.title); $('#opportunity-month').val(item.expectedStartMonth || ''); $('#opportunity-duration').val(item.durationMonths || ''); $('#opportunity-price').val(item.unitPrice || ''); $('#opportunity-amount').val(item.expectedAmount || ''); $('#opportunity-next-action').val(item.nextActionDate || ''); $('#opportunity-competitor').val(item.competitor || ''); $('#opportunity-override-reason').val(item.probabilityOverrideReason || ''); } bootstrap.Modal.getOrCreateInstance(document.getElementById('opportunityModal')).show(); }
 function editOpportunity(id) { const item = (window.crmOpportunities || []).find(x => x.id === id); if (item) openOpportunityModal(item); }
 function openOpportunityProposal() { if (window._editingOpportunityId) window.location.href = `/proposal/kanban?sourceOpportunityId=${window._editingOpportunityId}`; }
 function saveOpportunity() { const form = document.getElementById('opportunity-form'); if (form && !form.reportValidity()) return; const id = $('#opportunity-id').val(); const data = { customerId: Number($('#opportunity-customer').val()), title: $('#opportunity-title').val(), expectedStartMonth: $('#opportunity-month').val() || null, durationMonths: $('#opportunity-duration').val() ? Number($('#opportunity-duration').val()) : null, requiredCount: Number($('#opportunity-count').val() || 1), unitPrice: $('#opportunity-price').val() ? Number($('#opportunity-price').val()) : null, expectedAmount: $('#opportunity-amount').val() ? Number($('#opportunity-amount').val()) : null, probability: $('#opportunity-probability').val() ? Number($('#opportunity-probability').val()) : null, ownerUserId: $('#opportunity-owner').val() ? Number($('#opportunity-owner').val()) : null, nextActionDate: $('#opportunity-next-action').val() || null, competitor: $('#opportunity-competitor').val() || null, probabilityOverrideReason: $('#opportunity-override-reason').val() || null, version: id ? Number($('#opportunity-version').val()) : null }; $.ajax({ url: id ? `/api/crm/opportunities/${id}` : '/api/crm/opportunities', method: id ? 'PUT' : 'POST', contentType: 'application/json', data: JSON.stringify(data) }).done(res => { if (res.code === 200) { Toast.success(SES.i18n.t('success.save')); bootstrap.Modal.getInstance(document.getElementById('opportunityModal')).hide(); loadOpportunities(); } else Toast.error(res.message); }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))); }
+
+// サーバーの遷移表（OpportunityServiceImpl の ALLOWED_TRANSITIONS と ROLLBACK_STAGES）と一致させる。
+// 遷移できるかの最終判定はサーバーが行う。ここは編集の窓の選択肢を出すためだけに使う（#1594）。
+const OPPORTUNITY_NEXT_STAGES = {
+    '見込': ['要件確認'],
+    '要件確認': ['提案準備', '失注', '見込'],
+    '提案準備': ['見積提出', '失注', '要件確認'],
+    '見積提出': ['交渉', '失注', '提案準備'],
+    '交渉': ['受注', '失注', '見積提出'],
+    '受注': [],
+    '失注': []
+};
+
+function renderOpportunityStageControls(item) {
+    const next = item ? (OPPORTUNITY_NEXT_STAGES[item.stage] || []) : [];
+    const terminal = !!item && !next.length;
+    $('#opportunity-stage-area').toggleClass('d-none', !item);
+    $('#opportunity-delete').toggleClass('d-none', !item);
+    // 受注・失注の商機は内容を変えられない（サーバーも拒否する）ので、保存を押させない。
+    $('#opportunity-save').prop('disabled', terminal);
+    if (!item) return;
+    $('#opportunity-stage-current').text(SES.i18n.e('opportunityStage', item.stage));
+    $('#opportunity-stage-controls').toggleClass('d-none', terminal);
+    $('#opportunity-stage-next').html(next.map(stage =>
+        `<option value="${SES.escapeHtml(stage)}">${SES.escapeHtml(SES.i18n.e('opportunityStage', stage))}</option>`).join(''));
+    $('#opportunity-stage-note').text(SES.i18n.t(terminal ? 'crm.opportunity.stage.terminalNote' : 'crm.opportunity.stage.note'));
+}
+
+// 編集の窓からの段階の変更。窓に入力した内容は保存しないので、先に保存するよう案内に書く。
+function changeStageFromModal() {
+    const item = (window.crmOpportunities || []).find(x => String(x.id) === String(window._editingOpportunityId));
+    const to = $('#opportunity-stage-next').val();
+    if (!item || !to) return;
+    const ask = to === '失注' ? promptOpportunityLostReason().then(reason => ({ ok: reason != null, reason }))
+        : to === '受注' ? Swal.fire({
+            title: SES.i18n.t('crm.opportunity.stage.wonTitle'), text: SES.i18n.t('crm.opportunity.stage.wonText'),
+            icon: 'question', showCancelButton: true,
+            confirmButtonText: SES.i18n.t('crm.opportunity.stage.change'), cancelButtonText: SES.i18n.t('common.cancel')
+        }).then(result => ({ ok: !!result.isConfirmed, reason: null }))
+        : Promise.resolve({ ok: true, reason: null });
+    ask.then(answer => {
+        if (!answer.ok) return;
+        const button = $('#opportunity-stage-change').prop('disabled', true);
+        $.ajax({
+            url: `/api/crm/opportunities/${item.id}/stage`, method: 'PUT', contentType: 'application/json',
+            data: JSON.stringify({ stage: to, version: Number(item.version || 1), lostReason: answer.reason })
+        }).done(res => {
+            if (res.code !== 200) { Toast.error(res.message); return; }
+            Toast.success(SES.i18n.t('crm.opportunity.stage.changed'));
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('opportunityModal')).hide();
+            loadOpportunities();
+        }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')))
+            .always(() => button.prop('disabled', false));
+    });
+}
+
+function deleteOpportunity() {
+    const item = (window.crmOpportunities || []).find(x => String(x.id) === String(window._editingOpportunityId));
+    if (!item) return;
+    Swal.fire({
+        title: SES.i18n.t('common.deleteConfirmTitle'), text: SES.i18n.t('crm.opportunity.deleteText'), icon: 'warning',
+        showCancelButton: true, confirmButtonColor: '#dc3545',
+        confirmButtonText: SES.i18n.t('common.delete'), cancelButtonText: SES.i18n.t('common.cancel')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        $.ajax({ url: `/api/crm/opportunities/${item.id}?version=${Number(item.version || 1)}`, method: 'DELETE' }).done(res => {
+            if (res.code !== 200) { Toast.error(res.message); return; }
+            Toast.success(SES.i18n.t('success.delete'));
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('opportunityModal')).hide();
+            loadOpportunities();
+        }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.deleteFailed')));
+    });
+}

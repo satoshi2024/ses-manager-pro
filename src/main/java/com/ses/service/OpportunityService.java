@@ -33,4 +33,7 @@ public interface OpportunityService extends IService<Opportunity> {
     Opportunity createBasic(OpportunitySaveRequest request);
 
     Opportunity updateBasic(Long id, OpportunitySaveRequest request);
+
+    /** 画面からの削除（#1594）。変換済み・提案のある商機は拒否する。 */
+    void deleteOpportunity(Long id, Integer expectedVersion);
 }

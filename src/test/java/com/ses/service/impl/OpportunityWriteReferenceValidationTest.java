@@ -71,6 +71,39 @@ class OpportunityWriteReferenceValidationTest {
                 .when(crmScopeService.isOwnerAllowed(anyLong(), any(LocalDate.class))).thenReturn(true);
     }
 
+    /** #1594: 案件・見積へ変換済みの商機と、提案のある商機は消さない。それ以外は顧客が消えていても消せる。 */
+    @Test
+    void delete_変換済みと提案ありは拒否しそれ以外は削除する() {
+        com.ses.mapper.ProposalMapper proposalMapper = org.mockito.Mockito.mock(com.ses.mapper.ProposalMapper.class);
+        ReflectionTestUtils.setField(service, "proposalMapper", proposalMapper);
+        Opportunity converted = opportunity(1L, 100L, "受注", 3);
+        converted.setConvertedProjectId(55L);
+        when(opportunityMapper.selectByIdForUpdate(1L)).thenReturn(converted);
+        when(projectMapper.selectById(55L)).thenReturn(new com.ses.entity.Project());
+        assertEquals("error.opportunity.deleteConverted",
+                assertThrows(BusinessException.class, () -> service.deleteOpportunity(1L, 3)).getMessageKey());
+
+        when(opportunityMapper.selectByIdForUpdate(2L)).thenReturn(opportunity(2L, 100L, "見込", 1));
+        when(proposalMapper.selectCount(any())).thenReturn(1L);
+        assertEquals("error.opportunity.deleteHasProposals",
+                assertThrows(BusinessException.class, () -> service.deleteOpportunity(2L, 1)).getMessageKey());
+        assertEquals("error.opportunity.versionConflict",
+                assertThrows(BusinessException.class, () -> service.deleteOpportunity(2L, 9)).getMessageKey());
+
+        when(proposalMapper.selectCount(any())).thenReturn(0L);
+        when(opportunityMapper.deleteById(2L)).thenReturn(1);
+        service.deleteOpportunity(2L, 1);
+        verify(opportunityMapper).deleteById(2L);
+        verify(opportunityMapper, never()).deleteById(1L);
+
+        // 作った案件が削除済みなら、変換済みでも消せる。
+        when(projectMapper.selectById(55L)).thenReturn(null);
+        when(opportunityMapper.deleteById(1L)).thenReturn(1);
+        service.deleteOpportunity(1L, 3);
+        verify(opportunityMapper).deleteById(1L);
+        verify(customerMapper, never()).selectById(anyLong());
+    }
+
     @Test
     void adminCreate_存在しない顧客は404でinsertしない() {
         OpportunitySaveRequest request = request(9999L, 1);

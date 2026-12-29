@@ -65,6 +65,10 @@ public class OrganizationScopeServiceImpl implements OrganizationScopeService {
     private final ObjectProvider<OrganizationService> organizationServiceProvider;
     private final ObjectProvider<DataScopeService> dataScopeServiceProvider;
 
+    /** 登録者による顧客の閲覧範囲（#1599）。既存の組み立て（単体テスト）を変えないため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerMapper customerMapper;
+
     /** 既存DBの所属backfill完了前はscopeを公開しないための明示的な rollout gate。 */
     @Value("${organization.scope.enabled:false}")
     private boolean organizationScopeEnabled;
@@ -397,11 +401,25 @@ public class OrganizationScopeServiceImpl implements OrganizationScopeService {
         if (hasFullAccess()) {
             return Set.of();
         }
+        Set<Long> result = new HashSet<>(ownCreatedCustomerIds(tenantId));
         Set<Long> contractIds = allowedContractIds(asOf);
-        if (contractIds.isEmpty()) {
-            return Set.of();
+        if (!contractIds.isEmpty()) {
+            result.addAll(contractMapper.selectCustomerIdsByContractIds(new java.util.ArrayList<>(contractIds), tenantId));
         }
-        return Set.copyOf(contractMapper.selectCustomerIdsByContractIds(new java.util.ArrayList<>(contractIds), tenantId));
+        return Set.copyOf(result);
+    }
+
+    /**
+     * 自分で登録した顧客（#1599）。登録直後は契約が無く、契約からたどるだけでは本人にも見えない。
+     * 保存済みの範囲で動く帳票（{@link ReportScopeContext}）は登録者で広げない。
+     */
+    private Collection<Long> ownCreatedCustomerIds(String tenantId) {
+        Long userId = resolveCurrentUserId();
+        if (customerMapper == null || userId == null || ReportScopeContext.current() != null) {
+            return List.of();
+        }
+        List<Long> ids = customerMapper.selectIdsCreatedBy(userId, tenantId);
+        return ids == null ? List.of() : ids.stream().filter(Objects::nonNull).toList();
     }
 
     @Override

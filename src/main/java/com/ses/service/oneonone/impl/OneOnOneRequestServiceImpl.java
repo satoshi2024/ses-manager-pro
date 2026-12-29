@@ -298,6 +298,40 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public OneOnOneDto createByManagement(Long engineerId, Long counterpartUserId, List<LocalDate> candidateDates) {
+        Scope scope = assertEngineerInScope(engineerId);
+        // 営業は自分が相手の1on1だけを進められる（assertManagementAction）ため、登録も自分に限る。
+        if ("営業".equals(SecurityUtils.currentRole())
+                && !Objects.equals(counterpartUserId, SecurityUtils.currentUserId())) {
+            throw BusinessException.of(403, "error.oneOnOne.notCounterpart");
+        }
+        OneOnOneDto created = create(engineerId, counterpartUserId, candidateDates);
+        return toDto(require(created.id()), scope.withPrivateNote(), true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CounterpartDto> counterpartCandidatesForManagement(Long engineerId) {
+        assertEngineerInScope(engineerId);
+        List<CounterpartDto> candidates = counterpartCandidates(engineerId);
+        if (!"営業".equals(SecurityUtils.currentRole())) {
+            return candidates;
+        }
+        return candidates.stream()
+                .filter(c -> Objects.equals(c.userId(), SecurityUtils.currentUserId())).toList();
+    }
+
+    private Scope assertEngineerInScope(Long engineerId) {
+        Scope scope = managementScope();
+        if (engineerId == null || (scope.engineerIds() != null && !scope.engineerIds().contains(engineerId))
+                || engineerMapper.selectById(engineerId) == null) {
+            throw BusinessException.of(404, "error.organization.scope.notFound");
+        }
+        return scope;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public OneOnOneDto schedule(Long id, LocalDate scheduledAt) {
         OneOnOneRequest request = require(id);
         assertManagementAction(request);
