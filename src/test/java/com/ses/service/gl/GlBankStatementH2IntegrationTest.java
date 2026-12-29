@@ -1034,6 +1034,74 @@ class GlBankStatementH2IntegrationTest {
                 .hasMessage("error.gl.bank.targetAlreadyLinked");
     }
 
+    @Test
+    void 支払済BPと手数料仕訳を対応づけた後にBPを未払へ戻すと手数料仕訳も取り消され再対応づけで二重計上しない() {
+        Long apId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '2110'", Long.class, ENTITY_ID);
+        Long bankGlId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_gl_account WHERE legal_entity_id = ? AND code = '1120'", Long.class, ENTITY_ID);
+
+        // 1. 支払済BP 9470（税込 40,000円・手数料0円）とその自動仕訳を用意
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, "
+                + "layer_order, amount, tax_rate, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, bank_transfer_fee, status, deleted_flag) "
+                + "VALUES (9470, 9401, 1, '手数料二重防止BP', 1, 40000, 0.1000, 0, 40000, 1, 1, 0, '支払済', 0)");
+        jdbcTemplate.update("UPDATE t_bp_payment SET paid_date = DATE '2026-09-10', paid_bank_account_id = ? WHERE id = 9470",
+                MAIN_ACCOUNT);
+        DraftSaveRequest bpPaidDraft = new DraftSaveRequest();
+        bpPaidDraft.setLegalEntityId(ENTITY_ID);
+        bpPaidDraft.setTransactionDate(LocalDate.of(2026, 9, 10));
+        bpPaidDraft.setEntryType("NORMAL");
+        bpPaidDraft.setSummary("BP支払 9470");
+        bpPaidDraft.setLines(List.of(
+                lineReq("DEBIT", apId, "40000", null, null, null),
+                lineReq("CREDIT", bankGlId, "40000", "BANK_ACCOUNT", MAIN_ACCOUNT, "架空銀行")));
+        Long bpPaidEntryId = entryService.postDirect(bpPaidDraft).getId();
+        jdbcTemplate.update("UPDATE t_gl_entry SET source_type = 'BP_PAYMENT', source_id = 9470, source_event = 'BP_PAYMENT_PAID' "
+                + "WHERE id = ?", bpPaidEntryId);
+
+        // 2. 出金 40,145円 を取り込み、手数料 145円 で対応づけ（FEE:<lineId> 仕訳が作られる）
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("bp-fee-revert.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥200,000"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "", "¥40,145", "振込　テスウリョウ", "¥159,855")));
+        Long line = lineId("WITHDRAWAL", "40145", "2026-09-10");
+        MatchPaymentsRequest req = new MatchPaymentsRequest();
+        req.setBpPaymentIds(List.of(9470L));
+        req.setFeeAmount(new BigDecimal("145"));
+        LineView matched = bankService.matchPayments(line, req);
+        Long feeEntryId = matched.getGlEntryId();
+        assertThat(feeEntryId).isNotNull();
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'BANK_STATEMENT_LINE' AND id = ?",
+                feeEntryId)).isEqualTo(1);
+
+        // 3. BP 9470 を未払へ戻すと、明細は未処理へ戻り、145円の手数料仕訳にも反対仕訳が作られる
+        invoiceService.changeBpPaymentStatus(9470L, "未払", null);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bank_statement_line WHERE id = ?", String.class, line)).isEqualTo("UNPROCESSED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT gl_entry_id FROM t_bank_statement_line WHERE id = ?", Long.class, line)).isNull();
+        assertThat(count("SELECT COUNT(*) FROM t_bank_statement_line_link WHERE line_id = ?", line)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE reversed_target_id = ?", feeEntryId)).isEqualTo(1);
+
+        // 4. 未払に戻った BP 9470 を同じ出金 40,145円（手数料145円）で対応づけ直す
+        LineView rematched = bankService.matchPayments(line, req);
+        assertThat(rematched.getStatus()).isEqualTo("POSTED");
+        assertThat(rematched.getGlEntryId()).isNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bp_payment WHERE id = 9470", String.class)).isEqualTo("支払済");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT bank_transfer_fee FROM t_bp_payment WHERE id = 9470", BigDecimal.class))
+                .isEqualByComparingTo("145");
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry e WHERE e.source_type = 'BP_PAYMENT' AND e.source_id = 9470 "
+                + "AND e.source_event = 'BP_PAYMENT_PAID' AND e.entry_type <> 'REVERSAL' "
+                + "AND NOT EXISTS (SELECT 1 FROM t_gl_entry r WHERE r.reversed_target_id = e.id)")).isEqualTo(1);
+
+        // 5. 基準日残高照合で手数料が二重計上されず -40,145 になり、取消済み手数料仕訳は glOnly に出ない
+        ReconciliationView rec = bankService.reconcile(MAIN_ACCOUNT, LocalDate.of(2026, 9, 10));
+        assertThat(rec.getGlBalance()).isEqualByComparingTo("-40145");
+        assertThat(rec.getGlOnly()).noneMatch(g -> feeEntryId.equals(g.getEntryId()));
+    }
+
     private static LineRequest lineReq(String side, Long accountId, String amount,
                                        String subledgerType, Long subledgerId, String subledgerName) {
         LineRequest lr = new LineRequest();

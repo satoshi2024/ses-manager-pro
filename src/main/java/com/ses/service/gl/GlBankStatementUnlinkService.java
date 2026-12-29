@@ -2,14 +2,23 @@ package com.ses.service.gl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.ses.common.util.SecurityUtils;
 import com.ses.entity.gl.BankStatementLine;
 import com.ses.entity.gl.BankStatementLineLink;
+import com.ses.entity.gl.GlEntry;
 import com.ses.mapper.gl.BankStatementLineLinkMapper;
 import com.ses.mapper.gl.BankStatementLineMapper;
+import com.ses.mapper.gl.GlEntryMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -27,6 +36,18 @@ public class GlBankStatementUnlinkService {
 
     private final BankStatementLineMapper lineMapper;
     private final BankStatementLineLinkMapper linkMapper;
+
+    /**
+     * 循環参照を避けつつ BANK_STATEMENT_LINE の手数料仕訳等を反対仕訳で取り消すための任意注入（#1573）。
+     */
+    @Autowired(required = false)
+    private GlEntryMapper entryMapper;
+
+    @Autowired(required = false)
+    private ObjectProvider<GlEntryService> entryServiceProvider;
+
+    @Autowired(required = false)
+    private Clock clock;
 
     /** 指定業務データ（INVOICE_PAYMENT / BP_PAYMENT / EXPENSE_REQUEST 等）に紐づく明細を解除して未処理へ戻す。 */
     @Transactional(rollbackFor = Exception.class)
@@ -48,7 +69,7 @@ public class GlBankStatementUnlinkService {
                 lineIds.add(hit.getLineId());
             }
         }
-        releaseLines(lineIds);
+        releaseLines(lineIds, null);
     }
 
     /** 取り消された仕訳（originalEntryId）に紐づく明細（口座間振替は両側）を解除して未処理へ戻す。 */
@@ -108,15 +129,28 @@ public class GlBankStatementUnlinkService {
                 }
             }
         }
-        releaseLines(lineIds);
+        releaseLines(lineIds, reversedEntryId);
     }
 
-    private void releaseLines(Set<Long> sortedLineIds) {
+    private void releaseLines(Set<Long> sortedLineIds, Long excludeEntryId) {
         for (Long lineId : sortedLineIds) {
             BankStatementLine locked = lineMapper.selectByIdForUpdate(lineId);
             if (locked == null) {
                 continue;
             }
+            List<BankStatementLineLink> currentLinks = linkMapper.selectList(
+                    new LambdaQueryWrapper<BankStatementLineLink>()
+                            .eq(BankStatementLineLink::getLineId, lineId));
+            Set<Long> entryIdsToReverse = new LinkedHashSet<>();
+            collectReversibleBankStatementEntry(entryIdsToReverse, locked.getTenantId(),
+                    locked.getGlEntryId(), excludeEntryId);
+            if (currentLinks != null) {
+                for (BankStatementLineLink link : currentLinks) {
+                    collectReversibleBankStatementEntry(entryIdsToReverse, locked.getTenantId(),
+                            link.getGlEntryId(), excludeEntryId);
+                }
+            }
+            // 再入防止のため、反対仕訳を呼ぶ前にリンク削除と明細リセットを完了する
             linkMapper.delete(new LambdaQueryWrapper<BankStatementLineLink>()
                     .eq(BankStatementLineLink::getLineId, lineId));
             lineMapper.update(null, new UpdateWrapper<BankStatementLine>()
@@ -125,6 +159,33 @@ public class GlBankStatementUnlinkService {
                     .set("gl_entry_id", null)
                     .set("exclude_reason", null)
                     .setSql("version = version + 1"));
+            GlEntryService entryService = entryServiceProvider == null ? null : entryServiceProvider.getIfAvailable();
+            if (entryService != null && !entryIdsToReverse.isEmpty()) {
+                LocalDate reversalDate = LocalDate.now(
+                        clock != null ? clock : Clock.system(ZoneId.of("Asia/Tokyo")));
+                for (Long eid : entryIdsToReverse) {
+                    entryService.reverseAutoEntry(
+                            locked.getTenantId(), locked.getLegalEntityId(), eid,
+                            GlBankStatementService.SRC_BANK_STATEMENT_LINE, locked.getId(),
+                            "UNLINK:" + locked.getId() + ":" + eid,
+                            reversalDate, "業務データの取消に伴う銀行明細仕訳の自動取消",
+                            SecurityUtils.currentUserId(), SecurityUtils.currentUsername());
+                }
+            }
+        }
+    }
+
+    private void collectReversibleBankStatementEntry(Set<Long> target, String tenantId,
+                                                     Long entryId, Long excludeEntryId) {
+        if (entryId == null || entryId.equals(excludeEntryId) || entryMapper == null) {
+            return;
+        }
+        GlEntry entry = entryMapper.selectById(entryId);
+        if (entry != null
+                && GlBankStatementService.SRC_BANK_STATEMENT_LINE.equals(entry.getSourceType())
+                && !"REVERSAL".equals(entry.getEntryType())
+                && entryMapper.findReversalId(tenantId, entryId) == null) {
+            target.add(entryId);
         }
     }
 }

@@ -118,7 +118,9 @@
                 } else if (c.type === 'BP_PAYMENT' || c.type === 'EXPENSE_REQUEST') {
                     actions += '<label class="small me-2"><input type="checkbox" class="bank-pay-check" data-line="'
                         + line.lineId + '" data-type="' + c.type + '" data-id="' + c.targetId
-                        + '" data-amount="' + GL.esc(c.amount || 0) + '"> '
+                        + '" data-amount="' + GL.esc(c.amount || 0)
+                        + '" data-label="' + GL.esc(c.label || '')
+                        + '" data-already-paid="' + (c.alreadyPaid ? '1' : '0') + '"> '
                         + GL.esc(c.label) + ' ' + GL.yen(c.amount) + '</label>';
                 } else if (c.type === 'ACCOUNT') {
                     actions += '<button type="button" class="btn btn-sm btn-outline-success me-1 mb-1 btn-match-account" data-line="'
@@ -367,19 +369,46 @@
             var lineAmount = Number($(this).data('amount') || 0);
             var bpIds = [];
             var expenseIds = [];
+            var unpaidExpenses = [];
             var selectedTotal = 0;
             $('.bank-pay-check[data-line="' + lineId + '"]:checked').each(function () {
-                if ($(this).data('type') === 'BP_PAYMENT') bpIds.push(Number($(this).data('id')));
-                else expenseIds.push(Number($(this).data('id')));
-                selectedTotal += Number($(this).data('amount') || 0);
+                var amt = Number($(this).data('amount') || 0);
+                if ($(this).data('type') === 'BP_PAYMENT') {
+                    bpIds.push(Number($(this).data('id')));
+                } else {
+                    expenseIds.push(Number($(this).data('id')));
+                    if (String($(this).data('already-paid')) !== '1') {
+                        unpaidExpenses.push({ label: String($(this).data('label') || ''), amount: amt });
+                    }
+                }
+                selectedTotal += amt;
             });
-            var defaultFee = Math.max(0, lineAmount - selectedTotal);
-            askAmount(t('gl.bank.feeAmount', '振込手数料（差額）'), defaultFee).then(function (fee) {
-                if (fee === null) return;
-                GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-payments', {
-                    method: 'POST', json: { bpPaymentIds: bpIds, expenseIds: expenseIds, feeAmount: fee }
-                }).then(afterMatch).catch(GL.notifyError);
-            });
+            var proceed = function () {
+                var defaultFee = Math.max(0, lineAmount - selectedTotal);
+                askAmount(t('gl.bank.feeAmount', '振込手数料（差額）'), defaultFee).then(function (fee) {
+                    if (fee === null) return;
+                    GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-payments', {
+                        method: 'POST', json: { bpPaymentIds: bpIds, expenseIds: expenseIds, feeAmount: fee }
+                    }).then(afterMatch).catch(GL.notifyError);
+                });
+            };
+            if (unpaidExpenses.length > 0 && window.Swal) {
+                var listHtml = '<ul class="text-start small mb-0 mt-2">' + unpaidExpenses.map(function (item) {
+                    return '<li>' + GL.esc(item.label) + ' ' + GL.yen(item.amount) + '</li>';
+                }).join('') + '</ul>';
+                Swal.fire({
+                    icon: 'warning',
+                    title: t('gl.bank.expenseConfirmTitle', '経費の対応づけ確認'),
+                    html: GL.esc(t('gl.bank.expenseConfirmWarning', '未払の経費を支払済にすると、後からこの画面では未処理へ戻せません。経費番号と金額を確認して続行しますか？')) + listHtml,
+                    showCancelButton: true,
+                    confirmButtonText: t('common.confirm', '確認'),
+                    cancelButtonText: t('common.cancel', 'キャンセル')
+                }).then(function (r) {
+                    if (r.isConfirmed) proceed();
+                });
+                return;
+            }
+            proceed();
         });
 
         $(document).on('click', '.btn-match-existing', function () {
