@@ -123,6 +123,16 @@ public interface LegalEntityUsageMapper {
                WHERE legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_expense_category
                WHERE legal_entity_id > 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM m_gl_freee_account_mapping
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_freee_trial_snapshot
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_freee_journal_import
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_freee_comparison
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_freee_diff_reason
+               WHERE legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

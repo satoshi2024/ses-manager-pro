@@ -5980,3 +5980,55 @@ CREATE TABLE IF NOT EXISTS m_gl_expense_category (
     updated_at                  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE (tenant_id, legal_entity_id, category_code)
 );
+
+-- V290（#1574）: freee との月次比較
+CREATE TABLE IF NOT EXISTS m_gl_freee_account_mapping (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    freee_account_item_id BIGINT NULL, freee_account_name VARCHAR(200) NOT NULL, gl_account_id BIGINT NOT NULL,
+    created_by BIGINT NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by BIGINT NULL, updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version INT NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, freee_account_item_id)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_trial_snapshot (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, source VARCHAR(20) NOT NULL, up_to_date TINYINT NOT NULL DEFAULT 1,
+    up_to_date_reasons VARCHAR(1000) NULL, included_report_types VARCHAR(10) NULL, freee_company_id BIGINT NULL,
+    fetched_at DATETIME(3) NOT NULL, fetched_by BIGINT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_trial_row (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, snapshot_id BIGINT NOT NULL,
+    report_type VARCHAR(10) NOT NULL, freee_account_item_id BIGINT NULL, freee_account_name VARCHAR(200) NOT NULL,
+    opening_balance DECIMAL(18,0) NOT NULL DEFAULT 0, debit_amount DECIMAL(18,0) NOT NULL DEFAULT 0,
+    credit_amount DECIMAL(18,0) NOT NULL DEFAULT 0, closing_balance DECIMAL(18,0) NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_journal_import (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, source VARCHAR(20) NOT NULL DEFAULT 'CSV',
+    fetched_at DATETIME(3) NOT NULL, fetched_by BIGINT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_journal_line (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, import_id BIGINT NOT NULL,
+    line_no INT NOT NULL, transaction_date DATE NOT NULL, side VARCHAR(10) NOT NULL,
+    freee_account_item_id BIGINT NULL, freee_account_name VARCHAR(200) NOT NULL,
+    amount DECIMAL(18,0) NOT NULL, summary VARCHAR(500) NULL
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_comparison (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'IN_PROGRESS',
+    agreed_at DATETIME(3) NULL, agreed_by BIGINT NULL, agreed_snapshot_id BIGINT NULL,
+    agreed_fingerprint VARCHAR(64) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), version INT NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, target_month)
+);
+CREATE TABLE IF NOT EXISTS t_gl_freee_diff_reason (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(100) NOT NULL, legal_entity_id BIGINT NOT NULL,
+    target_month VARCHAR(7) NOT NULL, target_type VARCHAR(20) NOT NULL, target_key VARCHAR(100) NOT NULL,
+    reason_code VARCHAR(30) NOT NULL, memo VARCHAR(1000) NULL, diff_fingerprint VARCHAR(64) NOT NULL,
+    created_by BIGINT NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by BIGINT NULL, updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE (tenant_id, legal_entity_id, target_month, target_type, target_key)
+);

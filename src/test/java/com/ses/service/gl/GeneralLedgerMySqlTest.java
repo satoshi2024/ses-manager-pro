@@ -474,6 +474,16 @@ class GeneralLedgerMySqlTest {
         // V286〜V288 の新テーブル・列が MySQL 8.4 で存在すること
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_posting_rule", Integer.class)).isGreaterThan(0);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_expense_category", Integer.class)).isGreaterThan(0);
+        // V290（#1574 比較部分）の新テーブルが MySQL 8.4 で存在すること
+        for (String table : List.of("m_gl_freee_account_mapping", "t_gl_freee_trial_snapshot",
+                "t_gl_freee_trial_row", "t_gl_freee_journal_import", "t_gl_freee_journal_line",
+                "t_gl_freee_comparison", "t_gl_freee_diff_reason")) {
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
+                    .as(table).isNotNull();
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(included_report_types) FROM t_gl_freee_trial_snapshot", Integer.class))
+                .isNotNull();
 
         jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
                 + "VALUES (99201, 'default', ?, 'MySQL架空顧客', 0)", ENTITY_ID);

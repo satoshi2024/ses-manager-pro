@@ -225,14 +225,24 @@ $(function () {
         refreshCurrent();
     });
 
-    $('#bkFrom').val(GL.currentMonth() + '-01');
-    $('#bkTo').val(GL.today());
+    // freee比較の差行からの遷移（legalEntityId / accountId / dateFrom / dateTo）を受ける
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('legalEntityId')) {
+        window.sessionStorage.setItem('gl_legal_entity_id', query.get('legalEntityId'));
+    }
+    $('#bkFrom').val(query.get('dateFrom') || (GL.currentMonth() + '-01'));
+    $('#bkTo').val(query.get('dateTo') || GL.today());
+    function applyQueryAccount() {
+        if (query.get('accountId')) {
+            $('#bkAccount').val(query.get('accountId'));
+        }
+    }
 
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
-        loadAccounts().then(refreshCurrent);
+        loadAccounts().then(function () { applyQueryAccount(); refreshCurrent(); });
     }).then(function (id) {
         entityId = id;
-        loadAccounts().then(refreshCurrent);
+        loadAccounts().then(function () { applyQueryAccount(); refreshCurrent(); });
     }).fail(GL.notifyError);
 });

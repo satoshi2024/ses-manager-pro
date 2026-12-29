@@ -70,6 +70,14 @@ class GlobalControllerAdviceTest {
         request.setRequestURI("/compliance");
         assertEquals("/compliance", advice.currentNavKey(request));
 
+        // #1574: freeeとの比較は仕訳・下書きではなく比較の項目を選択中にする
+        request.setRequestURI("/general-ledger/comparison");
+        assertEquals("/general-ledger/comparison", advice.currentNavKey(request));
+        request.setRequestURI("/general-ledger");
+        assertEquals("/general-ledger/entries", advice.currentNavKey(request));
+        request.setRequestURI("/general-ledger/entries");
+        assertEquals("/general-ledger/entries", advice.currentNavKey(request));
+
         // #1536 P0-1: 発行法人プロフィールはシステム設定とは別の選択キーにする
         request.setRequestURI("/system-config/issuer-profile");
         assertEquals("/system-config/issuer-profile", advice.currentNavKey(request));

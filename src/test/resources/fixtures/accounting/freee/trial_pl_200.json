@@ -1,0 +1,32 @@
+{
+  "trial_pl": {
+    "company_id": 99001,
+    "fiscal_year": 2026,
+    "start_month": 8,
+    "end_month": 8,
+    "created_at": "2026-09-01T00:00:00.000+09:00",
+    "account_item_display_type": "account_item",
+    "balances": [
+      {
+        "account_item_id": 301,
+        "account_item_name": "売上高",
+        "account_category_id": 20,
+        "account_category_name": "売上高",
+        "parent_account_category_name": "収益",
+        "hierarchy_level": 2,
+        "opening_balance": 0,
+        "debit_amount": 0,
+        "credit_amount": 100000,
+        "closing_balance": 100000,
+        "composition_ratio": 100.0
+      }
+    ]
+  },
+  "up_to_date": false,
+  "up_to_date_reasons": [
+    {
+      "code": "depreciation_creating",
+      "message": "固定資産の償却仕訳作成処理が完了していません"
+    }
+  ]
+}
