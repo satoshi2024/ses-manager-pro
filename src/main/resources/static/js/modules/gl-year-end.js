@@ -70,13 +70,15 @@ $(function () {
     function loadChecklist() {
         GL.api('/api/general-ledger/year-end/checklist?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (c) {
             const isFinal = c.periodStatus === 'FINALIZED';
-            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason')
+            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason,#yeBusinessArOverrideReason')
                 .prop('disabled', isFinal);
             const items = c.items || [];
             const bankOver = items.some(function (it) { return it.code === 'BANK_RECONCILED' && !it.ok && it.overridable; });
             const abnOver = items.some(function (it) { return it.code === 'NO_ABNORMAL_BALANCE' && !it.ok && it.overridable; });
+            const arOver = items.some(function (it) { return it.code === 'BUSINESS_AR_MATCH' && !it.ok && it.overridable; });
             $('#yeBankOverrideWrap').toggleClass('d-none', !bankOver || isFinal);
             $('#yeAbnormalOverrideWrap').toggleClass('d-none', !abnOver || isFinal);
+            $('#yeBusinessArOverrideWrap').toggleClass('d-none', !arOver || isFinal);
             $('#glYePeriodMeta').removeClass('d-none').html(
                 '<strong>' + GL.esc(c.periodName) + '</strong> (' + GL.esc(c.startDate) + '〜' + GL.esc(c.endDate) + ') / '
                 + '状態: <span class="badge bg-secondary">' + GL.esc(c.periodStatus) + '</span> / '
@@ -317,8 +319,28 @@ $(function () {
         window.location.href = '/api/general-ledger/year-end/statements/export/pdf?legalEntityId=' + entityId + '&periodId=' + periodId + (sid ? '&statementId=' + sid : '');
     });
 
+    function applyAccrualDefaults(kind) {
+        const findCode = function (code) {
+            return accounts.find(function (a) { return a.code === code; });
+        };
+        if (kind === 'UNBILLED_REVENUE') {
+            const dr = findCode('1135') || findCode('1130');
+            const cr = findCode('4110');
+            if (dr) $('#accDebit').val(String(dr.id));
+            if (cr) $('#accCredit').val(String(cr.id));
+        } else {
+            const dr = findCode('6120') || accounts.find(function (a) { return a.category === 'EXPENSE'; });
+            const cr = findCode('2130') || findCode('2120');
+            if (dr) $('#accDebit').val(String(dr.id));
+            if (cr) $('#accCredit').val(String(cr.id));
+        }
+    }
+
+    $('#accKind').on('change', function () { applyAccrualDefaults($(this).val()); });
+
     $('#btnOpenAccrualModal').on('click', function () {
         $('#accAmount,#accPartner,#accSummary').val('');
+        applyAccrualDefaults($('#accKind').val());
         new bootstrap.Modal('#yeAccrualModal').show();
     });
     $('#btnSaveAccrual').on('click', function () {
@@ -410,7 +432,8 @@ $(function () {
                     periodId: Number(periodId),
                     reason: $('#yeFinalizeReason').val() || '決算確定・繰越',
                     bankOverrideReason: $('#yeBankOverrideReason').val() || null,
-                    abnormalBalanceOverrideReason: $('#yeAbnormalOverrideReason').val() || null
+                    abnormalBalanceOverrideReason: $('#yeAbnormalOverrideReason').val() || null,
+                    businessArOverrideReason: $('#yeBusinessArOverrideReason').val() || null
                 }
             }).then(function (stmt) {
                 GL.notifyOk('期を確定しました（決算書 v' + stmt.versionNo + '）');

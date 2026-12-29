@@ -16,6 +16,10 @@ import java.util.List;
 /** 仕訳（下書き・確定・取消・訂正・ひな形・証憑）サービス。 */
 public interface GlEntryService {
 
+    /** 決算画面が作成し、取消のみ手動で許可する source_type（訂正は不可・取消後に決算画面で再作成）。 */
+    String SRC_YEAR_END_TAX_SETTLEMENT = "YEAR_END_TAX_SETTLEMENT";
+    String SRC_YEAR_END_INCOME_TAX = "YEAR_END_INCOME_TAX";
+
     /** 自動仕訳エンジンから確定仕訳を登録するためのコマンド（認証コンテキスト不要）。 */
     record AutoEntryCommand(
             String tenantId,

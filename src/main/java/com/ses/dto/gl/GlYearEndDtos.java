@@ -291,5 +291,7 @@ public final class GlYearEndDtos {
         private String bankOverrideReason;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String abnormalBalanceOverrideReason;
+        @Size(max = 500, message = "error.gl.validation.reasonTooLong")
+        private String businessArOverrideReason;
     }
 }

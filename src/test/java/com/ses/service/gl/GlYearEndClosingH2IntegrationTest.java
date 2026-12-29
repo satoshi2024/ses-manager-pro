@@ -753,6 +753,221 @@ class GlYearEndClosingH2IntegrationTest {
         assertThat(yearEndService.finalizeAndCarryForward(finAbnOk).getStatementStatus()).isEqualTo("FINALIZED");
     }
 
+    @Test
+    void 第3回レビュー指摘_中1_中2_低1_低2_回帰テスト() {
+        // 中1: 消費税精算・法人税等は確定後に訂正409、手動取消→再作成＆再確定が可能
+        Long eRev = 9416L;
+        GlPeriod pRev = setupEntity(eRev, "架空取消再作成社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aRev = acctMap(eRev);
+        post(eRev, aRev, LocalDate.of(2026, 5, 1), "NORMAL", "課税売上",
+                List.of(ln(aRev, "DEBIT", "1120", "1100000", null, null),
+                        ln(aRev, "CREDIT", "4110", "1000000", "SALE_10", null),
+                        ln(aRev, "CREDIT", "2180", "100000", null, null)));
+
+        TaxSettlementDraftRequest tsReq = new TaxSettlementDraftRequest();
+        tsReq.setLegalEntityId(eRev);
+        tsReq.setPeriodId(pRev.getId());
+        EntryView ts1 = entryService.postDraft(yearEndService.createTaxSettlementDraft(tsReq).getId());
+        assertThat(ts1.getSourceType()).isEqualTo(GlEntryService.SRC_YEAR_END_TAX_SETTLEMENT);
+
+        com.ses.dto.gl.GlJournalDtos.CorrectRequest corrTax = new com.ses.dto.gl.GlJournalDtos.CorrectRequest();
+        corrTax.setReason("直接訂正試行");
+        corrTax.setCorrectedDate(LocalDate.of(2027, 3, 31));
+        corrTax.setCorrectedSummary("改変");
+        corrTax.setCorrectedLines(List.of(
+                ln(aRev, "DEBIT", "6240", "100", "OUT_OF_SCOPE", null),
+                ln(aRev, "CREDIT", "1120", "100", null, null)));
+        assertThatThrownBy(() -> entryService.correctEntry(ts1.getId(), corrTax))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("yearEndEntryReverseOnly");
+
+        com.ses.dto.gl.GlJournalDtos.ReverseRequest revTax = new com.ses.dto.gl.GlJournalDtos.ReverseRequest();
+        revTax.setReason("決算整理追加のため精算やり直し");
+        entryService.reverseEntry(ts1.getId(), revTax);
+        EntryView ts2 = entryService.postDraft(yearEndService.createTaxSettlementDraft(tsReq).getId());
+        assertThat(ts2.getSourceType()).isEqualTo(GlEntryService.SRC_YEAR_END_TAX_SETTLEMENT);
+        assertThat(yearEndService.getConsumptionTaxSummary(eRev, pRev.getId()).isMatchesLedgerTotals()).isTrue();
+
+        IncomeTaxDraftRequest itReq = new IncomeTaxDraftRequest();
+        itReq.setLegalEntityId(eRev);
+        itReq.setPeriodId(pRev.getId());
+        itReq.setTaxAmount(new BigDecimal("70000"));
+        EntryView it1 = entryService.postDraft(yearEndService.createIncomeTaxDraft(itReq).getId());
+        assertThat(it1.getSourceType()).isEqualTo(GlEntryService.SRC_YEAR_END_INCOME_TAX);
+        assertThatThrownBy(() -> entryService.correctEntry(it1.getId(), corrTax))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("yearEndEntryReverseOnly");
+        com.ses.dto.gl.GlJournalDtos.ReverseRequest revInc = new com.ses.dto.gl.GlJournalDtos.ReverseRequest();
+        revInc.setReason("税額修正のため取消");
+        entryService.reverseEntry(it1.getId(), revInc);
+        itReq.setTaxAmount(new BigDecimal("80000"));
+        EntryView it2 = entryService.postDraft(yearEndService.createIncomeTaxDraft(itReq).getId());
+        assertThat(it2.getTotalDebit()).isEqualByComparingTo("80000");
+
+        // 中2: 1135未収収益で未請求売上を計上しても自動仕訳稼働中の月締め・期確定を通過でき、
+        //      1130貸倒れ等の業務売掛差は理由なしで409、理由付きで月締め・期確定ともに通過して履歴先頭に記録される
+        Long eAr = 9417L;
+        GlPeriod pAr = setupEntity(eAr, "架空未収収益社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aAr = acctMap(eAr);
+        assertThat(aAr).containsKey("1135");
+        assertThat(aAr.get("1135").getName()).isEqualTo("未収収益");
+
+        jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
+                + "VALUES (941701, 'default', ?, '架空顧客AR', 0)", eAr);
+        jdbcTemplate.update("INSERT INTO t_invoice (id, invoice_no, customer_id, legal_entity_id, billing_month, invoice_type, status, "
+                + "issued_date, subtotal, tax, total, deleted_flag) "
+                + "VALUES (941701, 'INV-941701', 941701, ?, '2026-04', 'NORMAL', '送付済', '2026-04-30', 100000, 10000, 110000, 0)", eAr);
+        postAuto(eAr, aAr, LocalDate.of(2026, 4, 30), "INVOICE", 941701L, "INVOICE_SENT",
+                List.of(ln(aAr, "DEBIT", "1130", "110000", null, "架空顧客AR"),
+                        ln(aAr, "CREDIT", "4110", "100000", "SALE_10", "架空顧客AR"),
+                        ln(aAr, "CREDIT", "2180", "10000", null, null)));
+        // 未収収益(1135)での未請求売上計上は業務売掛残高に影響しない
+        post(eAr, aAr, LocalDate.of(2026, 4, 30), "CLOSING_ADJ", "未請求売上",
+                List.of(ln(aAr, "DEBIT", "1135", "50000", "OUT_OF_SCOPE", "架空顧客AR"),
+                        ln(aAr, "CREDIT", "4110", "50000", "OUT_OF_SCOPE", "架空顧客AR")));
+        assertThat(yearEndService.getChecklist(eAr, pAr.getId()).getItems().stream()
+                .filter(i -> "BUSINESS_AR_MATCH".equals(i.getCode())).findFirst().orElseThrow().isOk()).isTrue();
+
+        // 2026-05 に貸倒れで 1130 を直接減額 -> 業務売掛差が発生
+        post(eAr, aAr, LocalDate.of(2026, 5, 10), "NORMAL", "貸倒損失",
+                List.of(ln(aAr, "DEBIT", "7140", "10000", "OUT_OF_SCOPE", null),
+                        ln(aAr, "CREDIT", "1130", "10000", null, "架空顧客AR")));
+        MonthlyClosing bizMay = new MonthlyClosing();
+        bizMay.setTenantId("default");
+        bizMay.setWorkMonth("2026-05");
+        bizMay.setConfirmedBy(1L);
+        bizMay.setConfirmedAt(LocalDateTime.now());
+        bizMay.setVersion(0);
+        monthlyClosingMapper.insert(bizMay);
+        MonthCloseRequest closeMayNoReason = new MonthCloseRequest();
+        closeMayNoReason.setLegalEntityId(eAr);
+        closeMayNoReason.setWorkMonth("2026-05");
+        assertThatThrownBy(() -> closingService.closeMonth(closeMayNoReason))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("businessArMismatch");
+
+        MonthCloseRequest closeMayOk = new MonthCloseRequest();
+        closeMayOk.setLegalEntityId(eAr);
+        closeMayOk.setWorkMonth("2026-05");
+        closeMayOk.setReason("月次会計締め");
+        closeMayOk.setBusinessArOverrideReason("貸倒損失を売掛金から直接減額");
+        closingService.closeMonth(closeMayOk);
+        assertThat(closingService.listEvents(eAr, pAr.getId()).stream()
+                .filter(e -> "MONTH_CLOSE".equals(e.getEventType()) && "2026-05".equals(e.getWorkMonth()))
+                .findFirst().orElseThrow().getReason())
+                .startsWith("業務売掛差例外: 貸倒損失を売掛金から直接減額");
+
+        // 残りの月も例外理由付きで締めて期確定検証
+        YearMonth ymCur = YearMonth.from(pAr.getStartDate());
+        YearMonth ymEnd = YearMonth.from(pAr.getEndDate());
+        while (!ymCur.isAfter(ymEnd)) {
+            String ym = ymCur.toString();
+            if (!"2026-05".equals(ym)) {
+                MonthlyClosing biz = new MonthlyClosing();
+                biz.setTenantId("default");
+                biz.setWorkMonth(ym);
+                biz.setConfirmedBy(1L);
+                biz.setConfirmedAt(LocalDateTime.now());
+                biz.setVersion(0);
+                monthlyClosingMapper.insert(biz);
+                MonthCloseRequest mc = new MonthCloseRequest();
+                mc.setLegalEntityId(eAr);
+                mc.setWorkMonth(ym);
+                if (ymCur.isAfter(YearMonth.of(2026, 5))) {
+                    mc.setBusinessArOverrideReason("貸倒損失を売掛金から直接減額");
+                }
+                closingService.closeMonth(mc);
+            }
+            ymCur = ymCur.plusMonths(1);
+        }
+        var chkAr = yearEndService.getChecklist(eAr, pAr.getId()).getItems();
+        assertThat(chkAr.stream().filter(i -> "SUBLEDGER_MATCH".equals(i.getCode())).findFirst().orElseThrow().isOk()).isTrue();
+        var bizArItem = chkAr.stream().filter(i -> "BUSINESS_AR_MATCH".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(bizArItem.isOk()).isFalse();
+        assertThat(bizArItem.isOverridable()).isTrue();
+
+        FinalizePeriodRequest finArNo = new FinalizePeriodRequest();
+        finArNo.setLegalEntityId(eAr);
+        finArNo.setPeriodId(pAr.getId());
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finArNo))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("checklistFailed");
+        FinalizePeriodRequest finArOk = new FinalizePeriodRequest();
+        finArOk.setLegalEntityId(eAr);
+        finArOk.setPeriodId(pAr.getId());
+        finArOk.setReason("第1期決算確定");
+        finArOk.setBusinessArOverrideReason("貸倒損失を売掛金から直接減額");
+        assertThat(yearEndService.finalizeAndCarryForward(finArOk).getStatementStatus()).isEqualTo("FINALIZED");
+        assertThat(closingService.listEvents(eAr, pAr.getId()).stream()
+                .filter(e -> "PERIOD_FINALIZE".equals(e.getEventType()))
+                .findFirst().orElseThrow().getReason())
+                .startsWith("業務売掛差例外: 貸倒損失を売掛金から直接減額 / 第1期決算確定");
+
+        // 低1: 取引先未設定残高が 2110=+100,000 と 2120=-100,000（合算0）でも打ち消し合わず BLOCKER
+        Long eOffset = 9418L;
+        GlPeriod pOffset = setupEntity(eOffset, "架空買掛打消社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aOff = acctMap(eOffset);
+        post(eOffset, aOff, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aOff, "DEBIT", "1120", "500000", null, null),
+                        ln(aOff, "CREDIT", "3110", "500000", null, null)));
+        post(eOffset, aOff, LocalDate.of(2026, 5, 1), "NORMAL", "未設定打消テスト",
+                List.of(ln(aOff, "DEBIT", "2120", "100000", null, null),
+                        ln(aOff, "CREDIT", "2110", "100000", null, null)));
+        var offItem = yearEndService.getChecklist(eOffset, pOffset.getId()).getItems().stream()
+                .filter(i -> "SUBLEDGER_MATCH".equals(i.getCode())).findFirst().orElseThrow();
+        assertThat(offItem.isOk()).isFalse();
+        assertThat(offItem.getLevel()).isEqualTo("BLOCKER");
+        assertThat(offItem.getDetail()).contains("2110").contains("2120");
+        closeAllMonths(eOffset, pOffset);
+        FinalizePeriodRequest finOff = new FinalizePeriodRequest();
+        finOff.setLegalEntityId(eOffset);
+        finOff.setPeriodId(pOffset.getId());
+        finOff.setBusinessArOverrideReason("無視試行");
+        finOff.setBankOverrideReason("無視試行");
+        finOff.setAbnormalBalanceOverrideReason("無視試行");
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finOff))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("checklistFailed");
+
+        // 低2: 確定理由＋例外理由が500文字超の場合は切り捨てず400、収まる場合は例外理由が先頭に記録される
+        Long eLen = 9419L;
+        GlPeriod pLen = setupEntity(eLen, "架空理由長検証社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        Map<String, AccountView> aLen = acctMap(eLen);
+        post(eLen, aLen, LocalDate.of(2026, 4, 1), "OPENING", "資本金",
+                List.of(ln(aLen, "DEBIT", "1120", "500000", null, null),
+                        ln(aLen, "CREDIT", "3110", "500000", null, null)));
+        post(eLen, aLen, LocalDate.of(2026, 6, 1), "NORMAL", "還付予定",
+                List.of(ln(aLen, "DEBIT", "2140", "20000", null, null),
+                        ln(aLen, "CREDIT", "1120", "20000", null, null)));
+        closeAllMonths(eLen, pLen);
+        FinalizePeriodRequest finTooLong = new FinalizePeriodRequest();
+        finTooLong.setLegalEntityId(eLen);
+        finTooLong.setPeriodId(pLen.getId());
+        finTooLong.setReason("あ".repeat(450));
+        finTooLong.setAbnormalBalanceOverrideReason("還付確認済".repeat(20));
+        assertThatThrownBy(() -> yearEndService.finalizeAndCarryForward(finTooLong))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("reasonTooLong");
+        FinalizePeriodRequest finOkLen = new FinalizePeriodRequest();
+        finOkLen.setLegalEntityId(eLen);
+        finOkLen.setPeriodId(pLen.getId());
+        finOkLen.setReason("決算確定");
+        finOkLen.setAbnormalBalanceOverrideReason("還付確認済");
+        assertThat(yearEndService.finalizeAndCarryForward(finOkLen).getStatementStatus()).isEqualTo("FINALIZED");
+        assertThat(closingService.listEvents(eLen, pLen.getId()).stream()
+                .filter(e -> "PERIOD_FINALIZE".equals(e.getEventType()))
+                .findFirst().orElseThrow().getReason())
+                .startsWith("逆残高例外: 還付確認済 / 決算確定");
+    }
+
     private GlPeriod[] setupEntity(Long entityId, String name, String taxMethod, String outSec,
                                    LocalDate p1s, LocalDate p1e, LocalDate p2s, LocalDate p2e) {
         jdbcTemplate.update(

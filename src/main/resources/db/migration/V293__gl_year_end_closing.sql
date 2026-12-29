@@ -92,3 +92,13 @@ SELECT DISTINCT a.tenant_id, a.legal_entity_id,
        '1180', '未収消費税等', 'ミシュウショウヒゼイトウ', 'ASSET', 'CURRENT_ASSET',
        'DEBIT', 'NONE', 'OUT_OF_SCOPE', '2000-01-01', 1180, 1, 0
 FROM m_gl_account a;
+
+-- 既存法人の初期勘定科目へ未収収益（1135）を補完（未請求売上用、重複時はスキップ）
+INSERT IGNORE INTO m_gl_account (
+    tenant_id, legal_entity_id, code, name, name_kana, category, display_section,
+    normal_balance, subledger_type, default_tax_code, valid_from, sort_order, enabled, version
+)
+SELECT DISTINCT a.tenant_id, a.legal_entity_id,
+       '1135', '未収収益', 'ミシュウシュウエキ', 'ASSET', 'CURRENT_ASSET',
+       'DEBIT', 'PARTNER', 'OUT_OF_SCOPE', '2000-01-01', 1135, 1, 0
+FROM m_gl_account a;

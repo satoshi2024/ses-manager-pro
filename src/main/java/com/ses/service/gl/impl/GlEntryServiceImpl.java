@@ -493,7 +493,7 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(404, "error.gl.entry.notFound");
         }
         Long entityId = scopeService.requireLegalEntityAccess(original.getLegalEntityId());
-        assertManualReversible(original);
+        assertManualReversible(original, false);
         if (entryMapper.findReversalId(tenantId, entryId) != null) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
@@ -512,7 +512,7 @@ public class GlEntryServiceImpl implements GlEntryService {
             throw BusinessException.of(404, "error.gl.entry.notFound");
         }
         Long entityId = scopeService.requireLegalEntityAccess(original.getLegalEntityId());
-        assertManualReversible(original);
+        assertManualReversible(original, true);
         if (entryMapper.findReversalId(tenantId, entryId) != null) {
             throw BusinessException.of(409, "error.gl.entry.alreadyReversed");
         }
@@ -545,9 +545,18 @@ public class GlEntryServiceImpl implements GlEntryService {
         return toEntryView(tenantId, corrected);
     }
 
-    private void assertManualReversible(GlEntry original) {
+    private static final java.util.Set<String> YEAR_END_REVERSIBLE_SOURCES = java.util.Set.of(
+            SRC_YEAR_END_TAX_SETTLEMENT, SRC_YEAR_END_INCOME_TAX);
+
+    private void assertManualReversible(GlEntry original, boolean forCorrection) {
         if ("REVERSAL".equals(original.getEntryType())) {
             throw BusinessException.of(409, "error.gl.entry.cannotReverseReversal");
+        }
+        if (original.getSourceType() != null && YEAR_END_REVERSIBLE_SOURCES.contains(original.getSourceType())) {
+            if (forCorrection) {
+                throw BusinessException.of(409, "error.gl.entry.yearEndEntryReverseOnly");
+            }
+            return;
         }
         if (original.getSourceType() != null && !"MANUAL".equals(original.getSourceType())) {
             throw BusinessException.of(409, "error.gl.entry.autoEntryCannotManualReverse");

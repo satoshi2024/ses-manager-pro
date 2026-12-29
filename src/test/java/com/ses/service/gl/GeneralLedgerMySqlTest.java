@@ -560,8 +560,8 @@ class GeneralLedgerMySqlTest {
             assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class))
                     .as(table).isNotNull();
         }
-        // V292/V293 補完科目（1180/7210/7310/7320）が初期法人へ存在すること
-        for (String code : List.of("1180", "7210", "7310", "7320")) {
+        // V292/V293 補完科目（1135/1180/7210/7310/7320）が初期法人へ存在すること
+        for (String code : List.of("1135", "1180", "7210", "7310", "7320")) {
             assertThat(jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM m_gl_account WHERE legal_entity_id = ? AND code = ?",
                     Integer.class, ENTITY_ID, code)).as("account " + code).isEqualTo(1);

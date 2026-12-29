@@ -133,8 +133,8 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
 
     private static final Charset MS932 = Charset.forName("MS932");
     private static final Set<String> BOOK_ONLY_REASONS = Set.of("PUBLIC_TRANSIT", "BUSINESS_TRIP", "SMALL_AMOUNT");
-    private static final String SRC_YEAR_END_TAX_SETTLEMENT = "YEAR_END_TAX_SETTLEMENT";
-    private static final String SRC_YEAR_END_INCOME_TAX = "YEAR_END_INCOME_TAX";
+    private static final String SRC_YEAR_END_TAX_SETTLEMENT = GlEntryService.SRC_YEAR_END_TAX_SETTLEMENT;
+    private static final String SRC_YEAR_END_INCOME_TAX = GlEntryService.SRC_YEAR_END_INCOME_TAX;
     private static final String UNASSIGNED_SUBLEDGER_LABEL = "（補助未設定）";
 
     private final GlScopeService scopeService;
@@ -264,20 +264,32 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         abnormalItem.setOverridable(!abnormal.isEmpty());
         items.add(abnormalItem);
 
-        // 6. 売掛金・買掛金補助合計（取引先未設定残高なし）と総勘定元帳・業務売掛残高の一致（中5）
+        // 6. 仕訳帳・試算表・売掛/買掛補助（科目ごとの取引先未設定残高なし）の一致（第3回低1）
         ReconciliationDiagnostics diag = bookService.diagnose(entityId, period.getEndDate());
-        BigDecimal glAp = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_AP, period.getEndDate())).negate()
-                .add(nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_ACCOUNTS_PAYABLE_OTHER, period.getEndDate())).negate());
+        BigDecimal glAp2110 = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_AP, period.getEndDate())).negate();
+        BigDecimal glAp2120 = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_ACCOUNTS_PAYABLE_OTHER, period.getEndDate())).negate();
+        BigDecimal glAp = glAp2110.add(glAp2120);
         SubledgerResponse arSub = bookService.getSubledger(entityId, "AR", LocalDate.of(1970, 1, 1), period.getEndDate(), null);
         SubledgerResponse apSub = bookService.getSubledger(entityId, "AP", LocalDate.of(1970, 1, 1), period.getEndDate(), null);
-        BigDecimal assignedAr = sumAssignedSubledger(arSub);
-        BigDecimal assignedAp = sumAssignedSubledger(apSub);
-        BigDecimal unassignedAr = diag.getGlArBalance().subtract(assignedAr);
-        BigDecimal unassignedAp = glAp.subtract(assignedAp);
-        boolean hasAutoInv = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
-        boolean businessArOk = !hasAutoInv || diag.isBusinessArMatch();
+        Map<String, BigDecimal> apSubByAcct = sumSubledgerByAccount(apSub);
+        boolean apAcctMatch = glAp2110.compareTo(nz(apSubByAcct.get(GlDefaultAccounts.CODE_AP))) == 0
+                && glAp2120.compareTo(nz(apSubByAcct.get(GlDefaultAccounts.CODE_ACCOUNTS_PAYABLE_OTHER))) == 0;
+        List<String> unassignedParts = new ArrayList<>();
+        BigDecimal unassignedAbsSum = BigDecimal.ZERO;
+        for (SubledgerGroup g : safeGroups(arSub)) {
+            if (UNASSIGNED_SUBLEDGER_LABEL.equals(g.getPartnerName()) && nz(g.getClosingBalance()).signum() != 0) {
+                unassignedParts.add(g.getAccountCode() + " ¥" + formatYen(g.getClosingBalance()));
+                unassignedAbsSum = unassignedAbsSum.add(nz(g.getClosingBalance()).abs());
+            }
+        }
+        for (SubledgerGroup g : safeGroups(apSub)) {
+            if (UNASSIGNED_SUBLEDGER_LABEL.equals(g.getPartnerName()) && nz(g.getClosingBalance()).signum() != 0) {
+                unassignedParts.add(g.getAccountCode() + " ¥" + formatYen(g.getClosingBalance()));
+                unassignedAbsSum = unassignedAbsSum.add(nz(g.getClosingBalance()).abs());
+            }
+        }
         boolean subOk = diag.isJournalTrialBalanceMatch() && diag.isSubledgerGlMatch()
-                && unassignedAr.signum() == 0 && unassignedAp.signum() == 0 && businessArOk;
+                && apAcctMatch && unassignedParts.isEmpty();
         String subDetail;
         if (subOk) {
             subDetail = "一致（売掛金 ¥" + formatYen(diag.getGlArBalance()) + " / 買掛・未払金 ¥" + formatYen(glAp) + "）";
@@ -289,20 +301,39 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             if (!diag.isSubledgerGlMatch()) {
                 parts.add("売掛 元帳¥" + formatYen(diag.getGlArBalance()) + "/補助¥" + formatYen(diag.getSubledgerArBalance()));
             }
-            if (unassignedAr.signum() != 0 || unassignedAp.signum() != 0) {
-                parts.add("取引先未設定残高あり（売掛 ¥" + formatYen(unassignedAr) + " / 買掛・未払 ¥" + formatYen(unassignedAp) + "）");
+            if (!apAcctMatch) {
+                parts.add("買掛・未払の科目別元帳/補助が不一致");
             }
-            if (!businessArOk) {
-                parts.add("業務売掛差あり（差額 ¥" + formatYen(diag.getBusinessArTotal().subtract(diag.getGlArBalance())) + "）");
+            if (!unassignedParts.isEmpty()) {
+                parts.add("取引先未設定残高あり（" + String.join(", ", unassignedParts) + "）");
             }
             subDetail = String.join(" ・ ", parts);
         }
         items.add(chk("SUBLEDGER_MATCH", "仕訳帳・試算表・売掛/買掛補助の一致", subOk,
                 subOk ? "OK" : "BLOCKER",
                 subDetail,
-                diag.getGlArBalance().subtract(diag.getSubledgerArBalance()).abs()
-                        .add(unassignedAr.abs()).add(unassignedAp.abs()),
+                diag.getGlArBalance().subtract(diag.getSubledgerArBalance()).abs().add(unassignedAbsSum),
                 null, "/general-ledger/books"));
+
+        // 6b. 業務売掛残高と会計売掛金の一致（第3回中2: 未請求売上は1135未収収益、貸倒れ等の正当な差は理由付きで通過可）
+        boolean hasAutoInv = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
+        if (!hasAutoInv) {
+            items.add(chk("BUSINESS_AR_MATCH", "業務売掛残高と会計売掛金の一致", true, "OK",
+                    "自動仕訳未稼働のため対象外", BigDecimal.ZERO, null, "/general-ledger/books"));
+        } else if (diag.isBusinessArMatch()) {
+            items.add(chk("BUSINESS_AR_MATCH", "業務売掛残高と会計売掛金の一致", true, "OK",
+                    "一致（業務 ¥" + formatYen(diag.getBusinessArTotal()) + " / 会計 ¥" + formatYen(diag.getGlArBalance()) + "）",
+                    BigDecimal.ZERO, null, "/general-ledger/books"));
+        } else {
+            BigDecimal arDiff = diag.getBusinessArTotal().subtract(diag.getGlArBalance());
+            ChecklistItem arItem = chk("BUSINESS_AR_MATCH", "業務売掛残高と会計売掛金の一致", false, "BLOCKER",
+                    "業務売掛残高 ¥" + formatYen(diag.getBusinessArTotal())
+                            + " / 会計売掛金 ¥" + formatYen(diag.getGlArBalance())
+                            + "（差額 ¥" + formatYen(arDiff) + "）",
+                    arDiff.abs(), (long) diag.getArMismatches().size(), "/general-ledger/books");
+            arItem.setOverridable(true);
+            items.add(arItem);
+        }
 
         // 7. 固定資産・繰延資産台帳と貸借対照表の一致
         BsReconciliationView faRec = fixedAssetService.reconcileWithBalanceSheet(entityId, periodId);
@@ -850,9 +881,10 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             throw BusinessException.of(409, "error.gl.yearEnd.prevPeriodNotFinalized");
         }
 
-        // 1. 全月締め・下書き0・止まった仕訳0・4等式検証（中4・低5: 銀行未取込・不一致と逆残高は理由付きで通過可）
+        // 1. 全月締め・下書き0・止まった仕訳0・4等式検証（中4・低5・第3回中2: 銀行/逆残高/業務売掛差は理由付きで通過可）
         String bankReason = blankToNull(req.getBankOverrideReason());
         String abnormalReason = blankToNull(req.getAbnormalBalanceOverrideReason());
+        String businessArReason = blankToNull(req.getBusinessArOverrideReason());
         ChecklistView checklist = getChecklist(entityId, period.getId());
         for (ChecklistItem item : checklist.getItems()) {
             if (!"BLOCKER".equals(item.getLevel())) {
@@ -864,12 +896,18 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             if ("NO_ABNORMAL_BALANCE".equals(item.getCode()) && abnormalReason != null) {
                 continue;
             }
+            if ("BUSINESS_AR_MATCH".equals(item.getCode()) && businessArReason != null) {
+                continue;
+            }
             throw BusinessException.of(409, "error.gl.yearEnd.checklistFailed");
         }
         StatementsBundleView preview = buildBundleInternal(tenantId, entityId, period, null, "FINALIZED", null, null);
         if (!preview.getValidation().isAllValid()) {
             throw BusinessException.of(409, "error.gl.yearEnd.equationFailed");
         }
+
+        // 低2: 例外理由を先頭に連結し、500文字超なら切り捨てず 400 を返す（仕訳・スナップショット作成前に検査）
+        String combinedReason = buildCombinedFinalizeReason(req.getReason(), bankReason, abnormalReason, businessArReason);
 
         // 2. 損益振替（CARRY_FORWARD）仕訳を期末日付で登録（収益・費用を 3130 繰越利益剰余金へ集約）
         Long closingEntryId = postCarryForwardEntryIfNeeded(tenantId, entityId, period);
@@ -879,7 +917,6 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         GlStatement saved = insertStatementSnapshot(tenantId, entityId, period, preview, taxSummary, "FINALIZED");
 
         // 4. 期確定（検証・繰越完了後に状態のみ FINALIZED へ遷移。承認理由を履歴へ残す）
-        String combinedReason = buildCombinedFinalizeReason(req.getReason(), bankReason, abnormalReason);
         periodClosingService.finalizePeriodStatusOnly(period.getId(), combinedReason);
 
         // 5. 次期繰越（is_provisional=0）を記録
@@ -1680,25 +1717,32 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 .last("LIMIT 1"));
     }
 
-    private static BigDecimal sumAssignedSubledger(SubledgerResponse sub) {
-        if (sub == null || sub.getGroups() == null) return BigDecimal.ZERO;
-        BigDecimal sum = BigDecimal.ZERO;
-        for (SubledgerGroup g : sub.getGroups()) {
-            if (!UNASSIGNED_SUBLEDGER_LABEL.equals(g.getPartnerName())) {
-                sum = sum.add(nz(g.getClosingBalance()));
-            }
-        }
-        return sum;
+    private static List<SubledgerGroup> safeGroups(SubledgerResponse sub) {
+        return (sub == null || sub.getGroups() == null) ? List.of() : sub.getGroups();
     }
 
-    private static String buildCombinedFinalizeReason(String baseReason, String bankReason, String abnormalReason) {
+    private static Map<String, BigDecimal> sumSubledgerByAccount(SubledgerResponse sub) {
+        Map<String, BigDecimal> map = new HashMap<>();
+        for (SubledgerGroup g : safeGroups(sub)) {
+            map.merge(g.getAccountCode(), nz(g.getClosingBalance()), BigDecimal::add);
+        }
+        return map;
+    }
+
+    private static String buildCombinedFinalizeReason(String baseReason, String bankReason,
+                                                      String abnormalReason, String businessArReason) {
         List<String> parts = new ArrayList<>();
-        if (blankToNull(baseReason) != null) parts.add(baseReason.trim());
+        // 第3回低2: 例外を認めた根拠が欠落しないよう例外理由を先頭に配置し、500文字超は切り捨てず拒否する
         if (bankReason != null) parts.add("銀行照合例外: " + bankReason);
         if (abnormalReason != null) parts.add("逆残高例外: " + abnormalReason);
+        if (businessArReason != null) parts.add("業務売掛差例外: " + businessArReason);
+        if (blankToNull(baseReason) != null) parts.add(baseReason.trim());
         if (parts.isEmpty()) return null;
         String joined = String.join(" / ", parts);
-        return joined.length() > 500 ? joined.substring(0, 500) : joined;
+        if (joined.length() > 500) {
+            throw BusinessException.of(400, "error.gl.validation.reasonTooLong");
+        }
+        return joined;
     }
 
     private List<GlAccount> listAccounts(String tenantId, Long entityId) {

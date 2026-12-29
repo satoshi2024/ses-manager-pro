@@ -12,6 +12,7 @@ public final class GlDefaultAccounts {
     public static final String CODE_CASH = "1110";
     public static final String CODE_BANK = "1120";
     public static final String CODE_AR = "1130";
+    public static final String CODE_ACCRUED_REVENUE = "1135";
     public static final String CODE_ADVANCE_PAYMENT = "1160";
     public static final String CODE_INPUT_TAX = "1170";
     public static final String CODE_TAX_REFUND_RECEIVABLE = "1180";
@@ -54,6 +55,7 @@ public final class GlDefaultAccounts {
             new AccountDef("1110", "現金", "ゲンキン", "ASSET", "CURRENT_ASSET", "DEBIT", "NONE", null, 1110),
             new AccountDef("1120", "普通預金", "フツウヨキン", "ASSET", "CURRENT_ASSET", "DEBIT", "BANK_ACCOUNT", null, 1120),
             new AccountDef("1130", "売掛金", "ウリカケキン", "ASSET", "CURRENT_ASSET", "DEBIT", "PARTNER", null, 1130),
+            new AccountDef("1135", "未収収益", "ミシュウシュウエキ", "ASSET", "CURRENT_ASSET", "DEBIT", "PARTNER", "OUT_OF_SCOPE", 1135),
             new AccountDef("1140", "前払費用", "マエバライヒヨウ", "ASSET", "CURRENT_ASSET", "DEBIT", "NONE", null, 1140),
             new AccountDef("1150", "立替金", "タテカエキン", "ASSET", "CURRENT_ASSET", "DEBIT", "EMPLOYEE", null, 1150),
             new AccountDef("1160", "仮払金", "カリバライキン", "ASSET", "CURRENT_ASSET", "DEBIT", "EMPLOYEE", null, 1160),

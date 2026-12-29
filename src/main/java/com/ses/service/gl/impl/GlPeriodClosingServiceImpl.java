@@ -309,8 +309,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
 
         boolean hasAutoInvoiceEntries = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
         MonthStatusView check = buildMonthStatus(tenantId, entityId, ym, lockedPeriod, locked, bizLocked, hasAutoInvoiceEntries);
-        if (!check.getBlockers().isEmpty()) {
-            CheckItem first = check.getBlockers().get(0);
+        String arOverride = blankToNull(request.getBusinessArOverrideReason());
+        List<CheckItem> remainingBlockers = check.getBlockers().stream()
+                .filter(b -> !("BUSINESS_AR_MISMATCH".equals(b.getCode()) && arOverride != null))
+                .toList();
+        if (!remainingBlockers.isEmpty()) {
+            CheckItem first = remainingBlockers.get(0);
             throw switch (first.getCode()) {
                 case "BUSINESS_NOT_CLOSED" -> BusinessException.of(409, "error.gl.closing.notReady.businessNotClosed");
                 case "PENDING_AUTO_JOURNAL" -> BusinessException.of(409, "error.gl.closing.notReady.pendingAutoJournal",
@@ -324,6 +328,9 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             };
         }
 
+        // 低2: 例外理由を先頭に配置し、500文字超の場合は切り捨てずエラーにする
+        String eventReason = buildCombinedCloseReason(request.getReason(), arOverride);
+
         String fromStatus = locked.getStatus();
         locked.setStatus("CLOSED");
         locked.setClosedAt(LocalDateTime.now(clock));
@@ -334,8 +341,27 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         recordEvent(tenantId, entityId, lockedPeriod.getId(), ym.toString(),
-                "MONTH_CLOSE", fromStatus, "CLOSED", request.getReason());
+                "MONTH_CLOSE", fromStatus, "CLOSED", eventReason);
         return locked;
+    }
+
+    private static String buildCombinedCloseReason(String baseReason, String arOverride) {
+        List<String> parts = new ArrayList<>();
+        if (arOverride != null) {
+            parts.add("業務売掛差例外: " + arOverride);
+        }
+        String base = blankToNull(baseReason);
+        if (base != null) {
+            parts.add(base);
+        }
+        if (parts.isEmpty()) {
+            return null;
+        }
+        String joined = String.join(" / ", parts);
+        if (joined.length() > 500) {
+            throw BusinessException.of(400, "error.gl.validation.reasonTooLong");
+        }
+        return joined;
     }
 
     @Override

@@ -180,6 +180,10 @@
                     <label for="yeAbnormalOverrideReason" class="form-label small text-warning-emphasis" th:text="#{gl.ye.abnormalOverrideReason}">逆残高科目の確認理由（還付・当座貸越等）</label>
                     <input type="text" class="form-control form-control-sm" id="yeAbnormalOverrideReason" maxlength="500" placeholder="還付予定・当座貸越契約あり" th:placeholder="#{gl.ye.abnormalOverridePlaceholder}">
                 </div>
+                <div class="col-md-6 d-none" id="yeBusinessArOverrideWrap">
+                    <label for="yeBusinessArOverrideReason" class="form-label small text-warning-emphasis" th:text="#{gl.ye.businessArOverrideReason}">業務売掛差の確認理由（貸倒れ等）</label>
+                    <input type="text" class="form-control form-control-sm" id="yeBusinessArOverrideReason" maxlength="500" placeholder="貸倒損失を売掛金から直接減額したため" th:placeholder="#{gl.ye.businessArOverridePlaceholder}">
+                </div>
             </div>
         </div>
     </div>

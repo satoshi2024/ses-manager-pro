@@ -5,6 +5,7 @@ $(function () {
     let entityId = null;
     let periods = [];
     let currentPeriod = null;
+    let periodMonths = [];
 
     function loadPeriods() {
         if (!entityId) return;
@@ -37,8 +38,9 @@ $(function () {
 
         GL.api('/api/general-ledger/closing/period-months?legalEntityId=' + entityId + '&periodId=' + currentPeriod.id)
             .then(function (months) {
+                periodMonths = months || [];
                 const $b = $('#glClosingMonthsBody').empty();
-                (months || []).forEach(function (m) {
+                periodMonths.forEach(function (m) {
                     const checks = [];
                     (m.blockers || []).forEach(function (blk) {
                         checks.push('<div class="text-danger small">✗ ' + GL.esc(blk.message) + '</div>');
@@ -88,6 +90,36 @@ $(function () {
 
     $(document).on('click', '.btn-close-month', function () {
         const ym = $(this).data('month');
+        const mObj = periodMonths.find(function (m) { return m.workMonth === ym; });
+        const blockers = (mObj && mObj.blockers) ? mObj.blockers : [];
+        const onlyArMismatch = blockers.length === 1 && blockers[0].code === 'BUSINESS_AR_MISMATCH';
+        if (onlyArMismatch) {
+            Swal.fire({
+                title: ym + ' を例外理由付きで締めますか？',
+                text: '業務売掛残高と会計売掛金に差額があります（貸倒れ等）。確認理由を入力してください。',
+                input: 'text',
+                inputPlaceholder: '業務売掛差の確認理由（必須）',
+                showCancelButton: true,
+                confirmButtonText: '理由付きで締める',
+                cancelButtonText: 'キャンセル',
+                inputValidator: function (v) { if (!v || !v.trim()) return '理由は必須です'; }
+            }).then(function (r) {
+                if (!r.isConfirmed) return;
+                GL.api('/api/general-ledger/closing/months/close', {
+                    method: 'POST',
+                    json: {
+                        legalEntityId: entityId,
+                        workMonth: ym,
+                        reason: '月次会計締め',
+                        businessArOverrideReason: r.value.trim()
+                    }
+                }).then(function () {
+                    GL.notifyOk(ym + ' を締めました');
+                    loadPeriodDetail();
+                }).fail(GL.notifyError);
+            });
+            return;
+        }
         GL.api('/api/general-ledger/closing/months/close', {
             method: 'POST',
             json: { legalEntityId: entityId, workMonth: ym, reason: '月次会計締め' }
