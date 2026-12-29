@@ -116,6 +116,59 @@ public class BpPurchaseAmountResolver {
         return new Amounts(amount, tax, amount.add(tax), rate, source);
     }
 
+    /**
+     * 請求書の税額を転記した行（{@code tax_amount_from_invoice=1}）で、税情報が
+     * 未確認（{@code tax_confirmed_flag != 1}）かどうか（PR #1607 中2）。
+     *
+     * <p>税抜額を変更すると税確認は未確認に戻るが、転記した税額はそのまま残るため、
+     * 解決結果は古い税額・税込額になる。会計帳簿の計上が同じ状態を
+     * {@code BP_TAX_UNCONFIRMED} で止めるのと口径を合わせ、freee 送信も止める。
+     * 税列（税額・税込）が無い行は税率から計算し直すため古い値が無く、
+     * 会計帳簿OFFの行まで止めないよう対象にしない。転記でない行も、税込列が
+     * 古ければ計算し直すため対象にしない。</p>
+     */
+    public static boolean isInvoiceTaxUnconfirmed(BpPayment bpPayment) {
+        return bpPayment != null
+                && Integer.valueOf(1).equals(bpPayment.getTaxAmountFromInvoice())
+                && !Integer.valueOf(1).equals(bpPayment.getTaxConfirmedFlag())
+                && (bpPayment.getTaxAmount() != null || bpPayment.getTaxInclusiveAmount() != null);
+    }
+
+    /**
+     * 税率と消費税額が明らかに矛盾しているかどうか（PR #1607 中3）。
+     * freee 送信・プレビューと税確認の保存で同じ判定を使う。
+     *
+     * <p>矛盾とみなすのは次の場合だけである。請求書の税額を転記した行では、
+     * 端数処理や課税・非課税の混在で税額が税抜額×税率と多少ずれることが
+     * 正当にあり得るため、差の大きさでは判定しない。</p>
+     * <ul>
+     *   <li>税率または税額が負数</li>
+     *   <li>税率0%（非課税）なのに税額がある</li>
+     *   <li>税率が正で税抜額×税率が1円以上になるのに税額が0円
+     *       （税率10%・税額0円のまま課税仕入として送ると、freee 側で
+     *       内税計算され税額が食い違う）</li>
+     * </ul>
+     * <p>非課税（税率0%・税額0円）、経過措置（税額は全額で控除割合だけが
+     * 下がるため税額は正）、端数で税額が0円になる少額（税抜額×税率が
+     * 1円未満）は矛盾にしない。税抜額が無い・0円以下の行は金額側の
+     * ガードが扱うため対象にしない。</p>
+     */
+    public static boolean hasTaxRateAmountContradiction(BigDecimal amount, BigDecimal taxRate,
+                                                        BigDecimal taxAmount) {
+        if (amount == null || amount.signum() <= 0 || taxAmount == null) {
+            return false;
+        }
+        BigDecimal rate = normalizeRate(taxRate);
+        if (rate.signum() < 0 || taxAmount.signum() < 0) {
+            return true;
+        }
+        if (rate.signum() == 0) {
+            return taxAmount.signum() != 0;
+        }
+        return taxAmount.signum() == 0
+                && amount.multiply(rate).compareTo(BigDecimal.ONE) >= 0;
+    }
+
     private BigDecimal configuredTaxRate() {
         if (systemConfigService == null) {
             return DEFAULT_TAX_RATE;

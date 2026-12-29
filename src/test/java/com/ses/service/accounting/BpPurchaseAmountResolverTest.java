@@ -139,6 +139,64 @@ class BpPurchaseAmountResolverTest {
     }
 
     @Test
+    void 請求書税額の転記行だけ未確認を検出する() {
+        // PR #1607 中2: 税抜額変更で未確認に戻った転記行は古い税額を持つ
+        BpPayment invoiceTax = bp("300000");
+        invoiceTax.setTaxRate(new BigDecimal("0.1000"));
+        invoiceTax.setTaxAmount(new BigDecimal("50000"));
+        invoiceTax.setTaxInclusiveAmount(new BigDecimal("550000"));
+        invoiceTax.setTaxAmountFromInvoice(1);
+        invoiceTax.setTaxConfirmedFlag(0);
+        assertThat(BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(invoiceTax)).isTrue();
+
+        // 確認し直した転記行は対象外
+        invoiceTax.setTaxConfirmedFlag(1);
+        assertThat(BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(invoiceTax)).isFalse();
+
+        // 転記でない未確認行は税込列が古ければ計算し直すため対象外
+        invoiceTax.setTaxAmountFromInvoice(0);
+        invoiceTax.setTaxConfirmedFlag(0);
+        assertThat(BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(invoiceTax)).isFalse();
+
+        // 税列が無い行（会計帳簿OFF・旧データ）は税率から計算するため対象外
+        BpPayment noTaxColumns = bp("500000");
+        noTaxColumns.setTaxAmountFromInvoice(1);
+        noTaxColumns.setTaxConfirmedFlag(0);
+        assertThat(BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(noTaxColumns)).isFalse();
+        assertThat(BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(null)).isFalse();
+    }
+
+    @Test
+    void 税率と税額の明らかな矛盾だけを検出する() {
+        // PR #1607 中3: 税率10%・税額0円
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("500000"), new BigDecimal("0.1000"), BigDecimal.ZERO)).isTrue();
+        // 税率0%なのに税額がある／負数
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("500000"), BigDecimal.ZERO, new BigDecimal("50000"))).isTrue();
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("500000"), new BigDecimal("0.1000"), new BigDecimal("-1"))).isTrue();
+        // 非課税（税率0%・税額0円）と経過措置（税額は全額）は矛盾ではない
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("500000"), BigDecimal.ZERO, BigDecimal.ZERO)).isFalse();
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("500000"), new BigDecimal("0.1000"), new BigDecimal("50000"))).isFalse();
+        // 端数で税額0円になる少額（税抜9円×10%<1円）は矛盾ではないが、10円は1円になる
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("9"), new BigDecimal("0.1000"), BigDecimal.ZERO)).isFalse();
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("10"), new BigDecimal("0.1000"), BigDecimal.ZERO)).isTrue();
+        // 転記税額が税抜額×税率と多少ずれるのは正当なため、差では判定しない
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                new BigDecimal("510000"), new BigDecimal("0.1000"), new BigDecimal("50000"))).isFalse();
+        // 金額が無い・0円以下の行は金額側のガードが扱う
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                null, new BigDecimal("0.1000"), BigDecimal.ZERO)).isFalse();
+        assertThat(BpPurchaseAmountResolver.hasTaxRateAmountContradiction(
+                BigDecimal.ZERO, new BigDecimal("0.1000"), BigDecimal.ZERO)).isFalse();
+    }
+
+    @Test
     void 金額が無い行は税込も無い() {
         var amounts = resolver("0.10", "DOWN").resolve(bp(null));
         assertThat(amounts.taxExclusiveAmount()).isNull();

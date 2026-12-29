@@ -1061,28 +1061,28 @@ class FreeeAccountingProviderTest {
         assertThat(freeeProvider.verifyMaster(testConnection, "ACCOUNT_EXPENSE", "203", "RYOHI")).isTrue();
         mockServer.verify();
 
-        // 6. TAX_SALES_10 (21/34: 数値 tax_code) -> true
+        // 6. TAX_SALES_10 (129: 課対売上10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(taxesJson, MediaType.APPLICATION_JSON));
-        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_SALES_10", "34", "TAX_10")).isTrue();
+        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_SALES_10", "129", "TAX_10")).isTrue();
         mockServer.verify();
 
-        // 7. TAX_PURCHASE_10 (108: 数値 tax_code) -> true
+        // 7. TAX_PURCHASE_10 (136: 課対仕入10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(taxesJson, MediaType.APPLICATION_JSON));
-        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_PURCHASE_10", "108", "TAX_PURCHASE_10")).isTrue();
+        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_PURCHASE_10", "136", "TAX_PURCHASE_10")).isTrue();
         mockServer.verify();
 
-        // 8. TAX_EXPENSE_10 (108: 数値 tax_code) -> true
+        // 8. TAX_EXPENSE_10 (136: 課対仕入10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(taxesJson, MediaType.APPLICATION_JSON));
-        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_EXPENSE_10", "108", "TAX_EXPENSE_10")).isTrue();
+        assertThat(freeeProvider.verifyMaster(testConnection, "TAX_EXPENSE_10", "136", "TAX_EXPENSE_10")).isTrue();
         mockServer.verify();
 
         // 9. SECTION (301) -> true

@@ -43,12 +43,16 @@ class BpPaymentServiceImplTest {
     @Mock
     private com.ses.service.WorkRecordService workRecordService;
 
+    @Mock
+    private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
+
     @InjectMocks
     private BpPaymentServiceImpl bpPaymentService;
 
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(bpPaymentService, "workRecordService", workRecordService);
+        ReflectionTestUtils.setField(bpPaymentService, "glAutoPostingService", glAutoPostingService);
     }
 
     @Test
@@ -273,6 +277,57 @@ class BpPaymentServiceImplTest {
                 () -> bpPaymentService.updateLayer(1L, request));
 
         assertEquals("error.bpPayment.statusDedicatedApi", ex.getMessage());
+    }
+
+    @Test
+    void updateLayer_自社負担行の金額変更は計上差替を依頼する() {
+        // #1565低5: 未確認に戻すだけでは計上済みの原価が古いまま残るため、
+        // syncRootBpAmount と同じく差替を依頼して止まった一覧に残す
+        BpPayment existing = new BpPayment();
+        existing.setId(1L);
+        existing.setWorkRecordId(7L);
+        existing.setStatus("未払");
+        existing.setAmount(new BigDecimal("500000"));
+        existing.setCompanyBearsPaymentFlag(1);
+        existing.setTaxConfirmedFlag(1);
+        com.ses.entity.WorkRecord workRecord = new com.ses.entity.WorkRecord();
+        workRecord.setId(7L);
+        workRecord.setWorkMonth("2026-08");
+        when(bpPaymentMapper.selectById(1L)).thenReturn(existing);
+        when(workRecordMapper.selectByIdForTenant(eq(7L), anyString())).thenReturn(workRecord);
+        when(bpPaymentMapper.update(isNull(), any())).thenReturn(1);
+
+        BpPayment request = new BpPayment();
+        request.setAmount(new BigDecimal("400000"));
+        BpPayment result = bpPaymentService.updateLayer(1L, request);
+
+        assertEquals(0, result.getTaxConfirmedFlag());
+        verify(glAutoPostingService).enqueue(anyString(), isNull(),
+                eq(com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT), eq(1L),
+                eq(com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE),
+                eq(java.time.LocalDate.of(2026, 8, 31)), isNull(), any());
+    }
+
+    @Test
+    void updateLayer_自社負担でない行と金額不変では計上差替を依頼しない() {
+        BpPayment child = new BpPayment();
+        child.setId(2L);
+        child.setStatus("未払");
+        child.setAmount(new BigDecimal("300000"));
+        child.setCompanyBearsPaymentFlag(0);
+        when(bpPaymentMapper.selectById(2L)).thenReturn(child);
+        when(bpPaymentMapper.update(isNull(), any())).thenReturn(1);
+
+        BpPayment changed = new BpPayment();
+        changed.setAmount(new BigDecimal("250000"));
+        bpPaymentService.updateLayer(2L, changed);
+
+        BpPayment same = new BpPayment();
+        same.setAmount(new BigDecimal("250000"));
+        bpPaymentService.updateLayer(2L, same);
+
+        verify(glAutoPostingService, never()).enqueue(anyString(), any(), anyString(), any(),
+                anyString(), any(), any(), any());
     }
 
     @Test

@@ -459,12 +459,36 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         // 税抜のまま送った古い取引は外部金額が税抜額と一致する。
                         // 普通の不一致と区別し、差額と決済状態を一覧で分かるようにする。
                         // 送信済み取引は自動で書き換えず、freee画面で人が直す（#1565）。
+                        // ただし締め済みの月は直さない決まりのため、修正を勧めず
+                        // 除外理由の記録を案内する（締めを解除して締め直す時だけ直す）。
                         boolean taxExclusiveLegacy = extAmount != null
                                 && bpAmounts.taxAmount() != null && bpAmounts.taxAmount().signum() > 0
                                 && bpAmounts.taxExclusiveAmount() != null
                                 && bpAmounts.taxExclusiveAmount().compareTo(extAmount) == 0;
                         BigDecimal difference = internalAmount != null && extAmount != null
                                 ? internalAmount.subtract(extAmount) : null;
+                        String legacyReason = null;
+                        String legacyReasonKey = null;
+                        if (taxExclusiveLegacy) {
+                            String head = "税抜のまま送信された古い取引です (内部税込: " + internalAmount
+                                    + ", 外部: " + extAmount + ", 差: " + difference + ")。";
+                            if (monthClosed) {
+                                legacyReason = head + "締め済みの月のためfreeeの取引は直さず、除外理由を記録してください"
+                                        + "。締めを解除して締め直す場合は、その時に直すか除外理由を記録してください"
+                                        + (extDeal.isSettled()
+                                                ? "。決済済みのため、直す前に実際の振込額を確かめてください" : "");
+                                legacyReasonKey = extDeal.isSettled()
+                                        ? "accounting.reconcileReason.purchaseTaxExclusiveLegacySettledClosedMonth"
+                                        : "accounting.reconcileReason.purchaseTaxExclusiveLegacyClosedMonth";
+                            } else {
+                                legacyReason = head + "freeeの画面で取引金額を税込へ直してください"
+                                        + (extDeal.isSettled()
+                                                ? "。決済済みのため、直す前に実際の振込額を確かめてください" : "");
+                                legacyReasonKey = extDeal.isSettled()
+                                        ? "accounting.reconcileReason.purchaseTaxExclusiveLegacySettled"
+                                        : "accounting.reconcileReason.purchaseTaxExclusiveLegacy";
+                            }
+                        }
                         items.add(ReconciliationItemDto.builder()
                                 .category("PURCHASE")
                                 .internalId(bp.getId())
@@ -477,16 +501,10 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .externalSettled(extDeal.isSettled())
                                 .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
                                 .discrepancyReason(taxExclusiveLegacy
-                                        ? "税抜のまま送信された古い取引です (内部税込: " + internalAmount
-                                                + ", 外部: " + extAmount + ", 差: " + difference
-                                                + ")。freeeの画面で取引金額を税込へ直してください"
-                                                + (extDeal.isSettled()
-                                                        ? "。決済済みのため、直す前に実際の振込額を確かめてください" : "")
+                                        ? legacyReason
                                         : "外部取引金額不一致 (内部: " + internalAmount + ", 外部: " + extAmount + ")")
                                 .discrepancyReasonKey(taxExclusiveLegacy
-                                        ? (extDeal.isSettled()
-                                                ? "accounting.reconcileReason.purchaseTaxExclusiveLegacySettled"
-                                                : "accounting.reconcileReason.purchaseTaxExclusiveLegacy")
+                                        ? legacyReasonKey
                                         : "accounting.reconcileReason.amountMismatch")
                                 .discrepancyReasonArgs(taxExclusiveLegacy
                                         ? List.of(String.valueOf(internalAmount), String.valueOf(extAmount),

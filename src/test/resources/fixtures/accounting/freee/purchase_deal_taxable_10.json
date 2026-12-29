@@ -1,0 +1,23 @@
+{
+  "bp_payment": {
+    "amount_tax_exclusive": 500000,
+    "rounding_mode": "DOWN",
+    "tax_amount": null,
+    "tax_amount_from_invoice": false,
+    "tax_inclusive_amount": null,
+    "tax_rate": "0.10"
+  },
+  "description": "BP仕入の送信契約（課税仕入10%）。金額・IDはすべて虚構。税区分136は#1565の実測（課対仕入10%）。",
+  "expected_request_detail": {
+    "account_item_id": 202,
+    "amount": 550000,
+    "tax_code": 136,
+    "vat": 50000
+  },
+  "expected_tax_amount": 50000,
+  "mapping": {
+    "account_item_id": 202,
+    "partner_id": 101,
+    "tax_code": "136"
+  }
+}

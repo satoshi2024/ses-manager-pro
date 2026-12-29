@@ -270,6 +270,66 @@ class AccountingReconciliationOrphanDealTest {
                 "accounting.reconcileReason.closedMonthNotSent".equals(i.getDiscrepancyReasonKey()));
     }
 
+    @Test
+    void 締め済み月の税抜旧取引は修正を勧めず除外理由の記録を案内する() {
+        // #1565: 締めた月は直さない。未決済・決済済みのどちらも同じ口径にする
+        WorkRecord wr = new WorkRecord();
+        wr.setId(7L);
+        wr.setWorkMonth("2026-12");
+        when(workRecordMapper.selectByWorkMonthForTenant("2026-12", "default"))
+                .thenReturn(List.of(wr));
+
+        BpPayment unsettled = new BpPayment();
+        unsettled.setId(11L);
+        unsettled.setWorkRecordId(7L);
+        unsettled.setAmount(new BigDecimal("500000"));
+        unsettled.setPayeeCompanyName("虚構BP会社");
+        BpPayment settled = new BpPayment();
+        settled.setId(12L);
+        settled.setWorkRecordId(7L);
+        settled.setAmount(new BigDecimal("500000"));
+        settled.setPayeeCompanyName("虚構BP会社");
+        when(bpPaymentMapper.selectList(any())).thenReturn(List.of(unsettled, settled));
+        when(jobService.getLatestJob("BP_PAYMENT", 11L, "BP_PURCHASE_SYNC"))
+                .thenReturn(job("BP_PURCHASE_SYNC", 11L, "66011"));
+        when(jobService.getLatestJob("BP_PAYMENT", 12L, "BP_PURCHASE_SYNC"))
+                .thenReturn(job("BP_PURCHASE_SYNC", 12L, "66012"));
+
+        // 外部金額はどちらも税抜500,000円（税込550,000円との差50,000円）
+        when(provider.fetchPayments(eq(connection), any(), any())).thenReturn(
+                PaymentFetchResult.builder().deals(List.of(
+                        CanonicalPaymentSync.builder().dealId("66011")
+                                .amount(new BigDecimal("500000")).settled(false).build(),
+                        CanonicalPaymentSync.builder().dealId("66012")
+                                .amount(new BigDecimal("500000")).settled(true).build()))
+                        .payments(List.of()).build());
+
+        com.ses.mapper.MonthlyClosingMapper closingMapper = mock(com.ses.mapper.MonthlyClosingMapper.class);
+        com.ses.entity.MonthlyClosing closing = new com.ses.entity.MonthlyClosing();
+        closing.setConfirmedAt(java.time.LocalDateTime.now());
+        when(closingMapper.selectByTenantAndMonth("default", "2026-12")).thenReturn(closing);
+        ReflectionTestUtils.setField(service, "monthlyClosingMapper", closingMapper);
+
+        AccountingReconciliationSummaryDto summary = service.reconcileMonth("2026-12");
+
+        var purchaseItems = summary.getItems().stream()
+                .filter(i -> "PURCHASE".equals(i.getCategory())).toList();
+        org.assertj.core.api.Assertions.assertThat(purchaseItems).hasSize(2);
+        org.assertj.core.api.Assertions.assertThat(purchaseItems)
+                .extracting(i -> i.getDiscrepancyReasonKey())
+                .containsExactlyInAnyOrder(
+                        "accounting.reconcileReason.purchaseTaxExclusiveLegacyClosedMonth",
+                        "accounting.reconcileReason.purchaseTaxExclusiveLegacySettledClosedMonth");
+        org.assertj.core.api.Assertions.assertThat(purchaseItems)
+                .allSatisfy(i -> {
+                    org.assertj.core.api.Assertions.assertThat(i.getDiscrepancyReason())
+                            .contains("締め済みの月のためfreeeの取引は直さず、除外理由を記録してください")
+                            .doesNotContain("freeeの画面で取引金額を税込へ直してください");
+                    org.assertj.core.api.Assertions.assertThat(i.getDiscrepancyReasonArgs())
+                            .containsExactly("550000", "500000", "50000");
+                });
+    }
+
     private void deals(String... dealIds) {
         List<CanonicalPaymentSync> deals = java.util.Arrays.stream(dealIds)
                 .map(id -> CanonicalPaymentSync.builder().dealId(id)

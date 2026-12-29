@@ -814,6 +814,57 @@ class GlAutoPostingH2IntegrationTest {
     }
 
     @Test
+    void pr1607中3_税率と税額が矛盾する税確認は保存できない() {
+        jdbcTemplate.update("INSERT INTO m_bp_company (id, tenant_id, legal_name, entity_type, status, deleted_flag) "
+                + "VALUES (9302, 1, '架空BP2株式会社', 'CORPORATE', 'ACTIVE', 0)");
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, payee_company_name, "
+                + "layer_order, amount, status, tax_confirmed_flag, company_bears_payment_flag, deleted_flag) "
+                + "VALUES (9302, 9301, 9302, '架空BP2株式会社', '架空BP2株式会社', 1, 500000, '未払', 0, 1, 0)");
+
+        // 税率10%・税額0円は保存させない（課税仕入10%として送ると税額が食い違う）
+        BpPaymentTaxUpdateRequest zeroTax = new BpPaymentTaxUpdateRequest();
+        zeroTax.setServiceEndDate(LocalDate.of(2026, 10, 31));
+        zeroTax.setTaxRate(new BigDecimal("0.1000"));
+        zeroTax.setTaxAmount(BigDecimal.ZERO);
+        zeroTax.setCompanyBearsPayment(true);
+        assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9302L, zeroTax))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("taxRateAmountMismatch");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT tax_amount FROM t_bp_payment WHERE id = 9302", BigDecimal.class)).isNull();
+
+        // 税率0%なのに税額がある場合も保存させない
+        BpPaymentTaxUpdateRequest zeroRate = new BpPaymentTaxUpdateRequest();
+        zeroRate.setServiceEndDate(LocalDate.of(2026, 10, 31));
+        zeroRate.setTaxRate(BigDecimal.ZERO);
+        zeroRate.setTaxAmount(new BigDecimal("50000"));
+        zeroRate.setCompanyBearsPayment(true);
+        assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9302L, zeroRate))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("taxRateAmountMismatch");
+
+        // 非課税（税率0%・税額0円）は保存できる
+        BpPaymentTaxUpdateRequest nonTaxable = new BpPaymentTaxUpdateRequest();
+        nonTaxable.setServiceEndDate(LocalDate.of(2026, 10, 31));
+        nonTaxable.setTaxRate(BigDecimal.ZERO);
+        nonTaxable.setTaxAmount(BigDecimal.ZERO);
+        nonTaxable.setCompanyBearsPayment(true);
+        var savedNonTaxable = autoPostingService.updateBpPaymentTax(9302L, nonTaxable);
+        assertThat(savedNonTaxable.getTaxAmount()).isEqualByComparingTo("0");
+        assertThat(savedNonTaxable.getTaxConfirmedFlag()).isEqualTo(1);
+
+        // 通常の課税（税率10%・税額50,000円）も保存できる
+        BpPaymentTaxUpdateRequest taxable = new BpPaymentTaxUpdateRequest();
+        taxable.setServiceEndDate(LocalDate.of(2026, 10, 31));
+        taxable.setTaxRate(new BigDecimal("0.1000"));
+        taxable.setTaxAmount(new BigDecimal("50000"));
+        taxable.setTaxAmountFromInvoice(true);
+        taxable.setCompanyBearsPayment(true);
+        var savedTaxable = autoPostingService.updateBpPaymentTax(9302L, taxable);
+        assertThat(savedTaxable.getTaxInclusiveAmount()).isEqualByComparingTo("550000");
+    }
+
+    @Test
     void 中3中4中5中7_BPと経費の会計更新は支払済を拒否し未払時は原子的に差し替える() {
         jdbcTemplate.update("INSERT INTO t_issuer_bank_account (id, legal_entity_id, bank_name, branch_name, account_type, account_number, account_holder_kana, default_flag, sort_order) "
                 + "VALUES (9301, ?, '架空銀行', '本店', '普通', '1234567', 'カ）カクウ', 1, 1)", ENTITY_ID);

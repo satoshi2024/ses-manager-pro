@@ -25,6 +25,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -141,6 +142,97 @@ class PurchaseExpensePreviewBlockerTest {
         assertThat(preview.blockerMessageKeys())
                 .containsExactly("error.accounting.bpTaxRateUnsupported");
         assertThat(preview.sendable()).isFalse();
+    }
+
+    @Test
+    void 請求書税額を転記した未確認行は送信もプレビューも止まる() {
+        // PR #1607 中2: 税抜500,000→300,000へ変えても転記税額50,000が残る行
+        BpPayment stale = bp("未払");
+        stale.setAmount(new BigDecimal("300000"));
+        stale.setTaxRate(new BigDecimal("0.1000"));
+        stale.setTaxAmount(new BigDecimal("50000"));
+        stale.setTaxInclusiveAmount(new BigDecimal("550000"));
+        stale.setTaxAmountFromInvoice(1);
+        stale.setTaxConfirmedFlag(0);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(stale);
+
+        var preview = service.previewBpPurchaseSync(6L);
+        assertThat(preview.blockerMessageKeys())
+                .containsExactly("error.accounting.bpInvoiceTaxUnconfirmed");
+        assertThat(preview.sendable()).isFalse();
+        assertThatThrownBy(() -> service.triggerBpPurchaseSync(6L, 1L))
+                .hasMessageContaining("bpInvoiceTaxUnconfirmed");
+
+        // 税確認し直した転記行は送れる
+        stale.setTaxConfirmedFlag(1);
+        stale.setTaxAmount(new BigDecimal("30000"));
+        stale.setTaxInclusiveAmount(new BigDecimal("330000"));
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
+
+        // 転記でない未確認行と、税列が無い行（会計帳簿OFF）は止めない
+        BpPayment notInvoice = bp("未払");
+        notInvoice.setTaxRate(new BigDecimal("0.1000"));
+        notInvoice.setTaxAmount(new BigDecimal("50000"));
+        notInvoice.setTaxInclusiveAmount(new BigDecimal("550000"));
+        notInvoice.setTaxAmountFromInvoice(0);
+        notInvoice.setTaxConfirmedFlag(0);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(notInvoice);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
+
+        BpPayment noTaxColumns = bp("未払");
+        noTaxColumns.setTaxConfirmedFlag(0);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(noTaxColumns);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
+    }
+
+    @Test
+    void 税率10パーセントで税額0円の行は送信もプレビューも止まる() {
+        // PR #1607 中3: 課税仕入10%・vatなしで送るとfreee側の内税計算と食い違う
+        BpPayment zeroTax = bp("未払");
+        zeroTax.setTaxRate(new BigDecimal("0.1000"));
+        zeroTax.setTaxAmount(BigDecimal.ZERO);
+        zeroTax.setTaxInclusiveAmount(new BigDecimal("500000"));
+        zeroTax.setTaxConfirmedFlag(1);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(zeroTax);
+
+        var preview = service.previewBpPurchaseSync(6L);
+        assertThat(preview.blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxAmountMismatch");
+        assertThat(preview.sendable()).isFalse();
+        assertThatThrownBy(() -> service.triggerBpPurchaseSync(6L, 1L))
+                .hasMessageContaining("bpTaxAmountMismatch");
+
+        // 端数で税額0円になる少額は止めない
+        BpPayment small = bp("未払");
+        small.setAmount(new BigDecimal("9"));
+        small.setTaxRate(new BigDecimal("0.1000"));
+        small.setTaxAmount(BigDecimal.ZERO);
+        small.setTaxInclusiveAmount(new BigDecimal("9"));
+        small.setTaxConfirmedFlag(1);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(small);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
+
+        // 経過措置（税額は全額・控除割合だけ下がる）は止めない
+        BpPayment transitional = bp("未払");
+        transitional.setTaxRate(new BigDecimal("0.1000"));
+        transitional.setTaxAmount(new BigDecimal("50000"));
+        transitional.setTaxInclusiveAmount(new BigDecimal("550000"));
+        transitional.setTaxConfirmedFlag(1);
+        transitional.setInvoiceRegisteredFlag(0);
+        transitional.setDeductibleRatio(new BigDecimal("0.70"));
+        transitional.setTransitionalMeasureFlag(1);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(transitional);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
+
+        // 非課税（税率0%・税額0円）は矛盾ではなく、従来の税率未対応だけが出る
+        BpPayment nonTaxable = bp("未払");
+        nonTaxable.setTaxRate(BigDecimal.ZERO);
+        nonTaxable.setTaxAmount(BigDecimal.ZERO);
+        nonTaxable.setTaxInclusiveAmount(new BigDecimal("500000"));
+        nonTaxable.setTaxConfirmedFlag(1);
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(nonTaxable);
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
+                .containsExactly("error.accounting.bpTaxRateUnsupported");
     }
 
     private BpPayment bp(String status) {

@@ -1326,6 +1326,12 @@ class AccountingIntegrationApiAndPageTest {
         candidates.forEach(c -> ids.add(c.get("id").asLong()));
         assertThat(ids).contains(own.getId()).doesNotContain(other.getId());
         assertThat(body).doesNotContain("送信候補テストBP-OTHER");
+        // 候補の金額は税抜800,000円ではなく、プレビュー・送信と同じ税込880,000円（#1565）
+        candidates.forEach(c -> {
+            if (c.get("id").asLong() == own.getId()) {
+                assertThat(c.get("amount").decimalValue()).isEqualByComparingTo("880000");
+            }
+        });
 
         // 他tenantのBP支払はプレビューも送信も見つからない扱い（存在を推測させない）
         mockMvc.perform(get("/api/accounting/preview/bp-purchase/" + other.getId()))

@@ -1,0 +1,23 @@
+{
+  "bp_payment": {
+    "amount_tax_exclusive": 333335,
+    "rounding_mode": "HALF_UP",
+    "tax_amount": null,
+    "tax_amount_from_invoice": false,
+    "tax_inclusive_amount": null,
+    "tax_rate": "0.10"
+  },
+  "description": "BP仕入の送信契約（端数・四捨五入）。金額・IDはすべて虚構。税抜333,335円は#1565の実測で使われた端数の例で、切上げ・四捨五入ではvatを指定しないとfreee側の税額が1円ずれる。",
+  "expected_request_detail": {
+    "account_item_id": 202,
+    "amount": 366669,
+    "tax_code": 136,
+    "vat": 33334
+  },
+  "expected_tax_amount": 33334,
+  "mapping": {
+    "account_item_id": 202,
+    "partner_id": 101,
+    "tax_code": "136"
+  }
+}

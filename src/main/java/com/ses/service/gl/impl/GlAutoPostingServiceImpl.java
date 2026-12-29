@@ -827,6 +827,11 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         BigDecimal taxAmt = req.getTaxAmount() != null
                 ? req.getTaxAmount().setScale(0, mode)
                 : base.multiply(rate).setScale(0, mode);
+        // 税率と税額の明らかな矛盾（税率10%・税額0円、税率0%・税額あり等）は
+        // 保存させない。freee送信・プレビューと同じ判定（PR #1607 中3）。
+        if (com.ses.service.accounting.BpPurchaseAmountResolver.hasTaxRateAmountContradiction(base, rate, taxAmt)) {
+            throw BusinessException.of(400, "error.gl.bp.taxRateAmountMismatch");
+        }
         BigDecimal gross = base.add(taxAmt);
 
         BpCompany company = bp.getBpCompanyId() == null ? null : bpCompanyMapper.selectById(bp.getBpCompanyId());
