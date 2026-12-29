@@ -679,6 +679,27 @@ class GlFreeeComparisonH2IntegrationTest {
                 .hasMessageContaining("reportTypeInvalid");
     }
 
+    @Test
+    void 集計途中のAPI取込がある区分は0件として記録で上書きできない() {
+        jdbcTemplate.update("INSERT INTO t_gl_freee_trial_snapshot "
+                + "(tenant_id, legal_entity_id, target_month, source, up_to_date, up_to_date_reasons, "
+                + "included_report_types, freee_company_id, fetched_at, fetched_by, created_at) "
+                + "VALUES ('default', ?, ?, 'API', 0, 'depreciation_creating: 償却仕訳作成中', "
+                + "'BS,PL', 99001, '2026-09-02 10:00:00', 9100, '2026-09-02 10:00:00')", ENTITY_A, MONTH);
+
+        assertThatThrownBy(() -> comparisonService.recordEmptyTrial(ENTITY_A, MONTH, "PL"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannotRecordEmptyNotUpToDate");
+        assertThatThrownBy(() -> comparisonService.recordEmptyTrial(ENTITY_A, MONTH, "BS"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannotRecordEmptyNotUpToDate");
+
+        ComparisonView view = comparisonService.getComparison(ENTITY_A, MONTH);
+        assertThat(view.getStatus()).isEqualTo("INCOMPLETE");
+        assertThat(view.getUpToDate()).isFalse();
+        assertThat(view.isCanAgree()).isFalse();
+    }
+
     private ComparisonView importJournal(String csv) {
         return comparisonService.importJournalFromCsv(ENTITY_A, MONTH,
                 new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));

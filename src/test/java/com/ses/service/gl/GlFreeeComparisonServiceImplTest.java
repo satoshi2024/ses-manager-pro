@@ -40,12 +40,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -245,6 +246,19 @@ class GlFreeeComparisonServiceImplTest {
         assertThat(view.getStatus()).isEqualTo("INCOMPLETE");
         assertThat(view.isBothTypesImported()).isFalse();
         assertThat(view.isCanAgree()).isFalse();
+    }
+
+    @Test
+    void 集計途中のAPI取込がある区分ではrecordEmptyTrialが拒否される() {
+        addFullSnapshot(1L, "API", 0, null, LocalDateTime.of(2026, 9, 2, 10, 0));
+
+        assertThatThrownBy(() -> service.recordEmptyTrial(ENTITY, MONTH, "PL"))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessageContaining("cannotRecordEmptyNotUpToDate");
+        assertThatThrownBy(() -> service.recordEmptyTrial(ENTITY, MONTH, "BS"))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessageContaining("cannotRecordEmptyNotUpToDate");
+        verify(snapshotMapper, never()).insert(any(GlFreeeTrialSnapshot.class));
     }
 
     private void stubLocalAmounts(BigDecimal bankDebit, BigDecimal salesCredit) {

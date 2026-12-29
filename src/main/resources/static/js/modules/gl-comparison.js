@@ -206,7 +206,8 @@ $(function () {
                         '引き継いだ区分です（今回の取込より前の値です。取り込み直すと最新になります）');
                 }
             }
-            const showEmptyBtn = !found || found.rowCount !== 0 || found.carried || !found.upToDate;
+            // 取込済みの値や集計途中のAPI取込を誤って0件で置き換えないよう、未取込の区分にだけ出す
+            const showEmptyBtn = !found;
             const btn = showEmptyBtn
                 ? ' <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-2 cmp-record-empty"'
                     + ' data-report-type="' + type + '">'

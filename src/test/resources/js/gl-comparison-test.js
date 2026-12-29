@@ -252,11 +252,12 @@ function fakeCell(targetKey, code, memo) {
   assert(accountLinesHtml.includes('本システムと対応済み'), accountLinesHtml);
   assert(accountLinesHtml.includes('片方のみ'), accountLinesHtml);
 
-  // 組A連携3: 区分ごとの取込日時と、引き継いだ区分の表示
+  // 組A連携3: 区分ごとの取込日時と、引き継いだ区分の表示（両区分とも取込済みなら0件記録ボタンは出さない）
   const snapshotHtml = element('#cmpSnapshotInfo').html();
   assert(snapshotHtml.includes('BS: CSV / 2026-09-01 00:00:00'), snapshotHtml);
   assert(snapshotHtml.includes('PL: API / 2026-08-20 00:00:00'), snapshotHtml);
   assert(snapshotHtml.includes('引き継いだ区分です'), snapshotHtml);
+  assert(!snapshotHtml.includes('cmp-record-empty'), '取込済みの区分に0件記録ボタンが出ている: ' + snapshotHtml);
 
   // 組A連携4: 対象月外で除外した件数を出す（絞り込み中の取り直し後も残る）
   const journalInput = { files: [{ name: 'journal.csv' }], value: 'journal.csv' };
@@ -277,6 +278,7 @@ function fakeCell(targetKey, code, memo) {
   assert(incompleteHtml.includes('PL: 未取込'), incompleteHtml);
   assert(incompleteHtml.includes('BSとPLの両方がそろうまで比較は未完了です'), incompleteHtml);
   assert(incompleteHtml.includes('data-report-type="PL"'), incompleteHtml);
+  assert(!incompleteHtml.includes('data-report-type="BS"'), '取込済みのBSに0件記録ボタンが出ている: ' + incompleteHtml);
 
   // 「0件として記録」を押すと import-trial-empty を呼び、0件と表示される
   const emptyButton = { __jq: { data: k => (k === 'report-type' ? 'PL' : undefined) } };
@@ -289,6 +291,20 @@ function fakeCell(targetKey, code, memo) {
   assert.strictEqual(emptyCalls[0].options.json.reportType, 'PL');
   const emptyHtml = element('#cmpSnapshotInfo').html();
   assert(emptyHtml.includes('PL: CSV / 2026-09-02 00:00:00 / 0件'), emptyHtml);
+
+  // 集計途中のAPI取込（upToDate: false・0件）にも「0件として記録」ボタンは出さない
+  currentView = JSON.parse(JSON.stringify(currentView));
+  currentView.upToDate = false;
+  currentView.bothTypesImported = true;
+  currentView.snapshotTypes = [
+    { reportType: 'BS', source: 'API', fetchedAt: '2026-09-03T00:00:00', upToDate: false, carried: false, rowCount: 0 },
+    { reportType: 'PL', source: 'API', fetchedAt: '2026-09-03T00:00:00', upToDate: false, carried: false, rowCount: 0 }
+  ];
+  element('#cmpReload').handlers.click();
+  await settle();
+  const staleHtml = element('#cmpSnapshotInfo').html();
+  assert(staleHtml.includes('集計途中'), staleHtml);
+  assert(!staleHtml.includes('cmp-record-empty'), '集計途中の区分に0件記録ボタンが出ている: ' + staleHtml);
 
   // 15: 選択すれば保存できる
   element('#cmpMapAccount').val('22');

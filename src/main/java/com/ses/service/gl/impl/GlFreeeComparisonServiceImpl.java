@@ -348,6 +348,13 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         YearMonth month = parseMonth(targetMonth);
         String normalized = normalizeReportType(reportType);
+        // 集計途中（up_to_date=0）の区分を0件で上書きすると、手動で最新扱いにできてしまうため拒否する
+        ResolvedSnapshots current = resolveCurrentSnapshots(tenantId, entityId, month);
+        GlFreeeTrialSnapshot currentTypeSnapshot = current.snapshotByType().get(normalized);
+        if (currentTypeSnapshot != null
+                && (currentTypeSnapshot.getUpToDate() == null || currentTypeSnapshot.getUpToDate() != 1)) {
+            throw BusinessException.of("error.gl.comparison.cannotRecordEmptyNotUpToDate");
+        }
         GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", 1, null, null, normalized);
         snapshotMapper.insert(snapshot);
         ensureComparisonRecord(tenantId, entityId, month);
@@ -479,6 +486,59 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
         }
         return connection;
+    }
+
+    private record ResolvedSnapshots(
+            GlFreeeTrialSnapshot latest,
+            Map<String, GlFreeeTrialSnapshot> snapshotByType,
+            Map<String, Integer> rowCountByType,
+            List<GlFreeeTrialRow> trialRows) {
+    }
+
+    /**
+     * 区分（BS / PL）ごとに、その区分を含む最新の取込を解決する。
+     * 片方だけ取り込み直したとき、もう片方は前の取込の値・取込日時のまま引き継ぎとして扱う。
+     */
+    private ResolvedSnapshots resolveCurrentSnapshots(String tenantId, Long entityId, YearMonth month) {
+        List<GlFreeeTrialSnapshot> snapshots = snapshotMapper.selectList(
+                new LambdaQueryWrapper<GlFreeeTrialSnapshot>()
+                        .eq(GlFreeeTrialSnapshot::getTenantId, tenantId)
+                        .eq(GlFreeeTrialSnapshot::getLegalEntityId, entityId)
+                        .eq(GlFreeeTrialSnapshot::getTargetMonth, month.toString())
+                        .orderByDesc(GlFreeeTrialSnapshot::getFetchedAt)
+                        .orderByDesc(GlFreeeTrialSnapshot::getId));
+        GlFreeeTrialSnapshot latest = snapshots.isEmpty() ? null : snapshots.get(0);
+        Map<String, GlFreeeTrialSnapshot> snapshotByType = new LinkedHashMap<>();
+        Map<String, Integer> rowCountByType = new HashMap<>();
+        List<GlFreeeTrialRow> trialRows = new ArrayList<>();
+        for (GlFreeeTrialSnapshot candidate : snapshots) {
+            if (snapshotByType.size() >= 2) {
+                break;
+            }
+            List<GlFreeeTrialRow> rows = trialRowMapper.selectList(new LambdaQueryWrapper<GlFreeeTrialRow>()
+                    .eq(GlFreeeTrialRow::getTenantId, tenantId)
+                    .eq(GlFreeeTrialRow::getSnapshotId, candidate.getId())
+                    .orderByAsc(GlFreeeTrialRow::getId));
+            if (rows == null) {
+                rows = List.of();
+            }
+            Set<String> coveredTypes = includedTypesOf(candidate, rows);
+            Set<String> adoptedTypes = new LinkedHashSet<>();
+            for (String type : coveredTypes) {
+                if (!snapshotByType.containsKey(type)) {
+                    snapshotByType.put(type, candidate);
+                    rowCountByType.put(type, 0);
+                    adoptedTypes.add(type);
+                }
+            }
+            for (GlFreeeTrialRow row : rows) {
+                if (adoptedTypes.contains(row.getReportType())) {
+                    trialRows.add(row);
+                    rowCountByType.merge(row.getReportType(), 1, Integer::sum);
+                }
+            }
+        }
+        return new ResolvedSnapshots(latest, snapshotByType, rowCountByType, trialRows);
     }
 
     private GlFreeeTrialSnapshot newSnapshot(String tenantId, Long entityId, YearMonth month, String source,
@@ -641,46 +701,11 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             mappingsByName.computeIfAbsent(m.getFreeeAccountName(), k -> new ArrayList<>()).add(m);
         }
 
-        // 区分（BS / PL）ごとに、その区分を含む最新の取込を使う。片方だけ取り込み直した
-        // とき、もう片方は前の取込の値・取込日時のまま引き継ぎとして扱う。
-        List<GlFreeeTrialSnapshot> snapshots = snapshotMapper.selectList(
-                new LambdaQueryWrapper<GlFreeeTrialSnapshot>()
-                        .eq(GlFreeeTrialSnapshot::getTenantId, tenantId)
-                        .eq(GlFreeeTrialSnapshot::getLegalEntityId, entityId)
-                        .eq(GlFreeeTrialSnapshot::getTargetMonth, month.toString())
-                        .orderByDesc(GlFreeeTrialSnapshot::getFetchedAt)
-                        .orderByDesc(GlFreeeTrialSnapshot::getId));
-        GlFreeeTrialSnapshot snapshot = snapshots.isEmpty() ? null : snapshots.get(0);
-        Map<String, GlFreeeTrialSnapshot> snapshotByType = new LinkedHashMap<>();
-        Map<String, Integer> rowCountByType = new HashMap<>();
-        List<GlFreeeTrialRow> trialRows = new ArrayList<>();
-        for (GlFreeeTrialSnapshot candidate : snapshots) {
-            if (snapshotByType.size() >= 2) {
-                break;
-            }
-            List<GlFreeeTrialRow> rows = trialRowMapper.selectList(new LambdaQueryWrapper<GlFreeeTrialRow>()
-                    .eq(GlFreeeTrialRow::getTenantId, tenantId)
-                    .eq(GlFreeeTrialRow::getSnapshotId, candidate.getId())
-                    .orderByAsc(GlFreeeTrialRow::getId));
-            if (rows == null) {
-                rows = List.of();
-            }
-            Set<String> coveredTypes = includedTypesOf(candidate, rows);
-            Set<String> adoptedTypes = new LinkedHashSet<>();
-            for (String type : coveredTypes) {
-                if (!snapshotByType.containsKey(type)) {
-                    snapshotByType.put(type, candidate);
-                    rowCountByType.put(type, 0);
-                    adoptedTypes.add(type);
-                }
-            }
-            for (GlFreeeTrialRow row : rows) {
-                if (adoptedTypes.contains(row.getReportType())) {
-                    trialRows.add(row);
-                    rowCountByType.merge(row.getReportType(), 1, Integer::sum);
-                }
-            }
-        }
+        ResolvedSnapshots resolved = resolveCurrentSnapshots(tenantId, entityId, month);
+        GlFreeeTrialSnapshot snapshot = resolved.latest();
+        Map<String, GlFreeeTrialSnapshot> snapshotByType = resolved.snapshotByType();
+        Map<String, Integer> rowCountByType = resolved.rowCountByType();
+        List<GlFreeeTrialRow> trialRows = resolved.trialRows();
         List<SnapshotTypeView> snapshotTypes = new ArrayList<>();
         for (String reportType : List.of("BS", "PL")) {
             GlFreeeTrialSnapshot typeSnapshot = snapshotByType.get(reportType);
