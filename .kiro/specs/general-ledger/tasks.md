@@ -42,3 +42,14 @@
   - [x] `V288__gl_expense_tax_and_categories.sql` + H2 スキーマ同期
   - [x] `GlExpenseTaxResolver` / `LedgerExpenseAccountingSender` / `ExpenseRequestServiceImpl` / `PwaMutationApiController` / 画面 UI
   - [x] 単体・H2・ブラウザ確認（管理詳細モーダルの会計情報欄・4言語ドロップダウンを確認）
+
+# 会計帳簿（段3）タスク一覧
+
+- [ ] `#1574` (`AC-10`) freee との月次比較（比較部分）と切り替え
+  - [x] `V290__gl_freee_comparison.sql` + H2 スキーマ同期（対応表・試算表取込・仕訳帳取込・比較状態・差理由）
+  - [x] `GlFreeeComparisonService`（科目対応表、試算表 API/CSV 取込、`up_to_date=false` は差なしとしない、取込値と日時の保存、差行から両仕訳一覧へ、仕訳1件比較、差理由+メモ、理由なし差0で一致記録、数値変化で「もう一度確認」、対応なし科目で未完了）
+  - [x] `AccountingProvider.fetchTrialBalance` / `FreeeAccountingProvider`（trial_bs / trial_pl、読み取り専用）
+  - [x] 比較画面 `/general-ledger/comparison` + 4言語メッセージ
+  - [x] `canonical-mapping.md` §1 と `.claude/rules/freee-accounting.md` の書き換え
+  - [ ] ブラウザ動作確認（整合方で実施）
+  - [ ] 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎ（段8）

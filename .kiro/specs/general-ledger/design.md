@@ -95,3 +95,12 @@
   - 売上 `issueDate`: スイッチ ON 時のみ `GlAutoPostingService.resolveFreeeSalesIssueDateIfEnabled` で役務提供基準日を返す。OFF 時は従来の `issuedDate`。
   - BP 金額: **`#1565` 回答待ちのため変更しない**。`PurchaseExpensePaymentIntegrationServiceImpl.processPaymentSyncJob` の CAS 更新成功後に `BP_PAYMENT_PAID` を依頼するフックのみ追加。
   - 経費 `expense.accounting.provider=ledger`: `LedgerExpenseAccountingSender` が `t_gl_entry` 作成結果を参照し `承認済 → 会計連携済` へ進める（`mock` / `freee` / `manual` は無変更）。
+
+## 8. 段 3 設計追記（V290、#1574 比較部分）
+- `V290__gl_freee_comparison.sql`: `m_gl_freee_account_mapping`（法人×freee勘定科目ID一意、科目名でも引ける）、`t_gl_freee_trial_snapshot` / `t_gl_freee_trial_row`（取込値・取込日時・`up_to_date`・理由を追記で残す）、`t_gl_freee_journal_import` / `t_gl_freee_journal_line`（仕訳帳CSV取込）、`t_gl_freee_comparison`（法人×月の状態と一致記録時の指紋）、`t_gl_freee_diff_reason`（対象種別 ACCOUNT / JOURNAL_FREEE / JOURNAL_LOCAL × 対象キー、理由コード6択、差の指紋つき）。
+- API・画面は既存の `/api/general-ledger/comparison`・`/general-ledger/comparison`（新しい `/api` 根は作らないため、権限は V283 の `general-ledger.*`・メニュー `general-ledger` のまま。閲覧専用 `gl-viewer` は参照のみ）。
+- freee 取得は `AccountingProvider.fetchTrialBalance`（読み取り専用）を `FreeeAccountingProvider` が `trial_bs` / `trial_pl` の日付範囲指定で実装。`balances` のうち `account_item_id` を持つ科目行だけを取り、分類合計行は除く。`up_to_date` は応答最上位（無ければ報告書オブジェクト内）から読み、欠けていれば最新でないものとして扱う（fail-closed）。接続は法人別があればそれを、無ければ全社共通（`legal_entity_id` NULL）の会計接続を使う。他法人の接続は使わない。
+- 自社側の4数字は `GlBookMapper.aggregateTrialBalance`（対象月、決算整理含む）から算出。期首・期末残高は正常残高側を正とし、freee の表示符号と並べる。複数 freee 科目が1つの自社科目に対応する場合は合算する。
+- 判定: 未取込 `NOT_IMPORTED` / 対応なし科目または `up_to_date=false` は `INCOMPLETE`（差なしとしない）/ 差0は自動で `NO_DIFF` / 理由の無い差0件で一致記録可（`AGREED`）/ 一致記録後の数値変化は指紋不一致で `RECHECK`（「もう一度確認」）。指紋は対象月・`up_to_date`・全科目の自社/freee 4数字・対応なし科目・片方のみ仕訳明細の SHA-256。
+- 仕訳1件比較は日付・借貸・科目・金額の多重集合マッチング（同額複数件は件数で対応）。摘要は対応条件に含めない。
+- 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎは段8（未実装）。決算後の BS/PL 比較は #1576。
