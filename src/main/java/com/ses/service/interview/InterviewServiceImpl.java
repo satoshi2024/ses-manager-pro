@@ -1088,17 +1088,36 @@ public class InterviewServiceImpl implements InterviewService {
             subject = dropEngineerLines(subject);
             body = dropEngineerLines(body);
         }
-        // 置き換えられない変数が残る文は社外へ出さない。下書きの時点で止めて変数名を伝える（#1371）。
-        List<String> unresolved = new ArrayList<>(
-                EmailTemplateVariables.unresolvedKeys(subject, body, params));
-        if (TemplateRenderer.hasMalformedBraces(subject) || TemplateRenderer.hasMalformedBraces(body)) {
-            unresolved.add("...");
-        }
-        if (!unresolved.isEmpty()) {
-            throw BusinessException.of(400, "error.mail.unresolvedVariables",
-                    String.join(", ", unresolved.stream().map(k -> "{" + k + "}").toList()));
+        applyMailDefaults(schedule, params);
+        // 置き換えられない変数が残る文は社外へ出さない。下書きの時点で止める（#1371）。
+        // 画面には内部の変数名を出さず、確かめる所を伝える（#1592）。変数名は調査用にログへ残す。
+        List<String> unresolved = EmailTemplateVariables.unresolvedKeys(subject, body, params);
+        if (!unresolved.isEmpty() || TemplateRenderer.hasMalformedBraces(subject)
+                || TemplateRenderer.hasMalformedBraces(body)) {
+            log.warn("面談の案内メールに置き換えられない項目があります: scheduleId={}, kind={}, variables={}",
+                    schedule.getId(), kind, unresolved);
+            throw BusinessException.of(400, "error.interview.mailItemsMissing");
         }
         return new String[]{TemplateRenderer.render(subject, params), TemplateRenderer.render(body, params)};
+    }
+
+    /**
+     * 未入力でも案内を送れる項目に、決まった語を入れる（#1592）。
+     * 場所や参加者は後から決まることがあり、空のまま送信を止めると案内そのものを出せない。
+     */
+    private static void applyMailDefaults(InterviewSchedule schedule, Map<String, String> params) {
+        Map<String, String> defaults = Map.of(
+                "interview_location", "未定",
+                "meeting_url", "ONSITE".equals(schedule.getLocationType()) ? "なし" : "未定",
+                "participant_name", "ご担当者",
+                "participant_names", "未定",
+                "contact_person", "ご担当者");
+        defaults.forEach((key, value) -> {
+            String current = params.get(key);
+            if (current == null || current.isBlank()) {
+                params.put(key, value);
+            }
+        });
     }
 
     /** 要員変数だけの行（「対象: {engineer_initial}様」等）を落とす（#1372）。 */

@@ -27,6 +27,9 @@ public class UserApiController {
 
     private final SysUserService sysUserService;
     private final com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
+    /** 要員アカウントの作成と紐付け（#1601）。既存の組み立て（単体テスト）を変えないため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.EmployeeAccountCreationService> employeeAccountCreation;
 
     /** 対象が管理者の操作の確認・理由・記録・通知（ENT-AUTH-E D1）。sliceで未配線の場合は従来どおり。 */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.AdministratorOperationService>
@@ -109,6 +112,10 @@ public class UserApiController {
                                    Authentication authentication, jakarta.servlet.http.HttpServletRequest request) {
         com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
         SysUser created = sysUser.toEntity();
+        if (sysUser.getEngineerId() != null) {
+            employeeAccountCreation.getObject().createLinked(created, sysUser.getEngineerId(), authentication);
+            return ApiResult.success(true);
+        }
         if (operations == null || !"管理者".equals(sysUser.getRole())) {
             sysUserService.createUser(created, authentication);
             return ApiResult.success(true);

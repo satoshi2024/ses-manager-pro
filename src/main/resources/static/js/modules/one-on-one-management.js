@@ -3,6 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('searchForm');
     if (form) form.addEventListener('submit', (e) => { e.preventDefault(); load(1); });
     load(1);
+    initCreateOneOnOne();
 });
 
 let page = { current: 1, size: 10, total: 0 };
@@ -191,4 +192,66 @@ function runOneOnOneAction(id, action, payload, successKey, successFallback) {
             console.error(error);
             console.error(error.message || '1on1の更新に失敗しました');
         });
+}
+
+// 管理側からの登録（#1597）。相手の候補は要員ごとに決まるため、要員を選んだ後に読み込む。
+function initCreateOneOnOne() {
+    const button = document.getElementById('btn-new-one-on-one');
+    const form = document.getElementById('new-one-on-one-form');
+    if (!button || !form) return;
+    const modalEl = document.getElementById('newOneOnOneModal');
+    const engineer = document.getElementById('new-one-on-one-engineer');
+    const counterpart = document.getElementById('new-one-on-one-counterpart');
+    const submit = document.getElementById('new-one-on-one-submit');
+    const option = (value, label) => {
+        const el = document.createElement('option');
+        el.value = value;
+        el.textContent = label;
+        return el;
+    };
+    const resetCounterparts = () => {
+        while (counterpart.options.length > 1) counterpart.remove(1);
+        counterpart.value = '';
+        counterpart.disabled = true;
+    };
+    button.addEventListener('click', () => {
+        form.reset();
+        resetCounterparts();
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        if (engineer.options.length > 1) return;
+        SES.api.get('/api/engineers', { size: 500 }).then(result => {
+            if (engineer.options.length > 1) return;
+            ((result && result.records) || []).forEach(e => engineer.appendChild(option(e.id, e.fullName || '')));
+        }).catch(error => console.error(error));
+    });
+    engineer.addEventListener('change', () => {
+        const id = engineer.value;
+        resetCounterparts();
+        if (!id) return;
+        SES.api.get('/api/one-on-ones/counterparts', { engineerId: id }).then(list => {
+            if (engineer.value !== id) return;
+            resetCounterparts();
+            (list || []).forEach(c => counterpart.appendChild(option(c.userId,
+                (c.name || '') + '（' + SES.i18n.e('userRole', c.role) + '）')));
+            counterpart.disabled = false;
+        }).catch(error => console.error(error));
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const dates = Array.from(document.querySelectorAll('.new-one-on-one-date'))
+            .map(input => input.value).filter(Boolean);
+        if (!engineer.value || !counterpart.value || !dates.length) {
+            SES.toast.error(SES.i18n.t('oneOnOne.new.required'));
+            return;
+        }
+        submit.disabled = true;
+        SES.api.post('/api/one-on-ones', {
+            engineerId: Number(engineer.value), counterpartUserId: Number(counterpart.value), candidateDates: dates
+        }).then(() => {
+            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            SES.toast.success(SES.i18n.t('oneOnOne.toast.created'));
+            load(1);
+        }).catch(error => console.error(error)).finally(() => { submit.disabled = false; });
+    });
 }

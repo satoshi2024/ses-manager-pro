@@ -47,7 +47,7 @@
             </div>
             <div class="card-body p-4">
                 <div class="row g-3">
-                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.status}">状態</div><div class="text-white" id="cd-basic-status">-</div></div>
+                    <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.status}">状態</div><div class="text-white" id="cd-basic-status">-</div><div class="small text-warning d-none" id="cd-basic-status-request" role="status"></div></div>
                     <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.period}">契約期間</div><div class="text-white" id="cd-basic-period">-</div></div>
                     <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.sellingPrice}">単価（円/月）</div><div class="text-white" id="cd-basic-sellingPrice">-</div></div>
                     <div class="col-6 col-lg-3"><div class="text-muted small" th:text="#{contract.detail.costPrice}">原価（円/月）</div><div class="text-white" id="cd-basic-costPrice">-</div></div>
@@ -644,7 +644,7 @@
                         </div>
                     </div>
                     <div class="card-body p-3">
-                        <form class="row g-2 mb-3" id="cd-doc-form">
+                        <form class="row g-2 mb-3" id="cd-doc-form" data-enter-action="none">
                             <div class="col-7">
                                 <label class="form-label text-muted small" for="cd-doc-type" th:text="#{cpp.document.type}">帳票種別</label>
                                 <select id="cd-doc-type" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
@@ -727,7 +727,7 @@
             </div>
             <div class="card-body p-3">
                 <div class="text-muted small mb-3" th:text="#{clientTreatmentInfo.hint}">派遣先から受け取った待遇情報を記録します。変更があったときは新しい行を追加してください。</div>
-                <form class="row g-2 mb-3" id="cd-client-treatment-form">
+                <form class="row g-2 mb-3" id="cd-client-treatment-form" data-enter-action="#cd-cti-add-btn">
                     <div class="col-md-3">
                         <label class="form-label text-muted small" for="cd-cti-scheme" th:text="#{cpp.treatmentScheme}">待遇方式</label>
                         <select id="cd-cti-scheme" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">

@@ -48,6 +48,7 @@
             <label for="activation-confirmation-code" class="form-label small" th:text="#{mfaSetup.step3.description}">認証アプリに表示された6桁の確認コードを入力してください。</label>
             <input id="activation-confirmation-code" type="text" class="form-control account-security-code" inputmode="numeric"
                    autocomplete="one-time-code" maxlength="7">
+            <div class="form-text" th:text="#{mfa.code.halfWidthHint}">半角の数字で入力してください（全角は自動で半角に直します）</div>
         </div>
         <button type="submit" class="btn btn-primary w-100" id="activation-submit" th:text="#{activation.submit}">設定する</button>
     </form>

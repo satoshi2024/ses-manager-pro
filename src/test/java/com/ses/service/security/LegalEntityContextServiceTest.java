@@ -345,6 +345,35 @@ class LegalEntityContextServiceTest {
         org.junit.jupiter.api.Assertions.assertFalse(service.isSingleLegalEntityTenant());
     }
 
+    /** #1589: 組織に法人があっても本人の所属が無い時は、原因の違う文言キーで伝える。 */
+    @Test
+    void 所属の無い利用者は法人未割当と区別して拒否する() {
+        authenticate("tenant-a", "営業", 7L);
+        AttendanceScopeMapper mapper = mock(AttendanceScopeMapper.class);
+        when(mapper.selectLegalEntityIdsByUser(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
+        AccountingTimezoneResolver timezoneResolver = mock(AccountingTimezoneResolver.class);
+        when(timezoneResolver.resolve("tenant-a")).thenReturn(ZoneId.of("Asia/Tokyo"));
+        LegalEntityContextService service = new LegalEntityContextService(clock, mapper,
+                timezoneResolver, new OidcSecurityProperties());
+
+        when(mapper.isUserWithoutOrganization(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        BusinessException ex = assertThrows(BusinessException.class, service::requireCurrentLegalEntityId);
+        assertEquals(403, ex.getCode());
+        assertEquals("error.legalEntity.userNotAffiliated", ex.getMessageKey());
+        assertEquals("error.legalEntity.userNotAffiliated", service.missingSetupNoticeKey());
+
+        // 所属はあるが、その組織に法人が無い時は従来どおり。
+        when(mapper.isUserWithoutOrganization(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.any())).thenReturn(false);
+        assertEquals("error.legalEntity.notAssigned", service.missingSetupNoticeKey());
+
+        when(mapper.selectLegalEntityIdsByUser(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.any())).thenReturn(List.of(1L));
+        org.junit.jupiter.api.Assertions.assertNull(service.missingSetupNoticeKey());
+    }
+
     private void authenticate(String tenantId, String role, Long userId) {
         SysUser user = new SysUser();
         user.setId(userId);

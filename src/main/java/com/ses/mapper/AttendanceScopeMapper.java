@@ -11,6 +11,24 @@ import java.util.List;
 @Mapper
 public interface AttendanceScopeMapper {
 
+    /**
+     * 対象日時点で有効な組織への所属が1件も無い利用者か（#1589）。
+     * 法人が決まらない時に、「組織に法人が無い」のか「利用者に所属が無い」のかを分けて伝えるために使う。
+     */
+    @Select("""
+            SELECT CASE WHEN COUNT(*) = 0 THEN 1 ELSE 0 END
+            FROM t_user_organization uo
+            JOIN m_organization_unit ou ON ou.id = uo.organization_id
+                 AND ou.deleted_flag = 0
+                 AND ou.valid_from <= #{asOf}
+                 AND (ou.valid_to IS NULL OR ou.valid_to >= #{asOf})
+            WHERE uo.user_id = #{userId}
+              AND uo.deleted_flag = 0
+              AND uo.valid_from <= #{asOf}
+              AND (uo.valid_to IS NULL OR uo.valid_to >= #{asOf})
+            """)
+    boolean isUserWithoutOrganization(@Param("userId") Long userId, @Param("asOf") LocalDate asOf);
+
     /** HR担当者の対象日時点の有効組織から、既知の法人だけを返す。 */
     @Select("""
             SELECT DISTINCT ou.legal_entity_id

@@ -458,7 +458,7 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
             legalEntityId = legalEntityContextService.resolveLegalEntityIdForRead();
         } catch (BusinessException e) {
             if ("LEGAL_ENTITY_CONTEXT_REQUIRED".equals(e.getMessageKey())
-                    || "error.legalEntity.notAssigned".equals(e.getMessageKey())) {
+                    || com.ses.service.security.LegalEntityContextService.isSetupMissing(e.getMessageKey())) {
                 log.debug("月次締めの未回収残高は法人を一意に確定できないため空で返します: key={}", e.getMessageKey());
                 return List.of();
             }

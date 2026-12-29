@@ -80,6 +80,11 @@
             padding: 0.75rem 1rem 0.75rem 2.5rem;
         }
 
+        /* 入力欄のアイコンと重なるため、Bootstrap の感嘆符は出さない（欄の下に文で案内する） */
+        .form-control-dark.is-invalid {
+            background-image: none;
+        }
+
         .input-icon {
             position: absolute;
             left: 1rem;
@@ -147,24 +152,32 @@
              OIDC の方式で form が出るのは緊急の口座と初回の設定の時だけ（日常の入口は企業の SSO。ENT-AUTH-F1） -->
         <p th:if="${loginMode == 'OIDC' and (breakGlassLoginEnabled or (bootstrapLoginEnabled == true))}" id="login-emergency-caption"
            class="small text-muted mb-2" th:text="#{login.emergencyEntrance}">緊急のアカウント・初回の設定の入口</p>
-        <form th:if="${localLoginEnabled or breakGlassLoginEnabled or (bootstrapLoginEnabled == true)}" th:action="@{/login}" method="post">
+        <form th:if="${localLoginEnabled or breakGlassLoginEnabled or (bootstrapLoginEnabled == true)}" th:action="@{/login}" method="post" novalidate>
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-            <div class="mb-4 position-relative">
+            <div class="mb-4">
+                <div class="position-relative">
                 <label for="username" class="visually-hidden" th:text="#{login.username}">ユーザー名</label>
                 <i class="bi bi-person-fill input-icon"></i>
-                <input type="text" class="form-control form-control-dark" id="username" name="username" th:placeholder="#{login.username}" required autofocus autocomplete="username">
+                <input type="text" class="form-control form-control-dark" id="username" name="username" th:placeholder="#{login.username}" required autofocus autocomplete="username" aria-describedby="username-error">
+                </div>
+                <div class="text-danger small mt-1" id="username-error" role="alert" hidden th:text="#{login.usernameRequired}">ユーザー名を入力してください</div>
             </div>
 
-            <div class="mb-5 position-relative">
+            <div class="mb-5">
+                <div class="position-relative">
                 <label for="password" class="visually-hidden" th:text="#{login.password}">パスワード</label>
                 <i class="bi bi-shield-lock-fill input-icon"></i>
-                <input type="password" class="form-control form-control-dark" id="password" name="password" th:placeholder="#{login.password}" required autocomplete="current-password">
+                <input type="password" class="form-control form-control-dark" id="password" name="password" th:placeholder="#{login.password}" required autocomplete="current-password" aria-describedby="password-error">
+                </div>
+                <div class="text-danger small mt-1" id="password-error" role="alert" hidden th:text="#{login.passwordRequired}">パスワードを入力してください</div>
             </div>
 
             <button type="submit" id="login-submit-button" class="btn btn-primary btn-login w-100 rounded-sm text-white">
                 <i class="bi bi-box-arrow-in-right me-2"></i><span id="login-submit-label" th:text="#{login.button}">ログイン</span>
             </button>
         </form>
+        <!-- 本人によるパスワードの再設定は置かない（本人確認を管理者が行う方式のため）。連絡先だけを示す（#1593） -->
+        <p class="text-center small text-muted mt-3 mb-0" id="login-forgot-password" th:if="${localLoginEnabled}" th:text="#{login.forgotPassword}">パスワードを忘れた時は、社内の管理者に再設定を依頼してください</p>
         <p class="text-center small mt-3 mb-0" th:if="${localLoginEnabled}">
             <a class="text-muted" id="login-activation-link" th:if="${localLoginEnabled}" th:href="@{/activate}"
                th:text="${loginMode == 'LOCAL'} ? #{login.firstTime} : #{login.activation}">設定コードをお持ちの方</a>
@@ -237,9 +250,30 @@
                         form.requestSubmit();
                     }
                 });
+                // 空欄は、どの欄に何を入れるかを欄の下に出す（#1593）。
+                var checkRequired = function(input) {
+                    var error = document.getElementById(input.id + '-error');
+                    var empty = input.value === '';
+                    if (error) error.hidden = !empty;
+                    input.classList.toggle('is-invalid', empty);
+                    input.setAttribute('aria-invalid', empty ? 'true' : 'false');
+                    return !empty;
+                };
+                var requiredInputs = Array.prototype.slice.call(form.querySelectorAll('input[required]'));
+                requiredInputs.forEach(function(input) {
+                    input.addEventListener('input', function() {
+                        if (input.getAttribute('aria-invalid') === 'true') checkRequired(input);
+                    });
+                });
                 form.addEventListener('submit', function(e) {
                     if (form.dataset.submitting === 'true') {
                         e.preventDefault();
+                        return;
+                    }
+                    var missing = requiredInputs.filter(function(input) { return !checkRequired(input); });
+                    if (missing.length) {
+                        e.preventDefault();
+                        missing[0].focus();
                         return;
                     }
                     form.dataset.submitting = 'true';

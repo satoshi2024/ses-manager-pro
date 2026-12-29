@@ -27,6 +27,12 @@ public final class TotpUtil {
         return secret == null ? null : secret.replace(" ", "").replace("-", "").toUpperCase(Locale.ROOT);
     }
 
+    /** 確認コードの入力をそろえる。全角の数字は半角にし、空白を除く（認証アプリは「123 456」と表示する）。 */
+    public static String normalizeCode(String code) {
+        return code == null ? null
+                : java.text.Normalizer.normalize(code, java.text.Normalizer.Form.NFKC).replaceAll("\\s", "");
+    }
+
     public static String code(String secret, long step, int digits) {
         try {
             byte[] key = decodeBase32(normalizeSecret(secret));

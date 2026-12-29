@@ -41,6 +41,7 @@ class SafeErrorPolicyArgumentLedgerTest {
             "error.customer.delete.hasProjects",
             "error.customer.delete.hasContracts",
             "error.customer.delete.hasInvoices",
+            "error.customer.delete.hasOpportunities",
             "error.fileQuarantine.tooMany",
             "error.file.sizeOver",
             "error.leave.balanceInsufficient",

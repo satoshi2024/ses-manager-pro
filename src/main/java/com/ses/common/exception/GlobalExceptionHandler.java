@@ -137,6 +137,8 @@ public class GlobalExceptionHandler {
         if (e != null && com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_KEY.equals(e.getMessageKey())) {
             // 一覧の画面が「読み込めませんでした」だけでなく、足りない設定を示せるようにする。
             response.header("X-SES-Error-Code", com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_CODE);
+        } else if (e != null && com.ses.service.security.LegalEntityContextService.NOT_AFFILIATED_KEY.equals(e.getMessageKey())) {
+            response.header("X-SES-Error-Code", com.ses.service.security.LegalEntityContextService.NOT_AFFILIATED_CODE);
         }
         return response.body(ApiResult.<Void>error(code, message));
     }

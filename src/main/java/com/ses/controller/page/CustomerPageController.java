@@ -9,33 +9,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
  */
 @Controller
 @RequestMapping("/customer")
-@lombok.RequiredArgsConstructor
 public class CustomerPageController {
-
-    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.LegalEntityContextService>
-            legalEntityContextProvider;
 
     /**
      * 顧客一覧画面
      */
     @GetMapping("/list")
-    public String list(org.springframework.ui.Model model) {
-        model.addAttribute("legalEntityMissing", isLegalEntityMissing());
+    public String list() {
         return "customer/list";
-    }
-
-    /** 法人未割当だと顧客を登録できないため、画面を開いた時点で知らせる。他の理由の失敗は画面表示を妨げない。 */
-    private boolean isLegalEntityMissing() {
-        com.ses.service.security.LegalEntityContextService context = legalEntityContextProvider.getIfAvailable();
-        if (context == null) {
-            return false;
-        }
-        try {
-            context.requireCurrentLegalEntityId();
-            return false;
-        } catch (com.ses.common.exception.BusinessException e) {
-            return com.ses.service.security.LegalEntityContextService.NOT_ASSIGNED_KEY.equals(e.getMessageKey());
-        }
     }
 
     /**

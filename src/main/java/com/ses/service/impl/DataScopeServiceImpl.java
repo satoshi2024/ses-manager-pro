@@ -51,6 +51,9 @@ public class DataScopeServiceImpl implements DataScopeService {
     private final ObjectProvider<com.ses.service.security.OrganizationScopeService> organizationScopeServiceProvider;
     /** 要員本人のaccount link解決。循環依存回避のため任意注入。 */
     private final ObjectProvider<com.ses.service.EngineerAccountLinkService> engineerAccountLinkServiceProvider;
+    /** 登録者による顧客の閲覧範囲（#1599）。既存の組み立て（単体テスト）を変えないため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerMapper customerMapper;
 
     /**
      * リクエスト単位のキャッシュ。リクエスト外では毎回新しい入れ物を返してキャッシュしない。
@@ -367,6 +370,11 @@ public class DataScopeServiceImpl implements DataScopeService {
                 projectMapper.selectList(new QueryWrapper<Project>().in("id", projectIds))
                         .forEach(p -> { if (p.getCustomerId() != null) customerIds.add(p.getCustomerId()); });
             }
+        }
+        // 自分で登録した顧客（#1599。登録直後は契約・提案・活動のどれも無い）
+        if (customerMapper != null) {
+            List<Long> created = customerMapper.selectIdsCreatedBy(userId, tenantId);
+            if (created != null) created.stream().filter(java.util.Objects::nonNull).forEach(customerIds::add);
         }
         // 営業活動の担当が自分由来の顧客を追加
         salesActivityMapper.selectList(new QueryWrapper<com.ses.entity.SalesActivity>()

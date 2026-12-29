@@ -99,6 +99,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ApprovalActionMapper approvalActionMapper;
 
+    /** 承認者の氏名の取得（#1593）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+
     /** 承認詳細へのリンクを出せるかの判定（#1506）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.approval.ApprovalViewService approvalViewService;
@@ -750,6 +754,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 : Map.of();
         RelatedNames related = relatedNamesOf(page.getRecords());
         Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
+        Map<Long, ApprovalDecision> decisions = approvalDecisionsOf(approvals.values());
         Set<Long> learningPlanExpenseIds = learningPlanExpenseIdsOf(page.getRecords());
         // 本人画面は承認詳細へのリンクを出さないため判定しない。
         Set<Long> viewableApprovalIds = withEngineerName ? viewableApprovalIds(approvals.keySet()) : Set.of();
@@ -762,6 +767,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                             related.customerNames().get(expense.getCustomerId()),
                             related.projectNames().get(expense.getProjectId()),
                             approval == null ? null : approvalComments.get(approval.getId()),
+                            approval == null ? null : decisions.get(approval.getId()),
                             learningPlanExpenseIds.contains(expense.getId()),
                             receiptDuplicateCount(expense),
                             approval != null && viewableApprovalIds.contains(approval.getId()));
@@ -831,6 +837,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 related.customerNames().get(expense.getCustomerId()),
                 related.projectNames().get(expense.getProjectId()),
                 approval == null ? null : approvalComments.get(approval.getId()),
+                approval == null ? null : approvalDecisionsOf(List.of(approval)).get(approval.getId()),
                 isLearningPlanExpense(expense), receiptDuplicateCount(expense), approvalViewable);
     }
 
@@ -864,6 +871,33 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         return com.ses.service.approval.ApprovalActionComments.latestRejectOrReturnComments(
                 approvalActionMapper,
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), ids);
+    }
+
+    /** 承認・却下・差戻しをした人と日時（#1593）。承認画面を開けない要員が、自分の経費の結果を読めるようにする。 */
+    private Map<Long, ApprovalDecision> approvalDecisionsOf(java.util.Collection<ApprovalRequest> approvals) {
+        List<Long> ids = approvals.stream()
+                .filter(a -> "approved".equals(a.getStatus()) || "rejected".equals(a.getStatus())
+                        || "returned".equals(a.getStatus()))
+                .map(ApprovalRequest::getId)
+                .toList();
+        Map<Long, com.ses.entity.ApprovalAction> actions =
+                com.ses.service.approval.ApprovalActionComments.latestDecisions(approvalActionMapper,
+                        com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), ids);
+        if (actions.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> approverIds = actions.values().stream()
+                .map(com.ses.entity.ApprovalAction::getApproverUserId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> names = new java.util.HashMap<>();
+        if (sysUserMapper != null && !approverIds.isEmpty()) {
+            sysUserMapper.selectBatchIds(approverIds)
+                    .forEach(user -> names.put(user.getId(), user.getRealName()));
+        }
+        Map<Long, ApprovalDecision> result = new java.util.HashMap<>();
+        actions.forEach((id, action) -> result.put(id, new ApprovalDecision(action.getAction(),
+                names.get(action.getApproverUserId()), action.getActedAt(), action.getComment())));
+        return result;
     }
 
     /** 関連顧客・案件の表示名（自tenantの顧客に紐付くものだけ。他tenantの名称は出さない）。 */
@@ -900,7 +934,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, ApprovalRequest approval,
                                     Integer receiptVersionNo, String customerName, String projectName,
-                                    String approvalComment, boolean learningPlanManaged,
+                                    String approvalComment, ApprovalDecision approvalDecision,
+                                    boolean learningPlanManaged,
                                     int receiptDuplicateCount, boolean approvalViewable) {
         return new ExpenseRequestDto(
                 expense.getId(), expense.getExpenseNo(), expense.getExpenseDate(), expense.getCategory(),
@@ -912,7 +947,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable,
                 expense.getCounterpartyName(), expense.getInvoiceRegNo(), expense.getHasInvoiceReg(),
                 expense.getTaxCode(), expense.getTaxAmount(), expense.getLedgerOnlyReason(),
-                expense.getExpenseAccountCode(), expense.getPaidDate(), expense.getPaidBankAccountId());
+                expense.getExpenseAccountCode(), expense.getPaidDate(), expense.getPaidBankAccountId(),
+                approvalDecision);
     }
 
     /**

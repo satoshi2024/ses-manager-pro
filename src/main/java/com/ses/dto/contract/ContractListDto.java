@@ -25,4 +25,7 @@ public class ContractListDto {
 
     private Long salesUserId;
     private String salesUserName;
+
+    /** 状態変更の申請のうち、まだ反映されていない最新のもの（#1595）。無ければnull。 */
+    private ContractStatusRequestDto statusRequest;
 }

@@ -19,6 +19,10 @@ public interface CustomerMapper extends BaseMapper<Customer> {
     int assignTenantForRepair(@org.apache.ibatis.annotations.Param("id") Long id,
                               @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /** 利用者が自分で登録した顧客のID（#1599。組織・担当の範囲に加える）。 */
+    @Select("SELECT id FROM m_customer WHERE deleted_flag = 0 AND tenant_id = #{tenantId} AND created_by = #{userId}")
+    List<Long> selectIdsCreatedBy(@Param("userId") Long userId, @Param("tenantId") String tenantId);
+
     /** 顧客一覧はtenant ownershipと検索条件を同一SQLで適用する。 */
     @Select("""
         <script>

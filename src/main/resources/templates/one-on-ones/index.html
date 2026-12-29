@@ -10,7 +10,11 @@
 <div layout:fragment="content">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-chat-dots me-2 text-primary"></i><th:block th:text="#{menu.oneOnOneManagement}">1on1管理</th:block></h2>
+        <button type="button" class="btn btn-primary shadow-sm" id="btn-new-one-on-one">
+            <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{oneOnOne.new}">1on1を登録</th:block>
+        </button>
     </div>
+    <div class="alert alert-info small" role="note" th:text="#{oneOnOne.guide}">1on1は、要員本人が自分の画面から申請できます</div>
 
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body">
@@ -52,6 +56,41 @@
                 </table>
             </div>
             <div id="oneonone-pagination" class="d-flex justify-content-between align-items-center small text-muted mt-2"></div>
+        </div>
+    </div>
+
+    <!-- 管理側からの登録（#1597） -->
+    <div class="modal fade" id="newOneOnOneModal" tabindex="-1" aria-hidden="true" aria-labelledby="newOneOnOneTitle">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <form class="modal-content bg-dark text-light border-secondary" id="new-one-on-one-form">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" id="newOneOnOneTitle" th:text="#{oneOnOne.new}">1on1を登録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="new-one-on-one-engineer"><th:block th:text="#{oneOnOne.engineerName}">要員名</th:block> <span class="text-danger">*</span></label>
+                        <select class="form-select bg-dark border-secondary text-light" id="new-one-on-one-engineer" required>
+                            <option value="" th:text="#{oneOnOne.new.selectEngineer}">要員を選択してください</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="new-one-on-one-counterpart"><th:block th:text="#{oneOnOne.counterpart}">相手</th:block> <span class="text-danger">*</span></label>
+                        <select class="form-select bg-dark border-secondary text-light" id="new-one-on-one-counterpart" required disabled>
+                            <option value="" th:text="#{oneOnOne.new.selectCounterpart}">相手を選択してください</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="new-one-on-one-date-1"><th:block th:text="#{oneOnOne.new.datesLabel}">候補日（最大5件・翌日以降）</th:block> <span class="text-danger">*</span></label>
+                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1 new-one-on-one-date" id="new-one-on-one-date-1" required>
+                        <input type="date" class="form-control bg-dark border-secondary text-light mb-1 new-one-on-one-date" th:each="n : ${#numbers.sequence(2, 5)}" th:id="|new-one-on-one-date-${n}|" th:aria-label="#{a11y.candidateDate(${n})}">
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="submit" class="btn btn-primary" id="new-one-on-one-submit" th:text="#{common.register}">登録</button>
+                </div>
+            </form>
         </div>
     </div>
 

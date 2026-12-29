@@ -50,7 +50,7 @@
                 </ul>
             </div>
             <input type="file" id="csvImportInput" accept=".csv" class="d-none" onchange="importEngineersCsv(this)" th:aria-label="#{common.import.csv}">
-            <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#engineerModal">
+            <button type="button" class="btn btn-primary shadow-sm" data-legal-entity-required data-bs-toggle="modal" data-bs-target="#engineerModal">
                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{engineer.new}">新規登録</th:block>
             </button>
         </div>
@@ -325,7 +325,7 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
-                    <form id="skill-tag-form" class="row g-2 align-items-end mb-3">
+                    <form id="skill-tag-form" class="row g-2 align-items-end mb-3" data-enter-action="#skill-tag-save-btn">
                         <input type="hidden" id="skill-tag-id">
                         <div class="col-md-5">
                             <label class="form-label text-muted small" for="skill-tag-name" th:text="#{skill.name}">スキル名</label>
@@ -344,7 +344,7 @@
                             </select>
                         </div>
                         <div class="col-md-3 d-flex gap-2">
-                            <button type="button" class="btn btn-primary flex-fill" onclick="saveSkillTag()"><span id="skillTagSaveLabel" th:text="#{common.register}">登録</span></button>
+                            <button type="button" class="btn btn-primary flex-fill" id="skill-tag-save-btn" onclick="saveSkillTag()"><span id="skillTagSaveLabel" th:text="#{common.register}">登録</span></button>
                             <button type="button" class="btn btn-outline-secondary" onclick="resetSkillTagForm()" th:text="#{common.cancel}">キャンセル</button>
                         </div>
                     </form>

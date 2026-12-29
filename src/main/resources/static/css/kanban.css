@@ -17,11 +17,10 @@
     cursor: grabbing;
 }
 
-/* Custom Horizontal Scrollbar for Board */
-.kanban-board-container {
-    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
-}
+/* Custom Horizontal Scrollbar for Board
+   #1591: 右端をぼかすための mask-image は使わない。横に長い盤面の全体が GPU 合成の1枚の層になり、
+   環境によっては層がまるごと黒く塗られて列もカードも見えなくなる。
+   右に続きがあることは、常に出る横スクロールバーと途中で切れた列で分かる。 */
 .kanban-board-container::-webkit-scrollbar {
     height: 10px;
 }

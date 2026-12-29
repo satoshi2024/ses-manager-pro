@@ -5,6 +5,7 @@ let utilizationForecastChartInstance = null;
 let cashflowLoaded = false;
 
 $(document).ready(function() {
+    loadSetupChecklist();
     $('#btn-print-report').on('click', function() { window.print(); });
     $('#btn-export-revenue').on('click', function() { exportRevenue(); });
 
@@ -698,4 +699,29 @@ function renderRolloffList(list) {
         `;
         tbody.append(tr);
     });
+}
+
+// 初期設定のチェックリスト（管理者だけ。#1602）。枠は管理者の画面にだけ在る。
+function loadSetupChecklist() {
+    const card = document.getElementById('setup-checklist');
+    if (!card) return;
+    SES.api.get('/api/dashboard/setup-checklist').then(items => {
+        const missing = (items || []).filter(item => !item.done);
+        // 任意の設定だけが残っている時は、済んだものとして出さない。
+        const required = missing.filter(item => !item.optional);
+        card.classList.toggle('d-none', !required.length);
+        if (!required.length) return;
+        document.getElementById('setup-checklist-count').textContent =
+            SES.i18n.t('dashboard.setup.remaining', [required.length]);
+        document.getElementById('setup-checklist-items').innerHTML = missing.map(item => {
+            const count = item.missingCount > 0
+                ? `<span class="badge bg-secondary ms-2">${SES.escapeHtml(SES.i18n.t('dashboard.setup.count', [item.missingCount]))}</span>` : '';
+            const optional = item.optional
+                ? `<span class="badge bg-info text-dark ms-2">${SES.escapeHtml(SES.i18n.t('dashboard.setup.optional'))}</span>` : '';
+            return `<li class="list-group-item bg-transparent d-flex flex-wrap justify-content-between align-items-center gap-2" data-setup-key="${SES.escapeHtml(item.key)}">
+                <div><div class="fw-bold">${SES.escapeHtml(SES.i18n.t('dashboard.setup.' + item.key))}${count}${optional}</div>
+                <div class="small text-muted">${SES.escapeHtml(SES.i18n.t('dashboard.setup.' + item.key + '.desc'))}</div></div>
+                <a class="btn btn-sm btn-outline-primary text-nowrap" href="${SES.escapeHtml(item.link)}">${SES.escapeHtml(SES.i18n.t('dashboard.setup.open'))}</a></li>`;
+        }).join('');
+    }).catch(error => console.error(error));
 }

@@ -681,12 +681,12 @@ class InterviewFlowIntegrationTest {
         assertFalse(preview.body().contains("架空"), preview.body());
         assertTrue(preview.body().contains("要員様 面談室"), preview.body());
 
-        // #1371: 置き換えられない変数は下書きでも止めて名前を伝える。
+        // #1371: 置き換えられない変数は下書きでも止める。#1592: 画面へ内部の変数名は出さない。
         BusinessException unresolved = assertThrows(BusinessException.class, () ->
                 interviewService.mailPreview(created.id(),
                         new InterviewService.MailRequest("INVITE", null, false,
                                 "件名", "{gender}")));
-        assertEquals("error.mail.unresolvedVariables", unresolved.getMessageKey());
+        assertEquals("error.interview.mailItemsMissing", unresolved.getMessageKey());
 
         // #1364: .ics の LOCATION にも氏名を出さない。
         interviewService.sendMail(created.id(),

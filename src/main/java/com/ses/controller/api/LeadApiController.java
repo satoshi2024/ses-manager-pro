@@ -70,6 +70,12 @@ public class LeadApiController {
         return ApiResult.success(leadService.update(id, request));
     }
 
+    @DeleteMapping("/{id}")
+    public ApiResult<Boolean> delete(@PathVariable Long id, @RequestParam Integer version) {
+        leadService.delete(id, version);
+        return ApiResult.success(true);
+    }
+
     @PostMapping("/{id}/convert")
     public ApiResult<LeadConversionDto> convert(@PathVariable Long id,
                                                  @RequestBody(required = false) LeadConversionRequest request) {

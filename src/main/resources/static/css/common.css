@@ -1213,7 +1213,8 @@ header .text-secondary {
    このラッパーで包み、実際にスクロールできる方向にだけ can-scroll-* を付ける。
    影と矢印はラッパーの疑似要素で、クリックは透過する。表内のドロップダウン
    （z-index: 1000）より下に置くため、操作メニューを覆わない。
-   影の色は文字色ベースの color-mix でライト／ダーク両テーマに追随する。 */
+   影の色は淡い文字色（--text-muted）の color-mix で両テーマに追随する。本文の文字色を使うと、
+   ライト表示では右端が黒い縦帯に見えた（#1591）。 */
 .table-scroll-wrap {
     position: relative;
     min-width: 0;
@@ -1242,16 +1243,16 @@ header .text-secondary {
     left: 0;
     justify-content: flex-start;
     padding-left: 0.35rem;
-    background: linear-gradient(to right, rgba(0, 0, 0, 0.18), transparent);
-    background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent);
+    background: linear-gradient(to right, rgba(148, 163, 184, 0.18), transparent);
+    background: linear-gradient(to right, color-mix(in srgb, var(--text-muted) 24%, transparent), transparent);
 }
 .table-scroll-wrap::after {
     content: "›";
     right: 0;
     justify-content: flex-end;
     padding-right: 0.35rem;
-    background: linear-gradient(to left, rgba(0, 0, 0, 0.18), transparent);
-    background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent);
+    background: linear-gradient(to left, rgba(148, 163, 184, 0.18), transparent);
+    background: linear-gradient(to left, color-mix(in srgb, var(--text-muted) 24%, transparent), transparent);
 }
 .table-scroll-wrap.can-scroll-left::before,
 .table-scroll-wrap.can-scroll-right::after {
@@ -1346,8 +1347,8 @@ header .text-secondary {
         left: 100%;
         width: 14px;
         pointer-events: none;
-        background: linear-gradient(to right, rgba(0, 0, 0, 0.3), transparent);
-        background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent);
+        background: linear-gradient(to right, rgba(148, 163, 184, 0.3), transparent);
+        background: linear-gradient(to right, color-mix(in srgb, var(--text-muted) 30%, transparent), transparent);
     }
     .can-scroll-left .table-sticky-first-col > thead > tr > :first-child:not([colspan])::after {
         content: "‹";
@@ -1359,7 +1360,7 @@ header .text-secondary {
         font-size: 1.1rem;
         font-weight: 700;
         line-height: 1;
-        background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, var(--bg-tertiary)), var(--bg-tertiary));
+        background: linear-gradient(to right, color-mix(in srgb, var(--text-muted) 24%, var(--bg-tertiary)), var(--bg-tertiary));
     }
     /* 左端の影と矢印は固定した先頭列の文字に重なるので、上の境目の表示に任せる */
     .table-scroll-wrap:has(> .table-responsive > .table-sticky-first-col)::before {
@@ -1375,8 +1376,8 @@ header .text-secondary {
         right: 100%;
         width: 24px;
         pointer-events: none;
-        background: linear-gradient(to left, rgba(0, 0, 0, 0.3), transparent);
-        background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent);
+        background: linear-gradient(to left, rgba(148, 163, 184, 0.3), transparent);
+        background: linear-gradient(to left, color-mix(in srgb, var(--text-muted) 30%, transparent), transparent);
     }
     /* 見出し行では、隠れた列の文字に重ならないよう面の色を敷いて矢印を出す */
     .can-scroll-right .table-sticky-actions > thead > tr > :last-child:not([colspan])::before {
@@ -1388,7 +1389,7 @@ header .text-secondary {
         font-size: 1.1rem;
         font-weight: 700;
         line-height: 1;
-        background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, var(--bg-tertiary)), var(--bg-tertiary));
+        background: linear-gradient(to left, color-mix(in srgb, var(--text-muted) 24%, var(--bg-tertiary)), var(--bg-tertiary));
     }
 }
 /* ノート PC 幅では余白を詰め、固定した操作列の下に隠れる列を減らす（#965） */

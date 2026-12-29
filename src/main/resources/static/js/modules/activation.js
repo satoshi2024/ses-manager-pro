@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var secret = document.getElementById('activation-secret');
     var code = '';
     var state = null;
+    api.prepareCodeInput(confirmation);
 
     function showError(result) {
         message.textContent = (result && result.message) || root.dataset.msgNetwork || '';
@@ -87,12 +88,15 @@ document.addEventListener('DOMContentLoaded', function () {
             message.textContent = root.dataset.msgMismatch || '';
             return;
         }
+        if (submit.disabled) {
+            return;
+        }
         submit.disabled = true;
         var result = await api.call('POST', '/api/auth/activation/complete', {
             code: code,
             currentPassword: state.needsCurrentPassword ? current.value : null,
             newPassword: state.needsNewPassword ? next.value : null,
-            confirmationCode: confirmation.value
+            confirmationCode: api.normalizeCode(confirmation.value)
         });
         submit.disabled = false;
         if (!result.ok || !result.data) {

@@ -188,7 +188,7 @@
                 hideError('loginError');
                 const email = $('#loginEmail').val().trim();
                 const password = $('#loginPassword').val();
-                const mfaCode = $('#loginMfaCode').val().trim();
+                const mfaCode = normalizeCode($('#loginMfaCode').val());
                 if (!email || !password) {
                     showError('loginError', portalMsg('portal.login.required', 'メールアドレスとパスワードを入力してください'));
                     return;
@@ -231,6 +231,11 @@
                     });
             });
 
+            // 全角で入力した確認コードを半角にそろえる（#1588 B）。
+            function normalizeCode(value) {
+                return String(value || '').normalize('NFKC').replace(/\s/g, '');
+            }
+
             function showMfaSetup(setup) {
                 $loginSection.addClass('d-none');
                 $mfaSetupSection.removeClass('d-none');
@@ -251,9 +256,14 @@
                 }
             }
 
-            $('#mfaSetupButton').on('click', function () {
+            // 入力欄の Enter でもボタンでも同じ1回の送信にする（#1588 B）。
+            $('#mfaSetupForm').on('submit', function (event) {
+                event.preventDefault();
+                if ($('#mfaSetupButton').prop('disabled')) {
+                    return;
+                }
                 hideError('mfaSetupError');
-                const code = $('#mfaSetupCode').val().trim();
+                const code = normalizeCode($('#mfaSetupCode').val());
                 if (!code) {
                     showError('mfaSetupError', portalMsg('portal.mfa.codeRequired', '6桁コードを入力してください'));
                     $('#mfaSetupCode').focus();
@@ -262,7 +272,7 @@
                 if (!pendingEmail) {
                     return;
                 }
-                $(this).prop('disabled', true);
+                $('#mfaSetupButton').prop('disabled', true);
                 // コードはURLクエリではなくbodyで送る（proxy/access logに残さない: S13-R1-P2-07）
                 postJson('/api/portal/auth/mfa/complete',
                     {email: pendingEmail, code: code})

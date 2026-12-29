@@ -269,7 +269,7 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
-                    <form id="negotiationRespondForm">
+                    <form id="negotiationRespondForm" data-enter-action="#negotiation-respond-save-btn">
                         <input type="hidden" id="negotiationRespondId">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
@@ -293,7 +293,7 @@
                 </div>
                 <div class="modal-footer border-secondary">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary btn-sm" onclick="saveNegotiationResponse()" th:text="#{common.save}">保存</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="negotiation-respond-save-btn" onclick="saveNegotiationResponse()" th:text="#{common.save}">保存</button>
                 </div>
             </div>
         </div>

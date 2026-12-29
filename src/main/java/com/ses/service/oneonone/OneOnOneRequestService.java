@@ -35,6 +35,15 @@ public interface OneOnOneRequestService {
 
     OneOnOneDto detailManagement(Long id);
 
+    /**
+     * 管理側（HR・管理者・マネージャー・営業）からの登録（#1597）。要員は自分の閲覧範囲に限り、
+     * 相手と候補日の条件は本人の申請（create）と同じ。登録後は「申請」から日程確定へ進める。
+     */
+    OneOnOneDto createByManagement(Long engineerId, Long counterpartUserId, List<LocalDate> candidateDates);
+
+    /** 管理側の登録で選べる相手（閲覧範囲の要員だけ）。 */
+    List<CounterpartDto> counterpartCandidatesForManagement(Long engineerId);
+
     /** 日程確定（申請→日程確定。scheduled_atを固定）。 */
     OneOnOneDto schedule(Long id, LocalDate scheduledAt);
 

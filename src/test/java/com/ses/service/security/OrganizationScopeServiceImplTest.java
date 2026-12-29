@@ -56,6 +56,9 @@ class OrganizationScopeServiceImplTest {
     private EngineerMapper engineerMapper;
 
     @Autowired
+    private com.ses.mapper.CustomerMapper customerMapper;
+
+    @Autowired
     private EngineerAccountLinkMapper engineerAccountLinkMapper;
 
     @BeforeEach
@@ -94,6 +97,31 @@ class OrganizationScopeServiceImplTest {
         assertTrue(scopeService.allowedInvoiceIds(LocalDate.of(2026, 7, 1)).isEmpty());
         assertThrows(com.ses.common.exception.BusinessException.class,
                 () -> scopeService.assertAllowedOrganization(other.getId()));
+    }
+
+    /** #1599: 登録したばかりの顧客には契約が無い。登録した本人には見え、ほかの部門責任者には見えない。 */
+    @Test
+    void 部門責任者は自分で登録した顧客を閲覧できる() {
+        OrganizationUnit root = organization("SCOPE-CUST", "営業三部", null);
+        organizationService.save(root);
+        SysUser manager = insertUser("scope-cust-manager", "部門長", "マネージャー");
+        SysUser other = insertUser("scope-cust-other", "別の部門長", "マネージャー");
+        for (SysUser user : List.of(manager, other)) {
+            organizationService.assignUser(UserOrganization.builder()
+                    .userId(user.getId()).organizationId(root.getId()).primaryFlag(1)
+                    .validFrom(LocalDate.of(2026, 1, 1)).build());
+        }
+        com.ses.entity.Customer customer = com.ses.entity.Customer.builder()
+                .tenantId("default").legalEntityId(1L).companyName("登録者テスト顧客")
+                .createdBy(manager.getId()).build();
+        customerMapper.insert(customer);
+
+        authenticate(manager);
+        assertTrue(scopeService.allowedCustomerIds(LocalDate.of(2026, 7, 1)).contains(customer.getId()));
+        assertTrue(dataScopeService.allowedCustomerIds().contains(customer.getId()));
+
+        authenticate(other);
+        assertFalse(scopeService.allowedCustomerIds(LocalDate.of(2026, 7, 1)).contains(customer.getId()));
     }
 
     /**
