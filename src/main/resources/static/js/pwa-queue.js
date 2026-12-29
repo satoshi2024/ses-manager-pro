@@ -729,9 +729,15 @@
                 ? ['contractId', 'workMonth', 'workDate']
                 : ['contractId', 'workMonth', 'workDate', 'startTime', 'endTime', 'breakMinutes', 'remarks'], 'timesheet');
         } else if (spec.screen === 'expense' && /^\/api\/my\/pwa\/expenses\/drafts(?:\/\d+)?$/.test(path)) {
+            // my-expenses.jsが送る項目（支払先・インボイス登録有無・登録番号を含む）と
+            // サーバー（PwaMutationApiController.expenseCommand）が受ける任意項目
+            // （customerId・projectId）を許可する。片方だけ変えると
+            // Issue1603MyExpensePwaQueueKeysTestが落ちる（#1603）。
             assertExactKeys(payload, method === 'POST'
-                ? ['expenseDate', 'category', 'amount', 'customerId', 'projectId', 'description']
-                : ['id', 'expenseDate', 'category', 'amount', 'customerId', 'projectId', 'description'], 'expense');
+                ? ['expenseDate', 'category', 'amount', 'customerId', 'projectId', 'description',
+                    'counterpartyName', 'hasInvoiceReg', 'invoiceRegNo']
+                : ['id', 'expenseDate', 'category', 'amount', 'customerId', 'projectId', 'description',
+                    'counterpartyName', 'hasInvoiceReg', 'invoiceRegNo'], 'expense');
             if (method === 'PUT') {
                 const pathId = path.match(/\/(\d+)$/)[1];
                 if (payload.id === undefined || String(payload.id) !== pathId) {
