@@ -165,6 +165,10 @@ public interface LegalEntityUsageMapper {
                WHERE legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_eltax_asset_export_line
                WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_ledger_switch
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'GENERAL_LEDGER', COUNT(*) FROM t_gl_switch_check
+               WHERE legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

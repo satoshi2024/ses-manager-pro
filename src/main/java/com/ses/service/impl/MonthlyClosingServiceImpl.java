@@ -104,7 +104,10 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         if (glLedgerSwitchService == null || attendanceScopeMapper == null) {
             return false;
         }
-        List<Long> legalEntityIds = attendanceScopeMapper.selectAllLegalEntityIdsForTenant(tenantId);
+        // 法人列挙はtenantで絞らない。m_organization_unit.tenant_idはnullable BIGINTの
+        // 将来列で文字列tenantと比較できず（常時NULLのため0件／H2では型エラー）、
+        // GlScopeService等と同じselectAllLegalEntityIds()を正とする。
+        List<Long> legalEntityIds = attendanceScopeMapper.selectAllLegalEntityIds();
         if (legalEntityIds == null || legalEntityIds.isEmpty()) {
             return false;
         }

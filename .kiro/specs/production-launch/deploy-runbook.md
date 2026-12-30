@@ -1052,10 +1052,10 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
    AND constraint_type = 'CHECK' AND constraint_name IN ('chk_privacy_request_status',
    'chk_privacy_request_channel', 'chk_privacy_request_delivery_method', 'chk_legal_hold_kind'); -- 4
 -- NF07 F2（V196・V197）と NF01 二者確認の登録（V198）と資格番号の登録（V225）と派遣の8表の登録（V262、#1210）と
--- 労働条件・面談・カレンダー・健康の登録（V266〜V275）と勘定科目内訳明細書の登録（V298、#1578）: catalog は構造行だけ。tenant default に文書以外の固定68件
--- （V196 の27件と V198 の9件と V225 の1件と V262 の8件と V266〜V275 の22件と V298 の1件。V203 が入れる2件は V211 が消す）と、文書種別ごとに1件（文書種別の数に依存しない数え方にする）。owner・分類・inventory は全て UNKNOWN
+-- 労働条件・面談・カレンダー・健康の登録（V266〜V275）と勘定科目内訳明細書の登録（V298、#1578）と正式帳簿の切り替えの登録（V301、#1574）: catalog は構造行だけ。tenant default に文書以外の固定71件
+-- （V196 の27件と V198 の9件と V225 の1件と V262 の8件と V266〜V275 の22件と V298 の1件と V301 の3件。V203 が入れる2件は V211 が消す）と、文書種別ごとに1件（文書種別の数に依存しない数え方にする）。owner・分類・inventory は全て UNKNOWN
 SELECT COUNT(*) FROM m_pii_data_element
- WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';                    -- 68
+ WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';                    -- 71
 SELECT COUNT(*) FROM m_document_type dt WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
  WHERE e.tenant_id = 'default' AND e.data_element_id = CONCAT('DOCUMENT:', dt.code));      -- 0（全文書種別に catalog 行がある）
 -- 文書種別（V197）: 履歴・スキルシート取込と取込センターCSVは受領（INCOMING）として登録できる

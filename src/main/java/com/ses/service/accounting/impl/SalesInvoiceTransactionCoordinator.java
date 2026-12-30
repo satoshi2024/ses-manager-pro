@@ -77,7 +77,7 @@ public class SalesInvoiceTransactionCoordinator {
                     }
                     // 切り替え済み法人では補償取消（freee取引の削除）も送信停止で登録できない。
                     // freeeに取引が残ったことを元ジョブの記録（取引ID・要対応の印・イベント）に残して確定する。
-                    // ログだけにすると、戻した後にどの取引を消すべきか画面から辿れない。
+                    // ログだけにすると、freeeの画面でどの取引（取引ID）を消すべきか画面から辿れない。
                     log.warn("補償取消ジョブを登録できませんでした（切り替え済み法人の送信停止）。freeeに取引が残っています（要対応）: jobId={} dealId={} error_code={}",
                             jobId, result.getExternalId(), COMPENSATION_CANCEL_NOT_QUEUED);
                     jobService.recordProviderMetadata(jobId, result.getExternalId(),

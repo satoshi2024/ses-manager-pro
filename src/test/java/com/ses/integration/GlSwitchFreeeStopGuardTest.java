@@ -257,7 +257,7 @@ class GlSwitchFreeeStopGuardTest {
 
     @Test
     void closing_allLegalEntitiesSwitched_skipsFreeeReconciliationGate() {
-        when(attendanceScopeMapper.selectAllLegalEntityIdsForTenant("default")).thenReturn(List.of(7L, 8L));
+        when(attendanceScopeMapper.selectAllLegalEntityIds()).thenReturn(List.of(7L, 8L));
         when(switchService.isSwitched(eq("default"), anyLong())).thenReturn(true);
 
         closingService().validateConfirmClosing("2026-11");
@@ -267,7 +267,7 @@ class GlSwitchFreeeStopGuardTest {
 
     @Test
     void closing_oneLegalEntityUnswitched_keepsFreeeReconciliationGate() {
-        when(attendanceScopeMapper.selectAllLegalEntityIdsForTenant("default")).thenReturn(List.of(7L, 8L));
+        when(attendanceScopeMapper.selectAllLegalEntityIds()).thenReturn(List.of(7L, 8L));
         when(switchService.isSwitched("default", 7L)).thenReturn(true);
         when(switchService.isSwitched("default", 8L)).thenReturn(false);
 
@@ -279,7 +279,7 @@ class GlSwitchFreeeStopGuardTest {
 
     @Test
     void closing_noLegalEntities_keepsFreeeReconciliationGate() {
-        when(attendanceScopeMapper.selectAllLegalEntityIdsForTenant("default")).thenReturn(List.of());
+        when(attendanceScopeMapper.selectAllLegalEntityIds()).thenReturn(List.of());
 
         closingService().validateConfirmClosing("2026-11");
 
