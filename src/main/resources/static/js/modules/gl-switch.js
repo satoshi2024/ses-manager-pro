@@ -2,10 +2,11 @@
 (function (root) {
     'use strict';
 
-    function t(key, args) {
+    function t(key, args, fallback) {
         if (!root.SES || !SES.i18n || typeof SES.i18n.t !== 'function') {
-            return typeof args === 'string' ? args : key;
+            return typeof args === 'string' ? args : (fallback || key);
         }
+        if (fallback !== undefined) return SES.i18n.t(key, args, fallback);
         return args === undefined ? SES.i18n.t(key) : SES.i18n.t(key, args);
     }
 
@@ -53,8 +54,23 @@
         return 'gl.switch.item.' + key;
     }
 
+    /* 競合（楽観ロック・状態変化）の409か。GL.api の失敗は {status} か {res:{code}} で届く。
+       文言（再読み込みの案内）はサーバーの error.gl.switch.conflict 等をそのまま出す。 */
+    function isConflictError(err) {
+        return !!err && (err.status === 409 || !!(err.res && err.res.code === 409));
+    }
+
     function itemDescKey(key) {
         return 'gl.switch.item.' + key + '.desc';
+    }
+
+    /* 自動項目の根拠は message key + 位置引数の断片で届く。表示言語で組み立て、
+       断片同士は言語に寄らない区切りでつなぐ。 */
+    function detailText(item) {
+        const parts = item && Array.isArray(item.detailParts) ? item.detailParts : [];
+        return parts.filter(function (part) { return part && part.key; })
+            .map(function (part) { return t(part.key, Array.isArray(part.params) ? part.params : []); })
+            .join(' / ');
     }
 
     root.GLSwitch = {
@@ -63,8 +79,10 @@
         isSwitched: isSwitched,
         progressOf: progressOf,
         canExecute: canExecute,
+        isConflictError: isConflictError,
         itemLabelKey: itemLabelKey,
-        itemDescKey: itemDescKey
+        itemDescKey: itemDescKey,
+        detailText: detailText
     };
 
     if (typeof $ === 'undefined') return;
@@ -97,6 +115,7 @@
             state = null;
             loadedFor = null;
             $('#switchStatusBanner').attr('class', 'alert alert-secondary py-2 small mb-3').empty();
+            $('#switchStoppedJobs').addClass('d-none').empty();
             $('#switchProgress').empty();
             $('#switchItemsBody').empty();
             $('#btnSwitchExecute').prop('disabled', true);
@@ -131,6 +150,40 @@
             }
             $('#switchProgress').text(t('gl.switch.progress', [progress.done, progress.total]));
 
+            /* 切り替え中に送信停止で止まったジョブ。戻しても自動では再開しないため、
+               件数・一覧と「送り直しが必要」であることを明示する（切り替え中・戻した後のどちらでも出す）。 */
+            const stoppedCount = Number(state.stoppedJobCount || 0);
+            const stoppedJobs = Array.isArray(state.stoppedJobs) ? state.stoppedJobs : [];
+            const $stopped = $('#switchStoppedJobs');
+            if (stoppedCount > 0) {
+                let stoppedHtml = '<div class="fw-bold">'
+                    + GL.esc(t('gl.switch.stoppedJobs', [stoppedCount],
+                        '切り替え中に送信が止まったfreee連携ジョブが{0}件あります。'))
+                    + '</div><div>'
+                    + GL.esc(t('gl.switch.stoppedJobsResend', undefined,
+                        '切り替えを戻しても自動では再開しません。戻した後、各対象の画面から送信・取消・入金消込の反映を送り直してください（取消済みジョブの再試行では再開しません）。'))
+                    + '</div>';
+                if (stoppedJobs.length) {
+                    stoppedHtml += '<ul class="mb-0 mt-1">'
+                        + stoppedJobs.map(function (j) {
+                            return '<li>#' + GL.esc(j.id) + ' ' + GL.esc(j.jobType || '')
+                                + ' ' + GL.esc(j.targetType || '') + ':' + GL.esc(j.targetId)
+                                + (j.cancelledAt ? ' (' + GL.esc(formatDateTime(j.cancelledAt)) + ')' : '')
+                                + '</li>';
+                        }).join('')
+                        + '</ul>';
+                }
+                if (stoppedCount > stoppedJobs.length) {
+                    stoppedHtml += '<div>'
+                        + GL.esc(t('gl.switch.stoppedJobsMore', [stoppedCount - stoppedJobs.length],
+                            '他{0}件あります。連携ジョブ一覧で確認してください。'))
+                        + '</div>';
+                }
+                $stopped.removeClass('d-none').html(stoppedHtml);
+            } else {
+                $stopped.addClass('d-none').empty();
+            }
+
             const html = items.map(function (item) {
                 const key = item.key || '';
                 const auto = item.auto === true;
@@ -142,8 +195,9 @@
                     ? '<span class="badge bg-info text-dark ms-1">' + GL.esc(t('gl.switch.auto')) + '</span>'
                     : '<span class="badge bg-secondary ms-1">' + GL.esc(t('gl.switch.manual')) + '</span>';
                 let detail = '<div>' + GL.esc(t(itemDescKey(key), '')) + '</div>';
-                if (item.detail) {
-                    detail += '<div class="small text-muted mt-1">' + GL.esc(item.detail) + '</div>';
+                const basis = detailText(item);
+                if (basis) {
+                    detail += '<div class="small text-muted mt-1">' + GL.esc(basis) + '</div>';
                 }
                 if (item.doneAt) {
                     detail += '<div class="small text-muted mt-1">' + GL.esc(t('gl.switch.doneAt'))
@@ -161,7 +215,9 @@
                     actionCell = '<button type="button" class="btn btn-sm btn-outline-primary btn-switch-save text-nowrap"'
                         + (switched ? ' disabled' : '') + '>' + GL.esc(t('common.save')) + '</button>';
                 }
-                return '<tr data-item-key="' + GL.esc(key) + '">'
+                /* 画面が持った version（未保存は -1）。保存で送り返し、古い画面の上書きを409で止める。 */
+                return '<tr data-item-key="' + GL.esc(key) + '" data-version="'
+                    + GL.esc(item.version != null ? item.version : -1) + '">'
                     + '<td><label class="form-check mb-0">'
                     + '<input type="checkbox" class="form-check-input switch-item-done"'
                     + (done ? ' checked' : '') + ((auto || switched) ? ' disabled' : '') + '>'
@@ -276,7 +332,8 @@
                 periodId: requestedPeriod,
                 itemKey: $row.data('item-key'),
                 done: $row.find('.switch-item-done').prop('checked') === true,
-                note: $row.find('.switch-item-note').val() || ''
+                note: $row.find('.switch-item-note').val() || '',
+                version: Number($row.data('version'))
             };
             $row.find('input, button').prop('disabled', true);
             GL.api('/api/general-ledger/switch/checks', { method: 'POST', json: payload })
@@ -286,9 +343,14 @@
                     afterPost(res, requestedEntity, requestedPeriod);
                 }).fail(function (err) {
                     if (!isCurrentSelection(requestedEntity, requestedPeriod)) return;
+                    GL.notifyError(err);
+                    if (isConflictError(err)) {
+                        /* 他人が先に保存した（文言で再読み込みを案内）。最新の状態を読み直す。 */
+                        loadState();
+                        return;
+                    }
                     /* 入力中のメモを消さないよう、行の操作だけ戻す。 */
                     $row.find('input, button').prop('disabled', false);
-                    GL.notifyError(err);
                 });
         });
 
@@ -311,15 +373,19 @@
                 $('#btnSwitchExecute').prop('disabled', true);
                 GL.api('/api/general-ledger/switch/execute', {
                     method: 'POST',
-                    json: { legalEntityId: requestedEntity, periodId: requestedPeriod }
+                    json: {
+                        legalEntityId: requestedEntity, periodId: requestedPeriod,
+                        version: state && state.version != null ? state.version : null
+                    }
                 }).then(function (res) {
                     if (!isCurrentSelection(requestedEntity, requestedPeriod)) return;
                     GL.notifyOk(t('gl.switch.executed'));
                     afterPost(res, requestedEntity, requestedPeriod);
                 }).fail(function (err) {
                     if (!isCurrentSelection(requestedEntity, requestedPeriod)) return;
-                    render();
                     GL.notifyError(err);
+                    /* 競合・未完の409は状態が変わっている。読み直して最新の判定を見せる。 */
+                    if (isConflictError(err)) loadState(); else render();
                 });
             });
         });
@@ -352,7 +418,10 @@
                 $('#btnSwitchRevert').prop('disabled', true);
                 GL.api('/api/general-ledger/switch/revert', {
                     method: 'POST',
-                    json: { legalEntityId: requestedEntity, periodId: requestedPeriod, reason: reason }
+                    json: {
+                        legalEntityId: requestedEntity, periodId: requestedPeriod, reason: reason,
+                        version: state && state.version != null ? state.version : null
+                    }
                 }).then(function (res) {
                     if (!isCurrentSelection(requestedEntity, requestedPeriod)) return;
                     $('#switchRevertReason').val('');
@@ -360,8 +429,8 @@
                     afterPost(res, requestedEntity, requestedPeriod);
                 }).fail(function (err) {
                     if (!isCurrentSelection(requestedEntity, requestedPeriod)) return;
-                    render();
                     GL.notifyError(err);
+                    if (isConflictError(err)) loadState(); else render();
                 });
             });
         });

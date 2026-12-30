@@ -57,7 +57,7 @@
   - [x] 比較画面 `/general-ledger/comparison` + 4言語メッセージ
   - [x] `canonical-mapping.md` §1 と `.claude/rules/freee-accounting.md` の書き換え
   - [ ] ブラウザ動作確認（整合方で実施）
-  - [x] 切り替え確認表・freee データ保存手順・期末残高の引継ぎ（段8）: V301 `t_gl_ledger_switch` / `t_gl_switch_check` / `t_gl_switch_event`（追記専用）、自動判定2項目（全月一致・繰越確定）+手動10項目、全部済むまで切り替えボタン無効（サーバー側も409）、画面 `/general-ledger/switch`、戻し（理由必須・履歴追記・再切り替え可）
+  - [x] 切り替え確認表・freee データ保存手順・期末残高の引継ぎ（段8）: V301 `t_gl_ledger_switch` / `t_gl_switch_check` / `t_gl_switch_event`（追記専用）、自動判定3項目（全月一致・繰越確定・経費provider実際値）+手動9項目、全部済むまで切り替えボタン無効（サーバー側も409）、画面 `/general-ledger/switch`、戻し（理由必須・履歴追記・再切り替え可）
   - [x] 送信停止（段8）: `FreeeAccountingJobTypes` 分類、`createJob` / 手動再試行の拒否、Worker の未実行ジョブ取消、月次締め照合条件の停止（全法人切り替え済み時）、経費 `provider=ledger` の設定enum追加、`canonical-mapping.md` §1 / `.claude/rules/freee-accounting.md` / admin-guide の追記
 
 

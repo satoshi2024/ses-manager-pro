@@ -3,22 +3,23 @@ package com.ses.service.gl.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.common.exception.BusinessException;
+import com.ses.dto.gl.GlSwitchDtos.DetailPart;
 import com.ses.dto.gl.GlSwitchDtos.Item;
 import com.ses.dto.gl.GlSwitchDtos.View;
 import com.ses.entity.gl.GlCarryForward;
 import com.ses.entity.gl.GlEntry;
-import com.ses.entity.gl.GlFreeeComparison;
 import com.ses.entity.gl.GlLedgerSwitch;
 import com.ses.entity.gl.GlPeriod;
 import com.ses.entity.gl.GlSwitchCheck;
 import com.ses.entity.gl.GlSwitchEvent;
 import com.ses.mapper.gl.GlCarryForwardMapper;
 import com.ses.mapper.gl.GlEntryMapper;
-import com.ses.mapper.gl.GlFreeeComparisonMapper;
 import com.ses.mapper.gl.GlLedgerSwitchMapper;
 import com.ses.mapper.gl.GlPeriodMapper;
 import com.ses.mapper.gl.GlSwitchCheckMapper;
 import com.ses.mapper.gl.GlSwitchEventMapper;
+import com.ses.service.gl.GlFreeeComparisonService;
+import com.ses.service.SystemConfigService;
 import com.ses.service.gl.GlLedgerSwitchService;
 import com.ses.service.gl.GlScopeService;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -40,8 +42,18 @@ import java.util.stream.Collectors;
  * 正式帳簿の切り替え（AC-10 #1574 切り替え部分・段8）の実装。
  *
  * <ul>
- *   <li>自動項目（全月一致・繰越済み）は保存せず、表示・切り替えの都度に実データで判定する。</li>
- *   <li>手動項目の勾選だけを {@code t_gl_switch_check} に保存し、操作は全て
+ *   <li>自動項目（全月一致・繰越済み・経費の会計連携先）は保存せず、表示・切り替えの
+ *       都度に実データ・実際の設定値で判定する。全月一致は保存済みの比較 status を
+ *       数えず、期内の各月を比較サービスで再計算し、再計算後も AGREED の月だけを
+ *       数える。一致記録の後に仕訳等が変わった月は再計算で RECHECK へ遷移する
+ *       （比較サービスの既存の意味論）。再計算は同一トランザクション内で行うため、
+ *       切り替え実行が 409 で終わると RECHECK への遷移も一緒に巻き戻るが、次に
+ *       確認表を表示した時点で再計算されて遷移が保存される。判定は常に再計算結果で
+ *       行うので、保存済み status が古いまま切り替えが通ることはない。経費の連携先
+ *       （{@code expense.accounting.provider}）は法人別ではなくシステム全体で1つの
+ *       設定のため、{@code ledger} でない間はどの法人も切り替えられない
+ *       （複数法人の扱いは admin-guide 8.1.3。法人別providerは残課題）。</li>
+ *   <li>手動項目のチェックだけを {@code t_gl_switch_check} に保存し、操作は全て
  *       {@code t_gl_switch_event}（追記専用）へ残す。更新系APIの監査ログは既存の
  *       ApiAuditFilter が担う。</li>
  *   <li>tenant・法人スコープは {@link GlScopeService} で検証し、他法人・他tenantの期は
@@ -58,8 +70,14 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
     public static final String ITEM_ALL_MONTHS_AGREED = "ALL_MONTHS_AGREED";
     /** 自動項目: 期が確定済みで、確定繰越が済んでいる。 */
     public static final String ITEM_CARRY_FORWARD_DONE = "CARRY_FORWARD_DONE";
+    /** 自動項目: 経費の会計連携先が自社帳簿（{@code expense.accounting.provider=ledger}）。 */
+    public static final String ITEM_EXPENSE_LEDGER_PROVIDER = "EXPENSE_LEDGER_PROVIDER";
 
-    private static final List<String> AUTO_ITEMS = List.of(ITEM_ALL_MONTHS_AGREED, ITEM_CARRY_FORWARD_DONE);
+    /** 経費の会計連携先の設定キー。既定値は経費連携側（ExpenseAccountingJobScheduler）と同じ mock。 */
+    private static final String EXPENSE_PROVIDER_CONFIG_KEY = "expense.accounting.provider";
+
+    private static final List<String> AUTO_ITEMS = List.of(
+            ITEM_ALL_MONTHS_AGREED, ITEM_CARRY_FORWARD_DONE, ITEM_EXPENSE_LEDGER_PROVIDER);
 
     /** 手動項目（表示順）。文言は画面側が item_key から引く。 */
     private static final List<String> MANUAL_ITEMS = List.of(
@@ -71,7 +89,6 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
             "ARCHIVE_FIXED_ASSET",
             "ARCHIVE_STATEMENTS",
             "ARCHIVE_RECEIPTS",
-            "EXPENSE_LEDGER_PROVIDER",
             "DEPOSIT_CSV_IMPORT");
 
     private final GlScopeService scopeService;
@@ -79,12 +96,22 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
     private final GlLedgerSwitchMapper switchMapper;
     private final GlSwitchCheckMapper checkMapper;
     private final GlSwitchEventMapper eventMapper;
-    private final GlFreeeComparisonMapper comparisonMapper;
+    private final GlFreeeComparisonService comparisonService;
     private final GlCarryForwardMapper carryForwardMapper;
     private final GlEntryMapper entryMapper;
+    private final SystemConfigService systemConfigService;
     private final Clock clock;
 
+    /** 止まったfreee連携ジョブの一覧表示用（テストslice互換のため任意注入。未配線なら一覧は空）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IntegrationJobMapper integrationJobMapper;
+
+    /** 画面へ出す止まったジョブ一覧の上限（件数は全件を数える）。 */
+    private static final int STOPPED_JOB_LIST_LIMIT = 50;
+
     @Override
+    // 全月一致の再計算が RECHECK 等の状態遷移を保存するため、読み取りでもトランザクションを張る
+    @Transactional(rollbackFor = Exception.class)
     public View getView(Long legalEntityId, Long periodId) {
         Scope scope = requireScope(legalEntityId, periodId);
         return buildView(scope, findSwitch(scope));
@@ -92,7 +119,8 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public View saveCheck(Long legalEntityId, Long periodId, String itemKey, boolean done, String note) {
+    public View saveCheck(Long legalEntityId, Long periodId, String itemKey, boolean done, String note,
+                          Integer version) {
         Scope scope = requireScope(legalEntityId, periodId);
         if (AUTO_ITEMS.contains(itemKey)) {
             throw BusinessException.of(400, "error.gl.switch.autoItemReadOnly");
@@ -112,6 +140,9 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         GlSwitchCheck check = checkMapper.selectOne(new LambdaQueryWrapper<GlSwitchCheck>()
                 .eq(GlSwitchCheck::getSwitchId, ledgerSwitch.getId())
                 .eq(GlSwitchCheck::getItemKey, itemKey));
+        // 画面が持った version と照合する（未保存は -1）。サーバーで読み直した値同士の
+        // 比較では古い画面の上書きを止められないため、画面側の値を必ず受ける
+        assertVersion(version, check == null ? -1 : check.getVersion());
         if (check == null) {
             check = new GlSwitchCheck();
             check.setSwitchId(ledgerSwitch.getId());
@@ -127,7 +158,7 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
             check.setVersion(0);
             checkMapper.insert(check);
         } else {
-            // 楽観ロック付きで更新し、競合時は再読込を促す（上書きで他人の勾選を消さない）
+            // 読み取り後に他者が更新した場合も止めるため、更新条件にも version を付ける
             int updated = checkMapper.update(null, new LambdaUpdateWrapper<GlSwitchCheck>()
                     .eq(GlSwitchCheck::getId, check.getId())
                     .eq(GlSwitchCheck::getVersion, check.getVersion())
@@ -148,15 +179,19 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public View executeSwitch(Long legalEntityId, Long periodId) {
+    public View executeSwitch(Long legalEntityId, Long periodId, Integer version) {
         Scope scope = requireScope(legalEntityId, periodId);
-        GlLedgerSwitch ledgerSwitch = getOrCreateSwitch(scope);
-        if ("SWITCHED".equals(ledgerSwitch.getStatus())) {
+        GlLedgerSwitch ledgerSwitch = findSwitch(scope);
+        if (ledgerSwitch != null && "SWITCHED".equals(ledgerSwitch.getStatus())) {
             throw BusinessException.of(409, "error.gl.switch.alreadySwitched");
+        }
+        assertVersion(version, ledgerSwitch == null ? -1 : ledgerSwitch.getVersion());
+        if (ledgerSwitch == null) {
+            ledgerSwitch = createSwitch(scope);
         }
         View view = buildView(scope, ledgerSwitch);
         if (!view.isCanSwitch()) {
-            // 自動項目はこの判定で実データを再検証済み（勾選の保存値では通らない）
+            // 自動項目はこの判定で実データを再検証済み（チェックの保存値では通らない）
             throw BusinessException.of(409, "error.gl.switch.notReady");
         }
         LocalDateTime now = LocalDateTime.now(clock);
@@ -179,7 +214,7 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public View revertSwitch(Long legalEntityId, Long periodId, String reason) {
+    public View revertSwitch(Long legalEntityId, Long periodId, String reason, Integer version) {
         Scope scope = requireScope(legalEntityId, periodId);
         if (reason == null || reason.isBlank()) {
             throw BusinessException.of(400, "error.gl.switch.reasonRequired");
@@ -188,6 +223,7 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         if (ledgerSwitch == null || !"SWITCHED".equals(ledgerSwitch.getStatus())) {
             throw BusinessException.of(409, "error.gl.switch.notSwitched");
         }
+        assertVersion(version, ledgerSwitch.getVersion());
         LocalDateTime now = LocalDateTime.now(clock);
         Long userId = scopeService.currentUserId();
         String trimmedReason = reason.trim();
@@ -204,7 +240,7 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         if (updated == 0) {
             throw BusinessException.of(409, "error.gl.switch.conflict");
         }
-        // 勾選は残す。再切り替え時に自動項目だけを再判定する
+        // チェックは残す。再切り替え時に自動項目だけを再判定する
         recordEvent(scope, ledgerSwitch, "REVERT", null, trimmedReason);
         return buildView(scope, findSwitch(scope));
     }
@@ -257,11 +293,12 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
 
     private GlLedgerSwitch getOrCreateSwitch(Scope scope) {
         GlLedgerSwitch ledgerSwitch = findSwitch(scope);
-        if (ledgerSwitch != null) {
-            return ledgerSwitch;
-        }
+        return ledgerSwitch != null ? ledgerSwitch : createSwitch(scope);
+    }
+
+    private GlLedgerSwitch createSwitch(Scope scope) {
         LocalDateTime now = LocalDateTime.now(clock);
-        ledgerSwitch = new GlLedgerSwitch();
+        GlLedgerSwitch ledgerSwitch = new GlLedgerSwitch();
         ledgerSwitch.setTenantId(scope.tenantId());
         ledgerSwitch.setLegalEntityId(scope.legalEntityId());
         ledgerSwitch.setPeriodId(scope.period().getId());
@@ -271,6 +308,16 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         ledgerSwitch.setVersion(0);
         switchMapper.insert(ledgerSwitch);
         return ledgerSwitch;
+    }
+
+    /**
+     * 画面が持った version と現在の値を照合する。未送信（null）は旧クライアント互換で
+     * 照合しない（固定資産台帳等の既存方式）。未保存・記録なしは呼び出し側が -1 を渡す。
+     */
+    private static void assertVersion(Integer expected, Integer actual) {
+        if (expected != null && !Objects.equals(expected, actual)) {
+            throw BusinessException.of(409, "error.gl.switch.conflict");
+        }
     }
 
     private void recordEvent(Scope scope, GlLedgerSwitch ledgerSwitch,
@@ -305,11 +352,19 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         items.add(allMonthsAgreedItem(scope, finalized));
         items.add(carryForwardItem(scope, finalized));
         for (String key : MANUAL_ITEMS) {
+            if ("DEPOSIT_CSV_IMPORT".equals(key)) {
+                // 表示順は従来どおり（保存6種の後、入金CSVの前）。判定は自動。
+                // 旧・手動項目として保存されたチェック行が残っていても読まない
+                items.add(expenseLedgerProviderItem());
+            }
             GlSwitchCheck check = checks.get(key);
             Item item = new Item();
             item.setKey(key);
             item.setAuto(false);
+            item.setDetailParts(List.of());
             item.setDone(check != null && Integer.valueOf(1).equals(check.getDoneFlag()));
+            // 未保存は -1 を返し、保存時に「まだ行が無い」ことまで照合できるようにする
+            item.setVersion(check == null ? -1 : check.getVersion());
             if (check != null) {
                 item.setDoneAt(check.getDoneAt());
                 item.setDoneBy(check.getDoneBy());
@@ -328,6 +383,7 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         view.setItems(items);
         view.setCanSwitch(finalized && !"SWITCHED".equals(status)
                 && items.stream().allMatch(Item::isDone));
+        view.setVersion(ledgerSwitch == null ? -1 : ledgerSwitch.getVersion());
         if (ledgerSwitch != null) {
             view.setSwitchedAt(ledgerSwitch.getSwitchedAt());
             view.setSwitchedBy(ledgerSwitch.getSwitchedBy());
@@ -335,10 +391,76 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
             view.setRevertedBy(ledgerSwitch.getRevertedBy());
             view.setRevertReason(ledgerSwitch.getRevertReason());
         }
+        List<com.ses.dto.gl.GlSwitchDtos.StoppedJob> stopped = stoppedJobs(scope);
+        view.setStoppedJobCount(stopped.size());
+        view.setStoppedJobs(stopped.stream().limit(STOPPED_JOB_LIST_LIMIT).toList());
         return view;
     }
 
-    /** 自動項目: 期内の全月（期首月〜期末月）の freee 比較が AGREED で、期が確定済み。 */
+    /**
+     * 切り替え中に送信停止で取消され、まだ送り直されていないfreee連携ジョブ。
+     * 同じ種別・対象の後継ジョブ（取消済みでないもの）があれば送り直し済みとして除く。
+     * 戻しても自動では再開しないため、戻し画面で件数・一覧と送り直しの案内を出すための母集団である。
+     */
+    private List<com.ses.dto.gl.GlSwitchDtos.StoppedJob> stoppedJobs(Scope scope) {
+        if (integrationJobMapper == null) {
+            return List.of();
+        }
+        List<com.ses.entity.IntegrationJob> cancelled = integrationJobMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.IntegrationJob>()
+                        .eq(com.ses.entity.IntegrationJob::getTenantId, scope.tenantId())
+                        .eq(com.ses.entity.IntegrationJob::getLegalEntityId, scope.legalEntityId())
+                        .eq(com.ses.entity.IntegrationJob::getStatus, "CANCELLED")
+                        .eq(com.ses.entity.IntegrationJob::getErrorCode,
+                                com.ses.service.integration.FreeeAccountingJobTypes.STOPPED_ERROR_CODE)
+                        .orderByAsc(com.ses.entity.IntegrationJob::getId));
+        if (cancelled == null || cancelled.isEmpty()) {
+            return List.of();
+        }
+        // 後継ジョブの有無を1回の走査で判定する（対象ごとに問い合わせない）
+        Set<String> jobTypes = cancelled.stream()
+                .map(com.ses.entity.IntegrationJob::getJobType).collect(Collectors.toSet());
+        long minId = cancelled.stream().mapToLong(com.ses.entity.IntegrationJob::getId).min().orElse(0L);
+        List<com.ses.entity.IntegrationJob> successors = integrationJobMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.IntegrationJob>()
+                        .select(com.ses.entity.IntegrationJob::getId, com.ses.entity.IntegrationJob::getJobType,
+                                com.ses.entity.IntegrationJob::getTargetType,
+                                com.ses.entity.IntegrationJob::getTargetId)
+                        .eq(com.ses.entity.IntegrationJob::getTenantId, scope.tenantId())
+                        .eq(com.ses.entity.IntegrationJob::getLegalEntityId, scope.legalEntityId())
+                        .in(com.ses.entity.IntegrationJob::getJobType, jobTypes)
+                        .gt(com.ses.entity.IntegrationJob::getId, minId)
+                        .ne(com.ses.entity.IntegrationJob::getStatus, "CANCELLED"));
+        Map<String, Long> latestSuccessorId = new LinkedHashMap<>();
+        for (com.ses.entity.IntegrationJob successor : successors == null
+                ? List.<com.ses.entity.IntegrationJob>of() : successors) {
+            latestSuccessorId.merge(stoppedJobKey(successor), successor.getId(), Math::max);
+        }
+        List<com.ses.dto.gl.GlSwitchDtos.StoppedJob> stopped = new ArrayList<>();
+        for (com.ses.entity.IntegrationJob job : cancelled) {
+            Long successorId = latestSuccessorId.get(stoppedJobKey(job));
+            if (successorId != null && successorId > job.getId()) {
+                continue; // 送り直し済み（後継が処理中・成功・失敗のいずれかで残っている）
+            }
+            com.ses.dto.gl.GlSwitchDtos.StoppedJob dto = new com.ses.dto.gl.GlSwitchDtos.StoppedJob();
+            dto.setId(job.getId());
+            dto.setJobType(job.getJobType());
+            dto.setTargetType(job.getTargetType());
+            dto.setTargetId(job.getTargetId());
+            dto.setCancelledAt(job.getUpdatedAt());
+            stopped.add(dto);
+        }
+        return stopped;
+    }
+
+    private static String stoppedJobKey(com.ses.entity.IntegrationJob job) {
+        return job.getJobType() + ":" + job.getTargetType() + ":" + job.getTargetId();
+    }
+
+    /**
+     * 自動項目: 期内の全月（期首月〜期末月）の freee 比較が、再計算後も AGREED で、期が確定済み。
+     * 保存済みの status は数えず各月を再計算する（理由はクラス説明を参照）。
+     */
     private Item allMonthsAgreedItem(Scope scope, boolean finalized) {
         GlPeriod period = scope.period();
         List<String> months = new ArrayList<>();
@@ -348,21 +470,29 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
             months.add(month.toString());
             month = month.plusMonths(1);
         }
-        Set<String> agreedMonths = comparisonMapper.selectList(new LambdaQueryWrapper<GlFreeeComparison>()
-                        .eq(GlFreeeComparison::getTenantId, scope.tenantId())
-                        .eq(GlFreeeComparison::getLegalEntityId, scope.legalEntityId())
-                        .in(GlFreeeComparison::getTargetMonth, months)
-                        .eq(GlFreeeComparison::getStatus, "AGREED"))
-                .stream().map(GlFreeeComparison::getTargetMonth).collect(Collectors.toSet());
-        List<String> missing = months.stream().filter(m -> !agreedMonths.contains(m)).toList();
+        List<String> missing = new ArrayList<>();
+        for (String targetMonth : months) {
+            String status = comparisonService.getComparison(scope.legalEntityId(), targetMonth).getStatus();
+            if (!"AGREED".equals(status)) {
+                missing.add(targetMonth);
+            }
+        }
 
         Item item = new Item();
         item.setKey(ITEM_ALL_MONTHS_AGREED);
         item.setAuto(true);
         item.setDone(finalized && missing.isEmpty());
-        item.setDetail(agreedMonths.size() + "/" + months.size() + "か月一致"
-                + (missing.isEmpty() ? "" : "（未一致: " + String.join(", ", missing) + "）")
-                + (finalized ? "" : "・期未確定"));
+        List<DetailPart> parts = new ArrayList<>();
+        parts.add(new DetailPart("gl.switch.detail.agreedMonths",
+                List.of(String.valueOf((months.size() - missing.size())), String.valueOf(months.size()))));
+        if (!missing.isEmpty()) {
+            parts.add(new DetailPart("gl.switch.detail.missingMonths",
+                    List.of(String.join(", ", missing))));
+        }
+        if (!finalized) {
+            parts.add(new DetailPart("gl.switch.detail.periodNotFinalized", List.of()));
+        }
+        item.setDetailParts(parts);
         return item;
     }
 
@@ -391,9 +521,33 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         item.setKey(ITEM_CARRY_FORWARD_DONE);
         item.setAuto(true);
         item.setDone(finalized && carried);
-        item.setDetail("繰越仕訳 " + entries.size() + "件・借方合計 " + totalDebit.toPlainString() + "円"
-                + (carried ? "" : "・確定繰越なし")
-                + (finalized ? "" : "・期未確定"));
+        List<DetailPart> parts = new ArrayList<>();
+        parts.add(new DetailPart("gl.switch.detail.carryForwardEntries",
+                List.of(String.valueOf(entries.size()), totalDebit.toPlainString())));
+        if (!carried) {
+            parts.add(new DetailPart("gl.switch.detail.noCarryForward", List.of()));
+        }
+        if (!finalized) {
+            parts.add(new DetailPart("gl.switch.detail.periodNotFinalized", List.of()));
+        }
+        item.setDetailParts(parts);
+        return item;
+    }
+
+    /**
+     * 自動項目: 経費の会計連携先が自社帳簿になっているか。
+     * 設定は法人別ではなくシステム全体で1つのため、{@code freee}（および
+     * {@code manual} / {@code mock}）の間は手でチェックできず切り替えもできない。
+     * 現在の設定値を根拠としてそのまま出す。
+     */
+    private Item expenseLedgerProviderItem() {
+        String provider = systemConfigService.getString(EXPENSE_PROVIDER_CONFIG_KEY, "mock");
+        Item item = new Item();
+        item.setKey(ITEM_EXPENSE_LEDGER_PROVIDER);
+        item.setAuto(true);
+        item.setDone("ledger".equals(provider));
+        item.setDetailParts(List.of(new DetailPart("gl.switch.detail.expenseProvider",
+                List.of(provider == null || provider.isBlank() ? "mock" : provider))));
         return item;
     }
 }

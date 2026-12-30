@@ -341,22 +341,36 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
 
         // P1-11: 取消理由は機械可読コード (design §8.3) を保存・送信する。未知の入力は REASON_OTHER へ正規化
         String reason = normalizeCancelReason(cancelReason);
-        String idempotencyKey = "SALES_CANCEL:" + invoice.getId() + ":" + latestSync.getExternalId();
+        String baseKey = "SALES_CANCEL:" + invoice.getId() + ":" + latestSync.getExternalId();
         String payload = "{\"invoiceId\":" + invoiceId + ",\"externalDealId\":\"" + latestSync.getExternalId() + "\",\"reason\":\"" + reason + "\"}";
         String payloadHash = calculateSha256(payload);
-        // 取消済み・取消処理中の取引は理由付きで返す（既存ジョブを黙って返すと「登録しました」と誤表示になる）
-        IntegrationJob existingCancel = jobService.getByIdempotencyKey(idempotencyKey);
-        if (existingCancel != null) {
-            if ("SUCCEEDED".equals(existingCancel.getStatus())) {
+        // 取消済み・取消処理中の取引は理由付きで返す（既存ジョブを黙って返すと「登録しました」と誤表示になる）。
+        // ただし取消ジョブ自体がCANCELLED（切り替え中にWorkerが送信停止で取消した場合等）は閉じた世代として
+        // 次の世代キーで新しく登録する。同じキーのまま返すと、戻した後に取消を押しても旧ジョブが返るだけで
+        // 実行されず（再試行もCANCELLEDは対象外で400）、再送信も「送信済み」409で詰まる（PR #1622 review 中1）。
+        // 世代0は従来キー、以降は :gN（送信ジョブ・支払同期と同じ採番）。
+        String idempotencyKey = baseKey;
+        for (int generation = 0; generation < 1000; generation++) {
+            idempotencyKey = generation == 0 ? baseKey : baseKey + ":g" + generation;
+            IntegrationJob existingCancel = jobService.getByIdempotencyKey(idempotencyKey);
+            if (existingCancel == null) {
+                break;
+            }
+            String status = existingCancel.getStatus() == null ? "" : existingCancel.getStatus();
+            if ("CANCELLED".equals(status)) {
+                continue;
+            }
+            if ("SUCCEEDED".equals(status)) {
                 throw BusinessException.of(409, "error.accounting.alreadyCancelled");
             }
-            if ("FAILED".equals(existingCancel.getStatus())) {
+            if ("FAILED".equals(status)) {
                 // 取消ジョブ自体は取消せない。失敗した取消ジョブを再試行するよう案内する（送信ジョブ向けの案内は出さない）
                 throw BusinessException.of(409, "error.accounting.cancelRetryRequired");
             }
             if (!payloadHash.equals(existingCancel.getPayloadHash())) {
                 throw BusinessException.of(409, "error.accounting.jobInProgress");
             }
+            break; // 処理中で内容も同じ: 既存ジョブへ統合される（createJobの冪等性）
         }
         Long orgId = organizationResolver.resolveInvoiceOrganizationId(invoice);
 
@@ -601,9 +615,20 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         String payloadHash = calculateSha256(payloadJson);
         // キーはSESの入金行ごと: 入金を削除して同じ請求書へ消込し直すと別のジョブになる（以前は入金明細×取引で固定され、
         // 2回目の消込が「同じキーで別内容」の409になってSESの消込ごと巻き戻っていた）
-        String idempotencyKey = depositReconcileKey(depositId, paymentId, dealId);
-        IntegrationJob existing = jobService.getByIdempotencyKey(idempotencyKey);
-        if (existing != null) {
+        String baseKey = depositReconcileKey(depositId, paymentId, dealId);
+        // 既存ジョブがCANCELLED（切り替え中の送信停止・消込取消で止まった場合等）は閉じた世代として
+        // 次の世代キーで登録し直す。同じキーのまま返すと、戻した後に消込し直しても旧ジョブが返るだけで
+        // freeeへ反映されない（売上取消ジョブと同じ型。PR #1622 review 中1の横掃）。
+        String idempotencyKey = baseKey;
+        for (int generation = 0; generation < 1000; generation++) {
+            idempotencyKey = generation == 0 ? baseKey : baseKey + ":g" + generation;
+            IntegrationJob existing = jobService.getByIdempotencyKey(idempotencyKey);
+            if (existing == null) {
+                break;
+            }
+            if ("CANCELLED".equals(existing.getStatus())) {
+                continue;
+            }
             if (existing.getPayloadHash() != null && !existing.getPayloadHash().equals(payloadHash)) {
                 log.warn("同じ入金の反映ジョブが別の内容で登録済みのため、新たに登録しません（SESの消込は確定）: depositId={} jobId={} error_code=DEPOSIT_RECONCILE_CONFLICT",
                         depositId, existing.getId());
@@ -626,13 +651,54 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
      * 取消が終わる前の取引へ消込を反映すると、取消（取引の削除）とfreee上で食い違うため反映しない。
      */
     private boolean isDealCancelledOrCancelling(Long invoiceId, String dealId) {
-        for (String key : List.of("SALES_CANCEL:" + invoiceId + ":" + dealId, "COMPENSATE_CANCEL:" + invoiceId + ":" + dealId)) {
-            IntegrationJob cancel = jobService.getByIdempotencyKey(key);
-            if (cancel != null && !"CANCELLED".equals(cancel.getStatus())) {
+        // 世代キー（:gN）で登録し直された取消ジョブも漏らさないよう、基礎キーだけでなく
+        // この請求書の取消ジョブ全体を走査し、スナップショットの取引IDで照合する。
+        // スナップショットを読めない旧ジョブは冪等キーで取引を特定し、特定できなければ安全側で対象とみなす。
+        List<IntegrationJob> cancels = jobService.list(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<IntegrationJob>()
+                        .eq(IntegrationJob::getJobType, "SALES_INVOICE_CANCEL")
+                        .eq(IntegrationJob::getTargetType, "INVOICE")
+                        .eq(IntegrationJob::getTargetId, invoiceId)
+                        .orderByAsc(IntegrationJob::getId));
+        for (IntegrationJob cancel : cancels == null ? List.<IntegrationJob>of() : cancels) {
+            if ("CANCELLED".equals(cancel.getStatus())) {
+                continue;
+            }
+            String snapshotDealId = cancelSnapshotDealId(cancel);
+            if (snapshotDealId != null) {
+                if (snapshotDealId.equals(dealId)) {
+                    return true;
+                }
+                continue;
+            }
+            // スナップショットが無い旧ジョブは冪等キー（基礎キー・世代キー）で取引を特定する。
+            // どちらでも特定できないものは安全側で対象とみなす（反映しない）。
+            String key = cancel.getIdempotencyKey();
+            if (key == null || isCancelKeyForDeal(key, "SALES_CANCEL:" + invoiceId + ":" + dealId)
+                    || isCancelKeyForDeal(key, "COMPENSATE_CANCEL:" + invoiceId + ":" + dealId)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 取消ジョブの冪等キーがこの取引の基礎キーまたは世代キー（:gN）か。取引IDの前方一致で誤認しない。 */
+    private static boolean isCancelKeyForDeal(String key, String baseKey) {
+        return key.equals(baseKey) || key.startsWith(baseKey + ":g");
+    }
+
+    /** 取消ジョブのスナップショット（externalDealId）の取引ID。読めなければ null。 */
+    private String cancelSnapshotDealId(IntegrationJob cancel) {
+        if (cancel.getPayloadSnapshot() == null || cancel.getPayloadSnapshot().isBlank()) {
+            return null;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode node =
+                    objectMapper.readTree(cancel.getPayloadSnapshot()).get("externalDealId");
+            return node == null || node.isNull() || node.asText().isBlank() ? null : node.asText();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     @Override

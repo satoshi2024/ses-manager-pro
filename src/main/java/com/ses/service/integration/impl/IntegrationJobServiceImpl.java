@@ -336,6 +336,21 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public boolean markCancelledActionRequired(Long jobId, String errorCode, String safeMessage) {
+        if (jobId == null) {
+            return false;
+        }
+        String safe = SafeErrorPolicy.safeJobMessage(errorCode, safeMessage);
+        int updated = baseMapper.markCancelledActionRequired(jobId, SafeErrorPolicy.safeErrorCode(errorCode), safe);
+        if (updated == 0) {
+            return false;
+        }
+        recordEvent(jobId, "CANCELLED", "ACTION_REQUIRED", safe);
+        return true;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resetForManualRetry(Long jobId) {
         IntegrationJob job = getById(jobId);
         if (job == null) {

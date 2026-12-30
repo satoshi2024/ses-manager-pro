@@ -90,6 +90,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    /** 自社帳簿への切り替え状態（#1574 段8。テストslice互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlLedgerSwitchService glLedgerSwitchService;
+
     private boolean viewerScoped() {
         return com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService);
     }
@@ -466,10 +470,30 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
         com.ses.service.accounting.SalesInvoiceIntegrationService sync =
                 salesInvoiceIntegration == null ? null : salesInvoiceIntegration.getIfAvailable();
-        if (!csvDeposit && sync != null) {
+        // 切り替え済み法人はfreeeが正式な帳簿ではないため、入金消込の反映自体を行わない。
+        // 登録を試みると送信停止の409になり、正常な消込が失敗監査（FREEE_RECONCILE_NOT_QUEUED）として
+        // 残ってしまう（PR #1622 review 低3）。未切り替え法人の挙動は変えない。
+        boolean switched = glLedgerSwitchService != null && legalEntityId != null
+                && glLedgerSwitchService.isSwitched(tenantId, legalEntityId);
+        if (!csvDeposit && sync != null && switched) {
+            log.info("切り替え済み法人のため、freeeへの入金消込の反映を行いません: depositId={} invoiceId={}",
+                    depositId, invoiceId);
+        } else if (!csvDeposit && sync != null) {
             try {
                 sync.enqueueDepositReconcile(depositId, deposit.getFreeeDepositId(), invoiceId, payment.getId(),
                         deposit.getAmount());
+            } catch (BusinessException e) {
+                if (e.getCode() == 409
+                        && com.ses.service.integration.FreeeAccountingJobTypes.STOPPED_MESSAGE_KEY
+                                .equals(e.getMessageKey())) {
+                    // 判定後に切り替えられた等、送信停止の409は失敗ではない（要対応の監査を残さない）
+                    log.info("切り替え済み法人の送信停止のため、freeeへの入金消込の反映を行いません: depositId={} invoiceId={}",
+                            depositId, invoiceId);
+                } else {
+                    log.warn("freeeへの入金消込の反映ジョブを登録できませんでした（SESの消込は確定・要対応）: depositId={} invoiceId={} error_code=DEPOSIT_RECONCILE_ENQUEUE_FAILED exceptionClass={}",
+                            depositId, invoiceId, e.getClass().getSimpleName());
+                    recordEnqueueFailure(depositId);
+                }
             } catch (RuntimeException e) {
                 log.warn("freeeへの入金消込の反映ジョブを登録できませんでした（SESの消込は確定・要対応）: depositId={} invoiceId={} error_code=DEPOSIT_RECONCILE_ENQUEUE_FAILED exceptionClass={}",
                         depositId, invoiceId, e.getClass().getSimpleName());

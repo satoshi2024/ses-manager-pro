@@ -90,7 +90,7 @@ class GeneralLedgerSwitchOffTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"version\":0}"))
                 .andExpect(status().isNotFound());
-        // 段8（#1574切り替え部分）の入口: 確認表の取得・勾選・切り替え・戻し
+        // 段8（#1574切り替え部分）の入口: 確認表の取得・チェック・切り替え・戻し
         mockMvc.perform(get("/api/general-ledger/switch?legalEntityId=1&periodId=1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal)))
                 .andExpect(status().isNotFound());

@@ -219,8 +219,8 @@ source scannerが検出したが既存rowで個別policy値を確定できない
 | DB-192 `t_stress_check_group_analysis` | 集団名・受検者数（10人以上のみ）、文書ID、閲覧許可の利用者IDと期限。data element `STRESS_CHECK_GROUP`（V275。provider 未登録、分類 UNKNOWN） | 機能owner候補: 健康情報の担当者。purpose: 集団分析の保管と限定閲覧 | trigger / retention: 既定5年 | hold: 文書廃棄は gate D2 | UNKNOWN。V275。法的結論なし |
 | DB-193 `t_gl_etax_form_row` | 勘定科目内訳明細書に人が入れた値（`values_json`）。役員の氏名・住所・役職・代表者との関係・給与、個人の貸主・借入先の氏名と住所を含む。data element `GL_ETAX_FORM_ROW`（V298。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: 法人税の申告に添付する内訳明細書の作成。会計帳簿の権限を持つ人だけが見られる | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（画面の削除は論理削除で、物理削除の経路は無い） | UNKNOWN。V298（#1578）。法的結論なし |
 | DB-194 `t_gl_ledger_switch` | 正式帳簿の切り替え状態と戻し理由（`revert_reason` 自由記述。個人名が入り得る）。data element `GL_LEDGER_SWITCH`（V301。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: freee から自社帳簿への正式切り替えの記録。会計帳簿の権限を持つ人だけが見られる | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（削除の経路は無い） | UNKNOWN。V301（#1574）。法的結論なし |
-| DB-195 `t_gl_switch_check` | 切り替え確認表の手動項目の勾選とメモ（`note` 自由記述。個人名が入り得る）。data element `GL_SWITCH_CHECK`（V301。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: 切り替え前提条件の確認記録 | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（削除の経路は無い） | UNKNOWN。V301（#1574）。法的結論なし |
-| DB-196 `t_gl_switch_event` | 勾選・切り替え・戻しの追記専用履歴（`detail` 自由記述。個人名が入り得る）。data element `GL_SWITCH_EVENT`（V301。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: 切り替え操作の監査履歴 | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（追記専用で更新・削除の経路は無い） | UNKNOWN。V301（#1574）。法的結論なし |
+| DB-195 `t_gl_switch_check` | 切り替え確認表の手動項目のチェックとメモ（`note` 自由記述。個人名が入り得る）。data element `GL_SWITCH_CHECK`（V301。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: 切り替え前提条件の確認記録 | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（削除の経路は無い） | UNKNOWN。V301（#1574）。法的結論なし |
+| DB-196 `t_gl_switch_event` | チェック・切り替え・戻しの追記専用履歴（`detail` 自由記述。個人名が入り得る）。data element `GL_SWITCH_EVENT`（V301。provider 未登録、分類 UNKNOWN） | 機能owner候補: 経理担当。purpose: 切り替え操作の監査履歴 | trigger / retention: 帳簿書類の保存期間に合わせる候補（未決定） | hold: gate 未接続（追記専用で更新・削除の経路は無い） | UNKNOWN。V301（#1574）。法的結論なし |
 
 
 ## 2. file/object inventory

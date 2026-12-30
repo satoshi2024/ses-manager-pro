@@ -25,6 +25,9 @@
 
     <div id="switchStatusBanner" class="alert alert-secondary py-2 small mb-3"></div>
 
+    <!-- 切り替え中に送信停止で止まったfreee連携ジョブ。戻しても自動では再開しないため件数・一覧と送り直しを案内する -->
+    <div id="switchStoppedJobs" class="alert alert-warning py-2 small mb-3 d-none"></div>
+
     <div class="card mb-3">
         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
             <span class="fw-bold" th:text="#{gl.switch.checklist}">切り替え確認表</span>

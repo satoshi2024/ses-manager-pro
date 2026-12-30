@@ -301,6 +301,50 @@ class PaymentReconciliationServiceImplTest {
     }
 
     @Test
+    void apply_切り替え済み法人はfreeeへの反映を試みず正常に終わり失敗監査も残さない() {
+        LocalDate date = LocalDate.of(2026, 11, 13);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("889900"), "ｶ)ｸﾛｽﾃﾂｸ", "未消込");
+        unresolved.setFreeeDepositId("2542342004");
+        when(bankDepositMapper.selectOne(any())).thenReturn(unresolved);
+        InvoicePaymentResponse resp = new InvoicePaymentResponse();
+        resp.setId(45L);
+        when(invoiceService.addPayment(eq(10L), any())).thenReturn(resp);
+        when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
+        when(salesInvoiceIntegration.getIfAvailable()).thenReturn(salesInvoiceIntegrationService);
+        com.ses.service.gl.GlLedgerSwitchService switchService =
+                mock(com.ses.service.gl.GlLedgerSwitchService.class);
+        when(switchService.isSwitched("default", 1L)).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "glLedgerSwitchService", switchService);
+
+        assertDoesNotThrow(() -> service.apply(1L, 10L));
+
+        verify(invoiceService).addPayment(eq(10L), any());
+        verify(salesInvoiceIntegrationService, never())
+                .enqueueDepositReconcile(any(), any(), any(), any(), any());
+        verify(auditLogService, never()).record(any(), any(), any(), anyInt(), any(), anyBoolean());
+    }
+
+    @Test
+    void apply_送信停止の409は失敗監査にしない() {
+        LocalDate date = LocalDate.of(2026, 11, 13);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("889900"), "ｶ)ｸﾛｽﾃﾂｸ", "未消込");
+        unresolved.setFreeeDepositId("2542342005");
+        when(bankDepositMapper.selectOne(any())).thenReturn(unresolved);
+        InvoicePaymentResponse resp = new InvoicePaymentResponse();
+        resp.setId(46L);
+        when(invoiceService.addPayment(eq(10L), any())).thenReturn(resp);
+        when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
+        when(salesInvoiceIntegration.getIfAvailable()).thenReturn(salesInvoiceIntegrationService);
+        when(salesInvoiceIntegrationService.enqueueDepositReconcile(any(), any(), any(), any(), any()))
+                .thenThrow(BusinessException.of(409, "error.gl.switch.freeeStopped"));
+
+        assertDoesNotThrow(() -> service.apply(1L, 10L));
+
+        verify(auditLogService, never()).record(any(), any(), any(), anyInt(), any(), anyBoolean());
+    }
+
+    @Test
     void apply_消込できなければfreeeへの反映ジョブも登録しない() {
         LocalDate date = LocalDate.of(2026, 11, 13);
         BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("889900"), "ｶ)ｸﾛｽﾃﾂｸ", "未消込");

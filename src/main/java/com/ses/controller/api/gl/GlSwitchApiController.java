@@ -38,18 +38,19 @@ public class GlSwitchApiController {
     public ApiResult<View> saveCheck(@Valid @RequestBody CheckSaveRequest request) {
         return ApiResult.success(switchService.saveCheck(
                 request.getLegalEntityId(), request.getPeriodId(),
-                request.getItemKey(), request.isDone(), request.getNote()));
+                request.getItemKey(), request.isDone(), request.getNote(), request.getVersion()));
     }
 
     @PostMapping("/execute")
     public ApiResult<View> execute(@Valid @RequestBody ExecuteRequest request) {
         return ApiResult.success(switchService.executeSwitch(
-                request.getLegalEntityId(), request.getPeriodId()));
+                request.getLegalEntityId(), request.getPeriodId(), request.getVersion()));
     }
 
     @PostMapping("/revert")
     public ApiResult<View> revert(@Valid @RequestBody RevertRequest request) {
         return ApiResult.success(switchService.revertSwitch(
-                request.getLegalEntityId(), request.getPeriodId(), request.getReason()));
+                request.getLegalEntityId(), request.getPeriodId(), request.getReason(),
+                request.getVersion()));
     }
 }

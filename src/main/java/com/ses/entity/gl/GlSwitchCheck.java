@@ -8,7 +8,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** 切り替え確認表の手動項目の勾選（自動項目は保存しない。AC-10 #1574）。 */
+/** 切り替え確認表の手動項目のチェック（自動項目は保存しない。AC-10 #1574）。 */
 @Data
 @TableName("t_gl_switch_check")
 public class GlSwitchCheck {
