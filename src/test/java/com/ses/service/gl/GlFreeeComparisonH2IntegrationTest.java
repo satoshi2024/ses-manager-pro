@@ -270,6 +270,8 @@ class GlFreeeComparisonH2IntegrationTest {
 
     @Test
     void freee未接続ではAPI取込が失敗しCSVへ案内する() {
+        // 前のテストが commit した接続に左右されず、通信もしないよう、接続が無い状態を自分で作る（#1624）
+        jdbcTemplate.update("DELETE FROM m_integration_connection");
         assertThatThrownBy(() -> comparisonService.importTrialFromApi(ENTITY_A, MONTH))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("freeeNotConnected");
