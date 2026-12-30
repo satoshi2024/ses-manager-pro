@@ -115,12 +115,12 @@ $(function () {
         editing = { form: x.form, section: x.section, row: row };
         const auto = Boolean(row && row.sourceKey);
         const payroll = sectionCode === '14-3';
-        // 帳簿の額の列は変えられない（帳簿から作る行だけ）
+        // 帳簿の額と科目の列は変えられない（帳簿から作る行だけ）
         const fixed = auto && !payroll ? { HOI150: '支払賃借料', HOI160: '金額' }[formCode] || '期末現在高' : null;
         $('#etaxRowTitle').text(formCode + ' ' + sectionCode + ' ' + x.section.name);
         $('#etaxRowFixed').text(auto && !payroll ? t('gl.etax.ledgerAmount', [comma(row.amount)]) : '');
         $('#etaxRowFields').html(x.section.columns.map(function (c, i) {
-            if (!c.editable || c.name === fixed) return '';
+            if (!c.editable || c.name === fixed || (auto && !payroll && c.name === '科目')) return '';
             const id = 'etaxField' + c.no;
             const value = row ? row.values[i] : '';
             const label = '<label class="form-label small mb-1" for="' + id + '">' + GL.esc(c.name) + '</label>';
