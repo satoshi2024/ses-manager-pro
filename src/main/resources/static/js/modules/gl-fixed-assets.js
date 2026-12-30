@@ -11,16 +11,35 @@ $(function () {
     let deferrals = [];
     let lastPreview = [];
 
-    function labels(group, codes) {
-        const map = {};
-        codes.forEach(function (c) { map[c] = t('gl.fa.js.' + group + '.' + c); });
-        return map;
-    }
-    const KIND_LABELS = labels('kind', ['TANGIBLE', 'INTANGIBLE', 'DEFERRED']);
-    const TREATMENT_LABELS = labels('treatment', ['NORMAL', 'LUMP_SUM_3Y', 'SME_IMMEDIATE', 'EXPENSE', 'DEFERRED_ARBITRARY']);
-    const METHOD_LABELS = labels('method', ['DECLINING_BALANCE_200', 'STRAIGHT_LINE', 'LUMP_SUM_3Y', 'IMMEDIATE', 'ARBITRARY']);
-    const SCOPE_LABELS = labels('scope', ['YEAR_END', 'MONTHLY', 'DISPOSAL']);
-    const HIST_STATUS_LABELS = labels('hist', ['DRAFT', 'POSTED', 'REVERSED']);
+    const KIND_LABELS = {
+        TANGIBLE: t('gl.fa.js.kind.TANGIBLE'),
+        INTANGIBLE: t('gl.fa.js.kind.INTANGIBLE'),
+        DEFERRED: t('gl.fa.js.kind.DEFERRED')
+    };
+    const TREATMENT_LABELS = {
+        NORMAL: t('gl.fa.js.treatment.NORMAL'),
+        LUMP_SUM_3Y: t('gl.fa.js.treatment.LUMP_SUM_3Y'),
+        SME_IMMEDIATE: t('gl.fa.js.treatment.SME_IMMEDIATE'),
+        EXPENSE: t('gl.fa.js.treatment.EXPENSE'),
+        DEFERRED_ARBITRARY: t('gl.fa.js.treatment.DEFERRED_ARBITRARY')
+    };
+    const METHOD_LABELS = {
+        DECLINING_BALANCE_200: t('gl.fa.js.method.DECLINING_BALANCE_200'),
+        STRAIGHT_LINE: t('gl.fa.js.method.STRAIGHT_LINE'),
+        LUMP_SUM_3Y: t('gl.fa.js.method.LUMP_SUM_3Y'),
+        IMMEDIATE: t('gl.fa.js.method.IMMEDIATE'),
+        ARBITRARY: t('gl.fa.js.method.ARBITRARY')
+    };
+    const SCOPE_LABELS = {
+        YEAR_END: t('gl.fa.js.scope.YEAR_END'),
+        MONTHLY: t('gl.fa.js.scope.MONTHLY'),
+        DISPOSAL: t('gl.fa.js.scope.DISPOSAL')
+    };
+    const HIST_STATUS_LABELS = {
+        DRAFT: t('gl.fa.js.hist.DRAFT'),
+        POSTED: t('gl.fa.js.hist.POSTED'),
+        REVERSED: t('gl.fa.js.hist.REVERSED')
+    };
 
     function labelOf(map, key) {
         return map[key] || key || '';
@@ -342,11 +361,10 @@ $(function () {
     }
 
     function optionNote(o, ev, kind) {
-        const p = 'gl.fa.js.optionNote.';
-        if (o.treatmentCode !== 'SME_IMMEDIATE') return t(p + optionKey(o, kind));
-        if (!ev.smeWithinTerm) return t(p + 'SME_EXPIRED');
-        if (!o.eligible) return t(p + 'SME_OVER', [GL.yen(ev.smeRemainingCap)]);
-        return t(p + 'SME_OK', [GL.yen(ev.smeThreshold), GL.yen(ev.smePeriodCap), GL.yen(ev.smeRemainingCap)]);
+        if (o.treatmentCode !== 'SME_IMMEDIATE') return t('gl.fa.js.optionNote.' + optionKey(o, kind));
+        if (!ev.smeWithinTerm) return t('gl.fa.js.optionNote.SME_EXPIRED');
+        if (!o.eligible) return t('gl.fa.js.optionNote.SME_OVER', [GL.yen(ev.smeRemainingCap)]);
+        return t('gl.fa.js.optionNote.SME_OK', [GL.yen(ev.smeThreshold), GL.yen(ev.smePeriodCap), GL.yen(ev.smeRemainingCap)]);
     }
 
     $('#btnEvalTreatments').on('click', function () {

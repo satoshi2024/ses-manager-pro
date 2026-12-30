@@ -387,6 +387,42 @@ class ComposedMessageKeyCoverageTest {
                 "portal APIのaudit対象種別（#536）"));
         registry.put("portal-admin.js|portalAdmin.logs.orgType.", Entry.domain(Set.of("CUSTOMER", "BP"),
                 "PortalAdminServiceImpl.ORG_TYPES（#536）"));
+        // #1612: 決算・固定資産の画面
+        registry.put("gl-year-end.js|gl.ye.js.cat.", Entry.domain(Set.of(
+                "TAXABLE_SALES", "SALES_REFUND", "EXEMPT_EXPORT", "NON_TAXABLE", "TAXABLE_PURCHASE",
+                "PURCHASE_REFUND", "OUT_OF_SCOPE"),
+                "GlConsumptionTaxCalculator が読む税区分の分類（画面の TAX_CATEGORIES と同じ）"));
+        registry.put("gl-year-end.js|gl.ye.js.eq.", Entry.domain(Set.of(
+                "EQ_BS_BALANCE", "EQ_PL_SCE_NET_INCOME", "EQ_SCE_BS_EQUITY", "EQ_PRIOR_CLOSING_EQUALS_OPENING"),
+                "GlYearEndServiceImpl.validateEquations の code"));
+        registry.put("gl-year-end.js|gl.ye.js.eqDetail.", Entry.domain(Set.of(
+                "FIRST_PERIOD", "PREV_NOT_CARRIED", "PREV_PROVISIONAL"),
+                "GlYearEndServiceImpl.validateEquations の detailCode"));
+        registry.put("gl-year-end.js|gl.ye.js.st.", Entry.domain(Set.of(
+                "currentAssets", "fixedAssets", "deferredAssets", "totalAssets", "currentLiabilities",
+                "fixedLiabilities", "totalLiabilities", "equity", "totalLiabilitiesAndEquity", "revenue",
+                "costOfSales", "grossProfit", "sga", "sgaShort", "operatingIncome",
+                "nonOpIncome", "nonOpExpense", "ordinaryIncome", "extraIncome", "extraExpense",
+                "beforeTax", "incomeTax", "netIncome"),
+                "決算書の区分と合計（画面の renderRowsTable に渡す key）"));
+        registry.put("gl-year-end.js|gl.ye.js.sce.", Entry.domain(Set.of(
+                "OPENING", "ISSUED", "DIVIDEND", "NET_INCOME", "OTHER",
+                "TOTAL_CHANGE", "ENDING"),
+                "GlYearEndDtos.EquityChangeRow の code"));
+        registry.put("gl-year-end.js|gl.ye.js.reason.", Entry.domain(Set.of(
+                "both", "over500m", "under95"),
+                "全額控除の対象外の理由（画面の ineligibleReason）"));
+        registry.put("gl-fixed-assets.js|gl.fa.js.beppyo.", Entry.domain(Set.of(
+                "16_1_SL", "16_2_DB", "16_6_DEF", "16_7_SME", "16_8_LUMP"),
+                "GlFixedAssetServiceImpl の別表16の区分"));
+        registry.put("gl-fixed-assets.js|gl.fa.js.option.", Entry.domain(Set.of(
+                "DEFERRED_ARBITRARY", "EXPENSE_DEFERRED", "EXPENSE", "LUMP_SUM_3Y", "NORMAL_SL",
+                "NORMAL_DB", "SME_IMMEDIATE"),
+                "GlDepreciationCalculator の treatmentCode（画面の optionKey）"));
+        registry.put("gl-fixed-assets.js|gl.fa.js.optionNote.", Entry.domain(Set.of(
+                "DEFERRED_ARBITRARY", "EXPENSE_DEFERRED", "EXPENSE", "LUMP_SUM_3Y", "NORMAL_SL",
+                "NORMAL_DB"),
+                "画面の optionKey（少額特例は別の key で出す）"));
         // #603: 会計連携の種別・状態・対象は表示名キーで翻訳する（CUSTOMER等の旧種別含む）
         registry.put("accounting-integration.js|accounting.objectType.", Entry.domainWith(Set.of(
                 "CUSTOMER_PARTNER", "CUSTOMER", "BP_PARTNER", "ACCOUNT_SALES", "ACCOUNT_PURCHASE",
