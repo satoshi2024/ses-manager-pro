@@ -149,6 +149,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ApprovalRequestMapper approvalRequestMapper;
 
+    /** 対応づける相手（請求書・入金・BP支払・経費）の行 lock 用（GL-R15・R23）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ses.mapper.gl.GlPostingRequestMapper postingRequestMapper;
+
     // ----------------------------------------------------------------
     // 口座
     // ----------------------------------------------------------------
@@ -271,13 +275,14 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public ImportView importStatement(Long bankAccountId, MultipartFile file) {
         requireEnabled();
         IssuerBankAccount account = requireAccount(bankAccountId);
         byte[] content = readFile(file);
         String sha = sha256(content);
-        // 同時取込を口座ごとに直列化し、SHA拒否と件数比較の競合を防ぐ
+        // 同時取込を口座ごとに直列化し、SHA拒否と件数比較の競合を防ぐ。
+        // 口座の確認（普通の SELECT）が先にあるため、待っている間の取込が見えるよう READ COMMITTED にしている（GL-R14）
         IssuerBankAccount locked = bankAccountMapper.selectByIdForUpdate(account.getId());
         if (locked == null) {
             throw BusinessException.of(404, "error.gl.bank.accountNotFound");
@@ -1002,9 +1007,11 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     // ----------------------------------------------------------------
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public LineView matchInvoice(Long lineId, MatchInvoiceRequest request) {
         requireEnabled();
+        // GL-R23: lock の順は、業務の取消と同じ「請求書・BP支払 → 入金 → 銀行明細」にそろえる
+        postingRequestMapper.lockInvoiceSource(request.getInvoiceId());
         BankStatementLine line = requireLineForUpdate(lineId);
         IssuerBankAccount account = requireAccount(line.getBankAccountId());
         if (!BankStatementLine.DEPOSIT.equals(line.getDirection())) {
@@ -1049,16 +1056,26 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public LineView matchPayments(Long lineId, MatchPaymentsRequest request) {
         requireEnabled();
+        String tenantId = scopeService.requireTenantId();
+        List<Long> bpIds = distinct(request.getBpPaymentIds());
+        List<Long> expenseIds = distinct(request.getExpenseIds());
+        // GL-R15・R23: 相手の行を先に lock し、状態の判定はその後にする。別の画面で先に「支払済」になった時は、
+        // 支払済の相手につなぐだけの扱いになる。lock の順は「承認申請 → BP支払 → 経費 → 銀行明細」（同じ種類は ID 順）
+        Map<Long, List<ApprovalRequest>> activeApprovalsByBp = new HashMap<>();
+        if (approvalRequestMapper != null) {
+            bpIds.stream().sorted().forEach(id -> activeApprovalsByBp.put(id, approvalRequestMapper
+                    .selectActiveByOperationForUpdate(tenantId, "bp_payment.confirm", "BP_PAYMENT", id)));
+        }
+        bpIds.stream().sorted().forEach(postingRequestMapper::lockBpPaymentSource);
+        expenseIds.stream().sorted().forEach(postingRequestMapper::lockExpenseSource);
         BankStatementLine line = requireLineForUpdate(lineId);
         IssuerBankAccount account = requireAccount(line.getBankAccountId());
         if (!BankStatementLine.WITHDRAWAL.equals(line.getDirection())) {
             throw BusinessException.of(400, "error.gl.bank.notWithdrawal");
         }
-        List<Long> bpIds = distinct(request.getBpPaymentIds());
-        List<Long> expenseIds = distinct(request.getExpenseIds());
         if (bpIds.isEmpty() && expenseIds.isEmpty()) {
             throw BusinessException.of(400, "error.gl.bank.paymentTargetRequired");
         }
@@ -1077,7 +1094,6 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             throw BusinessException.of(409, "error.gl.bank.alreadyMatched");
         }
         requireUnprocessed(line);
-        String tenantId = scopeService.requireTenantId();
         BigDecimal fee = nz(request.getFeeAmount());
         if (fee.signum() < 0 || fee.stripTrailingZeros().scale() > 0) {
             throw BusinessException.of(400, "error.gl.bank.feeInvalid");
@@ -1099,10 +1115,9 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             if (!"未払".equals(bp.getStatus()) && !"支払済".equals(bp.getStatus())) {
                 throw BusinessException.of(400, "error.gl.bank.bpPaymentStatusInvalid", bp.getStatus());
             }
-            if ("未払".equals(bp.getStatus()) && approvalRequestMapper != null) {
+            if ("未払".equals(bp.getStatus())) {
                 // 審査中の承認申請がある場合は二重遷移・版不一致を防ぐため拒否する
-                List<ApprovalRequest> activeApprovals = approvalRequestMapper
-                        .selectActiveByOperationForUpdate(tenantId, "bp_payment.confirm", "BP_PAYMENT", bpId);
+                List<ApprovalRequest> activeApprovals = activeApprovalsByBp.get(bpId);
                 if (activeApprovals != null && !activeApprovals.isEmpty()) {
                     throw BusinessException.of(409, "error.gl.bank.bpPaymentPendingApproval");
                 }
@@ -1290,13 +1305,14 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public LineView matchExisting(Long lineId, MatchExistingRequest request) {
         requireEnabled();
-        BankStatementLine line = requireLineForUpdate(lineId);
-        IssuerBankAccount account = requireAccount(line.getBankAccountId());
         String linkType = request.getLinkType().trim().toUpperCase(java.util.Locale.ROOT);
         Long targetId = request.getTargetId();
+        lockExistingTarget(linkType, targetId);
+        BankStatementLine line = requireLineForUpdate(lineId);
+        IssuerBankAccount account = requireAccount(line.getBankAccountId());
         if (!BankStatementLineLink.INVOICE_PAYMENT.equals(linkType)
                 && !BankStatementLineLink.GL_ENTRY.equals(linkType)) {
             throw BusinessException.of(400, "error.gl.bank.linkTypeInvalid");
@@ -1436,6 +1452,34 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             }
         }
         return toLineView(reloadLine(line.getId()), account, true);
+    }
+
+    /**
+     * 対応づける相手（入金・BP支払・経費・仕訳）を、銀行明細より先に lock する（GL-R15・R23）。
+     * 同時に取り消された時は、待った後の判定で「取消済み」と分かる。存在と所属の確認は後段で行う。
+     */
+    private void lockExistingTarget(String linkType, Long targetId) {
+        GlEntry entry = BankStatementLineLink.GL_ENTRY.equals(linkType) && entryMapper != null
+                ? entryMapper.selectById(targetId) : null;
+        CanonicalTarget canonical = entry == null ? null
+                : resolveCanonicalTarget(entry.getSourceType(), entry.getSourceId(), entry.getSourceEvent());
+        String sourceLink = canonical == null ? linkType : canonical.linkType();
+        Long sourceId = canonical == null ? targetId : canonical.targetId();
+        switch (sourceLink) {
+            case BankStatementLineLink.INVOICE_PAYMENT -> {
+                Long invoiceId = postingRequestMapper.selectInvoiceIdOfPayment(sourceId);
+                if (invoiceId != null) {
+                    postingRequestMapper.lockInvoiceSource(invoiceId);
+                    postingRequestMapper.lockInvoicePaymentSource(sourceId);
+                }
+            }
+            case BankStatementLineLink.BP_PAYMENT -> postingRequestMapper.lockBpPaymentSource(sourceId);
+            case BankStatementLineLink.EXPENSE_REQUEST -> postingRequestMapper.lockExpenseSource(sourceId);
+            default -> { }
+        }
+        if (entry != null) {
+            entryMapper.lockById(entry.getId());
+        }
     }
 
     /** 既存の t_invoice_payment へリンクだけを張る共通処理（addPayment は呼ばない）。 */
