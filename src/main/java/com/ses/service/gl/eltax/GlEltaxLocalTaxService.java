@@ -5,17 +5,17 @@ import com.ses.common.exception.BusinessException;
 import com.ses.common.util.MessageUtils;
 import com.ses.dto.gl.GlEtaxDtos.LocalTaxOffice;
 import com.ses.dto.gl.GlEtaxDtos.LocalTaxView;
+import com.ses.dto.form.IssuerSnapshot;
 import com.ses.entity.Engineer;
-import com.ses.entity.IssuerProfile;
 import com.ses.entity.OrganizationUnit;
 import com.ses.entity.gl.GlAccount;
 import com.ses.entity.gl.GlPeriod;
 import com.ses.mapper.EngineerMapper;
-import com.ses.mapper.IssuerProfileMapper;
 import com.ses.mapper.OrganizationUnitMapper;
 import com.ses.mapper.gl.GlAccountMapper;
 import com.ses.mapper.gl.GlBookMapper;
 import com.ses.mapper.gl.GlPeriodMapper;
+import com.ses.service.IssuerProfileService;
 import com.ses.service.gl.GlScopeService;
 import com.ses.service.gl.etax.GlEtaxStatementService;
 import lombok.RequiredArgsConstructor;
@@ -35,7 +35,8 @@ import java.util.Set;
  * <p>eLTAXへは送信しない。所得金額・税額は別表から人が写すため空欄（null）で返す。
  * 各項目の出所は次のとおりで、取れない項目は推測で埋めず null と注記で返す。</p>
  * <ul>
- *   <li>会社名・住所: 発行者情報（{@code t_issuer_profile.legal_name} ほか）。無ければ組織マスタの名称。</li>
+ *   <li>会社名・住所: 発行者情報（{@link IssuerProfileService#resolve}。有効期間内の
+ *       プロフィールを優先し、無ければ legacy 設定へ落とす）。無ければ組織マスタの名称。</li>
  *   <li>法人番号: 発行者情報の適格請求書登録番号（T+13桁）から T を除いた13桁。
  *       法人の登録番号は T+法人番号である前提のため、注記で明示し税理士確認の対象とする。</li>
  *   <li>事業年度・月数: 会計期間（{@code t_gl_period}）。事業年度の月数は法人事業税の数え方
@@ -49,7 +50,9 @@ import java.util.Set;
  *   <li>期末従業者数: 要員台帳で期末日に在籍する自社雇用者（雇用形態 BP を除く）。
  *       台帳に入社日が無いため登録日（created_at）を入社日の代わりに使い、退社日が期末日より後の人を数える。
  *       役員・事務職など要員台帳に無い人は含まれないため注記で明示する。</li>
- *   <li>事業所: 発行者情報の所在地を主たる事業所とし、組織マスタの支店・営業所・事業所・本社も並べる。
+ *   <li>事業所: 発行者情報の所在地を主たる事業所とし、組織マスタの支店・営業所・事業所も並べる。
+ *       組織マスタに本社があるときは発行者行を重ねず、本社の住所を発行者住所で補う。
+ *       組織画面では支店などを登録できないため、その旨を注記する。
  *       組織マスタに住所が無い事業所は住所 null。保有月数は有効期間と事業年度の重なり（不明は事業年度の月数）。</li>
  * </ul>
  */
@@ -64,7 +67,7 @@ public class GlEltaxLocalTaxService {
     private final GlPeriodMapper periodMapper;
     private final GlAccountMapper accountMapper;
     private final GlBookMapper bookMapper;
-    private final IssuerProfileMapper issuerProfileMapper;
+    private final IssuerProfileService issuerProfileService;
     private final OrganizationUnitMapper organizationUnitMapper;
     private final EngineerMapper engineerMapper;
     private final GlEltaxLocalTaxPdf pdf;
@@ -84,8 +87,9 @@ public class GlEltaxLocalTaxService {
             throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
         }
         List<String> notes = new ArrayList<>();
-        IssuerProfile profile = issuerProfileMapper.selectOne(new LambdaQueryWrapper<IssuerProfile>()
-                .eq(IssuerProfile::getLegalEntityId, entityId).last("LIMIT 1"));
+        // 有効期間外のプロフィールを使わず、legacy設定への落とし方も
+        // 帳票と同じ解決（IssuerProfileService.resolve）にそろえる。
+        IssuerSnapshot profile = issuerProfileService.resolve(entityId, null);
         // 組織マスタの tenant_id は旧来の BIGINT 列で会計の tenant 文字列とは別物のため条件にしない。
         // 法人スコープは requireLegalEntityAccess で確かめた法人IDで絞る。
         List<OrganizationUnit> units = organizationUnitMapper.selectList(
@@ -96,20 +100,20 @@ public class GlEltaxLocalTaxService {
             units = List.of();
         }
 
-        String companyName = profile != null && profile.getLegalName() != null
-                && !profile.getLegalName().isBlank() ? profile.getLegalName().strip()
+        String companyName = profile != null && profile.legalName() != null
+                && !profile.legalName().isBlank() ? profile.legalName().strip()
                 : units.stream().map(OrganizationUnit::getName).filter(n -> n != null && !n.isBlank())
                         .findFirst().orElse(null);
         if (companyName == null) {
             notes.add(note("companyNameMissing"));
-        } else if (profile == null || profile.getLegalName() == null || profile.getLegalName().isBlank()) {
+        } else if (profile == null || profile.legalName() == null || profile.legalName().isBlank()) {
             notes.add(note("companyNameFromOrganization"));
         }
 
         String corporateNumber = corporateNumber(profile, notes);
         int months = monthsCeil(period.getStartDate(), period.getEndDate());
         BigDecimal[] capital = capital(tenantId, entityId, period, notes);
-        long employees = employeeCount(tenantId, entityId, period.getEndDate());
+        long employees = employeeCount(tenantId, entityId, period.getEndDate(), notes);
         notes.add(note("employeeDefinition"));
         List<LocalTaxOffice> offices = offices(profile, companyName, units, period, notes);
         notes.add(note("monthsDefinition"));
@@ -127,8 +131,8 @@ public class GlEltaxLocalTaxService {
                 "local-tax-" + view.periodStart() + "_" + view.periodEnd() + ".pdf", pdf.build(view));
     }
 
-    private String corporateNumber(IssuerProfile profile, List<String> notes) {
-        String reg = profile == null ? null : profile.getRegistrationNumber();
+    private String corporateNumber(IssuerSnapshot profile, List<String> notes) {
+        String reg = profile == null ? null : profile.registrationNumber();
         if (reg != null && reg.strip().matches("T\\d{13}")) {
             notes.add(note("corporateNumberFromRegistration"));
             return reg.strip().substring(1);
@@ -161,64 +165,87 @@ public class GlEltaxLocalTaxService {
                 .add(reserve == null ? BigDecimal.ZERO : reserve)
                 .add(otherSurplus == null ? BigDecimal.ZERO : otherSurplus);
         notes.add(note("capitalEtcDefinition"));
+        if (reserve == null || otherSurplus == null) {
+            // 科目が無い・仕訳が無い構成要素を黙って0円にしない。
+            notes.add(note("capitalComponentMissing"));
+        }
         return new BigDecimal[]{capital, capitalEtc};
     }
 
-    /** コードが合う科目を先に探し、無ければ名称で探す（名称だけ合う別科目を先に拾わない）。 */
+    /**
+     * コードが合う科目を先に探し、無ければ名称で探す（名称だけ合う別科目を先に拾わない）。
+     * 同じコード（無ければ同じ名称）の科目が複数あれば残高を合算する。
+     * 該当科目に仕訳残高が1つも無ければ null（0円と区別する）。
+     */
     static BigDecimal balanceOf(List<GlAccount> accounts, Map<Long, BigDecimal> balances,
                                 String code, String name) {
         if (accounts == null) {
             return null;
         }
-        if (code != null) {
-            for (GlAccount a : accounts) {
-                if (code.equals(a.getCode())) {
-                    return balances.get(a.getId());
-                }
+        List<GlAccount> matched = code == null ? List.of()
+                : accounts.stream().filter(a -> code.equals(a.getCode())).toList();
+        if (matched.isEmpty()) {
+            matched = accounts.stream().filter(a -> name.equals(a.getName())).toList();
+        }
+        BigDecimal total = null;
+        for (GlAccount a : matched) {
+            BigDecimal balance = balances.get(a.getId());
+            if (balance != null) {
+                total = total == null ? balance : total.add(balance);
             }
         }
-        for (GlAccount a : accounts) {
-            if (name.equals(a.getName())) {
-                return balances.get(a.getId());
-            }
-        }
-        return null;
+        return total;
     }
 
-    private long employeeCount(String tenantId, Long entityId, LocalDate periodEnd) {
+    private long employeeCount(String tenantId, Long entityId, LocalDate periodEnd,
+                               List<String> notes) {
         List<Engineer> engineers = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
                 .eq(Engineer::getTenantId, tenantId)
                 .eq(Engineer::getLegalEntityId, entityId));
         if (engineers == null) {
             return 0;
         }
-        return engineers.stream()
+        List<Engineer> counted = engineers.stream()
                 .filter(e -> !"BP".equals(e.getEmploymentType()))
                 .filter(e -> e.getCreatedAt() == null || !e.getCreatedAt().toLocalDate().isAfter(periodEnd))
                 .filter(e -> e.getResignedAt() == null || e.getResignedAt().isAfter(periodEnd))
-                .count();
+                .toList();
+        // 雇用形態が空の人はBPと断定できないため数え、登録日が無い人は
+        // 期末以前から在籍していたものとして数える。どちらも黙って数えず注記する。
+        if (counted.stream().anyMatch(e -> e.getEmploymentType() == null
+                || e.getEmploymentType().isBlank() || e.getCreatedAt() == null)) {
+            notes.add(note("employeeUnknownIncluded"));
+        }
+        return counted.size();
     }
 
-    private List<LocalTaxOffice> offices(IssuerProfile profile, String companyName,
+    private List<LocalTaxOffice> offices(IssuerSnapshot profile, String companyName,
                                          List<OrganizationUnit> units, GlPeriod period,
                                          List<String> notes) {
         List<LocalTaxOffice> offices = new ArrayList<>();
-        if (profile != null && (profile.getAddressLine1() != null || profile.getLegalName() != null)) {
-            String address = joinAddress(profile);
+        String issuerAddress = profile == null ? null : joinAddress(profile);
+        // 組織マスタに本社（事業年度と重なるもの）があるときは、それが主たる
+        // 事業所そのものなので、発行者行を別に足して二重に数えない。
+        // 本社に住所が無い（組織マスタに住所列が無い）ため、発行者住所で補う。
+        boolean hasHeadOffice = units.stream().anyMatch(unit -> isOfficeType(unit, "本社")
+                && overlaps(unit, period));
+        if (!hasHeadOffice && profile != null
+                && (profile.addressLine1() != null || profile.legalName() != null)) {
             // 主たる事業所の保有月数は、事業年度の月数（切り上げ）ではなく
             // 均等割の数え方（切り捨て）で事業年度の期間から出す。
-            offices.add(new LocalTaxOffice(companyName, address,
+            offices.add(new LocalTaxOffice(companyName, issuerAddress,
                     monthsFloor(period.getStartDate(), period.getEndDate())));
             notes.add(note("officeMonthsAssumed"));
-            if (address == null) {
+            if (issuerAddress == null) {
                 notes.add(note("officeAddressMissing", companyName));
             }
         }
-        for (OrganizationUnit unit : units) {
+        boolean headOfficeAddressUsed = false;
+        // 主たる事業所（本社）を先頭に出す（組織マスタの登録順に引きずられない）。
+        List<OrganizationUnit> ordered = new ArrayList<>(units);
+        ordered.sort(java.util.Comparator.comparing(unit -> !isOfficeType(unit, "本社")));
+        for (OrganizationUnit unit : ordered) {
             if (unit.getType() == null || !OFFICE_TYPES.contains(unit.getType().strip())) {
-                continue;
-            }
-            if (companyName != null && companyName.equals(unit.getName()) && !offices.isEmpty()) {
                 continue;
             }
             LocalDate from = unit.getValidFrom() == null ? period.getStartDate()
@@ -228,25 +255,50 @@ public class GlEltaxLocalTaxService {
             if (to.isBefore(from)) {
                 continue;
             }
-            offices.add(new LocalTaxOffice(unit.getName(), null, monthsFloor(from, to)));
-            notes.add(note("officeAddressMissing", unit.getName()));
+            String address = null;
+            if (isOfficeType(unit, "本社") && !headOfficeAddressUsed) {
+                address = issuerAddress;
+                headOfficeAddressUsed = true;
+                if (unit.getValidFrom() == null && unit.getValidTo() == null) {
+                    notes.add(note("officeMonthsAssumed"));
+                }
+            }
+            offices.add(new LocalTaxOffice(unit.getName(), address, monthsFloor(from, to)));
+            if (address == null) {
+                notes.add(note("officeAddressMissing", unit.getName()));
+            }
         }
         if (offices.isEmpty()) {
             notes.add(note("officeMissing"));
         }
+        // 組織画面の種別は事業部・部・課・チームだけで、支店・営業所などの
+        // 事業所を登録できない。主たる事業所以外が漏れうることを明示する。
+        notes.add(note("branchOfficeNotRegistrable"));
         return List.copyOf(offices);
     }
 
-    private static String joinAddress(IssuerProfile profile) {
+    private static boolean isOfficeType(OrganizationUnit unit, String type) {
+        return unit.getType() != null && type.equals(unit.getType().strip());
+    }
+
+    private static boolean overlaps(OrganizationUnit unit, GlPeriod period) {
+        LocalDate from = unit.getValidFrom() == null ? period.getStartDate()
+                : max(unit.getValidFrom(), period.getStartDate());
+        LocalDate to = unit.getValidTo() == null ? period.getEndDate()
+                : min(unit.getValidTo(), period.getEndDate());
+        return !to.isBefore(from);
+    }
+
+    private static String joinAddress(IssuerSnapshot profile) {
         List<String> parts = new ArrayList<>();
-        if (profile.getPostalCode() != null && !profile.getPostalCode().isBlank()) {
-            parts.add("〒" + profile.getPostalCode().strip());
+        if (profile.postalCode() != null && !profile.postalCode().isBlank()) {
+            parts.add("〒" + profile.postalCode().strip());
         }
-        if (profile.getAddressLine1() != null && !profile.getAddressLine1().isBlank()) {
-            parts.add(profile.getAddressLine1().strip());
+        if (profile.addressLine1() != null && !profile.addressLine1().isBlank()) {
+            parts.add(profile.addressLine1().strip());
         }
-        if (profile.getAddressLine2() != null && !profile.getAddressLine2().isBlank()) {
-            parts.add(profile.getAddressLine2().strip());
+        if (profile.addressLine2() != null && !profile.addressLine2().isBlank()) {
+            parts.add(profile.addressLine2().strip());
         }
         return parts.isEmpty() ? null : String.join(" ", parts);
     }
@@ -259,9 +311,21 @@ public class GlEltaxLocalTaxService {
         if (from == null || to == null || to.isBefore(from)) {
             return 0;
         }
-        Period p = Period.between(from, to.plusDays(1));
-        int months = p.getYears() * 12 + p.getMonths();
-        return p.getDays() > 0 ? months + 1 : Math.max(months, 1);
+        int diff = (to.getYear() - from.getYear()) * 12 + to.getMonthValue() - from.getMonthValue();
+        LocalDate anniversary = from.plusMonths(diff);
+        if (anniversary.isAfter(to)) {
+            return Math.max(diff, 1);
+        }
+        // 月末から月末（例: 1月31日〜2月28日、8月31日〜翌2月28日、
+        // 2月29日〜翌2月28日）はちょうど diff か月で、端数を足さない。
+        // plusMonths の月末への丸めで応当日が終了日に一致する場合も同じ。
+        boolean monthEndToMonthEnd = from.getDayOfMonth() == from.lengthOfMonth()
+                && to.getDayOfMonth() == to.lengthOfMonth();
+        if (anniversary.equals(to)
+                && (monthEndToMonthEnd || from.getDayOfMonth() > to.getDayOfMonth())) {
+            return Math.max(diff, 1);
+        }
+        return diff + 1;
     }
 
     /**
@@ -302,6 +366,9 @@ public class GlEltaxLocalTaxService {
     }
 
     private static String note(String key, Object... args) {
-        return MessageUtils.getMessage("gl.eltax.note." + key, args);
+        // 事業所名などが null のとき、注記へ字面の "null" を出さない。
+        Object[] safe = args == null ? new Object[0]
+                : java.util.Arrays.stream(args).map(a -> a == null ? "" : a).toArray();
+        return MessageUtils.getMessage("gl.eltax.note." + key, safe);
     }
 }

@@ -56,6 +56,7 @@ class GlEltaxH2Test {
     @Autowired private GlEltaxLocalTaxService localTaxService;
     @Autowired private GlEltaxAssetNotificationService notificationService;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private com.ses.service.SystemConfigService systemConfigService;
 
     private GlPeriod period;
     private Map<String, AccountView> accounts;
@@ -154,6 +155,20 @@ class GlEltaxH2Test {
                 LocalDate.of(2026, 10, 15), LocalDate.of(2027, 3, 31))).isEqualTo(5);
         assertThat(GlEltaxLocalTaxService.monthsCeil(
                 LocalDate.of(2026, 10, 15), LocalDate.of(2027, 3, 31))).isEqualTo(6);
+        // 月末から月末はちょうどその月数（端数を足して多算しない）
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 31), LocalDate.of(2026, 2, 28))).isEqualTo(1);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 8, 31), LocalDate.of(2027, 2, 28))).isEqualTo(6);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2024, 2, 29), LocalDate.of(2025, 2, 28))).isEqualTo(12);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 31), LocalDate.of(2026, 3, 31))).isEqualTo(2);
+        // 月末でない応当日を過ぎれば切り上げる
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 15), LocalDate.of(2026, 2, 15))).isEqualTo(2);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 15), LocalDate.of(2026, 2, 14))).isEqualTo(1);
     }
 
     @Test
@@ -171,6 +186,111 @@ class GlEltaxH2Test {
                 .isEqualByComparingTo("222");
         assertThat(GlEltaxLocalTaxService.balanceOf(List.of(byName), balances, "3110", "資本金"))
                 .isEqualByComparingTo("111");
+        // 同じコード・同じ名称の科目が複数あれば合算する（先頭だけ拾わない）
+        var byCode2 = new com.ses.entity.gl.GlAccount();
+        byCode2.setId(3L);
+        byCode2.setCode("3110");
+        byCode2.setName("資本金（別）");
+        var byName2 = new com.ses.entity.gl.GlAccount();
+        byName2.setId(4L);
+        byName2.setCode("3198");
+        byName2.setName("資本金");
+        var multi = Map.of(1L, new BigDecimal("111"), 2L, new BigDecimal("222"),
+                3L, new BigDecimal("333"), 4L, new BigDecimal("444"));
+        assertThat(GlEltaxLocalTaxService.balanceOf(
+                List.of(byName, byCode, byCode2, byName2), multi, "3110", "資本金"))
+                .isEqualByComparingTo("555");
+        assertThat(GlEltaxLocalTaxService.balanceOf(
+                List.of(byName, byName2), multi, "3110", "資本金"))
+                .isEqualByComparingTo("555");
+        // 該当科目に残高が無ければ0円ではなく null
+        assertThat(GlEltaxLocalTaxService.balanceOf(List.of(byCode), Map.of(), "3110", "資本金"))
+                .isNull();
+    }
+
+    @Test
+    void 本社組織があるときは発行者行を重ねず住所を補い支店の注記を出す() {
+        jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name, postal_code, address_line1, "
+                        + "registration_number) VALUES (?, ?, ?, ?, ?)",
+                ENTITY, "架空地方税株式会社", "100-0001", "架空都架空区1-2-3", "T1234567890123");
+        jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                + "VALUES (?, ?, ?, '本社', '2026-04-01', '有効', 0)", ENTITY, "GL-" + ENTITY + "-H", "架空本社");
+        LocalTaxView v = localTaxService.localTax(ENTITY, period.getId());
+        // 本社＋支店の2件（発行者の主たる事業所行は重ねない）
+        assertThat(v.offices()).hasSize(2);
+        assertThat(v.offices().get(0).name()).isEqualTo("架空本社");
+        assertThat(v.offices().get(0).address()).contains("架空都架空区1-2-3");
+        assertThat(v.offices().get(0).months()).isEqualTo(12);
+        assertThat(v.notes()).anyMatch(n -> n.contains("支店・営業所などの事業所を登録できない"));
+    }
+
+    @Test
+    void 会社名が分からないとき注記へ字面のnullを出さない() throws Exception {
+        jdbcTemplate.update("UPDATE m_organization_unit SET name = '' WHERE legal_entity_id = ?", ENTITY);
+        jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name, address_line1) "
+                + "VALUES (?, '', '')", ENTITY);
+        jdbcTemplate.update("UPDATE m_system_config SET config_value = '' WHERE config_key = 'company.name'");
+        invalidateConfigCache();
+        LocalTaxView v;
+        try {
+            v = localTaxService.localTax(ENTITY, period.getId());
+        } finally {
+            // ロールバック後のDBから読み直させる（テスト値をキャッシュに残さない）
+            invalidateConfigCache();
+        }
+        assertThat(v.companyName()).isNull();
+        assertThat(v.notes()).noneMatch(n -> n.contains("null"));
+    }
+
+    private void invalidateConfigCache() throws Exception {
+        Object target = org.springframework.test.util.AopTestUtils
+                .getUltimateTargetObject(systemConfigService);
+        var cacheField = target.getClass().getDeclaredField("cache");
+        cacheField.setAccessible(true);
+        ((java.util.Map<?, ?>) cacheField.get(target)).clear();
+        var loadedField = target.getClass().getDeclaredField("loaded");
+        loadedField.setAccessible(true);
+        loadedField.setBoolean(target, false);
+    }
+
+    @Test
+    void 有効期間外の発行者プロフィールは使わずlegacy設定へ落とす() throws Exception {
+        jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name, address_line1, "
+                        + "registration_number, effective_to) VALUES (?, ?, ?, ?, '2020-01-01')",
+                ENTITY, "期限切れ株式会社", "期限切れ住所", "T9999999999999");
+        // legacy設定はキャッシュ経由で読むため、DBへ入れてキャッシュを失効する
+        jdbcTemplate.update("INSERT INTO m_system_config (config_key, config_value, description) "
+                + "VALUES (?, '架空レガシー住所', 'test')", "legal_entity." + ENTITY + ".address");
+        jdbcTemplate.update("INSERT INTO m_system_config (config_key, config_value, description) "
+                + "VALUES (?, 'T9234567890123', 'test')",
+                "legal_entity." + ENTITY + ".invoice-registration-number");
+        invalidateConfigCache();
+        LocalTaxView v;
+        try {
+            v = localTaxService.localTax(ENTITY, period.getId());
+        } finally {
+            invalidateConfigCache();
+        }
+        assertThat(v.companyName()).isNotEqualTo("期限切れ株式会社");
+        assertThat(v.corporateNumber()).isEqualTo("9234567890123");
+        assertThat(v.offices()).isNotEmpty();
+        assertThat(v.offices().get(0).address()).contains("架空レガシー住所");
+        assertThat(v.offices().get(0).address()).doesNotContain("期限切れ住所");
+    }
+
+    @Test
+    void 資本金の構成要素が無く雇用形態や登録日が不明な人は注記する() {
+        post("OPENING", "2026-04-01", ln("DEBIT", "1120", "1000000"), ln("CREDIT", "3110", "1000000"));
+        jdbcTemplate.update("INSERT INTO t_engineer (id, tenant_id, legal_entity_id, full_name, employment_type, "
+                        + "created_at, resigned_at, deleted_flag) VALUES (?, 'default', ?, ?, '正社員', NULL, NULL, 0)",
+                960112L, ENTITY, "架空要員960112");
+
+        LocalTaxView v = localTaxService.localTax(ENTITY, period.getId());
+        assertThat(v.capitalAmount()).isEqualByComparingTo("1000000");
+        assertThat(v.capitalEtcAmount()).isEqualByComparingTo("1000000");
+        assertThat(v.employeeCountAtPeriodEnd()).isEqualTo(1);
+        assertThat(v.notes()).anyMatch(n -> n.contains("資本準備金・その他資本剰余金の一部"));
+        assertThat(v.notes()).anyMatch(n -> n.contains("雇用形態が空の人"));
     }
 
     @Test
@@ -300,6 +420,11 @@ class GlEltaxH2Test {
                 "SELECT message FROM t_notification WHERE type = 'GL_ELTAX_ASSET_FILING' LIMIT 1", String.class);
         // 2027-01-31 は日曜のため期限は翌営業日の2月1日（#1580）
         assertThat(message).contains("2027-02-01");
+        // 題名・本文は生成時の言語で解決せず key 形式で保存する（表示時に訳す）
+        assertThat(message).startsWith("[\"gl.eltax.notification.message\"");
+        String title = jdbcTemplate.queryForObject(
+                "SELECT title FROM t_notification WHERE type = 'GL_ELTAX_ASSET_FILING' LIMIT 1", String.class);
+        assertThat(title).startsWith("[\"gl.eltax.notification.title\"");
         // 同じ年の再実行は dedupe で増えない
         assertThat(notify(2026)).isEqualTo(recipients);
         assertThat(notificationCount()).isEqualTo(recipients);

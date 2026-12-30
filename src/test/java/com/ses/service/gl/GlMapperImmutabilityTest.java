@@ -54,6 +54,10 @@ class GlMapperImmutabilityTest {
         assertThat(eltaxAssetExportLineMapper).isInstanceOf(AppendOnlyMapper.class);
         assertThatThrownBy(() -> eltaxAssetExportMapper.updateById(new com.ses.entity.gl.EltaxAssetExport()))
                 .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eltaxAssetExportMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eltaxAssetExportLineMapper.updateById(new com.ses.entity.gl.EltaxAssetExportLine()))
+                .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> eltaxAssetExportLineMapper.deleteById(1L))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> auditExportMapper.updateById(new com.ses.entity.gl.GlAuditExport()))

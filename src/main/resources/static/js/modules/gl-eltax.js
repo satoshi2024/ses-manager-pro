@@ -115,6 +115,21 @@
         return t('gl.eltax.type.' + type, String(type));
     }
 
+    /* 非同期読み込みの世代管理。切り替え後に届いた古い応答・失敗を捨てる。 */
+    function createRequestGate() {
+        let seq = 0;
+        return {
+            next: function () { return ++seq; },
+            invalidate: function () { seq++; },
+            isCurrent: function (token) { return token === seq; }
+        };
+    }
+
+    /* PDFボタンは、いま選んでいる法人・期間の一覧を読み終えたときだけ有効。 */
+    function pdfButtonEnabled(loaded, entityId, periodId) {
+        return !!loaded && loaded.entityId === entityId && loaded.periodId === periodId;
+    }
+
     root.GLEltax = {
         defaultYear: defaultYear,
         issueText: issueText,
@@ -124,7 +139,9 @@
         eltFieldsOf: eltFieldsOf,
         changeLabel: changeLabel,
         typeLabel: typeLabel,
-        defaultPeriodId: defaultPeriodId
+        defaultPeriodId: defaultPeriodId,
+        createRequestGate: createRequestGate,
+        pdfButtonEnabled: pdfButtonEnabled
     };
 
     if (typeof $ === 'undefined') return;
@@ -134,8 +151,11 @@
         let periods = [];
         let data = { groups: [], excludedAssets: [], issues: [] };
         let editing = null;
-        let assetsSeq = 0;
-        let localTaxSeq = 0;
+        const assetsGate = createRequestGate();
+        const localTaxGate = createRequestGate();
+        const periodsGate = createRequestGate();
+        /* 読み終えた入力用一覧の法人・期間。切り替えで消し、PDFの誤有効化を防ぐ。 */
+        let localTaxLoaded = null;
 
         function year() {
             return Number($('#eltaxYear').val());
@@ -156,7 +176,9 @@
         }
 
         /* 失敗したときにJSONの画面へ移らないよう、fetchで受けてから保存する（gl-etax.jsと同じ）。 */
-        function downloadBlob(request, fallbackName, $button) {
+        /* finally でボタンを戻すかどうかは、その時点の状態で決める
+           （ダウンロード中に年・期間を切り替えたら、古い条件で有効化しない）。 */
+        function downloadBlob(request, fallbackName, $button, isEnabledNow) {
             $button.prop('disabled', true);
             return fetch(request.url, request.options).then(function (res) {
                 const disposition = res.headers.get('Content-Disposition') || '';
@@ -178,7 +200,7 @@
                     GL.notifyOk(t('gl.eltax.exported'));
                 });
             }).catch(GL.notifyError).finally(function () {
-                $button.prop('disabled', false);
+                $button.prop('disabled', !(isEnabledNow ? isEnabledNow() : true));
                 renderGroups();
             });
         }
@@ -294,23 +316,41 @@
             $('#eltaxGroups').html(html);
         }
 
+        /* 切り替え時に前の年・法人の一覧を残さない（古いCSVを出せないように）。 */
+        function clearAssets() {
+            data = { groups: [], excludedAssets: [], issues: [] };
+            renderGroups();
+        }
+
+        /* 切り替え時に前の一覧を残さず、読み終えるまでPDFを出せないようにする。 */
+        function clearLocalTax() {
+            localTaxLoaded = null;
+            $('#eltaxLocalTax').empty();
+            $('#btnEltaxLocalTaxPdf').prop('disabled', true);
+        }
+
         function loadAssets() {
             if (!entityId || !year()) return;
-            const seq = ++assetsSeq;
+            const seq = assetsGate.next();
             const requested = entityId;
-            GL.api('/api/general-ledger/etax/assets?legalEntityId=' + requested + '&year=' + year()).then(function (res) {
-                if (seq !== assetsSeq || requested !== entityId) return;
+            const requestedYear = year();
+            GL.api('/api/general-ledger/etax/assets?legalEntityId=' + requested + '&year=' + requestedYear).then(function (res) {
+                if (!assetsGate.isCurrent(seq) || requested !== entityId || requestedYear !== year()) return;
                 data = res || { groups: [], excludedAssets: [], issues: [] };
                 renderGroups();
-            }).fail(GL.notifyError);
+            }).fail(function (err) {
+                if (!assetsGate.isCurrent(seq) || requested !== entityId || requestedYear !== year()) return;
+                GL.notifyError(err);
+            });
         }
 
         /* 会計期間は、電子申告画面（gl-etax.js）と同じ取得方法に合わせる。 */
         function loadPeriods() {
             if (!entityId) return;
+            const seq = periodsGate.next();
             const requested = entityId;
             GL.api('/api/general-ledger/etax?legalEntityId=' + requested).then(function (overview) {
-                if (requested !== entityId) return;
+                if (!periodsGate.isCurrent(seq) || requested !== entityId) return;
                 const selected = $('#eltaxPeriod').val();
                 periods = (overview && overview.periods) || [];
                 $('#eltaxPeriod').html(periods.map(function (p) {
@@ -319,7 +359,10 @@
                 const initial = defaultPeriodId(periods, selected);
                 if (initial != null) $('#eltaxPeriod').val(String(initial));
                 loadLocalTax();
-            }).fail(GL.notifyError);
+            }).fail(function (err) {
+                if (!periodsGate.isCurrent(seq) || requested !== entityId) return;
+                GL.notifyError(err);
+            });
         }
 
         /* 法人住民税・事業税の入力用一覧（GlEtaxDtos.LocalTaxView）。
@@ -372,18 +415,24 @@
 
         function loadLocalTax() {
             const pid = periodId();
-            $('#btnEltaxLocalTaxPdf').prop('disabled', !pid);
+            clearLocalTax();
             if (!entityId || !pid) {
                 $('#eltaxLocalTax').html('<div class="text-center text-muted py-3">'
                     + esc(t(periods.length ? 'gl.eltax.localTaxEmpty' : 'gl.eltax.localTaxNoPeriod')) + '</div>');
                 return;
             }
-            const seq = ++localTaxSeq;
+            const seq = localTaxGate.next();
             const requested = entityId;
             GL.api('/api/general-ledger/eltax/local-tax?legalEntityId=' + requested + '&periodId=' + pid).then(function (res) {
-                if (seq !== localTaxSeq || requested !== entityId || pid !== periodId()) return;
+                if (!localTaxGate.isCurrent(seq) || requested !== entityId || pid !== periodId()) return;
+                localTaxLoaded = { entityId: requested, periodId: pid };
                 $('#eltaxLocalTax').html(localTaxHtml(res));
-            }).fail(GL.notifyError);
+                $('#btnEltaxLocalTaxPdf').prop('disabled', false);
+            }).fail(function (err) {
+                if (!localTaxGate.isCurrent(seq) || requested !== entityId || pid !== periodId()) return;
+                clearLocalTax();
+                GL.notifyError(err);
+            });
         }
 
         const initialYear = defaultYear();
@@ -393,9 +442,17 @@
         }
         $('#eltaxYear').html(yearOptions);
 
-        $('#eltaxYear').on('change', loadAssets);
-        $('#eltaxPeriod').on('change', loadLocalTax);
+        $('#eltaxYear').on('change', function () {
+            clearAssets();
+            loadAssets();
+        });
+        $('#eltaxPeriod').on('change', function () {
+            clearLocalTax();
+            loadLocalTax();
+        });
         $('#btnEltaxReload').on('click', function () {
+            clearAssets();
+            clearLocalTax();
             loadAssets();
             loadPeriods();
         });
@@ -417,8 +474,11 @@
                         officeCode: group.officeCode || null
                     })
                 }
-            }, 'eltax-assets-' + year() + '-' + (group.groupCode || 'group') + '.csv', $button)
-                .then(loadAssets);
+            }, 'eltax-assets-' + year() + '-' + (group.groupCode || 'group') + '.csv', $button,
+            function () {
+                const current = (data.groups || [])[Number($button.data('group'))];
+                return !!current && canExport(current).ok;
+            }).then(loadAssets);
         });
 
         $('#eltaxGroups').on('click', '.btn-eltax-edit', function () {
@@ -474,22 +534,26 @@
 
         $('#btnEltaxLocalTaxPdf').on('click', function () {
             const pid = periodId();
-            if (!pid) return;
+            if (!pid || !pdfButtonEnabled(localTaxLoaded, entityId, pid)) return;
             downloadBlob({
                 url: '/api/general-ledger/eltax/local-tax/pdf?legalEntityId=' + entityId + '&periodId=' + pid,
                 options: { method: 'GET', credentials: 'same-origin', headers: csrfHeaders() }
-            }, 'eltax-local-tax-' + pid + '.pdf', $(this));
+            }, 'eltax-local-tax-' + pid + '.pdf', $(this), function () {
+                return pdfButtonEnabled(localTaxLoaded, entityId, periodId());
+            });
         });
 
         function entityChanged(id) {
             entityId = id;
-            /* 前の法人の一覧・期間が残ったままCSV/PDFを出せないよう、先に空にする。 */
-            data = { groups: [], excludedAssets: [], issues: [] };
+            /* 前の法人の一覧・期間が残ったままCSV/PDFを出せないよう、先に空にする。
+               飛行中の応答・失敗も世代を進めて捨てる。 */
+            assetsGate.invalidate();
+            localTaxGate.invalidate();
+            periodsGate.invalidate();
             periods = [];
             $('#eltaxPeriod').empty();
-            $('#eltaxLocalTax').empty();
-            $('#btnEltaxLocalTaxPdf').prop('disabled', true);
-            renderGroups();
+            clearLocalTax();
+            clearAssets();
             loadAssets();
             loadPeriods();
         }

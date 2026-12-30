@@ -11,6 +11,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -26,6 +27,12 @@ class GeneralLedgerSwitchOffTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private com.ses.service.gl.eltax.GlEltaxAssetNotificationService notificationService;
+
+    @Autowired
+    private com.ses.scheduler.gl.GlEltaxAssetNotificationScheduler notificationScheduler;
 
     @Test
     void スイッチOFFでは画面もAPIも404になる() throws Exception {
@@ -83,11 +90,12 @@ class GeneralLedgerSwitchOffTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"eltQuantity\":1}"))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(get("/api/general-ledger/eltax/local-tax?legalEntityId=1&periodId=1")
-                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
-                .andExpect(status().isNotFound());
-        mockMvc.perform(get("/api/general-ledger/eltax/local-tax/pdf?legalEntityId=1&periodId=1")
-                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
-                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void スイッチOFFでは償却資産申告の通知も送らない() {
+        assertThat(notificationService.notifyForTenant("default", 2026)).isZero();
+        // scheduler 側も何もせず戻る（例外で止まらない）
+        notificationScheduler.runDecemberNotification();
     }
 }

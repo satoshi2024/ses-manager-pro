@@ -71,6 +71,13 @@ class GlEltaxAssetRulesTest {
         // 理由コードが返る
         assertThat(GlEltaxAssetService.decision(asset("TANGIBLE", "TOOLS_EQUIPMENT", "SME_IMMEDIATE", "200000"))
                 .reasonCode()).isEqualTo("SME_IMMEDIATE");
+        // 境界: 少額特例ちょうど40万円は特例の範囲（40万円未満）の外。
+        // 初期値判定自体は「出す」のままで、範囲外であることは一覧の SME_RANGE の知らせで出す
+        // （扱いを通常償却へ直しても出す資産のため、黙って落とさない）。
+        GlEltaxAssetService.Decision atLimit =
+                GlEltaxAssetService.decision(asset("TANGIBLE", "TOOLS_EQUIPMENT", "SME_IMMEDIATE", "400000"));
+        assertThat(atLimit.report()).isTrue();
+        assertThat(atLimit.reasonCode()).isEqualTo("SME_IMMEDIATE");
     }
 
     @Test
@@ -95,6 +102,15 @@ class GlEltaxAssetRulesTest {
         // 1月1日より後の処分は、その年はまだ持っている
         disposed.setDisposalDate(LocalDate.of(2027, 2, 1));
         assertThat(GlEltaxAssetService.heldOn(disposed, jan1)).isTrue();
+        // 境界: 処分日がちょうど1月1日なら、その1月1日現在では持っていない
+        disposed.setDisposalDate(LocalDate.of(2027, 1, 1));
+        assertThat(GlEltaxAssetService.heldOn(disposed, jan1)).isFalse();
+
+        // 境界: 取得は前年でも供用開始が1月1日より後（1月2日）なら、その年は持っていない
+        GlFixedAsset inServiceAfterJan1 = asset("TANGIBLE", "TOOLS_EQUIPMENT", "NORMAL", "500000");
+        inServiceAfterJan1.setAcquisitionDate(LocalDate.of(2026, 12, 20));
+        inServiceAfterJan1.setInServiceDate(LocalDate.of(2027, 1, 2));
+        assertThat(GlEltaxAssetService.heldOn(inServiceAfterJan1, jan1)).isFalse();
     }
 
     @Test

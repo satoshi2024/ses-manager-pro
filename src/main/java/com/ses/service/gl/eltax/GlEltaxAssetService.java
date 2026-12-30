@@ -93,6 +93,14 @@ public class GlEltaxAssetService {
     private record GroupKey(String groupCode, String officeCode) {
     }
 
+    /**
+     * 保有の単位（資産×提出先）。提出先を移った資産は、移る前の提出先の減少を出すまで
+     * 両方の提出先で保有として残る。資産だけで持つと、移った先の増加だけを出した年に
+     * 移る前の保有が上書きされ、減少が永久に出なくなる。
+     */
+    private record HoldingKey(Long assetId, String groupCode, String officeCode) {
+    }
+
     private final GlScopeService scopeService;
     private final GlFixedAssetMapper assetMapper;
     private final EltaxAssetExportMapper exportMapper;
@@ -239,31 +247,40 @@ public class GlEltaxAssetService {
             current.put(a.getId(), snapshot(a, key));
         }
 
-        Map<Long, Snapshot> previous = previousHoldings(tenantId, entityId, reportYear);
+        Map<HoldingKey, Snapshot> previous = previousHoldings(tenantId, entityId, reportYear);
         boolean firstYear = previous.isEmpty()
                 && exportMapper.selectCount(new LambdaQueryWrapper<EltaxAssetExport>()
                         .eq(EltaxAssetExport::getTenantId, tenantId)
                         .eq(EltaxAssetExport::getLegalEntityId, entityId)
                         .lt(EltaxAssetExport::getReportYear, reportYear)) == 0;
+        Map<Long, List<Snapshot>> previousByAsset = new LinkedHashMap<>();
+        previous.values().forEach(p -> previousByAsset
+                .computeIfAbsent(p.assetId(), k -> new ArrayList<>()).add(p));
 
         Map<GroupKey, List<Row>> rowsByGroup = new LinkedHashMap<>();
         for (Snapshot cur : current.values()) {
-            Snapshot prev = previous.get(cur.assetId());
+            List<Snapshot> prevs = previousByAsset.getOrDefault(cur.assetId(), List.of());
             GroupKey key = new GroupKey(cur.groupCode(), cur.officeCode());
-            if (prev == null) {
+            Snapshot sameGroup = null;
+            for (Snapshot prev : prevs) {
+                if (Objects.equals(prev.groupCode(), cur.groupCode())
+                        && Objects.equals(prev.officeCode(), cur.officeCode())) {
+                    sameGroup = prev;
+                } else {
+                    // 別の提出先でまだ減少を出していない保有は、その提出先の減少として残す。
+                    // 移った先の増加だけを先に出しても、翌年にこの減少が出続ける。
+                    rowsByGroup.computeIfAbsent(new GroupKey(prev.groupCode(), prev.officeCode()),
+                                    k -> new ArrayList<>())
+                            .add(row(prev, EltaxAssetExportLine.CHANGE_DECREASE, 3, "MOVED_OUT", jan1));
+                }
+            }
+            if (sameGroup == null) {
                 rowsByGroup.computeIfAbsent(key, k -> new ArrayList<>())
                         .add(row(cur, EltaxAssetExportLine.CHANGE_INCREASE, null,
-                                firstYear ? "FIRST_YEAR" : "NEW", jan1));
-            } else if (!Objects.equals(prev.groupCode(), cur.groupCode())
-                    || !Objects.equals(prev.officeCode(), cur.officeCode())) {
-                rowsByGroup.computeIfAbsent(new GroupKey(prev.groupCode(), prev.officeCode()),
-                                k -> new ArrayList<>())
-                        .add(row(prev, EltaxAssetExportLine.CHANGE_DECREASE, 3, "MOVED_OUT", jan1));
-                rowsByGroup.computeIfAbsent(key, k -> new ArrayList<>())
-                        .add(row(cur, EltaxAssetExportLine.CHANGE_INCREASE, null, "MOVED_IN", jan1));
-            } else if (!prev.sameContent(cur)) {
+                                prevs.isEmpty() ? (firstYear ? "FIRST_YEAR" : "NEW") : "MOVED_IN", jan1));
+            } else if (!sameGroup.sameContent(cur)) {
                 List<Row> rows = rowsByGroup.computeIfAbsent(key, k -> new ArrayList<>());
-                rows.add(row(prev, EltaxAssetExportLine.CHANGE_DECREASE, 4, "CHANGED", jan1));
+                rows.add(row(sameGroup, EltaxAssetExportLine.CHANGE_DECREASE, 4, "CHANGED", jan1));
                 rows.add(row(cur, EltaxAssetExportLine.CHANGE_INCREASE, null, "CHANGED", jan1));
             }
         }
@@ -292,6 +309,16 @@ public class GlEltaxAssetService {
                 .thenComparing(k -> k.officeCode() == null ? "" : k.officeCode()));
         heldByGroup.keySet().forEach(k -> keys.put(k, Boolean.TRUE));
         rowsByGroup.keySet().forEach(k -> keys.put(k, Boolean.TRUE));
+        // 当年に一度出した提出先は、資産を「出さない」に変えた・別の提出先へ移した・処分した後も
+        // 組として残す。残さないと元の提出先が画面から消え、0件（または減少）の修正版を出せず、
+        // 先に出した増加が翌年の保有として生き続けてしまう。修正版を出せば当年の最新記録が
+        // 置き換わり、翌年の復元にも反映される。
+        exportMapper.selectList(new LambdaQueryWrapper<EltaxAssetExport>()
+                        .eq(EltaxAssetExport::getTenantId, tenantId)
+                        .eq(EltaxAssetExport::getLegalEntityId, entityId)
+                        .eq(EltaxAssetExport::getReportYear, reportYear))
+                .forEach(e -> keys.put(new GroupKey(e.getSubmissionGroupCode(),
+                        e.getSubmissionOfficeCode()), Boolean.TRUE));
 
         List<Group> groups = new ArrayList<>();
         for (GroupKey key : keys.keySet()) {
@@ -337,7 +364,25 @@ public class GlEltaxAssetService {
         if (!isDigits(request.getGroupCode(), 5) || !isDigits(request.getOfficeCode(), 3)) {
             throw BusinessException.of(400, "error.gl.eltax.assetSubmissionInvalid");
         }
-        AssetsView view = assets(request.getLegalEntityId(), request.getYear());
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
+        int year = requireYear(request.getYear());
+        // 同じ提出先・年度の並行出力で、古い写しが後から最新記録にならないよう、
+        // 写しを読む前にその組の出した記録を FOR UPDATE で押さえる（tenant×法人×年度×提出先の粒度。
+        // scope索引があるためMySQLでは範囲のgap lockも付き、H2でも同じ文が通る）。
+        // 初回は押さえる行が無くgap lockだけのため、並行insertは片方がdeadlockで失敗し再試行になるが、
+        // 古い写しが最新になることはない。待ちの間に相手がcommitした場合は、こちらの通常読取りが
+        // 待ち前のsnapshotのままのことがある（MySQL REPEATABLE READ）ため、insert直前に
+        // 最新記録IDを現在読取りで確かめ直し、変わっていれば409で止めて出し直してもらう。
+        exportMapper.selectList(new LambdaQueryWrapper<EltaxAssetExport>()
+                .eq(EltaxAssetExport::getTenantId, tenantId)
+                .eq(EltaxAssetExport::getLegalEntityId, entityId)
+                .eq(EltaxAssetExport::getReportYear, year)
+                .eq(EltaxAssetExport::getSubmissionGroupCode, request.getGroupCode())
+                .eq(EltaxAssetExport::getSubmissionOfficeCode, request.getOfficeCode())
+                .orderByAsc(EltaxAssetExport::getId)
+                .last("FOR UPDATE"));
+        AssetsView view = assets(entityId, year);
         Group group = view.groups().stream()
                 .filter(g -> request.getGroupCode().equals(g.groupCode())
                         && request.getOfficeCode().equals(g.officeCode()))
@@ -349,7 +394,19 @@ public class GlEltaxAssetService {
         byte[] content = writeCsv(group, view.year());
         verifyCsv(content, group.rows().size());
 
-        String tenantId = scopeService.requireTenantId();
+        // 写しを読んだ時点の最新記録と、現在読取り（FOR UPDATE）の最新記録が違うなら、
+        // 並行して新しい版が出ている。古い写しを最新にしないよう止める（出し直せば新しい写しになる）。
+        EltaxAssetExport latest = exportMapper.selectOne(new LambdaQueryWrapper<EltaxAssetExport>()
+                .eq(EltaxAssetExport::getTenantId, tenantId)
+                .eq(EltaxAssetExport::getLegalEntityId, entityId)
+                .eq(EltaxAssetExport::getReportYear, year)
+                .eq(EltaxAssetExport::getSubmissionGroupCode, request.getGroupCode())
+                .eq(EltaxAssetExport::getSubmissionOfficeCode, request.getOfficeCode())
+                .orderByDesc(EltaxAssetExport::getId)
+                .last("LIMIT 1 FOR UPDATE"));
+        if (!Objects.equals(latest == null ? null : latest.getId(), group.lastExportId())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         EltaxAssetExport record = new EltaxAssetExport();
         record.setTenantId(tenantId);
@@ -481,6 +538,7 @@ public class GlEltaxAssetService {
                 .set("elt_quantity", request.getEltQuantity())
                 .set("elt_owner_code", owner)
                 .set("updated_by", scopeService.currentUserId())
+                .set("updated_at", LocalDateTime.now(clock))
                 .set("version", asset.getVersion() + 1));
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
@@ -495,10 +553,12 @@ public class GlEltaxAssetService {
     // ---------------------------------------------------------------- 内部
 
     /**
-     * 前回までの保有。申告年度が当年より前の記録を、提出先・年度ごとに最新のものだけ使い、
+     * 前回までの保有（資産×提出先）。申告年度が当年より前の記録を、提出先・年度ごとに最新のものだけ使い、
      * 年度の古い順に増減を積み上げる（同じ提出先で減少を先に、増加を後に適用する）。
+     * 減少はその提出先の保有だけを消し、増加はその提出先の保有だけを置く。提出先を移って
+     * 移った先の増加だけを出した資産は、移る前の提出先の保有が残り、翌年も減少が出る。
      */
-    private Map<Long, Snapshot> previousHoldings(String tenantId, Long entityId, int reportYear) {
+    private Map<HoldingKey, Snapshot> previousHoldings(String tenantId, Long entityId, int reportYear) {
         List<EltaxAssetExport> exports = exportMapper.selectList(new LambdaQueryWrapper<EltaxAssetExport>()
                 .eq(EltaxAssetExport::getTenantId, tenantId)
                 .eq(EltaxAssetExport::getLegalEntityId, entityId)
@@ -513,7 +573,7 @@ public class GlEltaxAssetService {
         ordered.sort(Comparator.comparing(EltaxAssetExport::getReportYear)
                 .thenComparing(EltaxAssetExport::getSubmissionGroupCode)
                 .thenComparing(EltaxAssetExport::getSubmissionOfficeCode));
-        Map<Long, Snapshot> holdings = new LinkedHashMap<>();
+        Map<HoldingKey, Snapshot> holdings = new LinkedHashMap<>();
         for (EltaxAssetExport e : ordered) {
             List<EltaxAssetExportLine> lines = lineMapper.selectList(
                     new LambdaQueryWrapper<EltaxAssetExportLine>()
@@ -523,21 +583,20 @@ public class GlEltaxAssetService {
                             .orderByAsc(EltaxAssetExportLine::getId));
             for (EltaxAssetExportLine line : lines) {
                 if (line.getChangeType() == EltaxAssetExportLine.CHANGE_DECREASE) {
-                    // 提出先を移った資産は、移った先の増加が移る前の減少より先に読まれることがある。
-                    // その提出先で持っていた写しだけを外す。
-                    Snapshot held = holdings.get(line.getAssetId());
-                    if (held != null && Objects.equals(held.groupCode(), e.getSubmissionGroupCode())
-                            && Objects.equals(held.officeCode(), e.getSubmissionOfficeCode())) {
-                        holdings.remove(line.getAssetId());
-                    }
+                    // その提出先の保有だけを外す。別の提出先の保有（移った先の増加など）は残す。
+                    holdings.remove(new HoldingKey(line.getAssetId(),
+                            e.getSubmissionGroupCode(), e.getSubmissionOfficeCode()));
                 }
             }
             for (EltaxAssetExportLine line : lines) {
                 if (line.getChangeType() == EltaxAssetExportLine.CHANGE_INCREASE) {
-                    holdings.put(line.getAssetId(), new Snapshot(line.getAssetId(), line.getAssetCode(),
-                            line.getAssetName(), line.getDepreciableType(), line.getQuantity(),
-                            line.getAcquisitionDate(), line.getAcquisitionCost(), line.getUsefulLifeYears(),
-                            e.getSubmissionGroupCode(), e.getSubmissionOfficeCode()));
+                    holdings.put(new HoldingKey(line.getAssetId(),
+                                    e.getSubmissionGroupCode(), e.getSubmissionOfficeCode()),
+                            new Snapshot(line.getAssetId(), line.getAssetCode(),
+                                    line.getAssetName(), line.getDepreciableType(), line.getQuantity(),
+                                    line.getAcquisitionDate(), line.getAcquisitionCost(),
+                                    line.getUsefulLifeYears(),
+                                    e.getSubmissionGroupCode(), e.getSubmissionOfficeCode()));
                 }
             }
         }

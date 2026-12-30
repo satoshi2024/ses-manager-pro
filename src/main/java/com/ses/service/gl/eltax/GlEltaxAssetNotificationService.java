@@ -2,7 +2,6 @@ package com.ses.service.gl.eltax;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.constant.NotificationLinks;
-import com.ses.common.util.MessageUtils;
 import com.ses.config.gl.GeneralLedgerProperties;
 import com.ses.entity.SysUser;
 import com.ses.entity.gl.GlFixedAsset;
@@ -10,11 +9,13 @@ import com.ses.mapper.AttendanceScopeMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.gl.GlFixedAssetMapper;
 import com.ses.service.NotificationService;
+import com.ses.service.notification.NotificationMessageText;
 import com.ses.service.security.AuthorizationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.HashSet;
@@ -30,6 +31,8 @@ import java.util.TreeSet;
  * 申告期限（翌年1月31日。土日なら翌営業日）付きで通知する。
  * 件数は受信者の法人スコープ内だけを数える（管理者は tenant 内全法人、
  * マネージャーは所属組織の法人だけ。{@code GlScopeService} と同じ境界）。
+ * 所属の基準日は送信当日（12月1日固定にすると、月中に入った所属が漏れる）。
+ * 題名・本文は生成時の言語で解決せず key 形式で保存し、表示時に訳す。
  * スコープ内に対象が無い人・権限の無い人には通知しない。
  * 同じ年への再実行は通知の dedupe キーで1回に抑える（冪等）。
  * 機能スイッチOFFの間は何もしない（scheduler 側でも判定する二重化）。</p>
@@ -48,6 +51,7 @@ public class GlEltaxAssetNotificationService {
     private final AttendanceScopeMapper attendanceScopeMapper;
     private final AuthorizationService authorizationService;
     private final NotificationService notificationService;
+    private final Clock clock;
 
     /**
      * 指定した年の12月分として通知する（テスト・手動確認から明示的に起動できる）。
@@ -76,38 +80,40 @@ public class GlEltaxAssetNotificationService {
             return 0;
         }
         LocalDate deadline = filingDeadline(decemberYear + 1);
-        String title = MessageUtils.getMessage("gl.eltax.notification.title", String.valueOf(asOf.getYear()));
+        String title = NotificationMessageText.keyForm(
+                "gl.eltax.notification.title", String.valueOf(asOf.getYear()));
         String dedupeKey = "GL_ELTAX_ASSET:" + tenantId + ":" + decemberYear;
-        LocalDate scopeAsOf = LocalDate.of(decemberYear, 12, 1);
+        LocalDate scopeAsOf = LocalDate.now(clock);
         int sent = 0;
         for (SysUser recipient : candidates) {
-            // 管理者は AuthorizationService の短絡許可と同じ扱い。それ以外は
-            // group の deny・割当まで含めた実際の action 判定で確かめる
-            // （役割名だけで送ると、権限を外されたマネージャーへ件数が漏れる）。
-            if (!"管理者".equals(recipient.getRole())
-                    && !authorizationService.isAllowedForActor(tenantId, recipient.getId(),
-                            recipient.getRole(), "general-ledger.view")) {
-                continue;
-            }
-            List<GlFixedAsset> scoped = scopedAssets(recipient, reportable, scopeAsOf);
-            if (scoped.isEmpty()) {
-                continue;
-            }
-            Set<Long> entityIds = new TreeSet<>();
-            scoped.forEach(a -> {
-                if (a.getLegalEntityId() != null) {
-                    entityIds.add(a.getLegalEntityId());
-                }
-            });
-            String message = MessageUtils.getMessage("gl.eltax.notification.message",
-                    asOf, scoped.size(), entityIds.size(), deadline);
             try {
+                // 管理者は AuthorizationService の短絡許可と同じ扱い。それ以外は
+                // group の deny・割当まで含めた実際の action 判定で確かめる
+                // （役割名だけで送ると、権限を外されたマネージャーへ件数が漏れる）。
+                if (!"管理者".equals(recipient.getRole())
+                        && !authorizationService.isAllowedForActor(tenantId, recipient.getId(),
+                                recipient.getRole(), "general-ledger.view")) {
+                    continue;
+                }
+                List<GlFixedAsset> scoped = scopedAssets(recipient, reportable, scopeAsOf);
+                if (scoped.isEmpty()) {
+                    continue;
+                }
+                Set<Long> entityIds = new TreeSet<>();
+                scoped.forEach(a -> {
+                    if (a.getLegalEntityId() != null) {
+                        entityIds.add(a.getLegalEntityId());
+                    }
+                });
+                String message = NotificationMessageText.keyForm("gl.eltax.notification.message",
+                        asOf, scoped.size(), entityIds.size(), deadline);
                 notificationService.publishToUser(recipient.getId(), TYPE, title, message,
                         NotificationLinks.GENERAL_LEDGER_ELTAX, dedupeKey, "general-ledger");
                 sent++;
             } catch (Exception e) {
-                // 1人への失敗で残りの宛先を止めない（次回実行は dedupe で
-                // 送信済みの人には重ねず、この人だけへ再送できる）。
+                // 権限判定・スコープ取得・送信のどれで失敗しても、1人の失敗で
+                // 残りの宛先を止めない（次回実行は dedupe で送信済みの人に
+                // 重ねず、この人だけへ再送できる）。
                 log.error("償却資産申告の12月通知に失敗しました: tenant={} year={} userId={}",
                         tenantId, decemberYear, recipient.getId(), e);
             }

@@ -199,6 +199,119 @@ class GlEltaxAssetH2Test {
     }
 
     @Test
+    void 提出先の移動で移った先だけ出しても翌年に移る前の減少が残る() {
+        GlFixedAsset moved = insert("FA-601", "架空移動棚", "NORMAL", "300000", "13101", "001");
+        service.export(exportRequest(2027, "13101", "001"));
+
+        AssetUpdateRequest move = new AssetUpdateRequest();
+        move.setEltSubmissionGroupCode("13102");
+        move.setEltSubmissionOfficeCode("002");
+        move.setEltSubmissionName("架空提出先13102");
+        move.setEltQuantity(1);
+        service.updateAsset(moved.getId(), move);
+
+        // 移った先の増加だけを出す（移る前の減少はまだ出さない）
+        AssetsView view = service.assets(ENTITY, 2028);
+        assertThat(group(view, "13101").rows()).singleElement()
+                .satisfies(r -> assertThat(r.changeReason()).isEqualTo(3));
+        assertThat(group(view, "13102").rows()).singleElement()
+                .satisfies(r -> assertThat(r.changeType()).isEqualTo(1));
+        service.export(exportRequest(2028, "13102", "002"));
+
+        // 翌年も移る前の減少が残り、移った先は0件
+        AssetsView next = service.assets(ENTITY, 2029);
+        assertThat(group(next, "13101").rows()).singleElement().satisfies(r -> {
+            assertThat(r.assetCode()).isEqualTo("FA-601");
+            assertThat(r.changeType()).isEqualTo(2);
+            assertThat(r.changeReason()).isEqualTo(3);
+            assertThat(r.reasonCode()).isEqualTo("MOVED_OUT");
+        });
+        assertThat(group(next, "13102").rows()).isEmpty();
+
+        // 減少を出せば、さらに翌年は消える
+        service.export(exportRequest(2029, "13101", "001"));
+        assertThat(service.assets(ENTITY, 2030).groups())
+                .allMatch(g -> g.rows().isEmpty());
+    }
+
+    @Test
+    void 当年に出した後に除く移す処分しても元の提出先で0件の修正版を出せる() {
+        GlFixedAsset excluded = insert("FA-701", "架空除く棚", "NORMAL", "300000", "13101", "001");
+        GlFixedAsset moved = insert("FA-702", "架空移す棚", "NORMAL", "300000", "13102", "002");
+        GlFixedAsset disposed = insert("FA-703", "架空処分棚", "NORMAL", "300000", "13103", "003");
+        service.export(exportRequest(2027, "13101", "001"));
+        service.export(exportRequest(2027, "13102", "002"));
+        service.export(exportRequest(2027, "13103", "003"));
+
+        // 出した後に「出さない」へ変える
+        AssetUpdateRequest exclude = new AssetUpdateRequest();
+        exclude.setEltSubmissionGroupCode("13101");
+        exclude.setEltSubmissionOfficeCode("001");
+        exclude.setEltSubmissionName("架空提出先13101");
+        exclude.setEltReportFlag(0);
+        exclude.setEltReportReason("架空の理由");
+        exclude.setEltQuantity(1);
+        service.updateAsset(excluded.getId(), exclude);
+        // 出した後に別の提出先へ移す
+        AssetUpdateRequest move = new AssetUpdateRequest();
+        move.setEltSubmissionGroupCode("13104");
+        move.setEltSubmissionOfficeCode("004");
+        move.setEltSubmissionName("架空提出先13104");
+        move.setEltQuantity(1);
+        service.updateAsset(moved.getId(), move);
+        // 出した後に1月1日より前の処分だったと直す
+        jdbcTemplate.update("UPDATE t_fixed_asset SET disposal_date = '2026-12-31', "
+                + "disposal_type = 'RETIREMENT', status = 'RETIRED' WHERE id = ?", disposed.getId());
+
+        // 元の提出先はどれも組として残り、0件の修正版を出せる
+        AssetsView view = service.assets(ENTITY, 2027);
+        for (String code : List.of("13101", "13102", "13103")) {
+            Group g = group(view, code);
+            assertThat(g.rows()).isEmpty();
+            assertThat(g.exportable()).isTrue();
+            assertThat(g.lastExportId()).isNotNull();
+        }
+        assertThat(group(view, "13104").rows()).singleElement()
+                .satisfies(r -> assertThat(r.changeType()).isEqualTo(1));
+        assertThat(service.export(exportRequest(2027, "13101", "001")).content()).isEmpty();
+        assertThat(service.export(exportRequest(2027, "13102", "002")).content()).isEmpty();
+        assertThat(service.export(exportRequest(2027, "13103", "003")).content()).isEmpty();
+        service.export(exportRequest(2027, "13104", "004"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT line_count FROM t_eltax_asset_export WHERE legal_entity_id = ? "
+                        + "AND submission_group_code = '13101' ORDER BY id DESC LIMIT 1",
+                Integer.class, ENTITY)).isZero();
+
+        // 修正版が当年の最新になったので、翌年に元の提出先の減少は出ない
+        AssetsView next = service.assets(ENTITY, 2028);
+        assertThat(next.groups()).allMatch(g -> g.rows().isEmpty());
+        assertThat(next.groups()).extracting(Group::groupCode).containsExactly("13104");
+    }
+
+    @Test
+    void 当年に0件を出した後に処分へ直すと減少の修正版を出せる() {
+        GlFixedAsset a = insert("FA-801", "架空後処分棚", "NORMAL", "300000", "13101", "001");
+        service.export(exportRequest(2027, "13101", "001"));
+        // 変わっていない年として0件を出す
+        assertThat(service.export(exportRequest(2028, "13101", "001")).content()).isEmpty();
+
+        // その後に前年末の処分だったと直すと、当年の修正版は減少になる
+        jdbcTemplate.update("UPDATE t_fixed_asset SET disposal_date = '2027-12-31', "
+                + "disposal_type = 'RETIREMENT', status = 'RETIRED' WHERE id = ?", a.getId());
+        AssetsView view = service.assets(ENTITY, 2028);
+        assertThat(group(view, "13101").rows()).singleElement().satisfies(r -> {
+            assertThat(r.changeType()).isEqualTo(2);
+            assertThat(r.changeReason()).isEqualTo(2);
+        });
+        var file = service.export(exportRequest(2028, "13101", "001"));
+        assertThat(new String(file.content(), EtaxText.CSV_CHARSET).split("\r\n")).hasSize(1);
+
+        // 減少の修正版が最新になったので、翌年はもう出ない
+        assertThat(service.assets(ENTITY, 2029).groups())
+                .allMatch(g -> g.rows().isEmpty());
+    }
+
+    @Test
     void 名称が全角30文字を超えると直す所を出してfileを作らない() {
         insert("FA-201", "架".repeat(31), "NORMAL", "500000", "13101", "001");
         AssetsView view = service.assets(ENTITY, 2027);
@@ -238,7 +351,13 @@ class GlEltaxAssetH2Test {
         r.setEltReportReason("架空の理由");
         r.setEltQuantity(3);
         r.setEltOwnerCode("OWN9");
+        jdbcTemplate.update("UPDATE t_fixed_asset SET updated_at = '2020-01-01 00:00:00' WHERE id = ?",
+                a.getId());
         var updated = service.updateAsset(a.getId(), r);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT updated_at FROM t_fixed_asset WHERE id = ?",
+                java.sql.Timestamp.class, a.getId()))
+                .isAfter(java.sql.Timestamp.valueOf("2020-01-01 00:00:00"));
         assertThat(updated.quantity()).isEqualTo(3);
         assertThat(updated.ownerCode()).isEqualTo("OWN9");
         assertThat(updated.reason()).isEqualTo("架空の理由");
