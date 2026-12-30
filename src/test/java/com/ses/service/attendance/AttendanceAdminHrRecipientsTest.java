@@ -1,8 +1,12 @@
 package com.ses.service.attendance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -20,6 +24,13 @@ import static org.mockito.Mockito.when;
 
 /** #1534 RT-1508-02: 勤怠お知らせの管理者・HR 宛先解決と HR×月 1 回キャッシュの検証。 */
 class AttendanceAdminHrRecipientsTest {
+
+    /** Springを起動するtestより先に走っても、LambdaQueryWrapperの列名を解決できるようにする。 */
+    @BeforeAll
+    static void initializeTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), SysUser.class);
+    }
 
     private static SysUser user(long id, String role) {
         SysUser user = new SysUser();
