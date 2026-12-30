@@ -386,7 +386,7 @@ class FlywayNf07PrivacyF1MigrationTest {
                                     new org.springframework.core.io.ClassPathResource(script),
                                     java.nio.charset.StandardCharsets.UTF_8));
                 }
-                // V266〜V275 は全文を再実行できないため、catalog への INSERT 文だけを取り出して再実行する
+                // V266〜V275・V298 は全文を再実行できないため、catalog への INSERT 文だけを取り出して再実行する
                 for (String script : List.of(
                         "db/migration/V266__labor_condition_ledger.sql",
                         "db/migration/V267__labor_condition_notice.sql",
@@ -397,7 +397,8 @@ class FlywayNf07PrivacyF1MigrationTest {
                         "db/migration/V272__health_foundation.sql",
                         "db/migration/V273__health_checkup.sql",
                         "db/migration/V274__doctor_interview.sql",
-                        "db/migration/V275__stress_check.sql")) {
+                        "db/migration/V275__stress_check.sql",
+                        "db/migration/V298__gl_etax_detail_forms.sql")) {
                     String sql = new String(new org.springframework.core.io.ClassPathResource(script)
                             .getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                     for (String statement : sql.split(";")) {
@@ -421,9 +422,9 @@ class FlywayNf07PrivacyF1MigrationTest {
 
     /**
      * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件、V262 の派遣の8表（#1210）、
-     * V266〜V275 の22件。V203 の機能の開放の2件は V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
+     * V266〜V275 の22件、V298 の勘定科目内訳明細書の1件（#1578）。V203 の機能の開放の2件は V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
      */
-    private static final long CATALOG_FIXED_ELEMENTS = 67L;
+    private static final long CATALOG_FIXED_ELEMENTS = 68L;
 
     // ---------------------------------------------------------------- helper
 

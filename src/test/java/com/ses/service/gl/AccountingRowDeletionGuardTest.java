@@ -55,6 +55,8 @@ class AccountingRowDeletionGuardTest {
                     "業務の取消に伴う対応づけの解除。明細と仕訳は残る"),
             Map.entry("GlEntryServiceImpl: draftLineMapper.delete x1",
                     "確定の前の下書きの明細の入れ替え"),
+            Map.entry("GlEtaxDetailService: rowMapper.deleteById x1",
+                    "内訳明細書に人が入れた補いの値（論理削除）。帳簿ではない"),
             Map.entry("GlFixedAssetServiceImpl: assetMapper.deleteById x1",
                     "償却・除却の記録が無い資産だけ（論理削除）。マスタ履歴に残る"),
             Map.entry("GlFixedAssetServiceImpl: deferralLineMapper.delete x1",

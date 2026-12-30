@@ -310,6 +310,8 @@ public final class SafeErrorPolicy {
             Map.entry("error.gl.bank.taxCodeNotFound", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.gl.bank.taxDirectionMismatch", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.gl.bank.parseFailed", java.util.List.of(ARG_BANK_PARSE_LIST)),
+            // 会計の資料を廃棄できる日（yyyy-MM-dd）だけ（#1579）
+            Map.entry("error.document.accountingRetention", java.util.List.of(ARG_DATE_RANGE)),
             Map.entry("error.lifecycle.duplicateActiveCaseSameDate", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
             Map.entry("error.lifecycle.resignationRequiredTasks", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.contract.quotationDraftNotReusable",

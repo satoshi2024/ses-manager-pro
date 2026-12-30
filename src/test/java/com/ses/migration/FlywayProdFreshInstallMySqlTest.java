@@ -538,7 +538,7 @@ class FlywayProdFreshInstallMySqlTest {
 
     /**
      * NF07 F1 + PERM（V190 / V191、deploy-runbook §3.4）と F2 catalog seed（V196・V197・V198）の新規導入直後の件数。
-     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定67件と、文書種別ごとに1件。
+     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定68件と、文書種別ごとに1件。
      * 件数は文書種別の数に依存させない。owner・分類・inventory は UNKNOWN）。privacy-admin は1件・未割当、privacy.* の
      * deny は管理者の2group・健康管理2group（V277、#1482）以外の既定4 groupに1件ずつ、role-admin は V241 で許可、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
      * 不変条件に違反する group も0件であること。V197 の2種別は受領（INCOMING）として登録できること。V201 の状態の CHECK が4件あること。
@@ -550,11 +550,11 @@ class FlywayProdFreshInstallMySqlTest {
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table),
                     "NF07 F1表はfresh installで0件であること（法的な値をseedしない）: " + table);
         }
-        assertEquals(67L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+        assertEquals(68L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'"),
-                "catalog は文書以外が固定67件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件と"
+                "catalog は文書以外が固定68件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件と"
                         + "V262 の派遣の8表（#1210）と、V266〜V275 の22件（労働条件2・契約判断2・面談6・"
-                        + "カレンダー3・健康基盤3・健診2・面接指導1・ストレスチェック3。V267 は DOCUMENT のみ）。"
+                        + "カレンダー3・健康基盤3・健診2・面接指導1・ストレスチェック3。V267 は DOCUMENT のみ）と、V298 の GL_ETAX_FORM_ROW 1件。"
                         + "V203 が入れる2件は V211 が消す）");
         // V262（#1210）: 派遣の雇用条件・賃金・記録・説明の8表は provider 未登録・分類 UNKNOWN の構造行
         assertEquals(8L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
@@ -680,8 +680,8 @@ class FlywayProdFreshInstallMySqlTest {
                         + "WHERE trigger_schema = DATABASE() AND event_object_table LIKE 't\\_feature\\_%' "
                         + "AND action_timing = 'BEFORE' ORDER BY event_object_table, CAST(event_manipulation AS CHAR)"),
                 "追記専用の履歴の BEFORE UPDATE・DELETE の trigger");
-        assertEquals(85L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
-                "trigger の総数（deploy-runbook §1.2・§3.4。V283〜V285 の8件、V294 の2件、V295 の2件を含む）");
+        assertEquals(87L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
+                "trigger の総数（deploy-runbook §1.2・§3.4。V283〜V285 の8件、V294 の2件、V295 の2件、V296 の2件を含む）");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.referential_constraints "
                 + "WHERE constraint_schema = DATABASE() AND table_name LIKE 't\\_feature\\_%'"), "機能の開放の表は FK を持たない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "

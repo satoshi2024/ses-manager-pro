@@ -404,6 +404,11 @@ class ComposedMessageKeyCoverageTest {
         // ジョブ状態と照合種別は上の正本読み（JOB_STATUS_LABELS／照合サービスの category）の登録が正本。
 
         // #823: 発行法人プロフィールの帳票種別ごとの既定備考ラベル（ISSUER_FORM_TYPES）
+        registry.put("gl-etax.js|gl.etax.detail.", Entry.domain(
+                com.ses.service.gl.etax.GlEtaxStatementService.DETAIL_TYPES, "GlEtaxStatementService.DETAIL_TYPES（#1577）"));
+        registry.put("gl-etax-details.js|gl.etax.rowStatus.", Entry.domain(
+                Arrays.stream(com.ses.service.gl.etax.HoiBuilder.Status.values()).map(Enum::name)
+                        .collect(java.util.stream.Collectors.toSet()), "HoiBuilder.Status（#1578）"));
         registry.put("issuer-profile.js|issuerProfile.remarks.", Entry.domain(
                 Set.of("INVOICE", "QUOTATION", "SALES_ORDER", "TIMESHEET"),
                 "issuer-profile.js の ISSUER_FORM_TYPES（#823）"));

@@ -553,6 +553,12 @@
                             </a>
                         </li>
                         <li class="nav-item">
+                            <a th:href="@{/general-ledger/etax}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/etax' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-filetype-csv me-2"></i>
+                                <span th:text="#{menu.gl.etax}">電子申告用のファイル</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
                             <a th:href="@{/general-ledger/closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-lock me-2"></i>
                                 <span th:text="#{menu.gl.closing}">月の締め・期確定</span>

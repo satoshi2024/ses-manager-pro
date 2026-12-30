@@ -153,3 +153,20 @@
 | `GET /api/general-ledger/documents`・`/{code}`・`/{code}/pdf` | 書類・調査用出力 → 備え付けの書類 |
 | `GET /api/general-ledger/audit-exports/download` | 同 → ZIPを出力 |
 | `POST /api/general-ledger/audit-exports/archive` | 同 → 保存を作る |
+
+## 11. 段 6 設計追記（V296〜V299、`#1577` / `#1578`）
+
+- **部品**: `service/gl/etax/`。`Hot010Builder` / `HoiBuilder` は DB に依存しない計算で、`Hot010Reader` / `HoiReader` が出来たfileを読み直す。文字の決まり（全角にそろえる・Shift-JISで使えない文字）は `EtaxText` の1か所。直す所は `EtaxIssue.Code` で返し、文言は `gl.etax.issue.<CODE>`（4言語。`Hot010Test` が全コードを確かめる）。
+- **科目の対応**: `m_gl_account.etax_account_code` と `detail_statement_type`（V283の列）を使う。初期値は `GlEtaxDefaults`。変更は `m_gl_master_history` に残る。
+- **内訳明細書の行**: `GlEtaxFormRowMapper.aggregateByPartner` が決算書と同じ条件（期の損益振替とその取消を除く）で、科目・相手先・摘要ごとに合計する。相手の鍵は、番号があれば `科目|ID:番号`、名前だけなら `科目|N:名前`、雑益・雑損失で相手が無ければ `科目|S:摘要のhash`。番号ありと名前だけの同じ相手は1つにする。
+- **人が入れる値**: `t_gl_etax_form_row`。`MANUAL` は人が足した行、`SUPPLEMENT` は帳簿から作る行への補い（鍵は `source_key`）。保存は期の行を `FOR UPDATE` でロックしてから行う。消すのは論理削除。帳簿ではないため追記専用にしない。
+- **確定前**: 途中の決算書と比べて画面に出すが、fileは出せない。出力は、確定した期の、最新の確定版からだけ。
+- **出した記録**: `t_gl_etax_export`（追記専用、trigger 2件）。中身のSHA-256を残す。ZIPは時刻を固定し、同じ中身なら同じSHA-256になる。
+- **外へは送らない**: チェックコーナーとe-Taxソフトでの確認は人が行う。
+
+| 操作 | 対応する画面 |
+|---|---|
+| `GET /api/general-ledger/etax`・`/codes`・`/mapping`、`PUT /mapping/{id}`、`POST /mapping/defaults` | 電子申告用のファイル → 科目の対応 |
+| `GET /api/general-ledger/etax/statements/{id}/check`・`/download` | 同 → 財務諸表 |
+| `GET /api/general-ledger/etax/details/{periodId}`、`POST /rows`、`DELETE /rows/{id}`、`POST /copy-previous` | 同 → 勘定科目内訳明細書 |
+| `GET /api/general-ledger/etax/details/{periodId}/download`・`/checklist/download` | 同 → CSV・ZIP・確認表 |

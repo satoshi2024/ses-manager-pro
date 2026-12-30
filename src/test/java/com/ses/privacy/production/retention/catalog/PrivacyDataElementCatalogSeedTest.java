@@ -138,7 +138,7 @@ class PrivacyDataElementCatalogSeedTest {
         // （V203 の機能の開放の署名の2件は V211 が消す。ENT-FE-C4）
         long fixed = jdbc.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = ? "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'", Long.class, TENANT);
-        assertThat(fixed).isEqualTo(67L); // 上記45件＋V266〜V275 の労働条件・面談・カレンダー・健康の22件
+        assertThat(fixed).isEqualTo(68L); // 上記45件＋V266〜V275 の労働条件・面談・カレンダー・健康の22件＋V298 の勘定科目内訳明細書の1件
         // 配備の手順（RB §3.4 の DBA 立会いの照合 SQL）の件数も seed と同じ（review rb-fe-a1 P2-4。migration を足した時の書き漏れを防ぐ）
         java.util.regex.Matcher runbook = java.util.regex.Pattern.compile(
                 "data_element_id NOT LIKE 'DOCUMENT:%';\\s*--\\s*(\\d+)").matcher(java.nio.file.Files.readString(
@@ -363,7 +363,7 @@ class PrivacyDataElementCatalogSeedTest {
     }
 
     /**
-     * catalog の seed（V196・V198・V225・V262）を再実行する。V266〜V275 は表の作成等を含むため
+     * catalog の seed（V196・V198・V225・V262）を再実行する。V266〜V275 と V298 は表の作成等を含むため
      * 全文は再実行できず、{@code m_pii_data_element} への INSERT 文だけを取り出して実行する
      * （新しい tenant にも労働条件・面談・カレンダー・健康の要素が1回だけ入ることの確認）。
      */
@@ -382,7 +382,8 @@ class PrivacyDataElementCatalogSeedTest {
                 "db/migration/V272__health_foundation.sql",
                 "db/migration/V273__health_checkup.sql",
                 "db/migration/V274__doctor_interview.sql",
-                "db/migration/V275__stress_check.sql")) {
+                "db/migration/V275__stress_check.sql",
+                "db/migration/V298__gl_etax_detail_forms.sql")) {
             String sql = new String(new ClassPathResource(script).getInputStream().readAllBytes(),
                     StandardCharsets.UTF_8);
             for (String statement : sql.split(";")) {

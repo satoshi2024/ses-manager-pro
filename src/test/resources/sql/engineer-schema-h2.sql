@@ -6432,3 +6432,83 @@ CREATE TABLE IF NOT EXISTS t_gl_audit_export (
     exported_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE (tenant_id, finalize_event_id)
 );
+
+-- V296（#1577）: 国税庁の勘定科目コード表と、電子申告用のファイルを出した記録（追記専用）。コード表の行は V297 を使うtestだけが入れる
+CREATE TABLE IF NOT EXISTS m_gl_etax_code (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    table_version   VARCHAR(10)  NOT NULL,
+    industry_code   CHAR(2)      NOT NULL,
+    statement_type  VARCHAR(2)   NOT NULL,
+    code            VARCHAR(20)  NOT NULL,
+    label           VARCHAR(200) NOT NULL,
+    level_no        INT          NOT NULL,
+    title_flag      TINYINT      NOT NULL DEFAULT 0,
+    total_flag      TINYINT      NOT NULL DEFAULT 0,
+    repeat_kind     VARCHAR(10)  NULL,
+    section_name    VARCHAR(100) NOT NULL,
+    sort_no         INT          NOT NULL,
+    UNIQUE (table_version, statement_type, code)
+);
+CREATE TABLE IF NOT EXISTS t_gl_etax_export (
+    id               BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100)  NOT NULL,
+    legal_entity_id  BIGINT        NOT NULL,
+    period_id        BIGINT        NOT NULL,
+    statement_id     BIGINT        NOT NULL,
+    export_kind      VARCHAR(20)   NOT NULL,
+    target_code      VARCHAR(20)   NOT NULL,
+    format_version   VARCHAR(20)   NOT NULL,
+    file_name        VARCHAR(125)  NOT NULL,
+    file_sha256      CHAR(64)      NOT NULL,
+    file_size        BIGINT        NOT NULL,
+    input_json       LONGTEXT      NULL,
+    exported_by      BIGINT        NULL,
+    exported_by_name VARCHAR(100)  NULL,
+    exported_at      DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+
+-- V298（#1578）: 勘定科目内訳明細書の様式と、人が入れる行。様式の行は V299 を使うtestだけが入れる
+CREATE TABLE IF NOT EXISTS m_etax_form (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    form_code       VARCHAR(10)  NOT NULL,
+    form_version    VARCHAR(10)  NOT NULL,
+    effective_from  DATE         NOT NULL,
+    section_code    VARCHAR(10)  NOT NULL,
+    section_name    VARCHAR(100) NOT NULL,
+    column_no       INT          NOT NULL,
+    column_name     VARCHAR(100) NOT NULL,
+    data_type       VARCHAR(20)  NOT NULL,
+    max_length      INT          NOT NULL,
+    required_flag   TINYINT      NOT NULL DEFAULT 0,
+    total_row_flag  TINYINT      NOT NULL DEFAULT 0,
+    allowed_values  VARCHAR(1000) NULL,
+    UNIQUE (form_code, form_version, section_code, column_no)
+);
+CREATE TABLE IF NOT EXISTS t_gl_etax_form_row (
+    id              BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id       VARCHAR(100) NOT NULL,
+    legal_entity_id BIGINT       NOT NULL,
+    period_id       BIGINT       NOT NULL,
+    form_code       VARCHAR(10)  NOT NULL,
+    section_code    VARCHAR(10)  NOT NULL,
+    row_kind        VARCHAR(20)  NOT NULL,
+    source_key      VARCHAR(300) NULL,
+    values_json     LONGTEXT     NOT NULL,
+    always_list     TINYINT      NOT NULL DEFAULT 0,
+    route_section   VARCHAR(10)  NULL,
+    created_by      BIGINT       NULL,
+    created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_by      BIGINT       NULL,
+    updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version         INT          NOT NULL DEFAULT 0,
+    deleted_flag    TINYINT      NOT NULL DEFAULT 0,
+    CONSTRAINT chk_gl_etax_form_row_kind CHECK ((row_kind = 'MANUAL' AND source_key IS NULL)
+        OR (row_kind = 'SUPPLEMENT' AND source_key IS NOT NULL))
+);
+
+INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
+                                subject_attribution, inventory_ref)
+SELECT t.tenant_id, 'GL_ETAX_FORM_ROW', 'DB_COLUMN', 't_gl_etax_form_row', NULL, 'UNKNOWN', 'pii-inventory.md#DB-193'
+FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
+                  WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_ETAX_FORM_ROW');
