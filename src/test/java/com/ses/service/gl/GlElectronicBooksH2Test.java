@@ -91,6 +91,8 @@ class GlElectronicBooksH2Test {
     @BeforeEach
     void setUp() {
         TenantTestSecurity.bindAs(1L, "調査担当", "default", "管理者");
+        // 管理者の法人は全組織から一意に決まる。他のtestが共有H2へ残した法人をこのtransaction内だけ隠す
+        jdbcTemplate.update("UPDATE m_organization_unit SET deleted_flag = 1 WHERE legal_entity_id <> ?", ENTITY);
         jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
                 + "VALUES (?, 'GL-9501', '架空電帳法人', '法人', '2020-01-01', '有効', 0)", ENTITY);
         SettingSaveRequest setting = new SettingSaveRequest();
