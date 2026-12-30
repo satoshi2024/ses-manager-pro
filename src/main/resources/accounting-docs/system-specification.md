@@ -25,7 +25,7 @@
 | `t_gl_etax_export` | 電子申告用のファイルを出した記録 | できない |
 | `t_eltax_asset_export`・`t_eltax_asset_export_line` | 償却資産の種類別明細書のCSVを出した記録と増減行の写し | できない |
 
-「できない」表は、アプリケーションとデータベースのtriggerの両方で、変更と削除を断ります。全ての列の定義は `src/main/resources/db/migration/` の V283 から V300 にあります。
+「できない」表は、アプリケーションとデータベースのtriggerの両方で、変更と削除を断ります。全ての列の定義は `src/main/resources/db/migration/` の V283 から V301 にあります。
 
 ## 2. 仕訳が持つ項目
 

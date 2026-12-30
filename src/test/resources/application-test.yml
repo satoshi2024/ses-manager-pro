@@ -157,7 +157,7 @@ spring:
         - classpath:sql/schema-health-h2.sql
         # V277（#1482）: 健康管理の指名groupから不要な privacy.* の拒否行を外す
         - classpath:db/migration/V277__health_groups_remove_privacy_deny.sql
-        # V283〜V291・V293〜V296・V298・V300（#1566〜#1569/#1570〜#1572/#1573/#1574/#1575/#1576〜#1580）: 自社向け会計帳簿（H2互換スキーマ・税区分・menu・gl-viewer権限・freee比較・銀行明細CSV）
+        # V283〜V291・V293〜V296・V298・V300・V301（#1566〜#1569/#1570〜#1572/#1573/#1574/#1575/#1576〜#1580）: 自社向け会計帳簿（H2互換スキーマ・税区分・menu・gl-viewer権限・freee比較・銀行明細CSV）
         - classpath:sql/schema-general-ledger-h2.sql
         # V292（#1599）: 顧客の登録者
         - classpath:sql/schema-customer-created-by-h2.sql

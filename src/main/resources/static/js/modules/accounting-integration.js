@@ -585,8 +585,10 @@ window.AccountingIntegration = (function () {
                             j.status === 'FAILED' ? `<span class="badge bg-danger">${escapeHtml(jobStatusLabel(j.status))}</span>` :
                                 j.status === 'CANCELLED' ? `<span class="badge bg-secondary">${escapeHtml(jobStatusLabel(j.status))}</span>` :
                                     `<span class="badge bg-primary">${escapeHtml(jobStatusLabel(j.status || 'PENDING'))}</span>`;
-                // SESで入金消込を取り消したが、freeeに消込が残っている（可能性がある）反映ジョブ。freeeで手動の取消が必要
-                if (j.errorCode === 'DEPOSIT_RECONCILE_ACTION_REQUIRED') {
+                // SESで入金消込を取り消したが、freeeに消込が残っている（可能性がある）反映ジョブ。freeeで手動の取消が必要。
+                // 送信中取消で補償取消を登録できずfreeeに取引が残ったジョブも同じ要対応として示す
+                if (j.errorCode === 'DEPOSIT_RECONCILE_ACTION_REQUIRED'
+                        || j.errorCode === 'COMPENSATION_CANCEL_NOT_QUEUED') {
                     statusBadge += ` <span class="badge bg-warning text-dark">${escapeHtml(t('actionRequired'))}</span>`;
                 }
 

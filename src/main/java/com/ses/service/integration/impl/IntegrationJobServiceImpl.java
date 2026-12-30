@@ -9,6 +9,8 @@ import com.ses.entity.IntegrationJob;
 import com.ses.entity.IntegrationJobEvent;
 import com.ses.mapper.IntegrationJobEventMapper;
 import com.ses.mapper.IntegrationJobMapper;
+import com.ses.service.gl.GlLedgerSwitchService;
+import com.ses.service.integration.FreeeAccountingJobTypes;
 import com.ses.service.integration.IntegrationJobService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +36,35 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
 
     private final IntegrationJobEventMapper jobEventMapper;
 
+    /**
+     * 自社帳簿への切り替え状態（#1574 段8）。既存テストslice互換のため任意注入で、
+     * 未配線の間は送信停止守衛を通さない（切り替え機能そのものが無い環境では
+     * 切り替え済み法人も存在しない）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GlLedgerSwitchService glLedgerSwitchService;
+
+    /**
+     * 切り替え済み法人の freee会計送信ジョブを新規に作らせない（#1574 段8）。
+     *
+     * <p>法人IDが無い会計ジョブはここでは止めない。作成経路は
+     * {@code AccountingJobLegalEntityResolver} が法人を刻んでから呼ぶため通常は
+     * 必ず法人を持ち、法人なしの行は Worker が {@code SCOPE_MISSING} で
+     * fail-closed に失敗させる（freee へは決して送られない）。切り替え判定の
+     * 対象法人を特定できない行をここで一律に拒否すると、法人なしジョブの
+     * 既存の終端（SCOPE_MISSING として一覧に残る）まで変えてしまう。</p>
+     */
+    private void assertFreeeSendNotStopped(String jobType, String tenantId, Long legalEntityId) {
+        if (glLedgerSwitchService == null || legalEntityId == null
+                || !FreeeAccountingJobTypes.isFreeeAccountingJobType(jobType)) {
+            return;
+        }
+        String effectiveTenantId = (tenantId != null && !tenantId.isBlank()) ? tenantId : "default";
+        if (glLedgerSwitchService.isSwitched(effectiveTenantId, legalEntityId)) {
+            throw BusinessException.of(409, FreeeAccountingJobTypes.STOPPED_MESSAGE_KEY);
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public IntegrationJob createJob(Long connectionId, String jobType, String targetType, Long targetId,
@@ -55,6 +86,12 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
                     existing.getId(), safeCorrelation());
             return existing;
         }
+
+        // #1574 段8: 切り替え済み法人のfreee会計送信は新規登録を拒否する。
+        // 既存ジョブへの統合（上のreturn）は止めない。切り替え前に登録された
+        // 未実行ジョブはWorker側の再確認で取消され、経費の自動連携も
+        // 「取消済み＝終端」として正しく終わる。
+        assertFreeeSendNotStopped(jobType, tenantId, legalEntityId);
 
         IntegrationJob job = IntegrationJob.builder()
                 .connectionId(connectionId)
@@ -299,6 +336,21 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public boolean markCancelledActionRequired(Long jobId, String errorCode, String safeMessage) {
+        if (jobId == null) {
+            return false;
+        }
+        String safe = SafeErrorPolicy.safeJobMessage(errorCode, safeMessage);
+        int updated = baseMapper.markCancelledActionRequired(jobId, SafeErrorPolicy.safeErrorCode(errorCode), safe);
+        if (updated == 0) {
+            return false;
+        }
+        recordEvent(jobId, "CANCELLED", "ACTION_REQUIRED", safe);
+        return true;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resetForManualRetry(Long jobId) {
         IntegrationJob job = getById(jobId);
         if (job == null) {
@@ -307,6 +359,9 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
         if (!"RETRYABLE".equals(job.getStatus()) && !"FAILED".equals(job.getStatus())) {
             throw new BusinessException(400, "再試行可能なステータス(RETRYABLE / FAILED)ではありません (現在: " + job.getStatus() + ")");
         }
+        // #1574 段8: 手動再試行も送信の再開であるため、切り替え済み法人の
+        // freee会計ジョブは再実行待ちへ戻さない（戻してもWorkerが取消するだけ）。
+        assertFreeeSendNotStopped(job.getJobType(), job.getTenantId(), job.getLegalEntityId());
 
         String fromStatus = job.getStatus();
         int updated = baseMapper.transitionToManualRetry(jobId, job.getVersion());

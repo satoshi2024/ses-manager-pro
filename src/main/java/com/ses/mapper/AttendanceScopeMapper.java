@@ -78,7 +78,12 @@ public interface AttendanceScopeMapper {
     List<Long> selectEngineerIdsByLegalEntityIds(@Param("legalEntityIds") List<Long> legalEntityIds,
                                                  @Param("asOf") LocalDate asOf);
 
-    /** 全法人IDの列挙（管理者のpullで全法人のcursorを対象にするため）。 */
+    /**
+     * 全法人IDの列挙（管理者のpullで全法人のcursorを対象にするため）。
+     * m_organization_unit.tenant_id は nullable BIGINT の将来列で、文字列tenant
+     * （'default'等）とは比較できない（MySQLでは0件、H2では型エラーになる）。
+     * 法人列挙はtenantで絞らずこの形を正とし、GlScopeService等と揃える。
+     */
     @Select("""
             SELECT DISTINCT legal_entity_id
             FROM m_organization_unit

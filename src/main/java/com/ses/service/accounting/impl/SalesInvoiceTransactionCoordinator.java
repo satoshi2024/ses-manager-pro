@@ -16,6 +16,9 @@ import java.security.MessageDigest;
  * 売上請求ジョブの外部呼出結果をDBトランザクション内で原子反映するコーディネーター。
  * in-flight 取消時の CANCELLED_EXTERNALLY_CREATED イベント記録と補償ジョブ作成を同一 Tx で実行し、
  * 補償ジョブ登録例外時には全ロールバックを保証する (R1-P1-02)。
+ * ただし切り替え済み法人の送信停止（409）だけは例外で、補償取消を登録できない代わりに
+ * 「freeeに取引が残った」要対応の印を元ジョブへ残して確定する（PR #1622 review 低2）。
+ * ロールバックすると記録まで消え、freeeに残った取引がログでしか分からなくなるためである。
  */
 @Slf4j
 @Component
@@ -30,6 +33,20 @@ public class SalesInvoiceTransactionCoordinator {
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.accounting.SalesInvoiceIntegrationService>
             salesInvoiceIntegration;
 
+    /** 補償取消を登録できずfreeeに取引が残った要対応の理由コード。 */
+    static final String COMPENSATION_CANCEL_NOT_QUEUED = "COMPENSATION_CANCEL_NOT_QUEUED";
+
+    /** 要対応の案内文言キー（文言はmessages側で用意する）。 */
+    static final String COMPENSATION_CANCEL_NOT_QUEUED_MESSAGE = "accounting.compensationCancel.notQueued";
+
+    /**
+     * 補償ジョブ登録を savepoint（NESTED）で実行するための自プロキシ。
+     * 登録が409で失敗しても外側のTxを rollback-only にせず、要対応の記録を確定できるようにする。
+     * テストslice等で未配線なら直接呼ぶ（その場合は従来どおり例外で全ロールバック）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<SalesInvoiceTransactionCoordinator> selfProvider;
+
     @Transactional(rollbackFor = Exception.class)
     public void handleSalesInvoiceResult(Long jobId, IntegrationJob job, IntegrationConnection conn, CanonicalDealResult result) {
         IntegrationJob currentJob = jobService.getById(jobId);
@@ -42,14 +59,32 @@ public class SalesInvoiceTransactionCoordinator {
                 jobService.recordJobEvent(jobId, "CANCELLED_EXTERNALLY_CREATED",
                         "外部取引(dealId=" + result.getExternalId() + ")が作成されましたがジョブは通信中にキャンセルされました", "CANCELLED_EXTERNALLY_CREATED");
 
-                String compIdempotencyKey = "COMPENSATE_CANCEL:" + job.getTargetId() + ":" + result.getExternalId();
                 String compPayload = "{\"invoiceId\":" + job.getTargetId() + ",\"externalDealId\":\"" + result.getExternalId() + "\",\"reason\":\"IN_FLIGHT_CANCEL_COMPENSATION\"}";
                 String compHash = calculateSha256(compPayload);
-
-                jobService.createJob(
-                        conn.getId(), "SALES_INVOICE_CANCEL", "INVOICE", job.getTargetId(), compIdempotencyKey, compHash,
-                        // NF09: 補償取消は元ジョブと同じ法人で実行する（接続の法人は全社共通ではNULL）
-                        compPayload, conn.getTenantId(), job.getLegalEntityId(), job.getOrganizationId());
+                try {
+                    SalesInvoiceTransactionCoordinator self =
+                            selfProvider == null ? null : selfProvider.getIfAvailable();
+                    if (self != null) {
+                        self.createCompensationCancelJob(job, conn, result.getExternalId(), compPayload, compHash);
+                    } else {
+                        createCompensationCancelJob(job, conn, result.getExternalId(), compPayload, compHash);
+                    }
+                } catch (com.ses.common.exception.BusinessException e) {
+                    if (e.getCode() != 409
+                            || !com.ses.service.integration.FreeeAccountingJobTypes.STOPPED_MESSAGE_KEY
+                                    .equals(e.getMessageKey())) {
+                        throw e;
+                    }
+                    // 切り替え済み法人では補償取消（freee取引の削除）も送信停止で登録できない。
+                    // freeeに取引が残ったことを元ジョブの記録（取引ID・要対応の印・イベント）に残して確定する。
+                    // ログだけにすると、freeeの画面でどの取引（取引ID）を消すべきか画面から辿れない。
+                    log.warn("補償取消ジョブを登録できませんでした（切り替え済み法人の送信停止）。freeeに取引が残っています（要対応）: jobId={} dealId={} error_code={}",
+                            jobId, result.getExternalId(), COMPENSATION_CANCEL_NOT_QUEUED);
+                    jobService.recordProviderMetadata(jobId, result.getExternalId(),
+                            result.getProviderRequestId(), null);
+                    jobService.markCancelledActionRequired(jobId, COMPENSATION_CANCEL_NOT_QUEUED,
+                            COMPENSATION_CANCEL_NOT_QUEUED_MESSAGE);
+                }
             } else {
                 if (result.isAdoptedExisting()) {
                     // 新しく作成せずfreeeに既にあった取引を採用した（再試行・タイムアウト後の照合）。新規作成と区別して残す
@@ -70,6 +105,30 @@ public class SalesInvoiceTransactionCoordinator {
     }
 
     /**
+     * 補償取消ジョブを savepoint（NESTED）で登録する。登録の失敗で外側のTx（イベント記録・要対応の印）まで
+     * 巻き戻さないためである。既存の補償取消ジョブがCANCELLED（切り替え中の送信停止等）なら閉じた世代として
+     * 次の世代キーで登録し直す（同じキーのまま返すと取消が実行されない。売上取消ジョブと同じ型）。
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED,
+            rollbackFor = Exception.class)
+    public IntegrationJob createCompensationCancelJob(IntegrationJob job, IntegrationConnection conn,
+                                                      String externalDealId, String compPayload, String compHash) {
+        String baseKey = "COMPENSATE_CANCEL:" + job.getTargetId() + ":" + externalDealId;
+        String key = baseKey;
+        for (int generation = 0; generation < 1000; generation++) {
+            key = generation == 0 ? baseKey : baseKey + ":g" + generation;
+            IntegrationJob existing = jobService.getByIdempotencyKey(key);
+            if (existing == null || !"CANCELLED".equals(existing.getStatus())) {
+                break;
+            }
+        }
+        return jobService.createJob(
+                conn.getId(), "SALES_INVOICE_CANCEL", "INVOICE", job.getTargetId(), key, compHash,
+                // NF09: 補償取消は元ジョブと同じ法人で実行する（接続の法人は全社共通ではNULL）
+                compPayload, conn.getTenantId(), job.getLegalEntityId(), job.getOrganizationId());
+    }
+
+    /**
      * 請求書の取引が作成できたら、その請求書へ既に消込済みの入金明細をfreeeの消込へ反映する（消込が送信より先だと、
      * 消込の時点では反映先の取引が無く登録されないため）。登録は savepoint（NESTED）で行い、失敗しても送信成功の記録は残す。
      */
@@ -84,6 +143,17 @@ public class SalesInvoiceTransactionCoordinator {
         }
         try {
             sync.enqueueDepositReconcilesForInvoice(job.getTargetId());
+        } catch (com.ses.common.exception.BusinessException e) {
+            if (e.getCode() == 409
+                    && com.ses.service.integration.FreeeAccountingJobTypes.STOPPED_MESSAGE_KEY
+                            .equals(e.getMessageKey())) {
+                // 切り替え済み法人の送信停止は失敗ではない（freeeへ反映しないのが正しい終端）
+                log.info("切り替え済み法人の送信停止のため、送信後の入金消込の反映を行いません: invoiceId={}",
+                        job.getTargetId());
+            } else {
+                log.warn("送信後の入金消込の反映ジョブを登録できませんでした（送信成功は記録済み）: invoiceId={} error_code=DEPOSIT_RECONCILE_ENQUEUE_FAILED exceptionClass={}",
+                        job.getTargetId(), e.getClass().getSimpleName());
+            }
         } catch (RuntimeException e) {
             log.warn("送信後の入金消込の反映ジョブを登録できませんでした（送信成功は記録済み）: invoiceId={} error_code=DEPOSIT_RECONCILE_ENQUEUE_FAILED exceptionClass={}",
                     job.getTargetId(), e.getClass().getSimpleName());

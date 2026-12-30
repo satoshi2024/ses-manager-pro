@@ -119,6 +119,18 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
                                     @Param("reason") String reason);
 
     /**
+     * 取消済みのジョブへ要対応の印（理由コード・安全メッセージ）を付ける。状態は CANCELLED のまま変えない。
+     * 送信中に取消されたが外部取引が作成され、補償取消も登録できなかった場合に使う（PR #1622 review 低2）。
+     */
+    @Update("UPDATE t_integration_job " +
+            "SET error_code = #{errorCode}, error_category = 'BUSINESS', error_message_safe = #{reason}, " +
+            "    version = version + 1, updated_at = NOW() " +
+            "WHERE id = #{id} AND status = 'CANCELLED' AND deleted_flag = 0")
+    int markCancelledActionRequired(@Param("id") Long id,
+                                    @Param("errorCode") String errorCode,
+                                    @Param("reason") String reason);
+
+    /**
      * PENDING, RETRYABLE, または RUNNING から CANCELLED へのバージョン CAS 遷移。
      */
     @Update("UPDATE t_integration_job " +

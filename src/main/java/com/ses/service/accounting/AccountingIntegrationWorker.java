@@ -4,6 +4,8 @@ import com.ses.entity.IntegrationJob;
 import com.ses.common.audit.ExecutionActorContext;
 import com.ses.common.util.CorrelationContext;
 import com.ses.common.util.LogRedaction;
+import com.ses.service.gl.GlLedgerSwitchService;
+import com.ses.service.integration.FreeeAccountingJobTypes;
 import com.ses.service.integration.IntegrationJobService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +41,13 @@ public class AccountingIntegrationWorker {
     private final SalesInvoiceIntegrationService salesInvoiceIntegrationService;
     private final PurchaseExpensePaymentIntegrationService purchaseIntegrationService;
     private final AccountingTimezoneResolver timezoneResolver;
+
+    /**
+     * 自社帳簿への切り替え状態（#1574 段8）。既存テストslice互換のため任意注入で、
+     * 未配線の間は送信停止の再確認を通さない。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GlLedgerSwitchService glLedgerSwitchService;
 
     /**
      * due job (PENDING/RETRYABLE かつ next_retry_at <= now) を最大10件 claim して dispatch する。
@@ -144,6 +153,21 @@ public class AccountingIntegrationWorker {
             if (job != null && job.getId() != null) {
                 jobService.markFailed(job.getId(), "SCOPE_MISSING", "error.tenant.contextRequired");
             }
+            return;
+        }
+        // #1574 段8: 切り替え前に登録された未実行のfreee会計ジョブを、切り替え後に
+        // 送出しない。claim前に理由付きで取消する（FAILEDではなくCANCELLED:
+        // 送信の失敗ではなく、正式な帳簿が移ったことによる意図的な停止のため。
+        // 経費の自動連携は取消済みを終端として扱い、作り直さない）。
+        // stale RUNNINGの回収でRETRYABLEへ戻ったジョブも、ここで同じ扱いになる。
+        if (glLedgerSwitchService != null
+                && FreeeAccountingJobTypes.isFreeeAccountingJobType(job.getJobType())
+                && glLedgerSwitchService.isSwitched(job.getTenantId(), job.getLegalEntityId())) {
+            boolean cancelled = jobService.cancelBySystem(job,
+                    FreeeAccountingJobTypes.STOPPED_ERROR_CODE,
+                    FreeeAccountingJobTypes.STOPPED_MESSAGE_KEY);
+            log.info("切り替え済み法人のfreee会計ジョブを送信せず取消: jobId={} jobType={} cancelled={}",
+                    job.getId(), job.getJobType(), cancelled);
             return;
         }
         AccountingTenantContextHolder.runWithTenant(

@@ -413,6 +413,9 @@ class ComposedMessageKeyCoverageTest {
         registry.put("gl-etax-details.js|gl.etax.rowStatus.", Entry.domain(
                 Arrays.stream(com.ses.service.gl.etax.HoiBuilder.Status.values()).map(Enum::name)
                         .collect(java.util.stream.Collectors.toSet()), "HoiBuilder.Status（#1578）"));
+        registry.put("gl-switch.js|gl.switch.status.", Entry.domain(
+                Set.of("PREPARING", "SWITCHED", "REVERTED", "NOT_SWITCHED"),
+                "GlLedgerSwitchService の切り替え状態（#1574 段8。NOT_SWITCHED は画面側の既定値）"));
         registry.put("issuer-profile.js|issuerProfile.remarks.", Entry.domain(
                 Set.of("INVOICE", "QUOTATION", "SALES_ORDER", "TIMESHEET"),
                 "issuer-profile.js の ISSUER_FORM_TYPES（#823）"));

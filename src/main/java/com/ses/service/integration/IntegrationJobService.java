@@ -78,6 +78,15 @@ public interface IntegrationJobService extends IService<IntegrationJob> {
     boolean markActionRequired(Long jobId, String errorCode, String safeMessage);
 
     /**
+     * 取消済みのジョブに要対応の印を付ける（状態は CANCELLED のまま。理由をエラーコード・安全メッセージと
+     * 状態遷移イベント ACTION_REQUIRED に残す）。取消済みでなければ何もしない。
+     * 送信中に取消されたが外部取引が残り、補償取消も登録できなかった場合に使う。
+     *
+     * @return 印を付けたとき true
+     */
+    boolean markCancelledActionRequired(Long jobId, String errorCode, String safeMessage);
+
+    /**
      * 失敗/再試行可能ジョブを手動で再実行待ち（PENDING）に戻す。
      */
     void resetForManualRetry(Long jobId);

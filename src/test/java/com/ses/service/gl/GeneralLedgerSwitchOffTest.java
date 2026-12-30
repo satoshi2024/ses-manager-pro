@@ -90,6 +90,28 @@ class GeneralLedgerSwitchOffTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"version\":0}"))
                 .andExpect(status().isNotFound());
+        // 段8（#1574切り替え部分）の入口: 確認表の取得・チェック・切り替え・戻し
+        mockMvc.perform(get("/api/general-ledger/switch?legalEntityId=1&periodId=1")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/general-ledger/switch/checks")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"legalEntityId\":1,\"periodId\":1,\"itemKey\":\"ARCHIVE_JOURNAL\",\"done\":true}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/general-ledger/switch/execute")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"legalEntityId\":1,\"periodId\":1}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/general-ledger/switch/revert")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"legalEntityId\":1,\"periodId\":1,\"reason\":\"x\"}"))
+                .andExpect(status().isNotFound());
         mockMvc.perform(put("/api/general-ledger/etax/assets/1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal))
                         .with(SecurityMockMvcRequestPostProcessors.csrf())

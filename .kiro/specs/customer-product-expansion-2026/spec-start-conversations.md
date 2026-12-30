@@ -30,7 +30,7 @@ S03〜S17は `test-execution-policy-s03-s17.md` を必須適用する。通常Ta
 - T005: F4. 認証・platform管理・停止
 - T006: F5. ファイル・export・backup
 - T007: M. 全回帰と容量確認
-- T001は完了済み。再実行、再勾選、再Reviewしない。
+- T001は完了済み。再実行、再チェック、再Reviewしない。
 
 【開始条件】
 - Wave: Wave 0
