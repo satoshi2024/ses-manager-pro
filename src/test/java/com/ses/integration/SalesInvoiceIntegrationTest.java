@@ -97,6 +97,8 @@ class SalesInvoiceIntegrationTest {
                     + "(SELECT id FROM t_integration_job WHERE connection_id = ?)", connection.getId());
             jdbcTemplate.update("DELETE FROM t_integration_job WHERE connection_id = ?", connection.getId());
             jdbcTemplate.update("DELETE FROM m_external_mapping WHERE connection_id = ?", connection.getId());
+            // 架空の token を持つ接続を残すと、「未接続」を前提にする後のテストが本物の freee へ通信しようとする（#1624）
+            jdbcTemplate.update("DELETE FROM m_integration_connection WHERE id = ?", connection.getId());
         }
     }
 
