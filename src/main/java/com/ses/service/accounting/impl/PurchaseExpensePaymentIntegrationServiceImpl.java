@@ -89,13 +89,51 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
     }
 
     /**
-     * BP仕入の税区分マッピングは課税仕入10%用しか無いため、解決した税率が10%でない
-     * BP支払（非課税・8%等）をそのまま送ると金額と税区分が食い違う。静かに10%で
-     * 送らず、送信前に止める（#1565）。
+     * BP仕入に使う税区分マッピングの種別（内部キーも同じ）。税率と控除割合で決める（#1610）。
+     * 対応する種別が無い組み合わせは null を返し、金額と税区分が食い違ったまま送らない（#1565）。
+     *
+     * <p>登録の有無も控除割合も記録が無い行（会計帳簿OFF・古い行）は未登録と決めつけず、
+     * 従来どおり全額控除の10%にする。未登録と記録があるのに控除割合が無い行は、割合を推測せず止める。</p>
      */
-    private boolean isSupportedPurchaseTaxRate(BpPayment bpPayment) {
-        BigDecimal rate = bpAmounts().resolve(bpPayment).taxRate();
-        return rate != null && rate.compareTo(new BigDecimal("0.10")) == 0;
+    static String purchaseTaxMappingType(BpPayment bpPayment, BigDecimal rate) {
+        if (rate == null) {
+            return null;
+        }
+        if (rate.signum() == 0) {
+            return "TAX_PURCHASE_0";
+        }
+        BigDecimal ratio = bpPayment.getDeductibleRatio();
+        if (ratio == null && Integer.valueOf(0).equals(bpPayment.getInvoiceRegisteredFlag())) {
+            return null;
+        }
+        boolean full = ratio == null || ratio.compareTo(BigDecimal.ONE) == 0;
+        if (rate.compareTo(new BigDecimal("0.08")) == 0) {
+            return full ? "TAX_PURCHASE_8" : null;
+        }
+        if (rate.compareTo(new BigDecimal("0.10")) != 0) {
+            return null;
+        }
+        if (full) {
+            return DEFAULT_PURCHASE_TAX;
+        }
+        for (int percent : new int[]{80, 70, 50, 30}) {
+            if (ratio.compareTo(BigDecimal.valueOf(percent, 2)) == 0) {
+                return DEFAULT_PURCHASE_TAX + "_T" + percent;
+            }
+        }
+        return null;
+    }
+
+    private static final String DEFAULT_PURCHASE_TAX = "TAX_PURCHASE_10";
+
+    private String purchaseTaxMappingType(BpPayment bpPayment) {
+        return purchaseTaxMappingType(bpPayment, bpAmounts().resolve(bpPayment).taxRate());
+    }
+
+    /** ジョブへ残す種別。10%の全額控除は従来のジョブと同じ内容（ハッシュ）になるよう null にする。 */
+    private String nonDefaultPurchaseTax(BpPayment bpPayment) {
+        String type = purchaseTaxMappingType(bpPayment);
+        return DEFAULT_PURCHASE_TAX.equals(type) ? null : type;
     }
 
     /**
@@ -108,7 +146,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         if (!isSendableBpStatus(bpPayment.getStatus())) {
             blockers.add("error.accounting.bpPaymentNotSendable");
         }
-        if (!isSupportedPurchaseTaxRate(bpPayment)) {
+        if (purchaseTaxMappingType(bpPayment) == null) {
             blockers.add("error.accounting.bpTaxRateUnsupported");
         }
         if (com.ses.service.accounting.BpPurchaseAmountResolver.isInvoiceTaxUnconfirmed(bpPayment)) {
@@ -185,6 +223,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 || !amountEquals(canonical.getTaxAmount(), amounts.taxAmount())
                 || !amountEquals(canonical.getAmount(), amounts.taxInclusiveAmount())
                 || !amountEquals(canonical.getTaxRate(), amounts.taxRate())
+                || !java.util.Objects.equals(canonical.getTaxMappingType(), nonDefaultPurchaseTax(current))
                 || !vatEquals(canonical.getVat(), vatToSend(canonical.getTaxCode(), amounts.taxAmount()));
     }
 
@@ -219,11 +258,14 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
     }
 
     /** BP仕入送信に必要なマッピング（種別, 内部キー）。送信ガードとプレビューで同じ定義を使う。 */
-    private static List<String[]> requiredPurchaseMappings(BpPayment bpPayment) {
+    private List<String[]> requiredPurchaseMappings(BpPayment bpPayment) {
+        // 対応する種別が無い行はblockerで止まる。プレビューの表示だけ従来の種別にする
+        String type = purchaseTaxMappingType(bpPayment);
+        String tax = type != null ? type : DEFAULT_PURCHASE_TAX;
         return List.of(
                 new String[]{"BP_PARTNER", bpCompanyCode(bpPayment)},
                 new String[]{"ACCOUNT_PURCHASE", "PURCHASE_DEFAULT"},
-                new String[]{"TAX_PURCHASE_10", "TAX_PURCHASE_10"});
+                new String[]{tax, tax});
     }
 
     /** 要員経費送信に必要なマッピング。要員はfreee取引先として送らないため取引先マッピングは不要。 */
@@ -368,7 +410,8 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         String bpCompanyCode = bpCompanyCode(bpPayment);
         ExternalMapping partnerMapping = mappingService.getMapping(connectionId, "BP_PARTNER", bpCompanyCode);
         ExternalMapping purchaseAccount = mappingService.getMapping(connectionId, "ACCOUNT_PURCHASE", "PURCHASE_DEFAULT");
-        ExternalMapping taxMapping = mappingService.getMapping(connectionId, "TAX_PURCHASE_10", "TAX_PURCHASE_10");
+        String taxType = purchaseTaxMappingType(bpPayment);
+        ExternalMapping taxMapping = taxType != null ? mappingService.getMapping(connectionId, taxType, taxType) : null;
         String taxCode = taxMapping != null ? taxMapping.getExternalId() : null;
         var amounts = bpAmounts().resolve(bpPayment);
         return CanonicalPurchaseDeal.builder()
@@ -385,6 +428,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 .vat(vatToSend(taxCode, amounts.taxAmount()))
                 .taxRate(amounts.taxRate())
                 .accountItemCode(purchaseAccount != null ? purchaseAccount.getExternalId() : null)
+                .taxMappingType(nonDefaultPurchaseTax(bpPayment))
                 .taxCode(taxCode)
                 .remarks(bpPayment.getRemarks() != null ? bpPayment.getRemarks() : "BP外注費: " + bpPayment.getId())
                 .build();
