@@ -764,7 +764,8 @@ class GeneralLedgerMySqlTest {
     void stage6_電子申告の出した記録は変えられず内訳明細書の行を帳簿から作り値を保存できる() {
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT form_code) FROM m_etax_form", Integer.class)).isEqualTo(9);
         Long periodId = foundationService.listPeriods(ENTITY_ID).get(0).getId();
-        entryService.postDirect(req(LocalDate.of(2026, 9, 1), "架空の入金", "700000"));
+        // 7〜9月は別の試験が締めと解除を競わせ、結果で締まることがある。どの試験も締めない3月に入れる
+        entryService.postDirect(req(LocalDate.of(2026, 3, 1), "架空の入金", "700000"));
 
         var view = etaxDetailService.view(periodId);
         assertThat(view.forms()).hasSize(9);

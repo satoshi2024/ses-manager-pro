@@ -17,3 +17,4 @@ BpPaymentTenantSqlMySqlTest
 AiExternalSendAuditMySqlIntegrationTest
 LifecycleAuthorizationPreflightMySqlTest
 LifecycleMySqlIntegrationTest
+GlReviewLedgerMySqlTest
