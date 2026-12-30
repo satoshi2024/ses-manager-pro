@@ -132,6 +132,23 @@ public interface GlBookMapper {
                                                     @Param("legalEntityId") Long legalEntityId,
                                                     @Param("beforeDate") LocalDate beforeDate);
 
+    /**
+     * 指定 source_type の仕訳と、その取消の、科目ごとの増減（貸方 − 借方）。株主資本等変動計算書の配当の行に使う（#1611）。
+     */
+    @Select("SELECT l.account_id AS accountId, "
+            + "COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE -l.amount END), 0) AS netCredit "
+            + "FROM t_gl_entry e INNER JOIN t_gl_line l ON l.entry_id = e.id "
+            + "LEFT JOIN t_gl_entry o ON o.id = e.reversed_target_id "
+            + "WHERE e.tenant_id = #{tenantId} AND e.legal_entity_id = #{legalEntityId} "
+            + "AND e.transaction_date >= #{dateFrom} AND e.transaction_date <= #{dateTo} "
+            + "AND (e.source_type = #{sourceType} OR o.source_type = #{sourceType}) "
+            + "GROUP BY l.account_id")
+    List<Map<String, Object>> sumNetCreditBySourceType(@Param("tenantId") String tenantId,
+                                                       @Param("legalEntityId") Long legalEntityId,
+                                                       @Param("sourceType") String sourceType,
+                                                       @Param("dateFrom") LocalDate dateFrom,
+                                                       @Param("dateTo") LocalDate dateTo);
+
     /** 指定 source_type・source_id に一致する未削除下書き件数を返す（消費税精算・法人税等の二重作成防止）。 */
     @Select("SELECT COUNT(*) FROM t_gl_draft "
             + "WHERE tenant_id = #{tenantId} AND legal_entity_id = #{legalEntityId} "

@@ -71,6 +71,11 @@ public class GlYearEndApiController {
         return ApiResult.success(yearEndService.createIncomeTaxDraft(request));
     }
 
+    @PostMapping("/adjustments/dividend-draft")
+    public ApiResult<DraftView> dividendDraft(@Valid @RequestBody com.ses.dto.gl.GlYearEndDtos.DividendDraftRequest request) {
+        return ApiResult.success(yearEndService.createDividendDraft(request));
+    }
+
     @GetMapping("/trial-balance")
     public ApiResult<TrialBalanceResponse> trialBalance(@RequestParam(required = false) Long legalEntityId,
                                                         @RequestParam Long periodId,

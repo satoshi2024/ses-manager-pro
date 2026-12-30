@@ -350,7 +350,7 @@ $(function () {
             $('#glEntryDetailBody').html(html);
             const isManual = !e.sourceType || e.sourceType === 'MANUAL';
             // 取消だけができる仕訳（決算の税・固定資産の償却と除売却・前払費用の振替）。訂正すると台帳とずれる
-            const isReverseOnly = ['YEAR_END_TAX_SETTLEMENT', 'YEAR_END_INCOME_TAX', 'FIXED_ASSET_DEPRECIATION',
+            const isReverseOnly = ['YEAR_END_TAX_SETTLEMENT', 'YEAR_END_INCOME_TAX', 'DIVIDEND', 'FIXED_ASSET_DEPRECIATION',
                 'FIXED_ASSET_DISPOSAL', 'DEFERRAL_TRANSFER'].indexOf(e.sourceType) >= 0;
             const canReverse = !e.reversed && e.entryType !== 'REVERSAL' && (isManual || isReverseOnly);
             const canCorrect = !e.reversed && e.entryType !== 'REVERSAL' && isManual;

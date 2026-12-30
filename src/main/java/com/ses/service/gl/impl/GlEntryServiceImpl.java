@@ -619,6 +619,13 @@ public class GlEntryServiceImpl implements GlEntryService {
             }
             return;
         }
+        if (SRC_DIVIDEND.equals(original.getSourceType())) {
+            if (forCorrection) {
+                // 訂正後の仕訳は手入力の扱いになり、株主資本等変動計算書の配当の行から外れてしまう
+                throw BusinessException.of(409, "error.gl.entry.yearEndEntryReverseOnly");
+            }
+            return;
+        }
         if (isLedgerEntry(original)) {
             if (forCorrection) {
                 // 訂正すると台帳は「取消済み」「未処理」に戻るのに訂正後の仕訳がつながらず、もう一度動かすと二重になる
