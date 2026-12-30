@@ -1151,6 +1151,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                             "portal.notification.documentPublishedInvoice.subject",
                             "portal.notification.documentPublishedInvoice.body",
                             new Object[]{invoice.getInvoiceNo()}, "/portal/customer");
+                } catch (org.springframework.dao.PessimisticLockingFailureException lock) {
+                    // GL-R01: 業務トランザクションが巻き戻っているため、補助処理の失敗として続けない
+                    throw lock;
                 } catch (RuntimeException e) {
                     log.warn("portal通知失敗: type=DOCUMENT_PUBLISHED_INVOICE id={} error={}", id, e.getMessage());
                 }
@@ -1375,6 +1378,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             String warning;
             try {
                 warning = sync.releaseDepositReconcile(deposit.getId(), paymentId);
+            } catch (org.springframework.dao.PessimisticLockingFailureException lock) {
+                // GL-R01: 業務トランザクションが巻き戻っているため、補助処理の失敗として続けない
+                throw lock;
             } catch (RuntimeException e) {
                 log.warn("入金消込の取消をfreeeへの反映ジョブへ伝えられませんでした（SESの取消は確定・要対応）: depositId={} paymentId={} error_code=DEPOSIT_RECONCILE_RELEASE_FAILED exceptionClass={}",
                         deposit.getId(), paymentId, e.getClass().getSimpleName());
@@ -1908,12 +1914,22 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                             "portal.notification.bpPaymentPaid.subject",
                             "portal.notification.bpPaymentPaid.body",
                             new Object[]{workRecord == null ? "" : workRecord.getWorkMonth()}, "/portal/bp");
+                } catch (org.springframework.dao.PessimisticLockingFailureException lock) {
+                    // GL-R01: 業務トランザクションが巻き戻っているため、補助処理の失敗として続けない
+                    throw lock;
                 } catch (RuntimeException e) {
                     log.warn("portal通知失敗: type=BP_PAYMENT_PAID bpCompanyId={} error={}",
                             bpPayment.getBpCompanyId(), e.getMessage());
                 }
             }
         } else if ("未払".equals(status)) {
+            // GL-R22: 支払済にする時と同じく、支払日の月の締めも確かめる。見ないと業務の状態だけが変わり、取消の仕訳が止まる
+            if (generalLedgerProperties != null && generalLedgerProperties.isEnabled() && bpPayment.getPaidDate() != null) {
+                monthlyClosingService.assertOpenForUpdate(java.time.YearMonth.from(bpPayment.getPaidDate()).toString());
+                if (glPeriodClosingService != null) {
+                    glPeriodClosingService.assertMonthOpenIfEnabled(tenantId, bpEntityId, bpPayment.getPaidDate());
+                }
+            }
             int updated = bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
                     .eq("id", id)
                     .eq("status", oldStatus)

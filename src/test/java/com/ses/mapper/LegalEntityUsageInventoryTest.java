@@ -44,6 +44,8 @@ class LegalEntityUsageInventoryTest {
                     + "元の注文書 t_bp_order を数え、付け替え後は ensureRow が既存番号の最大へ追随して衝突しない"),
             Map.entry("m_gl_master_history", "親マスタ（m_gl_setting / t_gl_period / m_gl_account / m_customer / t_issuer_profile など）を数える追記専用履歴"),
             Map.entry("t_gl_period_sequence", "仕訳番号の採番カウンタ。親の t_gl_period を数える"),
+            Map.entry("t_gl_active_source_entry", "今の自動仕訳への一意キー。親の t_gl_entry を数える"),
+            Map.entry("t_gl_direct_post_request", "即時確定の依頼番号。親の t_gl_entry を数える"),
             Map.entry("t_gl_period_event", "親の t_gl_period / t_gl_period_month を数える追記専用履歴"),
             Map.entry("t_gl_recurring_draft_log", "毎月下書き生成の重複防止記録。親の t_gl_draft / m_gl_template を数える"),
             Map.entry("t_gl_switch_event", "親の t_gl_ledger_switch / t_gl_switch_check を数える追記専用履歴"));

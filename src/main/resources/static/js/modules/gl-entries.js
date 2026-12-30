@@ -8,6 +8,7 @@ $(function () {
     let taxCodes = [];
     let templates = [];
     let activeEntry = null;
+    let directPost = null;
     let correctMode = false;
     let postedPage = 1;
     const POSTED_PAGE_SIZE = 50;
@@ -348,8 +349,10 @@ $(function () {
             }
             $('#glEntryDetailBody').html(html);
             const isManual = !e.sourceType || e.sourceType === 'MANUAL';
-            const isYearEndReversible = e.sourceType === 'YEAR_END_TAX_SETTLEMENT' || e.sourceType === 'YEAR_END_INCOME_TAX';
-            const canReverse = !e.reversed && e.entryType !== 'REVERSAL' && (isManual || isYearEndReversible);
+            // 取消だけができる仕訳（決算の税・固定資産の償却と除売却・前払費用の振替）。訂正すると台帳とずれる
+            const isReverseOnly = ['YEAR_END_TAX_SETTLEMENT', 'YEAR_END_INCOME_TAX', 'FIXED_ASSET_DEPRECIATION',
+                'FIXED_ASSET_DISPOSAL', 'DEFERRAL_TRANSFER'].indexOf(e.sourceType) >= 0;
+            const canReverse = !e.reversed && e.entryType !== 'REVERSAL' && (isManual || isReverseOnly);
             const canCorrect = !e.reversed && e.entryType !== 'REVERSAL' && isManual;
             $('#btnOpenReverse').prop('disabled', !canReverse);
             $('#btnOpenCorrect').prop('disabled', !canCorrect);
@@ -456,11 +459,20 @@ $(function () {
             return;
         }
         const body = buildEntryPayload();
+        if (!id) {
+            // 通信が切れて押し直しても 2 本計上しないよう、内容が同じ間は同じ依頼番号を送る（GL-R16）
+            const content = JSON.stringify(body);
+            if (!directPost || directPost.content !== content) {
+                directPost = { content: content, key: GL.newRequestKey() };
+            }
+            body.requestKey = directPost.key;
+        }
         GL.api(id ? '/api/general-ledger/drafts/' + id : '/api/general-ledger/entries', {
             method: id ? 'PUT' : 'POST',
             json: body
         }).then(function (res) {
             if (!id) {
+                directPost = null;
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('glEntryModal')).hide();
                 GL.notifyOk('仕訳 #' + res.entryNumber + ' を確定しました');
                 loadPosted();

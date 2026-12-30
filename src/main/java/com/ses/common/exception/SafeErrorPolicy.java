@@ -372,6 +372,7 @@ public final class SafeErrorPolicy {
             // 会計帳簿（#1567〜#1569）。金額・件数上限の数値のみ。
             java.util.Map.entry("error.gl.entry.unbalanced", "借方・貸方の整数円金額のみ"),
             java.util.Map.entry("error.gl.closing.notReady.pendingAutoJournal", "止まった一覧の件数のみ"),
+            java.util.Map.entry("error.gl.closing.notReady.postingInProgress", "作成途中の依頼の件数のみ"),
             java.util.Map.entry("error.gl.closing.notReady.draftsRemain", "下書き件数のみ"),
             java.util.Map.entry("error.gl.book.pdfRowLimitExceeded", "PDF出力の上限件数のみ"));
 

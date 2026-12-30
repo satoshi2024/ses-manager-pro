@@ -343,6 +343,7 @@ VALUES
     ('default', 'SALE_10', '課税売上 10%', 'TAXABLE_SALES', 0.1000, 0.0780, 0.0220, 1.0000, 0, '2019-10-01', NULL, 10, 1),
     ('default', 'SALE_8_REDUCED', '課税売上 8%（軽減）', 'TAXABLE_SALES', 0.0800, 0.0624, 0.0176, 1.0000, 0, '2019-10-01', NULL, 20, 1),
     ('default', 'SALE_RETURN_10', '売上返還 10%', 'SALES_REFUND', 0.1000, 0.0780, 0.0220, 1.0000, 0, '2019-10-01', NULL, 30, 1),
+    ('default', 'SALE_RETURN_8', '売上返還 8%（軽減）', 'SALES_REFUND', 0.0800, 0.0624, 0.0176, 1.0000, 0, '2019-10-01', NULL, 35, 1),
     ('default', 'PUR_10_INV', '課税仕入 10%（適格）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 1.0000, 1, '2023-10-01', NULL, 40, 1),
     ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.8000, 0, '2023-10-01', '2026-09-30', 50, 1),
     ('default', 'PUR_10_NO_INV', '課税仕入 10%（登録なし・経過措置）', 'TAXABLE_PURCHASE', 0.1000, 0.0780, 0.0220, 0.7000, 0, '2026-10-01', '2028-09-30', 50, 1),
@@ -1217,3 +1218,27 @@ SELECT t.tenant_id, 'GL_SWITCH_EVENT', 'DB_COLUMN', 't_gl_switch_event', NULL, '
 FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_SWITCH_EVENT');
+
+-- V302（GL-R02 #1646）: 元データごとの今の自動仕訳（二重計上の防止）
+CREATE TABLE IF NOT EXISTS t_gl_active_source_entry (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    source_type      VARCHAR(40)  NOT NULL,
+    source_key       VARCHAR(80)  NOT NULL,
+    entry_id         BIGINT       NOT NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT uk_gl_active_source UNIQUE (tenant_id, legal_entity_id, source_type, source_key),
+    CONSTRAINT uk_gl_active_source_entry UNIQUE (entry_id)
+);
+
+-- V303（GL-R16 #1646）: 仕訳の即時確定の依頼番号
+CREATE TABLE IF NOT EXISTS t_gl_direct_post_request (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    request_key      VARCHAR(64)  NOT NULL,
+    entry_id         BIGINT       NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT uk_gl_direct_post_request UNIQUE (tenant_id, legal_entity_id, request_key)
+);

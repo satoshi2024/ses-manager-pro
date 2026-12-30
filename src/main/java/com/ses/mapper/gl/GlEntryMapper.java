@@ -89,9 +89,9 @@ public interface GlEntryMapper extends AppendOnlyMapper<GlEntry> {
     @Select("SELECT id FROM t_gl_entry WHERE tenant_id = #{tenantId} AND reversed_target_id = #{targetId} LIMIT 1")
     Long findReversalId(@Param("tenantId") String tenantId, @Param("targetId") Long targetId);
 
-    /** 指定仕訳を元にした訂正仕訳ID一覧。 */
+    /** 指定仕訳を元にした訂正仕訳ID一覧（決算整理の訂正は決算整理のまま。GL-R09）。 */
     @Select("SELECT id FROM t_gl_entry WHERE tenant_id = #{tenantId} AND original_entry_id = #{originalId} "
-            + "AND entry_type = 'CORRECTION' ORDER BY id ASC")
+            + "AND entry_type IN ('CORRECTION', 'CLOSING_ADJ') ORDER BY id ASC")
     List<Long> findCorrectionIds(@Param("tenantId") String tenantId, @Param("originalId") Long originalId);
 
     /** 確定直前の明細 DB 合計確認（貸借一致の三重防御・第2層）。 */
@@ -102,4 +102,8 @@ public interface GlEntryMapper extends AppendOnlyMapper<GlEntry> {
     @Select("SELECT COALESCE(SUM(CASE WHEN side = 'CREDIT' THEN amount ELSE 0 END), 0) "
             + "FROM t_gl_line WHERE entry_id = #{entryId}")
     BigDecimal sumCreditByEntry(@Param("entryId") Long entryId);
+
+    /** 仕訳の行を FOR UPDATE で取る（追記専用なので更新はしない。取消と銀行明細の対応づけを直列にする。GL-R15）。 */
+    @Select("SELECT id FROM t_gl_entry WHERE id = #{id} FOR UPDATE")
+    Long lockById(@Param("id") Long id);
 }

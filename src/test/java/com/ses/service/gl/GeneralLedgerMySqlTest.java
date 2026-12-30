@@ -508,11 +508,12 @@ class GeneralLedgerMySqlTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(created_by_statement) FROM t_bank_statement_line_link", Integer.class)).isNotNull();
 
+        // 7〜9月は、別のtestの「締めの解除と締めの競争」の勝ち負けで締まることがあるため使わない
         jdbcTemplate.update("INSERT INTO m_customer (id, tenant_id, legal_entity_id, company_name, deleted_flag) "
                 + "VALUES (99201, 'default', ?, 'MySQL架空顧客', 0)", ENTITY_ID);
         jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
                 + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) "
-                + "VALUES (99201, ?, 99201, 'INV-MYSQL-001', '2026-08', '送付済', 100000, 10000, 110000, '2026-09-05', 'NORMAL', 0)", ENTITY_ID);
+                + "VALUES (99201, ?, 99201, 'INV-MYSQL-001', '2026-02', '送付済', 100000, 10000, 110000, '2026-03-05', 'NORMAL', 0)", ENTITY_ID);
 
         // 1. 業務トランザクションがロールバックすると t_gl_posting_request も一緒に消える
         final Long[] rolledBackReqId = new Long[1];
@@ -520,7 +521,7 @@ class GeneralLedgerMySqlTest {
         assertThatThrownBy(() -> tx.executeWithoutResult(st -> {
             rolledBackReqId[0] = autoPostingService.enqueue("default", ENTITY_ID,
                     GlAutoPostingService.SRC_INVOICE, 99201L, GlAutoPostingService.EVT_INVOICE_SENT,
-                    LocalDate.of(2026, 8, 31), null, 1L);
+                    LocalDate.of(2026, 2, 28), null, 1L);
             throw new RuntimeException("simulate business rollback");
         })).hasMessageContaining("simulate business rollback");
         assertThat(rolledBackReqId[0]).isNotNull();
@@ -530,7 +531,7 @@ class GeneralLedgerMySqlTest {
         // 2. 正常commit後に4スレッド同時に dispatchRequest しても確定仕訳は1件のみ
         Long reqId = tx.execute(st -> autoPostingService.enqueue("default", ENTITY_ID,
                 GlAutoPostingService.SRC_INVOICE, 99201L, GlAutoPostingService.EVT_INVOICE_SENT,
-                LocalDate.of(2026, 8, 31), null, 1L));
+                LocalDate.of(2026, 2, 28), null, 1L));
         ExecutorService exec = Executors.newFixedThreadPool(4);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<?>> futures = new ArrayList<>();
@@ -764,7 +765,8 @@ class GeneralLedgerMySqlTest {
     void stage6_電子申告の出した記録は変えられず内訳明細書の行を帳簿から作り値を保存できる() {
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT form_code) FROM m_etax_form", Integer.class)).isEqualTo(9);
         Long periodId = foundationService.listPeriods(ENTITY_ID).get(0).getId();
-        entryService.postDirect(req(LocalDate.of(2026, 9, 1), "架空の入金", "700000"));
+        // 7〜9月は別の試験が締めと解除を競わせ、結果で締まることがある。どの試験も締めない3月に入れる
+        entryService.postDirect(req(LocalDate.of(2026, 3, 1), "架空の入金", "700000"));
 
         var view = etaxDetailService.view(periodId);
         assertThat(view.forms()).hasSize(9);

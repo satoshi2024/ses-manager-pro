@@ -60,6 +60,8 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     private final GlBookMapper bookMapper;
     private final GlBookService bookService;
     private final MonthlyClosingMapper monthlyClosingMapper;
+    private final com.ses.mapper.gl.GlPostingRequestMapper postingRequestMapper;
+    private final org.springframework.context.MessageSource messageSource;
     private final Clock clock;
 
     /** 期確定再開時の繰越仕訳取消フック（#1576）。循環参照を避けるため任意・遅延注入。 */
@@ -221,6 +223,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
                 blockers.add(item("PENDING_AUTO_JOURNAL", "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています", pendingCount, null));
             }
         }
+        // GL-R05: 止まった一覧に出る前の依頼（作成待ち・作成中）が残ったまま締めると、締めた後の月に仕訳が入れない
+        long inProgress = postingRequestMapper.countUnfinished(tenantId, entityId, monthStr, monthStr);
+        if (inProgress > 0) {
+            blockers.add(item("POSTING_IN_PROGRESS", messageSource.getMessage("error.gl.closing.notReady.postingInProgress",
+                    new Object[]{inProgress}, org.springframework.context.i18n.LocaleContextHolder.getLocale()), inProgress, null));
+        }
         if (draftCount > 0) {
             blockers.add(item("DRAFTS_REMAIN", "対象月の下書きが " + draftCount + " 件残っています", draftCount, null));
         }
@@ -275,8 +283,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         return v;
     }
 
+    /**
+     * GL-R04: lock を待つ間にほかの人が commit した下書き・仕訳・止まった一覧を必ず見て判定するため READ COMMITTED にする。
+     * REPEATABLE READ では法人の確認（普通の SELECT）の時点で見える範囲が決まり、lock が取れた後に読んでも古い。
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public GlPeriodMonth closeMonth(MonthCloseRequest request) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
@@ -318,6 +330,8 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             throw switch (first.getCode()) {
                 case "BUSINESS_NOT_CLOSED" -> BusinessException.of(409, "error.gl.closing.notReady.businessNotClosed");
                 case "PENDING_AUTO_JOURNAL" -> BusinessException.of(409, "error.gl.closing.notReady.pendingAutoJournal",
+                        first.getCount() == null ? 0L : first.getCount());
+                case "POSTING_IN_PROGRESS" -> BusinessException.of(409, "error.gl.closing.notReady.postingInProgress",
                         first.getCount() == null ? 0L : first.getCount());
                 case "DRAFTS_REMAIN" -> BusinessException.of(409, "error.gl.closing.notReady.draftsRemain",
                         first.getCount() == null ? 0L : first.getCount());
@@ -412,7 +426,7 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public GlPeriod finalizePeriod(Long periodId, String reason) {
         String tenantId = scopeService.requireTenantId();
         GlPeriod target = periodMapper.selectById(periodId);

@@ -167,7 +167,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             m.setUpdatedBy(scopeService.currentUserId());
             m.setUpdatedAt(now);
             m.setVersion(0);
-            mappingMapper.insert(m);
+            insertOrConflict(() -> mappingMapper.insert(m));
             existing = m;
         } else {
             existing.setFreeeAccountName(name);
@@ -177,7 +177,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             existing.setGlAccountId(account.getId());
             existing.setUpdatedBy(scopeService.currentUserId());
             existing.setUpdatedAt(now);
-            mappingMapper.updateById(existing);
+            requireOneRow(mappingMapper.updateById(existing));
         }
         return toMappingView(existing, accountsById(tenantId, entityId));
     }
@@ -652,14 +652,14 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             r.setCreatedAt(now);
             r.setUpdatedBy(scopeService.currentUserId());
             r.setUpdatedAt(now);
-            reasonMapper.insert(r);
+            insertOrConflict(() -> reasonMapper.insert(r));
         } else {
             existing.setReasonCode(request.getReasonCode());
             existing.setMemo(trimOrNull(request.getMemo()));
             existing.setDiffFingerprint(fingerprint);
             existing.setUpdatedBy(scopeService.currentUserId());
             existing.setUpdatedAt(now);
-            reasonMapper.updateById(existing);
+            requireOneRow(reasonMapper.updateById(existing));
         }
         return buildComparison(tenantId, entityId, month, null);
     }
@@ -682,7 +682,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         record.setAgreedSnapshotId(snapshot == null ? null : snapshot.getId());
         record.setAgreedFingerprint(fingerprint(view));
         record.setUpdatedAt(LocalDateTime.now(clock));
-        comparisonMapper.updateById(record);
+        requireOneRow(comparisonMapper.updateById(record));
         return buildComparison(tenantId, entityId, month, null);
     }
 
@@ -1148,16 +1148,32 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         if (record != null) {
             return record;
         }
-        record = new GlFreeeComparison();
-        record.setTenantId(tenantId);
-        record.setLegalEntityId(entityId);
-        record.setTargetMonth(month.toString());
-        record.setStatus("IN_PROGRESS");
-        record.setCreatedAt(LocalDateTime.now(clock));
-        record.setUpdatedAt(record.getCreatedAt());
-        record.setVersion(0);
-        comparisonMapper.insert(record);
-        return record;
+        GlFreeeComparison created = new GlFreeeComparison();
+        created.setTenantId(tenantId);
+        created.setLegalEntityId(entityId);
+        created.setTargetMonth(month.toString());
+        created.setStatus("IN_PROGRESS");
+        created.setCreatedAt(LocalDateTime.now(clock));
+        created.setUpdatedAt(created.getCreatedAt());
+        created.setVersion(0);
+        insertOrConflict(() -> comparisonMapper.insert(created));
+        return created;
+    }
+
+    /** 同時の初回保存で一意キーに当たった方は、500 ではなく「読み直してください」にする（GL-R18）。 */
+    private static void insertOrConflict(java.util.function.IntSupplier insert) {
+        try {
+            insert.getAsInt();
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+    }
+
+    /** 版が合わず 0 件になった保存を成功にしない（GL-R17）。 */
+    private static void requireOneRow(int updated) {
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     private Map<String, GlFreeeDiffReason> reasonsByTarget(String tenantId, Long entityId, YearMonth month) {

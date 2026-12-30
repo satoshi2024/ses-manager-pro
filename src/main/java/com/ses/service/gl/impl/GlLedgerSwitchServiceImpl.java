@@ -156,7 +156,11 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
             check.setCreatedAt(now);
             check.setUpdatedAt(now);
             check.setVersion(0);
-            checkMapper.insert(check);
+            try {
+                checkMapper.insert(check);
+            } catch (org.springframework.dao.DuplicateKeyException ex) {
+                throw BusinessException.of(409, "error.gl.switch.conflict");
+            }
         } else {
             // 読み取り後に他者が更新した場合も止めるため、更新条件にも version を付ける
             int updated = checkMapper.update(null, new LambdaUpdateWrapper<GlSwitchCheck>()
@@ -306,7 +310,12 @@ public class GlLedgerSwitchServiceImpl implements GlLedgerSwitchService {
         ledgerSwitch.setCreatedAt(now);
         ledgerSwitch.setUpdatedAt(now);
         ledgerSwitch.setVersion(0);
-        switchMapper.insert(ledgerSwitch);
+        try {
+            switchMapper.insert(ledgerSwitch);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            // 同時の初回保存（GL-R18）。後の方は 500 ではなく読み直しにする
+            throw BusinessException.of(409, "error.gl.switch.conflict");
+        }
         return ledgerSwitch;
     }
 

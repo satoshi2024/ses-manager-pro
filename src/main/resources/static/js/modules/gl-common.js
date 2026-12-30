@@ -30,8 +30,56 @@ window.GL = (function () {
         return h;
     }
 
+    // 更新系の二重送信の防止（GL-R16）。同じ操作が終わるまで次を送らず、先に送った結果をそのまま返す
+    const inFlight = new Map();
+    let lastPressed = null;
+    document.addEventListener('click', function (ev) {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+        // 確認の窓（Swal）のボタンは閉じると消えるので、窓を開いた元のボタンを覚えたままにする
+        if (btn && !btn.closest('.swal2-container')) lastPressed = btn;
+    }, true);
+
+    function requestKeyOf(method, url, o) {
+        let body = '';
+        if (o.json !== undefined) {
+            // 依頼番号は送るたびに変わりうるので、同じ操作かどうかの判定には使わない
+            body = JSON.stringify(o.json, function (k, v) { return k === 'requestKey' ? undefined : v; });
+        } else if (window.FormData && o.data instanceof FormData) {
+            const parts = [];
+            o.data.forEach(function (v, k) {
+                parts.push(k + '=' + (v instanceof File ? [v.name, v.size, v.lastModified].join('/') : v));
+            });
+            body = parts.join('&');
+        } else if (o.data !== undefined) {
+            body = JSON.stringify(o.data);
+        }
+        return method + ' ' + url + ' ' + body;
+    }
+
     function api(url, opts) {
         const o = opts || {};
+        const method = String(o.method || 'GET').toUpperCase();
+        if (method === 'GET') return send(url, o);
+        const key = requestKeyOf(method, url, o);
+        if (inFlight.has(key)) return inFlight.get(key);
+        const btn = lastPressed && lastPressed.isConnected && !lastPressed.disabled ? lastPressed : null;
+        if (btn) btn.disabled = true;
+        const request = send(url, o);
+        inFlight.set(key, request);
+        request.always(function () {
+            inFlight.delete(key);
+            if (btn) btn.disabled = false;
+        });
+        return request;
+    }
+
+    /** 即時確定の依頼番号。同じ入力を送り直す間は同じ番号を使う。 */
+    function newRequestKey() {
+        if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+        return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    }
+
+    function send(url, o) {
         const req = {
             url: url,
             type: o.method || 'GET',
@@ -137,7 +185,7 @@ window.GL = (function () {
         if (e.priorMonthFlag === 1) out.push('<span class="badge bg-info text-dark">前月分</span>');
         if (e.reversed) out.push('<span class="badge bg-secondary">取消済</span>');
         if (e.entryType === 'REVERSAL') out.push('<span class="badge bg-danger">取消</span>');
-        if (e.entryType === 'CORRECTION') out.push('<span class="badge bg-primary">訂正</span>');
+        if (e.entryType === 'CORRECTION' || (e.entryType === 'CLOSING_ADJ' && e.originalEntryId)) out.push('<span class="badge bg-primary">訂正</span>');
         if (e.entryType === 'CLOSING_ADJ') out.push('<span class="badge bg-dark">決算整理</span>');
         if (e.entryType === 'OPENING') out.push('<span class="badge bg-success">開始残高</span>');
         return out.join(' ');
@@ -147,6 +195,7 @@ window.GL = (function () {
         esc: esc,
         yen: yen,
         api: api,
+        newRequestKey: newRequestKey,
         notifyError: notifyError,
         notifyOk: notifyOk,
         notifyWarn: notifyWarn,

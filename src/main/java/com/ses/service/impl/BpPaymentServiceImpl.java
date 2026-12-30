@@ -296,6 +296,9 @@ public class BpPaymentServiceImpl implements BpPaymentService {
                     com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT, existing.getId(),
                     com.ses.service.gl.GlAutoPostingService.EVT_BP_ACCRUAL_REPLACE,
                     dateHint, null, com.ses.common.util.SecurityUtils.currentUserId());
+        } catch (org.springframework.dao.PessimisticLockingFailureException lock) {
+            // GL-R01: deadlock では金額変更ごと巻き戻っているため、成功として返さない（409 で再試行できる）
+            throw lock;
         } catch (RuntimeException ex) {
             log.warn("[BP支払] 金額変更に伴う計上差替の依頼に失敗しました（金額変更は継続）: bpPaymentId={} err={}",
                     existing.getId(), ex.getMessage());
