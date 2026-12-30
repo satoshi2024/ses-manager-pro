@@ -166,7 +166,9 @@ class GlEltaxAssetH2Test {
                     assertThat(r.changeType()).isEqualTo(2);
                     assertThat(r.changeReason()).isEqualTo(3);
                 });
-        assertThat(from.rows()).filteredOn(r -> "FA-103".equals(r.assetCode())).hasSize(2);
+        // 内容変更の2行は、同じ資産コードで減少が増加より先に並ぶ
+        assertThat(from.rows()).filteredOn(r -> "FA-103".equals(r.assetCode()))
+                .extracting(r -> r.changeType()).containsExactly(2, 1);
         Group to = group(view, "13102");
         assertThat(to.rows()).singleElement().satisfies(r -> {
             assertThat(r.assetCode()).isEqualTo("FA-102");
@@ -257,6 +259,34 @@ class GlEltaxAssetH2Test {
         assertThatThrownBy(() -> service.updateAsset(a.getId(), bad))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.gl.eltax.assetSubmissionInvalid");
+    }
+
+    @Test
+    void 除売却済みで処分日が無い資産は直す所になってfileを作らない() {
+        GlFixedAsset a = insert("FA-501", "架空除却済み棚", "NORMAL", "300000", "13101", "001");
+        jdbcTemplate.update("UPDATE t_fixed_asset SET status = 'RETIRED' WHERE id = ?", a.getId());
+        AssetsView view = service.assets(ENTITY, 2027);
+        Group g = group(view, "13101");
+        assertThat(g.exportable()).isFalse();
+        assertThat(g.issues()).extracting(i -> i.code()).contains("DISPOSAL_DATE_MISSING");
+        assertThatThrownBy(() -> service.export(exportRequest(2027, "13101", "001")))
+                .isInstanceOf(BusinessException.class);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_eltax_asset_export WHERE legal_entity_id = ?",
+                Integer.class, ENTITY)).isZero();
+    }
+
+    @Test
+    void 上書きに理由が無い更新は断る() {
+        GlFixedAsset a = insert("FA-502", "架空上書き棚", "NORMAL", "300000", "13101", "001");
+        AssetUpdateRequest r = new AssetUpdateRequest();
+        r.setEltSubmissionGroupCode("13101");
+        r.setEltSubmissionOfficeCode("001");
+        r.setEltReportFlag(0);
+        r.setEltQuantity(1);
+        assertThatThrownBy(() -> service.updateAsset(a.getId(), r))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("assetReportReasonRequired");
     }
 
     private static void loginAs(String role, String tenant) {

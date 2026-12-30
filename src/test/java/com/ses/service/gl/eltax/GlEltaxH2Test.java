@@ -134,6 +134,72 @@ class GlEltaxH2Test {
     }
 
     @Test
+    void 事業年度の月数は切り上げ事業所の保有月数は均等割の切り捨てで数える() {
+        // 徳島県の公式例: 11月10日設立・3月31日決算は均等割4か月、法人事業税5か月
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 11, 10), LocalDate.of(2027, 3, 31))).isEqualTo(5);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2026, 11, 10), LocalDate.of(2027, 3, 31))).isEqualTo(4);
+        // 北海道の公式例: 1月10日設立・3月31日決算の均等割は2か月、3月10日設立は1か月
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2027, 1, 10), LocalDate.of(2027, 3, 31))).isEqualTo(2);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2027, 3, 10), LocalDate.of(2027, 3, 31))).isEqualTo(1);
+        // 通常の1年・期中開設の支店（10月15日〜3月31日は均等割5か月）
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31))).isEqualTo(12);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31))).isEqualTo(12);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2026, 10, 15), LocalDate.of(2027, 3, 31))).isEqualTo(5);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 10, 15), LocalDate.of(2027, 3, 31))).isEqualTo(6);
+    }
+
+    @Test
+    void 資本金は名称だけ合う別科目よりコード3110の科目を先に拾う() {
+        var byName = new com.ses.entity.gl.GlAccount();
+        byName.setId(1L);
+        byName.setCode("3199");
+        byName.setName("資本金");
+        var byCode = new com.ses.entity.gl.GlAccount();
+        byCode.setId(2L);
+        byCode.setCode("3110");
+        byCode.setName("資本金（旧）");
+        var balances = Map.of(1L, new BigDecimal("111"), 2L, new BigDecimal("222"));
+        assertThat(GlEltaxLocalTaxService.balanceOf(List.of(byName, byCode), balances, "3110", "資本金"))
+                .isEqualByComparingTo("222");
+        assertThat(GlEltaxLocalTaxService.balanceOf(List.of(byName), balances, "3110", "資本金"))
+                .isEqualByComparingTo("111");
+    }
+
+    @Test
+    void 一覧PDFは円未満の端数を切らず見出しを画面の言語で出す() throws Exception {
+        // 仕訳金額は整数円のため通常は端数が出ないが、PDF側で黙って切り捨てないことを確かめる
+        var view = new LocalTaxView(ENTITY, "架空地方税株式会社", "1234567890123",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31), 12,
+                new BigDecimal("1000000.5"), new BigDecimal("1000000.5"), 2,
+                List.of(), null, null, List.of());
+        var pdf = new GlEltaxLocalTaxPdf(
+                new com.ses.common.util.PdfFontUtils(new com.ses.config.PdfProperties()));
+        var previous = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+        try {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+            var reader = new com.lowagie.text.pdf.PdfReader(pdf.build(view));
+            try {
+                String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+                assertThat(text).contains("Local Tax Input List");
+                assertThat(text).contains("Company name");
+                assertThat(text).contains("1,000,000.5");
+            } finally {
+                reader.close();
+            }
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(previous);
+        }
+    }
+
+    @Test
     void 資本金の仕訳と登録番号が無ければ空欄と注記で返し他法人は断る() {
         LocalTaxView v = localTaxService.localTax(ENTITY, period.getId());
         assertThat(v.capitalAmount()).isNull();
@@ -197,6 +263,21 @@ class GlEltaxH2Test {
         user(960201L, "管理者");
         user(960202L, "マネージャー");
         user(960203L, "営業");
+        // 対象法人の組織に所属するマネージャーだけが法人スコープ内に入る
+        assignOrganization(960202L, ENTITY);
+        assignGroup(960202L, 4L);
+        // 他法人だけのマネージャー・所属の無いマネージャー・会計権限の無い
+        // マネージャー（営業group）には、件数も含めて通知しない
+        jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                + "VALUES (9602, 'GL-9602', '架空他法人', '事業部', '2020-01-01', '有効', 0)");
+        user(960204L, "マネージャー");
+        assignOrganization(960204L, 9602L);
+        assignGroup(960204L, 4L);
+        user(960205L, "マネージャー");
+        assignGroup(960205L, 4L);
+        user(960206L, "マネージャー");
+        assignOrganization(960206L, ENTITY);
+        assignGroup(960206L, 2L);
         // 対象なし（一括償却だけ）では通知しない
         fixedAsset("FA-1", "LUMP_SUM_3Y");
         assertThat(notify(2026)).isZero();
@@ -207,14 +288,31 @@ class GlEltaxH2Test {
         // 宛先は管理者・マネージャーだけ（既存seedの管理者を含む）。営業には送らない
         assertThat(recipients).isGreaterThanOrEqualTo(2);
         assertThat(notificationCount()).isEqualTo(recipients);
+        for (long excluded : new long[]{960203L, 960204L, 960205L, 960206L}) {
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_notification "
+                    + "WHERE type = 'GL_ELTAX_ASSET_FILING' AND recipient_user_id = ?",
+                    Integer.class, excluded)).as("recipient %s", excluded).isZero();
+        }
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_notification "
-                + "WHERE type = 'GL_ELTAX_ASSET_FILING' AND recipient_user_id = 960203", Integer.class)).isZero();
+                + "WHERE type = 'GL_ELTAX_ASSET_FILING' AND recipient_user_id = 960202", Integer.class))
+                .isEqualTo(1);
         String message = jdbcTemplate.queryForObject(
                 "SELECT message FROM t_notification WHERE type = 'GL_ELTAX_ASSET_FILING' LIMIT 1", String.class);
-        assertThat(message).contains("2027-01-31");
+        // 2027-01-31 は日曜のため期限は翌営業日の2月1日（#1580）
+        assertThat(message).contains("2027-02-01");
         // 同じ年の再実行は dedupe で増えない
         assertThat(notify(2026)).isEqualTo(recipients);
         assertThat(notificationCount()).isEqualTo(recipients);
+    }
+
+    @Test
+    void 申告期限は土日なら翌営業日へ繰り延べる() {
+        assertThat(GlEltaxAssetNotificationService.filingDeadline(2026))
+                .isEqualTo(LocalDate.of(2026, 2, 2));
+        assertThat(GlEltaxAssetNotificationService.filingDeadline(2027))
+                .isEqualTo(LocalDate.of(2027, 2, 1));
+        assertThat(GlEltaxAssetNotificationService.filingDeadline(2028))
+                .isEqualTo(LocalDate.of(2028, 1, 31));
     }
 
     @Test
@@ -235,6 +333,20 @@ class GlEltaxH2Test {
     private int notificationCount() {
         return jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_notification WHERE type = 'GL_ELTAX_ASSET_FILING'", Integer.class);
+    }
+
+    private void assignOrganization(Long userId, Long legalEntityId) {
+        Long organizationId = jdbcTemplate.queryForObject(
+                "SELECT MIN(id) FROM m_organization_unit WHERE legal_entity_id = ? AND deleted_flag = 0",
+                Long.class, legalEntityId);
+        jdbcTemplate.update("INSERT INTO t_user_organization (tenant_id, user_id, organization_id, "
+                        + "primary_flag, valid_from, deleted_flag) VALUES ('default', ?, ?, 1, '2020-01-01', 0)",
+                userId, organizationId);
+    }
+
+    private void assignGroup(Long userId, Long groupId) {
+        jdbcTemplate.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                + "VALUES ('default', ?, ?, CURRENT_TIMESTAMP, 0)", userId, groupId);
     }
 
     private void user(Long id, String role) {

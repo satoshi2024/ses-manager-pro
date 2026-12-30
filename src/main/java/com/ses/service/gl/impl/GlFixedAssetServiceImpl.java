@@ -250,7 +250,10 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue());
             String newPostingMode = resolveEffectivePostingMode(req);
             Long newAccumDeprAccountId = "DIRECT".equals(newPostingMode) ? null : req.getAccumDeprAccountId();
-            Integer newLife = "NORMAL".equals(req.getDepreciationTreatment()) ? req.getUsefulLifeYears() : null;
+            // 耐用年数が償却額を決めるのは通常償却だけ。少額特例などでは申告用の
+            // 耐用年数を後から入れられるよう、履歴があっても変更を止めない。
+            Integer newLife = "NORMAL".equals(req.getDepreciationTreatment())
+                    ? req.getUsefulLifeYears() : target.getUsefulLifeYears();
             if (!Objects.equals(target.getAssetKind(), req.getAssetKind())
                     || target.getAcquisitionCost().compareTo(req.getAcquisitionCost()) != 0
                     || !Objects.equals(target.getAcquisitionDate(), req.getAcquisitionDate())
@@ -370,6 +373,11 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             if (rateMapper.selectById(req.getUsefulLifeYears()) == null) {
                 throw BusinessException.of(400, "error.gl.fixedAsset.invalidUsefulLife");
             }
+        } else if (req.getUsefulLifeYears() != null
+                && (req.getUsefulLifeYears() < 2 || req.getUsefulLifeYears() > 100)) {
+            // 通常償却以外でも耐用年数は償却資産申告（種類別明細書の列27）に要るため、
+            // 入っている場合は範囲だけ確かめて残す（少額特例の資産が申告で止まらないように）。
+            throw BusinessException.of(400, "error.gl.fixedAsset.invalidUsefulLife");
         }
         if ("SME_IMMEDIATE".equals(req.getDepreciationTreatment())) {
             TreatmentEvaluation eval = evaluateTreatments(entityId, req.getAcquisitionCost(),
@@ -392,6 +400,8 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         if (req.isEltFieldsPresent()) {
             com.ses.service.gl.eltax.GlEltaxAssetService.validateSubmission(
                     req.getEltSubmissionGroupCode(), req.getEltSubmissionOfficeCode(), req.getEltOwnerCode());
+            com.ses.service.gl.eltax.GlEltaxAssetService.validateReportOverride(
+                    req.getEltReportFlag(), req.getEltReportReason());
         }
         if (req.getMAssetId() != null) {
             Asset m = mAssetMapper.selectById(req.getMAssetId());
@@ -413,7 +423,9 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         e.setExpenseAccountId(req.getExpenseAccountId());
         e.setDepreciationTreatment(req.getDepreciationTreatment());
         e.setDepreciationMethod(req.getDepreciationMethod());
-        e.setUsefulLifeYears("NORMAL".equals(req.getDepreciationTreatment()) ? req.getUsefulLifeYears() : null);
+        // 耐用年数は償却の扱いによらず残す。少額特例・一括償却でも、償却資産申告に
+        // 出す（上書き含む）ときは種類別明細書の耐用年数（列27）が要るため。
+        e.setUsefulLifeYears(req.getUsefulLifeYears());
         e.setDeferredAmortYears(req.getDeferredAmortYears() == null ? 5 : req.getDeferredAmortYears());
         e.setResidualValue(GlDepreciationCalculator.defaultResidualValue(
                 req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue()));

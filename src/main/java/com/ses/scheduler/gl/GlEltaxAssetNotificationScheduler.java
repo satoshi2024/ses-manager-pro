@@ -14,8 +14,10 @@ import java.time.Clock;
 import java.time.LocalDate;
 
 /**
- * 償却資産申告の12月通知（AC-16 #1580）。毎年12月1日に1回だけ動く。
- * 同じ年への再実行は通知の dedupe キーで抑える。機能スイッチOFFの間は何もしない。
+ * 償却資産申告の12月通知（AC-16 #1580）。毎年12月の毎日09:00 JSTに動く。
+ * 通知は dedupe キーで受信者ごとに年1回に抑えるため、12月1日の停止・
+ * スイッチOFF・送信失敗があっても、12月中なら翌日以降に取り戻せる。
+ * 機能スイッチOFFの間は何もしない。
  */
 @Component
 @Slf4j
@@ -27,7 +29,7 @@ public class GlEltaxAssetNotificationScheduler {
     private final GlEltaxAssetNotificationService notificationService;
     private final Clock clock;
 
-    @Scheduled(cron = "0 0 9 1 12 *", zone = "Asia/Tokyo")
+    @Scheduled(cron = "0 0 9 * 12 *", zone = "Asia/Tokyo")
     @SchedulerLock(name = "glEltaxAssetNotification", lockAtMostFor = "PT10M", lockAtLeastFor = "PT1M")
     public void runDecemberNotification() {
         if (!properties.isEnabled()) {

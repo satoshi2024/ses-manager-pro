@@ -36,13 +36,10 @@
 
     /* CSV可否は GlEltaxAssetDtos.Group.exportable（直す所が無く提出先コードがそろっているか）に合わせる。
        全体の直す所（車両の確認など）は、ほかの提出先のCSVを止めない（サーバー側も提出先の直す所だけを見る）。
-       増減の行が無い提出先は、出すものが無いので止める。 */
+       増減0件の年も、記録を残すため出せる（サーバー側と同じ）。 */
     function canExport(group) {
         if (!group || group.exportable === false || issuesOf(group).length > 0) {
             return { ok: false, reasonKey: 'gl.eltax.csvDisabledIssues' };
-        }
-        if (!Array.isArray(group.rows) || group.rows.length === 0) {
-            return { ok: false, reasonKey: 'gl.eltax.csvDisabledNoRows' };
         }
         return { ok: true, reasonKey: null };
     }
@@ -58,6 +55,10 @@
         }
         if (!values.eltSubmissionGroupCode !== !values.eltSubmissionOfficeCode) {
             return values.eltSubmissionGroupCode ? 'gl.eltax.validation.officeCode' : 'gl.eltax.validation.groupCode';
+        }
+        if (values.eltReportFlag !== null && values.eltReportFlag !== undefined
+                && !(values.eltReportReason && String(values.eltReportReason).trim())) {
+            return 'gl.eltax.validation.reportReason';
         }
         if (!Number.isInteger(Number(values.eltQuantity))
                 || Number(values.eltQuantity) < 1 || Number(values.eltQuantity) > 999) {
@@ -96,6 +97,19 @@
         return changeType == null ? '' : String(changeType);
     }
 
+    /* 会計期間の初期選択。overview の periods は開始日の降順（最新が先頭）。
+       選択中の期が一覧にあれば保ち（読み直しで戻さない）、無ければ最新の確定済みの期、
+       確定済みが無ければ最新の期を選ぶ。 */
+    function defaultPeriodId(periods, selectedId) {
+        const list = Array.isArray(periods) ? periods : [];
+        if (!list.length) return null;
+        if (selectedId != null && list.some(function (p) { return String(p.periodId) === String(selectedId); })) {
+            return selectedId;
+        }
+        const finalized = list.find(function (p) { return p.finalizedStatementId; });
+        return (finalized || list[0]).periodId;
+    }
+
     function typeLabel(type) {
         if (type === null || type === undefined || type === '') return '';
         return t('gl.eltax.type.' + type, String(type));
@@ -109,7 +123,8 @@
         declarationModeOf: declarationModeOf,
         eltFieldsOf: eltFieldsOf,
         changeLabel: changeLabel,
-        typeLabel: typeLabel
+        typeLabel: typeLabel,
+        defaultPeriodId: defaultPeriodId
     };
 
     if (typeof $ === 'undefined') return;
@@ -296,13 +311,13 @@
             const requested = entityId;
             GL.api('/api/general-ledger/etax?legalEntityId=' + requested).then(function (overview) {
                 if (requested !== entityId) return;
+                const selected = $('#eltaxPeriod').val();
                 periods = (overview && overview.periods) || [];
                 $('#eltaxPeriod').html(periods.map(function (p) {
-                    return '<option value="' + p.periodId + '">' + esc(p.name) + '（' + esc(p.startDate) + ' 〜 ' + esc(p.endDate) + '）</option>';
+                    return '<option value="' + esc(p.periodId) + '">' + esc(p.name) + '（' + esc(p.startDate) + ' 〜 ' + esc(p.endDate) + '）</option>';
                 }).join(''));
-                const finalized = periods.find(function (p) { return p.finalizedStatementId; });
-                if (finalized) $('#eltaxPeriod').val(String(finalized.periodId));
-                else if (periods.length) $('#eltaxPeriod').val(String(periods[periods.length - 1].periodId));
+                const initial = defaultPeriodId(periods, selected);
+                if (initial != null) $('#eltaxPeriod').val(String(initial));
                 loadLocalTax();
             }).fail(GL.notifyError);
         }
@@ -321,7 +336,7 @@
                 ['gl.eltax.localTax.field.companyName', res.companyName || ''],
                 ['gl.eltax.localTax.field.corporateNumber', res.corporateNumber || ''],
                 ['gl.eltax.localTax.period', period],
-                ['gl.eltax.localTax.field.months', res.months != null ? String(res.months) : ''],
+                ['gl.eltax.localTax.field.periodMonths', res.months != null ? String(res.months) : ''],
                 ['gl.eltax.localTax.field.capitalAmount', yenOrBlank(res.capitalAmount)],
                 ['gl.eltax.localTax.field.capitalEtcAmount', yenOrBlank(res.capitalEtcAmount)],
                 ['gl.eltax.localTax.field.employeeCountAtPeriodEnd',
@@ -339,7 +354,7 @@
                     + '<div class="table-responsive mb-2"><table class="table table-sm table-bordered mb-0"><thead><tr>'
                     + '<th>' + esc(t('gl.eltax.localTax.field.name')) + '</th>'
                     + '<th>' + esc(t('gl.eltax.localTax.field.address')) + '</th>'
-                    + '<th class="text-end">' + esc(t('gl.eltax.localTax.field.months')) + '</th></tr></thead><tbody>'
+                    + '<th class="text-end">' + esc(t('gl.eltax.localTax.field.officeMonths')) + '</th></tr></thead><tbody>'
                     + offices.map(function (o) {
                         return '<tr><td>' + esc(o.name || '') + '</td><td>' + esc(o.address || '') + '</td>'
                             + '<td class="text-end">' + esc(o.months != null ? o.months : '') + '</td></tr>';
@@ -468,6 +483,13 @@
 
         function entityChanged(id) {
             entityId = id;
+            /* 前の法人の一覧・期間が残ったままCSV/PDFを出せないよう、先に空にする。 */
+            data = { groups: [], excludedAssets: [], issues: [] };
+            periods = [];
+            $('#eltaxPeriod').empty();
+            $('#eltaxLocalTax').empty();
+            $('#btnEltaxLocalTaxPdf').prop('disabled', true);
+            renderGroups();
             loadAssets();
             loadPeriods();
         }

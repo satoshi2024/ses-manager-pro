@@ -171,10 +171,15 @@
 | `GET /api/general-ledger/etax/details/{periodId}`、`POST /rows`、`DELETE /rows/{id}`、`POST /copy-previous` | 同 → 勘定科目内訳明細書 |
 | `GET /api/general-ledger/etax/details/{periodId}/download`・`/checklist/download` | 同 → CSV・ZIP・確認表 |
 
-## 12. 段 7 設計追記（`#1580`、migrationなし）
+## 12. 段 7 設計追記（`#1580`、migration V300）
 
-- **部品**: `service/gl/eltax/`。`GlEltaxLocalTaxService`（一覧の組み立て）・`GlEltaxLocalTaxPdf`（既存 `PdfFontUtils` 流用）・`GlDepreciableAssetEligibility`（償却資産の初期判定。DB非依存の共通部品で、台帳拡張列が統合されたら整合者がここへ寄せる）・`GlEltaxAssetNotificationService`（12月通知）。
-- **API**: `GET /api/general-ledger/eltax/local-tax?legalEntityId=&periodId=` と `GET /api/general-ledger/eltax/local-tax/pdf`（画面との合同）。既存の `/api/general-ledger` 配下のため権限は `general-ledger.*` 共用、スイッチOFF時は既存filterで404。新しい `/api` 根は作らない。
+- **部品**: `service/gl/eltax/`。`GlEltaxAssetService`（償却資産の種類別明細書CSV・増減判定・出した記録）・`GlEltaxLocalTaxService`（一覧の組み立て）・`GlEltaxLocalTaxPdf`（既存 `PdfFontUtils` 流用）・`GlDepreciableAssetEligibility`（償却資産の初期判定。CSV・一覧・12月通知で同じ判定を使う）・`GlEltaxAssetNotificationService`（12月通知）。
+- **台帳拡張（V300）**: `t_fixed_asset` に償却資産の種類（1〜6）・提出先の団体コード（半角数字5桁）・区/事務所コード（半角数字3桁）・提出先名・申告に出す/出さないの上書き（理由必須）・数量（1〜999）・所有者コード（半角20文字以内）を足す。耐用年数は償却の扱いによらず台帳に残す（少額特例でも種類別明細書の列27に要る）。
+- **判定の初期値**（`GlEltaxAssetService.decision`。上書きがあれば上書き優先）: 通常償却の有形資産（償却済み含む）と少額減価償却資産の特例（10万円以上40万円未満）は出す。10万円未満の費用化・一括償却資産・無形固定資産/ソフトウェア・繰延資産/創立費/開業費は出さない。車両（種類5）は自動車税の対象か台帳で分からないため初期値は出さず、要確認として知らせ、人が上書きできる。1月1日に持っているかは、供用開始日（無ければ取得日）が1月1日以前で、処分日が無いか1月1日より後かで決める。
+- **CSV**: 51列・見出し無し・Shift_JIS（windows-31j）・引用符は必要なときだけ・CRLF。1月1日時点で持っている資産（供用開始日が1月1日以前で、処分日が無いか1月1日より後）を提出先ごとに分け、前回までの保有（出した記録の増減を年度順に積み上げて復元。同じ年度・提出先は最新の記録だけ）と比べて増加・減少だけを出す。初年度は全資産が増加、変わらなければ0件。名称・種類・数量・取得日・取得価額・耐用年数・資産コードの変更は減少（事由4）＋増加、提出先の移動は移る前で減少（事由3）＋移った先で増加。同じ資産コードでは減少行を増加行より先に並べる。名称は全角30文字超を切らずに直す所として止め、取得価額の円未満端数も切り捨てずに止める。任意列（28〜35）と団体独自列（39〜48）は空。除売却済みで処分日が無い資産は、保有かどうか決められないため提出先の直す所にして file を出さない。
+- **出した記録**: `t_eltax_asset_export` / `t_eltax_asset_export_line`（追記専用、`AppendOnlyMapper` + trigger 4件）。年度・提出先・所有者コード・file名・SHA-256・増減行の写し・出した人と時刻を、CSV生成と同じtransactionで残す（失敗時は半成品を残さない）。
+- **API**: `GET /api/general-ledger/etax/assets`・`POST /api/general-ledger/etax/assets/export`・`PUT /api/general-ledger/etax/assets/{id}`（償却資産）と、`GET /api/general-ledger/eltax/local-tax?legalEntityId=&periodId=`・`GET /api/general-ledger/eltax/local-tax/pdf`（入力用一覧）。既存の `/api/general-ledger` 配下のため権限は `general-ledger.*` 共用（export は create、更新は update、参照・PDF は view。閲覧専用 `gl-viewer` は参照のみ）、menu・seed は V283 の `general-ledger` を共用し、新しい `/api` 根は作らない。スイッチOFF時は既存filterで全入口404、通知も動かない。法人スコープは各 service で `GlScopeService` により確かめる。
+- **月数**: 事業年度の月数は切り上げ（法人事業税）、事業所の保有月数は切り捨て（均等割、地方税法52条3項・312条4項）。画面とPDFは同じ `LocalTaxView` から作る。
 - **資本金等の額**: `GlBookMapper.aggregateTrialBalance`（決算整理含む）で期末残高を取る。科目はコード3110/3120または名称で引く。仕訳の無い科目は集計行が無いため null（0円と区別）。
-- **12月通知**: `GlEltaxAssetNotificationScheduler` が毎年12月1日09:00 JSTに1回、`@SchedulerLock`（戻り値void）で動く。テナントごとに `AccountingTenantContextHolder.runWithTenant` で文脈を張り、翌年1月1日時点の対象資産があれば管理者・マネージャー（有効な利用者）へ個別に `publishToUser`（menuKey `general-ledger`、遷移先 `/general-ledger/etax`）。dedupeキーは `GL_ELTAX_ASSET:{tenant}:{年}` で、受信者ごとの接尾辞は通知基盤が付ける。対象なし・宛先なしでは通知しない（宛先なしは警告ログ）。
-- **外へは送らない**: eLTAXへの送信・外部ツール確認は人が行う。
+- **12月通知**: `GlEltaxAssetNotificationScheduler` が毎年12月の毎日09:00 JSTに、`@SchedulerLock`（戻り値void）で動く。テナントごとに `AccountingTenantContextHolder.runWithTenant` で文脈を張り、翌年1月1日時点の対象資産があれば、`general-ledger.view` を持つ管理者・マネージャー（有効な利用者）へ個別に `publishToUser`（menuKey `general-ledger`、遷移先 `/general-ledger/eltax`）。件数は受信者の法人スコープ内だけを数え（管理者は全法人、マネージャーは所属組織の法人）、スコープ内に対象が無い人には通知しない。申告期限は翌年1月31日（土日なら翌営業日）。dedupeキーは `GL_ELTAX_ASSET:{tenant}:{年}` で、受信者ごとの接尾辞は通知基盤が付けるため、12月中の再実行でも受信者ごとに年1回に抑え、月初の停止・スイッチOFF・送信失敗は12月中に取り戻せる。対象なし・宛先なしでは通知しない（宛先なしは警告ログ）。
+- **外へは送らない**: eLTAXへの送信・外部ツール確認は人が行う。申告の手順は画面（決算確定→e-Taxソフトで法人税・消費税→国税情報ファイル書出→PCdesk取込と一覧からの入力→送信と納税）で示す。

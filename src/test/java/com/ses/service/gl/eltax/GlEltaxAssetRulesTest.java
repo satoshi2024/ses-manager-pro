@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 償却資産申告の初期値判定・1月1日判定・元号変換・51列CSV（#1580）。金額・資産は全て架空。 */
 class GlEltaxAssetRulesTest {
@@ -104,6 +105,23 @@ class GlEltaxAssetRulesTest {
         assertThat(GlEltaxAssetService.era(LocalDate.of(1989, 1, 8))).containsExactly(4, 1, 1);
         assertThat(GlEltaxAssetService.era(LocalDate.of(1989, 1, 7))).containsExactly(3, 64, 1);
         assertThat(GlEltaxAssetService.era(LocalDate.of(1926, 12, 25))).containsExactly(3, 1, 12);
+    }
+
+    @Test
+    void 提出先コードは半角数字だけで上書きには理由が要る() {
+        // 全角数字はCSVの提出先コード（列49・50）として書けないため断る
+        assertThatThrownBy(() -> GlEltaxAssetService.validateSubmission("１３１０１", "001", null))
+                .hasMessageContaining("assetSubmissionInvalid");
+        assertThatThrownBy(() -> GlEltaxAssetService.validateSubmission("13101", "００１", null))
+                .hasMessageContaining("assetSubmissionInvalid");
+        GlEltaxAssetService.validateSubmission("13101", "001", "OWN1");
+        // 上書き（出す/出さない）には理由を必ず付ける
+        assertThatThrownBy(() -> GlEltaxAssetService.validateReportOverride(1, null))
+                .hasMessageContaining("assetReportReasonRequired");
+        assertThatThrownBy(() -> GlEltaxAssetService.validateReportOverride(0, "  "))
+                .hasMessageContaining("assetReportReasonRequired");
+        GlEltaxAssetService.validateReportOverride(1, "架空の理由");
+        GlEltaxAssetService.validateReportOverride(null, null);
     }
 
     @Test

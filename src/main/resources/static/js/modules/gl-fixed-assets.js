@@ -59,7 +59,7 @@ $(function () {
         $('#faEltSubmissionName').val(v.eltSubmissionName || '');
         $('#faEltDeclarationMode').val(eltModeOf(a));
         $('#faEltDeclarationReason').val(v.eltReportReason || '');
-        $('#faEltQuantity').val(v.eltQuantity != null ? v.eltQuantity : '');
+        $('#faEltQuantity').val(v.eltQuantity != null ? v.eltQuantity : 1);
         $('#faEltOwnerCode').val(v.eltOwnerCode || '');
     }
 
@@ -83,7 +83,7 @@ $(function () {
         if (!body.eltSubmissionGroupCode !== !body.eltSubmissionOfficeCode) {
             return body.eltSubmissionGroupCode ? 'gl.eltax.validation.officeCode' : 'gl.eltax.validation.groupCode';
         }
-        if (body.eltQuantity != null && (!Number.isInteger(body.eltQuantity) || body.eltQuantity < 1 || body.eltQuantity > 999)) {
+        if (!Number.isInteger(body.eltQuantity) || body.eltQuantity < 1 || body.eltQuantity > 999) {
             return 'gl.eltax.validation.quantity';
         }
         return null;

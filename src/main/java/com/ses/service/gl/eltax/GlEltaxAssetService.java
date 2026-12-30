@@ -197,6 +197,9 @@ public class GlEltaxAssetService {
         all.forEach(a -> byId.put(a.getId(), a));
 
         List<Issue> topIssues = new ArrayList<>();
+        // 除売却済みなのに処分日が無い資産は、1月1日に持っているか決められない。
+        // そのまま出すと処分済み資産が増加で申告されるため、提出先の直す所にして止める。
+        Map<Long, Issue> blockingByAsset = new LinkedHashMap<>();
         Map<GroupKey, List<GlFixedAsset>> heldByGroup = new LinkedHashMap<>();
         List<AssetView> excluded = new ArrayList<>();
         Map<Long, Snapshot> current = new LinkedHashMap<>();
@@ -209,7 +212,12 @@ public class GlEltaxAssetService {
                 topIssues.add(issue("VEHICLE_CONFIRM", a));
             }
             if (("RETIRED".equals(a.getStatus()) || "SOLD".equals(a.getStatus())) && a.getDisposalDate() == null) {
-                topIssues.add(issue("DISPOSAL_DATE_MISSING", a));
+                // 申告に出す資産は提出先の直す所にして止め、出さない資産は全体の知らせに留める。
+                if (d.report()) {
+                    blockingByAsset.put(a.getId(), issue("DISPOSAL_DATE_MISSING", a));
+                } else {
+                    topIssues.add(issue("DISPOSAL_DATE_MISSING", a));
+                }
             }
             if ("SME_IMMEDIATE".equals(a.getDepreciationTreatment()) && a.getAcquisitionCost() != null
                     && a.getAcquisitionCost().compareTo(SME_MAX_EXCLUSIVE) >= 0) {
@@ -289,10 +297,16 @@ public class GlEltaxAssetService {
         for (GroupKey key : keys.keySet()) {
             List<GlFixedAsset> held = heldByGroup.getOrDefault(key, List.of());
             List<Row> rows = new ArrayList<>(rowsByGroup.getOrDefault(key, List.of()));
-            rows.sort(Comparator.comparingInt(Row::changeType)
-                    .thenComparing(r -> r.assetCode() == null ? "" : r.assetCode()));
+            rows.sort(Comparator.comparing((Row r) -> r.assetCode() == null ? "" : r.assetCode())
+                    .thenComparing(Comparator.comparingInt(Row::changeType).reversed()));
             List<Issue> issues = new ArrayList<>();
             rows.forEach(r -> issues.addAll(r.issues()));
+            held.forEach(a -> {
+                Issue blocking = blockingByAsset.get(a.getId());
+                if (blocking != null) {
+                    issues.add(blocking);
+                }
+            });
             String owner = ownerCode(held, tenantId, entityId, reportYear, key, issues);
             if (!isDigits(key.groupCode(), 5) || !isDigits(key.officeCode(), 3)) {
                 issues.add(new Issue("SUBMISSION_MISSING",
@@ -450,6 +464,7 @@ public class GlEltaxAssetService {
         String office = blankToNull(request.getEltSubmissionOfficeCode());
         String owner = blankToNull(request.getEltOwnerCode());
         validateSubmission(group, office, owner);
+        validateReportOverride(request.getEltReportFlag(), request.getEltReportReason());
         GlFixedAsset before = new GlFixedAsset();
         BeanUtils.copyProperties(asset, before);
         int updated = assetMapper.update(null, new UpdateWrapper<GlFixedAsset>()
@@ -608,35 +623,44 @@ public class GlEltaxAssetService {
         if (s.quantity() == null || s.quantity() < 1 || s.quantity() > 999) {
             issues.add(issue("QUANTITY_INVALID", s));
         }
-        if (increase) {
-            if (s.depreciableType() == null || s.depreciableType() < 1 || s.depreciableType() > 6) {
-                issues.add(issue("TYPE_MISSING", s));
-            }
-            if (s.acquisitionDate() == null) {
+        // 種類（列19）は増減どちらも必須。取得年月・取得価額・耐用年数は増加で必須で、
+        // 減少でも写しを書くため、入っている値は同じ形で確かめる
+        // （円未満の端数を黙って切り捨てたり、元号の年が負のまま出したりしない）。
+        if (s.depreciableType() == null || s.depreciableType() < 1 || s.depreciableType() > 6) {
+            issues.add(issue("TYPE_MISSING", s));
+        }
+        if (s.acquisitionDate() == null) {
+            if (increase) {
                 issues.add(issue("ACQUISITION_DATE_MISSING", s));
-            } else {
-                if (s.acquisitionDate().isAfter(jan1)) {
-                    issues.add(issue("ACQUISITION_AFTER_JAN1", s));
-                }
-                if (era(s.acquisitionDate())[1] > 99) {
-                    issues.add(issue("ACQUISITION_DATE_INVALID", s));
-                }
             }
-            if (s.acquisitionCost() == null || s.acquisitionCost().signum() <= 0) {
+        } else {
+            if (increase && s.acquisitionDate().isAfter(jan1)) {
+                issues.add(issue("ACQUISITION_AFTER_JAN1", s));
+            }
+            int eraYear = era(s.acquisitionDate())[1];
+            if (eraYear < 1 || eraYear > 99) {
+                issues.add(issue("ACQUISITION_DATE_INVALID", s));
+            }
+        }
+        if (s.acquisitionCost() == null || s.acquisitionCost().signum() <= 0) {
+            if (increase || s.acquisitionCost() != null) {
                 issues.add(issue("COST_INVALID", s));
-            } else {
-                if (s.acquisitionCost().stripTrailingZeros().scale() > 0) {
-                    issues.add(issue("COST_NOT_INTEGER", s));
-                }
-                if (s.acquisitionCost().setScale(0, java.math.RoundingMode.DOWN)
-                        .toPlainString().length() > 14) {
-                    issues.add(issue("COST_TOO_LONG", s));
-                }
             }
-            if (s.usefulLifeYears() == null || s.usefulLifeYears() < 2 || s.usefulLifeYears() > 99) {
+        } else {
+            if (s.acquisitionCost().stripTrailingZeros().scale() > 0) {
+                issues.add(issue("COST_NOT_INTEGER", s));
+            }
+            if (s.acquisitionCost().setScale(0, java.math.RoundingMode.DOWN)
+                    .toPlainString().length() > 14) {
+                issues.add(issue("COST_TOO_LONG", s));
+            }
+        }
+        if (s.usefulLifeYears() == null || s.usefulLifeYears() < 2 || s.usefulLifeYears() > 99) {
+            if (increase || s.usefulLifeYears() != null) {
                 issues.add(issue("USEFUL_LIFE_INVALID", s));
             }
-        } else if (changeReason == null || changeReason < 1 || changeReason > 4) {
+        }
+        if (!increase && (changeReason == null || changeReason < 1 || changeReason > 4)) {
             issues.add(issue("CHANGE_REASON_INVALID", s));
         }
         return new Row(s.assetId(), s.assetCode(), s.name(), changeType, changeReason, reasonCode,
@@ -710,8 +734,19 @@ public class GlEltaxAssetService {
         }
     }
 
+    /**
+     * 申告に出すかどうかの上書き（eltReportFlag）には理由を必ず付ける。
+     * 初期値と違う申告は、後から見て理由が分かる形で台帳に残す（#1580）。
+     */
+    public static void validateReportOverride(Integer reportFlag, String reportReason) {
+        if (reportFlag != null && (reportReason == null || reportReason.isBlank())) {
+            throw BusinessException.of(400, "error.gl.eltax.assetReportReasonRequired");
+        }
+    }
+
     static boolean isDigits(String s, int length) {
-        return s != null && s.length() == length && s.chars().allMatch(Character::isDigit);
+        // Character.isDigit は全角数字も通すため、CSVに書く半角数字だけに限る。
+        return s != null && s.length() == length && s.chars().allMatch(c -> c >= '0' && c <= '9');
     }
 
     /** 半角の印字可能文字（カンマ・引用符を除く）で上限以内か。 */

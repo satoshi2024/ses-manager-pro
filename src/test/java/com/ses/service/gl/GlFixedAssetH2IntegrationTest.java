@@ -823,6 +823,23 @@ class GlFixedAssetH2IntegrationTest {
         assertThat(cleared.getEltOwnerCode()).isNull();
         assertThat(cleared.getEltQuantity()).isEqualTo(3);
 
+        // 少額特例の資産でも耐用年数を残す（償却資産申告の種類別明細書・列27に要る。
+        // 消すと申告CSVが耐用年数不足で止まり、台帳からも直せなくなる）
+        FixedAssetSaveRequest smeReq = assetReq("FA-ELT3", "架空少額特例PC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "200000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "SME_IMMEDIATE", "IMMEDIATE", 4, "INDIRECT", null);
+        FixedAssetView sme = fixedAssetService.createAsset(smeReq);
+        assertThat(sme.getUsefulLifeYears()).isEqualTo(4);
+
+        // 上書きに理由が無い保存は、償却資産一覧の編集と同じ検証で断る
+        FixedAssetSaveRequest noReason = assetReq("FA-ELT4", "架空理由なしPC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        noReason.setEltReportFlag(0);
+        assertThatThrownBy(() -> fixedAssetService.createAsset(noReason))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("assetReportReasonRequired");
+
         // 提出先コードが片方だけのときは、償却資産一覧の編集と同じ検証で断る
         FixedAssetSaveRequest bad = assetReq("FA-ELT2", "架空提出先不正PC",
                 "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),

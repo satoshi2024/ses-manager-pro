@@ -26,7 +26,7 @@ assert.strictEqual(E.canExport(clean).reasonKey, null);
 assert.strictEqual(E.canExport({ exportable: false, rows: [{ assetId: 1 }], issues: [] }).reasonKey,
   'gl.eltax.csvDisabledIssues');
 assert.strictEqual(E.canExport({ exportable: true, rows: [{ assetId: 1 }], issues: [{ message: '種類がありません' }] }).ok, false);
-assert.strictEqual(E.canExport({ exportable: true, rows: [], issues: [] }).reasonKey, 'gl.eltax.csvDisabledNoRows');
+assert.strictEqual(E.canExport({ exportable: true, rows: [], issues: [] }).ok, true); // 0件の年も記録のため出せる
 assert.strictEqual(E.canExport(null).ok, false);
 
 // 直す所の表示: Issue（code / message / assetCode）から読める形になる。
@@ -77,5 +77,18 @@ assert.strictEqual(E.declarationModeOf({}), 'DEFAULT');
 assert.strictEqual(E.changeLabel(1), '増加');
 assert.strictEqual(E.changeLabel(2), '減少');
 assert.strictEqual(E.changeLabel(null), '');
+
+// 会計期間の初期選択: periods は開始日の降順。確定済みが無ければ最新の期（先頭）、
+// 選択中の期が一覧にあれば読み直しでも保つ。
+const periodList = [
+  { periodId: 3, finalizedStatementId: null },
+  { periodId: 2, finalizedStatementId: 20 },
+  { periodId: 1, finalizedStatementId: 10 }
+];
+assert.strictEqual(E.defaultPeriodId(periodList, null), 2);
+assert.strictEqual(E.defaultPeriodId(periodList.map(p => ({ periodId: p.periodId })), null), 3);
+assert.strictEqual(E.defaultPeriodId(periodList, '1'), '1');
+assert.strictEqual(E.defaultPeriodId(periodList, '99'), 2);
+assert.strictEqual(E.defaultPeriodId([], null), null);
 
 console.log('gl-eltax-test ok');

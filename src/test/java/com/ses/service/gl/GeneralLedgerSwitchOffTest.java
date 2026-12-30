@@ -12,6 +12,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 機能スイッチ OFF のとき、会計帳簿の全入口が 404 になることを検証する。 */
@@ -55,7 +57,36 @@ class GeneralLedgerSwitchOffTest {
         mockMvc.perform(get("/api/general-ledger/year-end/checklist?legalEntityId=1&periodId=1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal)))
                 .andExpect(status().isNotFound());
+        // 段7（#1580）の全入口: 画面（12月通知の遷移先を含む）・一覧・CSV・
+        // 台帳拡張の更新・入力用一覧とそのPDF
+        mockMvc.perform(get("/general-ledger/eltax")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/eltax/local-tax?legalEntityId=1&periodId=1")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/eltax/local-tax/pdf?legalEntityId=1&periodId=1")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/general-ledger/etax/assets?legalEntityId=1&year=2027")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/general-ledger/etax/assets/export")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"legalEntityId\":1,\"year\":2027,\"groupCode\":\"12345\",\"officeCode\":\"678\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/general-ledger/etax/assets/1")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"eltQuantity\":1}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/eltax/local-tax?legalEntityId=1&periodId=1")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/eltax/local-tax/pdf?legalEntityId=1&periodId=1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal)))
                 .andExpect(status().isNotFound());
     }
