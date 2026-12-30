@@ -84,6 +84,8 @@ class GlYearEndClosingH2IntegrationTest {
 
     @BeforeEach
     void setupAuth() {
+        // 確認の一覧の文言は利用者の言語で返るため、日本語に固定する（#1612）
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
         // 先に走ったtestがcommitした業務の締めの行に左右されないようにする（このtestのtransactionと一緒に戻る）。
         jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default'");
         loginAs(1L, "管理者");
@@ -91,6 +93,7 @@ class GlYearEndClosingH2IntegrationTest {
 
     @AfterEach
     void clearAuth() {
+        org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         SecurityContextHolder.clearContext();
     }
 
@@ -288,6 +291,33 @@ class GlYearEndClosingH2IntegrationTest {
         assertThat(finV3.getVersionNo()).isEqualTo(3);
         assertThat(yearEndService.listStatementVersions(ENTITY_EXC, p1.getId())).hasSize(3);
         assertThat(yearEndService.getStatementVersion(finV2.getStatementId()).getStatementStatus()).isEqualTo("FINALIZED");
+    }
+
+    @Test
+    void 決算前確認の一覧は利用者の言語で返り日本語が残らない() {
+        Long entity = 9423L;
+        GlPeriod p = setupEntity(entity, "Demo Entity", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31))[0];
+        jdbcTemplate.update("UPDATE t_gl_period SET name = CONCAT('FY', id) WHERE legal_entity_id = ?", entity);
+        Long nextId = jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM t_gl_period WHERE legal_entity_id = ?", Long.class, entity);
+        for (String tag : List.of("en", "zh-CN", "ko")) {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.forLanguageTag(tag));
+            for (Long periodId : List.of(p.getId(), nextId)) {
+                for (com.ses.dto.gl.GlYearEndDtos.ChecklistItem item : yearEndService.getChecklist(entity, periodId).getItems()) {
+                    assertThat(item.getLabel() + item.getDetail()).as("%s %s", tag, item.getCode())
+                            .isNotBlank().doesNotContainPattern("[ぁ-んァ-ヶ]").doesNotContain("gl.yearEnd").doesNotContainPattern("\\{\\d");
+                    if (!"zh-CN".equals(tag)) {
+                        assertThat(item.getLabel() + item.getDetail()).as("%s %s", tag, item.getCode()).doesNotContainPattern("[一-龠]");
+                    }
+                }
+            }
+        }
+        // 株主資本等変動計算書の行には、画面で訳すための種類が付く（以前に保存した版でも同じ）
+        assertThat(yearEndService.previewStatements(entity, p.getId()).getEquityChanges().getRows())
+                .extracting(com.ses.dto.gl.GlYearEndDtos.EquityChangeRow::getCode)
+                .containsExactly("OPENING", "ISSUED", "DIVIDEND", "NET_INCOME", "OTHER", "TOTAL_CHANGE", "ENDING");
     }
 
     @Test

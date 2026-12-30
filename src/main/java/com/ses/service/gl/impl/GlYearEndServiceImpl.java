@@ -176,10 +176,10 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         GlPeriod prevPeriod = findPrevPeriod(tenantId, entityId, period);
         if (prevPeriod != null) {
             boolean prevFinal = "FINALIZED".equals(prevPeriod.getStatus());
-            items.add(chk("PREV_PERIOD_FINALIZED", "前期の確定・繰越完了", prevFinal,
+            items.add(chk("PREV_PERIOD_FINALIZED", msg("gl.yearEnd.checklist.PREV_PERIOD_FINALIZED.label"), prevFinal,
                     prevFinal ? "OK" : "BLOCKER",
-                    prevFinal ? (prevPeriod.getName() + " は確定済です")
-                            : (prevPeriod.getName() + " が未確定です（先に前期を確定してください）"),
+                    prevFinal ? msg("gl.yearEnd.checklist.detail.prevDone", prevPeriod.getName())
+                            : msg("gl.yearEnd.checklist.detail.prevNotDone", prevPeriod.getName()),
                     null, prevFinal ? 0L : 1L, "/general-ledger/year-end"));
         }
 
@@ -197,27 +197,26 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             pendingTotal += pendingMapper.countPending(tenantId, entityId, ymStr);
             cur = cur.plusMonths(1);
         }
-        items.add(chk("ALL_MONTHS_CLOSED", "全対象月の月締め完了", openMonths.isEmpty(),
+        items.add(chk("ALL_MONTHS_CLOSED", msg("gl.yearEnd.checklist.ALL_MONTHS_CLOSED.label"), openMonths.isEmpty(),
                 openMonths.isEmpty() ? "OK" : "BLOCKER",
-                openMonths.isEmpty() ? "すべての月が締め済です" : "未締め月: " + String.join(", ", openMonths),
+                openMonths.isEmpty() ? msg("gl.yearEnd.checklist.detail.monthsClosed") : msg("gl.yearEnd.checklist.detail.monthsOpen", String.join(", ", openMonths)),
                 null, (long) openMonths.size(), "/general-ledger/closing"));
 
         // 2. 止まった仕訳・下書きが無いこと
         long drafts = draftMapper.countByDateRange(tenantId, entityId, period.getStartDate(), period.getEndDate());
-        items.add(chk("NO_PENDING_OR_DRAFTS", "止まった仕訳・下書き残なし",
+        items.add(chk("NO_PENDING_OR_DRAFTS", msg("gl.yearEnd.checklist.NO_PENDING_OR_DRAFTS.label"),
                 pendingTotal == 0 && drafts == 0,
                 (pendingTotal == 0 && drafts == 0) ? "OK" : "BLOCKER",
-                "止まった一覧 " + pendingTotal + " 件 / 下書き " + drafts + " 件",
+                msg("gl.yearEnd.checklist.detail.pendingDrafts", pendingTotal, drafts),
                 null, pendingTotal + drafts, "/general-ledger/entries"));
 
         // 2b. 自動仕訳を作っている途中の依頼が無いこと（GL-R05）
         long inProgress = postingRequestMapper.countUnfinished(tenantId, entityId,
                 YearMonth.from(period.getStartDate()).toString(), endYm.toString());
-        java.util.Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
         items.add(chk("NO_POSTING_IN_PROGRESS",
-                messageSource.getMessage("gl.yearEnd.checklist.postingInProgress.label", null, locale), inProgress == 0,
+                msg("gl.yearEnd.checklist.postingInProgress.label"), inProgress == 0,
                 inProgress == 0 ? "OK" : "BLOCKER",
-                messageSource.getMessage("gl.yearEnd.checklist.postingInProgress.detail", new Object[]{inProgress}, locale),
+                msg("gl.yearEnd.checklist.postingInProgress.detail", inProgress),
                 null, inProgress, "/general-ledger/closing"));
 
         // 3. 銀行残高照合（中4: 明細未取込かつ残高0はOK、未取込で残高ありは理由を明記し理由承認可とする）
@@ -227,18 +226,18 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             if (b.getBankAccountId() == null) continue;
             GlBankStatementDtos.ReconciliationView rec = bankStatementService.reconcile(b.getBankAccountId(), period.getEndDate());
             if (rec == null) continue;
-            String acctLabel = (b.getBankName() == null ? "口座#" + b.getBankAccountId() : b.getBankName());
+            String acctLabel = (b.getBankName() == null ? msg("gl.yearEnd.checklist.detail.bankAccountNo", b.getBankAccountId()) : b.getBankName());
             if (rec.getBankBalance() == null) {
                 if (nz(rec.getGlBalance()).signum() != 0) {
-                    bankDiffs.add(acctLabel + " 未取込（帳簿残高 ¥" + formatYen(rec.getGlBalance()) + "）");
+                    bankDiffs.add(msg("gl.yearEnd.checklist.detail.bankNotImported", acctLabel, formatYen(rec.getGlBalance())));
                 }
             } else if (!rec.isMatched()) {
-                bankDiffs.add(acctLabel + " 差額 ¥" + formatYen(rec.getDiff()));
+                bankDiffs.add(msg("gl.yearEnd.checklist.detail.bankDiff", acctLabel, formatYen(rec.getDiff())));
             }
         }
-        ChecklistItem bankItem = chk("BANK_RECONCILED", "銀行残高の照合一致", bankDiffs.isEmpty(),
+        ChecklistItem bankItem = chk("BANK_RECONCILED", msg("gl.yearEnd.checklist.BANK_RECONCILED.label"), bankDiffs.isEmpty(),
                 bankDiffs.isEmpty() ? "OK" : "BLOCKER",
-                bankDiffs.isEmpty() ? (banks.isEmpty() ? "登録口座なし" : "全口座一致") : String.join(" / ", bankDiffs),
+                bankDiffs.isEmpty() ? (banks.isEmpty() ? msg("gl.yearEnd.checklist.detail.bankNone") : msg("gl.yearEnd.checklist.detail.bankAllMatch")) : String.join(" / ", bankDiffs),
                 null, (long) bankDiffs.size(), "/general-ledger/bank-statements");
         bankItem.setOverridable(!bankDiffs.isEmpty());
         items.add(bankItem);
@@ -247,9 +246,9 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         BigDecimal advPay = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_ADVANCE_PAYMENT, period.getEndDate()));
         BigDecimal susRec = nz(bookMapper.sumNetDebitByAccountCode(tenantId, entityId, GlDefaultAccounts.CODE_SUSPENSE_RECEIPT, period.getEndDate())).negate();
         boolean suspenseZero = advPay.signum() == 0 && susRec.signum() == 0;
-        items.add(chk("SUSPENSE_ZERO", "仮払金・仮受金の残高0", suspenseZero,
+        items.add(chk("SUSPENSE_ZERO", msg("gl.yearEnd.checklist.SUSPENSE_ZERO.label"), suspenseZero,
                 suspenseZero ? "OK" : "BLOCKER",
-                "仮払金 ¥" + formatYen(advPay) + " / 仮受金 ¥" + formatYen(susRec),
+                msg("gl.yearEnd.checklist.detail.suspense", formatYen(advPay), formatYen(susRec)),
                 advPay.abs().add(susRec.abs()), null, "/general-ledger/books"));
 
         // 5. 残高の向きが逆の科目チェック（繰越利益剰余金の赤字は許容）
@@ -269,9 +268,9 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 abnormal.add(a.getCode() + " " + a.getName() + " (¥" + formatYen(signedNormal) + ")");
             }
         }
-        ChecklistItem abnormalItem = chk("NO_ABNORMAL_BALANCE", "残高の向きが逆の科目なし", abnormal.isEmpty(),
+        ChecklistItem abnormalItem = chk("NO_ABNORMAL_BALANCE", msg("gl.yearEnd.checklist.NO_ABNORMAL_BALANCE.label"), abnormal.isEmpty(),
                 abnormal.isEmpty() ? "OK" : "BLOCKER",
-                abnormal.isEmpty() ? "正常" : String.join(" / ", abnormal),
+                abnormal.isEmpty() ? msg("gl.yearEnd.checklist.detail.normal") : String.join(" / ", abnormal),
                 null, (long) abnormal.size(), "/general-ledger/books");
         abnormalItem.setOverridable(!abnormal.isEmpty());
         items.add(abnormalItem);
@@ -304,24 +303,24 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 && apAcctMatch && unassignedParts.isEmpty();
         String subDetail;
         if (subOk) {
-            subDetail = "一致（売掛金 ¥" + formatYen(diag.getGlArBalance()) + " / 買掛・未払金 ¥" + formatYen(glAp) + "）";
+            subDetail = msg("gl.yearEnd.checklist.detail.subMatch", formatYen(diag.getGlArBalance()), formatYen(glAp));
         } else {
             List<String> parts = new ArrayList<>();
             if (!diag.isJournalTrialBalanceMatch()) {
-                parts.add("仕訳帳と試算表が不一致");
+                parts.add(msg("gl.yearEnd.checklist.detail.subJournal"));
             }
             if (!diag.isSubledgerGlMatch()) {
-                parts.add("売掛 元帳¥" + formatYen(diag.getGlArBalance()) + "/補助¥" + formatYen(diag.getSubledgerArBalance()));
+                parts.add(msg("gl.yearEnd.checklist.detail.subAr", formatYen(diag.getGlArBalance()), formatYen(diag.getSubledgerArBalance())));
             }
             if (!apAcctMatch) {
-                parts.add("買掛・未払の科目別元帳/補助が不一致");
+                parts.add(msg("gl.yearEnd.checklist.detail.subAp"));
             }
             if (!unassignedParts.isEmpty()) {
-                parts.add("取引先未設定残高あり（" + String.join(", ", unassignedParts) + "）");
+                parts.add(msg("gl.yearEnd.checklist.detail.subUnassigned", String.join(", ", unassignedParts)));
             }
             subDetail = String.join(" ・ ", parts);
         }
-        items.add(chk("SUBLEDGER_MATCH", "仕訳帳・試算表・売掛/買掛補助の一致", subOk,
+        items.add(chk("SUBLEDGER_MATCH", msg("gl.yearEnd.checklist.SUBLEDGER_MATCH.label"), subOk,
                 subOk ? "OK" : "BLOCKER",
                 subDetail,
                 diag.getGlArBalance().subtract(diag.getSubledgerArBalance()).abs().add(unassignedAbsSum),
@@ -330,18 +329,16 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         // 6b. 業務売掛残高と会計売掛金の一致（第3回中2: 未請求売上は1135未収収益、貸倒れ等の正当な差は理由付きで通過可）
         boolean hasAutoInv = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
         if (!hasAutoInv) {
-            items.add(chk("BUSINESS_AR_MATCH", "業務売掛残高と会計売掛金の一致", true, "OK",
-                    "自動仕訳未稼働のため対象外", BigDecimal.ZERO, null, "/general-ledger/books"));
+            items.add(chk("BUSINESS_AR_MATCH", msg("gl.yearEnd.checklist.BUSINESS_AR_MATCH.label"), true, "OK",
+                    msg("gl.yearEnd.checklist.detail.arNotUsed"), BigDecimal.ZERO, null, "/general-ledger/books"));
         } else if (diag.isBusinessArMatch()) {
-            items.add(chk("BUSINESS_AR_MATCH", "業務売掛残高と会計売掛金の一致", true, "OK",
-                    "一致（業務 ¥" + formatYen(diag.getBusinessArTotal()) + " / 会計 ¥" + formatYen(diag.getGlArBalance()) + "）",
+            items.add(chk("BUSINESS_AR_MATCH", msg("gl.yearEnd.checklist.BUSINESS_AR_MATCH.label"), true, "OK",
+                    msg("gl.yearEnd.checklist.detail.arMatch", formatYen(diag.getBusinessArTotal()), formatYen(diag.getGlArBalance())),
                     BigDecimal.ZERO, null, "/general-ledger/books"));
         } else {
             BigDecimal arDiff = diag.getBusinessArTotal().subtract(diag.getGlArBalance());
-            ChecklistItem arItem = chk("BUSINESS_AR_MATCH", "業務売掛残高と会計売掛金の一致", false, "BLOCKER",
-                    "業務売掛残高 ¥" + formatYen(diag.getBusinessArTotal())
-                            + " / 会計売掛金 ¥" + formatYen(diag.getGlArBalance())
-                            + "（差額 ¥" + formatYen(arDiff) + "）",
+            ChecklistItem arItem = chk("BUSINESS_AR_MATCH", msg("gl.yearEnd.checklist.BUSINESS_AR_MATCH.label"), false, "BLOCKER",
+                    msg("gl.yearEnd.checklist.detail.arDiff", formatYen(diag.getBusinessArTotal()), formatYen(diag.getGlArBalance()), formatYen(arDiff)),
                     arDiff, (long) diag.getArMismatches().size(), "/general-ledger/books");
             arItem.setOverridable(true);
             items.add(arItem);
@@ -349,9 +346,9 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
 
         // 7. 固定資産・繰延資産台帳と貸借対照表の一致
         BsReconciliationView faRec = fixedAssetService.reconcileWithBalanceSheet(entityId, periodId);
-        items.add(chk("FIXED_ASSET_MATCH", "固定資産台帳とBS残高の一致", faRec.isAllMatched(),
+        items.add(chk("FIXED_ASSET_MATCH", msg("gl.yearEnd.checklist.FIXED_ASSET_MATCH.label"), faRec.isAllMatched(),
                 faRec.isAllMatched() ? "OK" : "BLOCKER",
-                "台帳 ¥" + formatYen(faRec.getTotalLedgerBookValue()) + " / BS ¥" + formatYen(faRec.getTotalGlBalance()),
+                msg("gl.yearEnd.checklist.detail.fixedAsset", formatYen(faRec.getTotalLedgerBookValue()), formatYen(faRec.getTotalGlBalance())),
                 faRec.getTotalLedgerBookValue().subtract(faRec.getTotalGlBalance()), null, "/general-ledger/fixed-assets"));
 
         ChecklistView v = new ChecklistView();
@@ -1437,14 +1434,14 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         BigDecimal bsDiff = bs.getTotalAssets().subtract(bs.getTotalLiabilitiesAndEquity());
         eqs.add(eq("EQ_BS_BALANCE", "資産合計 ＝ 負債合計 ＋ 純資産合計",
                 bsDiff.signum() == 0, bs.getTotalAssets(), bs.getTotalLiabilitiesAndEquity(), bsDiff,
-                bsDiff.signum() == 0 ? "一致" : "貸借対照表が一致していません"));
+                bsDiff.signum() == 0 ? "一致" : "貸借対照表が一致していません", null, null));
 
         // 式2: 損益計算書の当期純利益 = 株主資本等変動計算書の当期純利益 = 仕訳集計の再計算純利益
         BigDecimal niDiff = pl.getNetIncome().subtract(sce.getNetIncome());
         boolean niRawOk = pl.getNetIncome().compareTo(rawNetIncome) == 0 && sce.getNetIncome().compareTo(rawNetIncome) == 0;
         eqs.add(eq("EQ_PL_SCE_NET_INCOME", "PL当期純利益 ＝ 株主資本等変動計算書の当期純利益",
                 niDiff.signum() == 0 && niRawOk, pl.getNetIncome(), rawNetIncome, pl.getNetIncome().subtract(rawNetIncome),
-                (niDiff.signum() == 0 && niRawOk) ? "一致" : "当期純利益が仕訳集計または株主資本等変動計算書と一致していません"));
+                (niDiff.signum() == 0 && niRawOk) ? "一致" : "当期純利益が仕訳集計または株主資本等変動計算書と一致していません", null, null));
 
         // 式3: 株主資本等変動計算書の期末残高 = BS純資産各行 = 仕訳集計の再計算純資産各行
         BigDecimal eqDiffTotal = BigDecimal.ZERO;
@@ -1466,14 +1463,18 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         BigDecimal rawEqTotal = sumMap(rawEquityEnding);
         eqs.add(eq("EQ_SCE_BS_EQUITY", "株主資本等変動計算書の期末額 ＝ BS純資産の各行",
                 eqMismatch.isEmpty(), sce.getEndingTotal(), rawEqTotal, eqDiffTotal,
-                eqMismatch.isEmpty() ? "一致" : "不一致科目: " + String.join(", ", eqMismatch)));
+                eqMismatch.isEmpty() ? "一致" : "不一致科目: " + String.join(", ", eqMismatch),
+                null, eqMismatch));
 
         // 式4: 前期の期末残高 = 当期の期首残高（高4: 前期の繰越記録が無い・仮繰越の場合は未検証で不合格）
         BigDecimal openDiffTotal = BigDecimal.ZERO;
         List<String> openMismatch = new ArrayList<>();
+        List<String> openMismatchCodes = new ArrayList<>();
         boolean eq4Valid = true;
         String eq4Detail;
+        String eq4Code = null;
         if (prevPeriod == null) {
+            eq4Code = "FIRST_PERIOD";
             eq4Detail = "第1期のため前期なし（OK）";
         } else {
             GlCarryForward prevCf = carryForwardMapper.selectOne(new LambdaQueryWrapper<GlCarryForward>()
@@ -1482,6 +1483,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                     .eq(GlCarryForward::getFromPeriodId, prevPeriod.getId()));
             if (prevCf == null) {
                 eq4Valid = false;
+                eq4Code = "PREV_NOT_CARRIED";
                 eq4Detail = "前期の繰越記録が未作成のため未検証（先に前期を確定・繰越してください）";
             } else {
                 Map<String, BigDecimal> prevBalances = fromJson(prevCf.getBalancesJson(), new TypeReference<>() {});
@@ -1499,12 +1501,14 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                     BigDecimal pVal = nz(prevBalances.get(code));
                     BigDecimal cVal = nz(curOpenings.get(code));
                     if (pVal.compareTo(cVal) != 0) {
+                        openMismatchCodes.add(code);
                         openMismatch.add(code + " (前期末 " + formatYen(pVal) + " / 当期首 " + formatYen(cVal) + ")");
                         openDiffTotal = openDiffTotal.add(cVal.subtract(pVal).abs());
                     }
                 }
                 if (Integer.valueOf(1).equals(prevCf.getIsProvisional())) {
                     eq4Valid = false;
+                    eq4Code = "PREV_PROVISIONAL";
                     eq4Detail = openMismatch.isEmpty()
                             ? "前期が未確定（仮繰越）のため未検証（先に前期を確定してください）"
                             : "前期が仮繰越・不一致: " + String.join(", ", openMismatch);
@@ -1517,7 +1521,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             }
         }
         eqs.add(eq("EQ_PRIOR_CLOSING_EQUALS_OPENING", "前期の期末残高 ＝ 当期の期首残高",
-                eq4Valid, BigDecimal.ZERO, openDiffTotal, openDiffTotal, eq4Detail));
+                eq4Valid, BigDecimal.ZERO, openDiffTotal, openDiffTotal, eq4Detail, eq4Code, openMismatchCodes));
 
         StatementValidationView v = new StatementValidationView();
         v.setAllValid(eqs.stream().allMatch(ValidationEquation::isValid));
@@ -1896,6 +1900,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         return r;
     }
 
+    /** 画面に返す文言を、利用者の言語で組み立てる。数は桁区切りを付けずにそのまま出す。 */
+    private String msg(String key, Object... args) {
+        return messageSource.getMessage(key, java.util.Arrays.stream(args).map(String::valueOf).toArray(),
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
     private static ChecklistItem chk(String code, String label, boolean ok, String level,
                                      String detail, BigDecimal amount, Long count, String linkUrl) {
         ChecklistItem i = new ChecklistItem();
@@ -1911,7 +1921,8 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     private static ValidationEquation eq(String code, String label, boolean valid,
-                                         BigDecimal left, BigDecimal right, BigDecimal diff, String detail) {
+                                         BigDecimal left, BigDecimal right, BigDecimal diff, String detail,
+                                         String detailCode, List<String> detailAccounts) {
         ValidationEquation e = new ValidationEquation();
         e.setCode(code);
         e.setLabel(label);
@@ -1920,6 +1931,8 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         e.setRightValue(right);
         e.setDifference(diff);
         e.setDetail(detail);
+        e.setDetailCode(detailCode);
+        e.setDetailAccounts(detailAccounts);
         return e;
     }
 

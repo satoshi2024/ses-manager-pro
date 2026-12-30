@@ -1,6 +1,7 @@
 /* 固定資産・減価償却・前払費用・繰延資産（AC-11 #1575） */
 $(function () {
     'use strict';
+    const t = function (key, args) { return SES.i18n.t(key, args || []); };
 
     let entityId = null;
     let periods = [];
@@ -10,23 +11,16 @@ $(function () {
     let deferrals = [];
     let lastPreview = [];
 
-    const KIND_LABELS = { TANGIBLE: '有形', INTANGIBLE: '無形', DEFERRED: '繰延' };
-    const TREATMENT_LABELS = {
-        NORMAL: '通常償却',
-        LUMP_SUM_3Y: '一括償却',
-        SME_IMMEDIATE: '少額特例',
-        EXPENSE: '少額費用化',
-        DEFERRED_ARBITRARY: '繰延任意'
-    };
-    const METHOD_LABELS = {
-        DECLINING_BALANCE_200: '200%定率法',
-        STRAIGHT_LINE: '定額法',
-        LUMP_SUM_3Y: '一括償却',
-        IMMEDIATE: '即時全額',
-        ARBITRARY: '任意償却'
-    };
-    const SCOPE_LABELS = { YEAR_END: '期末一括', MONTHLY: '月次見積', DISPOSAL: '除売却' };
-    const HIST_STATUS_LABELS = { DRAFT: '下書き', POSTED: '確定済', REVERSED: '取消済' };
+    function labels(group, codes) {
+        const map = {};
+        codes.forEach(function (c) { map[c] = t('gl.fa.js.' + group + '.' + c); });
+        return map;
+    }
+    const KIND_LABELS = labels('kind', ['TANGIBLE', 'INTANGIBLE', 'DEFERRED']);
+    const TREATMENT_LABELS = labels('treatment', ['NORMAL', 'LUMP_SUM_3Y', 'SME_IMMEDIATE', 'EXPENSE', 'DEFERRED_ARBITRARY']);
+    const METHOD_LABELS = labels('method', ['DECLINING_BALANCE_200', 'STRAIGHT_LINE', 'LUMP_SUM_3Y', 'IMMEDIATE', 'ARBITRARY']);
+    const SCOPE_LABELS = labels('scope', ['YEAR_END', 'MONTHLY', 'DISPOSAL']);
+    const HIST_STATUS_LABELS = labels('hist', ['DRAFT', 'POSTED', 'REVERSED']);
 
     function labelOf(map, key) {
         return map[key] || key || '';
@@ -95,7 +89,7 @@ $(function () {
 
     function fillAccountSelect($sel, filterFn, allowEmpty) {
         $sel.empty();
-        if (allowEmpty) $sel.append('<option value="">（なし）</option>');
+        if (allowEmpty) $sel.append('<option value="">' + GL.esc(t('gl.fa.js.none')) + '</option>');
         accounts.filter(filterFn).forEach(function (a) {
             $sel.append('<option value="' + GL.esc(a.id) + '">' + GL.esc(a.code + ' ' + a.name) + '</option>');
         });
@@ -112,7 +106,7 @@ $(function () {
             accounts = acctList || [];
             const $ps = $('#glFaPeriodSelect').empty();
             if (periods.length === 0) {
-                $ps.append('<option value="">（会計期間未登録）</option>');
+                $ps.append('<option value="">' + GL.esc(t('gl.js.noPeriod')) + '</option>');
                 periodId = null;
             } else {
                 periods.forEach(function (p) {
@@ -130,7 +124,7 @@ $(function () {
             fillAccountSelect($('#defPrepaidAcct'), function (a) { return a.category === 'ASSET'; }, false);
             fillAccountSelect($('#defExpenseAcct'), function (a) { return a.category === 'EXPENSE'; }, false);
 
-            const $ma = $('#faMAssetId').empty().append('<option value="">（連携なし）</option>');
+            const $ma = $('#faMAssetId').empty().append('<option value="">' + GL.esc(t('gl.fa.js.noLink')) + '</option>');
             (mAssets || []).forEach(function (m) {
                 $ma.append('<option value="' + GL.esc(m.id) + '">' + GL.esc(m.assetTag + ' ' + m.assetName) + '</option>');
             });
@@ -148,22 +142,22 @@ $(function () {
             assets = list || [];
             const $b = $('#glFaListBody').empty();
             if (assets.length === 0) {
-                $b.append('<tr><td colspan="11" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="11" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                 return;
             }
             assets.forEach(function (a) {
-                const statusBadge = a.status === 'ACTIVE' ? '<span class="badge bg-success">稼働中</span>'
-                    : a.status === 'FULLY_DEPRECIATED' ? '<span class="badge bg-secondary">償却済</span>'
-                    : a.status === 'SOLD' ? '<span class="badge bg-info text-dark">売却済</span>'
-                    : '<span class="badge bg-dark">除却済</span>';
-                const lifeStr = a.usefulLifeYears ? (' / ' + a.usefulLifeYears + '年') : '';
+                const statusBadge = a.status === 'ACTIVE' ? '<span class="badge bg-success">' + GL.esc(t('gl.fa.js.status.ACTIVE')) + '</span>'
+                    : a.status === 'FULLY_DEPRECIATED' ? '<span class="badge bg-secondary">' + GL.esc(t('gl.fa.js.status.FULLY_DEPRECIATED')) + '</span>'
+                    : a.status === 'SOLD' ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.fa.js.status.SOLD')) + '</span>'
+                    : '<span class="badge bg-dark">' + GL.esc(t('gl.fa.js.status.RETIRED')) + '</span>';
+                const lifeStr = a.usefulLifeYears ? (' / ' + t('gl.fa.js.years', [a.usefulLifeYears])) : '';
                 const acts = [];
-                acts.push('<button type="button" class="btn btn-sm btn-outline-primary btn-edit-fa" data-id="' + a.id + '">編集</button>');
+                acts.push('<button type="button" class="btn btn-sm btn-outline-primary btn-edit-fa" data-id="' + a.id + '">' + GL.esc(t('common.edit')) + '</button>');
                 if (a.status === 'ACTIVE' && !a.disposalDraftId) {
-                    acts.push('<button type="button" class="btn btn-sm btn-outline-warning btn-dispose-fa" data-id="' + a.id + '">除却・売却</button>');
+                    acts.push('<button type="button" class="btn btn-sm btn-outline-warning btn-dispose-fa" data-id="' + a.id + '">' + GL.esc(t('gl.fa.js.dispose')) + '</button>');
                 }
                 if (!a.hasPostedDepreciation && !a.disposalDraftId && !a.disposalEntryId) {
-                    acts.push('<button type="button" class="btn btn-sm btn-outline-danger btn-del-fa" data-id="' + a.id + '">削除</button>');
+                    acts.push('<button type="button" class="btn btn-sm btn-outline-danger btn-del-fa" data-id="' + a.id + '">' + GL.esc(t('common.delete')) + '</button>');
                 }
                 $b.append('<tr>'
                     + '<td><code>' + GL.esc(a.assetCode) + '</code></td>'
@@ -188,12 +182,12 @@ $(function () {
             .then(function (list) {
                 const $b = $('#glDeprHistoryBody').empty();
                 if (!list || list.length === 0) {
-                    $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
+                    $b.append('<tr><td colspan="8" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                     return;
                 }
                 list.forEach(function (h) {
-                    const link = h.entryId ? ('仕訳 #' + h.entryId)
-                        : (h.draftId ? ('<a href="/general-ledger/entries">下書き #' + h.draftId + '</a>') : '—');
+                    const link = h.entryId ? GL.esc(t('gl.js.entryNo', [h.entryId]))
+                        : (h.draftId ? ('<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [h.draftId])) + '</a>') : '—');
                     $b.append('<tr>'
                         + '<td>' + GL.esc(h.periodName || h.periodId) + '</td>'
                         + '<td>' + GL.esc(labelOf(SCOPE_LABELS, h.runScope) + (h.targetMonthKey && h.targetMonthKey !== h.runScope ? (' / ' + h.targetMonthKey) : '')) + '</td>'
@@ -213,13 +207,13 @@ $(function () {
             .then(function (r) {
                 const $banner = $('#glFaReconcileBanner').removeClass('d-none alert-success alert-danger alert-secondary');
                 if (r.allMatched) {
-                    $banner.addClass('alert-success').html('貸借対照表との照合: <strong>一致</strong>（台帳期末簿価合計 ¥' + GL.yen(r.totalLedgerBookValue) + ' / BS残高 ¥' + GL.yen(r.totalGlBalance) + '）');
+                    $banner.addClass('alert-success').html(t('gl.fa.js.reconcile', ['<strong>' + GL.esc(t('gl.js.match')) + '</strong>', GL.yen(r.totalLedgerBookValue), GL.yen(r.totalGlBalance)]));
                 } else {
-                    $banner.addClass('alert-danger').html('貸借対照表との照合: <strong>差額あり</strong>（台帳期末簿価合計 ¥' + GL.yen(r.totalLedgerBookValue) + ' / BS残高 ¥' + GL.yen(r.totalGlBalance) + '）');
+                    $banner.addClass('alert-danger').html(t('gl.fa.js.reconcile', ['<strong>' + GL.esc(t('gl.fa.js.hasDiff')) + '</strong>', GL.yen(r.totalLedgerBookValue), GL.yen(r.totalGlBalance)]));
                 }
                 const $b = $('#glFaReconcileBody').empty();
                 if (!r.rows || r.rows.length === 0) {
-                    $b.append('<tr><td colspan="5" class="text-center text-muted py-3">ありません</td></tr>');
+                    $b.append('<tr><td colspan="5" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                     return;
                 }
                 r.rows.forEach(function (row) {
@@ -227,18 +221,17 @@ $(function () {
                         + '<td class="text-end">¥' + GL.yen(row.ledgerBookValue) + '</td>'
                         + '<td class="text-end">¥' + GL.yen(row.glBalance) + '</td>'
                         + '<td class="text-end ' + (row.matched ? '' : 'text-danger fw-bold') + '">¥' + GL.yen(row.difference) + '</td>'
-                        + '<td>' + (row.matched ? '<span class="badge bg-success">一致</span>' : '<span class="badge bg-danger">不一致</span>') + '</td></tr>');
+                        + '<td>' + (row.matched ? '<span class="badge bg-success">' + GL.esc(t('gl.js.match')) + '</span>' : '<span class="badge bg-danger">' + GL.esc(t('gl.fa.js.mismatch')) + '</span>') + '</td></tr>');
                 });
             }).fail(GL.notifyError);
 
         GL.api('/api/general-ledger/fixed-assets/beppyo16-summary?legalEntityId=' + entityId + '&periodId=' + periodId)
             .then(function (b) {
-                $('#glSmeCapSummary').html('期間: <strong>' + GL.esc(b.periodName) + '</strong>（' + b.periodMonths + 'か月） / '
-                    + '少額減価償却資産の特例 上限: <strong>¥' + GL.yen(b.smePeriodCap) + '</strong> / '
-                    + '使用済: ¥' + GL.yen(b.smeUsedInPeriod) + ' / 残り: <strong>¥' + GL.yen(b.smeRemainingCap) + '</strong>');
+                $('#glSmeCapSummary').html(t('gl.fa.js.smeSummary', ['<strong>' + GL.esc(b.periodName) + '</strong>', b.periodMonths,
+                    '<strong>¥' + GL.yen(b.smePeriodCap) + '</strong>', '¥' + GL.yen(b.smeUsedInPeriod), '<strong>¥' + GL.yen(b.smeRemainingCap) + '</strong>']));
                 const $t = $('#glBeppyo16Body').empty();
                 (b.groups || []).forEach(function (g) {
-                    $t.append('<tr><td>' + GL.esc(g.groupLabel) + '</td>'
+                    $t.append('<tr><td>' + GL.esc(t('gl.fa.js.beppyo.' + g.groupKey)) + '</td>'
                         + '<td class="text-end">' + g.assetCount + '</td>'
                         + '<td class="text-end">¥' + GL.yen(g.acquisitionCostTotal) + '</td>'
                         + '<td class="text-end">¥' + GL.yen(g.openingBookValueTotal) + '</td>'
@@ -249,34 +242,39 @@ $(function () {
             }).fail(GL.notifyError);
     }
 
+    /* 警告は台帳に日本語で保存されている。前回と扱いが違うときだけ付くので、今の扱いから前回の扱いが決まる */
+    function consistencyWarning(s) {
+        return t(s.shortTermExpenseFlag === 1 ? 'gl.fa.js.warnWasProrated' : 'gl.fa.js.warnWasShortTerm');
+    }
+
     function loadDeferrals() {
         GL.api('/api/general-ledger/fixed-assets/deferrals?legalEntityId=' + entityId).then(function (list) {
             deferrals = list || [];
             const $c = $('#glDeferralContainer').empty();
             if (deferrals.length === 0) {
-                $c.append('<div class="text-center text-muted py-3">ありません</div>');
+                $c.append('<div class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</div>');
                 return;
             }
             deferrals.forEach(function (s) {
                 const warn = s.consistencyWarningNote
-                    ? '<div class="alert alert-warning py-1 px-2 small mb-2">' + GL.esc(s.consistencyWarningNote) + '</div>' : '';
+                    ? '<div class="alert alert-warning py-1 px-2 small mb-2">' + GL.esc(consistencyWarning(s)) + '</div>' : '';
                 const badge = s.shortTermExpenseFlag === 1
-                    ? '<span class="badge bg-info text-dark">短期前払（一括損金）</span>'
+                    ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.fa.js.shortTerm')) + '</span>'
                     : '<span class="badge bg-secondary">' + GL.esc(s.status) + '</span>';
                 const hasActive = (s.lines || []).some(function (l) { return l.status === 'DRAFT' || l.status === 'POSTED'; });
                 const btns = '<div class="btn-group btn-group-sm">'
-                    + '<button type="button" class="btn btn-outline-primary btn-edit-def" data-id="' + s.id + '">編集</button>'
-                    + (hasActive ? '' : '<button type="button" class="btn btn-outline-danger btn-del-def" data-id="' + s.id + '">削除</button>')
+                    + '<button type="button" class="btn btn-outline-primary btn-edit-def" data-id="' + s.id + '">' + GL.esc(t('common.edit')) + '</button>'
+                    + (hasActive ? '' : '<button type="button" class="btn btn-outline-danger btn-del-def" data-id="' + s.id + '">' + GL.esc(t('common.delete')) + '</button>')
                     + '</div>';
                 let html = '<div class="border rounded p-2 mb-3">'
                     + '<div class="d-flex flex-wrap justify-content-between align-items-center mb-1 gap-2">'
                     + '<div><strong>' + GL.esc(s.name) + '</strong> ' + badge
-                    + ' <span class="text-muted small">(' + GL.esc(s.startMonth) + '〜' + GL.esc(s.endMonth) + ' / 総額 ¥' + GL.yen(s.totalAmount) + ' / 残高 ¥' + GL.yen(s.remainingBalance) + ')</span></div>'
+                    + ' <span class="text-muted small">(' + GL.esc(s.startMonth) + '〜' + GL.esc(s.endMonth) + ' / ' + GL.esc(t('gl.fa.js.deferralAmounts', [GL.yen(s.totalAmount), GL.yen(s.remainingBalance)])) + ')</span></div>'
                     + btns + '</div>' + warn;
                 if (s.lines && s.lines.length > 0) {
-                    html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>対象月</th><th class="text-end">振替額</th><th class="text-end">残高</th><th>状態</th><th>下書き/仕訳</th></tr></thead><tbody>';
+                    html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>' + GL.esc(t('gl.fa.targetMonth')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.transferAmount')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.balance')) + '</th><th>' + GL.esc(t('gl.fa.status')) + '</th><th>' + GL.esc(t('gl.fa.draftEntry')) + '</th></tr></thead><tbody>';
                     s.lines.forEach(function (l) {
-                        const lk = l.entryId ? ('仕訳 #' + l.entryId) : (l.draftId ? '<a href="/general-ledger/entries">下書き #' + l.draftId + '</a>' : '—');
+                        const lk = l.entryId ? GL.esc(t('gl.js.entryNo', [l.entryId])) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
                         html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">¥' + GL.yen(l.amount) + '</td><td class="text-end">¥' + GL.yen(l.remainingAfter) + '</td>'
                             + '<td>' + GL.esc(l.status) + '</td><td>' + lk + '</td></tr>';
                     });
@@ -338,12 +336,25 @@ $(function () {
         }
     });
 
+    function optionKey(o, kind) {
+        if (o.treatmentCode === 'NORMAL') return o.recommendedMethod === 'STRAIGHT_LINE' ? 'NORMAL_SL' : 'NORMAL_DB';
+        return o.treatmentCode === 'EXPENSE' && kind === 'DEFERRED' ? 'EXPENSE_DEFERRED' : o.treatmentCode;
+    }
+
+    function optionNote(o, ev, kind) {
+        const p = 'gl.fa.js.optionNote.';
+        if (o.treatmentCode !== 'SME_IMMEDIATE') return t(p + optionKey(o, kind));
+        if (!ev.smeWithinTerm) return t(p + 'SME_EXPIRED');
+        if (!o.eligible) return t(p + 'SME_OVER', [GL.yen(ev.smeRemainingCap)]);
+        return t(p + 'SME_OK', [GL.yen(ev.smeThreshold), GL.yen(ev.smePeriodCap), GL.yen(ev.smeRemainingCap)]);
+    }
+
     $('#btnEvalTreatments').on('click', function () {
         const cost = $('#faCost').val();
         const acq = $('#faAcqDate').val();
         const svc = $('#faInServiceDate').val() || acq;
         const kind = $('#faKind').val();
-        if (!cost || !acq) { GL.notifyWarn('取得価額と取得日を入力してください'); return; }
+        if (!cost || !acq) { GL.notifyWarn(t('gl.fa.js.needCostAndDate')); return; }
         GL.api('/api/general-ledger/fixed-assets/evaluate-treatments?legalEntityId=' + entityId
             + '&acquisitionCost=' + encodeURIComponent(cost)
             + '&acquisitionDate=' + encodeURIComponent(acq)
@@ -352,10 +363,10 @@ $(function () {
             + ($('#faId').val() ? '&excludeAssetId=' + $('#faId').val() : '')
         ).then(function (ev) {
             let html = '<div class="border rounded p-2 bg-light small">';
-            html += '<div class="fw-bold mb-1">利用可能な扱い候補（当期上限 ¥' + GL.yen(ev.smePeriodCap) + ' / 残り ¥' + GL.yen(ev.smeRemainingCap) + ' / 基準単価 ¥' + GL.yen(ev.smeThreshold) + '未満）</div><ul class="mb-0 ps-3">';
+            html += '<div class="fw-bold mb-1">' + GL.esc(t('gl.fa.js.treatmentCandidates', [GL.yen(ev.smePeriodCap), GL.yen(ev.smeRemainingCap), GL.yen(ev.smeThreshold)])) + '</div><ul class="mb-0 ps-3">';
             (ev.options || []).forEach(function (o) {
-                html += '<li class="' + (o.eligible ? '' : 'text-muted') + '"><strong>' + GL.esc(o.label) + '</strong> ['
-                    + (o.eligible ? '選択可' : '対象外') + '] — ' + GL.esc(o.note) + '</li>';
+                html += '<li class="' + (o.eligible ? '' : 'text-muted') + '"><strong>' + GL.esc(t('gl.fa.js.option.' + optionKey(o, kind))) + '</strong> ['
+                    + GL.esc(t(o.eligible ? 'gl.fa.js.selectable' : 'gl.fa.js.notEligible')) + '] — ' + GL.esc(optionNote(o, ev, kind)) + '</li>';
             });
             html += '</ul></div>';
             $('#faTreatmentHint').html(html);
@@ -446,7 +457,7 @@ $(function () {
             json: body
         }).then(function () {
             bootstrap.Modal.getInstance(document.getElementById('glFaModal')).hide();
-            GL.notifyOk('保存しました');
+            GL.notifyOk(t('gl.fa.js.saved'));
             loadAssets();
             if (periodId) loadReconcileAndBeppyo();
         }).fail(GL.notifyError);
@@ -454,11 +465,11 @@ $(function () {
 
     $(document).on('click', '.btn-del-fa', function () {
         const id = Number($(this).data('id'));
-        Swal.fire({ title: '削除しますか？', icon: 'warning', showCancelButton: true, confirmButtonText: '削除' })
+        Swal.fire({ title: t('gl.fa.js.deleteConfirm'), icon: 'warning', showCancelButton: true, confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel') })
             .then(function (r) {
                 if (!r.isConfirmed) return;
                 GL.api('/api/general-ledger/fixed-assets/' + id, { method: 'DELETE' }).then(function () {
-                    GL.notifyOk('削除しました');
+                    GL.notifyOk(t('gl.fa.js.deleted'));
                     loadAssets();
                     if (periodId) loadReconcileAndBeppyo();
                 }).fail(GL.notifyError);
@@ -470,7 +481,7 @@ $(function () {
         const a = assets.find(function (x) { return x.id === id; });
         if (!a) return;
         $('#dispAssetId').val(id);
-        $('#dispAssetLabel').text(a.assetCode + ' ' + a.name + '（現在簿価 ¥' + GL.yen(a.currentBookValue) + '）');
+        $('#dispAssetLabel').text(t('gl.fa.js.currentBook', [a.assetCode + ' ' + a.name, GL.yen(a.currentBookValue)]));
         $('#dispType').val('RETIREMENT').trigger('change');
         $('#dispDate').val(GL.today());
         $('#dispSalePrice').val('');
@@ -499,7 +510,7 @@ $(function () {
             }
         }).then(function (res) {
             bootstrap.Modal.getInstance(document.getElementById('glFaDisposeModal')).hide();
-            GL.notifyOk('除売却の下書きを作成しました（下書き #' + res.disposalDraftId + '）');
+            GL.notifyOk(t('gl.fa.js.disposalCreated', [res.disposalDraftId]));
             loadAssets();
             loadHistory();
         }).fail(GL.notifyError);
@@ -522,7 +533,7 @@ $(function () {
     }
 
     $('#btnPreviewDepr').on('click', function () {
-        if (!periodId) { GL.notifyWarn('会計期間を選択してください'); return; }
+        if (!periodId) { GL.notifyWarn(t('gl.fa.js.selectPeriod')); return; }
         GL.api('/api/general-ledger/fixed-assets/depreciation/preview', {
             method: 'POST',
             json: {
@@ -535,14 +546,14 @@ $(function () {
             lastPreview = items || [];
             const $b = $('#glDeprPreviewBody').empty();
             if (lastPreview.length === 0) {
-                $b.append('<tr><td colspan="9" class="text-center text-muted py-3">対象資産はありません</td></tr>');
+                $b.append('<tr><td colspan="9" class="text-center text-muted py-3">' + GL.esc(t('gl.fa.js.noTarget')) + '</td></tr>');
                 return;
             }
             lastPreview.forEach(function (it) {
                 const amtCell = (!it.alreadyExists && it.treatment === 'DEFERRED_ARBITRARY')
                     ? '<input type="number" class="form-control form-control-sm text-end js-deferred-amt" data-asset-id="' + it.fixedAssetId + '" min="0" max="' + it.openingBookValue + '" value="' + it.depreciationAmount + '">'
                     : ('¥' + GL.yen(it.depreciationAmount));
-                const note = it.skipReason ? GL.esc(it.skipReason) : (it.revisedRateApplied ? '改定償却率適用' : '作成対象');
+                const note = it.skipReason ? GL.esc(it.skipReason) : GL.esc(t(it.revisedRateApplied ? 'gl.fa.js.revisedRate' : 'gl.fa.js.willCreate'));
                 $b.append('<tr>'
                     + '<td><code>' + GL.esc(it.assetCode) + '</code></td>'
                     + '<td>' + GL.esc(it.assetName) + '</td>'
@@ -558,7 +569,7 @@ $(function () {
     });
 
     $('#btnRunDepr').on('click', function () {
-        if (!periodId) { GL.notifyWarn('会計期間を選択してください'); return; }
+        if (!periodId) { GL.notifyWarn(t('gl.fa.js.selectPeriod')); return; }
         GL.api('/api/general-ledger/fixed-assets/depreciation/run', {
             method: 'POST',
             json: {
@@ -569,7 +580,7 @@ $(function () {
                 customDeferredAmounts: collectCustomDeferred()
             }
         }).then(function (res) {
-            GL.notifyOk('下書き作成: ' + res.createdCount + '件 / スキップ: ' + res.skippedCount + '件');
+            GL.notifyOk(t('gl.fa.js.runResult', [res.createdCount, res.skippedCount]));
             loadHistory();
             loadReconcileAndBeppyo();
             $('#btnPreviewDepr').trigger('click');
@@ -623,11 +634,11 @@ $(function () {
 
     $(document).on('click', '.btn-del-def', function () {
         const id = Number($(this).data('id'));
-        Swal.fire({ title: '削除しますか？', icon: 'warning', showCancelButton: true, confirmButtonText: '削除' })
+        Swal.fire({ title: t('gl.fa.js.deleteConfirm'), icon: 'warning', showCancelButton: true, confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel') })
             .then(function (r) {
                 if (!r.isConfirmed) return;
                 GL.api('/api/general-ledger/fixed-assets/deferrals/' + id, { method: 'DELETE' }).then(function () {
-                    GL.notifyOk('削除しました');
+                    GL.notifyOk(t('gl.fa.js.deleted'));
                     loadDeferrals();
                 }).fail(GL.notifyError);
             });
@@ -653,19 +664,19 @@ $(function () {
             }
         }).then(function (res) {
             bootstrap.Modal.getInstance(document.getElementById('glDeferralModal')).hide();
-            if (res.consistencyWarningNote) GL.notifyWarn(res.consistencyWarningNote);
-            else GL.notifyOk(id ? '更新しました' : '前払費用スケジュールを登録しました');
+            if (res.consistencyWarningNote) GL.notifyWarn(consistencyWarning(res));
+            else GL.notifyOk(t(id ? 'gl.fa.js.updated' : 'gl.fa.js.deferralSaved'));
             loadDeferrals();
         }).fail(GL.notifyError);
     });
 
     $('#btnRunDeferralDrafts').on('click', function () {
         const ym = $('#defRunMonth').val();
-        if (!ym) { GL.notifyWarn('対象月を選択してください'); return; }
+        if (!ym) { GL.notifyWarn(t('gl.fa.js.selectMonth')); return; }
         GL.api('/api/general-ledger/fixed-assets/deferrals/generate-drafts?legalEntityId=' + entityId + '&workMonth=' + encodeURIComponent(ym), {
             method: 'POST'
         }).then(function (res) {
-            GL.notifyOk('前払費用振替の下書き: ' + res.createdCount + '件作成 / ' + res.skippedCount + '件スキップ');
+            GL.notifyOk(t('gl.fa.js.deferralRunResult', [res.createdCount, res.skippedCount]));
             loadDeferrals();
         }).fail(GL.notifyError);
     });
