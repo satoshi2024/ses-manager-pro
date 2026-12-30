@@ -79,6 +79,10 @@ class GlobalControllerAdviceTest {
         assertEquals("/general-ledger/entries", advice.currentNavKey(request));
         request.setRequestURI("/general-ledger/entries");
         assertEquals("/general-ledger/entries", advice.currentNavKey(request));
+        request.setRequestURI("/general-ledger/etax");
+        assertEquals("/general-ledger/etax", advice.currentNavKey(request));
+        request.setRequestURI("/general-ledger/eltax");
+        assertEquals("/general-ledger/eltax", advice.currentNavKey(request));
 
         // #1536 P0-1: 発行法人プロフィールはシステム設定とは別の選択キーにする
         request.setRequestURI("/system-config/issuer-profile");

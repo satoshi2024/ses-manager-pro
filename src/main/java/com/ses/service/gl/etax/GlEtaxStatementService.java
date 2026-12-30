@@ -147,6 +147,10 @@ public class GlEtaxStatementService {
             throw BusinessException.of(404, "error.gl.account.notFound");
         }
         scopeService.assertEntityAccess(account.getTenantId(), account.getLegalEntityId());
+        // 古い画面の上書きで他人の対応変更を消さないよう、画面が持った version と照合する。
+        if (request.getVersion() != null && !Objects.equals(account.getVersion(), request.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         EtaxCodeTable table = loadTable();
         String code = blankToNull(request.getEtaxAccountCode());
         if (code != null && label(table, code, account.getCategory()) == null) {
@@ -373,7 +377,7 @@ public class GlEtaxStatementService {
         String label = a.getEtaxAccountCode() == null ? null
                 : label(table, a.getEtaxAccountCode(), a.getCategory());
         return new MappingRow(a.getId(), a.getCode(), a.getName(), a.getDisplaySection(), a.getEtaxAccountCode(),
-                label, a.getDetailStatementType(), label != null);
+                label, a.getDetailStatementType(), label != null, a.getVersion());
     }
 
     /** 科目の種類に合う表にあるコードの科目名。枝番は「（枝番）」を付ける。無ければ null。 */

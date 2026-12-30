@@ -246,14 +246,25 @@ $(function () {
         const $b = $(this).prop('disabled', true);
         GL.api('/api/general-ledger/etax/mapping/' + editing.accountId, {
             method: 'PUT',
-            json: { etaxAccountCode: $('#etaxCodeInput').val(), detailStatementType: $('#etaxDetailInput').val() }
+            /* 一覧で持った version を送り返し、古い画面の上書きを409で止める。 */
+            json: {
+                etaxAccountCode: $('#etaxCodeInput').val(), detailStatementType: $('#etaxDetailInput').val(),
+                version: editing.version != null ? editing.version : null
+            }
         }).then(function () {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('etaxMappingModal')).hide();
             GL.notifyOk(t('gl.etax.saved'));
             $('#etaxCheckResult').addClass('d-none');
             loadMapping();
             $(document).trigger('gl-etax:period', [entityId, currentPeriod()]);
-        }).fail(GL.notifyError).always(function () { $b.prop('disabled', false); });
+        }).fail(function (err) {
+            GL.notifyError(err);
+            if (err && (err.status === 409 || (err.res && err.res.code === 409))) {
+                /* 他人が先に直した。閉じて読み直し、最新の対応を見てから直し直す。 */
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('etaxMappingModal')).hide();
+                loadMapping();
+            }
+        }).always(function () { $b.prop('disabled', false); });
     });
 
     window.GLEtax.download = download;

@@ -32,6 +32,63 @@ $(function () {
         return map[key] || key || '';
     }
 
+    /* 償却資産申告（eLTAX）の項目（#1580）。保存APIの elt* 項目名は
+       GlFixedAssetDtos.FixedAssetSaveRequest / FixedAssetView と同じ。
+       申告に出すかは eltReportFlag（null=初期値判定、1=出す、0=出さない）。 */
+    function eltModeOf(a) {
+        if (!a || a.eltReportFlag == null) return 'DEFAULT';
+        return a.eltReportFlag === 1 ? 'INCLUDE' : 'EXCLUDE';
+    }
+
+    function eltCellHtml(a) {
+        const hasElt = a.eltDepreciableType != null || a.eltSubmissionGroupCode || a.eltSubmissionName
+            || a.eltReportFlag != null;
+        if (!hasElt) return '<span class="text-muted">—</span>';
+        const mode = eltModeOf(a);
+        const badge = mode === 'EXCLUDE' ? 'bg-secondary' : mode === 'INCLUDE' ? 'bg-success' : 'bg-light text-dark';
+        const where = a.eltSubmissionName || a.eltSubmissionGroupCode || '';
+        return '<span class="badge ' + badge + '">' + GL.esc(SES.i18n.t('gl.eltax.declaration.' + mode)) + '</span>'
+            + (where ? ' <span class="small">' + GL.esc(where) + '</span>' : '');
+    }
+
+    function fillEltFields(a) {
+        const v = a || {};
+        $('#faEltAssetType').val(v.eltDepreciableType != null ? String(v.eltDepreciableType) : '');
+        $('#faEltGroupCode').val(v.eltSubmissionGroupCode || '');
+        $('#faEltOfficeCode').val(v.eltSubmissionOfficeCode || '');
+        $('#faEltSubmissionName').val(v.eltSubmissionName || '');
+        $('#faEltDeclarationMode').val(eltModeOf(a));
+        $('#faEltDeclarationReason').val(v.eltReportReason || '');
+        $('#faEltQuantity').val(v.eltQuantity != null ? v.eltQuantity : 1);
+        $('#faEltOwnerCode').val(v.eltOwnerCode || '');
+    }
+
+    function eltPayload() {
+        const mode = $('#faEltDeclarationMode').val();
+        return {
+            eltDepreciableType: $('#faEltAssetType').val() ? Number($('#faEltAssetType').val()) : null,
+            eltSubmissionGroupCode: $('#faEltGroupCode').val().trim() || null,
+            eltSubmissionOfficeCode: $('#faEltOfficeCode').val().trim() || null,
+            eltSubmissionName: $('#faEltSubmissionName').val().trim() || null,
+            eltReportFlag: mode === 'INCLUDE' ? 1 : mode === 'EXCLUDE' ? 0 : null,
+            eltReportReason: $('#faEltDeclarationReason').val().trim() || null,
+            eltQuantity: $('#faEltQuantity').val() ? Number($('#faEltQuantity').val()) : null,
+            eltOwnerCode: $('#faEltOwnerCode').val().trim() || null
+        };
+    }
+
+    function eltValidationError(body) {
+        if (body.eltSubmissionGroupCode && !/^\d{5}$/.test(body.eltSubmissionGroupCode)) return 'gl.eltax.validation.groupCode';
+        if (body.eltSubmissionOfficeCode && !/^\d{3}$/.test(body.eltSubmissionOfficeCode)) return 'gl.eltax.validation.officeCode';
+        if (!body.eltSubmissionGroupCode !== !body.eltSubmissionOfficeCode) {
+            return body.eltSubmissionGroupCode ? 'gl.eltax.validation.officeCode' : 'gl.eltax.validation.groupCode';
+        }
+        if (!Number.isInteger(body.eltQuantity) || body.eltQuantity < 1 || body.eltQuantity > 999) {
+            return 'gl.eltax.validation.quantity';
+        }
+        return null;
+    }
+
     function findAccountByCode(code) {
         return accounts.find(function (a) { return a.code === code; });
     }
@@ -91,7 +148,7 @@ $(function () {
             assets = list || [];
             const $b = $('#glFaListBody').empty();
             if (assets.length === 0) {
-                $b.append('<tr><td colspan="10" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="11" class="text-center text-muted py-3">ありません</td></tr>');
                 return;
             }
             assets.forEach(function (a) {
@@ -117,6 +174,7 @@ $(function () {
                     + '<td class="text-end">¥' + GL.yen(a.accumulatedDepreciation) + '</td>'
                     + '<td class="text-end fw-bold">¥' + GL.yen(a.currentBookValue) + '</td>'
                     + '<td class="small">' + GL.esc(labelOf(TREATMENT_LABELS, a.depreciationTreatment)) + ' / ' + GL.esc(labelOf(METHOD_LABELS, a.depreciationMethod)) + lifeStr + '</td>'
+                    + '<td>' + eltCellHtml(a) + '</td>'
                     + '<td>' + statusBadge + '</td>'
                     + '<td class="text-nowrap"><div class="btn-group btn-group-sm">' + acts.join('') + '</div></td>'
                     + '</tr>');
@@ -321,6 +379,7 @@ $(function () {
         $('#faLocation').val('');
         $('#faMAssetId').val('');
         $('#faNote').val('');
+        fillEltFields(null);
         $('#faTreatmentHint').empty();
         applyDefaultAccountsForKind('TANGIBLE');
         new bootstrap.Modal('#glFaModal').show();
@@ -350,6 +409,7 @@ $(function () {
         $('#faLocation').val(a.location || '');
         $('#faMAssetId').val(a.mAssetId ? String(a.mAssetId) : '');
         $('#faNote').val(a.note || '');
+        fillEltFields(a);
         $('#faTreatmentHint').empty();
         new bootstrap.Modal('#glFaModal').show();
     });
@@ -378,6 +438,9 @@ $(function () {
             note: $('#faNote').val() || null,
             version: $('#faVersion').val() ? Number($('#faVersion').val()) : null
         };
+        Object.assign(body, eltPayload());
+        const eltError = eltValidationError(body);
+        if (eltError) { GL.notifyWarn(SES.i18n.t(eltError)); return; }
         GL.api(id ? '/api/general-ledger/fixed-assets/' + id : '/api/general-ledger/fixed-assets', {
             method: id ? 'PUT' : 'POST',
             json: body

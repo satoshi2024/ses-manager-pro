@@ -781,7 +781,7 @@ class GeneralLedgerMySqlTest {
         var saved = etaxDetailService.view(periodId).forms().get(0).sections().get(0).rows().get(0);
         assertThat(saved.values()).contains("架空銀行");
         assertThat(saved.amount()).isEqualTo(bank.amount());
-        etaxDetailService.deleteRow(periodId, saved.id());
+        etaxDetailService.deleteRow(periodId, saved.id(), saved.version());
         assertThatThrownBy(() -> jdbcTemplate.update("INSERT INTO t_gl_etax_form_row (tenant_id, legal_entity_id, period_id, "
                 + "form_code, section_code, row_kind, values_json) VALUES ('default', ?, ?, 'HOI010', '1', 'SUPPLEMENT', '{}')",
                 ENTITY_ID, periodId)).hasMessageContaining("chk_gl_etax_form_row_kind");

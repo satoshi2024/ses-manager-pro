@@ -769,6 +769,87 @@ class GlFixedAssetH2IntegrationTest {
                 .hasMessageContaining("disposalDeprNotPosted");
     }
 
+    @Test
+    void 償却資産申告の項目を保存して返し旧クライアントの更新では消さない() {
+        FixedAssetSaveRequest req = assetReq("FA-ELT1", "架空申告対象PC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        req.setEltDepreciableType(6);
+        req.setEltSubmissionGroupCode("13101");
+        req.setEltSubmissionOfficeCode("101");
+        req.setEltSubmissionName("架空区");
+        req.setEltReportFlag(1);
+        req.setEltReportReason("対象のため");
+        req.setEltQuantity(3);
+        req.setEltOwnerCode("OWN1");
+        FixedAssetView created = fixedAssetService.createAsset(req);
+        assertThat(created.getEltDepreciableType()).isEqualTo(6);
+        assertThat(created.getEltSubmissionGroupCode()).isEqualTo("13101");
+        assertThat(created.getEltSubmissionOfficeCode()).isEqualTo("101");
+        assertThat(created.getEltSubmissionName()).isEqualTo("架空区");
+        assertThat(created.getEltReportFlag()).isEqualTo(1);
+        assertThat(created.getEltReportReason()).isEqualTo("対象のため");
+        assertThat(created.getEltQuantity()).isEqualTo(3);
+        assertThat(created.getEltOwnerCode()).isEqualTo("OWN1");
+
+        // elt* を1つも送らない旧クライアントの更新では、既存値を消さない
+        FixedAssetSaveRequest legacy = assetReq("FA-ELT1", "架空申告対象PC（改名）",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        legacy.setVersion(created.getVersion());
+        FixedAssetView kept = fixedAssetService.updateAsset(created.getId(), legacy);
+        assertThat(kept.getEltDepreciableType()).isEqualTo(6);
+        assertThat(kept.getEltSubmissionGroupCode()).isEqualTo("13101");
+        assertThat(kept.getEltReportFlag()).isEqualTo(1);
+        assertThat(kept.getEltQuantity()).isEqualTo(3);
+
+        // elt* を送る全量送信では null が消す。数量だけは null でも既存値を残す
+        FixedAssetSaveRequest clear = assetReq("FA-ELT1", "架空申告対象PC（改名）",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        clear.setVersion(kept.getVersion());
+        clear.setEltDepreciableType(null);
+        clear.setEltSubmissionGroupCode(null);
+        clear.setEltSubmissionOfficeCode(null);
+        clear.setEltSubmissionName(null);
+        clear.setEltReportFlag(null);
+        clear.setEltReportReason(null);
+        clear.setEltQuantity(null);
+        clear.setEltOwnerCode(null);
+        FixedAssetView cleared = fixedAssetService.updateAsset(created.getId(), clear);
+        assertThat(cleared.getEltDepreciableType()).isNull();
+        assertThat(cleared.getEltSubmissionGroupCode()).isNull();
+        assertThat(cleared.getEltReportFlag()).isNull();
+        assertThat(cleared.getEltOwnerCode()).isNull();
+        assertThat(cleared.getEltQuantity()).isEqualTo(3);
+
+        // 少額特例の資産でも耐用年数を残す（償却資産申告の種類別明細書・列27に要る。
+        // 消すと申告CSVが耐用年数不足で止まり、台帳からも直せなくなる）
+        FixedAssetSaveRequest smeReq = assetReq("FA-ELT3", "架空少額特例PC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "200000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "SME_IMMEDIATE", "IMMEDIATE", 4, "INDIRECT", null);
+        FixedAssetView sme = fixedAssetService.createAsset(smeReq);
+        assertThat(sme.getUsefulLifeYears()).isEqualTo(4);
+
+        // 上書きに理由が無い保存は、償却資産一覧の編集と同じ検証で断る
+        FixedAssetSaveRequest noReason = assetReq("FA-ELT4", "架空理由なしPC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        noReason.setEltReportFlag(0);
+        assertThatThrownBy(() -> fixedAssetService.createAsset(noReason))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("assetReportReasonRequired");
+
+        // 提出先コードが片方だけのときは、償却資産一覧の編集と同じ検証で断る
+        FixedAssetSaveRequest bad = assetReq("FA-ELT2", "架空提出先不正PC",
+                "TANGIBLE", "TOOLS_EQUIPMENT", "400000", LocalDate.of(2026, 4, 1),
+                "1210", "1219", "6250", "NORMAL", "DECLINING_BALANCE_200", 4, "INDIRECT", null);
+        bad.setEltSubmissionGroupCode("13101");
+        assertThatThrownBy(() -> fixedAssetService.createAsset(bad))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("assetSubmissionInvalid");
+    }
+
     private LineRequest simpleLine(String side, String acctCode, String amount) {
         LineRequest l = new LineRequest();
         l.setSide(side);

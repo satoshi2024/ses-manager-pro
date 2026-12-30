@@ -34,6 +34,8 @@ class GlMapperImmutabilityTest {
     @Autowired private GlStatementMapper statementMapper;
     @Autowired private GlAuditExportMapper auditExportMapper;
     @Autowired private com.ses.mapper.gl.GlEtaxExportMapper etaxExportMapper;
+    @Autowired private com.ses.mapper.gl.EltaxAssetExportMapper eltaxAssetExportMapper;
+    @Autowired private com.ses.mapper.gl.EltaxAssetExportLineMapper eltaxAssetExportLineMapper;
 
     @Test
     void 追記専用mapperはAppendOnlyMapperを継承し更新と削除を拒否する() {
@@ -47,6 +49,16 @@ class GlMapperImmutabilityTest {
         assertThatThrownBy(() -> etaxExportMapper.updateById(new com.ses.entity.gl.GlEtaxExport()))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> etaxExportMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThat(eltaxAssetExportMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThat(eltaxAssetExportLineMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThatThrownBy(() -> eltaxAssetExportMapper.updateById(new com.ses.entity.gl.EltaxAssetExport()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eltaxAssetExportMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eltaxAssetExportLineMapper.updateById(new com.ses.entity.gl.EltaxAssetExportLine()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> eltaxAssetExportLineMapper.deleteById(1L))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> auditExportMapper.updateById(new com.ses.entity.gl.GlAuditExport()))
                 .isInstanceOf(UnsupportedOperationException.class);

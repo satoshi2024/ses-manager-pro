@@ -124,6 +124,8 @@ public final class NotificationLinks {
     public static final String CANDIDATE_DETAIL = "/candidate/detail";
     /** 会計仕訳・下書き画面（/general-ledger/entries）— 貸借整合点検の異常通知の遷移先。 */
     public static final String GENERAL_LEDGER_ENTRIES = "/general-ledger/entries";
+    /** eLTAX・地方税の申告画面（/general-ledger/eltax）— 償却資産申告の12月通知の遷移先。 */
+    public static final String GENERAL_LEDGER_ELTAX = "/general-ledger/eltax";
 
     private NotificationLinks() {
     }

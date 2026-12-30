@@ -143,7 +143,15 @@ public class GlBusinessMasterHistoryRecorder {
                 "status", a.getStatus(),
                 "disposalDate", a.getDisposalDate(),
                 "disposalType", a.getDisposalType(),
-                "salePriceExclTax", a.getSalePriceExclTax()));
+                "salePriceExclTax", a.getSalePriceExclTax(),
+                "eltDepreciableType", a.getEltDepreciableType(),
+                "eltSubmissionGroupCode", a.getEltSubmissionGroupCode(),
+                "eltSubmissionOfficeCode", a.getEltSubmissionOfficeCode(),
+                "eltSubmissionName", a.getEltSubmissionName(),
+                "eltReportFlag", a.getEltReportFlag(),
+                "eltReportReason", a.getEltReportReason(),
+                "eltQuantity", a.getEltQuantity(),
+                "eltOwnerCode", a.getEltOwnerCode()));
     }
 
     private <T> void write(String type, T before, T after, java.util.function.Function<T, Long> idOf,

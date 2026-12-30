@@ -250,7 +250,10 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue());
             String newPostingMode = resolveEffectivePostingMode(req);
             Long newAccumDeprAccountId = "DIRECT".equals(newPostingMode) ? null : req.getAccumDeprAccountId();
-            Integer newLife = "NORMAL".equals(req.getDepreciationTreatment()) ? req.getUsefulLifeYears() : null;
+            // 耐用年数が償却額を決めるのは通常償却だけ。少額特例などでは申告用の
+            // 耐用年数を後から入れられるよう、履歴があっても変更を止めない。
+            Integer newLife = "NORMAL".equals(req.getDepreciationTreatment())
+                    ? req.getUsefulLifeYears() : target.getUsefulLifeYears();
             if (!Objects.equals(target.getAssetKind(), req.getAssetKind())
                     || target.getAcquisitionCost().compareTo(req.getAcquisitionCost()) != 0
                     || !Objects.equals(target.getAcquisitionDate(), req.getAcquisitionDate())
@@ -303,6 +306,14 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 .set("m_asset_id", target.getMAssetId())
                 .set("acquisition_entry_id", target.getAcquisitionEntryId())
                 .set("note", target.getNote())
+                .set("elt_depreciable_type", target.getEltDepreciableType())
+                .set("elt_submission_group_code", target.getEltSubmissionGroupCode())
+                .set("elt_submission_office_code", target.getEltSubmissionOfficeCode())
+                .set("elt_submission_name", target.getEltSubmissionName())
+                .set("elt_report_flag", target.getEltReportFlag())
+                .set("elt_report_reason", target.getEltReportReason())
+                .set("elt_quantity", target.getEltQuantity())
+                .set("elt_owner_code", target.getEltOwnerCode())
                 .set("updated_by", target.getUpdatedBy())
                 .setSql("version = version + 1"));
         if (updated != 1) {
@@ -362,6 +373,11 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             if (rateMapper.selectById(req.getUsefulLifeYears()) == null) {
                 throw BusinessException.of(400, "error.gl.fixedAsset.invalidUsefulLife");
             }
+        } else if (req.getUsefulLifeYears() != null
+                && (req.getUsefulLifeYears() < 2 || req.getUsefulLifeYears() > 100)) {
+            // 通常償却以外でも耐用年数は償却資産申告（種類別明細書の列27）に要るため、
+            // 入っている場合は範囲だけ確かめて残す（少額特例の資産が申告で止まらないように）。
+            throw BusinessException.of(400, "error.gl.fixedAsset.invalidUsefulLife");
         }
         if ("SME_IMMEDIATE".equals(req.getDepreciationTreatment())) {
             TreatmentEvaluation eval = evaluateTreatments(entityId, req.getAcquisitionCost(),
@@ -380,6 +396,12 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 && !"DEFERRED".equals(req.getAssetKind())
                 && req.getAcquisitionCost().compareTo(GlDepreciationCalculator.LIMIT_100K) >= 0) {
             throw BusinessException.of(400, "error.gl.fixedAsset.expenseOverLimit");
+        }
+        if (req.isEltFieldsPresent()) {
+            com.ses.service.gl.eltax.GlEltaxAssetService.validateSubmission(
+                    req.getEltSubmissionGroupCode(), req.getEltSubmissionOfficeCode(), req.getEltOwnerCode());
+            com.ses.service.gl.eltax.GlEltaxAssetService.validateReportOverride(
+                    req.getEltReportFlag(), req.getEltReportReason());
         }
         if (req.getMAssetId() != null) {
             Asset m = mAssetMapper.selectById(req.getMAssetId());
@@ -401,7 +423,9 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         e.setExpenseAccountId(req.getExpenseAccountId());
         e.setDepreciationTreatment(req.getDepreciationTreatment());
         e.setDepreciationMethod(req.getDepreciationMethod());
-        e.setUsefulLifeYears("NORMAL".equals(req.getDepreciationTreatment()) ? req.getUsefulLifeYears() : null);
+        // 耐用年数は償却の扱いによらず残す。少額特例・一括償却でも、償却資産申告に
+        // 出す（上書き含む）ときは種類別明細書の耐用年数（列27）が要るため。
+        e.setUsefulLifeYears(req.getUsefulLifeYears());
         e.setDeferredAmortYears(req.getDeferredAmortYears() == null ? 5 : req.getDeferredAmortYears());
         e.setResidualValue(GlDepreciationCalculator.defaultResidualValue(
                 req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue()));
@@ -412,6 +436,22 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         e.setMAssetId(req.getMAssetId());
         e.setAcquisitionEntryId(req.getAcquisitionEntryId());
         e.setNote(blankToNull(req.getNote()));
+        // 償却資産申告（#1580）: フォームは全量送信で null は消す。ただし elt* を1つも
+        // 送らない旧クライアントの更新では既存値を残す（登録時は数量だけ既定1）。
+        // 数量は null でも消さず、既存値（無ければ1）を残す。
+        if (req.isEltFieldsPresent()) {
+            e.setEltDepreciableType(req.getEltDepreciableType());
+            e.setEltSubmissionGroupCode(blankToNull(req.getEltSubmissionGroupCode()));
+            e.setEltSubmissionOfficeCode(blankToNull(req.getEltSubmissionOfficeCode()));
+            e.setEltSubmissionName(blankToNull(req.getEltSubmissionName()));
+            e.setEltReportFlag(req.getEltReportFlag());
+            e.setEltReportReason(blankToNull(req.getEltReportReason()));
+            e.setEltQuantity(req.getEltQuantity() != null ? req.getEltQuantity()
+                    : e.getEltQuantity() != null ? e.getEltQuantity() : 1);
+            e.setEltOwnerCode(blankToNull(req.getEltOwnerCode()));
+        } else if (e.getEltQuantity() == null) {
+            e.setEltQuantity(1);
+        }
     }
 
     @Override
@@ -1939,6 +1979,14 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             v.setDisposalEntryId(a.getDisposalEntryId());
             v.setDisposalNote(a.getDisposalNote());
             v.setNote(a.getNote());
+            v.setEltDepreciableType(a.getEltDepreciableType());
+            v.setEltSubmissionGroupCode(a.getEltSubmissionGroupCode());
+            v.setEltSubmissionOfficeCode(a.getEltSubmissionOfficeCode());
+            v.setEltSubmissionName(a.getEltSubmissionName());
+            v.setEltReportFlag(a.getEltReportFlag());
+            v.setEltReportReason(a.getEltReportReason());
+            v.setEltQuantity(a.getEltQuantity() == null ? 1 : a.getEltQuantity());
+            v.setEltOwnerCode(a.getEltOwnerCode());
             v.setHasPostedDepreciation(hasPostedSet.contains(a.getId()));
             v.setVersion(a.getVersion());
             return v;

@@ -222,13 +222,29 @@ $(function () {
                 sourceKey: row ? row.sourceKey : null, values: values, always: $('#etaxRowAlwaysBox').is(':visible') && $('#etaxRowAlways').prop('checked'),
                 route: $('#etaxRowRoute').val() || null
             }
-        }).then(saved).fail(GL.notifyError).always(function () { $b.prop('disabled', false); });
+        }).then(saved).fail(function (err) {
+            GL.notifyError(err);
+            if (err && (err.status === 409 || (err.res && err.res.code === 409))) {
+                /* 他人が先に直した。閉じて読み直す（文言はサーバーの再読み込み案内）。 */
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('etaxRowModal')).hide();
+                load();
+            }
+        }).always(function () { $b.prop('disabled', false); });
     });
     $('#btnEtaxRowDelete').on('click', function () {
         const $b = $(this);
         SES.util.confirm(t('gl.etax.deleteConfirm'), function () {
             $b.prop('disabled', true);
-            GL.api(base() + '/rows/' + editing.row.id, { method: 'DELETE' }).then(saved).fail(GL.notifyError)
+            /* 画面が持った version を送り、他人が直した後の行を古い画面から消さない。 */
+            const version = editing.row.version != null ? '?version=' + encodeURIComponent(editing.row.version) : '';
+            GL.api(base() + '/rows/' + editing.row.id + version, { method: 'DELETE' }).then(saved)
+                .fail(function (err) {
+                    GL.notifyError(err);
+                    if (err && (err.status === 409 || (err.res && err.res.code === 409))) {
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('etaxRowModal')).hide();
+                        load();
+                    }
+                })
                 .always(function () { $b.prop('disabled', false); });
         });
     });

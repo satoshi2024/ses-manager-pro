@@ -1,6 +1,10 @@
 package com.ses.controller.api.gl;
 
 import com.ses.common.result.ApiResult;
+import com.ses.dto.gl.GlEltaxAssetDtos.AssetUpdateRequest;
+import com.ses.dto.gl.GlEltaxAssetDtos.AssetView;
+import com.ses.dto.gl.GlEltaxAssetDtos.AssetsView;
+import com.ses.dto.gl.GlEltaxAssetDtos.ExportRequest;
 import com.ses.dto.gl.GlEtaxDtos.CodeSearchResult;
 import com.ses.dto.gl.GlEtaxDtos.DetailRowRequest;
 import com.ses.dto.gl.GlEtaxDtos.DetailView;
@@ -9,6 +13,7 @@ import com.ses.dto.gl.GlEtaxDtos.MappingRow;
 import com.ses.dto.gl.GlEtaxDtos.MappingSaveRequest;
 import com.ses.dto.gl.GlEtaxDtos.Overview;
 import com.ses.dto.gl.GlEtaxDtos.StatementCheck;
+import com.ses.service.gl.eltax.GlEltaxAssetService;
 import com.ses.service.gl.etax.GlEtaxDetailService;
 import com.ses.service.gl.etax.GlEtaxStatementService;
 import jakarta.validation.Valid;
@@ -29,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** 電子申告用のファイル: 財務諸表CSV（AC-13 #1577）と勘定科目内訳明細書CSV（AC-14 #1578）のAPI。 */
+/** 電子申告用のファイル: 財務諸表CSV（AC-13 #1577）と勘定科目内訳明細書CSV（AC-14 #1578）、償却資産の種類別明細書CSV（AC-16 #1580）のAPI。 */
 @RestController
 @RequestMapping("/api/general-ledger/etax")
 @RequiredArgsConstructor
@@ -37,6 +42,7 @@ public class GlEtaxApiController {
 
     private final GlEtaxStatementService statementService;
     private final GlEtaxDetailService detailService;
+    private final GlEltaxAssetService eltaxAssetService;
 
     @GetMapping
     public ApiResult<Overview> overview(@RequestParam(required = false) Long legalEntityId) {
@@ -93,8 +99,9 @@ public class GlEtaxApiController {
     }
 
     @DeleteMapping("/details/{periodId}/rows/{rowId}")
-    public ApiResult<Void> deleteRow(@PathVariable Long periodId, @PathVariable Long rowId) {
-        detailService.deleteRow(periodId, rowId);
+    public ApiResult<Void> deleteRow(@PathVariable Long periodId, @PathVariable Long rowId,
+                                     @RequestParam(required = false) Integer version) {
+        detailService.deleteRow(periodId, rowId, version);
         return ApiResult.success(null);
     }
 
@@ -115,6 +122,26 @@ public class GlEtaxApiController {
     public ResponseEntity<byte[]> downloadChecklist(@PathVariable Long periodId) {
         GlEtaxStatementService.ExportFile file = detailService.checklist(periodId);
         return file(file.fileName(), "application/pdf", file.content());
+    }
+
+    // ---- 償却資産の種類別明細書（#1580） ----
+
+    @GetMapping("/assets")
+    public ApiResult<AssetsView> assets(@RequestParam(required = false) Long legalEntityId,
+                                        @RequestParam(required = false) Integer year) {
+        return ApiResult.success(eltaxAssetService.assets(legalEntityId, year));
+    }
+
+    @PostMapping("/assets/export")
+    public ResponseEntity<byte[]> exportAssets(@Valid @RequestBody ExportRequest request) {
+        GlEtaxStatementService.ExportFile file = eltaxAssetService.export(request);
+        return file(file.fileName(), "text/csv; charset=Shift_JIS", file.content());
+    }
+
+    @PutMapping("/assets/{assetId}")
+    public ApiResult<AssetView> updateAsset(@PathVariable Long assetId,
+                                            @Valid @RequestBody AssetUpdateRequest request) {
+        return ApiResult.success(eltaxAssetService.updateAsset(assetId, request));
     }
 
     static ResponseEntity<byte[]> file(String name, String contentType, byte[] content) {

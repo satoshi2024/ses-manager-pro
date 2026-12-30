@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.eltax.title}">eLTAX・地方税の申告</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.eltax.title}">eLTAX・地方税の申告</h4>
+            <div class="text-muted small" th:text="#{gl.eltax.subtitle}">償却資産の申告一覧とCSV、法人住民税・事業税の入力用一覧を作ります。このシステムから送信はしません。</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            <label for="eltaxYear" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.eltax.year}">申告年（1月1日現在）</label>
+            <select id="eltaxYear" class="form-select form-select-sm" style="width: auto; min-width: 110px;"></select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnEltaxReload">
+                <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{gl.eltax.reload}">読み直す</span>
+            </button>
+            <a th:if="${allowedMenus != null and allowedMenus.contains('general-ledger')}" th:href="@{/general-ledger/etax}" class="btn btn-sm btn-outline-secondary" th:text="#{gl.eltax.openEtax}">電子申告用のファイル</a>
+            <a th:if="${allowedMenus != null and allowedMenus.contains('general-ledger')}" th:href="@{/general-ledger/fixed-assets}" class="btn btn-sm btn-outline-secondary" th:text="#{gl.eltax.openFixedAssets}">固定資産台帳</a>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.eltax.steps}">申告の手順</div>
+        <div class="card-body small">
+            <ol class="mb-2">
+                <li th:text="#{gl.eltax.step1}">決算を確定します。</li>
+                <li th:text="#{gl.eltax.step2}">e-Taxソフトで法人税と消費税の申告書を作ります。</li>
+                <li th:text="#{gl.eltax.step3}">e-Taxソフトから国税情報ファイルを書き出します。</li>
+                <li th:text="#{gl.eltax.step4}">PCdeskに国税情報ファイルを取り込み、一覧を見ながら入れます。</li>
+                <li th:text="#{gl.eltax.step5}">内容を確かめてから、eLTAX（PCdesk）で送信し、納税します。</li>
+            </ol>
+            <div class="alert alert-warning py-2 mb-2" th:text="#{gl.eltax.deadline}">償却資産の申告期限は1月31日です（2027年は2月1日）。</div>
+            <div class="text-muted" th:text="#{gl.eltax.noSend}">このシステムからe-Tax・eLTAXへ送信はしません。</div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.eltax.assets}">償却資産の一覧（1月1日現在）</div>
+        <div class="card-body">
+            <p class="small text-muted" th:text="#{gl.eltax.assetsHelp}">提出先ごとに、申告に出す資産と前年からの増減を出します。</p>
+            <div id="eltaxGlobalIssues"></div>
+            <div id="eltaxGroups"></div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span class="fw-bold" th:text="#{gl.eltax.localTax}">法人住民税・事業税の入力用一覧</span>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <label for="eltaxPeriod" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
+                <select id="eltaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="btnEltaxLocalTaxPdf" disabled>
+                    <i class="bi bi-file-earmark-pdf me-1"></i><span th:text="#{gl.eltax.localTaxPdf}">入力用一覧PDF</span>
+                </button>
+            </div>
+        </div>
+        <div class="card-body">
+            <p class="small text-muted" th:text="#{gl.eltax.localTaxHelp}">PCdeskに入れる値の一覧です。所得と税額は空欄にしています。</p>
+            <div id="eltaxLocalTax"></div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="eltaxAssetModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="eltaxAssetTitle" th:text="#{gl.eltax.editAsset}">償却資産申告の項目を直す</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="eltaxAssetId">
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label for="eltaxAssetType" class="form-label small" th:text="#{gl.eltax.type}">資産の種類</label>
+                            <select class="form-select form-select-sm" id="eltaxAssetType">
+                                <option value="" th:text="#{gl.eltax.typeNone}">未選択</option>
+                                <option value="1" th:text="#{gl.eltax.type.1}">1 構築物</option>
+                                <option value="2" th:text="#{gl.eltax.type.2}">2 機械及び装置</option>
+                                <option value="3" th:text="#{gl.eltax.type.3}">3 船舶</option>
+                                <option value="4" th:text="#{gl.eltax.type.4}">4 航空機</option>
+                                <option value="5" th:text="#{gl.eltax.type.5}">5 車両及び運搬具</option>
+                                <option value="6" th:text="#{gl.eltax.type.6}">6 工具、器具及び備品</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="eltaxDeclarationMode" class="form-label small" th:text="#{gl.eltax.declaration}">申告に出すか</label>
+                            <select class="form-select form-select-sm" id="eltaxDeclarationMode">
+                                <option value="DEFAULT" th:text="#{gl.eltax.declaration.DEFAULT}">初期値のとおり</option>
+                                <option value="INCLUDE" th:text="#{gl.eltax.declaration.INCLUDE}">出す</option>
+                                <option value="EXCLUDE" th:text="#{gl.eltax.declaration.EXCLUDE}">出さない</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="eltaxGroupCode" class="form-label small" th:text="#{gl.eltax.groupCode}">提出先団体コード（5桁）</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="eltaxGroupCode" maxlength="5" inputmode="numeric" autocomplete="off">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="eltaxOfficeCode" class="form-label small" th:text="#{gl.eltax.officeCode}">区事務所コード（3桁）</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="eltaxOfficeCode" maxlength="3" inputmode="numeric" autocomplete="off">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="eltaxOwnerCode" class="form-label small" th:text="#{gl.eltax.ownerCode}">所有者コード</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="eltaxOwnerCode" maxlength="20" autocomplete="off">
+                        </div>
+                        <div class="col-md-8">
+                            <label for="eltaxSubmissionName" class="form-label small" th:text="#{gl.eltax.submissionName}">提出先</label>
+                            <input type="text" class="form-control form-control-sm" id="eltaxSubmissionName" maxlength="100">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="eltaxQuantity" class="form-label small" th:text="#{gl.eltax.quantity}">数量</label>
+                            <input type="number" class="form-control form-control-sm" id="eltaxQuantity" min="1" max="999" step="1">
+                        </div>
+                        <div class="col-12">
+                            <label for="eltaxDeclarationReason" class="form-label small" th:text="#{gl.eltax.declarationReason}">出さない理由など</label>
+                            <input type="text" class="form-control form-control-sm" id="eltaxDeclarationReason" maxlength="200">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnEltaxAssetSave" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-eltax.js}"></script>
+</div>
+</body>
+</html>

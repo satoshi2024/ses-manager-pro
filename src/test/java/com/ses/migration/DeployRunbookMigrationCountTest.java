@@ -47,8 +47,12 @@ class DeployRunbookMigrationCountTest {
     }
 
     /**
-     * 配備手順の trigger 件数（§1.2 の権限説明と §3.4 の COUNT 照会）を、versioned migration の CREATE / DROP TRIGGER を
-     * 版の順に適用した正味の件数へ結び付ける（過去に静的計数を誤った。W3-18 review P3-6）。コメント内の語は数えない。
+     * 配備手順の trigger 件数（§1.2 の権限説明と §3.4 の COUNT 照会）と、事後の確認の一覧
+     * （{@code migrator/verify-checks.sql} の trigger 件数の {@code @expect}）と、実 MySQL の fresh install 試験
+     * （{@code FlywayProdFreshInstallMySqlTest} の trigger 総数の期待値）を、versioned migration の CREATE / DROP TRIGGER を
+     * 版の順に適用した正味の件数へ結び付ける（過去に静的計数を誤った。W3-18 review P3-6。V300 で trigger を4件足した際に
+     * 手順書だけを直し、確認の一覧と実 MySQL 試験の期待値を直し忘れて CI が落ちたため、4箇所すべてをここで照合する）。
+     * コメント内の語は数えない。
      */
     @Test
     void 配備手順のtrigger件数はmigrationのCREATEとDROP_TRIGGERを版順に適用した件数と一致する() throws Exception {
@@ -103,6 +107,20 @@ class DeployRunbookMigrationCountTest {
                 "3.4の trigger 件数照会末尾へ -- 件数 を記載してください");
         assertThat(Integer.parseInt(privilege.group(1))).as("§1.2 の trigger 件数").isEqualTo(triggers.size());
         assertThat(Integer.parseInt(count.group(1))).as("§3.4 の trigger 件数").isEqualTo(triggers.size());
+
+        String verifyChecks = Files.readString(Path.of("src/main/resources/migrator/verify-checks.sql"));
+        Matcher expect = required(verifyChecks,
+                "-- @title trigger の件数がこの製品の件数と同じ\\n-- @scope always\\n-- @expect (\\d+)",
+                "verify-checks.sql の trigger 件数の @expect を記載してください");
+        assertThat(Integer.parseInt(expect.group(1))).as("verify-checks.sql の trigger 件数").isEqualTo(triggers.size());
+
+        String freshInstall = Files.readString(
+                Path.of("src/test/java/com/ses/migration/FlywayProdFreshInstallMySqlTest.java"));
+        Matcher total = required(freshInstall,
+                "assertEquals\\((\\d+)L, scalar\\(st, \"SELECT COUNT\\(\\*\\) FROM information_schema\\.triggers",
+                "FlywayProdFreshInstallMySqlTest の trigger 総数の期待値を記載してください");
+        assertThat(Integer.parseInt(total.group(1))).as("FlywayProdFreshInstallMySqlTest の trigger 総数")
+                .isEqualTo(triggers.size());
     }
 
     /** SQLのブロックコメントと、2連ハイフンから行末までの行コメントを除く。 */
