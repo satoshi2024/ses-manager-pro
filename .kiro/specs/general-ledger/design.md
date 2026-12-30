@@ -62,11 +62,23 @@
 ## 5. 排他ロック順序（デッドロック防止）
 複数のロックを取得する処理は必ず以下の昇順でロックする:
 1. `t_monthly_closing`（業務の月次締めに関わる場合）
-2. `t_gl_period`（期確定・再開・期検索に関わる場合）
-3. `t_gl_period_month`（`INSERT IGNORE` で行を作成後、`SELECT ... FOR UPDATE`）
-4. `t_gl_period_sequence`（`INSERT IGNORE` で行を作成後、`SELECT ... FOR UPDATE`）
+2. 元データの行（請求書 → 入金、BP 支払、経費。同じ種類は ID の小さい順。GL-R02 / R03）。銀行の対応づけは、この後に仕訳の行 → `t_bank_statement_line` を取る（業務の取消と同じ順。GL-R15 / R23）
+3. `t_gl_period`（期確定・再開・期検索に関わる場合）
+4. `t_gl_period_month`（`INSERT IGNORE` で行を作成後、`SELECT ... FOR UPDATE`）
+5. `t_gl_period_sequence`（`INSERT IGNORE` で行を作成後、`SELECT ... FOR UPDATE`）
+6. 固定資産・前払費用の台帳の行（`t_fixed_asset` → `t_fixed_asset_depreciation`、`t_deferral_schedule` → `t_deferral_schedule_line`）
 
 これにより、「月の締め」と「仕訳確定」の同時実行時に、締め完了後の月へ仕訳が紛れ込まないことを保証する。
+
+### 5.1 lock を取った後の判定（review-2026-12-30、#1646）
+- **自動仕訳の計上・取消は、最初の文を元データの行の `SELECT ... FOR UPDATE` にする**（`GlAutoPostingServiceImpl.lockSource`）。REPEATABLE READ では最初の普通の SELECT で見える範囲が決まるため、先に普通の SELECT を置くと、待っている間に commit された仕訳が見えず二重になる。
+- 画面から呼ぶ処理は、最初に法人の権限の確認（普通の SELECT）が要る。このため「lock を待ってから判定する」処理は `READ_COMMITTED` で動かす: 月の締め、期の確定、決算の税の下書き、減価償却、除却・売却、前払費用の振替、固定資産・前払費用の変更と削除、銀行 CSV の取込、銀行の対応づけ。外側にトランザクションがあると隔離レベルの指定は効かないので、呼び出し元も同じにする。
+- DB でも守る: `t_gl_active_source_entry`（V302）に、元データごとに今の自動仕訳を 1 行だけ持つ（一意キー）。計上で入れ、取消で消す。`t_gl_entry` は追記専用で取り消した印を外せないため、生成列＋一意キーではなく別の表にした。
+- 取消の依頼が動いた時に、先に始まった計上がまだ元データの lock を取っていなければ（依頼が `PROCESSING`、仕訳は無い）、`SKIPPED` にせず `PENDING` に戻して 1 分後にやり直す。
+- 月の行を複数取る時は、古い月から順に取る（税の確認。GL-R23）。
+- 決算整理仕訳の訂正は `CLOSING_ADJ` のまま計上する（GL-R09）。償却・除売却・前払費用の振替は専用の `source_type` を付け、取消だけを許す（GL-R12）。
+- 仕訳の即時確定は、画面が作る依頼番号を `t_gl_direct_post_request`（V303）へ先に入れ、同じ番号は 1 回だけ計上する（GL-R16）。
+- 業務トランザクションの中で起きた行 lock の競合（MySQL 1205・1213）は、握りつぶさず投げ直す。1213 ではサーバー側でトランザクション全体が巻き戻っている。自動仕訳の側（別のトランザクション）で起きた時は、`next_attempt_at` を入れて `PENDING` に戻す（5 回まで。超えたら止まった一覧）。
 
 ## 6. 遅入力印の判定境界
 - `cycleDays` が指定されている場合は `deadline = min(transactionDate.plusDays(cycleDays), transactionDate.plusMonths(2))`、未指定時は `deadline = transactionDate.plusMonths(cycleMonths)`（`cycleMonths` は 1 または 2、既定 2）。
