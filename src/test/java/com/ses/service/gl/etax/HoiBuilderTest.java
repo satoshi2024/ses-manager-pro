@@ -367,6 +367,47 @@ class HoiBuilderTest {
         assertThat(HoiReader.verify(r.csv(), r.form(), new BigDecimal("300000"))).isEmpty();
     }
 
+    @Test
+    void 残高が0になった相手の補いは画面に出し書き方の指定がある物だけ知らせる() {
+        List<Balance> balances = List.of(partner("1160", "架空役員", "0"), partner("1160", "架空役員（新）", "300000"),
+                partner("1160", "架空精算済", "0"), partner("1160", "架空未入力", "0"));
+        Input always = new Input(5L, 2, "4-1", key("1160", "架空役員"), Map.of(), true, null);
+        Input plain = new Input(6L, 0, "4-1", key("1160", "架空精算済"), Map.of(8, "取引先"), false, null);
+        Result r = build("HOI040", balances, List.of(always, plain), account("1160", "仮払金", "HOI040-1"));
+        assertThat(r.issues()).isEmpty();
+        assertThat(r.sections().get(0).rows().stream().filter(x -> x.status() == Status.UNUSED).map(Row::id))
+                .containsExactlyInAnyOrder(5L, 6L);
+        assertThat(r.notices()).containsExactly(EtaxIssue.of(Code.DETAIL_INPUT_SETTLED, "HOI040", "4-1", "1160", "架空役員"));
+        // fileは、補いが無い時と1文字も変わらない
+        assertThat(csv(r)).isEqualTo(csv(build("HOI040", balances, List.of(), account("1160", "仮払金", "HOI040-1"))));
+
+        // 足した行で内訳にする指定も知らせる
+        Result routed = build("HOI100", List.of(partner("1000", "x", "0"), new Balance("2150", key("2150", "架空税務署"),
+                        Map.of(HoiRules.PARTNER, "架空税務署"), BigDecimal.ZERO)),
+                List.of(new Input(7L, 0, "10-1", key("2150", "架空税務署"), Map.of(), false, "10-2")),
+                account("2150", "預り金", "HOI100-1"));
+        assertThat(routed.notices()).extracting(EtaxIssue::code).containsExactly(Code.DETAIL_INPUT_SETTLED);
+        assertThat(routed.issues()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "別の科目"})
+    void 帳簿から作る行の科目は人が入れた値で変わらない(String value) {
+        Input input = new Input(1L, 0, "3", key("1130", "架空顧客"), Map.of(3, value, 7, "架空の所在地"), false, null);
+        Input small = new Input(2L, 0, "3", key("1130", "架空少額６"), Map.of(3, value), false, null);
+        List<Balance> balances = new ArrayList<>(List.of(partner("1130", "架空顧客", "600000")));
+        for (int i = 1; i <= 6; i++) {
+            balances.add(partner("1130", "架空少額" + i, "1000"));
+        }
+        balances.set(6, partner("1130", "架空少額６", "1"));
+        Result r = build("HOI030", balances, List.of(input, small), account("1130", "売掛金", "HOI030"));
+        assertThat(FORMS.get("HOI030").sections().get(0).columns().get(2).getColumnName()).isEqualTo("科目");
+        assertThat(r.sections().get(0).rows().stream().filter(x -> x.status() != Status.TOTAL).map(x -> x.values().get(2)))
+                .containsOnly("売掛金");
+        assertThat(r.sections().get(0).rows().stream().filter(x -> x.status() == Status.REST)).hasSize(1);
+        assertThat(csv(r)).contains("架空の所在地");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"1e999999999", "1E9", "-1e-999999999", "１ｅ９９９９９９９９９", "."})
     void 指数の形の額は展開せずに形の間違いとして知らせる(String raw) {

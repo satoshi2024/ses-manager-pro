@@ -554,7 +554,7 @@ public class GlEtaxDetailService {
 
     /**
      * 人が変えた列だけを残す。帳簿・マスタからの初期値を空にしたときは、空の値を残して初期値が戻らないようにする。
-     * 知らない項番と、人が変えられない帳簿の額は除く。長すぎる値は検査で知らせるため、ここでは切らない。
+     * 知らない項番と、人が変えられない帳簿の額・科目は除く。長すぎる値は検査で知らせるため、ここでは切らない。
      *
      * @param saved 今まで保存していた値
      * @param shown 画面に出ていた値。行がまだ無いときは null
@@ -566,7 +566,7 @@ public class GlEtaxDetailService {
         for (EtaxFormColumn c : section.columns()) {
             String value = values == null ? null : values.get(c.getColumnNo());
             if (c.getColumnNo() <= 2 || value == null || (shown == null && value.isBlank())
-                    || (supplement && c.getColumnName().equals(rule.amount()))) {
+                    || (supplement && HoiBuilder.fromLedger(rule, c))) {
                 continue;
             }
             if (value.length() > VALUE_MAX) {
