@@ -61,7 +61,7 @@ public final class HoiBuilder {
         REST,
         /** 合計の行。 */
         TOTAL,
-        /** 当たる帳簿の行が無くなった、人が入れた補い。fileには書かない。 */
+        /** 当たる帳簿の行が無くなった、または残高が0になった、人が入れた補い。fileには書かない。 */
         UNUSED
     }
 
@@ -225,14 +225,25 @@ public final class HoiBuilder {
             }
         });
         all.addAll(listed, rest);
-        supplements.values().stream().filter(i -> !sources.containsKey(i.sourceKey()))
-                .sorted(Comparator.comparing(Input::sourceKey)).forEach(i -> all.add(unused(s, rule, i)));
+        // 残高が0の相手は行を作らない（利息の列がある区分は作る）。その補いも、使われないことが分かるように出す（#1619）
+        supplements.values().stream().filter(i -> !byKey.containsKey(i.sourceKey()))
+                .sorted(Comparator.comparing(Input::sourceKey))
+                .forEach(i -> all.add(unused(s, rule, i, sources.get(i.sourceKey()))));
         return all;
     }
 
-    /** 相手の番号や名前が変わると、入れた補いの当たる行が無くなる。黙って捨てず、画面に出して消せるようにする。 */
-    private Row unused(HoiForm.Section s, SectionRule rule, Input input) {
+    /**
+     * 相手の番号や名前が変わったり、残高が0になったりすると、入れた補いの当たる行が無くなる。黙って捨てず、画面に出して
+     * 消せるようにする。
+     *
+     * @param settled 残高が0になった相手。帳簿に相手そのものが無ければ null。精算が終わっただけの相手を毎期知らせると
+     *                大事な知らせが埋もれるため、書き方を変える指定（金額によらず書く・足した行で内訳）がある時だけ知らせる
+     */
+    private Row unused(HoiForm.Section s, SectionRule rule, Input input, Balance settled) {
         String[] v = blank(s, "0");
+        if (settled != null) {
+            settled.text().forEach((column, value) -> put(s, v, column, value));
+        }
         overlay(s, rule, v, input.values());
         Row row = new Row(Status.UNUSED, input.id(), input.version(), input.sourceKey(), finish(s, v), BigDecimal.ZERO,
                 input.always(), input.route());
@@ -242,7 +253,11 @@ public final class HoiBuilder {
         if (name.isEmpty() && key.length == 2 && key[1].startsWith("N:")) {
             name = key[1].substring(2);
         }
-        notices.add(EtaxIssue.of(Code.DETAIL_INPUT_UNUSED, form.code(), s.code(), key[0], name.isEmpty() ? "-" : name));
+        if (settled == null) {
+            notices.add(EtaxIssue.of(Code.DETAIL_INPUT_UNUSED, form.code(), s.code(), key[0], name.isEmpty() ? "-" : name));
+        } else if (input.always() || (input.route() != null && !input.route().isBlank())) {
+            notices.add(EtaxIssue.of(Code.DETAIL_INPUT_SETTLED, form.code(), s.code(), key[0], name.isEmpty() ? "-" : name));
+        }
         return row;
     }
 
@@ -495,12 +510,17 @@ public final class HoiBuilder {
         }
     }
 
-    /** 人が入れた値を重ねる。空の値は、初期値を消したもの。帳簿の額の列は変えない。 */
+    /** 帳簿から作る行で、人が変えられない列か。額と科目は帳簿の値をそのまま書く（#1620）。 */
+    static boolean fromLedger(SectionRule rule, EtaxFormColumn c) {
+        return c.getColumnName().equals(rule.amount()) || c.getColumnName().equals(rule.account());
+    }
+
+    /** 人が入れた値を重ねる。空の値は、初期値を消したもの。帳簿の額と科目の列は変えない。 */
     private static void overlay(HoiForm.Section s, SectionRule rule, String[] v, Map<Integer, String> values) {
         for (int i = 2; i < v.length; i++) {
             EtaxFormColumn c = s.columns().get(i);
             String value = values.get(c.getColumnNo());
-            if (value != null && !c.getColumnName().equals(rule.amount())) {
+            if (value != null && !fromLedger(rule, c)) {
                 v[i] = value;
             }
         }

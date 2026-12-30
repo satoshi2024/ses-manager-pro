@@ -60,7 +60,7 @@ public class ApprovalOrganizationResolver {
         if (invoice == null) {
             return null;
         }
-        Long fromCc = costCenterOrg(invoice.getCostCenterId(), tenantId);
+        Long fromCc = costCenterOrg(invoice.getCostCenterId());
         if (fromCc != null) {
             return fromCc;
         }
@@ -103,7 +103,7 @@ public class ApprovalOrganizationResolver {
         if (payment == null) {
             return null;
         }
-        Long fromCc = costCenterOrg(payment.getCostCenterId(), tenantId);
+        Long fromCc = costCenterOrg(payment.getCostCenterId());
         if (fromCc != null) {
             return fromCc;
         }
@@ -127,11 +127,11 @@ public class ApprovalOrganizationResolver {
         return null;
     }
 
-    private Long costCenterOrg(Long costCenterId, String tenantId) {
+    private Long costCenterOrg(Long costCenterId) {
         if (costCenterId == null) {
             return null;
         }
-        CostCenter cc = costCenterMapper.selectByIdForTenant(costCenterId, tenantId);
+        CostCenter cc = costCenterMapper.selectWithActiveOrganization(costCenterId);
         return cc == null ? null : cc.getOrganizationId();
     }
 

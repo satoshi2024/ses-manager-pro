@@ -25,7 +25,7 @@ public record EtaxIssue(Code code, List<Object> args) {
         DETAIL_DATE, DETAIL_FILE_ROW,
         // 止めない知らせ
         DETAIL_BLANK, DETAIL_NOT_APPLICABLE, DETAIL_BUSINESS_OFFICE, DETAIL_INTEREST_DIFFERENT,
-        DETAIL_MEMO_DROPPED, DETAIL_INPUT_UNUSED, DETAIL_TYPE_MISSING
+        DETAIL_MEMO_DROPPED, DETAIL_INPUT_UNUSED, DETAIL_INPUT_SETTLED, DETAIL_TYPE_MISSING
     }
 
     public static EtaxIssue of(Code code, Object... args) {
