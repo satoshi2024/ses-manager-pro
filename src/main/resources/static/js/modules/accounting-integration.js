@@ -47,6 +47,12 @@ window.AccountingIntegration = (function () {
         TAX_SALES_8: '売上税区分 (8%)',
         TAX_SALES_0: '売上税区分 (0%)',
         TAX_PURCHASE_10: '仕入税区分 (10%)',
+        TAX_PURCHASE_8: '仕入税区分 (軽減8%)',
+        TAX_PURCHASE_0: '仕入税区分 (0%)',
+        TAX_PURCHASE_10_T80: '仕入税区分 (10%・未登録・控除80%)',
+        TAX_PURCHASE_10_T70: '仕入税区分 (10%・未登録・控除70%)',
+        TAX_PURCHASE_10_T50: '仕入税区分 (10%・未登録・控除50%)',
+        TAX_PURCHASE_10_T30: '仕入税区分 (10%・未登録・控除30%)',
         SECTION: '部門',
         CUSTOMER: '顧客取引先（旧種別）',
         ACCOUNT_OUTSOURCING: '外注費勘定科目',
@@ -162,7 +168,13 @@ window.AccountingIntegration = (function () {
     const FIXED_INTERNAL_CODES = {
         CUSTOMER_PARTNER: 'CUST-', BP_PARTNER: 'BP-',
         ACCOUNT_SALES: 'SALES_DEFAULT', ACCOUNT_PURCHASE: 'PURCHASE_DEFAULT', ACCOUNT_EXPENSE: 'EXPENSE_DEFAULT',
-        TAX_SALES_10: 'TAX_10', TAX_SALES_8: 'TAX_8', TAX_SALES_0: 'TAX_0', TAX_PURCHASE_10: 'TAX_PURCHASE_10'
+        TAX_SALES_10: 'TAX_10', TAX_SALES_8: 'TAX_8', TAX_SALES_0: 'TAX_0', TAX_PURCHASE_10: 'TAX_PURCHASE_10',
+        TAX_PURCHASE_8: 'TAX_PURCHASE_8',
+        TAX_PURCHASE_0: 'TAX_PURCHASE_0',
+        TAX_PURCHASE_10_T80: 'TAX_PURCHASE_10_T80',
+        TAX_PURCHASE_10_T70: 'TAX_PURCHASE_10_T70',
+        TAX_PURCHASE_10_T50: 'TAX_PURCHASE_10_T50',
+        TAX_PURCHASE_10_T30: 'TAX_PURCHASE_10_T30'
     };
 
     /**

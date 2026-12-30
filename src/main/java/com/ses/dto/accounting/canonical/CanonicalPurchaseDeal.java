@@ -44,6 +44,12 @@ public class CanonicalPurchaseDeal {
     private BigDecimal taxRate;
     private String accountItemCode;
     private String taxCode;
+    /**
+     * 税区分に使ったマッピングの種別。10%の全額控除（従来の種別）は null で出力しない。
+     * ジョブを作った後に税率・登録の有無が変わった送信を止めるために残す（#1610）。
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String taxMappingType;
     private String sectionCode;
     private String remarks;
 

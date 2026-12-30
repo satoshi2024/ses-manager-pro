@@ -33,7 +33,21 @@
 | 9 | `SECTION` | `id` (Numeric String) | `GET /api/1/sections?company_id={company_id}` (API v1) | 一覧走査で `section.id == external_id` | deal details `section_id` (Number) | `PROVISIONAL` / Release Gate |
 | 10 | `COST_CENTER` | `id` (Numeric String) | `GET /api/1/sections?company_id={company_id}` (API v1) | G4 決定: SECTION へ写像して照合 | deal details `section_id` (Number) | `PROVISIONAL` / Release Gate |
 
-- **フェイルクローズ**: 上記10種別以外の未知の `object_type` は `return false`（検証失敗）。一覧取得が 200 OK であっても該当 ID / code が存在しない場合は `false`。
+- **BP仕入の税区分の追加（#1610）**: 税率と控除割合で種別を選ぶ。内部キーは種別と同じ。
+
+  | 種別 | 使う BP 支払 | freee の税区分（公開仕様のコード） |
+  |---|---|---|
+  | `TAX_PURCHASE_10` | 10%・全額控除（登録の有無の記録が無い行を含む） | 課対仕入10%（136、#1565 で実測） |
+  | `TAX_PURCHASE_10_T80` / `_T70` / `_T50` / `_T30` | 10%・登録の無い相手。`t_bp_payment.deductible_ratio` の割合 | 課対仕入（控80）10%（189）/（控70）10%（234、#1565 で実測）/（控50）10%（190）/（控30）10%（258） |
+  | `TAX_PURCHASE_8` | 8%・全額控除 | 事業所の一覧から選ぶ |
+  | `TAX_PURCHASE_0` | 0% | 事業所の一覧から選ぶ（非課税・対象外） |
+
+  - 出典: freee Developers Community「API仕様の変更について（税区分）」 https://developer.freee.co.jp/accounting/accounting-improvement/8133 、「インボイス制度における税区分追加について」 https://developer.freee.co.jp/accounting/accounting-improvement/6471 （2026-12-30 確認）。
+  - コードはプログラムに書かず、管理者が freee の一覧から選んで照合する。経過措置の種別は、名称の割合・税率が合わない区分と返品の区分を照合で断る。
+  - `vat` は全額控除の10%（136）だけに指定する。ほかは freee の計算に任せ、取引の金額は税込で一致させる。
+  - 未登録の記録があるのに控除割合が無い行、控除割合0%、8%の経過措置は送らず、理由を出す。
+  - **税理士に確かめる点**: 0%の BP 支払を非課税と対象外のどちらで登録するか。課税売上割合95%未満などで個別対応方式を使うときの「非対」「共対」の区分（今は種別ごとに1つだけ選ぶ）。
+- **フェイルクローズ**: 上記の種別以外の未知の `object_type` は `return false`（検証失敗）。一覧取得が 200 OK であっても該当 ID / code が存在しない場合は `false`。
 - **Canonical Snapshot 仕様**:
   `m_external_mapping.payload_snapshot` には生の外部レスポンス全体ではなく、以下の allow-list された標準 JSON のみを保存する。
   ```json

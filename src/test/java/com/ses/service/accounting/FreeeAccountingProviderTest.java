@@ -1077,6 +1077,22 @@ class FreeeAccountingProviderTest {
         assertThat(freeeProvider.verifyMaster(testConnection, "TAX_PURCHASE_10", "136", "TAX_PURCHASE_10")).isTrue();
         mockServer.verify();
 
+        // 7b. 経過措置の種別は、割合・税率が合う仕入の区分だけ通す（#1610、freee公開の税区分コード）
+        String transitional = """
+                {"taxes":[
+                {"code":136,"name":"purchase_with_tax_10","name_ja":"課対仕入10%"},
+                {"code":189,"name":"purchase_with_tax_10_exempt_80","name_ja":"課対仕入（控80） 10%"},
+                {"code":232,"name":"purchase_with_tax_8_exempt_70","name_ja":"課対仕入（控70） 8%"},
+                {"code":234,"name":"purchase_with_tax_10_exempt_70","name_ja":"課対仕入（控70） 10%"},
+                {"code":246,"name":"return_of_purchase_with_tax_10_exempt_70","name_ja":"課対仕返（控70） 10%"}]}""";
+        for (String[] c : new String[][]{{"234", "true"}, {"136", "false"}, {"189", "false"}, {"232", "false"}, {"246", "false"}}) {
+            mockServer.reset();
+            mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))
+                    .andRespond(withSuccess(transitional, MediaType.APPLICATION_JSON));
+            assertThat(freeeProvider.verifyMaster(testConnection, "TAX_PURCHASE_10_T70", c[0], "TAX_PURCHASE_10_T70"))
+                    .as(c[0]).isEqualTo(Boolean.parseBoolean(c[1]));
+        }
+
         // 8. TAX_EXPENSE_10 (136: 課対仕入10%の数値 tax_code、#1565実測) -> true
         mockServer.reset();
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/taxes/companies/99999"))

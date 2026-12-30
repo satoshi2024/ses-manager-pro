@@ -992,15 +992,87 @@ class PurchaseExpenseIntegrationTest {
     }
 
     @Test
-    @DisplayName("#1565: 税率が10%でないBP支払は税区分と金額が食い違うため送信を拒否する")
-    void triggerBpPurchaseSync_nonStandardTaxRate_rejected() {
-        bpPayment.setTaxRate(BigDecimal.ZERO);
-        bpPaymentMapper.updateById(bpPayment);
-
+    @DisplayName("#1610: 対応する税区分のマッピングが未登録なら送信を拒否し、無い組み合わせは理由付きで拒否する")
+    void triggerBpPurchaseSync_unmappedOrUnsupportedTax_rejected() {
+        jdbcTemplate.update("DELETE FROM m_external_mapping WHERE connection_id = ? AND object_type = 'TAX_PURCHASE_0'",
+                connection.getId());
+        setTax("0", 1, null);
+        assertThatThrownBy(() -> purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("apping");
+        setTax("0.08", 0, "0.70");
         assertThatThrownBy(() -> purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("error.accounting.bpTaxRateUnsupported");
         assertThat(jobService.getLatestJob("BP_PAYMENT", bpPayment.getId(), "BP_PURCHASE_SYNC")).isNull();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}: {4}円")
+    @org.junit.jupiter.params.provider.CsvSource({
+            "TAX_PURCHASE_0, 0, 1, , 800000, 37",
+            "TAX_PURCHASE_8, 0.08, 1, 1.00, 864000, 163",
+            "TAX_PURCHASE_10_T80, 0.10, 0, 0.80, 880000, 189",
+            "TAX_PURCHASE_10_T70, 0.10, 0, 0.70, 880000, 234"})
+    @DisplayName("#1610: 非課税・8%・未登録のBP支払を、その税区分・税込・vatなしで送り、支払同期も税込で一致する")
+    void nonStandardTax_sendPreviewPaymentSyncMatch(String type, String rate, Integer registered, String ratio,
+                                                     String amount, String taxCode) {
+        setTax(rate, registered, ratio);
+        ExternalMapping map = new ExternalMapping();
+        map.setConnectionId(connection.getId());
+        map.setObjectType(type);
+        map.setInternalCode(type);
+        map.setExternalId(taxCode);
+        mappingService.saveOrUpdateMapping(map);
+        mappingService.verifyMapping(mappingService.getMapping(connection.getId(), type, type).getId(), "{\"verified\":true}");
+
+        var preview = purchaseIntegrationService.previewBpPurchaseSync(bpPayment.getId());
+        assertThat(preview.blockerMessageKeys()).isEmpty();
+        assertThat(preview.payload().getAmount()).isEqualByComparingTo(amount);
+        assertThat(preview.payload().getTaxCode()).isEqualTo(taxCode);
+        assertThat(preview.payload().getVat()).isNull();
+
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals")).andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers
+                        .jsonPath("$.details[0].amount").value(Integer.parseInt(amount)))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers
+                        .jsonPath("$.details[0].tax_code").value(Integer.parseInt(taxCode)))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers
+                        .jsonPath("$.details[0].vat").doesNotExist())
+                .andRespond(withSuccess("{\"deal\": {\"id\": 88161, \"company_id\": 99001, \"amount\": " + amount
+                        + ", \"status\": \"unsettled\"}}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        assertThat(jobService.getById(job.getId()).getStatus()).isEqualTo("SUCCEEDED");
+
+        IntegrationJob sync = purchaseIntegrationService.triggerPaymentSync(bpPayment.getId(), 1L);
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals/88161?company_id=99001"))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 88161, \"amount\": " + amount + ", \"status\": \"settled\", "
+                        + "\"payments\": [{\"id\": 1, \"date\": \"2026-08-25\", \"amount\": " + amount + "}]}}",
+                        MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processPaymentSyncJob(sync.getId());
+        assertThat(jobService.getById(sync.getId()).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(bpPaymentMapper.selectById(bpPayment.getId()).getStatus()).isEqualTo("支払済");
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("#1610: 送信待ちの間に相手が未登録と分かったジョブは、全額控除のまま送らず失敗にする")
+    void processBpPurchaseJob_registrationChangedAfterEnqueue_failed() {
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+        // 10%の全額控除は従来のジョブと同じ内容のまま
+        assertThat(job.getPayloadSnapshot()).doesNotContain("taxMappingType");
+        setTax("0.10", 0, "0.70");
+
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+
+        assertThat(jobService.getById(job.getId()).getStatus()).isEqualTo("FAILED");
+        mockServer.verify();
+    }
+
+    private void setTax(String rate, Integer registered, String ratio) {
+        jdbcTemplate.update("UPDATE t_bp_payment SET tax_rate = ?, invoice_registered_flag = ?, deductible_ratio = ? WHERE id = ?",
+                new BigDecimal(rate), registered, ratio == null ? null : new BigDecimal(ratio), bpPayment.getId());
     }
 
     @Test
