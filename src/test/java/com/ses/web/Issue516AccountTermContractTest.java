@@ -52,7 +52,9 @@ class Issue516AccountTermContractTest {
             // #1579 で追加したマスタ履歴の銀行口座の種別・項目（いずれも銀行口座を指す）
             "gl.history.typeIssuerBankAccount", "gl.history.typeBpBankAccount",
             "gl.historyField.accountType", "gl.historyField.accountNumber",
-            "gl.historyField.accountHolder", "gl.historyField.defaultFlag");
+            "gl.historyField.accountHolder", "gl.historyField.defaultFlag",
+            // #1612 で文言キーにした年度決算チェックの銀行照合の内訳（いずれも銀行口座を指す）
+            "gl.yearEnd.checklist.detail.bank");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

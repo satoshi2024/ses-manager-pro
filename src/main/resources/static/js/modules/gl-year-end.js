@@ -2,21 +2,14 @@
 $(function () {
     'use strict';
 
+    const t = function (key, args) { return SES.i18n.t(key, args || []); };
     let entityId = null;
     let periods = [];
     let periodId = null;
     let accounts = [];
     let currentTaxSummary = null;
 
-    const TAX_CAT_LABELS = {
-        TAXABLE_SALES: '課税売上',
-        SALES_REFUND: '売上返還',
-        EXEMPT_EXPORT: '免税（輸出等）',
-        NON_TAXABLE: '非課税',
-        TAXABLE_PURCHASE: '課税仕入',
-        PURCHASE_REFUND: '仕入返還',
-        OUT_OF_SCOPE: '不課税（対象外）'
-    };
+    const TAX_CATEGORIES = ['TAXABLE_SALES', 'SALES_REFUND', 'EXEMPT_EXPORT', 'NON_TAXABLE', 'TAXABLE_PURCHASE', 'PURCHASE_REFUND', 'OUT_OF_SCOPE'];
 
     function loadBase() {
         if (!entityId) return;
@@ -28,7 +21,7 @@ $(function () {
             accounts = acctList || [];
             const $ps = $('#glYePeriodSelect').empty();
             if (periods.length === 0) {
-                $ps.append('<option value="">（会計期間未登録）</option>');
+                $ps.append('<option value="">' + GL.esc(t('gl.js.noPeriod')) + '</option>');
                 periodId = null;
                 return;
             }
@@ -81,15 +74,15 @@ $(function () {
             $('#yeBusinessArOverrideWrap').toggleClass('d-none', !arOver || isFinal);
             $('#glYePeriodMeta').removeClass('d-none').html(
                 '<strong>' + GL.esc(c.periodName) + '</strong> (' + GL.esc(c.startDate) + '〜' + GL.esc(c.endDate) + ') / '
-                + '状態: <span class="badge bg-secondary">' + GL.esc(c.periodStatus) + '</span> / '
-                + '確定申告期限目安（法人税法74条）: <strong>' + GL.esc(c.taxFilingDeadline) + '</strong>'
+                + t('gl.ye.js.status', ['<span class="badge bg-secondary">' + GL.esc(c.periodStatus) + '</span>']) + ' / '
+                + t('gl.ye.js.filingDeadline', ['<strong>' + GL.esc(c.taxFilingDeadline) + '</strong>'])
             );
             const $b = $('#yeChecklistBody').empty();
             items.forEach(function (it) {
                 const badge = it.ok ? '<span class="badge bg-success">OK</span>'
-                    : (it.level === 'BLOCKER' ? '<span class="badge bg-danger">必須</span>' : '<span class="badge bg-warning text-dark">注意</span>');
+                    : (it.level === 'BLOCKER' ? '<span class="badge bg-danger">' + GL.esc(t('gl.ye.js.blocker')) + '</span>' : '<span class="badge bg-warning text-dark">' + GL.esc(t('gl.ye.js.warning')) + '</span>');
                 $b.append('<tr><td>' + GL.esc(it.label) + '</td><td>' + badge + '</td><td class="small">' + GL.esc(it.detail) + '</td>'
-                    + '<td>' + (it.linkUrl ? '<a href="' + GL.esc(it.linkUrl) + '" class="btn btn-sm btn-link p-0">開く</a>' : '—') + '</td></tr>');
+                    + '<td>' + (it.linkUrl ? '<a href="' + GL.esc(it.linkUrl) + '" class="btn btn-sm btn-link p-0">' + GL.esc(t('gl.ye.js.open')) + '</a>' : '—') + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }
@@ -97,11 +90,11 @@ $(function () {
     function loadUnbilled() {
         GL.api('/api/general-ledger/year-end/unbilled-revenue-candidates?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (list) {
             if (!list || list.length === 0) {
-                $('#yeUnbilledBox').text('ありません');
+                $('#yeUnbilledBox').text(t('gl.js.empty'));
                 return;
             }
             const html = list.map(function (c) {
-                return GL.esc(c.invoiceNo) + '（計上予定日 ' + GL.esc(c.revenueDate) + ' / 税込 ¥' + GL.yen(c.total) + '）';
+                return GL.esc(t('gl.ye.js.unbilled', [c.invoiceNo, c.revenueDate, GL.yen(c.total)]));
             }).join(' / ');
             $('#yeUnbilledBox').html(html);
         }).fail(GL.notifyError);
@@ -112,11 +105,11 @@ $(function () {
         GL.api('/api/general-ledger/year-end/trial-balance?legalEntityId=' + entityId + '&periodId=' + periodId + '&includeClosingAdj=' + inc).then(function (tb) {
             const $b = $('#yeTbBody').empty();
             if (!tb.rows || tb.rows.length === 0) {
-                $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="8" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                 return;
             }
             if (tb.provisionalOpening) {
-                $b.append('<tr class="table-warning"><td colspan="8" class="small">前期未確定のため、期首残高は「仮」表示です。</td></tr>');
+                $b.append('<tr class="table-warning"><td colspan="8" class="small">' + GL.esc(t('gl.ye.js.provisionalOpening')) + '</td></tr>');
             }
             tb.rows.forEach(function (r) {
                 $b.append('<tr><td><code>' + GL.esc(r.accountCode) + '</code></td><td>' + GL.esc(r.accountName) + '</td>'
@@ -124,7 +117,7 @@ $(function () {
                     + '<td class="text-end">' + GL.yen(r.periodDebit) + '</td><td class="text-end">' + GL.yen(r.periodCredit) + '</td>'
                     + '<td class="text-end">' + GL.yen(r.closingDebit) + '</td><td class="text-end">' + GL.yen(r.closingCredit) + '</td></tr>');
             });
-            $b.append('<tr class="table-secondary fw-bold"><td colspan="2">合計</td>'
+            $b.append('<tr class="table-secondary fw-bold"><td colspan="2">' + GL.esc(t('gl.js.total')) + '</td>'
                 + '<td class="text-end">' + GL.yen(tb.sumOpeningDebit) + '</td><td class="text-end">' + GL.yen(tb.sumOpeningCredit) + '</td>'
                 + '<td class="text-end">' + GL.yen(tb.sumPeriodDebit) + '</td><td class="text-end">' + GL.yen(tb.sumPeriodCredit) + '</td>'
                 + '<td class="text-end">' + GL.yen(tb.sumClosingDebit) + '</td><td class="text-end">' + GL.yen(tb.sumClosingCredit) + '</td></tr>');
@@ -133,7 +126,7 @@ $(function () {
 
     function loadVersions() {
         GL.api('/api/general-ledger/year-end/statements/versions?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (list) {
-            const $sel = $('#yeVersionSelect').empty().append('<option value="">最新プレビュー</option>');
+            const $sel = $('#yeVersionSelect').empty().append('<option value="">' + GL.esc(t('gl.ye.latestPreview')) + '</option>');
             (list || []).forEach(function (v) {
                 $sel.append('<option value="' + v.id + '">v' + v.versionNo + ' [' + v.statementStatus + '] ' + (v.generatedAt || '').slice(0, 16).replace('T', ' ') + '</option>');
             });
@@ -141,7 +134,7 @@ $(function () {
     }
 
     function renderRowsTable(sections) {
-        let html = '<table class="table table-sm table-bordered mb-0"><thead><tr><th>コード</th><th>科目</th><th class="text-end">金額（円）</th></tr></thead><tbody>';
+        let html = '<table class="table table-sm table-bordered mb-0"><thead><tr><th>' + GL.esc(t('gl.ye.code')) + '</th><th>' + GL.esc(t('gl.ye.account')) + '</th><th class="text-end">' + GL.esc(t('gl.ye.js.amountYen')) + '</th></tr></thead><tbody>';
         sections.forEach(function (sec) {
             if (sec.header) html += '<tr class="table-light"><td colspan="3" class="fw-bold small">' + GL.esc(sec.header) + '</td></tr>';
             (sec.rows || []).forEach(function (r) {
@@ -153,7 +146,16 @@ $(function () {
         return html;
     }
 
+    /* 保存済みの版の detail は日本語の文なので、code・値から訳す。detailCode の無い古い版は「一致・差額」だけを出す */
+    function equationDetail(e) {
+        const text = e.detailCode ? t('gl.ye.js.eqDetail.' + e.detailCode)
+            : e.valid ? t('gl.js.match') : t('gl.ye.js.eqDetail.MISMATCH', [GL.yen(e.difference)]);
+        return text + ((e.detailAccounts || []).length > 0 ? ' ' + t('gl.ye.js.eqDetail.accounts', [e.detailAccounts.join(', ')]) : '');
+    }
+
     function loadStatements() {
+        const st = function (key) { return t('gl.ye.js.st.' + key); };
+        const totalOf = function (key) { return t('gl.ye.js.st.totalOf', [st(key)]); };
         const sid = $('#yeVersionSelect').val();
         const url = sid
             ? '/api/general-ledger/year-end/statements/' + sid
@@ -162,49 +164,49 @@ $(function () {
             // 4等式検証
             const eqs = (b.validation && b.validation.equations) ? b.validation.equations : [];
             let vHtml = '<div class="alert ' + (b.validation && b.validation.allValid ? 'alert-success' : 'alert-danger') + ' py-2 small mb-0">';
-            vHtml += '<strong>検証4式: ' + (b.validation && b.validation.allValid ? 'すべて一致' : '不一致あり（確定不可）') + '</strong><ul class="mb-0 ps-3 mt-1">';
+            vHtml += '<strong>' + GL.esc(t('gl.ye.js.equations', [t(b.validation && b.validation.allValid ? 'gl.ye.js.equationsOk' : 'gl.ye.js.equationsNg')])) + '</strong><ul class="mb-0 ps-3 mt-1">';
             eqs.forEach(function (e) {
-                vHtml += '<li>' + (e.valid ? '✅ ' : '❌ ') + '<strong>' + GL.esc(e.label) + '</strong> — ' + GL.esc(e.detail) + '</li>';
+                vHtml += '<li>' + (e.valid ? '✅ ' : '❌ ') + '<strong>' + GL.esc(t('gl.ye.js.eq.' + e.code)) + '</strong> — ' + GL.esc(equationDetail(e)) + '</li>';
             });
             vHtml += '</ul></div>';
             $('#yeValidationBox').html(vHtml);
 
             const bs = b.balanceSheet;
             $('#yeBsBox').html(renderRowsTable([
-                { header: '流動資産', rows: bs.currentAssets, totalLabel: '流動資産合計', total: bs.totalCurrentAssets },
-                { header: '固定資産', rows: bs.fixedAssets, totalLabel: '固定資産合計', total: bs.totalFixedAssets },
-                { header: '繰延資産', rows: bs.deferredAssets, totalLabel: '繰延資産合計', total: bs.totalDeferredAssets },
-                { header: '', rows: [], totalLabel: '資産合計', total: bs.totalAssets, highlight: true },
-                { header: '流動負債', rows: bs.currentLiabilities, totalLabel: '流動負債合計', total: bs.totalCurrentLiabilities },
-                { header: '固定負債', rows: bs.fixedLiabilities, totalLabel: '固定負債合計', total: bs.totalFixedLiabilities },
-                { header: '', rows: [], totalLabel: '負債合計', total: bs.totalLiabilities },
-                { header: '純資産', rows: bs.equityRows, totalLabel: '純資産合計', total: bs.totalEquity },
-                { header: '', rows: [], totalLabel: '負債・純資産合計', total: bs.totalLiabilitiesAndEquity, highlight: true }
+                { header: st('currentAssets'), rows: bs.currentAssets, totalLabel: totalOf('currentAssets'), total: bs.totalCurrentAssets },
+                { header: st('fixedAssets'), rows: bs.fixedAssets, totalLabel: totalOf('fixedAssets'), total: bs.totalFixedAssets },
+                { header: st('deferredAssets'), rows: bs.deferredAssets, totalLabel: totalOf('deferredAssets'), total: bs.totalDeferredAssets },
+                { header: '', rows: [], totalLabel: st('totalAssets'), total: bs.totalAssets, highlight: true },
+                { header: st('currentLiabilities'), rows: bs.currentLiabilities, totalLabel: totalOf('currentLiabilities'), total: bs.totalCurrentLiabilities },
+                { header: st('fixedLiabilities'), rows: bs.fixedLiabilities, totalLabel: totalOf('fixedLiabilities'), total: bs.totalFixedLiabilities },
+                { header: '', rows: [], totalLabel: st('totalLiabilities'), total: bs.totalLiabilities },
+                { header: st('equity'), rows: bs.equityRows, totalLabel: totalOf('equity'), total: bs.totalEquity },
+                { header: '', rows: [], totalLabel: st('totalLiabilitiesAndEquity'), total: bs.totalLiabilitiesAndEquity, highlight: true }
             ]));
 
             const pl = b.incomeStatement;
-            $('#yePlBox').html('<div class="small text-muted mb-2">外注費の表示区分: <strong>' + (pl.outsourcingDisplaySection === 'SGA' ? '販管費' : '売上原価') + '</strong></div>' + renderRowsTable([
-                { header: '売上高', rows: pl.revenueRows, totalLabel: '売上高合計', total: pl.totalRevenue },
-                { header: '売上原価', rows: pl.costOfSalesRows, totalLabel: '売上原価合計', total: pl.totalCostOfSales },
-                { header: '', rows: [], totalLabel: '売上総利益', total: pl.grossProfit },
-                { header: '販売費及び一般管理費（内訳）', rows: pl.sgaRows, totalLabel: '販管費合計', total: pl.totalSga },
-                { header: '', rows: [], totalLabel: '営業利益', total: pl.operatingIncome, highlight: true },
-                { header: '営業外収益', rows: pl.nonOperatingIncomeRows, totalLabel: '営業外収益合計', total: pl.totalNonOperatingIncome },
-                { header: '営業外費用', rows: pl.nonOperatingExpenseRows, totalLabel: '営業外費用合計', total: pl.totalNonOperatingExpense },
-                { header: '', rows: [], totalLabel: '経常利益', total: pl.ordinaryIncome, highlight: true },
-                { header: '特別利益', rows: pl.extraordinaryIncomeRows, totalLabel: '特別利益合計', total: pl.totalExtraordinaryIncome },
-                { header: '特別損失', rows: pl.extraordinaryExpenseRows, totalLabel: '特別損失合計', total: pl.totalExtraordinaryExpense },
-                { header: '', rows: [], totalLabel: '税引前当期純利益', total: pl.incomeBeforeTax },
-                { header: '法人税等', rows: pl.incomeTaxRows, totalLabel: '法人税等合計', total: pl.totalIncomeTax },
-                { header: '', rows: [], totalLabel: '当期純利益', total: pl.netIncome, highlight: true }
+            $('#yePlBox').html('<div class="small text-muted mb-2">' + t('gl.ye.js.outsourcingSection', ['<strong>' + GL.esc(st(pl.outsourcingDisplaySection === 'SGA' ? 'sgaShort' : 'costOfSales')) + '</strong>']) + '</div>' + renderRowsTable([
+                { header: st('revenue'), rows: pl.revenueRows, totalLabel: totalOf('revenue'), total: pl.totalRevenue },
+                { header: st('costOfSales'), rows: pl.costOfSalesRows, totalLabel: totalOf('costOfSales'), total: pl.totalCostOfSales },
+                { header: '', rows: [], totalLabel: st('grossProfit'), total: pl.grossProfit },
+                { header: st('sga'), rows: pl.sgaRows, totalLabel: totalOf('sgaShort'), total: pl.totalSga },
+                { header: '', rows: [], totalLabel: st('operatingIncome'), total: pl.operatingIncome, highlight: true },
+                { header: st('nonOpIncome'), rows: pl.nonOperatingIncomeRows, totalLabel: totalOf('nonOpIncome'), total: pl.totalNonOperatingIncome },
+                { header: st('nonOpExpense'), rows: pl.nonOperatingExpenseRows, totalLabel: totalOf('nonOpExpense'), total: pl.totalNonOperatingExpense },
+                { header: '', rows: [], totalLabel: st('ordinaryIncome'), total: pl.ordinaryIncome, highlight: true },
+                { header: st('extraIncome'), rows: pl.extraordinaryIncomeRows, totalLabel: totalOf('extraIncome'), total: pl.totalExtraordinaryIncome },
+                { header: st('extraExpense'), rows: pl.extraordinaryExpenseRows, totalLabel: totalOf('extraExpense'), total: pl.totalExtraordinaryExpense },
+                { header: '', rows: [], totalLabel: st('beforeTax'), total: pl.incomeBeforeTax },
+                { header: st('incomeTax'), rows: pl.incomeTaxRows, totalLabel: totalOf('incomeTax'), total: pl.totalIncomeTax },
+                { header: '', rows: [], totalLabel: st('netIncome'), total: pl.netIncome, highlight: true }
             ]));
 
             const sce = b.equityChanges;
-            let sHtml = '<table class="table table-sm table-bordered mb-0"><thead><tr><th>項目</th>';
+            let sHtml = '<table class="table table-sm table-bordered mb-0"><thead><tr><th>' + GL.esc(t('gl.ye.js.sceItem')) + '</th>';
             (sce.columns || []).forEach(function (c) { sHtml += '<th class="text-end">' + GL.esc(c.accountName) + '</th>'; });
-            sHtml += '<th class="text-end">合計</th></tr></thead><tbody>';
+            sHtml += '<th class="text-end">' + GL.esc(t('gl.js.total')) + '</th></tr></thead><tbody>';
             (sce.rows || []).forEach(function (r) {
-                sHtml += '<tr><td>' + GL.esc(r.label) + '</td>';
+                sHtml += '<tr><td>' + GL.esc(r.code ? t('gl.ye.js.sce.' + r.code) : r.label) + '</td>';
                 (sce.columns || []).forEach(function (c) {
                     sHtml += '<td class="text-end">' + GL.yen((r.values || {})[c.accountCode] || 0) + '</td>';
                 });
@@ -223,6 +225,13 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    function strongYen(v) { return '<strong>¥' + GL.yen(v) + '</strong>'; }
+
+    function ineligibleReason(e) {
+        const key = !e.within500Million && !e.atLeast95Percent ? 'both' : !e.within500Million ? 'over500m' : 'under95';
+        return t('gl.ye.js.reason.' + key) + ' ' + t('gl.ye.js.reason.method');
+    }
+
     function loadTaxSummary() {
         GL.api('/api/general-ledger/year-end/consumption-tax-summary?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (s) {
             currentTaxSummary = s;
@@ -230,21 +239,20 @@ $(function () {
             const $el = $('#yeTaxEligibility');
             if (e.fullDeductionEligible) {
                 $el.html('<div class="alert alert-success py-2 small mb-0">'
-                    + '<strong>全額控除判定: 適格</strong>（' + e.periodMonths + 'か月 / 課税売上高 ¥' + GL.yen(e.netTaxableSales)
-                    + ' / 年換算 ¥' + GL.yen(e.annualizedTaxableSales) + ' / 課税売上割合 ' + e.taxableSalesRatioPercent + '% / 非課税売上 ¥' + GL.yen(e.nonTaxableSales) + '）<br>'
-                    + '納付見込（一般課税）: 国税 <strong>¥' + GL.yen(e.estimatedNationalTax) + '</strong> ＋ 地方消費税 <strong>¥' + GL.yen(e.estimatedLocalTax)
-                    + '</strong> ＝ 合計 <strong>¥' + GL.yen(e.estimatedTotalTax) + '</strong>'
-                    + '（仮受残 ¥' + GL.yen(s.outputLedgerBalance) + ' / 仮払残 ¥' + GL.yen(s.inputLedgerBalance) + '）'
+                    + '<strong>' + GL.esc(t('gl.ye.js.fullDeductionOk')) + '</strong> (' + GL.esc(t('gl.ye.js.fullDeductionBasis',
+                        [e.periodMonths, GL.yen(e.netTaxableSales), GL.yen(e.annualizedTaxableSales), e.taxableSalesRatioPercent, GL.yen(e.nonTaxableSales)])) + ')<br>'
+                    + t('gl.ye.js.taxEstimate', [strongYen(e.estimatedNationalTax), strongYen(e.estimatedLocalTax), strongYen(e.estimatedTotalTax)])
+                    + ' (' + GL.esc(t('gl.ye.js.ledgerBalances', [GL.yen(s.outputLedgerBalance), GL.yen(s.inputLedgerBalance)])) + ')'
                     + '</div>');
             } else {
                 $el.html('<div class="alert alert-warning py-2 small mb-0">'
-                    + '<strong>全額控除の対象外:</strong> ' + GL.esc(e.ineligibleReason)
-                    + '（課税売上高 ¥' + GL.yen(e.netTaxableSales) + ' / 年換算 ¥' + GL.yen(e.annualizedTaxableSales) + ' / 課税売上割合 ' + e.taxableSalesRatioPercent + '%）'
+                    + '<strong>' + GL.esc(t('gl.ye.js.fullDeductionNg')) + '</strong> ' + GL.esc(ineligibleReason(e))
+                    + ' (' + GL.esc(t('gl.ye.js.fullDeductionNgBasis', [GL.yen(e.netTaxableSales), GL.yen(e.annualizedTaxableSales), e.taxableSalesRatioPercent])) + ')'
                     + '</div>');
             }
             const $b = $('#yeTaxBody').empty();
             if (!s.rows || s.rows.length === 0) {
-                $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="8" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                 return;
             }
             s.rows.forEach(function (r) {
@@ -253,11 +261,11 @@ $(function () {
                     + '&dateTo=' + encodeURIComponent(s.endDate)
                     + '&taxCode=' + encodeURIComponent(r.taxCode);
                 $b.append('<tr>'
-                    + '<td>' + GL.esc(TAX_CAT_LABELS[r.taxCategory] || r.taxCategory) + '</td>'
+                    + '<td>' + GL.esc(TAX_CATEGORIES.indexOf(r.taxCategory) >= 0 ? t('gl.ye.js.cat.' + r.taxCategory) : r.taxCategory) + '</td>'
                     + '<td><a href="' + link + '">' + GL.esc(r.taxCodeName) + ' (<code>' + GL.esc(r.taxCode) + '</code>)</a></td>'
                     + '<td class="text-end">' + (Number(r.taxRate) * 100).toFixed(2).replace(/\.00$/, '') + '%</td>'
                     + '<td class="text-end">' + (Number(r.deductibleRatio) * 100).toFixed(0) + '%</td>'
-                    + '<td>' + (r.bookOnlyException ? '<span class="badge bg-info text-dark">特例</span>' : '—') + '</td>'
+                    + '<td>' + (r.bookOnlyException ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.ye.js.bookOnly')) + '</span>' : '—') + '</td>'
                     + '<td class="text-end">¥' + GL.yen(r.baseAmount) + '</td>'
                     + '<td class="text-end">¥' + GL.yen(r.taxAmount) + '</td>'
                     + '<td class="text-end">' + r.lineCount + '</td></tr>');
@@ -268,14 +276,14 @@ $(function () {
     function loadCarryForward() {
         GL.api('/api/general-ledger/year-end/carry-forward?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (cf) {
             if (!cf) {
-                $('#yeCfStatus').html('<span class="text-muted">繰越は未実行です。</span>');
+                $('#yeCfStatus').html('<span class="text-muted">' + GL.esc(t('gl.ye.js.cfNone')) + '</span>');
                 return;
             }
             $('#yeCfStatus').html(
-                (cf.provisional ? '<span class="badge bg-warning text-dark">仮繰越</span> ' : '<span class="badge bg-success">確定繰越</span> ')
-                + '実行日時: ' + GL.esc((cf.executedAt || '').replace('T', ' ').slice(0, 19))
-                + (cf.closingEntryId ? (' / 損益振替仕訳 #' + cf.closingEntryId) : '')
-                + (cf.statementId ? (' / 確定決算書 #' + cf.statementId) : '')
+                (cf.provisional ? '<span class="badge bg-warning text-dark">' + GL.esc(t('gl.ye.js.cfProvisional')) + '</span> ' : '<span class="badge bg-success">' + GL.esc(t('gl.ye.js.cfFinal')) + '</span> ')
+                + GL.esc(t('gl.ye.js.cfExecutedAt', [(cf.executedAt || '').replace('T', ' ').slice(0, 19)]))
+                + (cf.closingEntryId ? (' / ' + GL.esc(t('gl.ye.js.cfClosingEntry', [cf.closingEntryId]))) : '')
+                + (cf.statementId ? (' / ' + GL.esc(t('gl.ye.js.cfStatement', [cf.statementId]))) : '')
             );
         }).fail(GL.notifyError);
     }
@@ -299,13 +307,13 @@ $(function () {
                 equityChangesNote: $('#noteEquity').val(),
                 otherNotes: $('#noteOther').val()
             }
-        }).then(function () { GL.notifyOk('個別注記表を保存しました'); }).fail(GL.notifyError);
+        }).then(function () { GL.notifyOk(t('gl.ye.js.notesSaved')); }).fail(GL.notifyError);
     });
 
     $('#btnSaveSnapshot').on('click', function () {
         GL.api('/api/general-ledger/year-end/statements/snapshot?legalEntityId=' + entityId + '&periodId=' + periodId, { method: 'POST' })
             .then(function (v) {
-                GL.notifyOk('決算書 v' + v.versionNo + ' を保存しました');
+                GL.notifyOk(t('gl.ye.js.snapshotSaved', [v.versionNo]));
                 loadVersions();
             }).fail(GL.notifyError);
     });
@@ -358,7 +366,7 @@ $(function () {
             }
         }).then(function (d) {
             bootstrap.Modal.getInstance(document.getElementById('yeAccrualModal')).hide();
-            GL.notifyOk('下書き #' + d.id + ' を作成しました');
+            GL.notifyOk(t('gl.ye.js.draftCreated', [d.id]));
             loadChecklist();
         }).fail(GL.notifyError);
     });
@@ -367,9 +375,8 @@ $(function () {
         $('#taxSettleOverride').val('');
         if (currentTaxSummary) {
             const est = currentTaxSummary.estimate.estimatedTotalTax;
-            $('#yeTaxSettleInfo').html('仮受消費税等残: ¥' + GL.yen(currentTaxSummary.outputLedgerBalance)
-                + ' / 仮払消費税等残: ¥' + GL.yen(currentTaxSummary.inputLedgerBalance)
-                + ' / 見積納付額: ' + (est !== null ? ('¥' + GL.yen(est)) : '算出対象外（個別対応等）'));
+            $('#yeTaxSettleInfo').html(GL.esc(t('gl.ye.js.taxSettleInfo', [GL.yen(currentTaxSummary.outputLedgerBalance),
+                GL.yen(currentTaxSummary.inputLedgerBalance), est !== null ? ('¥' + GL.yen(est)) : t('gl.ye.js.notEstimated')])));
         }
         new bootstrap.Modal('#yeTaxSettleModal').show();
     });
@@ -383,7 +390,7 @@ $(function () {
             }
         }).then(function (d) {
             bootstrap.Modal.getInstance(document.getElementById('yeTaxSettleModal')).hide();
-            GL.notifyOk('消費税精算の下書き #' + d.id + ' を作成しました');
+            GL.notifyOk(t('gl.ye.js.taxSettleCreated', [d.id]));
             loadChecklist();
         }).fail(GL.notifyError);
     });
@@ -403,7 +410,7 @@ $(function () {
             }
         }).then(function (d) {
             bootstrap.Modal.getInstance(document.getElementById('yeIncomeTaxModal')).hide();
-            GL.notifyOk('法人税等の下書き #' + d.id + ' を作成しました');
+            GL.notifyOk(t('gl.ye.js.incomeTaxCreated', [d.id]));
             loadChecklist();
         }).fail(GL.notifyError);
     });
@@ -431,7 +438,7 @@ $(function () {
             }
         }).then(function (d) {
             bootstrap.Modal.getInstance(document.getElementById('yeDividendModal')).hide();
-            GL.notifyOk(SES.i18n.t('gl.ye.dividendDraftCreated', [d.id]));
+            GL.notifyOk(t('gl.ye.dividendDraftCreated', [d.id]));
             loadChecklist();
         }).fail(GL.notifyError);
     });
@@ -439,18 +446,19 @@ $(function () {
     $('#btnProvisionalCf').on('click', function () {
         GL.api('/api/general-ledger/year-end/carry-forward/provisional?legalEntityId=' + entityId + '&periodId=' + periodId, { method: 'POST' })
             .then(function () {
-                GL.notifyOk('仮繰越を保存しました');
+                GL.notifyOk(t('gl.ye.js.provisionalSaved'));
                 loadCarryForward();
             }).fail(GL.notifyError);
     });
 
     $('#btnFinalizeYe').on('click', function () {
         Swal.fire({
-            title: '期を確定し、次期へ繰越しますか？',
-            text: '確定後はこの期の仕訳を追加・変更できません。',
+            title: t('gl.ye.js.finalizeTitle'),
+            text: t('gl.ye.js.finalizeText'),
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: '確定・繰越'
+            confirmButtonText: t('gl.ye.js.finalizeConfirm'),
+            cancelButtonText: t('common.cancel')
         }).then(function (r) {
             if (!r.isConfirmed) return;
             GL.api('/api/general-ledger/year-end/finalize', {
@@ -464,7 +472,7 @@ $(function () {
                     businessArOverrideReason: $('#yeBusinessArOverrideReason').val() || null
                 }
             }).then(function (stmt) {
-                GL.notifyOk('期を確定しました（決算書 v' + stmt.versionNo + '）');
+                GL.notifyOk(t('gl.ye.js.finalized', [stmt.versionNo]));
                 loadBase();
             }).fail(GL.notifyError);
         });

@@ -182,9 +182,20 @@ public final class GlYearEndDtos {
 
     @Data
     public static class EquityChangeRow {
+        private static final Map<String, String> CODES = Map.of(
+                "当期首残高", "OPENING", "新株の発行（資本増加）", "ISSUED", "剰余金の配当", "DIVIDEND",
+                "当期純利益", "NET_INCOME", "その他増減", "OTHER", "当期変動額合計", "TOTAL_CHANGE", "当期末残高", "ENDING");
+
+        /** 法定の書類（PDF・e-Tax）と保存した版で使う日本語の行の名前。 */
         private String label;
         private Map<String, BigDecimal> values;
         private BigDecimal total;
+
+        /** 画面で訳すための行の種類。以前に保存した版にも付くよう、行の名前から決める（#1612）。 */
+        @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+        public String getCode() {
+            return label == null ? null : CODES.get(label);
+        }
     }
 
     @Data
@@ -213,7 +224,10 @@ public final class GlYearEndDtos {
         private BigDecimal leftValue;
         private BigDecimal rightValue;
         private BigDecimal difference;
+        /** 保存した版に残す日本語の説明。画面は detailCode・detailAccounts・差額から利用者の言語で組み立てる（#1612）。 */
         private String detail;
+        private String detailCode;
+        private List<String> detailAccounts;
     }
 
     @Data

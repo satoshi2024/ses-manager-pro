@@ -108,6 +108,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
     private static final Set<String> VALID_METHODS = Set.of("DECLINING_BALANCE_200", "STRAIGHT_LINE", "LUMP_SUM_3Y", "IMMEDIATE", "ARBITRARY");
     private static final Set<String> VALID_POSTING_MODES = Set.of("INDIRECT", "DIRECT");
 
+    private final org.springframework.context.MessageSource messageSource;
     private final GlScopeService scopeService;
     private final GlFoundationService foundationService;
     private final GlEntryService entryService;
@@ -491,7 +492,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
 
             if (existing != null) {
                 item.setAlreadyExists(true);
-                item.setSkipReason("すでに作成済（" + existing.getStatus() + "）");
+                item.setSkipReason(msg("gl.fixedAsset.skip.alreadyCreated", existing.getStatus()));
                 item.setOpeningBookValue(existing.getOpeningBookValue());
                 item.setDepreciationLimit(existing.getDepreciationLimit());
                 item.setDepreciationAmount(existing.getDepreciationAmount());
@@ -520,7 +521,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 item.setAlreadyExists(true);
                 item.setSkipReason(conflict);
             } else if (calc.depreciationAmount().signum() <= 0) {
-                item.setSkipReason("当期の償却額が0円のため対象外");
+                item.setSkipReason(msg("gl.fixedAsset.skip.zero"));
             }
             items.add(item);
         }
@@ -1129,7 +1130,8 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 row.setAccountName(acct.getName());
             } else {
                 row.setAccountCode(groupAssetIds.stream().map(i -> acctMap.get(i).getCode()).collect(Collectors.joining("+")));
-                row.setAccountName(groupAssetIds.stream().map(i -> acctMap.get(i).getName()).collect(Collectors.joining("・")) + "（累計額共通）");
+                row.setAccountName(msg("gl.fixedAsset.sharedAccumulated",
+                        groupAssetIds.stream().map(i -> acctMap.get(i).getName()).collect(Collectors.joining("・"))));
             }
             row.setLedgerBookValue(ledger);
             row.setGlBalance(glBal);
@@ -1869,6 +1871,12 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         return map;
     }
 
+    /** 画面に返す文言を、利用者の言語で組み立てる。数は桁区切りを付けずにそのまま出す。 */
+    private String msg(String key, Object... args) {
+        return messageSource.getMessage(key, java.util.Arrays.stream(args).map(String::valueOf).toArray(),
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
     private GlFixedAssetDepreciation findActiveRunRecord(String tenantId, Long assetId, Long periodId,
                                                          String runScope, String targetKey) {
         return deprMapper.selectOne(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
@@ -1882,7 +1890,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
 
     private String findSkipConflict(String tenantId, GlFixedAsset a, Long periodId, String runScope) {
         if (a.getDisposalDraftId() != null) {
-            return "除売却処理中のため対象外";
+            return msg("gl.fixedAsset.skip.disposing");
         }
         long activeDisposalDepr = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
                 .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
@@ -1891,14 +1899,14 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 .eq(GlFixedAssetDepreciation::getRunScope, "DISPOSAL")
                 .ne(GlFixedAssetDepreciation::getStatus, "REVERSED"));
         if (activeDisposalDepr > 0) {
-            return "同期間の除売却償却が存在するため対象外";
+            return msg("gl.fixedAsset.skip.disposalExists");
         }
         long pendingDrafts = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
                 .eq(GlFixedAssetDepreciation::getTenantId, tenantId)
                 .eq(GlFixedAssetDepreciation::getFixedAssetId, a.getId())
                 .eq(GlFixedAssetDepreciation::getStatus, "DRAFT"));
         if (pendingDrafts > 0) {
-            return "未確定の償却下書きがあるため対象外";
+            return msg("gl.fixedAsset.skip.draftExists");
         }
         if ("MONTHLY".equals(runScope)) {
             long activeYearEnd = deprMapper.selectCount(new LambdaQueryWrapper<GlFixedAssetDepreciation>()
@@ -1908,7 +1916,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     .eq(GlFixedAssetDepreciation::getRunScope, "YEAR_END")
                     .ne(GlFixedAssetDepreciation::getStatus, "REVERSED"));
             if (activeYearEnd > 0) {
-                return "同期間の期末一括償却がすでに存在するため対象外";
+                return msg("gl.fixedAsset.skip.yearEndExists");
             }
         }
         return null;
